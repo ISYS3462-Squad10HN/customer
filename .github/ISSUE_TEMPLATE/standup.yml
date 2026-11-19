@@ -1,0 +1,46 @@
+name: Stand-up record
+description: Weekly stand-up meeting minutes (at least 2 per week — TW-S04)
+title: "[STANDUP] YYYY-MM-DD #N"
+body:
+  - type: input
+    id: date
+    attributes:
+      label: Meeting date and time
+      description: "YYYY-MM-DD HH:mm (timezone)"
+    validations:
+      required: true
+  - type: textarea
+    id: attendees
+    attributes:
+      label: Attendees
+      description: GitHub usernames of everyone present
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: Did (completed since last stand-up)
+      description: One line per member — completed tasks, with issue/PR links
+    validations:
+      required: true
+  - type: textarea
+    id: doing
+    attributes:
+      label: Do (ongoing until next stand-up)
+      description: One line per member — ongoing work and task links
+    validations:
+      required: true
+  - type: textarea
+    id: blocks
+    attributes:
+      label: Blocks
+      description: One line per member — blockers or "none". Integration blockers are analysed from these minutes (TW-S04).
+    validations:
+      required: true
+  - type: textarea
+    id: actions
+    attributes:
+      label: Decisions / action items
+      description: Agreed decisions and who carries them forward
+    validations:
+      required: false

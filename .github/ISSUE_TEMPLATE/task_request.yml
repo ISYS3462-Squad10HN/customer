@@ -1,0 +1,54 @@
+name: Task
+description: Development / design / documentation task (use from Sprint Backlog onward)
+title: "[TASK] "
+labels: []
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Task description
+      description: What needs to be done and why. Link related issues/PRs.
+    validations:
+      required: true
+  - type: input
+    id: requirement-ids
+    attributes:
+      label: Requirement IDs
+      description: Related SRS / Common Requirements IDs (e.g., CP-RATING-U01, BE-U05, M1-D02)
+    validations:
+      required: false
+  - type: input
+    id: deadline
+    attributes:
+      label: Deadline
+      description: "YYYY-MM-DD (required from Sprint Backlog onward — TW-S03)"
+    validations:
+      required: true
+  - type: dropdown
+    id: effort
+    attributes:
+      label: Cost / effort estimate
+      description: "Required from Sprint Backlog onward (TW-S03)"
+      options:
+        - "1 (XS)"
+        - "2 (S)"
+        - "3 (M)"
+        - "5 (L)"
+        - "8 (XL)"
+    validations:
+      required: true
+  - type: textarea
+    id: dod
+    attributes:
+      label: Definition of Done (TW-U01)
+      description: All items must be complete before moving this task to Done.
+      value: |
+        - [ ] Assignee set on the task
+        - [ ] Work completed and pushed (commits linked)
+        - [ ] Tests written / manual verification documented
+        - [ ] Reviewer assigned (TW-M02) and feedback addressed
+        - [ ] Verified in Staging (integration / regression check)
+        - [ ] Documentation updated (report / diagrams / contract as applicable)
+        - [ ] Deployment items (Milestone 2 only — DEP-U01: dockerized and verified in target environment)
+    validations:
+      required: true

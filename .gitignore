@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+__pycache__/
+venv/
+
+# Builds
+dist/
+build/
+target/
+.next/
+.vite/
+
+# Environment / secrets — never commit
+.env
+.env.*
+*.pem
+*.key
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local throwaway
+*.local
+tmp/
