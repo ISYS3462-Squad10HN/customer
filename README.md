@@ -1,5 +1,11 @@
 # RoomScanner — Customer Portal (CP)
 
+[![Project Board](https://img.shields.io/badge/Task_Board-CP_Board-181717?logo=github&style=flat)](https://github.com/orgs/ISYS3462-Group8HN/projects/4)
+[![API Contract](https://img.shields.io/badge/Squad_Contract-api--contract-181717?logo=github&style=flat)](https://github.com/ISYS3462-Group8HN/api-contract)
+[![Partner](https://img.shields.io/badge/Partner_Subsystem-provider-181717?logo=github&style=flat)](https://github.com/ISYS3462-Group8HN/provider)
+[![Milestone 1](https://img.shields.io/badge/Milestone_1-2026--12--04-critical?style=flat)](https://github.com/ISYS3462-Group8HN/customer/milestone/1)
+[![Milestone 2](https://img.shields.io/badge/Milestone_2-2027--01--13-informational?style=flat)](https://github.com/ISYS3462-Group8HN/customer/milestone/2)
+
 Subsystem of the **RoomScanner** accommodation booking platform (squad org `ISYS3462-Group8HN`).
 Course: EEET2582/ISYS3461 — System Architecture and Design.
 
