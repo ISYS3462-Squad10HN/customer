@@ -4,7 +4,7 @@
 > Fill every section; keep it in this folder and link it from the submission.
 
 ## 1. Project summary
-RoomScanner Customer Portal: customers find accommodation providers, browse rooms, book and pay (Ultimo escrow), rate providers, and receive Premium regional-event notifications. Squad sub-region: _(add assigned sub-region + the two chosen countries)_. Cross-ecosystem: shared PMS with a partnered squad (separate agreement).
+RoomScanner Customer Portal: customers find accommodation providers, browse rooms, book and pay (Ultimo escrow), rate providers, and receive Premium regional-event notifications. Squad sub-region: **to be recorded** (assigned sub-region and two service countries, pending squad confirmation). Cross-ecosystem: shared PMS with a partnered squad (separate agreement).
 
 ## 2. Team and roles
 | Full name | GitHub username | Role | Contribution areas (TW-S07) |
@@ -13,8 +13,9 @@ RoomScanner Customer Portal: customers find accommodation providers, browse room
 
 ## 3. Architecture selection
 Backend: **Ultimo microservices** (BE-U01…U09) — Kafka, database-per-service, sharding, Redis, API Gateway, service discovery, rate limiting, circuit breakers, escrow.
-Frontend: **_(confirm: Ultimo headless FE-U01/U02 on React)_**.
-Integration: Kafka request/response (INT-U01…U03) with Partner Adapter + lecturer-approved mocks for features PP does not implement.
+Frontend: **Ultimo headless components** (FE-U01/U02) on React (FE-L01…L05 layer rules apply).
+Repository structure: single team repository with per-service separation — [ADR-001](../decisions/ADR-001-team-monorepo.md).
+Integration: Kafka request/response (INT-U01…U03) via the partner adapter; lecturer-approved mocks for partner functionality outside PP's implemented scope, recorded in the API contract.
 
 ## 4. Milestones and schedule
 | Date | Milestone / checkpoint |

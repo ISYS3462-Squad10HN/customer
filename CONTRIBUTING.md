@@ -1,0 +1,41 @@
+# Contributing — Customer Portal
+
+Conventions for all work in this repository. Task discipline follows the Common Requirements §4; the Project Board is authoritative for workflow state.
+
+## Task lifecycle (board ↔ code)
+
+1. Tasks are created from the **Task** issue template — every task carries an assignee, deadline, effort estimate and Definition-of-Done checklist (TW-S03, TW-U01).
+2. Work moves through the board stages `Sprint Backlog → In-Progress → Review → Staging → Deployment → Done`; backlog refinement happens in `Product Backlog`; records (stand-up minutes, contract tasks) live in `Documentation` (TW-S04).
+3. Every review task has a named reviewer alongside the owner; how the owner addressed the feedback is documented on the task (TW-M02).
+4. A task may only reach `Done` when all Definition-of-Done items are checked; invalid Done tasks must stay below 10% of all tasks completed in the milestone (TW-U02).
+
+## Branches
+
+| Branch | Purpose | Rules |
+|---|---|---|
+| `main` | Integration branch — always deployable, protected by review policy | Changes only via pull request with one approving reviewer |
+| `feature/<issue-number>-<slug>` | Feature or task work | Rebase onto `main` before review |
+| `fix/<issue-number>-<slug>` | Bug fixes | Same as feature branches |
+| `docs/<slug>` | Report, diagrams, charter, contract documentation | Same as feature branches |
+
+## Commits
+
+Conventional Commits format: `type(scope): summary` — for example `feat(booking): submit booking request via Kafka`, `docs(design): add backend container diagram`. Scope names a service directory, `frontend`, `infra`, or a docs area. Reference the task issue number in the pull request, not in every commit.
+
+## Pull requests
+
+Use the repository pull-request template. A pull request states the task it closes, the requirement IDs it implements (SRS and Common Requirements IDs), the owner and the reviewer, and the checked Definition-of-Done items. Reviewer feedback and its resolution are recorded on the linked task (TW-M02).
+
+## Service boundaries (BE-U01…U03)
+
+- One directory under `services/` = one bounded context = one deployable container.
+- Services never import code from sibling service directories; inter-service communication is Kafka (BE-U02) or, for the API gateway, routed REST (BE-U05).
+- Each service owns its database(s) and connection string (BE-U03) — no cross-service database access.
+
+## Security
+
+Never commit credentials, `.env` files, tokens, or payment-gateway keys (see `.gitignore`). Configuration is injected per environment through `infra/` deployment files.
+
+## Stand-ups
+
+At least two per week; minutes use the **Stand-up record** issue template and are placed in the `Documentation` column within 24 hours of the meeting (TW-S04), with a dated copy under `docs/standups/`.
