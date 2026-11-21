@@ -17,11 +17,11 @@ erDiagram
   CP_ORDER ||--o| PP_RESERVATION : correlates_to
   PROVIDER ||--o{ CP_REVIEW : receives
   PP_RESERVATION ||--o| CP_REVIEW : authorizes
-  PROVIDER ||--o{ PP_PMS_SUBSCRIPTION : holds
+  PROVIDER ||--o| PP_PMS_SUBSCRIPTION : holds
   PP_ROOM_LISTING ||--o| PMS_SHARED_LISTING : publishes
 ```
 
-Logical relationships across subsystem boundaries use agreed identifiers rather than database foreign keys. The optional CP order-to-PP reservation relationship represents pending creation or rejection. One review per eligible stay and one shared listing per origin listing are candidate business constraints subject to partner review.
+Logical relationships across subsystem boundaries use agreed identifiers rather than database foreign keys. The optional CP order-to-PP reservation relationship represents pending creation or rejection. One review per eligible stay matches the CP baseline. One active PMS subscription per provider reflects the current contract model. Subscription history and cross-squad listing cardinality remain subject to partner review.
 
 | Record, owner | Identifiers and conditions | Cross-boundary use |
 |---|---|---|

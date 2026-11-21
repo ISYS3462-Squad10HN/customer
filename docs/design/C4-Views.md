@@ -204,7 +204,7 @@ flowchart TB
     FC["Favorite controller<br/>REST, Premium only"]
     NC["Notification controller<br/>REST and SSE"]
     EP["Entitlement policy<br/>Premium and admin checks"]
-    SCH["Favorite scheduler<br/>cutoff = start − 2 months − 1 day"]
+    SCH["Favorite scheduler<br/>cutoff = event start minus two calendar months minus one day"]
     JOB["Due-job runner<br/>every minute"]
     SC["Suggestion consumer<br/>dedicated consumer group"]
     RC["Recipient check<br/>still Premium, still favorite, same event revision"]

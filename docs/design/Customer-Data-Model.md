@@ -8,7 +8,7 @@ The account directory is a small database that only maps identifiers to shards. 
 
 ```mermaid
 erDiagram
-  ACCOUNT_ROUTE ||--|| CUSTOMER_ACCOUNT : "points to"
+  ACCOUNT_ROUTE ||--|| CUSTOMER_ACCOUNT : "routes to by logical ID"
   LOGIN_IDENTIFIER }o--|| ACCOUNT_ROUTE : "resolves to"
   CUSTOMER_ACCOUNT ||--o| SSO_IDENTITY : "linked by"
   CUSTOMER_ACCOUNT ||--o{ ONE_TIME_TOKEN : "receives"
@@ -32,7 +32,7 @@ erDiagram
   LOGIN_IDENTIFIER {
     varchar identifier_type PK "EMAIL, PHONE, SSO"
     varchar normalized_value PK "lowercase email, dial code + number, or issuer:subject"
-    uuid customer_id
+    uuid customer_id FK
   }
   CUSTOMER_ACCOUNT {
     uuid customer_id PK
@@ -52,26 +52,26 @@ erDiagram
   SSO_IDENTITY {
     varchar issuer PK
     varchar subject PK
-    uuid customer_id
+    uuid customer_id FK
     varchar email_at_provider
   }
   ONE_TIME_TOKEN {
     varchar token_hash PK
-    uuid customer_id
+    uuid customer_id FK
     varchar purpose "ACTIVATION, PASSWORD_RESET"
     timestamptz expires_at
     timestamptz used_at
   }
   REFRESH_SESSION {
     uuid session_id PK
-    uuid customer_id
+    uuid customer_id FK
     varchar token_hash
     uuid family_id "reuse detection"
     timestamptz expires_at
     timestamptz revoked_at
   }
   AVATAR {
-    uuid customer_id PK
+    uuid customer_id PK, FK
     varchar object_key
     int width "256"
     int height "256"
@@ -88,6 +88,8 @@ The shard key is `country_of_residence`. Customers living in the squad's first c
 Login never scans shards (CP-LOGIN-U03, U04). Email login reads the shard from Redis and falls back to the indexed `LOGIN_IDENTIFIER` table on a miss. Phone and SSO login use the same table.
 
 When a profile edit changes the shard (CP-PROFILE-U02), Identity copies the whole account to the new shard inside a migration journal, checks the copy, switches `ACCOUNT_ROUTE` and increments `routing_version` in one transaction, clears the Redis entries, and then removes the old copy only once routing and reconciliation have been verified. If anything fails before the switch, the old route stays in use.
+
+The directory enforces the identifier-to-route foreign key in its own database. Each account shard enforces local account foreign keys for SSO identities, one-time tokens, refresh sessions and avatar metadata. Directory-to-shard links are logical references.
 
 ## Commerce
 
@@ -128,7 +130,7 @@ erDiagram
     int total_cents
     varchar status "AWAITING_PROVIDER ... CANCELLED_BY_PROVIDER"
     int outcome_revision
-    date stay_start_date
+    date review_eligible_from "nullable, set by PP and separate from check-in"
     timestamptz created_at
   }
   PAYMENT {
@@ -190,9 +192,9 @@ erDiagram
     varchar provider_id "shard key"
     uuid customer_id
     smallint overall "1-5, entered on its own"
-    smallint service "1-5"
-    smallint friendliness "1-5"
-    smallint room "1-5"
+    smallint service "nullable 1-5"
+    smallint friendliness "nullable 1-5"
+    smallint room "nullable 1-5"
     text comment "1000 words max"
     timestamptz created_at
     timestamptz updated_at
@@ -292,7 +294,7 @@ erDiagram
 - Search is a projection of PP data. Cache keys include location, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
 - The Commerce owner links payments to one purpose-specific order or subscription. Persist transaction currency, amounts, partner quote or revision and state transitions. Use stable keys and confirm the true provider result before display. Unknown PP booking state remains pending reconciliation.
 - The review eligibility snapshot is refreshed from PP evidence. Scores are independent, archived records are excluded from active statistics, and requests with no eligible entries return defined empty results. Define aggregation denominators in the contract and record agreement.
-- Event delivery is uniquely keyed by favourite, event revision and notification kind. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.
+- Event delivery checks the active favourite and event revision. The notification inbox deduplicates by source message ID. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.
 
 Cross-subsystem candidate entities and references are in [Squad-Data-Model.md](Squad-Data-Model.md).
 
