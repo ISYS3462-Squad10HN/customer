@@ -1,0 +1,67 @@
+# RoomScanner Customer Portal • Milestone 1 design report
+
+**Team 19 · ISYS3462-Group8HN · Proposed baseline for team review**  
+**Milestone deadline:** 4 December 2026, 18:00 Vietnam time
+
+## 1. Scope and acceptance
+
+RoomScanner lets customers find, book and review accommodation shared by Provider Portal (PP). Customer Portal (CP) owns customer accounts, Premium membership, event favourites and notifications, customer payment records, and provider reviews and rating calculations. PP is authoritative for catalogue, availability, reservations, receptionist decisions, stay eligibility and room discount policies. The shared Property Management System (PMS) supports authorised cross-squad exchange. The assigned sub-region, two operating countries and PMS scope require squad confirmation.
+
+We target Ultimo for backend, frontend and integration. The design retains applicable lower-tier features such as local activation, account lockout and booking notification, and applies explicit replacements for JWE, sandbox escrow and Kafka integration. The [requirements coverage](Requirements-Coverage.md) traces design and assessment evidence, including failure cases. The [six C4 views](C4-Views.md) and [Customer Portal data model](Customer-Data-Model.md) form the design baseline with this report. The [squad data model](Squad-Data-Model.md) is ready for PP comparison and review.
+
+## 2. Architecture decision
+
+Keep the existing customer team monorepo decision. A single repository keeps changes to browser code, contracts, diagrams and deployment definitions reviewable together while the services remain independently deployable.
+
+Use the five bounded contexts from the contract draft as the review candidate. The current repository proposes a separate payment service and partner adapter, and combines search with booking coordination. In this candidate, Commerce owns both booking coordination and payment state, Discovery owns search orchestration, and external adapters live within the service that owns the use case. Keeping checkout, the payment ledger and outbox in one Commerce database eliminates a CP-side distributed transaction during local order creation. It does not eliminate reconciliation between PP, the gateway and the sandbox provider. The trade-off is a larger Commerce failure and deployment boundary spanning booking and Premium. Extract payment only if clearer ownership, independent scale or audit separation justifies the extra coordination. Retain this report and the candidate diagrams together during review. If the team chooses the original split, revise the responsibility map, diagrams, data ownership and contracts together. [Architecture decision #5](https://github.com/ISYS3462-Group8HN/customer/issues/5).
+
+| CP boundary | Owns | Interactions |
+|---|---|---|
+| Identity and Profile | Accounts, identifier routes, sessions, profile and avatar | REST through Gateway, Google OIDC, email and Redis. Kafka only for inter-service exchanges. |
+| Discovery | Search request mapping and short-lived search cache | REST from Gateway, Kafka to PP. PP owns availability, FTS, policies and rooms. |
+| Commerce | CP order and payment ledger, Premium validity and escrow state | Stripe sandbox HTTPS, PP booking Kafka request/reply and outcomes, internal Kafka membership and booking events. PP decides approval or cancellation. |
+| Regional Engagement | Event definitions, favourites, suggestions, customer inbox | Consumes Commerce entitlement events and PP suggestions via Kafka. Delivers authorised real-time updates and uses email where designed. |
+| Reviews | Provider-level reviews, archive and aggregated statistics | Kafka receives PP eligibility and statistic requests. Queries relevant shards. PMS-facing data requires a separately agreed scope. |
+| Infrastructure | Browser ingress, service discovery and message delivery | Gateway routes REST to discovered services. Credential-protected Eureka registers instances. Kafka carries business traffic between services and the partner. |
+
+Candidate stack uses Java 21 and Spring Boot with layered services, Spring Cloud Gateway, Eureka, React/TypeScript/Vite, PostgreSQL per service, Redis for routing/revocation/cache and Kafka. Controllers validate and translate DTOs. Use cases own domain policies and depend on ports. Adapters handle repositories, messaging and third-party APIs. Internal and external representations are separate. The gateway enforces access controls, handles CORS and request rate limits, and defines controlled errors for unavailable destinations. Proposed starting limits are 120 requests/min per authenticated principal for ordinary API traffic and 30/min per source IP for anonymous ingress, excluding long-lived stream duration from counting. Return HTTP 429 with a retry hint. The separate five-failures-in-60-seconds account lock rule applies across local email and phone access.
+
+## 3. Deployment and failure boundaries
+
+| Machine | Proposed placement |
+|---|---|
+| 1 | CP backend group A, including one Identity and one Reviews instance and their assigned stores |
+| 2 | CP backend group B, including second Identity and Reviews instances and other CP services/stores |
+| 3 | CP frontend bundle and web server |
+| 4 | Kafka, API Gateway and service discovery, shareable with PP |
+| 5 | Shared PMS and its supporting storage |
+
+Use Docker/Compose in M2. For M1 this is a proposed topology. A second application instance protects against instance failure only while required stores and broker are reachable. Single-copy shards, the routing directory and Machine 4 can still cause partial or full unavailability. Show controlled errors in those cases. Any store replication or failover claims require a separate verified design. A mock is useful for development. The published Ultimo brief calls for actual partner integration and any assessment exception needs the lecturer’s confirmed scope.
+
+## 4. Representative design traces
+
+1. **Local login and recovery.** UI invokes an auth hook and service, then the Gateway selects an Identity instance through discovery. Identity resolves the route through Redis or the indexed directory, reads one shard, checks credentials and account lock, and issues the JWE and refresh token. Invalid credentials remain distinct from unavailable routing or login. An open breaker fails fast and probes for recovery. SSO uses the same application session rules after verified provider identity.
+2. **Search and booking.** Discovery sends customer search criteria to PP through Kafka and renders public results only. Commerce validates quantity against travellers, gets authoritative price and Premium discount, obtains authorisation and successful sandbox capture, then sends an idempotent booking request. PP reserves inventory and controls receptionist approval. An unknown outcome triggers reconciliation by order ID. No second capture follows approval. The customer sees confirmation or the actual refund outcome after the partner decision.
+3. **Review.** Review eligibility comes from PP and opens on the first day of the stay. CP checks ownership and date, then stores provider-level Overall and subcategory scores in the provider’s shard. Edits appear in subsequent on-demand aggregates. Deletion archives the review and excludes it from active reads. Repeated Kafka requests keep their correlation and query relevant shards only.
+4. **Event suggestion.** An administrator manages events. Active Premium customers favourite an individual event. CP coordinates timing with PP, consumes its correlated suggestion, checks the current favourite and entitlement again, persists a notification and pushes it to that customer. The link opens city search. Both immediate cases and the published two-month example need evidence. Treat the general calendar rule as a joint decision because the SRS example yields 11 February for a 12 April start.
+
+## 5. Quality rationale and trade-offs
+
+| Quality | Two advantages | Two limitations and mitigation |
+|---|---|---|
+| Maintainability | Commerce owns all CP payment state, so checkout changes have one primary boundary. UI, hooks and service layers separate presentation changes from transport. | Commerce spans Premium and bookings, so limit shared domain policies. Multiple services increase operational effort, so version shared contracts and document ownership. |
+| Extensibility | Payment and PP adapters can evolve behind ports. Headless result and action logic supports differently rendered routes. | Kafka schema changes require compatibility checks with PP. Overgeneralised hooks are hard to use, so require two concrete consumers before abstracting. |
+| Resilience | Identity breaker bounds the impact of unavailable instances. Outbox and deduplication protect delivery after retries. | Machine 4 is shared infrastructure and can fail for both teams. Duplicate instances cannot read failed single-copy shards, so return controlled errors and verify recovery separately. |
+| Scalability | Provider-based review sharding targets the relevant partitions. Discovery and Reviews can scale independently from Commerce. | Popular providers and country-based account placement can skew load. Broker and shared gateway capacity limit all services, so measure partitions and ingress independently. |
+| Security | JWE, short-lived sessions and revocation limit token exposure. Partner scopes and per-service data access reduce disclosure. | Keys and credentials require rotation and operational ownership. Replicated entitlement and cached routes can stale, so recheck validity and version state and deny when authority cannot be established. |
+| Performance | Redis avoids repeated routing lookups. Lazy loading and scoped rating queries bound returned data. | Kafka round trips and sandbox capture increase checkout latency. Cache misses and multi-shard reports are slower, so measure per-hop timings and bound retries. |
+
+## 6. Review gates
+
+- Team accepts service ownership, C4 names, data boundaries, stack and candidate transport.
+- Provider team confirms ID formats, price/revision semantics, booking outcomes, post-release refund responsibility, review eligibility, event timing, the sub-region and both countries.
+- Both teams approve the shared model and agree the exact contract revision. The existing pull request contains typed drafts. Submission evidence and approval remain pending.
+- Each member provides attributable data-model work or substantial feedback, and records substantive contributions and review across the required areas.
+- Authors attach versioned evidence to GitHub issues and rehearse their feature traces.
+
+Sources: [Canvas Milestone 1](https://rmit.instructure.com/courses/181252/assignments/1300956), [Common Requirements v1.0](https://rmit.instructure.com/courses/181252/files/57013556?wrap=1), [Customer Portal SRS v1.0](https://rmit.instructure.com/courses/181252/files/57012602?wrap=1), [Provider Portal SRS v1.0](https://rmit.instructure.com/courses/181252/files/57012605?wrap=1), [contract PR #1](https://github.com/ISYS3462-Group8HN/api-contract/pull/1).

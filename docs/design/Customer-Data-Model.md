@@ -1,0 +1,298 @@
+# Data model
+
+Proposed Customer Portal data model. Partner-owned records and cross-subsystem references are described in the separate squad model. Each service owns its own PostgreSQL database (BE-U03). References to another service or to PP are stored as plain IDs with no foreign keys across databases. Money is stored as integer cents in USD.
+
+## Identity and Profile
+
+The account directory is a small database that only maps identifiers to shards. Account data lives in two shard databases.
+
+```mermaid
+erDiagram
+  ACCOUNT_ROUTE ||--|| CUSTOMER_ACCOUNT : "points to"
+  LOGIN_IDENTIFIER }o--|| ACCOUNT_ROUTE : "resolves to"
+  CUSTOMER_ACCOUNT ||--o| SSO_IDENTITY : "linked by"
+  CUSTOMER_ACCOUNT ||--o{ ONE_TIME_TOKEN : "receives"
+  CUSTOMER_ACCOUNT ||--o{ REFRESH_SESSION : "holds"
+  CUSTOMER_ACCOUNT ||--o| AVATAR : "has"
+
+  MIGRATION_JOURNAL {
+    uuid migration_id PK
+    uuid customer_id
+    varchar source_shard
+    varchar target_shard
+    varchar phase
+    int expected_routing_version
+  }
+  ACCOUNT_ROUTE {
+    uuid customer_id PK
+    varchar shard_id "A or B"
+    int routing_version
+    timestamptz moved_at
+  }
+  LOGIN_IDENTIFIER {
+    varchar identifier_type PK "EMAIL, PHONE, SSO"
+    varchar normalized_value PK "lowercase email, dial code + number, or issuer:subject"
+    uuid customer_id
+  }
+  CUSTOMER_ACCOUNT {
+    uuid customer_id PK
+    varchar email UK "254 max"
+    varchar dial_code
+    varchar phone_number "unique in combination with dial_code"
+    char2 country_of_residence "shard key"
+    date birthday
+    bytea passport_number_enc "nullable, encrypted"
+    varchar password_hash "nullable, Argon2id, null for SSO"
+    varchar auth_method "LOCAL, GOOGLE"
+    varchar role "CUSTOMER, ADMIN"
+    varchar status "PENDING_ACTIVATION, ACTIVE"
+    timestamptz created_at
+    int version "optimistic lock"
+  }
+  SSO_IDENTITY {
+    varchar issuer PK
+    varchar subject PK
+    uuid customer_id
+    varchar email_at_provider
+  }
+  ONE_TIME_TOKEN {
+    varchar token_hash PK
+    uuid customer_id
+    varchar purpose "ACTIVATION, PASSWORD_RESET"
+    timestamptz expires_at
+    timestamptz used_at
+  }
+  REFRESH_SESSION {
+    uuid session_id PK
+    uuid customer_id
+    varchar token_hash
+    uuid family_id "reuse detection"
+    timestamptz expires_at
+    timestamptz revoked_at
+  }
+  AVATAR {
+    uuid customer_id PK
+    varchar object_key
+    int width "256"
+    int height "256"
+    int size_bytes
+  }
+```
+
+Redis keeps the short-lived pieces. The security instance holds revoked token IDs until expiry and the failed-login counter per account (five in 60 seconds, then a 15-minute lock). The cache instance maps a keyed hash of each email to its shard.
+
+### Account shard key
+
+The shard key is `country_of_residence`. Customers living in the squad's first country go to shard A, the second country to shard B, and any other country is placed by a hash of the country code. Residence is chosen once at registration and rarely changes, so most accounts never move. It also keeps each country's personal data together, which supports predictable placement without implying a data residency guarantee.
+
+Login never scans shards (CP-LOGIN-U03, U04). Email login reads the shard from Redis and falls back to the indexed `LOGIN_IDENTIFIER` table on a miss. Phone and SSO login use the same table.
+
+When a profile edit changes the shard (CP-PROFILE-U02), Identity copies the whole account to the new shard inside a migration journal, checks the copy, switches `ACCOUNT_ROUTE` and increments `routing_version` in one transaction, clears the Redis entries, and then removes the old copy only once routing and reconciliation have been verified. If anything fails before the switch, the old route stays in use.
+
+## Commerce
+
+```mermaid
+erDiagram
+  MEMBERSHIP }o--|| PAYMENT : "paid by"
+  BOOKING_ORDER ||--|| PAYMENT : "paid by"
+  BOOKING_ORDER ||--o{ CANCELLATION_REQUEST : "has"
+  PAYMENT ||--o{ PAYMENT_STEP : "records"
+  PAYMENT ||--o{ PROVIDER_EVENT : "updated by"
+
+  MEMBERSHIP {
+    uuid membership_id PK
+    uuid customer_id "indexed"
+    varchar tier "PREMIUM"
+    timestamptz started_at
+    timestamptz valid_until "started_at + 1 year"
+    uuid payment_id FK
+    timestamptz expiry_email_sent_at
+  }
+  BOOKING_ORDER {
+    uuid order_id PK
+    uuid customer_id "indexed"
+    varchar pp_booking_id "nullable until PP replies"
+    varchar provider_id
+    varchar provider_name
+    varchar room_id
+    varchar room_name
+    date check_in_date
+    date check_out_date
+    int room_quantity
+    int adults
+    int children
+    varchar membership_tier "at payment time"
+    varchar discount_policy_id "nullable"
+    int base_subtotal_cents
+    int discount_cents
+    int total_cents
+    varchar status "AWAITING_PROVIDER ... CANCELLED_BY_PROVIDER"
+    int outcome_revision
+    date stay_start_date
+    timestamptz created_at
+  }
+  PAYMENT {
+    uuid payment_id PK
+    varchar purpose "BOOKING, PREMIUM"
+    varchar stripe_intent_id UK
+    varchar status "AUTHORIZED ... REFUNDED"
+    int amount_cents
+    int refunded_cents
+    timestamptz captured_at
+  }
+  PAYMENT_STEP {
+    uuid step_id PK
+    uuid payment_id FK
+    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND"
+    varchar result "SUCCEEDED, FAILED"
+    varchar stripe_reference
+    varchar failure_code
+    timestamptz occurred_at
+  }
+  PROVIDER_EVENT {
+    varchar stripe_event_id PK "dedup"
+    uuid payment_id FK
+    varchar event_type
+    timestamptz received_at
+  }
+  CANCELLATION_REQUEST {
+    uuid request_id PK
+    uuid order_id FK
+    varchar reason
+    varchar status "REQUESTED, ACCEPTED, REJECTED"
+    int refund_cents
+    timestamptz decided_at
+  }
+```
+
+`PAYMENT_STEP` keeps one row per escrow step, so a payment can show exactly how far it got (CP-MONEY-U04).
+
+## Reviews
+
+Reviews are sharded by `provider_id` hash across two databases, so a statistics request touches only the shards of the providers asked for (CP-RATING-U02). A small index database finds a customer's own reviews without scanning.
+
+```mermaid
+erDiagram
+  REVIEW ||--o{ REVIEW_FEEDBACK : "selects"
+  FEEDBACK_OPTION ||--o{ REVIEW_FEEDBACK : "chosen as"
+  REVIEW_ELIGIBILITY ||--o| REVIEW : "allows"
+  CUSTOMER_REVIEW_INDEX }o--|| REVIEW : "locates"
+
+  REVIEW_ELIGIBILITY {
+    uuid order_id PK
+    uuid customer_id
+    varchar provider_id
+    date eligible_from "first day of stay"
+  }
+  REVIEW {
+    uuid review_id PK
+    uuid order_id UK "one review per stay"
+    varchar provider_id "shard key"
+    uuid customer_id
+    smallint overall "1-5, entered on its own"
+    smallint service "1-5"
+    smallint friendliness "1-5"
+    smallint room "1-5"
+    text comment "1000 words max"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  REVIEW_FEEDBACK {
+    uuid review_id PK
+    varchar option_code PK
+  }
+  FEEDBACK_OPTION {
+    varchar option_code PK
+    varchar category "SERVICE, FRIENDLINESS, ROOM"
+    varchar star_group "1_2_STARS, 3_STARS, 4_5_STARS"
+    varchar label
+  }
+  REVIEW_ARCHIVE {
+    uuid review_id PK
+    uuid order_id
+    varchar provider_id
+    uuid customer_id
+    jsonb snapshot "scores, feedback, comment"
+    timestamptz archived_at
+  }
+  CUSTOMER_REVIEW_INDEX {
+    uuid customer_id PK
+    uuid review_id PK
+    varchar shard_id
+  }
+```
+
+Deleting a review copies it to `REVIEW_ARCHIVE` and removes it from `REVIEW` in one transaction on the same shard (CP-RATING-S04). Seed validation ensures exactly two options per category and star group in `FEEDBACK_OPTION`, and a trigger rejects a feedback code whose star group does not match the score.
+
+## Regional Engagement
+
+```mermaid
+erDiagram
+  REGIONAL_EVENT ||--o{ FAVORITE : "receives"
+  FAVORITE ||--o| SUGGESTION_JOB : "schedules"
+  FAVORITE ||--o{ NOTIFICATION : "produces"
+
+  REGIONAL_EVENT {
+    uuid event_id PK
+    varchar name
+    text description
+    varchar city
+    char2 country
+    varchar time_zone "IANA"
+    date start_date
+    date end_date
+    int revision
+    timestamptz deleted_at
+  }
+  FAVORITE {
+    uuid favorite_id PK
+    uuid customer_id "unique with event_id"
+    uuid event_id FK
+    varchar status "ACTIVE, REMOVED"
+    timestamptz favorited_at
+  }
+  SUGGESTION_JOB {
+    uuid favorite_id PK
+    int event_revision
+    timestamptz due_at "indexed"
+    varchar status "SCHEDULED, SENT, CANCELLED"
+    timestamptz sent_at
+  }
+  NOTIFICATION {
+    uuid notification_id PK
+    uuid customer_id "indexed with created_at"
+    varchar type
+    varchar title
+    jsonb body "event, top providers, search path"
+    uuid source_message_id UK "dedup"
+    timestamptz created_at
+    timestamptz read_at
+  }
+  ENTITLEMENT {
+    uuid customer_id PK
+    varchar tier
+    timestamptz valid_until
+  }
+```
+
+`ENTITLEMENT` is a local copy built from Commerce membership events, so the Premium check does not need a call to Commerce.
+
+## Shared tables in every service
+
+| Table | Key | Purpose |
+|---|---|---|
+| `outbox` | message_id | Outgoing Kafka messages written in the same transaction as the change |
+| `inbox` | message_id | IDs of processed incoming messages, so repeats are skipped |
+| `idempotency_record` | customer_id, operation, key | First result of a write call, returned on a retry |
+
+
+## Model decisions to validate
+
+- The identity directory keeps unique normalised email, phone and provider identifier keys. Authentication and personal data live in the selected shard. Directory and shard writes use a recoverable workflow with concurrent login routed through the canonical directory version. Migration also moves session and avatar metadata and handles token lifecycle.
+- Search is a projection of PP data. Cache keys include location, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
+- The Commerce owner links payments to one purpose-specific order or subscription. Persist transaction currency, amounts, partner quote or revision and state transitions. Use stable keys and confirm the true provider result before display. Unknown PP booking state remains pending reconciliation.
+- The review eligibility snapshot is refreshed from PP evidence. Scores are independent, archived records are excluded from active statistics, and requests with no eligible entries return defined empty results. Define aggregation denominators in the contract and record agreement.
+- Event delivery is uniquely keyed by favourite, event revision and notification kind. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.
+
+Cross-subsystem candidate entities and references are in [Squad-Data-Model.md](Squad-Data-Model.md).
+
