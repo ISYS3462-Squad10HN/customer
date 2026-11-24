@@ -6,14 +6,16 @@
 [![Milestone 1](https://img.shields.io/badge/Milestone_1-2026--12--04-critical?style=flat)](https://github.com/ISYS3462-Group8HN/customer/milestone/1)
 [![Milestone 2](https://img.shields.io/badge/Milestone_2-2027--01--13-informational?style=flat)](https://github.com/ISYS3462-Group8HN/customer/milestone/2)
 
-Subsystem of the **RoomScanner** accommodation booking platform (squad org `ISYS3462-Group8HN`).
+Customer Portal subsystem of the **RoomScanner** accommodation booking platform. Team 19 is in Squad 10. GitHub links use the organisation login `ISYS3462-Group8HN`.
 Course: EEET2582/ISYS3461 — System Architecture and Design.
 
 - **Partner subsystem:** [`ISYS3462-Group8HN/provider`](https://github.com/ISYS3462-Group8HN/provider) (Provider Portal team)
 - **Shared API contract:** [`ISYS3462-Group8HN/api-contract`](https://github.com/ISYS3462-Group8HN/api-contract) — separate squad repo per TW-S02/TW-S06
-- **Backend architecture target:** Ultimo — microservices (BE-U01…U09): Kafka inter-service comms, database-per-service, account & review sharding, Redis, API Gateway, service discovery, rate limiting, circuit breakers, escrow payments
+- **Backend architecture target:** Ultimo microservices (BE-U01…U09) with Kafka, database per service, account and review sharding, Redis, API Gateway, service discovery, rate limiting and circuit breakers.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
-- **Integration transport:** Kafka request/response per INT-U01…U03 (correlated channels, resend on failure); Partner Adapter + mocks where PP implements a lower level (lecturer-approved)
+- **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
+
+Squad 10 will choose two operating countries for Milestone 2. Customer Portal aims for maximum effort, including attempts at the three announced bonuses: escrow, two-month favourite notification timing and full-text search. See the [requirements coverage](docs/design/Requirements-Coverage.md).
 
 ## Milestones
 
@@ -51,7 +53,7 @@ Project Board stages: `Product Backlog → Sprint Backlog → In-Progress → Re
 
 ## Repository strategy
 
-This repository holds the complete Customer Portal subsystem: one directory per microservice, one frontend, and shared deployment infrastructure (decision record: [ADR-001](docs/decisions/ADR-001-team-monorepo.md)). Each service directory is an independently deployable unit with its own Dockerfile, database connection string, and bounded context — satisfying BE-U01…U03 and DEP-M02 regardless of repository layout, which the Common Requirements leave to the team (TW-S02 requires only the org-level organization: `customer` + `provider` + `api-contract`).
+This team monorepo will hold a directory per independently deployable microservice, the frontend and deployment infrastructure. [ADR-001](docs/decisions/ADR-001-team-monorepo.md) records the repository decision. The directories below are placeholders. The [design report](docs/design/Design-Report.md) proposes five business services, with the final split tracked in [issue #5](https://github.com/ISYS3462-Group8HN/customer/issues/5).
 
 ## Repository layout
 
@@ -69,7 +71,7 @@ customer/
 │   ├── service-discovery/             ← instance registry with credentials (BE-U06/U07)
 │   ├── identity-service/              ← accounts, SSO, sessions, sharding (CP 2.1–2.3)
 │   ├── booking-coordination-service/  ← search orchestration + booking requests (CP 2.4, 2.7)
-│   ├── payment-service/               ← escrow + Premium membership (CP-MONEY-U01…U04, CP-SUB)
+│   ├── payment-service/               ← booking payments and Premium membership
 │   ├── review-service/                ← reviews, statistics, sharding (CP 2.6)
 │   ├── event-service/                 ← events, favorites, notifications (CP 2.5)
 │   └── partner-adapter/               ← PP/PMS integration + mocks (INT-U01…U03)

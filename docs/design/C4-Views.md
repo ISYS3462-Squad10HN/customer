@@ -54,7 +54,7 @@ flowchart TB
   EN --> END
   RV --> RVD
   K <-->|"Kafka request/reply and events"| PP
-  K <-->|"Proposed authorised Kafka exchange"| PMS
+  K <-->|"Kafka: partner listings and agreed cross-squad operations"| PMS
   CO -->|"HTTPS"| STRIPE
   ID -->|"OpenID Connect"| GOOGLE
   ID & CO & EN -->|"SMTP"| MAIL
@@ -65,8 +65,8 @@ flowchart TB
 | API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, routes through Eureka, opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Resilience4j | REST, SSE |
 | Service registry | Keeps the list of healthy instances. Every service registers and sends heartbeats; clients must authenticate to register or read. These arrows are left out of the diagram to keep it readable | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
-| Discovery | Turns browser searches into Kafka requests to PP and caches result pages for 60 seconds | Spring Boot | REST in, Kafka to PP |
-| Commerce | Premium purchase and expiry, checkout, escrow steps, cancellations, booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
+| Discovery | Requests the local catalogue from PP and published partner listings from PMS; caches result pages for 60 seconds | Spring Boot | REST in, Kafka to PP and PMS |
+| Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
 | Kafka broker | Carries every service-to-service and partner message | Apache Kafka | Kafka |
@@ -129,7 +129,7 @@ Inside two backend services and two frontend components. Containers outside the 
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout with escrow, cancellation and the booking history. External system: Stripe. Partner: Provider Portal.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe. Partner: Provider Portal. The held-funds and release steps describe the optional escrow variant. The standard payment, return-payout and booking states still need a shared contract.
 
 ```mermaid
 flowchart TB
@@ -194,7 +194,7 @@ flowchart TB
 
 ## Backend 2: Regional Engagement service
 
-Handles events, favorites, the two-month timing, suggestion delivery and notifications. External system: email. Partner: Provider Portal.
+Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. This draft includes the optional two-month scheduler. Confirm the Provider event exchange before implementing the required favourite-to-notification flow.
 
 ```mermaid
 flowchart TB
@@ -204,7 +204,7 @@ flowchart TB
     FC["Favorite controller<br/>REST, Premium only"]
     NC["Notification controller<br/>REST and SSE"]
     EP["Entitlement policy<br/>Premium and admin checks"]
-    SCH["Favorite scheduler<br/>cutoff = event start minus two calendar months minus one day"]
+    SCH["Optional bonus scheduler<br/>two-month notification timing"]
     JOB["Due-job runner<br/>every minute"]
     SC["Suggestion consumer<br/>dedicated consumer group"]
     RC["Recipient check<br/>still Premium, still favorite, same event revision"]

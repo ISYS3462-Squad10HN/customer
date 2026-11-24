@@ -4,7 +4,7 @@
 > Fill every section; keep it in this folder and link it from the submission.
 
 ## 1. Project summary
-RoomScanner Customer Portal: customers find accommodation providers, browse rooms, book and pay (Ultimo escrow), rate providers, and receive Premium regional-event notifications. Squad sub-region: **to be recorded** (assigned sub-region and two service countries, pending squad confirmation). Cross-ecosystem: shared PMS with a partnered squad (separate agreement).
+RoomScanner Customer Portal lets customers find accommodation, book and pay, review stays, and receive Premium regional-event notifications. Squad 10 will choose two operating countries for Milestone 2. The shared PMS supports cross-squad discovery and booking under a separate agreement.
 
 ## 2. Team and roles
 | Full name | GitHub username | Role | Contribution areas (TW-S07) |
@@ -12,10 +12,10 @@ RoomScanner Customer Portal: customers find accommodation providers, browse room
 | | | | data model / architecture / UX-UI / report / FE-BE |
 
 ## 3. Architecture selection
-Backend: **Ultimo microservices** (BE-U01…U09) — Kafka, database-per-service, sharding, Redis, API Gateway, service discovery, rate limiting, circuit breakers, escrow.
+Backend target: **Ultimo microservices** (BE-U01…U09), with Kafka, database-per-service, sharding, Redis, a gateway, service discovery, rate limiting and circuit breakers.
 Frontend: **Ultimo headless components** (FE-U01/U02) on React (FE-L01…L05 layer rules apply).
 Repository structure: single team repository with per-service separation — [ADR-001](../decisions/ADR-001-team-monorepo.md).
-Integration: Kafka request/response (INT-U01…U03) via the partner adapter; lecturer-approved mocks for partner functionality outside PP's implemented scope, recorded in the API contract.
+Integration: Kafka request/reply (INT-U01…U03) for applicable exchanges. Each portal team selects its own stack and effort. CP targets maximum effort and will provide contract-compatible mock APIs for higher-tier functions PP cannot supply. The two squads agree their own PMS interfaces and adaptation plan separately.
 
 ## 4. Milestones and schedule
 | Date | Milestone / checkpoint |

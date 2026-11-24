@@ -1,13 +1,14 @@
 # RoomScanner Customer Portal • Milestone 1 design report
 
-**Team 19 · ISYS3462-Group8HN · Proposed baseline for team review**  
+**Team 19 · Squad 10 · Proposed baseline for team review**
+
 **Milestone deadline:** 4 December 2026, 18:00 Vietnam time
 
 ## 1. Scope and acceptance
 
-RoomScanner lets customers find, book and review accommodation shared by Provider Portal (PP). Customer Portal (CP) owns customer accounts, Premium membership, event favourites and notifications, customer payment records, and provider reviews and rating calculations. PP is authoritative for catalogue, availability, reservations, receptionist decisions, stay eligibility and room discount policies. The shared Property Management System (PMS) supports authorised cross-squad exchange. The assigned sub-region, two operating countries and PMS scope require squad confirmation.
+RoomScanner lets customers find, book and review accommodation shared by Provider Portal (PP). Customer Portal (CP) owns customer accounts, Premium membership, event favourites and notifications, customer payment records, and provider reviews and rating calculations. PP is authoritative for catalogue, availability, reservations, receptionist decisions, stay eligibility and room discount policies. Squad 10 selects two operating countries for Milestone 2 under the lecturer's group formation announcement. The choices are pending.
 
-We target Ultimo for backend, frontend and integration. The design retains applicable lower-tier features such as local activation, account lockout and booking notification, and applies explicit replacements for JWE, sandbox escrow and Kafka integration. The [requirements coverage](Requirements-Coverage.md) traces design and assessment evidence, including failure cases. The [six C4 views](C4-Views.md) and [Customer Portal data model](Customer-Data-Model.md) form the design baseline with this report. The [squad data model](Squad-Data-Model.md) is ready for PP comparison and review.
+We target Ultimo for backend, frontend and integration. We will also attempt escrow, two-month favourite notification timing and full-text search, which the lecturer moved to bonus scope. The design retains applicable lower-tier features such as local activation, account lockout and booking notification. The [requirements coverage](Requirements-Coverage.md) records the required behaviours and the parts awaiting partner agreement. The [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [candidate squad data model](Squad-Data-Model.md) are open for review.
 
 ## 2. Architecture decision
 
@@ -18,9 +19,9 @@ Use the five bounded contexts defined in the current [API contract baseline](htt
 | CP boundary | Owns | Interactions |
 |---|---|---|
 | Identity and Profile | Accounts, identifier routes, sessions, profile and avatar | REST through Gateway, Google OIDC, email and Redis. Kafka only for inter-service exchanges. |
-| Discovery | Search request mapping and short-lived search cache | REST from Gateway, Kafka to PP. PP owns availability, FTS, policies and rooms. |
-| Commerce | CP order and payment ledger, Premium validity and escrow state | Stripe sandbox HTTPS, PP booking Kafka request/reply and outcomes, internal Kafka membership and booking events. PP decides approval or cancellation. |
-| Regional Engagement | Event definitions, favourites, suggestions, customer inbox | Consumes Commerce entitlement events and PP suggestions via Kafka. Delivers authorised real-time updates and uses email where designed. |
+| Discovery | Search request mapping and short-lived search cache | REST from Gateway, Kafka to PP for its catalogue and to the shared PMS for authorised cross-squad discovery. PP owns availability, policies and rooms. |
+| Commerce | CP order and payment ledger, payment outcomes and Premium validity | Stripe sandbox HTTPS, PP booking Kafka request/reply and outcomes, internal Kafka membership and booking events. PP decides approval or cancellation. Escrow is a bonus design. |
+| Regional Engagement | Event definitions, favourites, suggestions, customer inbox | Consumes Commerce entitlement events and receives PP suggestions over the agreed partner path. Delivers authorised real-time updates and uses email where designed. |
 | Reviews | Provider-level reviews, archive and aggregated statistics | Kafka receives PP eligibility and statistic requests. Queries relevant shards. PMS-facing data requires a separately agreed scope. |
 | Infrastructure | Browser ingress, service discovery and message delivery | Gateway routes REST to discovered services. Credential-protected Eureka registers instances. Kafka carries business traffic between services and the partner. |
 
@@ -36,14 +37,19 @@ Candidate stack uses Java 21 and Spring Boot with layered services, Spring Cloud
 | 4 | Kafka, API Gateway and service discovery, shareable with PP |
 | 5 | Shared PMS and its supporting storage |
 
-Use Docker/Compose in M2. For M1 this is a proposed topology. A second application instance protects against instance failure only while required stores and broker are reachable. Single-copy shards, the routing directory and Machine 4 can still cause partial or full unavailability. Show controlled errors in those cases. Any store replication or failover claims require a separate verified design. A mock is useful for development. The published Ultimo brief calls for actual partner integration and any assessment exception needs the lecturer’s confirmed scope.
+Use Docker Compose in M2. A second application instance protects against instance failure only while the required stores and broker are reachable. Single-copy shards, the routing directory and Machine 4 can still cause partial or full unavailability. Show controlled errors in those cases. Verify any additional store failover separately.
+
+The lecturer clarified that each portal is assessed separately and may choose its own stack and effort level. Use the real PP interface for capabilities PP supplies. For higher-tier gaps, demonstrate CP through a standalone contract-compatible mock. The shared integration matrix must identify the real, adapted and mocked exchange paths, the side responsible for each, and the demo evidence available.
+
+The shared PMS is external to both portals. CP retrieves listings from the partner squad through PMS, while PP publishes eligible rooms. The squads agree how to adapt their systems and APIs, route cross-squad booking and availability requests, and authorise operations and fields. Milestone 1 evidence is a separate PMS contract, with a copy held by each squad. The [lecturer's PMS answers](https://github.com/8Knights-Squad-System-Architecture/pms-master/pull/1) record a mock option when the other squad is late.
 
 ## 4. Representative design traces
 
 1. **Local login and recovery.** UI invokes an auth hook and service, then the Gateway selects an Identity instance through discovery. Identity resolves the route through Redis or the indexed directory, reads one shard, checks credentials and account lock, and issues the JWE and refresh token. Invalid credentials remain distinct from unavailable routing or login. An open breaker fails fast and probes for recovery. SSO uses the same application session rules after verified provider identity.
-2. **Search and booking.** Discovery sends customer search criteria to PP through Kafka and renders public results only. Commerce validates quantity against travellers, gets authoritative price and Premium discount, obtains authorisation and successful sandbox capture, then sends an idempotent booking request. PP reserves inventory and controls receptionist approval. An unknown outcome triggers reconciliation by order ID. No second capture follows approval. The customer sees confirmation or the actual refund outcome after the partner decision.
+2. **Search and booking.** Discovery sends city, keyword and filters to PP and renders paginated public results. Commerce validates quantity against travellers, gets the authoritative price and Premium discount, and sends an idempotent booking request after successful sandbox payment. PP reserves inventory and controls receptionist approval. An unknown outcome triggers reconciliation by order ID. Approval makes no second charge. The customer sees confirmation or the actual cancellation and return outcome. CP and PP still need to agree the standard sandbox payment and provider return-payout contract.
 3. **Review.** Review eligibility comes from PP and opens on the first day of the stay. CP checks ownership and date, then stores provider-level Overall and subcategory scores in the provider’s shard. Edits appear in subsequent on-demand aggregates. Deletion archives the review and excludes it from active reads. Repeated Kafka requests keep their correlation and query relevant shards only.
-4. **Event suggestion.** An administrator manages events. Active Premium customers favourite an individual event. CP coordinates timing with PP, consumes its correlated suggestion, checks the current favourite and entitlement again, persists a notification and pushes it to that customer. The link opens city search. Both immediate cases and the published two-month example need evidence. The current contract sets the cutoff to the event start minus two calendar months minus one day in the event time zone. This gives 11 February for a 12 April start. PP still needs to confirm the shared interpretation.
+4. **Event suggestion.** An administrator manages events. Active Premium customers favourite an individual event. CP sends the favourite and city, consumes PP's suggestion, checks the current favourite and entitlement again, persists a notification and pushes it to that customer. The link opens city search. The partner transport needs agreement in light of the bonus announcement. The two-month scheduler is an optional extension.
+5. **Cross-squad discovery.** Discovery issues a broker request to PMS for published partner listings and renders only the fields authorised by the two-squad contract. The contract must define source-aware listing identifiers, booking ownership, availability freshness and behaviour when PMS is unavailable.
 
 ## 5. Quality rationale and trade-offs
 
@@ -59,7 +65,8 @@ Use Docker/Compose in M2. For M1 this is a proposed topology. A second applicati
 ## 6. Review gates
 
 - Team reviews the service ownership, C4 names, data boundaries, stack and transport described by the current baseline.
-- Provider team confirms ID formats, price/revision semantics, booking outcomes, post-release refund responsibility, review eligibility, event timing, the sub-region and both countries.
+- Both portal teams agree ID formats, pricing and revisions, booking outcomes, standard payment and return ownership, review eligibility, event transport and the two operating countries.
+- Both squads agree PMS discovery and booking paths, publish copies of the same PMS contract, and align the report, data models and diagrams with it. Track the work in [issue #31](https://github.com/ISYS3462-Group8HN/customer/issues/31).
 - Both teams approve the shared model and agree the exact contract revision. The existing pull request contains typed drafts. Submission evidence and approval remain pending.
 - Each member provides attributable data-model work or substantial feedback, and records substantive contributions and review across the required areas.
 - Authors attach versioned evidence to GitHub issues and rehearse their feature traces.
