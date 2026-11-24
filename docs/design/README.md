@@ -4,6 +4,8 @@ Milestone 1 (2026-12-04 18:00). Evidence required by M1-D01/D02, M1-P01…P04, A
 
 [Review findings and verification](M1-Review-2026-11-24.md) · [Requirements coverage](Requirements-Coverage.md)
 
+[UX wireframes](UX-Wireframes.md) · [Interview walkthrough](Interview-Walkthrough.md) · [Submission readiness](M1-Submission-Readiness.md)
+
 - [ ] **Design report** covering entities, relationships and feature coverage. Written interview rationale can support the report.
 - [ ] **Complete data model** — every CP feature mapped to entities/relationships (registration, login/session, profile, search, premium/events, reviews/ratings, bookings/payments, sharding layout, Redis routing keys)
 - [ ] **1 backend container diagram** — microservices, Kafka, API Gateway, service discovery, Redis, databases (per-service), PP boundary, SSO provider, payment gateway, PMS

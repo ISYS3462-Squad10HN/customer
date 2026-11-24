@@ -15,7 +15,7 @@ Course: EEET2582/ISYS3461 — System Architecture and Design.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
 - **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
 
-Squad 10 will choose two operating countries for Milestone 2. Customer Portal aims for maximum effort, including attempts at the three announced bonuses: escrow, two-month favourite notification timing and full-text search. See the [requirements coverage](docs/design/Requirements-Coverage.md).
+Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal targets Ultimo and will attempt escrow, two-month favourite notification timing and full-text search as bonuses. See the [requirements coverage](docs/design/Requirements-Coverage.md).
 
 ## Milestones
 
@@ -33,11 +33,13 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 
 | Full name | GitHub username | Primary role |
 |---|---|---|
-| | | |
-| | | |
-| | | |
-| | | |
-| | | |
+| Ngo Huy Hai Nam | [`ncpz`](https://github.com/ncpz) | Repository setup and CP contract co-owner |
+| Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design draft and CP contract co-owner |
+| Lê Khôi (GitHub display name) | [`khoile4058565`](https://github.com/khoile4058565) | Confirm Canvas name and role |
+| Full name pending confirmation | [`mpe1903`](https://github.com/mpe1903) | Reviewed and merged the CP contract baseline |
+| Full name pending confirmation | [`s4045608`](https://github.com/s4045608) | Confirm Canvas name and role |
+
+The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group8HN/customer/issues/3).
 
 Each member must produce recognizable deliverables or substantial feedback on **all** of: data model, system architecture, UX/UI design, technical report, and development (TW-S07).
 

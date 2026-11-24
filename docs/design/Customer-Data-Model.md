@@ -83,7 +83,7 @@ Redis keeps the short-lived pieces. The security instance holds revoked token ID
 
 ### Account shard key
 
-The shard key is `country_of_residence`. Customers living in the squad's first country go to shard A, the second country to shard B, and any other country is placed by a hash of the country code. Residence is chosen once at registration and rarely changes, so most accounts never move. It also keeps each country's personal data together, which supports predictable placement without implying a data residency guarantee.
+The proposed shard key is `country_of_residence`. Accounts with Japan (`JP`) as their residence go to shard A. Accounts with South Korea (`KR`) as their residence go to shard B. For other supported residence countries, a stable hash of the country code selects the shard. A profile change can move an account, while a customer can search and book rooms in either operating country.
 
 Login never scans shards (CP-LOGIN-U03, U04). Email login reads the shard from Redis and falls back to the indexed `LOGIN_IDENTIFIER` table on a miss. Phone and SSO login use the same table.
 
@@ -185,6 +185,8 @@ erDiagram
     uuid customer_id
     varchar provider_id
     date eligible_from "first day of stay"
+    int reservation_revision "latest accepted PP revision"
+    varchar status "ELIGIBLE, REVOKED"
   }
   REVIEW {
     uuid review_id PK
@@ -226,6 +228,8 @@ erDiagram
 
 Deleting a review copies it to `REVIEW_ARCHIVE` and removes it from `REVIEW` in one transaction on the same shard (CP-RATING-S04). Seed validation ensures exactly two options per category and star group in `FEEDBACK_OPTION`, and a trigger rejects a feedback code whose star group does not match the score.
 
+Proposed eligibility rule for review: apply the latest confirmed reservation outcome and revoke eligibility on cancellation. Retain the cancellation revision so an older outcome cannot restore eligibility. Existing review and archive history stays available for audit, with visibility governed by the review policy.
+
 ## Regional Engagement
 
 ```mermaid
@@ -244,6 +248,7 @@ erDiagram
     date start_date
     date end_date
     int revision
+    int schedule_version "changes for city, time zone, dates or cancellation"
     timestamptz deleted_at
   }
   FAVORITE {
@@ -255,7 +260,8 @@ erDiagram
   }
   SUGGESTION_JOB {
     uuid favorite_id PK
-    int event_revision
+    int schedule_version
+    uuid correlation_id UK "current partner request"
     timestamptz due_at "indexed"
     varchar status "SCHEDULED, SENT, CANCELLED"
     timestamptz sent_at
@@ -279,6 +285,8 @@ erDiagram
 
 `ENTITLEMENT` is a local copy built from Commerce membership events, so the Premium check does not need a call to Commerce.
 
+The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the city, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
+
 ## Shared tables in every service
 
 | Table | Key | Purpose |
@@ -294,7 +302,7 @@ erDiagram
 - Search is a projection of PP data. Cache keys include location, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
 - The Commerce owner links payments to one purpose-specific order or subscription. Persist transaction currency, amounts, partner quote or revision and state transitions. Use stable keys and confirm the true provider result before display. Unknown PP booking state remains pending reconciliation.
 - The review eligibility snapshot is refreshed from PP evidence. Scores are independent, archived records are excluded from active statistics, and requests with no eligible entries return defined empty results. Define aggregation denominators in the contract and record agreement.
-- Event delivery checks the active favourite and event revision. The notification inbox deduplicates by source message ID. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.
+- Event delivery checks the active favourite, correlated job and schedule version. The notification inbox deduplicates by source message ID. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.
 
 Cross-subsystem candidate entities and references are in [Squad-Data-Model.md](Squad-Data-Model.md).
 

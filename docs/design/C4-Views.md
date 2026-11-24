@@ -207,7 +207,7 @@ flowchart TB
     SCH["Optional bonus scheduler<br/>two-month notification timing"]
     JOB["Due-job runner<br/>every minute"]
     SC["Suggestion consumer<br/>dedicated consumer group"]
-    RC["Recipient check<br/>still Premium, still favorite, same event revision"]
+    RC["Recipient check<br/>active Premium, active favourite, current schedule"]
     NS["Notification service<br/>inbox, SSE fan-out, email"]
     ENT["Entitlement projection<br/>from membership events"]
     REPO["Repositories<br/>events, favorites, jobs,<br/>notifications, outbox, inbox"]
@@ -248,7 +248,7 @@ flowchart TB
 | Favorite scheduler | Works out the cutoff in the event's time zone and stores the job | Java `java.time` | In-process |
 | Due-job runner | Sends requests for jobs that are due; locks rows so two instances never send twice | Spring Scheduling, `SELECT … FOR UPDATE SKIP LOCKED` | Kafka |
 | Suggestion consumer | Receives PP's top providers on the topic CP created (CP-EVENT-U02) | Spring Kafka | Kafka |
-| Recipient check | Drops suggestions for customers who lost Premium, removed the favorite, or whose event changed | Java | In-process |
+| Recipient check | Verifies the current correlated job, schedule version, favourite and entitlement before delivery | Java | In-process |
 | Notification service | Saves the notification, pushes it to open SSE streams, emails when configured | Spring Web, Jakarta Mail | SSE, SMTP |
 
 ## Frontend 1: Room Discovery business component
