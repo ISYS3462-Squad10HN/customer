@@ -201,7 +201,7 @@ flowchart TB
 
 ## Backend 2: Regional Engagement service
 
-Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. CP provisions both topics and queues a request on an eligible favourite. The bonus scheduler can defer it to the two-month trigger. PP returns up to two ranked available providers. Confirm the exact cutoff and request timing under #1.
+Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. CP provisions both topics and queues a request on an eligible favourite. The bonus scheduler can defer it to the published two-month cutoff. PP returns up to two ranked available providers. Verify the timing fixture end to end under #1.
 
 ```mermaid
 flowchart TB
