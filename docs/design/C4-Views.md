@@ -20,7 +20,7 @@ flowchart TB
     K[("Kafka broker<br/>KRaft, SASL/SCRAM")]
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
     SEC[("Security Redis<br/>revoked tokens, login failures")]
-    CACHE[("Cache Redis<br/>email-to-shard routes, search pages")]
+    CACHE[("Cache Redis<br/>email-to-shard routes, Kafka reply cache")]
     COD[("Commerce DB<br/>PostgreSQL")]
     END[("Engagement DB<br/>PostgreSQL")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
@@ -43,7 +43,7 @@ flowchart TB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
   ID -->|"Cache shard routes · Redis"| CACHE
   ID -->|"Store processed avatars · S3 API"| OBJ
-  DS -->|"Cache public search pages · Redis"| CACHE
+  DS & CO -->|"Read short-lived Kafka replies · Redis"| CACHE
   CO -->|"Store orders and payments · JDBC"| COD
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
@@ -59,7 +59,7 @@ flowchart TB
 | API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, routes through Eureka, opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Resilience4j | REST, SSE |
 | Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
-| Discovery | Requests the local catalogue from PP and published partner listings from PMS; caches result pages for 60 seconds | Spring Boot | REST in, Kafka to PP and PMS |
+| Discovery | Requests local search pages from PP, which owns their cache, and published partner listings from PMS | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
@@ -123,7 +123,7 @@ Inside two backend services and two frontend components. Containers outside the 
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox. Partner: Provider Portal. Standard checkout uses a direct customer-to-provider sandbox payment and submits the booking after verified payment success. CP displays the outcome of any separate return payout initiated by PP. The bonus escrow variant has its own release and refund workflow. Final partner payloads and payment ownership are tracked in #1.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox. Partner: Provider Portal. Standard checkout uses a direct customer-to-provider sandbox payment and submits the booking after verified payment success. PP holds inventory while awaiting receptionist approval, independent of quote validity. CP displays the outcome of any separate return payout initiated by PP. The bonus escrow variant has its own release and refund workflow. Final partner payloads are tracked in #1.
 
 ```mermaid
 flowchart TB
@@ -158,7 +158,7 @@ flowchart TB
   WH -->|"Reconcile booking payment"| PAY
   WH -->|"Reconcile membership payment"| MS
   WH -->|"Reconcile escrow event when enabled"| ES
-  CK -->|"Get authoritative price"| PPA
+  CK -->|"Get current price and validate quote"| PPA
   CK -->|"Persist order ID and quote"| REPO
   CK -->|"Start standard payment when escrow is off"| PAY
   CK -->|"Start bonus path when enabled"| ES
@@ -175,7 +175,7 @@ flowchart TB
   OH -->|"Apply bonus release or refund if enabled"| ES
   OH -->|"Persist PP outcome and standard return status"| REPO
   PPA -->|"Record request and reconciliation state"| REPO
-  PPA -->|"Send and correlate booking requests · Kafka"| K
+  PPA -->|"Send booking requests and reconcile by order ID · Kafka"| K
   REPO -->|"Read and write Commerce records · JDBC"| DB
   OB -->|"Read pending outbox and mark publication · JDBC"| DB
   OB -->|"Publish booking and membership events · Kafka"| K
@@ -201,7 +201,7 @@ flowchart TB
 
 ## Backend 2: Regional Engagement service
 
-Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. The core path queues the suggestion on an eligible favourite. The bonus scheduler can defer it to the two-month trigger. Confirm the Provider event exchange under #1.
+Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. CP provisions both topics and queues a request on an eligible favourite. The bonus scheduler can defer it to the two-month trigger. PP returns up to two ranked available providers. Confirm the exact cutoff and request timing under #1.
 
 ```mermaid
 flowchart TB

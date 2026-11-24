@@ -96,7 +96,7 @@ The directory enforces the identifier-to-route foreign key in its own database. 
 ```mermaid
 erDiagram
   MEMBERSHIP }o--|| PAYMENT : "paid by"
-  BOOKING_ORDER ||--|| PAYMENT : "paid by"
+  BOOKING_ORDER o|--o{ PAYMENT : "has attempts"
   BOOKING_ORDER ||--o{ CANCELLATION_REQUEST : "has"
   PAYMENT ||--o{ PAYMENT_STEP : "records"
   PAYMENT ||--o{ PROVIDER_EVENT : "updated by"
@@ -125,9 +125,12 @@ erDiagram
     int children
     varchar membership_tier "at payment time"
     varchar discount_policy_id "nullable"
-    int base_subtotal_cents
-    int discount_cents
-    int total_cents
+    varchar pp_quote_ref "when supplied by PP"
+    timestamptz quote_expires_at "when supplied by PP"
+    char currency_code
+    bigint base_subtotal_minor
+    bigint discount_minor
+    bigint total_minor
     varchar status "AWAITING_PROVIDER ... CANCELLED_BY_PROVIDER"
     int outcome_revision
     date review_eligible_from "nullable, set by PP and separate from check-in"
@@ -135,19 +138,24 @@ erDiagram
   }
   PAYMENT {
     uuid payment_id PK
+    uuid order_id FK "nullable for Premium"
     varchar purpose "BOOKING, PREMIUM"
+    varchar mode "DIRECT, ESCROW"
+    varchar idempotency_key UK
     varchar stripe_intent_id UK
     varchar status "AUTHORIZED ... REFUNDED"
-    int amount_cents
-    int refunded_cents
+    char currency_code
+    bigint amount_minor
     timestamptz captured_at
   }
   PAYMENT_STEP {
     uuid step_id PK
     uuid payment_id FK
-    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND"
-    varchar result "SUCCEEDED, FAILED"
-    varchar stripe_reference
+    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, RETURN_PAYOUT"
+    varchar action_id "stable deduplication key for partner action"
+    varchar result "PENDING, SUCCEEDED, FAILED"
+    bigint amount_minor
+    varchar sandbox_reference
     varchar failure_code
     timestamptz occurred_at
   }
@@ -162,12 +170,11 @@ erDiagram
     uuid order_id FK
     varchar reason
     varchar status "REQUESTED, ACCEPTED, REJECTED"
-    int refund_cents
     timestamptz decided_at
   }
 ```
 
-`PAYMENT_STEP` keeps one row per escrow step, so a payment can show exactly how far it got (CP-MONEY-U04).
+Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each escrow action (CP-MONEY-U04) and the separate standard return payout, with the latest confirmed result and reference. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
 
 ## Reviews
 
