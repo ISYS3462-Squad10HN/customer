@@ -1,13 +1,10 @@
 # Six assessed C4 views
 
-Proposed Customer Portal baseline. The two container views show runtime structure. Each of the four component views opens one scope. Arrows crossing the scope connect to adjacent containers or external systems. See the design report for shared decisions and operational limits.
-
-
-The backend and frontend are separate systems on separate machines. Neither is embedded in the other.
+Proposed Customer Portal baseline. The two container views show applications and data stores. Each component view opens the named service or frontend component package. The outlined frame marks its scope. Rounded data-store symbols identify storage or the Kafka broker. Boxes outside the frame show callers, adjacent components or containers, and external systems. Arrows point from the caller, publisher or dependency to its destination. Each connection labels its purpose and the protocol where it crosses processes. The deployment table records machine placement separately.
 
 ## Backend container diagram
 
-Everything inside the boundary belongs to Customer Portal. Provider Portal, the PMS and the external services are shown as single boxes.
+The boundary covers the CP backend and its supporting infrastructure. Provider Portal, PMS, Stripe, Google and the mail service are external systems. The shared Kafka connection shows the proposed Ultimo path with a contract-compatible mock for gaps in the real Provider service. Each Spring Boot service registers and sends heartbeats to Eureka over HTTP with credentials.
 
 ```mermaid
 flowchart TB
@@ -37,33 +34,30 @@ flowchart TB
 
   WEB -->|"HTTPS REST, SSE"| GW
   STRIPE -->|"HTTPS signed webhook"| GW
-  GW -->|"Lookup healthy instances"| SD
-  GW -->|"REST to discovered instance"| ID
-  GW -->|"REST to discovered instance"| DS
-  GW -->|"REST to discovered instance"| CO
-  GW -->|"REST/SSE via discovered instance"| EN
-  GW -->|"REST to discovered instance"| RV
-  GW -->|"Check revocation"| SEC
-  ID & DS & CO & EN & RV <-->|"Kafka"| K
-  ID --> IDDB
-  ID --> SEC
-  ID --> CACHE
-  ID --> OBJ
-  DS --> CACHE
-  CO --> COD
-  EN --> END
-  RV --> RVD
-  K <-->|"Kafka request/reply and events"| PP
-  K <-->|"Kafka: partner listings and agreed cross-squad operations"| PMS
-  CO -->|"HTTPS"| STRIPE
-  ID -->|"OpenID Connect"| GOOGLE
-  ID & CO & EN -->|"SMTP"| MAIL
+  GW -->|"Find healthy instances · Eureka HTTP"| SD
+  GW -->|"Route requests · REST"| ID & DS & CO & RV
+  GW -->|"Route requests and streams · REST/SSE"| EN
+  GW -->|"Check token revocation · Redis"| SEC
+  ID & DS & CO & EN & RV -->|"Publish and consume · Kafka"| K
+  ID -->|"Route and persist accounts · JDBC"| IDDB
+  ID -->|"Track login failures and revoke sessions · Redis"| SEC
+  ID -->|"Cache shard routes · Redis"| CACHE
+  ID -->|"Store processed avatars · S3 API"| OBJ
+  DS -->|"Cache public search pages · Redis"| CACHE
+  CO -->|"Store orders and payments · JDBC"| COD
+  EN -->|"Store favourites and notifications · JDBC"| END
+  RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
+  PP -->|"Exchange portal requests and outcomes · Kafka"| K
+  PMS -->|"Cross-squad listing exchange · Kafka"| K
+  CO -->|"Handle sandbox payments · HTTPS"| STRIPE
+  ID -->|"Verify Google identity · OpenID Connect over HTTPS"| GOOGLE
+  ID & CO & EN -->|"Send account and workflow mail · SMTP"| MAIL
 ```
 
 | Container | Responsibility | Technology | Talks over |
 |---|---|---|---|
 | API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, routes through Eureka, opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Resilience4j | REST, SSE |
-| Service registry | Keeps the list of healthy instances. Every service registers and sends heartbeats; clients must authenticate to register or read. These arrows are left out of the diagram to keep it readable | Eureka | HTTP |
+| Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
 | Discovery | Requests the local catalogue from PP and published partner listings from PMS; caches result pages for 60 seconds | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
@@ -81,27 +75,27 @@ flowchart TB
 
 ## Frontend container diagram
 
-The web app is a static bundle served from its own machine. It holds no secrets and talks to the backend only through the gateway.
+The frontend has two containers. The nginx server serves the static bundle on Machine 3. The SPA executes in the user's browser and calls the backend through the gateway.
 
 ```mermaid
 flowchart TB
-  U["Customer or event administrator<br/>Browser"]
-  subgraph FE["Customer Portal frontend (Machine 3)"]
+  U(["Person: customer or event administrator"])
+  subgraph FE["Customer Portal frontend"]
     NG["Static web server<br/>nginx, serves the built bundle,<br/>sets security headers"]
-    SPA["Single-page app<br/>React, TypeScript, Vite<br/>feature packages: identity, discovery, booking,<br/>membership, events, reviews, notifications<br/>session in memory, server data in TanStack Query"]
+    SPA["Browser application<br/>React, TypeScript, Vite<br/>feature packages: identity, discovery, booking,<br/>membership, events, reviews, notifications"]
   end
   GW["CP API gateway"]
   GOOGLE["Google sign-in page"]
   STRIPE["Stripe Checkout and Elements"]
   CDN["Image hosting<br/>room images, logos, avatars"]
 
-  U -->|"HTTPS"| NG
-  NG -->|"Delivers JS, CSS, HTML"| SPA
-  SPA -->|"HTTPS REST with JWE bearer"| GW
-  SPA -->|"SSE stream with JWE bearer"| GW
-  SPA -->|"Browser redirect"| GOOGLE
-  SPA -->|"Card entry in Stripe iframe"| STRIPE
-  SPA -->|"HTTPS GET"| CDN
+  U -->|"Uses the application in a browser"| SPA
+  SPA -->|"Load HTML, JS and CSS · HTTPS"| NG
+  SPA -->|"Call CP services · HTTPS REST with JWE bearer"| GW
+  SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| GW
+  SPA -->|"Start Google sign-in · HTTPS browser redirect"| GOOGLE
+  SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
+  SPA -->|"Load photos and avatars · HTTPS GET"| CDN
 ```
 
 | Container | Responsibility | Technology |
@@ -117,7 +111,7 @@ Card details go straight from the browser to Stripe's iframe, so they never touc
 |---|---|
 | 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, security Redis |
 | 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, cache Redis, MinIO |
-| 3. Frontend | nginx with the web app |
+| 3. Frontend | nginx serves the static bundle. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka, and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
 
@@ -129,7 +123,7 @@ Inside two backend services and two frontend components. Containers outside the 
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe. Partner: Provider Portal. The held-funds and release steps describe the optional escrow variant. The standard payment, return-payout and booking states still need a shared contract.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox. Partner: Provider Portal. Standard checkout uses a direct customer-to-provider sandbox payment and submits the booking after verified payment success. CP displays the outcome of any separate return payout initiated by PP. The bonus escrow variant has its own release and refund workflow. Final partner payloads and payment ownership are tracked in #1.
 
 ```mermaid
 flowchart TB
@@ -138,10 +132,11 @@ flowchart TB
     BC["Booking controller<br/>REST"]
     MC["Membership controller<br/>REST"]
     WH["Stripe webhook controller<br/>REST, signature check"]
-    CK["Checkout use case<br/>capacity check, price check, capture"]
+    CK["Checkout use case<br/>validate quantity and price, persist order"]
     CN["Cancellation use case"]
     MS["Membership use case<br/>activate, expire"]
-    ES["Escrow workflow<br/>authorize, capture, release, payout, refund"]
+    PAY["Standard checkout payment<br/>persist attempt, check sandbox outcome"]
+    ES["Bonus escrow workflow<br/>authorize, capture, release, payout, refund"]
     OH["Outcome handler<br/>revision check, dedup"]
     PA["Stripe adapter<br/>PaymentPort"]
     PPA["Provider Portal adapter<br/>ProviderPortalPort, Kafka request/reply"]
@@ -157,36 +152,48 @@ flowchart TB
 
   GW -->|"REST"| BC & MC
   GW -->|"HTTPS webhook"| WH
-  BC --> CK & CN
-  MC --> MS
-  WH --> ES
-  WH --> MS
-  CK --> PPA
-  CK --> ES
-  CN --> PPA
-  ES --> PA
-  ES --> REPO
-  MS --> REPO
-  EXP --> MS
-  OH --> ES
-  OH --> REPO
-  PPA --> REPO
-  PPA <-->|"Kafka booking reply and status"| K
-  REPO --> DB
-  OB --> K
-  K -->|"booking-outcome"| OH
-  PA -->|"HTTPS"| STRIPE
-  K <-->|"Kafka"| PP
-  K -->|"booking and membership events"| EN
+  BC -->|"Validate checkout"| CK
+  BC -->|"Request cancellation"| CN
+  MC -->|"Start membership purchase"| MS
+  WH -->|"Reconcile booking payment"| PAY
+  WH -->|"Reconcile membership payment"| MS
+  WH -->|"Reconcile escrow event when enabled"| ES
+  CK -->|"Get authoritative price"| PPA
+  CK -->|"Persist order ID and quote"| REPO
+  CK -->|"Start standard payment when escrow is off"| PAY
+  CK -->|"Start bonus path when enabled"| ES
+  PAY -->|"Persist attempt before charge and record outcome"| REPO
+  PAY -->|"Initiate or reconcile sandbox charge"| PA
+  PAY -->|"After success, request reservation"| PPA
+  CN -->|"Send customer cancellation request"| PPA
+  ES -->|"Perform supported escrow operations"| PA
+  ES -->|"Record escrow steps"| REPO
+  ES -->|"After capture, request reservation"| PPA
+  MS -->|"Initiate Premium purchase"| PA
+  MS -->|"Record membership and outbox event"| REPO
+  EXP -->|"Expire membership when due"| MS
+  OH -->|"Apply bonus release or refund if enabled"| ES
+  OH -->|"Persist PP outcome and standard return status"| REPO
+  PPA -->|"Record request and reconciliation state"| REPO
+  PPA -->|"Send and correlate booking requests · Kafka"| K
+  REPO -->|"Read and write Commerce records · JDBC"| DB
+  OB -->|"Read pending outbox and mark publication · JDBC"| DB
+  OB -->|"Publish booking and membership events · Kafka"| K
+  K -->|"Deliver booking-outcome · Kafka"| OH
+  PA -->|"Call sandbox gateway · HTTPS"| STRIPE
+  K -->|"Deliver booking requests · Kafka"| PP
+  PP -->|"Publish booking replies and outcomes · Kafka target"| K
+  K -->|"Deliver booking and membership events · Kafka"| EN
 ```
 
 | Component | Responsibility | Technology | Channel |
 |---|---|---|---|
 | Booking and membership controllers | Validate input, take the customer from the token, enforce the Idempotency-Key | Spring Web | REST |
 | Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | HTTPS webhook |
-| Checkout use case | rooms ≤ adults + children, price and discount check with PP, capture, then reservation request | Java | In-process |
-| Escrow workflow | One state machine for each payment step, so nothing is shown as paid before it is | Java | In-process |
-| Outcome handler | Applies PP decisions in revision order and starts release or refund | Spring Kafka listener | Kafka |
+| Checkout use case | Validate rooms ≤ adults + children and persist the order with the authoritative quote | Java | In-process |
+| Standard checkout payment | Persist an attempt before charging. Request the reservation after verified sandbox success. | Java | In-process |
+| Bonus escrow workflow | Track authorisation, capture, release, payout and refund for the optional flow | Java | In-process |
+| Outcome handler | Apply PP decisions in revision order. Project the actual return outcome for the standard path or invoke escrow policy. | Spring Kafka listener | Kafka |
 | Provider Portal adapter | Builds requests, waits for the correlated reply, resends on timeout | Spring Kafka | Kafka request/reply |
 | Stripe adapter | Calls Stripe with stable idempotency keys | Stripe Java SDK | HTTPS |
 | Outbox relay | Publishes rows written in the same transaction as the state change | Spring Kafka | Kafka |
@@ -194,14 +201,14 @@ flowchart TB
 
 ## Backend 2: Regional Engagement service
 
-Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. This draft includes the optional two-month scheduler. Confirm the Provider event exchange before implementing the required favourite-to-notification flow.
+Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. The core path queues the suggestion on an eligible favourite. The bonus scheduler can defer it to the two-month trigger. Confirm the Provider event exchange under #1.
 
 ```mermaid
 flowchart TB
   GW["API gateway"]
   subgraph E["Regional Engagement service"]
     EC["Event controller<br/>REST, admin role"]
-    FC["Favorite controller<br/>REST, Premium only"]
+    FC["Favourite controller<br/>REST, Premium only"]
     NC["Notification controller<br/>REST and SSE"]
     EP["Entitlement policy<br/>Premium and admin checks"]
     SCH["Optional bonus scheduler<br/>two-month notification timing"]
@@ -220,33 +227,37 @@ flowchart TB
 
   GW -->|"REST"| EC & FC
   GW -->|"REST, SSE"| NC
-  EC --> EP
-  FC --> EP
-  EP --> ENT
-  FC --> SCH
-  EC --> SCH
-  SCH --> REPO
-  JOB --> REPO
-  JOB -->|"event-suggestion.request via outbox"| K
-  K -->|"event-suggestion.reply"| SC
-  SC --> RC
-  RC --> ENT
-  RC --> NS
-  NS --> REPO
-  NS -->|"SSE"| NC
-  NS -->|"SMTP"| MAIL
-  REPO --> DB
-  K <-->|"Kafka"| PP
-  CO -->|"membership and booking events"| K
-  K --> ENT
+  EC -->|"Check administrator or reader entitlement"| EP
+  FC -->|"Check active Premium membership"| EP
+  EP -->|"Read membership snapshot"| ENT
+  EC -->|"Persist event changes"| REPO
+  FC -->|"Save favourite. Queue now if bonus timing is off."| REPO
+  FC -->|"Calculate a bonus due date when enabled"| SCH
+  EC -->|"Recalculate bonus due date on material edits"| SCH
+  SCH -->|"Store or supersede the scheduled job"| REPO
+  JOB -->|"Load eligible jobs and enqueue request"| REPO
+  JOB -->|"Publish event-suggestion.request via outbox · Kafka"| K
+  K -->|"Deliver event-suggestion.reply · Kafka"| SC
+  SC -->|"Correlate reply and recheck recipient"| RC
+  RC -->|"Check current entitlement"| ENT
+  RC -->|"Read current favourite and schedule"| REPO
+  RC -->|"Pass valid suggestion for notification"| NS
+  NS -->|"Store inbox item and deduplication key"| REPO
+  NC -->|"Read inbox and subscribe to live updates"| NS
+  NS -->|"Send configured email · SMTP"| MAIL
+  REPO -->|"Persist events, favourites and inbox · JDBC"| DB
+  K -->|"Deliver event and city context · Kafka"| PP
+  PP -->|"Publish correlated suggestions · Kafka target"| K
+  CO -->|"Publish membership and booking events · Kafka"| K
+  K -->|"Deliver membership changes · Kafka"| ENT
 ```
 
 | Component | Responsibility | Technology | Channel |
 |---|---|---|---|
 | Event, favorite and notification controllers | Admin CRUD, Premium-only favorites, inbox and live stream | Spring Web | REST, SSE |
 | Entitlement policy and projection | Answers "is this customer Premium right now" from a local copy of membership events | Java, Spring Kafka | Kafka |
-| Favorite scheduler | Works out the cutoff in the event's time zone and stores the job | Java `java.time` | In-process |
-| Due-job runner | Sends requests for jobs that are due; locks rows so two instances never send twice | Spring Scheduling, `SELECT … FOR UPDATE SKIP LOCKED` | Kafka |
+| Bonus scheduler | Works out the cutoff in the event's time zone and stores the job | Java `java.time` | In-process |
+| Due-job runner | Claims due jobs and writes a durable request. Retries use the same idempotency key. | Spring Scheduling, PostgreSQL, Spring Kafka | JDBC, Kafka |
 | Suggestion consumer | Receives PP's top providers on the topic CP created (CP-EVENT-U02) | Spring Kafka | Kafka |
 | Recipient check | Verifies the current correlated job, schedule version, favourite and entitlement before delivery | Java | In-process |
 | Notification service | Saves the notification, pushes it to open SSE streams, emails when configured | Spring Web, Jakarta Mail | SSE, SMTP |
@@ -268,25 +279,28 @@ flowchart TB
   HP["Headless paged results<br/>usePagedResults"]
   HS["Headless selection<br/>useMultiSelect"]
   HTTP["Shared HTTP client<br/>GET, POST, PUT, PATCH, DELETE"]
+  STATE["Shared state layer<br/>in-memory Zustand session"]
   GW["CP API gateway"]
 
-  SP --> FB
-  SP --> UH
-  PR --> RH
-  FB --> HS
-  UH --> HP
-  HP -->|"injected loader"| SV
-  RH --> SV
-  SV --> HTTP
-  HTTP -->|"HTTPS GET /providers/search, /providers/{id}/rooms"| GW
+  SP -->|"Renders filters"| FB
+  SP -->|"Uses search behaviour"| UH
+  PR -->|"Uses room query behaviour"| RH
+  FB -->|"Uses selectable filter behaviour"| HS
+  UH -->|"Reads view-relevant session state"| STATE
+  UH -->|"Configures paging with a loader"| HP
+  UH -->|"Supplies the loader callback"| SV
+  RH -->|"Loads room data"| SV
+  SV -->|"Sends typed request through shared client"| HTTP
+  HTTP -->|"HTTPS GET /providers/search, /providers/{providerId}/rooms"| GW
 ```
 
-| Component | Layer | Responsibility |
+| Component | Layer and technology | Responsibility |
 |---|---|---|
-| SearchPage, ProviderRoomsPage, FilterBar | UI | Rendering and user input only. Responsive grid for desktop and mobile (CP-SEARCH-M03) |
-| useProviderSearch, useProviderRooms | Hook | Keep filters in the URL, call the service, expose loading, empty, error and data states |
-| discoveryService | Service | The only code that knows the endpoint paths and response shapes |
-| Shared HTTP client | Service | One helper for all REST verbs; adds the token, refreshes on 401 once, maps errors |
+| SearchPage, ProviderRoomsPage, FilterBar | UI, React and TypeScript | Render and handle user input. Use a responsive grid (CP-SEARCH-M03). |
+| useProviderSearch, useProviderRooms | Hook, React and TypeScript | Keep filters in the URL, call the service through typed functions, expose loading, empty, error and data states. |
+| discoveryService | Service, TypeScript | Own endpoint paths and map response DTOs. |
+| Shared HTTP client | Service, Fetch API | Send requests, add the token, refresh on 401 once and map errors. |
+| Shared state layer | State, Zustand | Hold the in-memory session projection outside the UI, hook and service packages. |
 
 ## Frontend 2: headless paged results
 
@@ -305,19 +319,29 @@ flowchart TB
   end
   LOADER["Loader interface supplied by the caller"]
 
-  RV -->|"renderItem, loader"| PH
-  BH -->|"renderItem, loader"| PH
-  PH --> CUR & ST & OBS & DED
-  DED --> LOADER
+  RV -->|"Invokes the hook with a search loader"| PH
+  BH -->|"Invokes the hook with a booking loader"| PH
+  PH -->|"Maintains the next cursor"| CUR
+  PH -->|"Exposes loading, data and error state"| ST
+  PH -->|"Connects optional scroll observation"| OBS
+  PH -->|"Guards against stale or repeated requests"| DED
+  DED -->|"Invokes the caller's typed loader"| LOADER
 ```
 
-| Element | Responsibility |
-|---|---|
-| usePagedResults | Returns `items`, `status`, `loadMore` and `retry`. Callers decide how items look |
-| Cursor state | Remembers the opaque cursor and whether more pages exist (CP-SEARCH-M02) |
-| View state | Distinguishes first load, empty result, loading more, error with retry, and offline |
-| Viewport observer | Loads the next page when the sentinel scrolls into view |
-| Request guard | Aborts a request when filters change and removes duplicate IDs across pages |
+| Element | Technology | Responsibility |
+|---|---|---|
+| usePagedResults | React hook, TypeScript | Returns `items`, `status`, `loadMore` and `retry`. Each caller renders its own results. |
+| Cursor state | TypeScript | Tracks the opaque cursor and whether more pages exist (CP-SEARCH-M02). |
+| View state | React, TypeScript | Distinguishes first load, empty result, loading more, error with retry, and offline. |
+| Viewport observer | IntersectionObserver | Loads the next page when the sentinel enters view. |
+| Request guard | TypeScript, AbortController | Cancels stale requests and removes duplicate IDs across result pages. |
 
-For FE-U01, two common elements reuse dialog focus/dismissal and selectable filter behaviour across search and bookings. Two business behaviours reuse paged results in search and booking history, and submit/wait/error behaviour in Premium and booking checkout. The other headless pieces follow the same pattern: `useDialog` and `useMultiSelect` for common UI elements, and `useAsyncAction` for the pay-and-wait flow shared by booking checkout and Premium checkout.
+### Ultimo reuse to demonstrate (FE-U01/U02)
+
+| Shared behaviour | First use | Second use |
+|---|---|---|
+| Common dialog via `useDialog` | Mobile search filter drawer | Booking cancellation confirmation |
+| Common multi-select via `useMultiSelect` | Search amenities | Rating feedback options |
+| Business paging via `usePagedResults` | Room Discovery card grid | Booking history grouped table |
+| Business submit/wait/error via `useAsyncAction` | Booking checkout | Premium purchase |
 
