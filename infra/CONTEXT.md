@@ -15,6 +15,8 @@
 
 Identity, discovery, commerce, event and review each receive an independent PostgreSQL database and role, a Kafka principal with topic and consumer-group ACLs, and a dedicated password-protected Redis instance. PostgreSQL and Kafka use one server or broker each for the local stack. The Kafka seed topics use roomscanner.cp.SERVICE.local and the application consumer groups use the matching prefix.
 
+Redis instances have one of two roles, capped by `ROOMSCANNER_REDIS_MAXMEMORY` (default 96mb) below the container limit. Identity's instance is the session store for JWE revocations and lockout counters. It keeps an append-only file and never evicts, so a full store rejects writes instead of forgetting a revocation. The other four instances are caches. They keep no files and evict the least recently used keys when full.
+
 Each application receives only its own local data password. The administrator credentials are confined to bootstrap and verification. Kafka uses SASL/PLAIN on the private development network. The gateway and Eureka are infrastructure components with readiness and discovery responsibilities.
 
 ## Service networks

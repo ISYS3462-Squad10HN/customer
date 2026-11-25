@@ -22,7 +22,8 @@ x-redis: &redis
   mem_limit: ${ROOMSCANNER_REDIS_MEMORY:-128m}
   image: redis:7.4-alpine
   user: redis
-  command: [sh, -ec, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+  # Cache role: no persistence, and evict least-recently-used keys before reaching the container limit.
+  command: [sh, -ec, 'exec redis-server --appendonly no --save "" --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD"']
   healthcheck:
     test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --raw ping | grep -qx PONG']
     interval: 5s
@@ -117,6 +118,9 @@ services:
   redis-identity:
     networks: [cache-identity]
     <<: *redis
+    # Session role (CP-LOGIN-M03/M04): revocations must survive restarts and must never be evicted,
+    # because an evicted revocation would make a revoked token valid again.
+    command: [sh, -ec, 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"']
     environment:
       REDIS_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
     volumes:
