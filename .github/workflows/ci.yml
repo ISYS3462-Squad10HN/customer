@@ -1,0 +1,157 @@
+name: Customer Portal CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Compile, test and package
+        run: mvn --batch-mode --no-transfer-progress verify
+      - name: Generate resolved Maven SBOM
+        run: mvn --batch-mode --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom
+      - name: Upload executable JARs
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: backend-jars
+          path: |
+            services/*/target/*.jar
+            infra/*/target/*.jar
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload test, coverage and dependency reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: backend-evidence
+          path: |
+            **/target/surefire-reports/*.xml
+            **/target/site/jacoco/jacoco.xml
+            target/bom.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend:
+    name: Frontend verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Install dependencies
+        id: install
+        run: |
+          if [[ ! -f package-lock.json ]]; then
+            npm install --package-lock-only --ignore-scripts
+            echo "generated_lock=true" >> "$GITHUB_OUTPUT"
+          fi
+          npm ci
+      - name: Capture initial lockfile
+        if: ${{ always() && steps.install.outputs.generated_lock == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-lockfile
+          path: apps/web/package-lock.json
+          if-no-files-found: error
+          retention-days: 3
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+      - name: Upload web build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: frontend-dist
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  stack:
+    name: Container and discovery smoke
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: backend-jars
+          path: .
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: frontend-dist
+          path: apps/web/dist
+      - name: Set an ephemeral registry password
+        shell: bash
+        run: |
+          password=$(openssl rand -hex 24)
+          printf '::add-mask::%s\n' "$password"
+          printf 'REGISTRY_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
+      - name: Validate Compose and start containers
+        run: |
+          docker compose -f infra/compose.dev.yml config --quiet
+          docker compose -f infra/compose.dev.yml up --detach --build
+      - name: Check readiness, web delivery and service registration
+        run: bash infra/smoke-stack.sh
+      - name: Record failure diagnostics
+        if: failure()
+        run: docker compose -f infra/compose.dev.yml logs --no-color > compose.log
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: compose-failure
+          path: compose.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Stop containers
+        if: always()
+        run: docker compose -f infra/compose.dev.yml down --remove-orphans
+
+  required:
+    name: CI required
+    if: always()
+    needs: [backend, frontend, stack]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      BACKEND: ${{ needs.backend.result }}
+      FRONTEND: ${{ needs.frontend.result }}
+      STACK: ${{ needs.stack.result }}
+    steps:
+      - name: Gate the implementation PR
+        run: |
+          printf 'backend=%s frontend=%s stack=%s\n' "$BACKEND" "$FRONTEND" "$STACK"
+          test "$BACKEND" = success
+          test "$FRONTEND" = success
+          test "$STACK" = success
