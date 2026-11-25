@@ -8,16 +8,16 @@ The boundary covers the CP backend and its supporting infrastructure. Provider P
 
 ```mermaid
 flowchart TB
-  WEB["CP web app<br/>React SPA"]
+  WEB["CP frontend<br/>Nginx ingress and web containers, Machine 3"]
   subgraph CP["Customer Portal backend"]
-    GW["API gateway<br/>Spring Cloud Gateway<br/>JWE check, rate limit, login circuit breaker"]
+    GW["API gateway<br/>Spring Cloud Gateway<br/>JWE check, rate limit, login circuit breaker,<br/>health-checked load balancing"]
     SD["Service registry<br/>Eureka, credentials required"]
     ID["Identity and Profile service<br/>Spring Boot, 2 instances"]
     DS["Discovery service<br/>Spring Boot"]
     CO["Commerce service<br/>Spring Boot"]
     EN["Regional Engagement service<br/>Spring Boot"]
     RV["Reviews service<br/>Spring Boot, 2 instances"]
-    K[("Kafka broker<br/>KRaft, SASL/SCRAM")]
+    K[("Kafka broker<br/>KRaft, SASL per-service principals and ACLs")]
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
     SEC[("Session Redis, owned by Identity<br/>revoked JWE IDs, login failures")]
     IDR[("Identity route Redis<br/>email-to-shard routes")]
@@ -36,7 +36,7 @@ flowchart TB
   GOOGLE["Google identity"]
   MAIL["Email service"]
 
-  WEB -->|"HTTPS REST, SSE"| GW
+  WEB -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
   STRIPE -->|"HTTPS signed webhook"| GW
   GW -->|"Find healthy instances · Eureka HTTP"| SD
   GW -->|"Route requests · REST"| ID & DS & CO & RV
@@ -63,14 +63,14 @@ flowchart TB
 
 | Container | Responsibility | Technology | Talks over |
 |---|---|---|---|
-| API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, routes through Eureka, opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Resilience4j | REST, SSE |
+| API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, and routes `lb://` requests to instances discovered in Eureka. The load balancer refreshes instances every 5 s and skips any whose readiness check fails (BE-U07). Opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Spring Cloud LoadBalancer, Resilience4j | REST, SSE |
 | Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
 | Discovery | Requests local search pages from PP, which owns their cache, and published partner listings from PMS | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
-| Kafka broker | Carries every service-to-service and partner message | Apache Kafka | Kafka |
+| Kafka broker | Carries every service-to-service and partner message. Each service authenticates with its own principal and topic ACLs. Clients authenticate with SASL/PLAIN over the private network between machines. Adding TLS to the broker listener is the hardening step for any untrusted network (see the security limitations in the design report). | Apache Kafka | Kafka |
 | Redis instances | One per service, each password-protected on a private network (BE-U03). The session instance is dedicated to JWE revocation and lockout counters (CP-LOGIN-M04). Identity owns it. The gateway reads it through a read-only ACL user so that every request can be rejected without an extra Identity call. | Redis | Redis protocol |
 
 ### Redis cache entries (BE-M08)
@@ -93,13 +93,14 @@ flowchart TB
 
 ## Frontend container diagram
 
-The frontend has two containers. The nginx server serves the static bundle on Machine 3. The SPA executes in the user's browser and calls the backend through the gateway.
+The frontend has three containers. On Machine 3, the HTTPS ingress terminates TLS and balances two static web containers. Each serves the bundle and forwards `/api` to the gateway. The SPA executes in the user's browser and reaches everything through one origin, so it needs no CORS exemptions.
 
 ```mermaid
 flowchart TB
   U(["Person: customer or event administrator"])
   subgraph FE["Customer Portal frontend"]
-    NG["Static web server<br/>nginx, serves the built bundle,<br/>sets security headers"]
+    ING["HTTPS ingress<br/>nginx, TLS 1.2/1.3,<br/>sets HSTS, CSP and other security headers"]
+    NG["Static web server, 2 containers<br/>nginx, unprivileged,<br/>serves the bundle and proxies /api"]
     SPA["Browser application<br/>React, TypeScript, Vite<br/>feature packages: identity, discovery, booking,<br/>membership, events, reviews, notifications"]
   end
   GW["CP API gateway"]
@@ -108,9 +109,10 @@ flowchart TB
   CDN["Image hosting<br/>room images, logos, avatars"]
 
   U -->|"Uses the application in a browser"| SPA
-  SPA -->|"Load HTML, JS and CSS · HTTPS"| NG
-  SPA -->|"Call CP services · HTTPS REST with JWE bearer"| GW
-  SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| GW
+  SPA -->|"Load the app and call /api · HTTPS REST with JWE bearer, same origin"| ING
+  SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| ING
+  ING -->|"Forward requests, retry the other container on failure · HTTP"| NG
+  NG -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
   SPA -->|"Start Google sign-in · HTTPS browser redirect"| GOOGLE
   SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
   SPA -->|"Load photos and avatars · HTTPS GET"| CDN
@@ -118,10 +120,11 @@ flowchart TB
 
 | Container | Responsibility | Technology |
 |---|---|---|
-| Static web server | Serves the bundle, falls back to `index.html` for client routes, adds CSP and HSTS headers | nginx |
+| HTTPS ingress | Terminates TLS, adds HSTS, CSP, `nosniff` and referrer-policy headers, and balances the web containers | nginx |
+| Static web server | Serves the bundle, falls back to `index.html` for client routes, forwards `/api` to the gateway and retries an eligible request once when the gateway is unreachable | nginx (unprivileged) |
 | Single-page app | All screens. Each feature package keeps UI, hooks and services in separate files. The session (access token, customer, role) lives in a Zustand store in memory, never in localStorage; the refresh token is an HttpOnly cookie the app cannot read. Server data is cached by TanStack Query | React, TypeScript, Vite, Zustand, TanStack Query |
 
-Card details go straight from the browser to Stripe's iframe, so they never touch CP.
+Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
 
 ## Deployment (Ultimo, five machines)
 
@@ -129,8 +132,8 @@ Card details go straight from the browser to Stripe's iframe, so they never touc
 |---|---|
 | 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, session Redis, Discovery, Commerce and Reviews Redis |
 | 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO |
-| 3. Frontend | nginx serves the static bundle. The SPA executes in the browser. |
-| 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka, and a PP test fixture when used for local validation |
+| 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
+| 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
 
 Every service, database and cache runs in Docker, one Compose stack per machine. The two Identity and Reviews instances sit on different machines, to tolerate instance failures when the relevant databases, directory and cache are reachable. Machine 4 is a single point of failure for Kafka and the gateway.

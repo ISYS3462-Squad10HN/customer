@@ -25,7 +25,7 @@ The CP design proposes the five bounded contexts in [ADR-002](../decisions/ADR-0
 | Reviews | Provider-level reviews, archive and aggregated statistics | Kafka receives PP eligibility and statistic requests. Queries relevant shards. PMS-facing data requires a separately agreed scope. |
 | Infrastructure | Browser ingress, service discovery and message delivery | Gateway routes REST to discovered services. Credential-protected Eureka registers instances. Kafka carries business traffic between services and the partner. |
 
-Candidate stack uses Java 21 and Spring Boot with layered services, Spring Cloud Gateway, Eureka, React/TypeScript/Vite, PostgreSQL per service, Redis for routing/revocation/cache and Kafka. Controllers validate and translate DTOs. Use cases own domain policies and depend on ports. Adapters handle repositories, messaging and third-party APIs. Internal and external representations are separate. The gateway enforces access controls, handles CORS and request rate limits, and defines controlled errors for unavailable destinations. The current OpenAPI specifies 120 requests per minute per signed-in customer ID, 60 per minute per anonymous source IP, and 10 per minute per source IP on /auth endpoints. Over-limit requests receive HTTP 429 with Retry-After. The separate five-failures-in-60-seconds account lock rule applies across local email and phone access.
+Candidate stack uses Java 21 and Spring Boot with layered services, Spring Cloud Gateway, Eureka, React/TypeScript/Vite, PostgreSQL per service, Redis for routing/revocation/cache and Kafka. Controllers validate and translate DTOs. Use cases own domain policies and depend on ports. Adapters handle repositories, messaging and third-party APIs. Internal and external representations are separate. The browser reaches the gateway through the Machine 3 ingress on a single origin, so CORS stays closed. The gateway enforces access controls and request rate limits, and defines controlled errors for unavailable destinations. The current OpenAPI specifies 120 requests per minute per signed-in customer ID, 60 per minute per anonymous source IP, and 10 per minute per source IP on /auth endpoints. Over-limit requests receive HTTP 429 with Retry-After. Per-IP limits use the first `X-Forwarded-For` entry. The ingress overwrites that header with the connecting address, so a client cannot spoof its own limit key. The separate five-failures-in-60-seconds account lock rule applies across local email and phone access.
 
 ## 3. Deployment and failure boundaries
 
@@ -33,7 +33,7 @@ Candidate stack uses Java 21 and Spring Boot with layered services, Spring Cloud
 |---|---|
 | 1 | CP backend group A, including one Identity and one Reviews instance and their assigned stores |
 | 2 | CP backend group B, including second Identity and Reviews instances and other CP services/stores |
-| 3 | CP frontend bundle and web server |
+| 3 | CP HTTPS ingress (TLS, security headers) and two static web containers |
 | 4 | Squad Kafka, each portal's API gateway and authenticated service discovery, shared with PP |
 | 5 | Shared PMS and its supporting storage |
 
@@ -61,7 +61,7 @@ The shared PMS is external to both portals. CP retrieves listings from the partn
 | Extensibility | Payment and PP adapters can evolve behind ports. Headless result and action logic supports differently rendered routes. | Kafka schema changes require compatibility checks with PP. Overgeneralised hooks are hard to use, so require two concrete consumers before abstracting. |
 | Resilience | Identity breaker bounds the impact of unavailable instances. Outbox and deduplication protect delivery after retries. | Machine 4 is shared infrastructure and can fail for both teams. Duplicate instances cannot read failed single-copy shards, so return controlled errors and verify recovery separately. |
 | Scalability | Provider-based review sharding targets the relevant partitions. Discovery and Reviews can scale independently from Commerce. | Popular providers and country-based account placement can skew load. Broker and shared gateway capacity limit all services, so measure partitions and ingress independently. |
-| Security | JWE, short-lived sessions and revocation limit token exposure. Partner scopes and per-service data access reduce disclosure. | Keys and credentials require rotation and operational ownership. Replicated entitlement and cached routes can stale, so recheck validity and version state and deny when authority cannot be established. |
+| Security | JWE, short-lived sessions and revocation limit token exposure. Partner scopes and per-service data access reduce disclosure. | TLS ends at the Machine 3 ingress, so gateway, Eureka and Kafka traffic crosses the private network in plaintext, protected by credentials, ACLs and private addressing only. Restrict it with host firewalls and add TLS listeners before any untrusted hop. Replicated entitlement and cached routes can stale, so recheck validity and version state and deny when authority cannot be established. |
 | Performance | Redis avoids repeated routing lookups. Lazy loading and scoped rating queries bound returned data. | Kafka round trips and sandbox capture increase checkout latency. Cache misses and multi-shard reports are slower, so measure per-hop timings and bound retries. |
 
 ## 6. Review gates
