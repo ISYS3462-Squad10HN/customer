@@ -1,0 +1,83 @@
+# Apply after compose.dev.yml and compose.deploy.yml on a private VM.
+x-vm-workload: &vm-workload
+  networks: !override [vm-link]
+  depends_on: !reset []
+
+x-vm-discovery: &vm-discovery
+  EUREKA_DEFAULT_ZONE: "${ROOMSCANNER_EUREKA_URLS:?set the private Eureka URL}"
+  EUREKA_INSTANCE_HOSTNAME: "${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}"
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
+
+services:
+  identity-service:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_IDENTITY_IMAGE:-roomscanner/identity-service:bootstrap}
+    environment:
+      <<: *vm-discovery
+      ROOMSCANNER_SERVICE_PASSWORD: "${IDENTITY_PASSWORD:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_IDENTITY_JDBC_URL:-}"
+      SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_IDENTITY_REDIS_HOST:-}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_IDENTITY_REDIS_PORT:-6379}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8081:8081"]
+  discovery-service:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_DISCOVERY_IMAGE:-roomscanner/discovery-service:bootstrap}
+    environment:
+      <<: *vm-discovery
+      ROOMSCANNER_SERVICE_PASSWORD: "${DISCOVERY_PASSWORD:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_DISCOVERY_JDBC_URL:-}"
+      SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_DISCOVERY_REDIS_HOST:-}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_DISCOVERY_REDIS_PORT:-6379}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8082:8082"]
+  commerce-service:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_COMMERCE_IMAGE:-roomscanner/commerce-service:bootstrap}
+    environment:
+      <<: *vm-discovery
+      ROOMSCANNER_SERVICE_PASSWORD: "${COMMERCE_PASSWORD:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_COMMERCE_JDBC_URL:-}"
+      SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_COMMERCE_REDIS_HOST:-}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_COMMERCE_REDIS_PORT:-6379}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8083:8083"]
+  event-service:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_EVENT_IMAGE:-roomscanner/event-service:bootstrap}
+    environment:
+      <<: *vm-discovery
+      ROOMSCANNER_SERVICE_PASSWORD: "${EVENT_PASSWORD:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_EVENT_JDBC_URL:-}"
+      SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_EVENT_REDIS_HOST:-}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_EVENT_REDIS_PORT:-6379}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8084:8084"]
+  review-service:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_REVIEW_IMAGE:-roomscanner/review-service:bootstrap}
+    environment:
+      <<: *vm-discovery
+      ROOMSCANNER_SERVICE_PASSWORD: "${REVIEW_PASSWORD:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_REVIEW_JDBC_URL:-}"
+      SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_REVIEW_REDIS_HOST:-}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_REVIEW_REDIS_PORT:-6379}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8085:8085"]
+  api-gateway:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_GATEWAY_IMAGE:-roomscanner/api-gateway:bootstrap}
+    environment: *vm-discovery
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8080:8080"]
+  service-registry:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_REGISTRY_IMAGE:-roomscanner/service-registry:bootstrap}
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8761:8761"]
+  web:
+    image: ${ROOMSCANNER_WEB_IMAGE:-roomscanner/web:bootstrap}
+    depends_on: !reset []
+    environment:
+      ROOMSCANNER_GATEWAY_ENDPOINT: "${ROOMSCANNER_GATEWAY_ENDPOINT:-api-gateway:8080}"
+
+networks:
+  vm-link:

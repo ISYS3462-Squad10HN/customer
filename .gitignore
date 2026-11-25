@@ -28,6 +28,7 @@ tmp/
 coverage/
 infra/.env.dev
 !infra/.env.dev.example
+!infra/.env.vm.example
 ci-images/
 compose.log
 perf-results/

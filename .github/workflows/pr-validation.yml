@@ -92,6 +92,8 @@ jobs:
       - name: Set ephemeral credentials
         run: bash scripts/ci/credentials.sh
       - name: Run cross-service smoke checks
+        env:
+          ROOMSCANNER_COMMERCE_REPLICAS: ${{ inputs.suite == 'e2e' && '2' || '1' }}
         run: bash scripts/ci/smoke.sh
       - name: Run optional stress test
         if: inputs.suite == 'stress'

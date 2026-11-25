@@ -1,3 +1,9 @@
+upstream portal_web {
+    zone portal_web 64k;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    server web:8080 resolve max_fails=1 fail_timeout=5s;
+}
+
 server {
     listen 8443 ssl;
     server_name ${ROOMSCANNER_SERVER_NAME};
@@ -6,11 +12,11 @@ server {
     ssl_certificate_key /etc/nginx/tls/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    resolver 127.0.0.11 valid=5s ipv6=off;
-
     location / {
-        set $web http://web:8080;
-        proxy_pass $web;
+        proxy_pass http://portal_web;
+        proxy_connect_timeout 2s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
         proxy_http_version 1.1;
         proxy_buffering off;
         proxy_set_header Connection "";

@@ -29,10 +29,25 @@ Each application receives only its own local data password. The administrator cr
 
 The optional k6 container joins edge and app to reach the HTTP endpoints. The deployment combines the release and [HTTPS ingress overlays](compose.ingress.yml), which publish only Nginx and keep Web, the gateway and Eureka off host ports. Deployments and manual PR validation use the [same HTTPS Nginx template](nginx/https.conf.template). This Compose deployment targets one Docker host. Business services remain on internal networks. Partner connectivity requires a route through the target network when those integrations are added. The [deployment setup](../scripts/release/CONTEXT.md) explains credentials and release bootstrap.
 
+## Replica routing and resource limits
+
+Nginx resolves multiple Web and gateway addresses. The gateway uses Eureka and Spring Cloud LoadBalancer for service routes declared with lb://. Each app advertises its own app-network address locally or its private VM address with the five-VM overlay.
+
+| Containers | Default CPU and memory limits |
+|---|---|
+| Java business services, Eureka and gateway | 0.75 CPU and 512 MiB each |
+| Web | 0.25 CPU and 128 MiB per replica |
+| Edge Nginx | 0.5 CPU and 128 MiB |
+| PostgreSQL | 1 CPU and 512 MiB |
+| Kafka | 1 CPU and 1 GiB |
+| Redis | 0.25 CPU and 128 MiB per instance |
+
+Tiers can be sized per host with the ROOMSCANNER_*_CPUS and ROOMSCANNER_*_MEMORY variables in Compose. See the [five-VM bootstrap and replica check](five-vm-layout.md).
+
 ## Outputs
 
 Validated local container or infrastructure changes with bounded health and network checks.
 
 ## Check
 
-Build and run the Compose stack. The [manual PR E2E](../scripts/ci/CONTEXT.md#pull-requests-and-releases) starts disposable Nginx HTTPS with a short-lived certificate. It checks the web page and follows an E2E-only gateway route to Commerce readiness through Nginx, then checks Eureka and data boundaries. The [stress suite](../performance/CONTEXT.md) adds k6.
+Build and run the Compose stack. The [manual PR E2E](../scripts/ci/CONTEXT.md#pull-requests-and-releases) starts disposable Nginx HTTPS with a short-lived certificate. It checks the web page and resolves Commerce through Eureka, then stops one Commerce replica and verifies the HTTPS route still responds. It also checks the data boundaries. The [stress suite](../performance/CONTEXT.md) adds k6.

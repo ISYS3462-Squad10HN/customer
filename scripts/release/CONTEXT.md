@@ -16,7 +16,7 @@
 
 ## Configure the target
 
-Use Docker Engine with Compose 2.32 or newer, Bash, jq and flock on a dedicated x86-64 Linux target. Use a restricted self-hosted runner with the `roomscanner-deploy` label and reserve it for trusted release jobs. Install and test Docker access for that runner account. Set repository variable `ROOMSCANNER_DEPLOY_ROOT` to an absolute runner-accessible path on that target. The same target must serve the inventory and rollout jobs.
+Use Docker Engine with Compose 2.36 or newer, Bash, jq and flock on a dedicated x86-64 Linux target. Use a restricted self-hosted runner with the `roomscanner-deploy` label and reserve it for trusted release jobs. Install and test Docker access for that runner account. Set repository variable `ROOMSCANNER_DEPLOY_ROOT` to an absolute runner-accessible path on that target. The same single-host target must serve the inventory and rollout jobs. Use the [five-VM bootstrap](../../infra/five-vm-layout.md) for per-VM placement and sequential updates of replicated workloads.
 
 Provision the target from reviewed main using the repository’s `infra/` directory and its data initialization files. Keep `.env.deploy` and `deployed/` outside the runner checkout. Use a different `openssl rand -hex 24` value for each credential key listed in [the local template](../../infra/.env.dev.example). Store that file at the target root with owner-only permissions. The target uses its own persistent volumes and service networks.
 

@@ -5,7 +5,7 @@ spring:
         webflux:
           routes:
             - id: pr-e2e-commerce-readiness
-              uri: http://commerce-service:8083
+              uri: lb://commerce-service
               predicates:
                 - Path=/api/v1/_e2e/readiness
                 - Method=GET

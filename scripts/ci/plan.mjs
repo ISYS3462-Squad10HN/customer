@@ -16,7 +16,7 @@ const notes = /(?:^|\/)(?:AGENTS|CONTEXT|README|BOOTSTRAP|CONTRIBUTING|CLAUDE|GE
 const rootInputs = new Set(['.dockerignore', '.gitattributes']);
 const mavenInputs = new Set(['pom.xml', 'mvnw', 'mvnw.cmd']);
 const webRuntime = new Set(['infra/docker/web.Dockerfile', 'infra/docker/web.conf']);
-const composeInputs = new Set(['infra/compose.dev.yml', 'infra/compose.deploy.yml', 'infra/compose.ingress.yml', 'infra/compose.e2e.yml', 'infra/compose.watch.yml', 'infra/compose.performance.yml', 'infra/smoke-stack.sh', 'infra/.env.dev.example']);
+const composeInputs = new Set(['infra/compose.dev.yml', 'infra/compose.deploy.yml', 'infra/compose.vm.yml', 'infra/compose.ingress.yml', 'infra/compose.e2e.yml', 'infra/compose.watch.yml', 'infra/compose.performance.yml', 'infra/smoke-stack.sh', 'infra/.env.dev.example']);
 const webDependencyInputs = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc', '.node-version']);
 
 export function select(paths, mode = 'diff') {

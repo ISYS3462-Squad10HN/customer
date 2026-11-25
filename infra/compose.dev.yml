@@ -1,7 +1,15 @@
 name: roomscanner-customer-dev
 
+x-jvm-limits: &jvm-limits
+  cpus: ${ROOMSCANNER_APP_CPUS:-0.75}
+  mem_limit: ${ROOMSCANNER_APP_MEMORY:-512m}
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
 x-discovery-environment: &discovery-env
-  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+  SPRING_CLOUD_INETUTILS_IGNOREDINTERFACES: "eth[1-9][0-9]*"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
   DISCOVERY_ENABLED: "true"
   EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@service-registry:8761/eureka/"
 
@@ -10,6 +18,8 @@ x-data-environment: &data-env
   SPRING_PROFILES_ACTIVE: local
 
 x-redis: &redis
+  cpus: ${ROOMSCANNER_REDIS_CPUS:-0.25}
+  mem_limit: ${ROOMSCANNER_REDIS_MEMORY:-128m}
   image: redis:7.4-alpine
   user: redis
   command: [sh, -ec, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
@@ -21,6 +31,8 @@ x-redis: &redis
 
 services:
   postgres:
+    cpus: ${ROOMSCANNER_POSTGRES_CPUS:-1.0}
+    mem_limit: ${ROOMSCANNER_POSTGRES_MEMORY:-512m}
     networks: [data]
     image: postgres:17-alpine
     environment:
@@ -41,6 +53,8 @@ services:
       retries: 20
 
   kafka:
+    cpus: ${ROOMSCANNER_KAFKA_CPUS:-1.0}
+    mem_limit: ${ROOMSCANNER_KAFKA_MEMORY:-1g}
     networks: [data]
     image: apache/kafka:4.1.1
     environment:
@@ -81,6 +95,8 @@ services:
       - kafka-data:/var/lib/kafka/data
 
   kafka-init:
+    cpus: 0.5
+    mem_limit: 384m
     networks: [data]
     image: apache/kafka:4.1.1
     entrypoint: [bash, /bootstrap/kafka.sh]
@@ -107,7 +123,14 @@ services:
       - redis-identity-data:/data
 
   identity-service:
-    networks: [app, data, cache-identity]
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-identity:
+        interface_name: eth2
     image: roomscanner/identity-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
@@ -117,7 +140,6 @@ services:
         ARTIFACT: identity-service
     environment:
       <<: *data-env
-      EUREKA_INSTANCE_HOSTNAME: identity-service
       ROOMSCANNER_SERVICE_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
     depends_on:
       service-registry:
@@ -138,7 +160,14 @@ services:
       - redis-discovery-data:/data
 
   discovery-service:
-    networks: [app, data, cache-discovery]
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-discovery:
+        interface_name: eth2
     image: roomscanner/discovery-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
@@ -148,7 +177,6 @@ services:
         ARTIFACT: discovery-service
     environment:
       <<: *data-env
-      EUREKA_INSTANCE_HOSTNAME: discovery-service
       ROOMSCANNER_SERVICE_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
     depends_on:
       service-registry:
@@ -169,7 +197,14 @@ services:
       - redis-commerce-data:/data
 
   commerce-service:
-    networks: [app, data, cache-commerce]
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-commerce:
+        interface_name: eth2
     image: roomscanner/commerce-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
@@ -179,7 +214,6 @@ services:
         ARTIFACT: commerce-service
     environment:
       <<: *data-env
-      EUREKA_INSTANCE_HOSTNAME: commerce-service
       ROOMSCANNER_SERVICE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
     depends_on:
       service-registry:
@@ -200,7 +234,14 @@ services:
       - redis-event-data:/data
 
   event-service:
-    networks: [app, data, cache-event]
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-event:
+        interface_name: eth2
     image: roomscanner/event-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
@@ -210,7 +251,6 @@ services:
         ARTIFACT: event-service
     environment:
       <<: *data-env
-      EUREKA_INSTANCE_HOSTNAME: event-service
       ROOMSCANNER_SERVICE_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
     depends_on:
       service-registry:
@@ -231,7 +271,14 @@ services:
       - redis-review-data:/data
 
   review-service:
-    networks: [app, data, cache-review]
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-review:
+        interface_name: eth2
     image: roomscanner/review-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
@@ -241,7 +288,6 @@ services:
         ARTIFACT: review-service
     environment:
       <<: *data-env
-      EUREKA_INSTANCE_HOSTNAME: review-service
       ROOMSCANNER_SERVICE_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
     depends_on:
       service-registry:
@@ -254,7 +300,14 @@ services:
         condition: service_healthy
 
   api-gateway:
-    networks: [edge, app]
+    <<: *jvm-limits
+    cpus: ${ROOMSCANNER_GATEWAY_CPUS:-0.75}
+    mem_limit: ${ROOMSCANNER_GATEWAY_MEMORY:-512m}
+    networks:
+      app:
+        interface_name: eth0
+      edge:
+        interface_name: eth1
     image: roomscanner/api-gateway:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
@@ -264,13 +317,13 @@ services:
         ARTIFACT: api-gateway
     environment:
       <<: *discovery-env
-      EUREKA_INSTANCE_HOSTNAME: api-gateway
     depends_on:
       - service-registry
     ports:
       - "127.0.0.1:8080:8080"
 
   service-registry:
+    <<: *jvm-limits
     networks: [app, diagnostic]
     image: roomscanner/service-registry:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
@@ -280,11 +333,14 @@ services:
         MODULE_PATH: infra/service-registry
         ARTIFACT: service-registry
     environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
       REGISTRY_PASSWORD: "${REGISTRY_PASSWORD:?set a local registry password}"
     ports:
       - "127.0.0.1:8761:8761"
 
   web:
+    cpus: ${ROOMSCANNER_WEB_CPUS:-0.25}
+    mem_limit: ${ROOMSCANNER_WEB_MEMORY:-128m}
     networks: [edge]
     image: roomscanner/web:${ROOMSCANNER_IMAGE_TAG:-local}
     build:

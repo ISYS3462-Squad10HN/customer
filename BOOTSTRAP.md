@@ -29,7 +29,7 @@ npm --prefix apps/web run build
 
 ## Run the portal on one device
 
-Use Docker with Compose 2.32 or newer. The local Dockerfiles build all Java and web images from source. Copy the local environment template and start the stack from the repository root.
+Use Docker with Compose 2.36 or newer. The local Dockerfiles build all Java and web images from source. Copy the local environment template and start the stack from the repository root.
 
 ```powershell
 Copy-Item infra/.env.dev.example infra/.env.dev

@@ -101,7 +101,7 @@ test('the upper-bound plan contains exactly the Maven reactor modules', () => {
 });
 
 test('test-stack changes leave automated application jobs unselected', () => {
-  for (const file of ['infra/data/postgres.sql', 'infra/compose.watch.yml', 'infra/docker/service.local.Dockerfile', 'performance/portal.k6.js']) {
+  for (const file of ['infra/data/postgres.sql', 'infra/compose.watch.yml', 'infra/compose.vm.yml', 'infra/docker/service.local.Dockerfile', 'performance/portal.k6.js']) {
     const plan = select([file]);
     assert.equal(plan.web, false, file);
     assert.deepEqual(plan.java, [], file);

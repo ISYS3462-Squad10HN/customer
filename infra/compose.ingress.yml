@@ -3,6 +3,8 @@ services:
     ports: !reset []
   nginx:
     image: nginx:1.28-alpine
+    cpus: ${ROOMSCANNER_NGINX_CPUS:-0.5}
+    mem_limit: ${ROOMSCANNER_NGINX_MEMORY:-128m}
     networks: [edge]
     restart: unless-stopped
     depends_on:

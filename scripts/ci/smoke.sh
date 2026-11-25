@@ -13,6 +13,8 @@ export ROOMSCANNER_HTTPS_PORT=3443
   -keyout "$cert_dir/privkey.pem" -out "$cert_dir/fullchain.pem" 2>/dev/null)
 "${compose[@]}" config --quiet
 docker compose -f infra/compose.dev.yml -f infra/compose.deploy.yml config --quiet
+ROOMSCANNER_VM_PRIVATE_IP=10.77.0.14 ROOMSCANNER_EUREKA_URLS=http://10.77.0.14:8761/eureka/ \
+  docker compose -f infra/compose.dev.yml -f infra/compose.deploy.yml -f infra/compose.vm.yml config --quiet
 docker compose -f infra/compose.dev.yml -f infra/compose.watch.yml config --quiet
 docker compose -f infra/compose.dev.yml -f infra/compose.performance.yml config --quiet
 
@@ -39,6 +41,6 @@ if (( ${#missing[@]} )); then
   "${compose[@]}" build "${missing[@]}"
 fi
 
-"${compose[@]}" up --detach --no-build
+"${compose[@]}" up --detach --no-build --scale commerce-service="${ROOMSCANNER_COMMERCE_REPLICAS:-1}"
 bash infra/smoke-stack.sh "$cert_dir/fullchain.pem"
 bash infra/data/verify.sh
