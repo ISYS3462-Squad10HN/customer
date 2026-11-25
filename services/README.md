@@ -1,6 +1,6 @@
 # Backend microservices
 
-One directory per microservice = one bounded context = one independently deployable container with its own database connection string (BE-U01…U03). Services communicate through Kafka (BE-U02); external REST traffic enters only through the API Gateway (BE-U05). Inter-service message contracts are defined in the squad [`api-contract`](https://github.com/ISYS3462-Group8HN/api-contract) repository; the decomposition below is the working architecture recorded for the Milestone 1 container diagram and is refined through ADRs as design progresses.
+One directory per microservice = one bounded context = one independently deployable container with its own database connection string (BE-U01…U03). Services communicate through Kafka (BE-U02); external REST traffic enters only through the API Gateway (BE-U05). Inter-service message contracts are defined in the squad [`api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) repository; the decomposition below is the working architecture recorded for the Milestone 1 container diagram and is refined through ADRs as design progresses.
 
 | Service | Bounded context | Owns (data stores) | Key requirements |
 |---|---|---|---|
