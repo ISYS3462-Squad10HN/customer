@@ -34,3 +34,8 @@ compose.log
 perf-results/
 scan-results/
 infra/.ci-tls/
+
+# Claude Code: personal settings stay local; plugin skills install from .claude/settings.json
+.claude/settings.local.json
+.claude/skills/ponytail/
+.claude/skills/taste-skill/

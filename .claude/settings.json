@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": { "source": "github", "repo": "dietrichgebert/ponytail" }
+    },
+    "taste-skill": {
+      "source": { "source": "github", "repo": "leonxlnx/taste-skill" }
+    }
+  },
+  "enabledPlugins": {
+    "ponytail@ponytail": true,
+    "taste-skill@taste-skill": true
+  }
+}
