@@ -1,4 +1,4 @@
-package io.roomscanner.customer.engagement;
+package io.roomscanner.customer.event;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

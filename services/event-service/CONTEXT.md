@@ -9,7 +9,7 @@ Regional events, favourites, suggestion timing, inbox and SSE.
 
 ## Process
 
-1. Keep the Java packages under io.roomscanner.customer.engagement. Use domain for policies, application for use cases, and adapters/in or adapters/out for transport and storage as the first real feature needs them.
+1. Keep the Java packages under io.roomscanner.customer.event. Use domain for policies, application for use cases, and adapters/in or adapters/out for transport and storage as the first real feature needs them.
 2. Add migrations only for this module's owned store. Use typed contracts or local projections for other services.
 3. Keep initial health checks independent of undeployed dependencies. Add readiness for required adapters as they go live.
 

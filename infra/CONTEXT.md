@@ -7,7 +7,7 @@
 
 ## Process
 
-1. Use [API gateway](api-gateway/CONTEXT.md) and [Eureka](discovery-server/CONTEXT.md) for their respective responsibilities.
+1. Use [API gateway](api-gateway/CONTEXT.md) and [Eureka](service-registry/CONTEXT.md) for their respective responsibilities.
 2. Keep local development in compose.dev.yml and its images under docker. Keep real partner credentials and configuration outside versioned files.
 3. Verify process readiness, Eureka registration and the data boundaries before running the performance profile.
 

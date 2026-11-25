@@ -9,7 +9,7 @@ export const javaModules = [
   ['event-service', 'services'],
   ['review-service', 'services'],
   ['api-gateway', 'infra'],
-  ['discovery-server', 'infra'],
+  ['service-registry', 'infra'],
 ].map(([name, root]) => ({ name, path: root + '/' + name }));
 
 const notes = /(?:^|\/)(?:AGENTS|CONTEXT|README|BOOTSTRAP|CONTRIBUTING|CLAUDE|GEMINI)\.md$/;

@@ -11,7 +11,7 @@ case "$COMPONENT" in
   event-service) port=8084 ;;
   review-service) port=8085 ;;
   api-gateway) port=8080 ;;
-  discovery-server) port=8761 ;;
+  service-registry) port=8761 ;;
   web) port=8080 ;;
   *) echo 'Invalid release component.' >&2; exit 1 ;;
 esac

@@ -11,7 +11,7 @@ Implementation draft for [issue #32](https://github.com/ISYS3462-Group10HN/custo
 | [services/event-service](services/event-service/CONTEXT.md) | Events, favourites, notifications and SSE | 8084 |
 | [services/review-service](services/review-service/CONTEXT.md) | Reviews, eligibility and rating statistics | 8085 |
 | [infra/api-gateway](infra/api-gateway/CONTEXT.md) | Browser ingress | 8080 |
-| [infra/discovery-server](infra/discovery-server/CONTEXT.md) | Eureka registry | 8761 |
+| [infra/service-registry](infra/service-registry/CONTEXT.md) | Eureka registry | 8761 |
 
 The modules expose readiness and can run independently. Implement business endpoints, persistence, and Kafka bindings in their owning feature issues using the [architecture and contract references](architecture/CONTEXT.md). The gateway has no domain routes at scaffold stage.
 

@@ -34,7 +34,7 @@ services:
     build: !reset null
     restart: unless-stopped
     ports: !reset []
-  discovery-server:
+  service-registry:
     build: !reset null
     restart: unless-stopped
     ports: !reset []

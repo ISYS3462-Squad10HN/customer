@@ -7,7 +7,7 @@ const targets = [
   { name: 'web', url: 'http://web:8080/', verify: body => body.includes('<title>RoomScanner | Customer Portal</title>') },
   ...[
     ['gateway', 'api-gateway:8080'],
-    ['registry', 'discovery-server:8761'],
+    ['registry', 'service-registry:8761'],
     ['identity', 'identity-service:8081'],
     ['discovery', 'discovery-service:8082'],
     ['commerce', 'commerce-service:8083'],

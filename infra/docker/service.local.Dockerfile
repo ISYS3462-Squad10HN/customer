@@ -4,7 +4,7 @@ WORKDIR /src
 COPY pom.xml .
 COPY services/ services/
 COPY infra/api-gateway/ infra/api-gateway/
-COPY infra/discovery-server/ infra/discovery-server/
+COPY infra/service-registry/ infra/service-registry/
 ARG MODULE_PATH
 ARG ARTIFACT
 RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \

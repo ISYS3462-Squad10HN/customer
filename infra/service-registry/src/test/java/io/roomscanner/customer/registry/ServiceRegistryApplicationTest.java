@@ -13,7 +13,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, useMainMethod = SpringBootTest.UseMainMethod.ALWAYS, properties = "REGISTRY_PASSWORD=test-registry-password")
-class DiscoveryServerApplicationTest {
+class ServiceRegistryApplicationTest {
     @LocalServerPort
     private int port;
 

@@ -27,7 +27,7 @@
         <module>services/event-service</module>
         <module>services/review-service</module>
         <module>infra/api-gateway</module>
-        <module>infra/discovery-server</module>
+        <module>infra/service-registry</module>
     </modules>
 
     <dependencyManagement>

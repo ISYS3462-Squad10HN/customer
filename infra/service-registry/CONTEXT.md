@@ -1,4 +1,4 @@
-# discovery-server
+# service-registry
 
 Eureka registration and service resolution.
 

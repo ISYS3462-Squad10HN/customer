@@ -3,7 +3,7 @@ name: roomscanner-customer-dev
 x-discovery-environment: &discovery-env
   EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
   DISCOVERY_ENABLED: "true"
-  EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@discovery-server:8761/eureka/"
+  EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@service-registry:8761/eureka/"
 
 x-data-environment: &data-env
   <<: *discovery-env
@@ -120,7 +120,7 @@ services:
       EUREKA_INSTANCE_HOSTNAME: identity-service
       ROOMSCANNER_SERVICE_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
     depends_on:
-      discovery-server:
+      service-registry:
         condition: service_started
       postgres:
         condition: service_healthy
@@ -151,7 +151,7 @@ services:
       EUREKA_INSTANCE_HOSTNAME: discovery-service
       ROOMSCANNER_SERVICE_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
     depends_on:
-      discovery-server:
+      service-registry:
         condition: service_started
       postgres:
         condition: service_healthy
@@ -182,7 +182,7 @@ services:
       EUREKA_INSTANCE_HOSTNAME: commerce-service
       ROOMSCANNER_SERVICE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
     depends_on:
-      discovery-server:
+      service-registry:
         condition: service_started
       postgres:
         condition: service_healthy
@@ -213,7 +213,7 @@ services:
       EUREKA_INSTANCE_HOSTNAME: event-service
       ROOMSCANNER_SERVICE_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
     depends_on:
-      discovery-server:
+      service-registry:
         condition: service_started
       postgres:
         condition: service_healthy
@@ -244,7 +244,7 @@ services:
       EUREKA_INSTANCE_HOSTNAME: review-service
       ROOMSCANNER_SERVICE_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
     depends_on:
-      discovery-server:
+      service-registry:
         condition: service_started
       postgres:
         condition: service_healthy
@@ -266,19 +266,19 @@ services:
       <<: *discovery-env
       EUREKA_INSTANCE_HOSTNAME: api-gateway
     depends_on:
-      - discovery-server
+      - service-registry
     ports:
       - "127.0.0.1:8080:8080"
 
-  discovery-server:
+  service-registry:
     networks: [app, diagnostic]
-    image: roomscanner/discovery-server:${ROOMSCANNER_IMAGE_TAG:-local}
+    image: roomscanner/service-registry:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.local.Dockerfile
       args:
-        MODULE_PATH: infra/discovery-server
-        ARTIFACT: discovery-server
+        MODULE_PATH: infra/service-registry
+        ARTIFACT: service-registry
     environment:
       REGISTRY_PASSWORD: "${REGISTRY_PASSWORD:?set a local registry password}"
     ports:

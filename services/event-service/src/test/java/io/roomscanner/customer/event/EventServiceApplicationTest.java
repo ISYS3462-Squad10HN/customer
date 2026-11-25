@@ -1,4 +1,4 @@
-package io.roomscanner.customer.engagement;
+package io.roomscanner.customer.event;
 
 import java.net.URI;
 import java.net.http.HttpClient;

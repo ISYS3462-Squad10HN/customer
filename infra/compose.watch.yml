@@ -47,11 +47,11 @@ services:
           ignore: [target/]
         - action: rebuild
           path: ../pom.xml
-  discovery-server:
+  service-registry:
     develop:
       watch:
         - action: rebuild
-          path: ./discovery-server
+          path: ./service-registry
           ignore: [target/]
         - action: rebuild
           path: ../pom.xml

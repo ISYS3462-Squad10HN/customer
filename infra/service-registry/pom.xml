@@ -9,7 +9,7 @@
         <version>0.1.0-SNAPSHOT</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
-    <artifactId>discovery-server</artifactId>
+    <artifactId>service-registry</artifactId>
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>

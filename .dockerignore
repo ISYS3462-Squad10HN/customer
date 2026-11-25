@@ -8,7 +8,7 @@
 **/target/*
 !**/target/*-service.jar
 !**/target/api-gateway.jar
-!**/target/discovery-server.jar
+!**/target/service-registry.jar
 ci-images/
 compose.log
 perf-results/
