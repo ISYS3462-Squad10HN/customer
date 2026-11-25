@@ -109,7 +109,7 @@ flowchart TB
   GW["CP API gateway"]
   GOOGLE["Google sign-in page"]
   STRIPE["Stripe Checkout and Elements"]
-  CDN["Image hosting<br/>room images, logos, avatars"]
+  CDN["Provider image hosting<br/>room images and logos"]
 
   U -->|"Uses the application in a browser"| SPA
   SPA -->|"Load the app and call /api · HTTPS REST with JWE bearer, same origin"| ING
@@ -118,7 +118,7 @@ flowchart TB
   NG -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
   SPA -->|"Start Google sign-in · HTTPS browser redirect"| GOOGLE
   SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
-  SPA -->|"Load photos and avatars · HTTPS GET"| CDN
+  SPA -->|"Load room photos and logos · HTTPS GET"| CDN
 ```
 
 | Container | Responsibility | Technology |
@@ -127,7 +127,7 @@ flowchart TB
 | Static web server | Serves the bundle, falls back to `index.html` for client routes, forwards `/api` to the gateway and retries an eligible request once when the gateway is unreachable | nginx (unprivileged) |
 | Single-page app | All screens. Each feature package keeps UI, hooks and services in separate files. The session (access token, customer, role) lives in a Zustand store in memory, never in localStorage; the refresh token is an HttpOnly cookie the app cannot read. Server data is cached by TanStack Query | React, TypeScript, Vite, Zustand, TanStack Query |
 
-Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
+Avatars stay in private storage and load through `/api` with the customer's token. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
 
 ## Deployment (Ultimo, five machines)
 
