@@ -20,9 +20,9 @@ spring:
       group-id: roomscanner.cp.commerce.local
     properties:
       security.protocol: SASL_PLAINTEXT
-      sasl.mechanism: PLAIN
+      sasl.mechanism: SCRAM-SHA-512
       sasl.jaas.config: >-
-        org.apache.kafka.common.security.plain.PlainLoginModule required
+        org.apache.kafka.common.security.scram.ScramLoginModule required
         username="commerce" password="${ROOMSCANNER_SERVICE_PASSWORD}";
 management:
   endpoint:

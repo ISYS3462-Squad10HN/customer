@@ -26,6 +26,10 @@ if [[ "$ready" != true ]]; then
 fi
 
 for service in identity discovery commerce event review; do
+  password_variable="${service^^}_PASSWORD"
+  /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --command-config "$config" \
+    --alter --entity-type users --entity-name "$service" \
+    --add-config "SCRAM-SHA-512=[iterations=8192,password=${!password_variable}]"
   prefix="roomscanner.cp.$service."
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
     --create --if-not-exists --topic "$prefix""local" --partitions 1 --replication-factor 1

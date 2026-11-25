@@ -49,4 +49,4 @@ On a private VM, use one replica per published application port. To split a serv
 
 ## Bootstrap availability
 
-Replica routing can tolerate the loss of an application replica while another instance and its dependencies are reachable. VM 3 remains the only HTTPS ingress, and VM 4 the only broker, registry and gateway, so VM 4 is a shared single point of failure. Kafka uses SASL/PLAIN on the private network; TLS on the broker listener is the hardening step before any untrusted network carries it. Shared stores and the broker retain their own failure boundaries. Verify process failover and host loss separately.
+Replica routing can tolerate the loss of an application replica while another instance and its dependencies are reachable. VM 3 remains the only HTTPS ingress, and VM 4 the only broker, registry and gateway, so VM 4 is a shared single point of failure. Services authenticate to Kafka with SASL/SCRAM-SHA-512. Message content still crosses the private network unencrypted, so add a TLS listener before any untrusted network carries it. Shared stores and the broker retain their own failure boundaries. Verify process failover and host loss separately.

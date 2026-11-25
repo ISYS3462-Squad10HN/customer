@@ -68,17 +68,17 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
-      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      # Services authenticate with SCRAM-SHA-512, so their passwords never cross the network.
+      # PLAIN is limited to the admin principal that bootstraps topics, ACLs and SCRAM users.
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN,SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_CONTROLLER_SASL_ENABLED_MECHANISMS: PLAIN
       KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
       KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
       KAFKA_LISTENER_NAME_BROKER_PLAIN_SASL_JAAS_CONFIG: >-
         org.apache.kafka.common.security.plain.PlainLoginModule required
-        username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}"
-        user_identity="${IDENTITY_PASSWORD:-local-identity-password}"
-        user_discovery="${DISCOVERY_PASSWORD:-local-discovery-password}"
-        user_commerce="${COMMERCE_PASSWORD:-local-commerce-password}"
-        user_event="${EVENT_PASSWORD:-local-event-password}"
-        user_review="${REVIEW_PASSWORD:-local-review-password}";
+        username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}";
+      # Credentials live in the cluster metadata; the image maps ___ to - in this name.
+      KAFKA_LISTENER_NAME_BROKER_SCRAM___SHA___512_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required;
       KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: >-
         org.apache.kafka.common.security.plain.PlainLoginModule required
         username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}";

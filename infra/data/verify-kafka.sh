@@ -9,8 +9,8 @@ client_config() {
   local name="${service^^}_PASSWORD"
   cat > "$config" <<EOF
 security.protocol=SASL_PLAINTEXT
-sasl.mechanism=PLAIN
-sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="$service" password="${!name}";
+sasl.mechanism=SCRAM-SHA-512
+sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="$service" password="${!name}";
 request.timeout.ms=5000
 default.api.timeout.ms=8000
 EOF
