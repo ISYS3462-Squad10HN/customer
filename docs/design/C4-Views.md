@@ -19,8 +19,12 @@ flowchart TB
     RV["Reviews service<br/>Spring Boot, 2 instances"]
     K[("Kafka broker<br/>KRaft, SASL/SCRAM")]
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
-    SEC[("Security Redis<br/>revoked tokens, login failures")]
-    CACHE[("Cache Redis<br/>email-to-shard routes, Kafka reply cache")]
+    SEC[("Session Redis, owned by Identity<br/>revoked JWE IDs, login failures")]
+    IDR[("Identity route Redis<br/>email-to-shard routes")]
+    DSR[("Discovery Redis<br/>short-lived Kafka replies")]
+    COR[("Commerce Redis<br/>short-lived Kafka replies")]
+    ENR[("Engagement Redis<br/>Premium event pages")]
+    RVR[("Reviews Redis<br/>provider statistics")]
     COD[("Commerce DB<br/>PostgreSQL")]
     END[("Engagement DB<br/>PostgreSQL")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
@@ -37,13 +41,16 @@ flowchart TB
   GW -->|"Find healthy instances · Eureka HTTP"| SD
   GW -->|"Route requests · REST"| ID & DS & CO & RV
   GW -->|"Route requests and streams · REST/SSE"| EN
-  GW -->|"Check token revocation · Redis"| SEC
+  GW -->|"Check token revocation, read-only ACL · Redis"| SEC
   ID & DS & CO & EN & RV -->|"Publish and consume · Kafka"| K
   ID -->|"Route and persist accounts · JDBC"| IDDB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
-  ID -->|"Cache shard routes · Redis"| CACHE
+  ID -->|"Cache shard routes · Redis"| IDR
   ID -->|"Store processed avatars · S3 API"| OBJ
-  DS & CO -->|"Read short-lived Kafka replies · Redis"| CACHE
+  DS -->|"Cache Kafka replies · Redis"| DSR
+  CO -->|"Cache Kafka replies · Redis"| COR
+  EN -->|"Cache event pages · Redis"| ENR
+  RV -->|"Cache statistics · Redis"| RVR
   CO -->|"Store orders and payments · JDBC"| COD
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
@@ -64,6 +71,17 @@ flowchart TB
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
 | Kafka broker | Carries every service-to-service and partner message | Apache Kafka | Kafka |
+| Redis instances | One per service, each password-protected on a private network (BE-U03). The session instance is dedicated to JWE revocation and lockout counters (CP-LOGIN-M04). Identity owns it. The gateway reads it through a read-only ACL user so that every request can be rejected without an extra Identity call. | Redis | Redis protocol |
+
+### Redis cache entries (BE-M08)
+
+| Owner | Cached data | Access path | Expiry or invalidation |
+|---|---|---|---|
+| Identity session | Revoked JWE ID; failed-login counter per account | Gateway on every authenticated request; Identity at login | Revocation entry until the token's `exp`. Counter window 60 s, lock 15 min. |
+| Identity routes | Keyed hash of email → shard ID | Email login and profile reads | Deleted when the account migrates. A miss falls back to the indexed directory. |
+| Discovery, Commerce | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
+| Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
+| Reviews | Statistics per provider and request scope | PP statistic requests | Evicted on create, edit or archive of a review for that provider |
 
 ### Internal Kafka topics
 
@@ -109,8 +127,8 @@ Card details go straight from the browser to Stripe's iframe, so they never touc
 
 | Machine | Runs |
 |---|---|
-| 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, security Redis |
-| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, cache Redis, MinIO |
+| 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, session Redis, Discovery, Commerce and Reviews Redis |
+| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO |
 | 3. Frontend | nginx serves the static bundle. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka, and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |

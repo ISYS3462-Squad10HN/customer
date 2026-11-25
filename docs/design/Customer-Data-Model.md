@@ -79,7 +79,7 @@ erDiagram
   }
 ```
 
-Redis keeps the short-lived pieces. The security instance holds revoked token IDs until expiry and the failed-login counter per account (five in 60 seconds, then a 15-minute lock). The cache instance maps a keyed hash of each email to its shard.
+Identity owns two Redis instances for the short-lived pieces. The dedicated session instance (CP-LOGIN-M04) holds revoked token IDs until expiry and the failed-login counter per account (five in 60 seconds, then a 15-minute lock). The gateway reads it through a read-only ACL user. The route instance maps a keyed hash of each email to its shard. Cache entries for every service are listed in the [C4 views](C4-Views.md#redis-cache-entries-be-m08).
 
 ### Account shard key
 
