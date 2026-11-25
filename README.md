@@ -1,16 +1,16 @@
 # RoomScanner — Customer Portal (CP)
 
-[![Project Board](https://img.shields.io/badge/Task_Board-CP_Board-181717?logo=github&style=flat)](https://github.com/orgs/ISYS3462-Group8HN/projects/4)
-[![API Contract](https://img.shields.io/badge/Squad_Contract-api--contract-181717?logo=github&style=flat)](https://github.com/ISYS3462-Group8HN/api-contract)
-[![Partner](https://img.shields.io/badge/Partner_Subsystem-provider-181717?logo=github&style=flat)](https://github.com/ISYS3462-Group8HN/provider)
-[![Milestone 1](https://img.shields.io/badge/Milestone_1-2026--12--04-critical?style=flat)](https://github.com/ISYS3462-Group8HN/customer/milestone/1)
-[![Milestone 2](https://img.shields.io/badge/Milestone_2-2027--01--13-informational?style=flat)](https://github.com/ISYS3462-Group8HN/customer/milestone/2)
+[![Project Board](https://img.shields.io/badge/Task_Board-CP_Board-181717?logo=github&style=flat)](https://github.com/orgs/ISYS3462-Group10HN/projects/4)
+[![API Contract](https://img.shields.io/badge/Squad_Contract-api--contract-181717?logo=github&style=flat)](https://github.com/ISYS3462-Group10HN/api-contract)
+[![Partner](https://img.shields.io/badge/Partner_Subsystem-provider-181717?logo=github&style=flat)](https://github.com/ISYS3462-Group10HN/provider)
+[![Milestone 1](https://img.shields.io/badge/Milestone_1-2026--12--04-critical?style=flat)](https://github.com/ISYS3462-Group10HN/customer/milestone/1)
+[![Milestone 2](https://img.shields.io/badge/Milestone_2-2027--01--13-informational?style=flat)](https://github.com/ISYS3462-Group10HN/customer/milestone/2)
 
-Customer Portal subsystem of the **RoomScanner** accommodation booking platform. Team 19 is in Squad 10. GitHub links use the organisation login `ISYS3462-Group8HN`.
+Customer Portal subsystem of the **RoomScanner** accommodation booking platform. Team 19 is in Squad 10. The GitHub organisation is `ISYS3462-Group10HN`.
 Course: EEET2582/ISYS3461 — System Architecture and Design.
 
-- **Partner subsystem:** [`ISYS3462-Group8HN/provider`](https://github.com/ISYS3462-Group8HN/provider) (Provider Portal team)
-- **Shared API contract:** [`ISYS3462-Group8HN/api-contract`](https://github.com/ISYS3462-Group8HN/api-contract) — separate squad repo per TW-S02/TW-S06
+- **Partner subsystem:** [`ISYS3462-Group10HN/provider`](https://github.com/ISYS3462-Group10HN/provider) (Provider Portal team)
+- **Shared API contract:** [`ISYS3462-Group10HN/api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) — separate squad repo per TW-S02/TW-S06
 - **Backend architecture target:** Ultimo microservices (BE-U01…U09) with Kafka, database per service, account and review sharding, Redis, API Gateway, service discovery, rate limiting and circuit breakers.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
 - **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
@@ -35,11 +35,11 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 |---|---|---|
 | Ngo Huy Hai Nam | [`ncpz`](https://github.com/ncpz) | Repository setup and CP contract co-owner |
 | Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design draft and CP contract co-owner |
-| Lê Khôi | [`khoile4058565`](https://github.com/khoile4058565) | Confirm Canvas name and role |
-| Trần Minh Phong | [`mpe1903`](https://github.com/mpe1903) | Reviewed and merged the CP contract baseline |
-| Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Confirm Canvas name and role |
+| Le Khoi | [`khoile4058565`](https://github.com/khoile4058565) | Confirm Canvas name and role |
+| Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | Reviewed and merged the CP contract baseline |
+| Tran Quoc Hung | [`s4045608`](https://github.com/s4045608) | Confirm Canvas name and role |
 
-The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group8HN/customer/issues/3).
+The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group10HN/customer/issues/3).
 
 Each member must produce recognizable deliverables or substantial feedback on **all** of: data model, system architecture, UX/UI design, technical report, and development (TW-S07).
 
@@ -55,7 +55,7 @@ Project Board stages: `Product Backlog → Sprint Backlog → In-Progress → Re
 
 ## Repository strategy
 
-This team monorepo will hold a directory per independently deployable microservice, the frontend and deployment infrastructure. [ADR-001](docs/decisions/ADR-001-team-monorepo.md) records the repository decision. The directories below are placeholders. The [design report](docs/design/Design-Report.md) proposes five business services, with the final split tracked in [issue #5](https://github.com/ISYS3462-Group8HN/customer/issues/5).
+This team monorepo will hold a directory per independently deployable microservice, the frontend and deployment infrastructure. [ADR-001](docs/decisions/ADR-001-team-monorepo.md) records the repository decision. The directories below are placeholders. The [design report](docs/design/Design-Report.md) proposes five business services, with the final split tracked in [issue #5](https://github.com/ISYS3462-Group10HN/customer/issues/5).
 
 ## Repository layout
 

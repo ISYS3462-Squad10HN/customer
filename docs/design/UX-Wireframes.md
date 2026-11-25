@@ -1,6 +1,6 @@
 # Customer Portal wireframes
 
-Team 19 M1 review for [issue #9](https://github.com/ISYS3462-Group8HN/customer/issues/9). These layouts use Tokyo and Seoul as demo locations. The [frontend C4 views](C4-Views.md) describe the reusable behaviour behind the screens.
+Team 19 M1 review for [issue #9](https://github.com/ISYS3462-Group10HN/customer/issues/9). These layouts use Tokyo and Seoul as demo locations. The [frontend C4 views](C4-Views.md) describe the reusable behaviour behind the screens.
 
 ## Search and room selection
 

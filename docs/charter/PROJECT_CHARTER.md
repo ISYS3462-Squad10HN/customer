@@ -1,12 +1,12 @@
 # Project Charter — Customer Portal Team
 
-Submit the signed-off team charter before **4 December 2026, 18:00 ICT**. This is the Team 19 charter content for the [official Canvas template](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1). Record team endorsement and submission under [issue #2](https://github.com/ISYS3462-Group8HN/customer/issues/2).
+Submit the signed-off team charter before **4 December 2026, 18:00 ICT**. This is the Team 19 charter content for the [official Canvas template](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1). Record team endorsement and submission under [issue #2](https://github.com/ISYS3462-Group10HN/customer/issues/2).
 
 ## 1. Project summary
 Team 19 delivers the RoomScanner Customer Portal for Squad 10. Customers can find accommodation, book and pay, review stays, and receive Premium regional-event notifications. Japan and South Korea are the M2 operating countries. Provider Portal owns listings and reservations. The shared PMS supports cross-squad discovery and booking under a separate agreement.
 
 ## 2. Team and roles
-The [repository roster](../../README.md) lists the five GitHub team members and the work visible so far. Nam and Vinh own the CP contract follow-up under [#1](https://github.com/ISYS3462-Group8HN/customer/issues/1). Vinh owns the assigned architecture, model, diagrams and report items. Each member confirms their Canvas name, planned responsibilities and actual contributions.
+The [repository roster](../../README.md) lists the five GitHub team members and the work visible so far. Nam and Vinh own the CP contract follow-up under [#1](https://github.com/ISYS3462-Group10HN/customer/issues/1). Vinh owns the assigned architecture, model, diagrams and report items. Each member confirms their Canvas name, planned responsibilities and actual contributions.
 
 Each member contributes recognisable work or substantive review to the data model, architecture, UX/UI, technical report and applicable development work (TW-S07). At sprint planning, the team agrees each member's tasks, time commitment and reviewer. Raise missed commitments at the stand-up and use the course's escalation procedure when needed.
 
@@ -19,7 +19,7 @@ Integration: Kafka request/reply (INT-U01…U03) for applicable exchanges. Each 
 ## 4. Milestones and schedule
 | Date | Milestone / checkpoint |
 |---|---|
-| 2026-11-20 18:00 | API contract deadline. The baseline [merged at 17:59 ICT](https://github.com/ISYS3462-Group8HN/api-contract/pull/1). |
+| 2026-11-20 18:00 | API contract deadline. The baseline [merged at 17:59 ICT](https://github.com/ISYS3462-Group10HN/api-contract/pull/1). |
 | weekly | ≥2 stand-ups; sprint reviews/retrospectives (TW-S04/S05) |
 | 2026-12-02 | Internal target for integrated report and contract review |
 | 2026-12-04 18:00 | **Milestone 1** — design report, data model, C4 diagrams, charter, contribution declaration |
@@ -27,7 +27,7 @@ Integration: Kafka request/reply (INT-U01…U03) for applicable exchanges. Each 
 | 2027-01-13 18:00 | **Milestone 2** — implementation + deployment + final ZIP on GitHub |
 
 ## 5. Communication and workflow
-- Track delivery in the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group8HN/projects/4) and use PR #23 for M1 design review. Stage follows Product Backlog, Sprint Backlog, In-Progress, Review, Staging, Deployment and Done. Use Documentation for meeting records. M1 design work is exempt from Deployment.
+- Track delivery in the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) and use PR #23 for M1 design review. Stage follows Product Backlog, Sprint Backlog, In-Progress, Review, Staging, Deployment and Done. Use Documentation for meeting records. M1 design work is exempt from Deployment.
 - Task discipline: assignee + deadline + effort estimate + DoD checklist from Sprint Backlog onward (TW-S03/U01); reviewer alongside owner (TW-M02); invalid Done tasks < 10% (TW-U02).
 - Stand-up minutes uploaded to the board within 24 h (TW-S04).
 - Sprint retrospective/review at each sprint end (TW-S05); lecturer session the week before each milestone.

@@ -12,4 +12,4 @@ Use this guide with the [design report](Design-Report.md), [C4 views](C4-Views.m
 
 When discussing qualities, use the report's two advantages and two limitations for each attribute. Point to the relevant decision while explaining it. For example, show how Redis reduces routing lookups and why a directory outage still affects a cache miss. Each member should bring one contribution they can explain from requirement through design decision and verification.
 
-Record the rehearsal and feedback under [interview issue #11](https://github.com/ISYS3462-Group8HN/customer/issues/11).
+Record the rehearsal and feedback under [interview issue #11](https://github.com/ISYS3462-Group10HN/customer/issues/11).

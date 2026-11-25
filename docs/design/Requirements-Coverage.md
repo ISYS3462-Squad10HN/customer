@@ -22,7 +22,7 @@ This is the design trace for Milestone 1. Scenarios are expected results for wal
 | TW-S01–S09, TW-M01–M03, TW-U01–U06, TW-E01–E04 | Review project history and evidence per member, charter receipt, stand-ups and sprint evidence. A reviewer is assigned alongside an owner during Review. Verify each required stage and checklist before Done. Distinguish M1 evidence from final M2 delivery and its release requirements. | #2, #3, #12 |
 | DEP-U01–U06 | M1 design includes five-machine placement with separate frontend. Verify shared Machines 4 and 5 and PP booking-instance failover in M2. Validate Docker Compose first, then target the Kubernetes bonus under DEP-U06. | #5, #13 |
 
-GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3462-Group8HN/customer/issues).
+GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3462-Group10HN/customer/issues).
 
 ## Bonus scope from the lecturer's announcement
 

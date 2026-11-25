@@ -2,7 +2,7 @@
 
 - **Status:** Proposed for CP peer review
 - **Date:** 2026-11-24
-- **Decision record:** [Architecture issue #5](https://github.com/ISYS3462-Group8HN/customer/issues/5)
+- **Decision record:** [Architecture issue #5](https://github.com/ISYS3462-Group10HN/customer/issues/5)
 
 ## Context
 

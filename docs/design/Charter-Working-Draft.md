@@ -1,6 +1,6 @@
 # Team 19 Project Charter working draft
 
-Transfer the team's confirmed answers to the [official Canvas charter template](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1) before submission. Record the receipt under [issue #2](https://github.com/ISYS3462-Group8HN/customer/issues/2).
+Transfer the team's confirmed answers to the [official Canvas charter template](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1) before submission. Record the receipt under [issue #2](https://github.com/ISYS3462-Group10HN/customer/issues/2).
 
 | Area | Proposed charter content |
 |---|---|
