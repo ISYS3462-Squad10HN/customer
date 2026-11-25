@@ -123,7 +123,7 @@ Inside two backend services and two frontend components. Containers outside the 
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox. Partner: Provider Portal. Standard checkout uses a direct customer-to-provider sandbox payment and submits the booking after verified payment success. PP holds inventory while awaiting receptionist approval, independent of quote validity. CP displays the outcome of any separate return payout initiated by PP. The bonus escrow variant has its own release and refund workflow. Final partner payloads are tracked in #1.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox. Partner: Provider Portal. Standard checkout uses a direct customer-to-provider sandbox payment and submits the booking after verified payment success. PP holds inventory while awaiting receptionist approval, independent of quote validity. CP displays the outcome of any separate return payout initiated by PP. For bonus escrow, PP authorises release and refund and owns provider recovery after transfer. Commerce executes the Stripe refund and any transfer reversal on the original platform account and reports the two outcomes separately. CP displays the customer refund status. PP follows up on unresolved or failed recovery. Any bank payout is a separate step. Final partner payloads are tracked in #1.
 
 ```mermaid
 flowchart TB
@@ -136,7 +136,7 @@ flowchart TB
     CN["Cancellation use case"]
     MS["Membership use case<br/>activate, expire"]
     PAY["Standard checkout payment<br/>persist attempt, check sandbox outcome"]
-    ES["Bonus escrow workflow<br/>authorize, capture, release, payout, refund"]
+    ES["Bonus escrow workflow<br/>authorise, capture, release, refund, reverse transfer"]
     OH["Outcome handler<br/>revision check, dedup"]
     PA["Stripe adapter<br/>PaymentPort"]
     PPA["Provider Portal adapter<br/>ProviderPortalPort, Kafka request/reply"]
@@ -192,7 +192,7 @@ flowchart TB
 | Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | HTTPS webhook |
 | Checkout use case | Validate rooms ≤ adults + children and persist the order with the authoritative quote | Java | In-process |
 | Standard checkout payment | Persist an attempt before charging. Request the reservation after verified sandbox success. | Java | In-process |
-| Bonus escrow workflow | Track authorisation, capture, release, payout and refund for the optional flow | Java | In-process |
+| Bonus escrow workflow | Execute PP-authorised release and refund. Reconcile any in-flight transfer, reverse the eligible amount on the original transfer, and report the refund and recovery outcomes separately. | Java | In-process |
 | Outcome handler | Apply PP decisions in revision order. Project the actual return outcome for the standard path or invoke escrow policy. | Spring Kafka listener | Kafka |
 | Provider Portal adapter | Builds requests, waits for the correlated reply, resends on timeout | Spring Kafka | Kafka request/reply |
 | Stripe adapter | Calls Stripe with stable idempotency keys | Stripe Java SDK | HTTPS |

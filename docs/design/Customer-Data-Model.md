@@ -151,11 +151,12 @@ erDiagram
   PAYMENT_STEP {
     uuid step_id PK
     uuid payment_id FK
-    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, RETURN_PAYOUT"
+    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, RETURN_PAYOUT, TRANSFER_REVERSAL"
     varchar action_id "stable deduplication key for partner action"
     varchar result "PENDING, SUCCEEDED, FAILED"
     bigint amount_minor
     varchar sandbox_reference
+    varchar original_transfer_ref "nullable, for a reversal"
     varchar failure_code
     timestamptz occurred_at
   }
@@ -174,7 +175,7 @@ erDiagram
   }
 ```
 
-Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each escrow action (CP-MONEY-U04) and the separate standard return payout, with the latest confirmed result and reference. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
+Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each escrow action (CP-MONEY-U04) and the separate standard return payout, with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. PP owns recovery follow-up. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
 
 ## Reviews
 
