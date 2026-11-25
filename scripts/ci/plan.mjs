@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const modules = [
+export const javaModules = [
   ['identity-service', 'services'],
   ['discovery-service', 'services'],
   ['commerce-service', 'services'],
@@ -16,34 +16,32 @@ const notes = /(?:^|\/)(?:AGENTS|CONTEXT|README|BOOTSTRAP|CONTRIBUTING|CLAUDE|GE
 const rootInputs = new Set(['.dockerignore', '.gitattributes']);
 const mavenInputs = new Set(['pom.xml', 'mvnw', 'mvnw.cmd']);
 const webRuntime = new Set(['infra/docker/web.Dockerfile', 'infra/docker/web.conf']);
-const composeInputs = new Set(['infra/compose.dev.yml', 'infra/smoke-stack.sh', 'infra/.env.dev.example']);
+const composeInputs = new Set(['infra/compose.dev.yml', 'infra/compose.deploy.yml', 'infra/compose.ingress.yml', 'infra/compose.e2e.yml', 'infra/compose.watch.yml', 'infra/compose.performance.yml', 'infra/smoke-stack.sh', 'infra/.env.dev.example']);
 const webDependencyInputs = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc', '.node-version']);
 
 export function select(paths, mode = 'diff') {
-  if (!['diff', 'full', 'advisory'].includes(mode)) {
+  if (!['diff', 'full'].includes(mode)) {
     throw new Error('Unexpected CI mode: ' + mode);
   }
 
   const java = new Map();
   let web = false;
   let webTests = false;
-  let audit = mode !== 'diff';
-  let stack = mode === 'full';
+  let audit = false;
 
   function selectJava(unit, verify) {
     java.set(unit.name, { ...unit, verify: verify || java.get(unit.name)?.verify === true });
   }
 
   function selectAll() {
-    for (const unit of modules) selectJava(unit, true);
+    for (const unit of javaModules) selectJava(unit, true);
     web = true;
     webTests = true;
     audit = true;
-    stack = true;
   }
 
   if (mode === 'full') selectAll();
-  if (mode !== 'diff') return { java: [...java.values()], web, webTests, audit, stack };
+  if (mode !== 'diff') return { java: [...java.values()], web, webTests, audit };
 
   for (const file of paths) {
     if (notes.test(file) || /^(docs|architecture|verification|frontend)\//.test(file)) continue;
@@ -52,20 +50,18 @@ export function select(paths, mode = 'diff') {
       continue;
     }
     if (mavenInputs.has(file) || file.startsWith('.mvn/')) {
-      for (const unit of modules) selectJava(unit, true);
-      stack = true;
+      for (const unit of javaModules) selectJava(unit, true);
       continue;
     }
     if (file === 'infra/docker/service.Dockerfile' || file === 'infra/docker/service.Dockerfile.dockerignore') {
-      for (const unit of modules) selectJava(unit, false);
+      for (const unit of javaModules) selectJava(unit, false);
       continue;
     }
     if (webRuntime.has(file) || file === 'infra/docker/web.Dockerfile.dockerignore') {
       web = true;
       continue;
     }
-    if (composeInputs.has(file)) {
-      stack = true;
+    if (composeInputs.has(file) || file.endsWith('.local.Dockerfile') || /^(infra\/(?:data|e2e|nginx)\/|performance\/)/.test(file)) {
       continue;
     }
     if (file.startsWith('apps/web/')) {
@@ -74,10 +70,9 @@ export function select(paths, mode = 'diff') {
       if (webDependencyInputs.has(file.slice('apps/web/'.length))) audit = true;
       continue;
     }
-    const unit = modules.find(module => file.startsWith(module.path + '/'));
+    const unit = javaModules.find(module => file.startsWith(module.path + '/'));
     if (unit) {
       selectJava(unit, true);
-      if (unit.path.startsWith('infra/') || /\/(?:adapters|contracts|api)\//.test(file)) stack = true;
       continue;
     }
     if (file === '.gitignore' || file.startsWith('.github/')) continue;
@@ -86,7 +81,14 @@ export function select(paths, mode = 'diff') {
     selectAll();
   }
 
-  return { java: [...java.values()], web, webTests, audit, stack };
+  return { java: [...java.values()], web, webTests, audit };
+}
+
+export function selectComponent(component) {
+  if (component === 'web') return { java: [], web: true, webTests: true, audit: true };
+  const unit = javaModules.find(module => module.name === component);
+  if (!unit) throw new Error('Unknown release component: ' + component);
+  return { java: [{ ...unit, verify: true }], web: false, webTests: false, audit: false };
 }
 
 export function checkGate(plan, results) {
@@ -94,7 +96,7 @@ export function checkGate(plan, results) {
   const expected = {
     java: plan.java.length > 0,
     web: plan.web || plan.audit,
-    stack: plan.stack,
+    images: plan.web || plan.java.length > 0,
   };
   const rejected = Object.entries(expected).filter(([job, selected]) =>
     results[job] !== (selected ? 'success' : 'skipped'));
@@ -135,12 +137,12 @@ function main() {
     console.log('Selected jobs succeeded and unselected jobs were skipped.');
     return;
   }
-  if (process.env.CI_EVENT === 'schedule') {
-    publish(select([], 'advisory'));
+  if (process.env.CI_COMPONENT) {
+    publish(selectComponent(process.env.CI_COMPONENT));
     return;
   }
   const paths = changedPaths(process.env.CI_BASE);
-  publish(paths === null || process.env.CI_EVENT === 'workflow_dispatch' ? select([], 'full') : select(paths));
+  publish(paths === null ? select([], 'full') : select(paths));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

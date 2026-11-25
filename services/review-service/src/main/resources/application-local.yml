@@ -1,0 +1,32 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/review
+    username: review
+    password: ${ROOMSCANNER_SERVICE_PASSWORD}
+    hikari:
+      minimum-idle: 0
+      maximum-pool-size: 4
+      connection-timeout: 3000
+  data:
+    redis:
+      host: redis-review
+      password: ${ROOMSCANNER_SERVICE_PASSWORD}
+      timeout: 2s
+      connect-timeout: 2s
+  kafka:
+    bootstrap-servers: kafka:9092
+    client-id: review-service
+    consumer:
+      group-id: roomscanner.cp.review.local
+    properties:
+      security.protocol: SASL_PLAINTEXT
+      sasl.mechanism: PLAIN
+      sasl.jaas.config: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="review" password="${ROOMSCANNER_SERVICE_PASSWORD}";
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,redis

@@ -8,4 +8,4 @@
 | 4 · Infrastructure | CP gateway, CP registry and squad Kafka | Restrict Eureka, Kafka and management connections by service identity. |
 | 5 · PMS | Shared PMS runtime and data | Joint configuration and ACLs depend on the squad agreement. |
 
-The local Compose stack validates the CP process boundary on one machine. Its service names and ports are for local use. Keep deployment implementation and environment-specific configuration in their own work item.
+The local Compose stack validates the CP process boundary on one machine. Its service names and ports are for local use. The [service release workflow](../scripts/release/CONTEXT.md) supports a single Compose host. Use private addressing and environment-specific configuration when implementing this multi-host topology.

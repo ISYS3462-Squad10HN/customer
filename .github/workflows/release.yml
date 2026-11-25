@@ -1,0 +1,186 @@
+name: Customer Portal service release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: roomscanner-service-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  identify:
+    name: Validate the component tag
+    if: github.event.release.prerelease == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      component: ${{ steps.tag.outputs.component }}
+      version: ${{ steps.tag.outputs.version }}
+      package: ${{ steps.tag.outputs.package }}
+      image: ${{ steps.tag.outputs.image }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Identify the component and validate main ancestry
+        id: tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: node scripts/release/plan.mjs identify
+      - name: Report deployment setup
+        if: vars.ROOMSCANNER_DEPLOY_ENABLED != 'true'
+        run: echo 'Deployment is disabled. See scripts/release/CONTEXT.md for target setup.' >> "$GITHUB_STEP_SUMMARY"
+
+  inventory:
+    name: Read the component deployment record
+    needs: identify
+    if: vars.ROOMSCANNER_DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, linux, roomscanner-deploy]
+    timeout-minutes: 5
+    env:
+      ROOMSCANNER_DEPLOY_ROOT: ${{ vars.ROOMSCANNER_DEPLOY_ROOT }}
+      COMPONENT: ${{ needs.identify.outputs.component }}
+      IMAGE_REPO: ${{ needs.identify.outputs.image }}
+    outputs:
+      base: ${{ steps.record.outputs.base }}
+      previous_version: ${{ steps.record.outputs.previous_version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Read the last successful deployment
+        id: record
+        run: bash scripts/release/deploy.sh inventory
+
+  plan:
+    name: Check deployable changes and image availability
+    needs: [identify, inventory]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Compare the selected service against its deployed commit
+        id: diff
+        env:
+          COMPONENT: ${{ needs.identify.outputs.component }}
+          DEPLOYED_SHA: ${{ needs.inventory.outputs.base }}
+          PREVIOUS_VERSION: ${{ needs.inventory.outputs.previous_version }}
+          VERSION: ${{ needs.identify.outputs.version }}
+        run: node scripts/release/plan.mjs diff
+      - name: Find the verified image for the exact commit
+        if: steps.diff.outputs.changed == 'true'
+        id: image
+        env:
+          API_TOKEN: ${{ github.token }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          PACKAGE_NAME: ${{ needs.identify.outputs.package }}
+        run: node scripts/release/reuse.mjs
+      - name: Record an unchanged service
+        if: steps.diff.outputs.changed == 'false'
+        run: echo 'The selected component has no deployable changes.' >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Verify and build the selected component
+    needs: [identify, inventory, plan]
+    if: needs.plan.outputs.changed == 'true' && needs.plan.outputs.digest == ''
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      component: ${{ needs.identify.outputs.component }}
+      base_sha: ${{ needs.inventory.outputs.base }}
+
+  publish:
+    name: Publish the verified component image
+    needs: [identify, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      packages: write
+    env:
+      COMPONENT: ${{ needs.identify.outputs.component }}
+      IMAGE_REPO: ${{ needs.identify.outputs.image }}
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: image-${{ needs.identify.outputs.component }}
+          path: ci-images
+      - name: Publish the scanned image and capture its digest
+        id: push
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check "ci-images/$COMPONENT.sha256"
+          docker load --input "ci-images/$COMPONENT.tar.gz"
+          source="roomscanner/$COMPONENT:ci-$GITHUB_SHA"
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$source")" = "$GITHUB_SHA"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          tag="$IMAGE_REPO:git-$GITHUB_SHA"
+          docker tag "$source" "$tag"
+          push_log=$(docker push "$tag")
+          digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size: .*/\1/p' <<< "$push_log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Roll out the selected component
+    needs: [identify, inventory, plan, publish]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.changed == 'true' &&
+      (needs.plan.outputs.digest != '' || needs.publish.result == 'success')
+    runs-on: [self-hosted, linux, roomscanner-deploy]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      ROOMSCANNER_DEPLOY_ROOT: ${{ vars.ROOMSCANNER_DEPLOY_ROOT }}
+      COMPONENT: ${{ needs.identify.outputs.component }}
+      VERSION: ${{ needs.identify.outputs.version }}
+      IMAGE_REPO: ${{ needs.identify.outputs.image }}
+      IMAGE_DIGEST: ${{ needs.plan.outputs.digest || needs.publish.outputs.digest }}
+      EXPECTED_BASE: ${{ needs.inventory.outputs.base }}
+      RELEASE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Deploy by digest and verify readiness
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash scripts/release/deploy.sh deploy

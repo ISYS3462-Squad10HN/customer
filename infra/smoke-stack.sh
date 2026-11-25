@@ -17,8 +17,16 @@ await() {
 }
 
 await http://127.0.0.1:8080/actuator/health/readiness '"status":"UP"'
-await http://127.0.0.1:3000/healthz ok
-await http://127.0.0.1:3000/ '<title>RoomScanner | Customer Portal</title>'
+if [[ $# -gt 0 ]]; then
+  ingress=https://localhost:3443
+  tls=(--cacert "$1" --resolve localhost:3443:127.0.0.1)
+  await "$ingress/healthz" ok "${tls[@]}"
+  await "$ingress/" '<title>RoomScanner | Customer Portal</title>' "${tls[@]}"
+  await "$ingress/api/v1/_e2e/readiness" '"status":"UP"' "${tls[@]}"
+else
+  await http://127.0.0.1:3000/healthz ok
+  await http://127.0.0.1:3000/ '<title>RoomScanner | Customer Portal</title>'
+fi
 
 for service in IDENTITY-SERVICE DISCOVERY-SERVICE COMMERCE-SERVICE EVENT-SERVICE REVIEW-SERVICE API-GATEWAY; do
   await "http://127.0.0.1:8761/eureka/apps/$service" '<status>UP</status>' --user "registry:$REGISTRY_PASSWORD" --header "Accept: application/xml"

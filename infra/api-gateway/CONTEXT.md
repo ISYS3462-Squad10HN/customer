@@ -19,4 +19,4 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 
 ## Check
 
-Run the module with the root Maven reactor, then verify the feature and abnormal path. Start with health only. Add explicit contract routes after delegated identity, defensive limits and route-specific authorization are implemented.
+Run the module with the root Maven reactor, then verify the feature and abnormal path. Start with health only. The disposable E2E overlay supplies its own Commerce readiness route for Nginx-to-gateway validation. Add explicit contract routes after delegated identity, defensive limits and route-specific authorization are implemented.

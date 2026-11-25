@@ -23,22 +23,33 @@ Use JDK 21, Maven 3.9+, Node 24 and npm.
 mvn --batch-mode --no-transfer-progress verify
 npm --prefix apps/web ci
 npm --prefix apps/web run lint
-npm --prefix apps/web test
+npm --prefix apps/web run coverage
 npm --prefix apps/web run build
 ```
 
-Run one service by module name with Maven. For example, `mvn -pl services/identity-service spring-boot:run`. Readiness is at `/actuator/health/readiness`. Start the frontend with `npm --prefix apps/web run dev`.
+## Run the portal on one device
 
-For the local stack, build the JARs and web bundle as above, copy [the local environment template](infra/.env.dev.example) to `infra/.env.dev` and set an alphanumeric registry password. Then run:
+Use Docker with Compose 2.32 or newer. The local Dockerfiles build all Java and web images from source. Copy the local environment template and start the stack from the repository root.
 
-```sh
+```powershell
+Copy-Item infra/.env.dev.example infra/.env.dev
 docker compose --env-file infra/.env.dev -f infra/compose.dev.yml up --build
 ```
 
-Compose publishes frontend, gateway and registry to loopback. Read the [five-VM layout](infra/five-vm-layout.md) for the later deployment boundaries.
+Open http://localhost:3000 for the web app. The gateway is at port 8080 and the authenticated Eureka registry is at port 8761. The data services stay on the Compose network.
+
+For local development, use the watch overlay. It syncs frontend source into Vite and rebuilds an affected Java service when its source changes. The Vite API proxy points to the gateway inside Compose.
+
+```powershell
+docker compose --env-file infra/.env.dev -f infra/compose.dev.yml -f infra/compose.watch.yml up --watch
+```
+
+To stop either stack, run Compose down with the same compose and environment files. Named database, broker and Redis volumes persist across restarts. PostgreSQL initializes the five roles and databases when its data volume is first created. If you change a PostgreSQL role password later, update it in the existing database as well.
+
+For direct component work, run the frontend with npm --prefix apps/web run dev or verify a Java module with mvn -pl services/identity-service -am verify. Run the [local stress test](performance/CONTEXT.md) from a second shell while the stack is up. See the [infrastructure map](infra/CONTEXT.md) for service credentials and data ownership.
 
 ## Continuous integration
 
-[GitHub CI](.github/workflows/ci.yml) plans jobs from the Git diff and always runs **CI required**. A scoped change runs the owning component's tests and builds its image. Shared build inputs and cross-service boundaries can select wider verification. See the [routing rules and checks](scripts/ci/CONTEXT.md).
+[GitHub CI](.github/workflows/ci.yml) plans jobs from the Git diff and always runs **CI required**. A scoped change runs the owning component's tests and builds its image. Shared inputs can select multiple components. See the [CI context](scripts/ci/CONTEXT.md) for routing, manual E2E, stress tests and the release policy.
 
-The frontend owns its Vite build and Docker image. Each Java unit owns its source, tests, executable JAR, dependency SBOM and Docker image. Image artifacts are named by unit and carry the Git revision used in CI. Cross-service smoke reuses selected images and builds any missing units only for that runner, without executing their unit tests. A later release can consume one selected image without rebuilding or restarting its neighbours.
+The frontend owns its Vite build and Docker image. Each Java unit owns its source, tests, executable JAR, dependency SBOM and Docker image. Image artifacts are named by unit and carry the Git revision used in CI. CI requires 90% overall line coverage per verified module and 90% on changed executable lines. It scans the selected images and verifies their checksums. The manual PR validation reuses those images and builds any missing units only for its temporary stack. It checks the shared HTTPS ingress, web proxy, gateway-to-Commerce route, Eureka and data boundaries. The optional stress suite runs k6 against the same stack. See the [PR and branch protection procedure](scripts/ci/CONTEXT.md#pull-requests-and-releases) and the [service release setup](scripts/release/CONTEXT.md).

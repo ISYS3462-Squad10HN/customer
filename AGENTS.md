@@ -10,6 +10,8 @@ This repository contains the Customer Portal web app and independently deployabl
 | Implement a Java service or migration | [services/CONTEXT.md](services/CONTEXT.md), then the service's AGENTS.md |
 | Implement a React route, hook, or API client | [apps/web/CONTEXT.md](apps/web/CONTEXT.md) |
 | Change gateway, discovery, or local containers | [infra/CONTEXT.md](infra/CONTEXT.md) |
+| Change PR checks | [scripts/ci/CONTEXT.md](scripts/ci/CONTEXT.md) |
+| Release a component or configure the deployment target | [scripts/release/CONTEXT.md](scripts/release/CONTEXT.md) |
 | Check CI evidence or acceptance criteria | [verification/CONTEXT.md](verification/CONTEXT.md) |
 
 Open the selected module's CONTEXT for its inputs, ownership and acceptance check. Read only the contract operation and fixtures affected by the task.

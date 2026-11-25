@@ -1,0 +1,77 @@
+services:
+  identity-service:
+    develop:
+      watch:
+        - action: rebuild
+          path: ../services/identity-service
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  discovery-service:
+    develop:
+      watch:
+        - action: rebuild
+          path: ../services/discovery-service
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  commerce-service:
+    develop:
+      watch:
+        - action: rebuild
+          path: ../services/commerce-service
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  event-service:
+    develop:
+      watch:
+        - action: rebuild
+          path: ../services/event-service
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  review-service:
+    develop:
+      watch:
+        - action: rebuild
+          path: ../services/review-service
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  api-gateway:
+    develop:
+      watch:
+        - action: rebuild
+          path: ./api-gateway
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  discovery-server:
+    develop:
+      watch:
+        - action: rebuild
+          path: ./discovery-server
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
+  web:
+    image: roomscanner/web-watch:${ROOMSCANNER_IMAGE_TAG:-local}
+    build:
+      target: dev
+    environment:
+      WEB_API_PROXY_TARGET: http://api-gateway:8080
+    develop:
+      watch:
+        - action: sync
+          path: ../apps/web/src
+          target: /app/src
+        - action: sync+restart
+          path: ../apps/web/vite.config.ts
+          target: /app/vite.config.ts
+        - action: rebuild
+          path: ../apps/web/package.json
+        - action: rebuild
+          path: ../apps/web/package-lock.json
+        - action: rebuild
+          path: ../apps/web/index.html

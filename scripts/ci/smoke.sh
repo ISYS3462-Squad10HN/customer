@@ -1,50 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${ROOMSCANNER_IMAGE_TAG:?set a smoke-only tag}"
-compose=(docker compose -f infra/compose.dev.yml)
+: "${ROOMSCANNER_IMAGE_TAG:?set the CI image tag}"
+compose=(docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml)
+cert_dir=infra/.ci-tls
+export ROOMSCANNER_TLS_DIR=./.ci-tls
+export ROOMSCANNER_SERVER_NAME=localhost
+export ROOMSCANNER_HTTPS_BIND_IP=127.0.0.1
+export ROOMSCANNER_HTTPS_PORT=3443
+(umask 077; mkdir -p "$cert_dir"; openssl req -x509 -newkey rsa:2048 -sha256 -days 1 -nodes \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -keyout "$cert_dir/privkey.pem" -out "$cert_dir/fullchain.pem" 2>/dev/null)
 "${compose[@]}" config --quiet
+docker compose -f infra/compose.dev.yml -f infra/compose.deploy.yml config --quiet
+docker compose -f infra/compose.dev.yml -f infra/compose.watch.yml config --quiet
+docker compose -f infra/compose.dev.yml -f infra/compose.performance.yml config --quiet
 
 shopt -s nullglob
 for image in ci-images/*.tar.gz; do
+  sha256sum --check "${image%.tar.gz}.sha256"
   docker load --input "$image"
 done
 
 missing=()
-modules=()
 components=$("${compose[@]}" config --format json | node -e '
   const config = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
   for (const [name, service] of Object.entries(config.services)) {
-    console.log(name + "\t" + (service.build?.args?.MODULE_PATH ?? ""));
+    if (service.build) console.log(name + "\t" + service.image);
   }
 ')
-while IFS=$'\t' read -r service module; do
-  if docker image inspect "roomscanner/$service:$ROOMSCANNER_IMAGE_TAG" >/dev/null 2>&1; then
-    continue
-  fi
-  missing+=("$service")
-  if [[ "$service" == web ]]; then
-    (
-      cd apps/web
-      npm ci
-      npm run build
-    )
-  else
-    if [[ -z "$module" ]]; then
-      printf 'Missing Maven module path for %s\n' "$service" >&2
-      exit 1
-    fi
-    modules+=("$module")
+while IFS=$'\t' read -r service image; do
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    missing+=("$service")
   fi
 done <<< "$components"
 
-if (( ${#modules[@]} )); then
-  scope=$(IFS=,; printf '%s' "${modules[*]}")
-  mvn --batch-mode --no-transfer-progress -pl "$scope" -am -Dmaven.test.skip=true package
-fi
 if (( ${#missing[@]} )); then
   "${compose[@]}" build "${missing[@]}"
 fi
 
 "${compose[@]}" up --detach --no-build
-bash infra/smoke-stack.sh
+bash infra/smoke-stack.sh "$cert_dir/fullchain.pem"
+bash infra/data/verify.sh

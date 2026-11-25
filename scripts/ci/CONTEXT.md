@@ -2,31 +2,44 @@
 
 ## Inputs
 
-- [Workflow](../../.github/workflows/ci.yml), [planner](plan.mjs), [routing tests](plan.test.mjs), [Maven reactor](../../pom.xml), and [web package](../../apps/web/package.json).
-- Working input is the tree under test and its base SHA. A pull request uses the base SHA and checked-out merge tree. A push uses the previous SHA. A merge queue uses its base SHA and queue tree.
+- The PR test merge commit and target branch SHA for component CI.
+- The open PR number and suite for [manual PR validation](../../.github/workflows/pr-validation.yml).
+- The requested component and its last successful deployed commit when the release workflow calls component CI.
 
-## Process
+## Component checks
 
-| Changed input | Selected work |
+[Component CI](../../.github/workflows/ci.yml) runs when a pull request to main or develop opens, reopens or receives new commits. It compares the target branch SHA with the PR test merge commit. The planner tests and the **CI required** check run on every supported PR.
+
+| Changed input | Automated PR checks |
 |---|---|
-| Web source or frontend tooling | Web lint, tests, type checking, production bundle and one web image |
-| Web manifests and lockfiles | Web checks and dependency advisory check |
-| One Java module | Verify and package that module, produce its SBOM and build that image |
-| Gateway, registry or cross-service adapter | Verify the changed unit and run isolated stack smoke |
-| Shared Maven build | Verify Java modules and smoke the stack |
-| Container base or nginx config | Rebuild the affected images, with app unit tests skipped for runtime-only edits |
-| Compose or smoke configuration | Run stack smoke without selecting deployable image artifacts |
-| Shared contract or workflow | Verify all consumers conservatively and run stack smoke |
-| Documentation only | Run planner tests and the required gate |
-| Scheduled check | Audit the frontend lockfile. Dependabot proposes dependency upgrades independently. |
-| Missing or invalid comparison base | Run the full plan |
+| Web source or frontend tooling | Web lint, tests, type checking, bundle and image scan |
+| Web manifests and lockfiles | Web checks plus dependency audit |
+| One Java module, including an adapter | Verify that module, generate its SBOM and scan its image |
+| Shared Maven build | Verify all Java modules |
+| Container base or nginx config | Rebuild and scan affected images |
+| Local Compose, data fixtures or performance scripts | Planner tests and the required status |
+| Shared contract or CI machinery | Verify all affected consumers |
+| Documentation only | Planner tests and the required status |
+| Missing comparison base | Run all component checks |
 
-Keep the required workflow active for all PRs. **CI required** accepts a skip only when the planner deliberately omitted that job. Update the planner and its tests when adding a runtime module or shared input. Git diffs handle both sides of renames and files with spaces.
+The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI scans selected images and fails for fixable critical findings.
+
+## Pull requests and releases
+
+Use short-lived branches and small PRs into protected main. Use develop as a PR target only if the team already needs a shared integration branch. Direct branch pushes have no separate CI trigger. A push to a branch with an open PR refreshes the PR checks.
+
+After **CI required** passes, go to Actions → **Customer Portal PR validation** → **Run workflow**. Select the default branch, enter the open PR number and choose **e2e**. The run matches the current test merge commit to successful component CI evidence, reuses the selected scanned image archives and builds any other images with unit tests disabled. The temporary environment runs the same Nginx HTTPS template and web proxy as deployment. It verifies certificate trust, frontend responses and a gateway request to Commerce through the HTTPS endpoint. The Commerce probe is mounted only on the disposable PR stack. The suite also checks Eureka registration and data boundaries. A changed PR revision needs fresh CI and E2E evidence. If an artifact expired, rerun component CI.
+
+To enforce the gate, enable the **CI required** job and the **Cross-service E2E** commit status in the main and develop branch protections. Require branches to be up to date before merging and disable direct pushes. Install the workflow on the default branch and get one successful manual E2E run before making its status required. Each PR then needs an E2E pass on its current test merge commit. Use ordinary PR merges with this policy.
+
+The **stress** option is available from the same manual workflow. It runs the bounded k6 profile and uploads its results. Its result has no merge requirement.
+
+The [independent release workflow](../release/CONTEXT.md) runs when a GitHub Release is published for a service tag on main. It compares that service with its last successful deployment and reuses a verified image by digest when available. A required build uses the same checks, scoped to that one service.
 
 ## Outputs
 
-An image artifact named image-UNIT for each selected deployable, with the tested Git revision attached to the image. Java jobs also upload their own JUnit, JaCoCo and dependency SBOM evidence. Cross-service smoke reuses available images and packages any missing units locally with Maven tests disabled. Those helper images are outside the release artifacts.
+Component checks attach test, coverage, dependency and image evidence to the PR run. Manual E2E sets a merge status on the exact tested revision. Manual stress attaches a k6 summary to its run.
 
 ## Check
 
-Run node --test scripts/ci/plan.test.mjs and inspect the CI check. Confirm that an isolated change creates only the intended image artifacts and permits skips for all other jobs.
+Use a single-service PR to confirm that only its component jobs run. After the manual E2E succeeds, push another commit and confirm the older status no longer satisfies the branch rule. Run stress separately and verify that it does not affect merge eligibility.

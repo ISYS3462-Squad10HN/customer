@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+config=$(mktemp)
+trap 'rm -f "$config"' EXIT
+
+client_config() {
+  local service=$1
+  local name="${service^^}_PASSWORD"
+  cat > "$config" <<EOF
+security.protocol=SASL_PLAINTEXT
+sasl.mechanism=PLAIN
+sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="$service" password="${!name}";
+request.timeout.ms=5000
+default.api.timeout.ms=8000
+EOF
+}
+
+for service in identity discovery commerce event review; do
+  client_config "$service"
+  topic="roomscanner.cp.$service.local"
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+    --describe --topic "$topic" | grep -F -- "$topic" >/dev/null
+done
+
+client_config identity
+topic=roomscanner.cp.identity.local
+group="roomscanner.cp.identity.verify.$(date +%s)-$$"
+message="roomscanner-smoke-$group"
+printf '%s\n' "$message" | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 \
+  --producer.config "$config" --producer-property delivery.timeout.ms=10000 \
+  --producer-property request.timeout.ms=5000 --topic "$topic"
+result=$(/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --consumer.config "$config" --group "$group" --topic "$topic" --from-beginning \
+  --timeout-ms 10000 --consumer-property enable.auto.commit=false)
+grep -Fx -- "$message" <<< "$result" > /dev/null
+
+if result=$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --describe --topic roomscanner.cp.review.local 2>&1); then
+  echo 'The identity principal unexpectedly described the review topic' >&2
+  exit 1
+fi
+grep -Ei 'authorizationexception|not authorized' <<< "$result" >/dev/null

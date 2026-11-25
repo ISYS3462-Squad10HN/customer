@@ -11,3 +11,6 @@
 !**/target/discovery-server.jar
 ci-images/
 compose.log
+perf-results/
+scan-results/
+infra/.ci-tls/

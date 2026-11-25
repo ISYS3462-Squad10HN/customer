@@ -1,0 +1,153 @@
+name: Customer Portal PR validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open pull request targeting main or develop
+        type: number
+        required: true
+      suite:
+        description: Validation to run after component CI
+        type: choice
+        required: true
+        default: e2e
+        options: [e2e, stress]
+
+permissions: {}
+
+concurrency:
+  group: customer-portal-pr-validation-${{ inputs.pr_number }}-${{ inputs.suite }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    name: Find the verified PR revision
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      merge: ${{ steps.pr.outputs.merge }}
+      head: ${{ steps.pr.outputs.head }}
+      base: ${{ steps.pr.outputs.base }}
+      run: ${{ steps.pr.outputs.run }}
+      images: ${{ steps.pr.outputs.images }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Match the open PR to its successful component CI
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: bash scripts/ci/resolve-pr.sh
+
+  validate:
+    name: Run PR validation in a temporary stack
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ROOMSCANNER_TLS_DIR: ./.ci-tls
+      ROOMSCANNER_IMAGE_TAG: ci-${{ needs.resolve.outputs.merge }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.resolve.outputs.merge }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Download the images built and scanned by component CI
+        if: needs.resolve.outputs.images != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.resolve.outputs.run }}
+          pattern: image-*
+          merge-multiple: true
+          path: ci-images
+      - name: Check that all selected image artifacts are available
+        env:
+          EXPECTED_IMAGES: ${{ needs.resolve.outputs.images }}
+        run: |
+          read -ra images <<< "$EXPECTED_IMAGES"
+          for image in "${images[@]}"; do
+            test -s "ci-images/$image.tar.gz"
+            test -s "ci-images/$image.sha256"
+          done
+      - name: Set ephemeral credentials
+        run: bash scripts/ci/credentials.sh
+      - name: Run cross-service smoke checks
+        run: bash scripts/ci/smoke.sh
+      - name: Run optional stress test
+        if: inputs.suite == 'stress'
+        env:
+          ROOMSCANNER_PERF_MODE: stress
+        run: bash scripts/ci/performance.sh
+      - name: Capture stack logs
+        if: failure()
+        run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml logs --no-color > compose.log
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: pr-${{ inputs.pr_number }}-${{ inputs.suite }}-${{ github.run_attempt }}
+          path: |
+            perf-results/
+            compose.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Stop containers and remove runner data
+        if: always()
+        run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml down --volumes --remove-orphans
+
+  e2e-status:
+    name: Report the required E2E status
+    if: always() && inputs.suite == 'e2e' && needs.resolve.result == 'success'
+    needs: [resolve, validate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      TESTED_SHA: ${{ needs.resolve.outputs.merge }}
+      TESTED_HEAD: ${{ needs.resolve.outputs.head }}
+      TESTED_BASE: ${{ needs.resolve.outputs.base }}
+      TEST_RESULT: ${{ needs.validate.result }}
+    steps:
+      - name: Record the result on the active test merge commit
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
+            --jq 'select(.state == "open" and (.base.ref == "main" or .base.ref == "develop")) |
+              [.merge_commit_sha, .head.sha, .base.sha] | join(" ")')
+          if [[ "$current" != "$TESTED_SHA $TESTED_HEAD $TESTED_BASE" ]]; then
+            echo 'The PR revision changed. Dispatch E2E again after component CI passes.'
+            exit 1
+          fi
+
+          state=failure
+          description='Cross-service E2E did not pass'
+          if [[ "$TEST_RESULT" == success ]]; then
+            state=success
+            description='Cross-service E2E passed for this PR revision'
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$TESTED_SHA" \
+            -f context='Cross-service E2E' -f "state=$state" -f "description=$description" \
+            -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

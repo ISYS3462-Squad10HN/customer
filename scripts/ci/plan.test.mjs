@@ -6,19 +6,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { changedPaths, checkGate, select } from './plan.mjs';
 
-test('frontend code verifies the web app without backend jobs or stack smoke', () => {
+test('frontend code verifies the web app without backend jobs', () => {
   assert.deepEqual(select(['apps/web/src/app/App.tsx']), {
-    java: [], web: true, webTests: true, audit: false, stack: false,
+    java: [], web: true, webTests: true, audit: false,
   });
 });
 
-test('dependency-only, runtime-only, and advisory runs have different costs', () => {
+test('dependency-only and runtime-only changes have different costs', () => {
   assert.equal(select(['apps/web/package-lock.json']).audit, true);
   assert.deepEqual(select(['infra/docker/web.conf']), {
-    java: [], web: true, webTests: false, audit: false, stack: false,
-  });
-  assert.deepEqual(select([], 'advisory'), {
-    java: [], web: false, webTests: false, audit: true, stack: false,
+    java: [], web: true, webTests: false, audit: false,
   });
 });
 
@@ -30,45 +27,45 @@ test('service changes and combined changes select only touched units', () => {
   assert.equal(both.web, true);
   assert.equal(both.audit, true);
   assert.deepEqual(both.java.map(unit => unit.name), ['review-service']);
-  assert.equal(both.stack, false);
 });
 
-test('cross-service boundaries and shared inputs select the right smoke scope', () => {
+test('changes to an adapter still verify only its owning service', () => {
   const gateway = select(['infra/api-gateway/src/main/resources/application.yml']);
-  assert.equal(gateway.stack, true);
   assert.equal(gateway.java.length, 1);
   assert.equal(gateway.web, false);
   const adapter = select(['services/commerce-service/src/main/java/foo/adapters/out/Payment.java']);
-  assert.equal(adapter.stack, true);
   assert.equal(adapter.java.length, 1);
-  assert.equal(select(['infra/compose.dev.yml']).stack, true);
+  assert.deepEqual(adapter.java.map(unit => unit.name), ['commerce-service']);
+  assert.equal(adapter.web, false);
+});
+
+test('shared inputs select their consumers', () => {
   assert.equal(select(['pom.xml']).java.length, 7);
   assert.equal(select(['pom.xml']).web, false);
   assert.equal(select(['scripts/ci/plan.mjs']).java.length, 7);
   assert.equal(select(['contracts/booking.json']).web, true);
-  assert.equal(select(['services/new-service/pom.xml']).stack, true);
+  assert.equal(select(['services/new-service/pom.xml']).java.length, 7);
 });
 
 test('base image maintenance repackages modules without backend test runs', () => {
   const plan = select(['infra/docker/service.Dockerfile']);
   assert.equal(plan.java.length, 7);
   assert(plan.java.every(unit => unit.verify === false));
-  assert.equal(plan.stack, false);
   const mixed = select(['infra/docker/service.Dockerfile', 'services/identity-service/pom.xml']);
   assert.deepEqual(mixed.java.filter(unit => unit.verify).map(unit => unit.name), ['identity-service']);
 });
 
 test('docs still get a required result without starting application jobs', () => {
   assert.deepEqual(select(['docs/design/Design-Report.md', 'services/identity-service/CONTEXT.md', 'BOOTSTRAP.md']), {
-    java: [], web: false, webTests: false, audit: false, stack: false,
+    java: [], web: false, webTests: false, audit: false,
   });
 });
 
 test('required gate catches false skips and planner failure', () => {
   const plan = select(['apps/web/src/app/App.tsx']);
-  checkGate(plan, { plan: 'success', java: 'skipped', web: 'success', stack: 'skipped' });
-  assert.throws(() => checkGate(plan, { plan: 'success', java: 'skipped', web: 'skipped', stack: 'skipped' }), /web/);
-  assert.throws(() => checkGate(plan, { plan: 'success', java: 'success', web: 'success', stack: 'skipped' }), /java/);
+  checkGate(plan, { plan: 'success', java: 'skipped', web: 'success', images: 'success' });
+  assert.throws(() => checkGate(plan, { plan: 'success', java: 'skipped', web: 'skipped', images: 'success' }), /web/);
+  assert.throws(() => checkGate(plan, { plan: 'success', java: 'success', web: 'success', images: 'success' }), /java/);
   assert.throws(() => checkGate(plan, { plan: 'failure' }), /planning/);
 });
 
@@ -101,4 +98,15 @@ test('the upper-bound plan contains exactly the Maven reactor modules', () => {
   const pom = readFileSync(new URL('../../pom.xml', import.meta.url), 'utf8');
   const reactor = [...pom.matchAll(/<module>([^<]+)<\/module>/g)].map(match => match[1]).sort();
   assert.deepEqual(select([], 'full').java.map(unit => unit.path).sort(), reactor);
+});
+
+test('test-stack changes leave automated application jobs unselected', () => {
+  for (const file of ['infra/data/postgres.sql', 'infra/compose.watch.yml', 'infra/docker/service.local.Dockerfile', 'performance/portal.k6.js']) {
+    const plan = select([file]);
+    assert.equal(plan.web, false, file);
+    assert.deepEqual(plan.java, [], file);
+  }
+  checkGate(select(['infra/data/postgres.sql']), {
+    plan: 'success', java: 'skipped', web: 'skipped', images: 'skipped',
+  });
 });

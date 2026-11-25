@@ -30,3 +30,6 @@ infra/.env.dev
 !infra/.env.dev.example
 ci-images/
 compose.log
+perf-results/
+scan-results/
+infra/.ci-tls/

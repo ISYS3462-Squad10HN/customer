@@ -1,89 +1,281 @@
 name: roomscanner-customer-dev
 
 x-discovery-environment: &discovery-env
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
   DISCOVERY_ENABLED: "true"
   EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@discovery-server:8761/eureka/"
 
+x-data-environment: &data-env
+  <<: *discovery-env
+  SPRING_PROFILES_ACTIVE: local
+
+x-redis: &redis
+  image: redis:7.4-alpine
+  user: redis
+  command: [sh, -ec, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+  healthcheck:
+    test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --raw ping | grep -qx PONG']
+    interval: 5s
+    timeout: 3s
+    retries: 12
+
 services:
+  postgres:
+    networks: [data]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_PASSWORD: ${DATA_ADMIN_PASSWORD:-local-data-admin}
+      IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+      DISCOVERY_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+      COMMERCE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+      EVENT_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      REVIEW_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./data/postgres.sql:/docker-entrypoint-initdb.d/010-service-databases.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    networks: [data]
+    image: apache/kafka:4.1.1
+    environment:
+      CLUSTER_ID: MDEyMzQ1Njc4OWFiY2RlZg
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: BROKER://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:SASL_PLAINTEXT,CONTROLLER:SASL_PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
+      KAFKA_LISTENER_NAME_BROKER_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}"
+        user_identity="${IDENTITY_PASSWORD:-local-identity-password}"
+        user_discovery="${DISCOVERY_PASSWORD:-local-discovery-password}"
+        user_commerce="${COMMERCE_PASSWORD:-local-commerce-password}"
+        user_event="${EVENT_PASSWORD:-local-event-password}"
+        user_review="${REVIEW_PASSWORD:-local-review-password}";
+      KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}";
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:admin
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  kafka-init:
+    networks: [data]
+    image: apache/kafka:4.1.1
+    entrypoint: [bash, /bootstrap/kafka.sh]
+    environment:
+      DATA_ADMIN_PASSWORD: ${DATA_ADMIN_PASSWORD:-local-data-admin}
+      IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+      DISCOVERY_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+      COMMERCE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+      EVENT_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      REVIEW_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+      KAFKA_HEAP_OPTS: "-Xms32m -Xmx160m"
+    volumes:
+      - ./data:/bootstrap:ro
+    depends_on:
+      kafka:
+        condition: service_started
+
+  redis-identity:
+    networks: [cache-identity]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+    volumes:
+      - redis-identity-data:/data
+
   identity-service:
+    networks: [app, data, cache-identity]
     image: roomscanner/identity-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: services/identity-service
         ARTIFACT: identity-service
-    environment: *discovery-env
+    environment:
+      <<: *data-env
+      EUREKA_INSTANCE_HOSTNAME: identity-service
+      ROOMSCANNER_SERVICE_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
     depends_on:
-      - discovery-server
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-identity:
+        condition: service_healthy
+
+  redis-discovery:
+    networks: [cache-discovery]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+    volumes:
+      - redis-discovery-data:/data
 
   discovery-service:
+    networks: [app, data, cache-discovery]
     image: roomscanner/discovery-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: services/discovery-service
         ARTIFACT: discovery-service
-    environment: *discovery-env
+    environment:
+      <<: *data-env
+      EUREKA_INSTANCE_HOSTNAME: discovery-service
+      ROOMSCANNER_SERVICE_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
     depends_on:
-      - discovery-server
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-discovery:
+        condition: service_healthy
+
+  redis-commerce:
+    networks: [cache-commerce]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+    volumes:
+      - redis-commerce-data:/data
 
   commerce-service:
+    networks: [app, data, cache-commerce]
     image: roomscanner/commerce-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: services/commerce-service
         ARTIFACT: commerce-service
-    environment: *discovery-env
+    environment:
+      <<: *data-env
+      EUREKA_INSTANCE_HOSTNAME: commerce-service
+      ROOMSCANNER_SERVICE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
     depends_on:
-      - discovery-server
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-commerce:
+        condition: service_healthy
+
+  redis-event:
+    networks: [cache-event]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+    volumes:
+      - redis-event-data:/data
 
   event-service:
+    networks: [app, data, cache-event]
     image: roomscanner/event-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: services/event-service
         ARTIFACT: event-service
-    environment: *discovery-env
+    environment:
+      <<: *data-env
+      EUREKA_INSTANCE_HOSTNAME: event-service
+      ROOMSCANNER_SERVICE_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
     depends_on:
-      - discovery-server
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-event:
+        condition: service_healthy
+
+  redis-review:
+    networks: [cache-review]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+    volumes:
+      - redis-review-data:/data
 
   review-service:
+    networks: [app, data, cache-review]
     image: roomscanner/review-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: services/review-service
         ARTIFACT: review-service
-    environment: *discovery-env
+    environment:
+      <<: *data-env
+      EUREKA_INSTANCE_HOSTNAME: review-service
+      ROOMSCANNER_SERVICE_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
     depends_on:
-      - discovery-server
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-review:
+        condition: service_healthy
 
   api-gateway:
+    networks: [edge, app]
     image: roomscanner/api-gateway:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: infra/api-gateway
         ARTIFACT: api-gateway
-    environment: *discovery-env
+    environment:
+      <<: *discovery-env
+      EUREKA_INSTANCE_HOSTNAME: api-gateway
     depends_on:
       - discovery-server
     ports:
       - "127.0.0.1:8080:8080"
 
   discovery-server:
+    networks: [app, diagnostic]
     image: roomscanner/discovery-server:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/service.Dockerfile
+      dockerfile: infra/docker/service.local.Dockerfile
       args:
         MODULE_PATH: infra/discovery-server
         ARTIFACT: discovery-server
@@ -93,11 +285,39 @@ services:
       - "127.0.0.1:8761:8761"
 
   web:
+    networks: [edge]
     image: roomscanner/web:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
-      dockerfile: infra/docker/web.Dockerfile
+      dockerfile: infra/docker/web.local.Dockerfile
     depends_on:
       - api-gateway
     ports:
       - "127.0.0.1:3000:8080"
+
+volumes:
+  postgres-data:
+  kafka-data:
+  redis-identity-data:
+  redis-discovery-data:
+  redis-commerce-data:
+  redis-event-data:
+  redis-review-data:
+
+networks:
+  edge:
+  diagnostic:
+  app:
+    internal: true
+  data:
+    internal: true
+  cache-identity:
+    internal: true
+  cache-discovery:
+    internal: true
+  cache-commerce:
+    internal: true
+  cache-event:
+    internal: true
+  cache-review:
+    internal: true
