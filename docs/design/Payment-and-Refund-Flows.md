@@ -1,0 +1,126 @@
+# RoomScanner Ultimo payment and refund flows
+
+Provider Portal (PP) owns pricing, inventory, reservation decisions, and the published booking outcome. Customer Portal (CP) owns the customer order, original charge, and gateway operations. PP authorizes each release or refund. For an approved refund, PP also owns recovery of any provider funds already transferred and follows up on recovery exceptions. CP executes the customer refund and any Stripe transfer reversal on the original platform account, then reports each result to PP.
+
+The **receptionist** (lễ tân) is the hotel or accommodation provider's front-desk staff member. They sign in to the Provider Portal to review and approve pending reservations for their property. The approval triggers the transfer through CP's payment service.
+
+## Payment and provider release
+
+```mermaid
+flowchart TD
+    A["Customer submits checkout in CP"] --> B["PP quotes exact dates, quantity, and discount"]
+    B --> C{"Quote valid and accepted?"}
+    C -->|No| D["Show unavailable or ask customer to accept a new quote"]
+    C -->|Yes| E["CP saves order and claims payment attempt"]
+    E -->|Duplicate| F["Return existing order or reject changed payload"]
+    E -->|New attempt| G["CP authorizes and captures the quoted amount"]
+    G --> H{"Gateway outcome"}
+    H -->|Declined or verified uncaptured| I["Show failure and void active authorization"]
+    H -->|Pending or unknown| J["Reconcile original attempt by gateway reference"]
+    J --> H
+    H -->|Verified captured| K["CP saves capture and queues booking create"]
+    K --> L{"PP processing result"}
+    L -->|Timeout or lost reply| M["Query PP by order ID and replay same command if safe"]
+    M --> L
+    L -->|Expired quote, mismatch, sold out, or closed order| N["PP records terminal outcome and initiates refund"]
+    N --> O["Continue in refund flow"]
+    L -->|Accepted| P["PP reserves all nights atomically and records pending approval"]
+    P --> Q{"PP reservation decision"}
+    Q -->|Still pending| P
+    Q -->|Rejected or cancelled| O
+    Q -->|Receptionist approves| R["PP saves approval and queues release command"]
+    R --> S{"CP claims release action"}
+    S -->|Duplicate| T["Return stored result or continue reconciliation"]
+    S -->|Cancellation already recorded in CP| O
+    S -->|Current and eligible| U["CP transfers captured funds to provider"]
+    U --> V{"Verified release outcome"}
+    V -->|Unknown| W["Reconcile original transfer"]
+    W --> V
+    V -->|Succeeded or definitively failed| X["CP reports settlement to PP"]
+    X --> Y{"PP applies result to current reservation"}
+    Y -->|Approved and released| Z["PP publishes completion and CP confirms once"]
+    Y -->|Approved and release failed| AA["Show release failure and assess safe retry"]
+    AA -->|Retry authorized and prior transfer verified absent| S
+    AA -->|Cancellation authorized| O
+    Y -->|Reservation already cancelled| O
+    Z -->|Later eligible cancellation| O
+```
+
+- A valid quote fixes the checkout price for its agreed validity period. PP allocates inventory when it accepts the booking. Pending reservations have no automatic expiry.
+- The customer is charged once on the Stripe Connect platform operated by CP. Provider release transfers funds to the hotel's connected account. A reversal returns funds from that connected account to the original platform balance. PP and CP exchange decisions and results through Kafka. Any subsequent bank payout is a separate step. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds)
+- After a timeout or lost reply, an unresolved order stays pending. Automatic retries are bounded. Exhaustion sends the case to reconciliation with an alert.
+
+## Cancellation and refund
+
+```mermaid
+flowchart TD
+    A["Customer requests cancellation through CP"] --> D["PP serializes decision per order"]
+    B["Receptionist cancels or rejects in PP"] --> D
+    C["PP terminally rejects a captured order without booking ID"] --> D
+    D --> E{"PP decision"}
+    E -->|Declined by policy| F["Return reason and current reservation status"]
+    E -->|Duplicate| G["Return existing decision and refund status"]
+    E -->|Timeout or lost result| H["Query PP status before replaying same command"]
+    H -->|Safe to replay| D
+    H -->|Outcome known| E
+    H -->|Still unknown after retries| HH["Keep request pending and escalate for reconciliation"]
+    E -->|Cancelled or rejected| I["PP closes order and releases reserved inventory once"]
+    I --> J["PP authorizes refund and any recovery under one action ID"]
+    J --> K["CP blocks new release attempts"]
+    K --> L{"Customer charge state"}
+    L -->|Capture pending or unknown| M["CP reconciles original capture"]
+    M --> L
+    L -->|Verified uncaptured| N["CP voids active authorization and verifies result"]
+    L -->|Captured| P["CP creates or retrieves customer refund"]
+    P --> W{"Customer refund result"}
+    W -->|Pending or unknown| X["CP reconciles original refund"]
+    X --> W
+    W -->|Succeeded or definitively failed| Z["CP reports customer payment result"]
+    N --> Z
+    Z --> AA["PP publishes new revision and CP updates customer status"]
+    W -->|Retry authorized and prior attempt verified ineffective| P
+    K --> R{"Provider transfer state"}
+    R -->|Verified no transfer| AB["CP reports recovery not required"]
+    R -->|Transfer pending or unknown| AC["CP reconciles original transfer"]
+    AC --> R
+    R -->|Successful transfer and recovery due| S["CP creates or retrieves Stripe reversal"]
+    S --> T{"Provider recovery result"}
+    T -->|Unknown| U["CP reconciles original reversal"]
+    U --> T
+    T -->|Succeeded| AD["CP reports recovery and PP closes it"]
+    T -->|Definitively failed| AE["CP reports failure and PP owns follow-up"]
+    AE -->|Retry authorized and prior reversal verified absent| S
+    AC -->|Reconciliation exhausted| AF["CP reports pending and PP owns follow-up"]
+    U -->|Reconciliation exhausted| AF
+```
+
+Once PP confirms cancellation, CP can show **Cancelled · refund pending**. CP can refund a verified capture while transfer reconciliation or provider recovery is pending. PP records the customer refund and provider recovery independently. CP reports `NOT_REQUIRED` once it verifies that no eligible transfer succeeded, `PENDING` while the transfer or reversal is unresolved, `SUCCEEDED` after a verified reversal, and `FAILED` after a definitive reversal failure. PP owns the exception until it is recovered or resolved through documented reconciliation. CP reconciles gateway attempts and retries only within PP's authorization. The customer view shows the customer refund result, including Stripe pending or failure if the platform cannot fund it. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds)
+
+## Safety and concurrency rules
+
+| Risk | Required control |
+|---|---|
+| Double charge, release, refund, or reversal | Persist each action and its attempt before the gateway call. Allow one active checkout attempt per order. Scope settlement actions by origin squad, order and action type, and give each authorized action a stable `paymentActionId`. Return the stored result for identical replays and reject changed payloads under the same key. Reuse the gateway key for an uncertain attempt. Issue a new attempt only after confirming the earlier attempt had no effect and retry is authorized. Stripe API v1 keys can be pruned after 24 hours. Retain a durable local record and reconcile against gateway references before any old replay. [Stripe idempotent requests](https://docs.stripe.com/api/idempotent_requests) · [Stripe low-level errors](https://docs.stripe.com/error-low-level) |
+| Two orders compete for the last room | PP reserves capacity across all nights in one database transaction using row locks or conditional updates. Roll back every night if any night fails. The losing captured order produces one terminal rejection and one refund instruction. |
+| Approval races cancellation | PP serializes reservation decisions per order and commits the decision with its outgoing Kafka message. CP claims payment actions atomically and blocks new releases once it records the cancellation. If a transfer started before CP learned of cancellation, CP reconciles it and reverses the eligible amount if it succeeded. CP can advance the customer refund independently once capture is verified. The cancelled booking stays cancelled. |
+| Cancellation precedes a delayed create | After accepting cancellation, PP persists a terminal closure keyed by `originSquadId + orderId`, including when no `bookingId` exists. A delayed create cannot allocate rooms. CP treats a missing record or lost reply as inconclusive until PP returns an authoritative result. |
+| Refund and reversal race or replay | CP deduplicates the refund and reversal separately. The refund uses the stable `paymentActionId`. The reversal uses that action ID plus the original transfer ID as its logical key and a separate Stripe idempotency key per attempt. CP verifies the hotel recipient, amount and currency. A full refund recovers the remaining eligible provider amount. For any approved partial refund, apply the agreed provider allocation and cap the reversal at the remaining reversible amount, counting pending and completed reversals under a lock or atomic claim. Report a cumulative settlement snapshot with a monotonically increasing `settlementRevision` so replays and out-of-order events preserve both outcomes. [Stripe transfer reversal API](https://docs.stripe.com/api/transfer_reversals/create) |
+| Crash, duplicated message, or stale outcome | Save state changes and outgoing events together using a transactional outbox. Deduplicate consumed messages durably. Apply newer PP outcome revisions and reconcile gaps where needed. Validate Stripe webhook signatures and reconcile ambiguous events against the gateway object. Keep unresolved actions pending through retry exhaustion and alert for follow-up. [Stripe webhooks](https://docs.stripe.com/webhooks) |
+| Unauthorized or excessive refund | Verify the requester's authorization and match the action to the original charge, order, approved amount, and currency. Count pending refunds when calculating the remaining refundable amount. Maintain separate reservation, customer refund, and provider reversal statuses. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds) |
+
+## Sandbox acceptance cases
+
+| Test | Expected result |
+|---|---|
+| Parallel checkout retries with the same order | One successful capture, one PP reservation, and a consistent response to both attempts. |
+| Two captured orders compete for the last room | One reservation succeeds. The other receives one refund. Inventory stays within capacity on every night. |
+| Receptionist approval races cancellation | PP publishes one authoritative reservation state. If a transfer happened and cancellation is accepted, execute one refund and track one transfer recovery. |
+| Accepted cancellation precedes a delayed create | PP keeps the order closed, inventory is never allocated, and any captured amount gets one refund. |
+| Process crashes after gateway success and before local save | Recovery reconciles the existing gateway transaction and republishes the result. The original monetary effect occurs once. |
+| Refund request is duplicated or a webhook arrives out of order | CP preserves the verified result and does not issue an extra refund. PP publishes the latest valid outcome. |
+| Refund before provider release | CP refunds the verified charge and reports recovery `NOT_REQUIRED` after confirming that no transfer succeeded. |
+| Customer refund succeeds and provider reversal fails | The customer sees the completed refund. CP reports the recovery failure, and PP owns the open case. |
+| Provider recovery succeeds while customer refund is pending or fails | PP records recovery as completed. CP continues to reconcile or report the customer's actual refund outcome. |
+| A release succeeds after the customer refund starts | CP links the late transfer to the same refund action, reverses the eligible amount once, and reports the separate recovery result. |
+
+These are design controls and expected test outcomes. Sandbox execution is still pending.

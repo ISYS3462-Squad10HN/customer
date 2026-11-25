@@ -140,7 +140,6 @@ erDiagram
     uuid payment_id PK
     uuid order_id FK "nullable for Premium"
     varchar purpose "BOOKING, PREMIUM"
-    varchar mode "DIRECT, ESCROW"
     varchar idempotency_key UK
     varchar stripe_intent_id UK
     varchar status "AUTHORIZED ... REFUNDED"
@@ -151,7 +150,7 @@ erDiagram
   PAYMENT_STEP {
     uuid step_id PK
     uuid payment_id FK
-    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, RETURN_PAYOUT, TRANSFER_REVERSAL"
+    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, TRANSFER_REVERSAL"
     varchar action_id "stable deduplication key for partner action"
     varchar result "PENDING, SUCCEEDED, FAILED"
     bigint amount_minor
@@ -175,7 +174,7 @@ erDiagram
   }
 ```
 
-Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each escrow action (CP-MONEY-U04) and the separate standard return payout, with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. PP owns recovery follow-up. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
+Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each payment action (CP-MONEY-U04) with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. PP owns recovery follow-up. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
 
 ## Discovery
 
