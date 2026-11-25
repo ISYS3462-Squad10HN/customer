@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- Reference: [Customer Portal design PR #23](https://github.com/ISYS3462-Group10HN/customer/pull/23) and [service boundaries #5](https://github.com/ISYS3462-Group10HN/customer/issues/5).
+- Reference: [M1 design](../docs/design/C4-Views.md) (merged via [PR #36](https://github.com/ISYS3462-Group10HN/customer/pull/36)) and [service boundaries #5](https://github.com/ISYS3462-Group10HN/customer/issues/5).
 - Reference: [shared API contract repository](https://github.com/ISYS3462-Group10HN/api-contract). A sibling checkout named api-contract can be used for local drafts. Select the revision before tracing the operation or event.
 - Working: the implementation issue and the affected OpenAPI operation, AsyncAPI channel, C4 view and model section.
 
