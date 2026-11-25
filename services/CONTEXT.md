@@ -17,7 +17,7 @@
 
 1. Open the owning module's CONTEXT. Use its domain and application packages for business rules and adapters for REST, Kafka, gateways and storage.
 2. Keep its migrations and tests with it. Treat contract payloads as boundary types and avoid cross-service database access.
-3. Run the module and reactor checks before submitting a contract-affecting change.
+3. Use the affected module's Maven selector and CI evidence. Treat other services as network peers with independent builds and images.
 
 ## Outputs
 

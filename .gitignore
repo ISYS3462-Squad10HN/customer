@@ -28,3 +28,5 @@ tmp/
 coverage/
 infra/.env.dev
 !infra/.env.dev.example
+ci-images/
+compose.log

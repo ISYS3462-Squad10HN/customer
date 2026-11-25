@@ -6,6 +6,7 @@ x-discovery-environment: &discovery-env
 
 services:
   identity-service:
+    image: roomscanner/identity-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -17,6 +18,7 @@ services:
       - discovery-server
 
   discovery-service:
+    image: roomscanner/discovery-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -28,6 +30,7 @@ services:
       - discovery-server
 
   commerce-service:
+    image: roomscanner/commerce-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -39,6 +42,7 @@ services:
       - discovery-server
 
   event-service:
+    image: roomscanner/event-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -50,6 +54,7 @@ services:
       - discovery-server
 
   review-service:
+    image: roomscanner/review-service:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -61,6 +66,7 @@ services:
       - discovery-server
 
   api-gateway:
+    image: roomscanner/api-gateway:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -74,6 +80,7 @@ services:
       - "127.0.0.1:8080:8080"
 
   discovery-server:
+    image: roomscanner/discovery-server:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/service.Dockerfile
@@ -86,6 +93,7 @@ services:
       - "127.0.0.1:8761:8761"
 
   web:
+    image: roomscanner/web:${ROOMSCANNER_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/web.Dockerfile

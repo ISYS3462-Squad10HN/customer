@@ -9,3 +9,5 @@
 !**/target/*-service.jar
 !**/target/api-gateway.jar
 !**/target/discovery-server.jar
+ci-images/
+compose.log

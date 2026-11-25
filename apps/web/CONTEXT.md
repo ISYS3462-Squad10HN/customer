@@ -7,7 +7,7 @@
 
 ## Process
 
-1. Keep app composition in src/app and business UI under src/features as features are implemented. Use typed API adapters and discrete view states.
+1. Open [app composition](src/app/CONTEXT.md), [feature boundaries](src/features/CONTEXT.md), or [shared web code](src/shared/CONTEXT.md). Use typed HTTP adapters and discrete view states.
 2. Share headless behaviour at the point a second feature needs it. Keep auth, retries, cancellations and decoding in the relevant transport boundary.
 3. Follow the contract for booking and payment statuses, scoped cursors and idempotency.
 

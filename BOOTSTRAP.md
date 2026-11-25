@@ -39,4 +39,6 @@ Compose publishes frontend, gateway and registry to loopback. Read the [five-VM 
 
 ## Continuous integration
 
-[GitHub CI](.github/workflows/ci.yml) runs on pull requests and pushes to main. It runs Java verification with JUnit and JaCoCo, generates a Maven SBOM, runs frontend lint, tests, type checking, the production build and npm advisory checks, and starts the packaged stack to verify web delivery, readiness and Eureka registration. **CI required** is the aggregate status check. Workflow actions use full commit SHAs and the workflow token can only read contents.
+[GitHub CI](.github/workflows/ci.yml) plans jobs from the Git diff and always runs **CI required**. A scoped change runs the owning component's tests and builds its image. Shared build inputs and cross-service boundaries can select wider verification. See the [routing rules and checks](scripts/ci/CONTEXT.md).
+
+The frontend owns its Vite build and Docker image. Each Java unit owns its source, tests, executable JAR, dependency SBOM and Docker image. Image artifacts are named by unit and carry the Git revision used in CI. Cross-service smoke reuses selected images and builds any missing units only for that runner, without executing their unit tests. A later release can consume one selected image without rebuilding or restarting its neighbours.
