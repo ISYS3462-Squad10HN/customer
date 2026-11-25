@@ -94,7 +94,7 @@ Review statistics are calculated on request and cached rather than kept as runni
 | Keys | JWE keys carry a key ID, and two keys are active during rotation, so tokens issued before a rotation stay valid until they expire. The passport encryption key is separate. All keys and service passwords are mounted as Docker secrets, not environment variables. |
 | SSO (CP-REG-U01) | Authorization code flow with PKCE, `state` and `nonce`. The callback returns a one-time hand-off code; tokens never appear in a URL. |
 | Account lockout (CP-LOGIN-M02) | Five failures in 60 seconds lock the account for 15 minutes. Anyone who knows an email can trigger that lock, so `/auth` is also limited per IP, and the lock email carries a one-time unlock link. |
-| Avatar upload (CP-PROFILE-M01) | Size limit and content check on the file's bytes, then re-encoding to the display size. Re-encoding drops embedded metadata such as GPS location. Stored in a private bucket and served through the gateway to authenticated users only. |
+| Avatar upload (CP-PROFILE-M01) | Size limit and content check on the file's bytes, then re-encoding to the display size. Re-encoding drops embedded metadata such as GPS location. Stored in a private bucket. `GET /customers/me` returns `avatarUrl` as a short-lived signed link, so the image is never publicly addressable. |
 | Browser | TLS 1.2/1.3 at the ingress with HSTS, a CSP that admits only the portal and Stripe origins, `nosniff` and a strict referrer policy. |
 | Audit | Admin event changes, logins, lockouts, refunds and cancellations are written with actor, time and outcome. Logs never contain tokens, passwords or card data. |
 
