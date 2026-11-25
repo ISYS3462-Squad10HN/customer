@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: API contract (squad repo)
-    url: https://github.com/ISYS3462-Group8HN/api-contract
+    url: https://github.com/ISYS3462-Group10HN/api-contract
     about: Interface changes and contract discussions belong there (TW-S02/TW-S06)
   - name: Provider Portal repo
-    url: https://github.com/ISYS3462-Group8HN/provider
+    url: https://github.com/ISYS3462-Group10HN/provider
     about: Partner subsystem implementation
