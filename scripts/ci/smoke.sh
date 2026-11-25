@@ -14,6 +14,7 @@ export ROOMSCANNER_HTTPS_PORT=3443
 "${compose[@]}" config --quiet
 docker compose -f infra/compose.dev.yml -f infra/compose.deploy.yml config --quiet
 ROOMSCANNER_VM_PRIVATE_IP=10.77.0.14 ROOMSCANNER_EUREKA_URLS=http://10.77.0.14:8761/eureka/ \
+  ROOMSCANNER_KAFKA_ADVERTISED_HOST=kafka.cp.internal \
   docker compose -f infra/compose.dev.yml -f infra/compose.deploy.yml -f infra/compose.vm.yml config --quiet
 docker compose -f infra/compose.dev.yml -f infra/compose.watch.yml config --quiet
 docker compose -f infra/compose.dev.yml -f infra/compose.performance.yml config --quiet

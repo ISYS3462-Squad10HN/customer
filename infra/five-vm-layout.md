@@ -1,12 +1,16 @@
 # Five-VM bootstrap layout
 
-| VM | Workloads to start | Replica placement |
-|---|---|---|
-| 1 · Backend A | Identity, Discovery, Commerce, Reviews | First Identity and Reviews instances |
-| 2 · Backend B | Identity, Events, Reviews | Second Identity and Reviews instances. Can also host a second gateway. |
-| 3 · Frontend | Nginx HTTPS and the web app | Start two web containers on the same host if capacity allows. |
-| 4 · Infrastructure | Eureka and API gateway | Initial registry and primary gateway. |
-| 5 · PMS | Shared PMS | Deployed with its own stack and partner configuration. |
+Placement follows the Ultimo allocation (DEP-U01–U05) and the deployment table in the [C4 views](../docs/design/C4-Views.md#deployment-ultimo-five-machines).
+
+| VM | Workloads to start | Stores on this VM | Replica placement |
+|---|---|---|---|
+| 1 · Backend A | Identity, Discovery, Commerce, Reviews | PostgreSQL (identity shard A, discovery, commerce, review shard 1), Redis for Identity sessions, Discovery, Commerce and Reviews | First Identity and Reviews instances |
+| 2 · Backend B | Identity, Regional Engagement (`event-service`), Reviews | PostgreSQL (event; the account directory, identity shard B and review shard 2 arrive with sharding), Redis for Regional Engagement | Second Identity and Reviews instances |
+| 3 · Frontend | Nginx HTTPS ingress and the web app | none | Two web containers behind the local ingress if capacity allows |
+| 4 · Infrastructure | Kafka, Eureka service registry and API gateway (DEP-U04) | Kafka log | Single broker, registry and gateway |
+| 5 · PMS | Shared PMS | PMS stores | Deployed with its own stack and partner configuration |
+
+The account directory, second account and review shards, Identity's route Redis and avatar storage (MinIO) join VM 2 with the features that need them (CP-REG-U03, CP-LOGIN-U04, CP-RATING-U02, CP-PROFILE-M01).
 
 ## Local replica check
 
@@ -21,19 +25,21 @@ The local app network supplies each instance's own address to Eureka. Each conta
 ## Configure the VM network
 
 1. Give each VM a routable private address. Use Compose 2.36+ and a separate `.env.vm` on each VM based on [the example](.env.vm.example). Fill in pinned image references and the connection settings for its assigned services. Use separate deployment credentials.
-2. Set `ROOMSCANNER_EUREKA_URLS` on clients to the authenticated private registry URL on VM 4. For each service, configure its shared authoritative Postgres and Redis endpoints and the private Kafka endpoint. Replicas of one service must use the same state endpoints. Provision those endpoints and their credentials before starting the clients.
-3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4 and another for VM 2 if a gateway runs there. The web proxy resolves the DNS results and retries eligible requests. Nginx on VM 3 balances its local web containers.
-4. Allow the gateway VMs to reach the private HTTP ports of the application VMs and allow discovery clients to reach Eureka on 8761. Allow data traffic only to the relevant private database, cache or broker endpoints. The overlay binds the application and registry ports only to each VM's private IP. Publish Nginx HTTPS on the frontend VM through the agreed HTTPS entry point.
+2. Set `ROOMSCANNER_EUREKA_URLS` on clients to the authenticated private registry URL on VM 4. Set `ROOMSCANNER_KAFKA_ADVERTISED_HOST` on VM 4 to the broker's private name and point `ROOMSCANNER_KAFKA_ENDPOINTS` on every client at it. For each service, configure its shared authoritative Postgres and Redis endpoints from the table above. Each Redis has its own host port (Identity 6379, Discovery 6380, Commerce 6381, Engagement 6382, Reviews 6383). Replicas of one service must use the same state endpoints. Provision those endpoints and their credentials before starting the clients.
+3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4. The web proxy re-resolves the name and retries eligible requests. Nginx on VM 3 balances its local web containers.
+4. Allow the gateway VM to reach the private HTTP ports of the application VMs and allow discovery clients to reach Eureka on 8761. Allow data traffic only to the relevant private database, cache or broker endpoints. The overlay binds the application and registry ports only to each VM's private IP. Publish Nginx HTTPS on the frontend VM through the agreed HTTPS entry point.
 
-From the repository root on each host, set `stack` once and select the workloads assigned to that host. The registry should be up before starting discovery clients.
+From the repository root on each host, set `stack` once and select the workloads assigned to that host. Start VM 4 first: the registry and broker must be up before discovery clients start.
 
 ```bash
 stack=(docker compose --env-file infra/.env.vm -f infra/compose.dev.yml -f infra/compose.deploy.yml -f infra/compose.vm.yml)
-# VM 4
-"${stack[@]}" up -d --no-build service-registry api-gateway
-# VM 1
+# VM 4: broker and topic ACLs first, then the registry and gateway
+"${stack[@]}" up -d --no-build kafka kafka-init service-registry api-gateway
+# VM 1: stores, then services
+"${stack[@]}" up -d --no-build postgres redis-identity redis-discovery redis-commerce redis-review
 "${stack[@]}" up -d --no-build identity-service discovery-service commerce-service review-service
-# VM 2
+# VM 2: stores, then services
+"${stack[@]}" up -d --no-build postgres redis-event
 "${stack[@]}" up -d --no-build identity-service event-service review-service
 # VM 3, with the portal TLS certificate configured in .env.vm
 "${stack[@]}" -f infra/compose.ingress.yml up -d --no-build --scale web=2 web nginx
@@ -43,4 +49,4 @@ On a private VM, use one replica per published application port. To split a serv
 
 ## Bootstrap availability
 
-Replica routing can tolerate the loss of an application replica while another instance and its dependencies are reachable. VM 3 remains the only HTTPS ingress and VM 4 the only registry in this layout. Shared stores and the broker retain their own failure boundaries. Verify process failover and host loss separately.
+Replica routing can tolerate the loss of an application replica while another instance and its dependencies are reachable. VM 3 remains the only HTTPS ingress, and VM 4 the only broker, registry and gateway, so VM 4 is a shared single point of failure. Kafka uses SASL/PLAIN on the private network; TLS on the broker listener is the hardening step before any untrusted network carries it. Shared stores and the broker retain their own failure boundaries. Verify process failover and host loss separately.

@@ -8,7 +8,37 @@ x-vm-discovery: &vm-discovery
   EUREKA_INSTANCE_HOSTNAME: "${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}"
   EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
 
+x-vm-redis: &vm-redis
+  networks: !override [vm-link]
+
 services:
+  # Data tier. VM 4 runs Kafka (DEP-U04). VM 1 and VM 2 run the stores assigned in five-vm-layout.md.
+  kafka:
+    networks: !override [vm-link]
+    environment:
+      KAFKA_ADVERTISED_LISTENERS: "BROKER://${ROOMSCANNER_KAFKA_ADVERTISED_HOST:?set the private Kafka host name}:9092"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:9092:9092"]
+  kafka-init:
+    <<: *vm-workload
+  postgres:
+    networks: !override [vm-link]
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:5432:5432"]
+  redis-identity:
+    <<: *vm-redis
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6379:6379"]
+  redis-discovery:
+    <<: *vm-redis
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6380:6379"]
+  redis-commerce:
+    <<: *vm-redis
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6381:6379"]
+  redis-event:
+    <<: *vm-redis
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6382:6379"]
+  redis-review:
+    <<: *vm-redis
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6383:6379"]
+
   identity-service:
     <<: *vm-workload
     image: ${ROOMSCANNER_IDENTITY_IMAGE:-roomscanner/identity-service:bootstrap}
@@ -28,7 +58,7 @@ services:
       ROOMSCANNER_SERVICE_PASSWORD: "${DISCOVERY_PASSWORD:-}"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_DISCOVERY_JDBC_URL:-}"
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_DISCOVERY_REDIS_HOST:-}"
-      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_DISCOVERY_REDIS_PORT:-6379}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_DISCOVERY_REDIS_PORT:-6380}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8082:8082"]
   commerce-service:
@@ -39,7 +69,7 @@ services:
       ROOMSCANNER_SERVICE_PASSWORD: "${COMMERCE_PASSWORD:-}"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_COMMERCE_JDBC_URL:-}"
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_COMMERCE_REDIS_HOST:-}"
-      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_COMMERCE_REDIS_PORT:-6379}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_COMMERCE_REDIS_PORT:-6381}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8083:8083"]
   event-service:
@@ -50,7 +80,7 @@ services:
       ROOMSCANNER_SERVICE_PASSWORD: "${EVENT_PASSWORD:-}"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_EVENT_JDBC_URL:-}"
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_EVENT_REDIS_HOST:-}"
-      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_EVENT_REDIS_PORT:-6379}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_EVENT_REDIS_PORT:-6382}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8084:8084"]
   review-service:
@@ -61,7 +91,7 @@ services:
       ROOMSCANNER_SERVICE_PASSWORD: "${REVIEW_PASSWORD:-}"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_REVIEW_JDBC_URL:-}"
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_REVIEW_REDIS_HOST:-}"
-      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_REVIEW_REDIS_PORT:-6379}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_REVIEW_REDIS_PORT:-6383}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8085:8085"]
   api-gateway:
