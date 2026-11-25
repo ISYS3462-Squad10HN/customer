@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: review-service
+  cloud:
+    discovery:
+      enabled: ${DISCOVERY_ENABLED:false}
+
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8085}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+eureka:
+  client:
+    enabled: ${DISCOVERY_ENABLED:false}
+    service-url:
+      defaultZone: ${EUREKA_DEFAULT_ZONE:http://127.0.0.1:8761/eureka/}
+

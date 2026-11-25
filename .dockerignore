@@ -1,0 +1,11 @@
+**/.git
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/node_modules
+**/coverage
+**/target/*
+!**/target/*-service.jar
+!**/target/api-gateway.jar
+!**/target/discovery-server.jar

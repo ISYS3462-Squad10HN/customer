@@ -1,0 +1,95 @@
+name: roomscanner-customer-dev
+
+x-discovery-environment: &discovery-env
+  DISCOVERY_ENABLED: "true"
+  EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@discovery-server:8761/eureka/"
+
+services:
+  identity-service:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: services/identity-service
+        ARTIFACT: identity-service
+    environment: *discovery-env
+    depends_on:
+      - discovery-server
+
+  discovery-service:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: services/discovery-service
+        ARTIFACT: discovery-service
+    environment: *discovery-env
+    depends_on:
+      - discovery-server
+
+  commerce-service:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: services/commerce-service
+        ARTIFACT: commerce-service
+    environment: *discovery-env
+    depends_on:
+      - discovery-server
+
+  event-service:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: services/event-service
+        ARTIFACT: event-service
+    environment: *discovery-env
+    depends_on:
+      - discovery-server
+
+  review-service:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: services/review-service
+        ARTIFACT: review-service
+    environment: *discovery-env
+    depends_on:
+      - discovery-server
+
+  api-gateway:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: infra/api-gateway
+        ARTIFACT: api-gateway
+    environment: *discovery-env
+    depends_on:
+      - discovery-server
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  discovery-server:
+    build:
+      context: ..
+      dockerfile: infra/docker/service.Dockerfile
+      args:
+        MODULE_PATH: infra/discovery-server
+        ARTIFACT: discovery-server
+    environment:
+      REGISTRY_PASSWORD: "${REGISTRY_PASSWORD:?set a local registry password}"
+    ports:
+      - "127.0.0.1:8761:8761"
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+    depends_on:
+      - api-gateway
+    ports:
+      - "127.0.0.1:3000:8080"

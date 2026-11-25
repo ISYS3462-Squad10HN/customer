@@ -10,7 +10,7 @@ target/
 .next/
 .vite/
 
-# Environment / secrets — never commit
+# Environment / secrets - never commit
 .env
 .env.*
 *.pem
@@ -25,3 +25,6 @@ Thumbs.db
 # Local throwaway
 *.local
 tmp/
+coverage/
+infra/.env.dev
+!infra/.env.dev.example
