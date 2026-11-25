@@ -3,6 +3,3 @@
 One ADR per significant decision. Copy `ADR-template.md` to `ADR-NNN-short-name.md`.
 
 Format is lightweight: Context → Decision → Consequences → Requirement IDs affected.
-
-- [ADR-001 Team monorepo](ADR-001-team-monorepo.md)
-- [ADR-002 Proposed Customer Portal service boundaries](ADR-002-customer-service-boundaries.md)
