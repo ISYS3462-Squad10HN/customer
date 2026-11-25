@@ -19,8 +19,10 @@ EOF
 for service in identity discovery commerce event review; do
   client_config "$service"
   topic="roomscanner.cp.$service.local"
+  # --list returns only the topics this principal may describe, so it checks the ACL directly.
+  # (--describe also lists partition reassignments, which needs a cluster permission no service has.)
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
-    --describe --topic "$topic" | grep -F -- "$topic" >/dev/null
+    --list | grep -Fx -- "$topic" >/dev/null
 done
 
 client_config identity
@@ -35,9 +37,8 @@ result=$(/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 
   --timeout-ms 10000 --consumer-property enable.auto.commit=false)
 grep -Fx -- "$message" <<< "$result" > /dev/null
 
-if result=$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
-  --describe --topic roomscanner.cp.review.local 2>&1); then
-  echo 'The identity principal unexpectedly described the review topic' >&2
+visible=$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" --list)
+if grep -Fx -- roomscanner.cp.review.local <<< "$visible" >/dev/null; then
+  echo 'The identity principal can see the review topic' >&2
   exit 1
 fi
-grep -Ei 'authorizationexception|not authorized' <<< "$result" >/dev/null
