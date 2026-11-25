@@ -19,7 +19,7 @@ The CP design proposes the five bounded contexts in [ADR-002](../decisions/ADR-0
 | CP boundary | Owns | Interactions |
 |---|---|---|
 | Identity and Profile | Accounts, identifier routes, sessions, profile and avatar | REST through Gateway, Google OIDC, email and Redis. Kafka only for inter-service exchanges. |
-| Discovery | Search request mapping and pagination | REST from Gateway, Kafka to PP for its catalogue and to the shared PMS for authorised cross-squad discovery. PP owns availability, policies, rooms and the local search-result cache. |
+| Discovery | Search request mapping, pagination, a 60-second search cache and the listing-source map for cross-squad bookings | REST from Gateway, Kafka to PP for its catalogue and to the shared PMS for authorised cross-squad discovery. PP stays authoritative for availability, policies, rooms and prices. |
 | Commerce | CP order and payment ledger, payment outcomes and Premium validity | Stripe sandbox HTTPS, PP booking Kafka request/reply and outcomes, internal Kafka membership and booking events. PP decides approval or cancellation. Escrow is a bonus design. |
 | Regional Engagement | Event definitions, favourites, suggestions, customer inbox | Consumes Commerce entitlement events and receives PP suggestions over the agreed partner path. Delivers authorised real-time updates and uses email where designed. |
 | Reviews | Provider-level reviews, archive and aggregated statistics | Kafka receives PP eligibility and statistic requests. Queries relevant shards. PMS-facing data requires a separately agreed scope. |
@@ -60,9 +60,31 @@ The shared PMS is external to both portals. CP retrieves listings from the partn
 | Maintainability | Commerce owns all CP payment state, so checkout changes have one primary boundary. UI, hooks and service layers separate presentation changes from transport. | Commerce spans Premium and bookings, so limit shared domain policies. Multiple services increase operational effort, so version shared contracts and document ownership. |
 | Extensibility | Payment and PP adapters can evolve behind ports. Headless result and action logic supports differently rendered routes. | Kafka schema changes require compatibility checks with PP. Overgeneralised hooks are hard to use, so require two concrete consumers before abstracting. |
 | Resilience | Identity breaker bounds the impact of unavailable instances. Outbox and deduplication protect delivery after retries. | Machine 4 is shared infrastructure and can fail for both teams. Duplicate instances cannot read failed single-copy shards, so return controlled errors and verify recovery separately. |
-| Scalability | Provider-based review sharding targets the relevant partitions. Discovery and Reviews can scale independently from Commerce. | Popular providers and country-based account placement can skew load. Broker and shared gateway capacity limit all services, so measure partitions and ingress independently. |
+| Scalability | Provider-based review sharding targets the relevant partitions, and each shard indexes its provider review list. Discovery and Reviews, the read-heavy services, scale independently from Commerce. | Popular providers and country-based account placement can skew load; add a read replica per review shard before re-sharding. Broker and gateway capacity on Machine 4 limit all services, so measure them and add a second gateway replica there first. |
 | Security | JWE, short-lived sessions and revocation limit token exposure. Partner scopes and per-service data access reduce disclosure. | TLS ends at the Machine 3 ingress, so gateway, Eureka and Kafka traffic crosses the private network in plaintext, protected by credentials, ACLs and private addressing only. Restrict it with host firewalls and add TLS listeners before any untrusted hop. Replicated entitlement and cached routes can stale, so recheck validity and version state and deny when authority cannot be established. |
-| Performance | Redis avoids repeated routing lookups. Lazy loading and scoped rating queries bound returned data. | Kafka round trips and sandbox capture increase checkout latency. Cache misses and multi-shard reports are slower, so measure per-hop timings and bound retries. |
+| Performance | Repeated searches are served from Discovery Redis, and identical concurrent misses share one PP request, so popular searches skip the Kafka round trip. Fingerprinted frontend assets are cached for a year, so repeat visits download only the HTML shell. | Kafka round trips and sandbox capture increase checkout latency. Cache misses and multi-shard reports are slower, so measure per-hop timings and bound retries. |
+
+### Read-heavy path
+
+Browsing, searching and reading reviews far outnumber bookings. Each read path is designed to be answered without reaching the authoritative owner when possible:
+
+| Read | First answer | Freshness rule |
+|---|---|---|
+| Search and lazy-loaded pages | Discovery Redis, keyed by normalized criteria, stay dates and cursor | 60 s TTL. Checkout re-quotes with PP, so a stale page cannot set a price or reserve a room. |
+| Provider reviews | Reviews Redis (first page), then one indexed range scan on the provider's shard | Evicted when a review for that provider changes |
+| Rating statistics for PP | Reviews Redis per provider and scope | Evicted on review create, edit or archive |
+| Premium event pages | Engagement Redis | 5 min TTL, evicted on admin edit |
+| App shell and assets | Browser cache | Assets immutable for one year; HTML revalidated on every visit |
+
+A few paths are write-heavy instead. Each keeps its writes local and batched rather than adding infrastructure:
+
+| Write-heavy path | Pattern |
+|---|---|
+| Commerce booking peaks around popular events | Order, payment attempt and outbox row commit in one local transaction. The outbox relay claims batches with `FOR UPDATE SKIP LOCKED`, so added instances never publish the same row. Kafka messages are keyed by order ID, keeping each order's events in sequence. |
+| Regional Engagement suggestion fan-out | One PP reply becomes a notification for every customer who favourited the event. Notifications are inserted in multi-row batches, due jobs are claimed with `SKIP LOCKED`, and notifications older than 90 days are deleted in batches. |
+| Identity session refresh | Each refresh rotates one session row. Failed-login counters and revocations stay in the session Redis, never in PostgreSQL. Expired sessions are purged nightly in batches. |
+
+Review statistics are calculated on request and cached rather than kept as running counters, so a popular provider never becomes a contended row.
 
 ## 6. Review gates
 

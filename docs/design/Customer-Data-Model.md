@@ -177,9 +177,27 @@ erDiagram
 
 Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each escrow action (CP-MONEY-U04) and the separate standard return payout, with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. PP owns recovery follow-up. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
 
+## Discovery
+
+PP owns the catalogue, availability and prices, so Discovery stores no copy of them. Its own database (BE-U03) records only where each cross-squad listing came from, so a booking for a PMS listing reaches the squad and portal that own it.
+
+```mermaid
+erDiagram
+  LISTING_SOURCE {
+    varchar listing_ref PK "source-aware ID shown to the browser"
+    varchar source "LOCAL_PP or PMS"
+    varchar origin_squad "squad that published the listing"
+    varchar origin_listing_id "ID inside the owning portal"
+    varchar provider_id
+    timestamptz last_seen_at "refreshed at most daily"
+  }
+```
+
+Search pages themselves live only in Discovery Redis for 60 seconds (see the [C4 cache table](C4-Views.md#redis-cache-entries-be-m08)). A listing row is inserted the first time a search returns it (`ON CONFLICT DO NOTHING`), and `last_seen_at` is refreshed at most once a day, so repeated searches add no database writes. Rows not seen for 30 days are deleted.
+
 ## Reviews
 
-Reviews are sharded by `provider_id` hash across two databases, so a statistics request touches only the shards of the providers asked for (CP-RATING-U02). A small index database finds a customer's own reviews without scanning.
+Reviews are sharded by `provider_id` hash across two databases, so a statistics request touches only the shards of the providers asked for (CP-RATING-U02). A small index database finds a customer's own reviews without scanning. Each shard indexes `(provider_id, created_at DESC)`, so the read-heavy provider review list is one index range scan on one shard. A read replica per shard is the next step if review reads outgrow the primary.
 
 ```mermaid
 erDiagram

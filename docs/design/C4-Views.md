@@ -21,10 +21,11 @@ flowchart TB
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
     SEC[("Session Redis, owned by Identity<br/>revoked JWE IDs, login failures")]
     IDR[("Identity route Redis<br/>email-to-shard routes")]
-    DSR[("Discovery Redis<br/>short-lived Kafka replies")]
+    DSR[("Discovery Redis<br/>search pages, Kafka replies")]
+    DSD[("Discovery DB<br/>PostgreSQL, listing-source map")]
     COR[("Commerce Redis<br/>short-lived Kafka replies")]
     ENR[("Engagement Redis<br/>Premium event pages")]
-    RVR[("Reviews Redis<br/>provider statistics")]
+    RVR[("Reviews Redis<br/>statistics, first review page")]
     COD[("Commerce DB<br/>PostgreSQL")]
     END[("Engagement DB<br/>PostgreSQL")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
@@ -47,10 +48,11 @@ flowchart TB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
   ID -->|"Cache shard routes · Redis"| IDR
   ID -->|"Store processed avatars · S3 API"| OBJ
-  DS -->|"Cache Kafka replies · Redis"| DSR
+  DS -->|"Cache search pages and Kafka replies · Redis"| DSR
+  DS -->|"Record listing origin for cross-squad booking · JDBC"| DSD
   CO -->|"Cache Kafka replies · Redis"| COR
   EN -->|"Cache event pages · Redis"| ENR
-  RV -->|"Cache statistics · Redis"| RVR
+  RV -->|"Cache statistics and first review page · Redis"| RVR
   CO -->|"Store orders and payments · JDBC"| COD
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
@@ -66,7 +68,7 @@ flowchart TB
 | API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, and routes `lb://` requests to instances discovered in Eureka. The load balancer refreshes instances every 5 s and skips any whose readiness check fails (BE-U07). Opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Spring Cloud LoadBalancer, Resilience4j | REST, SSE |
 | Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
-| Discovery | Requests local search pages from PP, which owns their cache, and published partner listings from PMS | Spring Boot | REST in, Kafka to PP and PMS |
+| Discovery | Requests search pages from PP and published partner listings from PMS. Serves repeated searches from a 60 s cache and merges identical concurrent misses into one Kafka request. Records which squad and portal own each PMS listing so a booking reaches the right owner | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
@@ -79,9 +81,10 @@ flowchart TB
 |---|---|---|---|
 | Identity session | Revoked JWE ID; failed-login counter per account | Gateway on every authenticated request; Identity at login | Revocation entry until the token's `exp`. Counter window 60 s, lock 15 min. |
 | Identity routes | Keyed hash of email → shard ID | Email login and profile reads | Deleted when the account migrates. A miss falls back to the indexed directory. |
-| Discovery, Commerce | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
+| Discovery search | Result page keyed by a hash of normalized city, stay dates, room types, amenities, keyword and cursor | Every search and lazy-loaded page (CP-SEARCH-M02) | 60 s TTL, below PP's 120 s freshness cap. One in-flight lock per key, so concurrent misses wait for one PP request. Stale prices are safe because checkout re-quotes with PP. |
+| Discovery, Commerce replies | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
 | Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
-| Reviews | Statistics per provider and request scope | PP statistic requests | Evicted on create, edit or archive of a review for that provider |
+| Reviews | Statistics per provider and request scope; first page of each provider's active reviews | PP statistic requests; customers opening a provider | Evicted on create, edit or archive of a review for that provider |
 
 ### Internal Kafka topics
 
@@ -130,13 +133,13 @@ Card details go straight from the browser to Stripe's iframe, so they never touc
 
 | Machine | Runs |
 |---|---|
-| 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, session Redis, Discovery, Commerce and Reviews Redis |
+| 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, Discovery DB, session Redis, Discovery, Commerce and Reviews Redis |
 | 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO |
 | 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
 
-Every service, database and cache runs in Docker, one Compose stack per machine. The two Identity and Reviews instances sit on different machines, to tolerate instance failures when the relevant databases, directory and cache are reachable. Machine 4 is a single point of failure for Kafka and the gateway.
+Every service, database and cache runs in Docker, one Compose stack per machine. The two Identity and Reviews instances sit on different machines, to tolerate instance failures when the relevant databases, directory and cache are reachable. Machine 4 is a single point of failure for Kafka and the gateway. The reactive gateway scales first by a second replica on Machine 4 behind the web proxy, without moving it off the machine DEP-U04 assigns.
 
 
 
