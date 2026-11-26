@@ -1,6 +1,6 @@
 # Requirements coverage and acceptance evidence
 
-This is the design trace for Milestone 1. Scenarios are expected results for walkthroughs and later implementation tests. Issue links refer to the design or implementation tracker. All scenarios await team review.
+This Milestone 1 trace links the design to expected results for walkthroughs and implementation tests. Issue links refer to the design or implementation tracker.
 
 | SRS scope | Design and expected evidence | Tracking |
 |---|---|---|

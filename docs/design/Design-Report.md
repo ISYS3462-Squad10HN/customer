@@ -41,7 +41,7 @@ Validate the five-machine deployment with Docker Compose first in M2, then targe
 
 The lecturer clarified that each portal is assessed separately and may choose its own stack and effort level. Use the real PP interface for capabilities PP supplies. For higher-tier gaps, demonstrate CP through a standalone contract-compatible mock. The shared integration matrix must identify the real, adapted and mocked exchange paths, the side responsible for each, and the demo evidence available.
 
-The [CP–PP integration decisions](CP-PP-Integration-Decisions.md) record PP's response, the choices adopted for CP, and the proposed wire details that still need joint confirmation.
+The [CP–PP integration decisions](CP-PP-Integration-Decisions.md) record the agreed pricing, release and refund responsibilities. The [API reference PR](https://github.com/ISYS3462-Group10HN/customer/pull/37) maps the published payloads and identifies the schema changes needed to carry those decisions.
 
 The shared PMS is external to both portals. CP retrieves listings from the partner squad through PMS, while PP publishes eligible rooms. The squads agree how to adapt their systems and APIs, route cross-squad booking and availability requests, and authorise operations and fields. Milestone 1 evidence is a separate PMS contract, with a copy held by each squad. The [lecturer's PMS answers](https://github.com/8Knights-Squad-System-Architecture/pms-master/pull/1) record a mock option when the other squad is late.
 
@@ -80,7 +80,7 @@ A few paths are write-heavy instead. Each keeps its writes local and batched rat
 
 | Write-heavy path | Pattern |
 |---|---|
-| Commerce booking peaks around popular events | Order, payment attempt and outbox row commit in one local transaction. The outbox relay claims batches with `FOR UPDATE SKIP LOCKED`, so added instances never publish the same row. Kafka messages are keyed by order ID, keeping each order's events in sequence. |
+| Commerce booking peaks around popular events | Order, payment attempt and outbox row commit in one local transaction. Relay workers use `FOR UPDATE SKIP LOCKED` to avoid claiming the same rows concurrently. A crash after publish can cause a replay, so consumers deduplicate by event ID and apply revisions per order. Kafka uses the order ID as the record key. |
 | Regional Engagement suggestion fan-out | One PP reply becomes a notification for every customer who favourited the event. Notifications are inserted in multi-row batches, due jobs are claimed with `SKIP LOCKED`, and notifications older than 90 days are deleted in batches. |
 | Identity session refresh | Each refresh rotates one session row. Failed-login counters and revocations stay in the session Redis, never in PostgreSQL. Expired sessions are purged nightly in batches. |
 
