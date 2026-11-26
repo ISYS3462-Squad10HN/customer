@@ -267,13 +267,14 @@ erDiagram
     uuid event_id PK
     varchar name
     text description
-    varchar city
+    varchar city "market display name"
     char2 country
+    varchar city_code "search catalogue key"
     varchar time_zone "IANA"
     date start_date
     date end_date
     int revision
-    int schedule_version "changes for city, time zone, dates or cancellation"
+    int schedule_version "changes for market, time zone, dates or cancellation"
     timestamptz deleted_at
   }
   FAVORITE {
@@ -310,7 +311,7 @@ erDiagram
 
 `ENTITLEMENT` is a local copy built from Commerce membership events, so the Premium check does not need a call to Commerce.
 
-The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the city, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
+The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the event's market, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
 
 ## Shared tables in every service
 
@@ -324,7 +325,7 @@ The proposed recipient check correlates the reply to the current job and compare
 ## Model decisions to validate
 
 - The identity directory keeps unique normalised email, phone and provider identifier keys. Authentication and personal data live in the selected shard. Directory and shard writes use a recoverable workflow with concurrent login routed through the canonical directory version. Migration also moves session and avatar metadata and handles token lifecycle.
-- Search is a projection of PP data. Cache keys include location, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
+- Search is a projection of PP data. Cache keys include country, market code, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
 - The Commerce owner links payments to one purpose-specific order or subscription. Persist transaction currency, amounts, partner quote or revision and state transitions. Use stable keys and confirm the true provider result before display. Unknown PP booking state remains pending reconciliation.
 - The review eligibility snapshot is refreshed from PP evidence. Scores are independent, archived records are excluded from active statistics, and requests with no eligible entries return defined empty results. Define aggregation denominators in the contract and record agreement.
 - Event delivery checks the active favourite, correlated job and schedule version. The notification inbox deduplicates by source message ID. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.

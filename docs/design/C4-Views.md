@@ -130,7 +130,7 @@ flowchart TB
 |---|---|---|---|
 | Identity session | Revoked JWE ID; failed-login counter per account | Gateway on every authenticated request; Identity at login | Revocation entry until the token's `exp`. Counter window 60 s, lock 15 min. |
 | Identity routes | Keyed hash of email → shard ID | Email login and profile reads | Deleted when the account migrates. A miss falls back to the indexed directory. |
-| Discovery search | Result page keyed by the upstream source and normalized country, city, dates, quantity, categories, room types, amenities, keyword and cursor | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
+| Discovery search | Result page keyed by the upstream source and normalized country, market code, dates, quantity, categories, room types, amenities, keyword and cursor | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
 | Discovery, Commerce replies | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
 | Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
 | Reviews | Statistics per provider and request scope; first page of each provider's active reviews | PP statistic requests; customers opening a provider | Evicted on create, edit or archive of a review for that provider |
@@ -315,7 +315,7 @@ flowchart TB
   NC -->|"Read inbox and subscribe to live updates"| NS
   NS -->|"Send configured email · SMTP"| MAIL
   REPO -->|"Persist events, favourites and inbox · JDBC"| DB
-  K -->|"Deliver event and city context · Kafka"| PP
+  K -->|"Deliver event and market code · Kafka"| PP
   PP -->|"Publish correlated suggestions · Kafka target"| K
   CO -->|"Publish membership and booking events · Kafka"| K
   K -->|"Deliver membership changes · Kafka"| ENT
