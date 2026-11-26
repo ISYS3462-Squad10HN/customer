@@ -1,6 +1,6 @@
 # Contributing — Customer Portal
 
-Conventions for all work in this repository. Task discipline follows the Common Requirements §4; the Project Board is authoritative for workflow state.
+Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) for the course workflow, evidence requirements and document review.
 
 ## Task lifecycle (board ↔ code)
 
@@ -13,7 +13,7 @@ Conventions for all work in this repository. Task discipline follows the Common 
 
 | Branch | Purpose | Rules |
 |---|---|---|
-| `main` | Integration branch — always deployable, protected by review policy | Changes only via pull request with one approving reviewer |
+| `main` | Integration branch | The team uses squash-merged pull requests with one approving reviewer. |
 | `feature/<issue-number>-<slug>` | Feature or task work | Rebase onto `main` before review |
 | `fix/<issue-number>-<slug>` | Bug fixes | Same as feature branches |
 | `docs/<slug>` | Report, diagrams, charter, contract documentation | Same as feature branches |

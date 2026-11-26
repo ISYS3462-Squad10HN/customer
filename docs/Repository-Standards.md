@@ -1,0 +1,60 @@
+# Customer Portal repository and documentation standards
+
+RoomScanner Customer Portal is maintained by Team 19 in Squad 10. [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4)
+
+## Where each record lives
+
+| Record | Source of truth |
+|---|---|
+| Requirement IDs, tiers, amendments and deadlines | The current Canvas specifications and lecturer announcements. The CP coverage matrix links each applicable ID to its design and acceptance evidence. [Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1) · [Customer Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1) · [Provider Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580395?wrap=1) · [CP coverage matrix](design/Requirements-Coverage.md) |
+| CP design and implementation | The report, C4 views, data models and UX in [docs/design](design/README.md). Decisions live in [docs/decisions](decisions/README.md). The implementation and deployment files show what actually runs on a given revision. The [evidence register](design/M1-Submission-Readiness.md) links the Milestone 1 package. |
+| CP–PP wire contract | The squad's [API contract repository](https://github.com/ISYS3462-Group10HN/api-contract). It owns versioned REST and Kafka definitions and the integration matrix. CP design can record agreed behaviour while a linked contract issue tracks its publication into the schema. [CP contract tracker](https://github.com/ISYS3462-Group10HN/customer/issues/1) |
+| Two-squad PMS | The versioned agreement in [pms-master](https://github.com/8Knights-Squad-System-Architecture/pms-master). CP shows PMS as an external subsystem and links its approved interface and evidence through the [PMS tracker](https://github.com/ISYS3462-Group10HN/customer/issues/31). |
+| Work, decisions in review and delivery evidence | The issue owns scope, requirement IDs and its Definition of Done. The Project owns stage, deadline, estimate and peer reviewer. The PR owns the diff, checks and review conversation. Link evidence back to the issue. |
+
+## Issue, pull request and board
+
+Use one issue for a verifiable deliverable. Record the requirement IDs, the expected result and applicable failure cases. Add an owner, deadline and effort estimate before selecting it for a sprint. Give each task a checklist for verification, review, integration, documentation and, where required, deployment. Set the GitHub milestone and label by area so the task is findable in the repository and on the Project.
+
+| Stage | Evidence for the transition |
+|---|---|
+| Product Backlog | The issue describes the need, its parent or dependency and any applicable requirement IDs. |
+| Sprint Backlog | The owner, deadline, estimate, milestone and Definition of Done are recorded. |
+| In-Progress | Work has started. The issue links to the working PR or evidence and records blockers as they arise. |
+| Review | The PR or document is ready for review. Set **Peer reviewer** on the issue card and request that reviewer on the PR. Record how the author resolved feedback on the issue. |
+| Staging | The current revision has peer approval and is ready for integration. Record the integrated or merge-candidate revision, interaction and regression checks, and results before advancing. |
+| Deployment | For Milestone 2 development, record the deployed revision or image, target environment, and Dockerized smoke or acceptance results. Milestone 1 has a deployment exemption. |
+| Done | The owner and reviewer can trace every applicable checklist item to evidence. Close the issue as completed, then verify its Stage and Status. |
+| Documentation | Contract work and factual meeting records. File at least two stand-up records a week, each within 24 hours, with each member's did, do and blocks. Record the review and retrospective at the end of each sprint. [Meeting records](standups/README.md) |
+
+Use GitHub's native PR-to-issue link. On a PR targeting `main`, use `Closes #123` when merging the PR completes the linked task. Use a plain issue reference when deployment, partner confirmation or another PR is still needed. For a task that will close on merge, record the completed checklist evidence before merging. Use a parent issue for a deliverable that spans several PRs. Link each child to the work it owns. [GitHub issue linking](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
+
+Open CP issues and PRs enter the Project through its native intake workflow. The owner sets **Stage** on intake and keeps it current with the linked issue or PR. **Status** is the summary field. Use Todo for intake and selected work that has yet to start, In Progress for started work, and Done for completed work. A cancelled issue uses GitHub's Not planned reason. Moving Status on the board leaves the issue open or closed as recorded in GitHub. The workflows can reflect a merge or closure in Status. The owner sets the course Stage from the evidence. [Project workflows](https://github.com/orgs/ISYS3462-Group10HN/projects/4/workflows) · [GitHub Projects automation](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-built-in-automations)
+
+## Review the documents affected by the change
+
+- **Requirements and report.** Cite the SRS or Common Requirements ID and version. Record a lecturer amendment when it changes the scope. Preserve applicable lower-tier behaviour and document explicit replacements and bonus choices. Trace each affected journey through ownership, interfaces, data and success or failure evidence. For M1, link two advantages and two limitations for each of the six required quality attributes.
+- **Architecture and UX.** Keep the assessed M1 set to one backend container view, one frontend container view, two backend component views and two frontend component views. Each backend component view shows interactions with PP and an external system. CP's frontend component views show the business component and its headless component. Identify the boundary, elements, responsibilities, technologies and directed, labelled interactions. Check the rendered diagrams against the report, data ownership and deployment layout. Review responsive behaviour and loading, empty, error and interaction states where the change affects a customer journey. [C4 diagram review checklist](https://c4model.com/diagrams/checklist)
+- **Data model.** Record the owning service, stable identifiers, cardinality, constraints, lifecycle and authority for each affected relationship. Explain sharding, migration or cache behaviour where it changes access to the data. Keep the logical cross-portal model consistent with the contract and the CP physical model consistent with implementation.
+- **Architecture decisions.** Use an ADR for a decision that affects a boundary, interface, deployment or quality trade-off. Record context, considered options, decision, consequences, status and related issue. Link a superseding ADR when an accepted decision changes. [Decision record template](decisions/ADR-template.md) · [Michael Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)
+- **Partner contracts.** Document the endpoint or channel, direction, protocol, ownership, auth, typed request and reply, error cases and representative JSON examples. Include correlation, idempotency, timeout and retry behaviour for relevant Kafka exchanges. Link the schema revision and verification evidence to the CP issue. Record whether the evidence exercised a live partner or a contract-compatible mock. Review compatibility with the consuming team before changing a published interface. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0) · [AsyncAPI 3.0](https://www.asyncapi.com/docs/reference/specification/v3.0.0)
+
+Use relative links for files in this repository and full URLs for Project items and cross-repository material. Link reviewed submissions, API versions and test results to the relevant commit or run. Keep contribution evidence attributable to the actual author or reviewer. Preserve the 24-hour publication window in TW-E02.
+
+## Verification and reconciliation
+
+The **Documentation links** PR check verifies repository-relative file paths in the README, contributor guide and `docs/`. Run the same check locally from the repository root.
+
+```text
+python scripts/check-doc-links.py
+```
+
+Reviewers open section anchors, private cross-repository references, GitHub diagrams and external sources for affected documents. The automated check verifies paths and cannot establish whether a diagram, API example or claim is correct.
+
+At each stand-up and sprint review, run the read-only board check from an authenticated GitHub CLI session with access to the Project.
+
+```text
+python scripts/check-project.py
+```
+
+Review the reported items and record corrections in the issue. At sprint close, also review Done items for completed checklists and stage evidence, and record the invalid Done percentage for the milestone. Course requirement TW-U02 requires that ratio to remain strictly below 10%.
