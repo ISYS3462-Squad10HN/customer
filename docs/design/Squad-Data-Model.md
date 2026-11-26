@@ -35,4 +35,4 @@ Logical relationships across subsystem boundaries use agreed identifiers rather 
 | CP Event and Favourite, Regional Engagement | event and favourite IDs, city/country code, dates, customer ID, revision | PP receives the minimum event/city context and replies with qualifying providers. |
 | PP PMS Subscription and shared listing | subscription, provider and origin listing IDs, active period, external source | Associate records with originating squad. Validate authorisation and source-of-truth ownership before reading or booking cross-squad listings. |
 
-The model treats a partner ID as opaque until both teams agree its format. Validate the invariants for inventory reservation, settlement reporting and rating eligibility with Provider Portal. Record decisions in the shared contract and use a versioned copy of this model in both team folders after review.
+Each portal treats partner-issued IDs as opaque. The shared contract defines the exchange payloads for inventory reservation, settlement reporting and rating eligibility.

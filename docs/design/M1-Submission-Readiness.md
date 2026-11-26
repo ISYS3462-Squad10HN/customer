@@ -12,10 +12,10 @@ Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [C
 
 ## GitHub contribution evidence
 
-| Account | Recorded work or task assignment |
+| Account | Recorded work |
 |---|---|
 | `ncpz` | [Repository setup](https://github.com/ISYS3462-Group10HN/customer/commit/7b091e2), [monorepo ADR](https://github.com/ISYS3462-Group10HN/customer/commit/2d8f4f2), [requirements review](https://github.com/ISYS3462-Group10HN/customer/commit/cabddff) |
 | `Vinhle1710` | [CP API and C4 baseline](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [M1 design alignment](https://github.com/ISYS3462-Group10HN/customer/pull/42) |
 | `mpe1903` | [Contract review and merge](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [API reference](https://github.com/ISYS3462-Group10HN/customer/pull/37) |
-| `khoile4058565` | [Frontend C4 review assignment](https://github.com/ISYS3462-Group10HN/customer/issues/8), [UX review assignment](https://github.com/ISYS3462-Group10HN/customer/issues/9) |
-| `s4045608` | [Roster contribution](https://github.com/ISYS3462-Group10HN/customer/commit/73858e4e4b1c45e422866f8e59463d7b156331ba), [data-model review assignment](https://github.com/ISYS3462-Group10HN/customer/issues/6) |
+| Lê Khôi (`khoile4058565`) | [Corrected his roster entry](https://github.com/ISYS3462-Group10HN/customer/commit/4a35442bc2550d425ff3605bd2fae16dac9ee400) and [added Trần Minh Phong's full name](https://github.com/ISYS3462-Group10HN/customer/commit/8a130409e426fd23f7f648f73a2690ea2f706330) in [the original design PR](https://github.com/ISYS3462-Group10HN/customer/pull/23). |
+| Trần Quốc Hùng (`s4045608`) | [Added his full name to the roster](https://github.com/ISYS3462-Group10HN/customer/commit/73858e4e4b1c45e422866f8e59463d7b156331ba) in [the original design PR](https://github.com/ISYS3462-Group10HN/customer/pull/23). |

@@ -35,9 +35,9 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 |---|---|---|
 | Ngo Huy Hai Nam | [`ncpz`](https://github.com/ncpz) | Repository setup and CP contract co-owner |
 | Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design and CP contract co-owner |
-| Le Khoi | [`khoile4058565`](https://github.com/khoile4058565) | Assigned reviewer for frontend C4 and UX |
-| Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | API reference and CP contract review |
-| Tran Quoc Hung | [`s4045608`](https://github.com/s4045608) | Roster documentation and assigned data-model reviewer |
+| Lê Khôi | [`khoile4058565`](https://github.com/khoile4058565) | Roster documentation and assigned reviewer for frontend C4 and UX |
+| Trần Minh Phong | [`mpe1903`](https://github.com/mpe1903) | API reference and CP contract review |
+| Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Roster documentation and assigned data-model reviewer |
 
 Each member must produce recognizable deliverables or substantial feedback on **all** of: data model, system architecture, UX/UI design, technical report, and development (TW-S07).
 
@@ -53,9 +53,11 @@ Project Board stages: `Product Backlog → Sprint Backlog → In-Progress → Re
 
 ## Repository strategy
 
-This team monorepo will hold a directory per independently deployable microservice, the frontend and deployment infrastructure. [ADR-001](docs/decisions/ADR-001-team-monorepo.md) records the repository decision. The directories below are placeholders. The [design report](docs/design/Design-Report.md) proposes five business services, with the final split tracked in [issue #5](https://github.com/ISYS3462-Group10HN/customer/issues/5).
+The team uses a monorepo for independently deployable services, the web application and deployment infrastructure. The [repository ADR](docs/decisions/ADR-001-team-monorepo.md) and [service boundary ADR](docs/decisions/ADR-002-customer-service-boundaries.md) record the design.
 
-## Repository layout
+## Planned Milestone 2 repository layout
+
+The Milestone 1 design and evidence live under `docs/`. The [Milestone 2 bootstrap](https://github.com/ISYS3462-Group10HN/customer/pull/33) introduces the application and infrastructure layout below.
 
 ```
 customer/

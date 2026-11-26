@@ -24,7 +24,7 @@ Place partner and payment adapters in the service that owns the use case. Kafka 
 
 Commerce can persist an order, payment attempt and outbox record in one local transaction. Provider reservations and sandbox charges still need idempotency and reconciliation across systems. A Commerce outage affects both bookings and Premium purchase. Discovery can scale independently and retain a short-lived projection of public search results. Reviews can query only the shards needed for a statistics request.
 
-Review the boundaries alongside the proposed bootstrap. The CP–PP payloads and separate PMS contract follow their own review.
+The five service boundaries also define the proposed bootstrap layout. Partner payloads are defined in the CP–PP and PMS contracts.
 
 ## Requirements
 
