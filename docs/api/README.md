@@ -12,9 +12,9 @@ This page maps the squad API contract onto the Customer Portal (CP) services. It
 
 ## Service names
 
-The contract and [ADR-002](../decisions/ADR-002-customer-service-boundaries.md) use five business services. The current `services/` scaffold still uses the older split, so this page names both.
+The contract maps to the five business services in [ADR-002](../decisions/ADR-002-customer-service-boundaries.md). The table distinguishes the proposed bootstrap directories from the merged scaffold that this PR was based on.
 
-| Contract / ADR-002 service | Proposed directory (ADR-002) | Current scaffold directory |
+| Contract / ADR-002 service | Proposed bootstrap directory | Baseline scaffold directory |
 |---|---|---|
 | Identity and Profile | `services/identity-service` | `services/identity-service` |
 | Discovery | `services/discovery-service` | `services/booking-coordination-service` (search part) |
@@ -23,7 +23,7 @@ The contract and [ADR-002](../decisions/ADR-002-customer-service-boundaries.md) 
 | Reviews | `services/review-service` | `services/review-service` |
 | Adapters live inside the owning service | — | `services/partner-adapter` |
 
-All REST traffic enters through `services/api-gateway` (Spring Cloud Gateway). The gateway finds service instances through `services/service-discovery` (Eureka). Base URL: `https://{host}/api`.
+The M1 design routes REST through Spring Cloud Gateway and uses Eureka to find service instances. The proposed bootstrap locates them in `infra/api-gateway` and `infra/service-registry`. Base URL: `https://{host}/api`.
 
 ## REST operations (OpenAPI)
 
@@ -117,20 +117,20 @@ The full rules are in the integration matrix. In short:
 
 ## Gaps between the contract and the CP design
 
-These are the points where `docs/design` (merged in #36) goes beyond, or differs from, contract `33a8a90`. Each one needs a contract PR agreed with PP before M2 code depends on it. Track them under [#1](https://github.com/ISYS3462-Group10HN/customer/issues/1).
+This table compares the published contract at `33a8a90` with the design update under review in [CP PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) records the payment decision in the integration matrix. Track wire changes under [#1](https://github.com/ISYS3462-Group10HN/customer/issues/1).
 
 | # | Topic | Contract `33a8a90` | CP design | Action |
 |---|---|---|---|---|
-| 1 | Payment mode | Escrow only: CP captures, then `paymentAction: RELEASE / REFUND` | Standard direct customer→provider sandbox payment, with escrow as a bonus ([integration decisions](../design/CP-PP-Integration-Decisions.md#quotes-reservations-and-payment)) | Add a payment mode, plus return-payout status and reference fields for standard cancellations |
-| 2 | Settlement result | `PaymentSettlementPayload` has `action`, `result`, `amountUsd`, `providerReference` | Adds `providerRecovery` (`NOT_REQUIRED / PENDING / SUCCEEDED / FAILED`) and a monotonic `settlementRevision` | Propose both fields in the AsyncAPI |
+| 1 | Refund authority | Status identifies terminal rejection by order ID. Booking outcomes and settlement currently require a booking ID. | PP authorises the release or refund. CP refunds the original charge and reverses any eligible transfer. | Carry `paymentActionId` and support terminal rejection before a booking ID exists. Verify the applicable payment evidence against the amended SRS. |
+| 2 | Settlement result | `PaymentSettlementPayload` has `action`, `result`, `amountUsd`, `providerReference` | Reports customer refund and provider recovery separately and versions the settlement snapshot. | Agree the pending and final states, recovery result and monotonic `settlementRevision` in AsyncAPI. |
 | 3 | Revision on create | `BookingCreateReplyPayload` has no `revision`; only status and outcome carry one | Monotonic revision across create, status and outcome (blocking item in [M1 review](../design/M1-Review-2026-11-24.md)) | Add `revision` to the create reply |
-| 4 | Pre-payment price | Price comes from `provider-rooms`; PP rejects a mismatch with `ERR_PRICE_MISMATCH` | PP-owned quote with optional expiry, checked before payment and before reservation | Agree a quote operation or quote fields |
+| 4 | Pre-payment price | `provider-rooms` returns the nightly price and discount policy. Create can reject with `ERR_PRICE_MISMATCH`. | PP returns the final total and applied discount for the requested stay and quantity before CP charges. | Agree the pricing operation and typed amount, currency and expiry fields. |
 | 5 | Example data | Examples use Vietnam (Saigon, `VN`, Hung King's Temple Festival) | Squad 10 serves **Japan and South Korea**; tests use Tokyo/Seoul fixtures | Update contract examples (resolves contract open question 5) |
 | 6 | PMS scope | Only `pms.ratings.*` | PMS discovery and booking paths are still under discussion | Publish the two-squad PMS contract ([#31](https://github.com/ISYS3462-Group10HN/customer/issues/31)) |
-| 7 | Service directories | Five services (Identity, Discovery, Commerce, Engagement, Reviews) | ADR-002 agrees; `services/` scaffold does not yet | Rename the scaffold after ADR-002 is accepted ([#5](https://github.com/ISYS3462-Group10HN/customer/issues/5)) |
+| 7 | Service directories | Five services (Identity, Discovery, Commerce, Engagement, Reviews) | The proposed bootstrap has all five service directories and moves gateway and registry under `infra/`. | Recheck the table after the design and bootstrap changes merge ([#5](https://github.com/ISYS3462-Group10HN/customer/issues/5)). |
 
 Both sides already agree on these:
-- Search cache: CP starts at 60 s within PP's 120 s maximum.
+- PP caps cached search results at 120 s and invalidates on room or catalogue changes. CP combines identical in-flight requests and only caches pages when source expiry and invalidation are available.
 - Kafka deadlines, retry count and DLQ.
 - The event-suggestion cutoff: start date − 2 months − 1 day; the 12 Apr 2027 event gives 11 Feb 2027.
 - Topic names and directions.
