@@ -15,17 +15,19 @@ Course: EEET2582/ISYS3461 — System Architecture and Design.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
 - **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
 
-Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal targets Ultimo and will attempt escrow, two-month favourite notification timing and full-text search as bonuses. See the [requirements coverage](docs/design/Requirements-Coverage.md).
+Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal targets Ultimo. The payment design targets the escrow bonus. The team also plans to attempt two-month favourite notification timing and full-text search. See the [requirements coverage](docs/design/Requirements-Coverage.md).
 
 ## Milestones
 
 | Milestone | Due 18:00 | Scope |
 |---|---|---|
 | API contract (squad repo) | **2026-11-20** | endpoint, protocol, JSON request/response structures + field types, **example JSON objects for every endpoint** (TW-S06, TW-M01, TW-U04) |
-| Milestone 1 — design | **2026-12-04** | design report, complete data model, C4 diagram set (ARCH-D01…D06), Project Charter (TW-E04/P4), task records, stand-up minutes, contribution declaration |
+| Milestone 1 — design | **2026-12-04** | design report, complete data model, C4 diagram set (ARCH-D01…D06), Project Charter, task records, stand-up minutes, contribution declaration |
 | Milestone 2 — implementation | **2027-01-13** | deployed subsystem, demo, API contract, deployment evidence, contribution evidence, final ZIP **on GitHub** (TW-E03/P3) |
 
 Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
+
+<a name="team-members"></a>
 
 ## Team members — name ↔ GitHub username mapping (TW-E01)
 
@@ -34,10 +36,10 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 | Full name | GitHub username | Primary role |
 |---|---|---|
 | Ngo Huy Hai Nam | [`ncpz`](https://github.com/ncpz) | Repository setup and CP contract co-owner |
-| Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design draft and CP contract co-owner |
-| Le Khoi | [`khoile4058565`](https://github.com/khoile4058565) | Confirm Canvas name and role |
-| Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | Reviewed and merged the CP contract baseline |
-| Tran Quoc Hung | [`s4045608`](https://github.com/s4045608) | Review Customer Data model and Squad data model |
+| Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design and CP contract co-owner |
+| Lê Khôi | [`khoile4058565`](https://github.com/khoile4058565) | Roster documentation and assigned reviewer for frontend C4 and UX |
+| Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | API reference and CP contract review |
+| Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Reviewer for the Customer Portal and squad data models |
 
 The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group10HN/customer/issues/3).
 
@@ -55,30 +57,35 @@ Project Board stages: `Product Backlog → Sprint Backlog → In-Progress → Re
 
 ## Repository strategy
 
-This team monorepo will hold a directory per independently deployable microservice, the frontend and deployment infrastructure. [ADR-001](docs/decisions/ADR-001-team-monorepo.md) records the repository decision. The directories below are placeholders. The [design report](docs/design/Design-Report.md) proposes five business services, with the final split tracked in [issue #5](https://github.com/ISYS3462-Group10HN/customer/issues/5).
+The team uses a monorepo for independently deployable services, the web application and deployment infrastructure. The [repository ADR](docs/decisions/ADR-001-team-monorepo.md) and [service boundary ADR](docs/decisions/ADR-002-customer-service-boundaries.md) record the design.
 
-## Repository layout
+## Planned Milestone 2 repository layout
+
+The Milestone 1 design and evidence live under `docs/`. The [Milestone 2 bootstrap](https://github.com/ISYS3462-Group10HN/customer/pull/33) introduces the application and infrastructure layout below.
 
 ```
 customer/
 ├── README.md                          ← subsystem overview, milestones, name mapping
 ├── CONTRIBUTING.md                    ← branch, commit, PR, task-lifecycle conventions
 ├── docs/
-│   ├── charter/                       ← Project Charter (due before M1, P4)
+│   ├── charter/                       ← Project Charter (due with M1, TW-E04/P4)
 │   ├── design/                        ← design report, data model, C4 diagrams (M1)
 │   ├── decisions/                     ← architecture decision records (ADR)
 │   └── standups/                      ← stand-up minute records (TW-S04)
-├── services/                          ← backend microservices (BE-U01…U09), one folder each
-│   ├── api-gateway/                   ← controlled entry point (BE-U05)
-│   ├── service-discovery/             ← instance registry with credentials (BE-U06/U07)
-│   ├── identity-service/              ← accounts, SSO, sessions, sharding (CP 2.1–2.3)
-│   ├── booking-coordination-service/  ← search orchestration + booking requests (CP 2.4, 2.7)
-│   ├── payment-service/               ← booking payments and Premium membership
-│   ├── review-service/                ← reviews, statistics, sharding (CP 2.6)
-│   ├── event-service/                 ← events, favorites, notifications (CP 2.5)
-│   └── partner-adapter/               ← PP/PMS integration + mocks (INT-U01…U03)
-├── frontend/                          ← React application (FE-L01…L05, FE-U01/U02)
-└── infra/                             ← Docker Compose, deployment configs (DEP-U01…U06)
+├── architecture/                      ← C4-to-code map: which folder implements each container
+├── apps/web/                          ← React SPA (FE-L01…L05, FE-U01/U02)
+├── services/                          ← business services (BE-U01…U03), one per ADR-002 boundary
+│   ├── identity-service/              ← Identity and Profile: accounts, SSO, sessions, sharding
+│   ├── discovery-service/             ← Discovery: search through PP and PMS
+│   ├── commerce-service/              ← Commerce: checkout, payments, Premium
+│   ├── event-service/                 ← Regional Engagement: events, favourites, notifications
+│   └── review-service/                ← Reviews: reviews, archive, statistics
+├── infra/                             ← gateway, Eureka, Compose, data stores (DEP-U01…U06)
+│   ├── api-gateway/                   ← controlled entry point (BE-U04…U08)
+│   └── service-registry/              ← Eureka with credentials (BE-U06/U07)
+├── scripts/                           ← CI routing and release
+├── performance/                       ← k6 profiles
+└── verification/                      ← evidence rules
 ```
 
 ## Design deliverables for M1 (see docs/design/)

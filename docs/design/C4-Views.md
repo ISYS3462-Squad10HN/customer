@@ -1,6 +1,55 @@
-# Six assessed C4 views
+# C4 views of the Customer Portal
 
-Proposed Customer Portal baseline. The two container views show applications and data stores. Each component view opens the named service or frontend component package. The outlined frame marks its scope. Rounded data-store symbols identify storage or the Kafka broker. Boxes outside the frame show callers, adjacent components or containers, and external systems. Arrows point from the caller, publisher or dependency to its destination. Each connection labels its purpose and the protocol where it crosses processes. The deployment table records machine placement separately.
+The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment table records machine placement separately.
+
+## C4 levels in this document
+
+| C4 level | View | Assessed |
+|---|---|---|
+| 1. System context | [System context](#system-context-supporting-view) | No, a supporting view |
+| 2. Container | [Backend containers](#backend-container-diagram), [frontend containers](#frontend-container-diagram) | Yes, 2 of 6 |
+| 3. Component | [Commerce](#backend-1-commerce-service), [Regional Engagement](#backend-2-regional-engagement-service), [Room Discovery](#frontend-1-room-discovery-business-component), [headless paged results](#frontend-2-headless-paged-results) | Yes, 4 of 6 |
+| Deployment | [Five machines](#deployment-ultimo-five-machines) | No, a table |
+| 4. Code | The repository folders; `architecture/CONTEXT.md` maps each container and component to its folder | No |
+
+## System context (supporting view)
+
+Who uses the Customer Portal and which outside systems it depends on. It is not one of the six assessed diagrams; it gives the container views a starting point.
+
+```mermaid
+flowchart TB
+  CUST(["Customer<br/>Person: searches, books, pays, reviews.<br/>Premium adds events and favourites."])
+  ADMIN(["Event administrator<br/>Person: manages regional events"])
+  CP["Customer Portal<br/>Software system: web app, gateway<br/>and five Spring Boot services"]
+  PP["Provider Portal<br/>Partner system: rooms, prices, availability,<br/>reservations, decisions, suggestions"]
+  PMS["Shared PMS<br/>Cross-squad system: published partner<br/>listings and review statistics"]
+  STRIPE["Stripe, test mode<br/>Payment provider: captures, hotel transfers,<br/>refunds and reversals (Connect)"]
+  GOOGLE["Google Identity<br/>OAuth 2.0 / OpenID Connect provider for SSO"]
+  MAIL["Email service<br/>Activation, booking and expiry mail"]
+  IMG["Partner image hosts<br/>Room photos and provider logos at PP-supplied URLs"]
+
+  CUST -->|"Uses · HTTPS browser"| CP
+  ADMIN -->|"Manages events · HTTPS browser"| CP
+  CP -->|"Search, booking, suggestions and review exchanges · Kafka"| PP
+  CP -->|"Cross-squad listings and statistics · Kafka"| PMS
+  CP -->|"Capture, transfer, refund and reverse payments · HTTPS"| STRIPE
+  STRIPE -->|"Report payment outcomes · HTTPS signed webhook"| CP
+  CUST -->|"Enter card details in hosted fields · HTTPS"| STRIPE
+  CUST -->|"Sign in with Google · HTTPS browser redirect"| GOOGLE
+  CP -->|"Exchange the authorization code and verify the ID token · OIDC over HTTPS"| GOOGLE
+  CP -->|"Send transactional email · SMTP"| MAIL
+  MAIL -->|"Deliver mail"| CUST
+  CUST -->|"Load room photos and logos · HTTPS GET"| IMG
+```
+
+| External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
+|---|---|---|---|---|
+| Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
+| Shared PMS | Both squads | Published partner listings and review statistics | Discovery, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Group10HN/customer/issues/31) |
+| Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
+| Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
+| Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Identity, Commerce, Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
+| Partner image hosts | PP and PMS | Room photos and provider logos at the URLs in search results | SPA | Customer Portal OpenAPI, `logoUrl` |
 
 ## Backend container diagram
 
@@ -8,19 +57,24 @@ The boundary covers the CP backend and its supporting infrastructure. Provider P
 
 ```mermaid
 flowchart TB
-  WEB["CP web app<br/>React SPA"]
+  WEB["CP frontend<br/>Nginx ingress and web containers, Machine 3"]
   subgraph CP["Customer Portal backend"]
-    GW["API gateway<br/>Spring Cloud Gateway<br/>JWE check, rate limit, login circuit breaker"]
+    GW["API gateway<br/>Spring Cloud Gateway<br/>JWE check, rate limit, login circuit breaker,<br/>health-checked load balancing"]
     SD["Service registry<br/>Eureka, credentials required"]
     ID["Identity and Profile service<br/>Spring Boot, 2 instances"]
     DS["Discovery service<br/>Spring Boot"]
     CO["Commerce service<br/>Spring Boot"]
     EN["Regional Engagement service<br/>Spring Boot"]
     RV["Reviews service<br/>Spring Boot, 2 instances"]
-    K[("Kafka broker<br/>KRaft, SASL/SCRAM")]
+    K[("Kafka broker<br/>KRaft, SCRAM-SHA-512 over TLS, topic ACLs")]
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
-    SEC[("Security Redis<br/>revoked tokens, login failures")]
-    CACHE[("Cache Redis<br/>email-to-shard routes, Kafka reply cache")]
+    SEC[("Session Redis, owned by Identity<br/>revoked JWE IDs, login failures")]
+    IDR[("Identity route Redis<br/>email-to-shard routes")]
+    DSR[("Discovery Redis<br/>search pages, Kafka replies")]
+    DSD[("Discovery DB<br/>PostgreSQL, listing-source map")]
+    COR[("Commerce Redis<br/>short-lived Kafka replies")]
+    ENR[("Engagement Redis<br/>Premium event pages")]
+    RVR[("Reviews Redis<br/>statistics, first review page")]
     COD[("Commerce DB<br/>PostgreSQL")]
     END[("Engagement DB<br/>PostgreSQL")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
@@ -32,18 +86,22 @@ flowchart TB
   GOOGLE["Google identity"]
   MAIL["Email service"]
 
-  WEB -->|"HTTPS REST, SSE"| GW
-  STRIPE -->|"HTTPS signed webhook"| GW
+  WEB -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
+  STRIPE -->|"Signed payment webhook · HTTPS to the Machine 3 ingress, forwarded on /api"| WEB
   GW -->|"Find healthy instances · Eureka HTTP"| SD
   GW -->|"Route requests · REST"| ID & DS & CO & RV
   GW -->|"Route requests and streams · REST/SSE"| EN
-  GW -->|"Check token revocation · Redis"| SEC
+  GW -->|"Check token revocation, read-only ACL · Redis"| SEC
   ID & DS & CO & EN & RV -->|"Publish and consume · Kafka"| K
   ID -->|"Route and persist accounts · JDBC"| IDDB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
-  ID -->|"Cache shard routes · Redis"| CACHE
+  ID -->|"Cache shard routes · Redis"| IDR
   ID -->|"Store processed avatars · S3 API"| OBJ
-  DS & CO -->|"Read short-lived Kafka replies · Redis"| CACHE
+  DS -->|"Cache search pages and Kafka replies · Redis"| DSR
+  DS -->|"Record listing origin for cross-squad booking · JDBC"| DSD
+  CO -->|"Cache Kafka replies · Redis"| COR
+  EN -->|"Cache event pages · Redis"| ENR
+  RV -->|"Cache statistics and first review page · Redis"| RVR
   CO -->|"Store orders and payments · JDBC"| COD
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
@@ -56,14 +114,26 @@ flowchart TB
 
 | Container | Responsibility | Technology | Talks over |
 |---|---|---|---|
-| API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, routes through Eureka, opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Resilience4j | REST, SSE |
+| API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, and routes `lb://` requests to instances discovered in Eureka. The load balancer refreshes instances every 5 s and skips any whose readiness check fails (BE-U07). Opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Spring Cloud LoadBalancer, Resilience4j | REST, SSE |
 | Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
-| Discovery | Requests local search pages from PP, which owns their cache, and published partner listings from PMS | Spring Boot | REST in, Kafka to PP and PMS |
+| Discovery | Requests search pages from PP and published partner listings from PMS. Combines identical in-flight requests and caches pages where upstream freshness and invalidation are available. Records which squad and portal own each PMS listing so a booking reaches the right owner | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
-| Kafka broker | Carries every service-to-service and partner message | Apache Kafka | Kafka |
+| Kafka broker | Carries every service-to-service and partner message. Each service authenticates with its own principal and topic ACLs. Services authenticate with SASL/SCRAM-SHA-512 over TLS and verify the broker hostname against the squad CA. TLS encrypts messages between machines. The bootstrap admin uses SASL/PLAIN over TLS to create topics, ACLs and SCRAM users. | Apache Kafka | Kafka |
+| Redis instances | One per service, each password-protected on a private network (BE-U03). The session instance is dedicated to JWE revocation and lockout counters (CP-LOGIN-M04). Identity owns it. The gateway reads it through a read-only ACL user so that every request can be rejected without an extra Identity call. If the session instance is unreachable, the gateway fails closed: it returns a controlled 503 and never accepts a token it cannot check (CP-LOGIN-U06). | Redis | Redis protocol |
+
+### Redis cache entries (BE-M08)
+
+| Owner | Cached data | Access path | Expiry or invalidation |
+|---|---|---|---|
+| Identity session | Revoked JWE ID; failed-login counter per account | Gateway on every authenticated request; Identity at login | Revocation entry until the token's `exp`. Counter window 60 s, lock 15 min. |
+| Identity routes | Keyed hash of email → shard ID | Email login and profile reads | Deleted when the account migrates. A miss falls back to the indexed directory. |
+| Discovery search | Result page keyed by the upstream source and normalized country, market code, dates, quantity, categories, room types, amenities, keyword and cursor | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
+| Discovery, Commerce replies | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
+| Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
+| Reviews | Statistics per provider and request scope; first page of each provider's active reviews | PP statistic requests; customers opening a provider | Evicted on create, edit or archive of a review for that provider |
 
 ### Internal Kafka topics
 
@@ -75,47 +145,53 @@ flowchart TB
 
 ## Frontend container diagram
 
-The frontend has two containers. The nginx server serves the static bundle on Machine 3. The SPA executes in the user's browser and calls the backend through the gateway.
+The frontend has three containers. On Machine 3, the HTTPS ingress terminates TLS and balances two static web containers. Each serves the bundle and forwards `/api` to the gateway. The SPA executes in the user's browser and reaches everything through one origin, so it needs no CORS exemptions.
 
 ```mermaid
 flowchart TB
   U(["Person: customer or event administrator"])
   subgraph FE["Customer Portal frontend"]
-    NG["Static web server<br/>nginx, serves the built bundle,<br/>sets security headers"]
+    ING["HTTPS ingress<br/>nginx, TLS 1.2/1.3,<br/>sets HSTS, CSP and other security headers"]
+    NG["Static web server, 2 containers<br/>nginx, unprivileged,<br/>serves the bundle and proxies /api"]
     SPA["Browser application<br/>React, TypeScript, Vite<br/>feature packages: identity, discovery, booking,<br/>membership, events, reviews, notifications"]
   end
   GW["CP API gateway"]
-  GOOGLE["Google sign-in page"]
+  GOOGLE["Google Identity<br/>sign-in page"]
   STRIPE["Stripe Checkout and Elements"]
-  CDN["Image hosting<br/>room images, logos, avatars"]
+  CDN["Provider image hosting<br/>room images and logos"]
 
   U -->|"Uses the application in a browser"| SPA
-  SPA -->|"Load HTML, JS and CSS · HTTPS"| NG
-  SPA -->|"Call CP services · HTTPS REST with JWE bearer"| GW
-  SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| GW
-  SPA -->|"Start Google sign-in · HTTPS browser redirect"| GOOGLE
+  SPA -->|"Load the app and call /api · HTTPS REST with JWE bearer, same origin"| ING
+  SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| ING
+  ING -->|"Forward requests, retry the other container on failure · HTTP"| NG
+  NG -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
+  SPA -->|"Follow the authorization URL from the gateway · HTTPS browser redirect"| GOOGLE
+  GOOGLE -->|"Return the authorization code to the SSO callback · HTTPS browser redirect"| ING
   SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
-  SPA -->|"Load photos and avatars · HTTPS GET"| CDN
+  STRIPE -->|"Send signed payment webhook · HTTPS"| ING
+  SPA -->|"Load room photos and logos · HTTPS GET"| CDN
 ```
 
 | Container | Responsibility | Technology |
 |---|---|---|
-| Static web server | Serves the bundle, falls back to `index.html` for client routes, adds CSP and HSTS headers | nginx |
+| HTTPS ingress | Terminates TLS, adds HSTS, CSP, `nosniff` and referrer-policy headers, and balances the web containers | nginx |
+| Static web server | Serves the bundle, falls back to `index.html` for client routes, forwards `/api` to the gateway and retries an eligible request once when the gateway is unreachable | nginx (unprivileged) |
 | Single-page app | All screens. Each feature package keeps UI, hooks and services in separate files. The session (access token, customer, role) lives in a Zustand store in memory, never in localStorage; the refresh token is an HttpOnly cookie the app cannot read. Server data is cached by TanStack Query | React, TypeScript, Vite, Zustand, TanStack Query |
 
-Card details go straight from the browser to Stripe's iframe, so they never touch CP.
+Avatars stay in a private bucket. The profile response's `avatarUrl` is a short-lived signed link to the customer's own image, so it cannot be guessed or reused later. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
 
 ## Deployment (Ultimo, five machines)
 
 | Machine | Runs |
 |---|---|
-| 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, security Redis |
-| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, cache Redis, MinIO |
-| 3. Frontend | nginx serves the static bundle. The SPA executes in the browser. |
-| 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka, and a PP test fixture when used for local validation |
+| 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, Discovery DB, session Redis, Discovery, Commerce and Reviews Redis |
+| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO |
+| 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
+| 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
+| Outside the five machines | The customer's browser running the SPA, Stripe test mode, Google Identity, the SMTP relay and partner image hosts, reached over the public internet. Stripe webhooks and the Google callback arrive through the Machine 3 HTTPS ingress. |
 
-Every service, database and cache runs in Docker, one Compose stack per machine. The two Identity and Reviews instances sit on different machines, to tolerate instance failures when the relevant databases, directory and cache are reachable. Machine 4 is a single point of failure for Kafka and the gateway.
+Every service, database and cache runs in Docker, one Compose stack per machine. The two Identity and Reviews instances sit on different machines, to tolerate instance failures when the relevant databases, directory and cache are reachable. Machine 4 is a single point of failure for Kafka and the gateway. The reactive gateway scales first by a second replica on Machine 4 behind the web proxy, without moving it off the machine DEP-U04 assigns.
 
 
 
@@ -123,7 +199,7 @@ Inside two backend services and two frontend components. Containers outside the 
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox. Partner: Provider Portal. Standard checkout uses a direct customer-to-provider sandbox payment and submits the booking after verified payment success. PP holds inventory while awaiting receptionist approval, independent of quote validity. CP displays the outcome of any separate return payout initiated by PP. For bonus escrow, PP authorises release and refund and owns provider recovery after transfer. Commerce executes the Stripe refund and any transfer reversal on the original platform account and reports the two outcomes separately. CP displays the customer refund status. PP follows up on unresolved or failed recovery. Any bank payout is a separate step. Final partner payloads are tracked in #1.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. Commerce also recovers funds already transferred to the hotel and follows up on any failed reversal; PP only decides whether a release or refund is due. Any bank payout is a separate step. Final partner payloads are tracked in #1.
 
 ```mermaid
 flowchart TB
@@ -135,8 +211,7 @@ flowchart TB
     CK["Checkout use case<br/>validate quantity and price, persist order"]
     CN["Cancellation use case"]
     MS["Membership use case<br/>activate, expire"]
-    PAY["Standard checkout payment<br/>persist attempt, check sandbox outcome"]
-    ES["Bonus escrow workflow<br/>authorise, capture, release, refund, reverse transfer"]
+    PAY["Payment workflow<br/>authorise, capture, release, refund, reverse transfer"]
     OH["Outcome handler<br/>revision check, dedup"]
     PA["Stripe adapter<br/>PaymentPort"]
     PPA["Provider Portal adapter<br/>ProviderPortalPort, Kafka request/reply"]
@@ -151,29 +226,24 @@ flowchart TB
   EN["Regional Engagement service"]
 
   GW -->|"REST"| BC & MC
-  GW -->|"HTTPS webhook"| WH
+  GW -->|"Forward signed webhook · REST"| WH
   BC -->|"Validate checkout"| CK
   BC -->|"Request cancellation"| CN
   MC -->|"Start membership purchase"| MS
   WH -->|"Reconcile booking payment"| PAY
   WH -->|"Reconcile membership payment"| MS
-  WH -->|"Reconcile escrow event when enabled"| ES
   CK -->|"Get current price and validate quote"| PPA
   CK -->|"Persist order ID and quote"| REPO
-  CK -->|"Start standard payment when escrow is off"| PAY
-  CK -->|"Start bonus path when enabled"| ES
+  CK -->|"Start payment"| PAY
   PAY -->|"Persist attempt before charge and record outcome"| REPO
   PAY -->|"Initiate or reconcile sandbox charge"| PA
-  PAY -->|"After success, request reservation"| PPA
+  PAY -->|"After capture, request reservation"| PPA
   CN -->|"Send customer cancellation request"| PPA
-  ES -->|"Perform supported escrow operations"| PA
-  ES -->|"Record escrow steps"| REPO
-  ES -->|"After capture, request reservation"| PPA
   MS -->|"Initiate Premium purchase"| PA
   MS -->|"Record membership and outbox event"| REPO
   EXP -->|"Expire membership when due"| MS
-  OH -->|"Apply bonus release or refund if enabled"| ES
-  OH -->|"Persist PP outcome and standard return status"| REPO
+  OH -->|"Execute PP-authorised release or refund"| PAY
+  OH -->|"Persist PP outcome and settlement status"| REPO
   PPA -->|"Record request and reconciliation state"| REPO
   PPA -->|"Send booking requests and reconcile by order ID · Kafka"| K
   REPO -->|"Read and write Commerce records · JDBC"| DB
@@ -189,11 +259,10 @@ flowchart TB
 | Component | Responsibility | Technology | Channel |
 |---|---|---|---|
 | Booking and membership controllers | Validate input, take the customer from the token, enforce the Idempotency-Key | Spring Web | REST |
-| Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | HTTPS webhook |
+| Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | REST (webhook forwarded by the ingress) |
 | Checkout use case | Validate rooms ≤ adults + children and persist the order with the authoritative quote | Java | In-process |
-| Standard checkout payment | Persist an attempt before charging. Request the reservation after verified sandbox success. | Java | In-process |
-| Bonus escrow workflow | Execute PP-authorised release and refund. Reconcile any in-flight transfer, reverse the eligible amount on the original transfer, and report the refund and recovery outcomes separately. | Java | In-process |
-| Outcome handler | Apply PP decisions in revision order. Project the actual return outcome for the standard path or invoke escrow policy. | Spring Kafka listener | Kafka |
+| Payment workflow | Persist each attempt before calling Stripe and request the reservation only after a verified capture. Execute PP-authorised releases and refunds, reconcile any in-flight transfer, reverse the eligible amount, and report the refund and recovery outcomes separately. | Java | In-process |
+| Outcome handler | Apply PP decisions in revision order and pass authorised release or refund actions to the payment workflow. | Spring Kafka listener | Kafka |
 | Provider Portal adapter | Builds requests, waits for the correlated reply, resends on timeout | Spring Kafka | Kafka request/reply |
 | Stripe adapter | Calls Stripe with stable idempotency keys | Stripe Java SDK | HTTPS |
 | Outbox relay | Publishes rows written in the same transaction as the state change | Spring Kafka | Kafka |
@@ -246,7 +315,7 @@ flowchart TB
   NC -->|"Read inbox and subscribe to live updates"| NS
   NS -->|"Send configured email · SMTP"| MAIL
   REPO -->|"Persist events, favourites and inbox · JDBC"| DB
-  K -->|"Deliver event and city context · Kafka"| PP
+  K -->|"Deliver event and market code · Kafka"| PP
   PP -->|"Publish correlated suggestions · Kafka target"| K
   CO -->|"Publish membership and booking events · Kafka"| K
   K -->|"Deliver membership changes · Kafka"| ENT

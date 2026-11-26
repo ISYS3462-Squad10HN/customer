@@ -16,7 +16,7 @@ Two candidate structures were considered:
 
 ## Decision
 
-Use the team monorepo (option 1): `customer/services/<service-name>/` for each microservice, `frontend/` for the React application, `infra/` for deployment configurations. Each service directory must remain independently buildable and deployable: own Dockerfile, own database connection string, own bounded context — no shared source code between services except versioned contract artifacts (`api-contract` repository schemas).
+Use the team monorepo (option 1): `customer/services/<service-name>/` for each microservice, `apps/web/` for the React application, `infra/` for deployment configurations. Each service directory must remain independently buildable and deployable: own Dockerfile, own database connection string, own bounded context — no shared source code between services except versioned contract artifacts (`api-contract` repository schemas).
 
 ## Consequences
 
