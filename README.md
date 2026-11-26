@@ -37,7 +37,7 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 | Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design draft and CP contract co-owner |
 | Le Khoi | [`khoile4058565`](https://github.com/khoile4058565) | Confirm Canvas name and role |
 | Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | Reviewed and merged the CP contract baseline |
-| Tran Quoc Hung | [`s4045608`](https://github.com/s4045608) | Confirm Canvas name and role |
+| Tran Quoc Hung | [`s4045608`](https://github.com/s4045608) | Review Customer Data model and Squad data model |
 
 The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group10HN/customer/issues/3).
 
