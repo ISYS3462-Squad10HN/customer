@@ -38,7 +38,7 @@ flowchart TB
   MAIL["Email service"]
 
   WEB -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
-  STRIPE -->|"HTTPS signed webhook"| GW
+  STRIPE -->|"Signed payment webhook · HTTPS to the Machine 3 ingress, forwarded on /api"| WEB
   GW -->|"Find healthy instances · Eureka HTTP"| SD
   GW -->|"Route requests · REST"| ID & DS & CO & RV
   GW -->|"Route requests and streams · REST/SSE"| EN
@@ -118,6 +118,7 @@ flowchart TB
   NG -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
   SPA -->|"Start Google sign-in · HTTPS browser redirect"| GOOGLE
   SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
+  STRIPE -->|"Send signed payment webhook · HTTPS"| ING
   SPA -->|"Load room photos and logos · HTTPS GET"| CDN
 ```
 
@@ -174,7 +175,7 @@ flowchart TB
   EN["Regional Engagement service"]
 
   GW -->|"REST"| BC & MC
-  GW -->|"HTTPS webhook"| WH
+  GW -->|"Forward signed webhook · REST"| WH
   BC -->|"Validate checkout"| CK
   BC -->|"Request cancellation"| CN
   MC -->|"Start membership purchase"| MS
@@ -207,7 +208,7 @@ flowchart TB
 | Component | Responsibility | Technology | Channel |
 |---|---|---|---|
 | Booking and membership controllers | Validate input, take the customer from the token, enforce the Idempotency-Key | Spring Web | REST |
-| Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | HTTPS webhook |
+| Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | REST (webhook forwarded by the ingress) |
 | Checkout use case | Validate rooms ≤ adults + children and persist the order with the authoritative quote | Java | In-process |
 | Payment workflow | Persist each attempt before calling Stripe and request the reservation only after a verified capture. Execute PP-authorised releases and refunds, reconcile any in-flight transfer, reverse the eligible amount, and report the refund and recovery outcomes separately. | Java | In-process |
 | Outcome handler | Apply PP decisions in revision order and pass authorised release or refund actions to the payment workflow. | Spring Kafka listener | Kafka |
