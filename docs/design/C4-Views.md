@@ -1,6 +1,55 @@
-# Six assessed C4 views
+# C4 views of the Customer Portal
 
 The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment table records machine placement separately.
+
+## C4 levels in this document
+
+| C4 level | View | Assessed |
+|---|---|---|
+| 1. System context | [System context](#system-context-supporting-view) | No, a supporting view |
+| 2. Container | [Backend containers](#backend-container-diagram), [frontend containers](#frontend-container-diagram) | Yes, 2 of 6 |
+| 3. Component | [Commerce](#backend-1-commerce-service), [Regional Engagement](#backend-2-regional-engagement-service), [Room Discovery](#frontend-1-room-discovery-business-component), [headless paged results](#frontend-2-headless-paged-results) | Yes, 4 of 6 |
+| Deployment | [Five machines](#deployment-ultimo-five-machines) | No, a table |
+| 4. Code | The repository folders; `architecture/CONTEXT.md` maps each container and component to its folder | No |
+
+## System context (supporting view)
+
+Who uses the Customer Portal and which outside systems it depends on. It is not one of the six assessed diagrams; it gives the container views a starting point.
+
+```mermaid
+flowchart TB
+  CUST(["Customer<br/>Person: searches, books, pays, reviews.<br/>Premium adds events and favourites."])
+  ADMIN(["Event administrator<br/>Person: manages regional events"])
+  CP["Customer Portal<br/>Software system: web app, gateway<br/>and five Spring Boot services"]
+  PP["Provider Portal<br/>Partner system: rooms, prices, availability,<br/>reservations, decisions, suggestions"]
+  PMS["Shared PMS<br/>Cross-squad system: published partner<br/>listings and review statistics"]
+  STRIPE["Stripe, test mode<br/>Payment provider: captures, hotel transfers,<br/>refunds and reversals (Connect)"]
+  GOOGLE["Google Identity<br/>OAuth 2.0 / OpenID Connect provider for SSO"]
+  MAIL["Email service<br/>Activation, booking and expiry mail"]
+  IMG["Partner image hosts<br/>Room photos and provider logos at PP-supplied URLs"]
+
+  CUST -->|"Uses · HTTPS browser"| CP
+  ADMIN -->|"Manages events · HTTPS browser"| CP
+  CP -->|"Search, booking, suggestions and review exchanges · Kafka"| PP
+  CP -->|"Cross-squad listings and statistics · Kafka"| PMS
+  CP -->|"Capture, transfer, refund and reverse payments · HTTPS"| STRIPE
+  STRIPE -->|"Report payment outcomes · HTTPS signed webhook"| CP
+  CUST -->|"Enter card details in hosted fields · HTTPS"| STRIPE
+  CUST -->|"Sign in with Google · HTTPS browser redirect"| GOOGLE
+  CP -->|"Exchange the authorization code and verify the ID token · OIDC over HTTPS"| GOOGLE
+  CP -->|"Send transactional email · SMTP"| MAIL
+  MAIL -->|"Deliver mail"| CUST
+  CUST -->|"Load room photos and logos · HTTPS GET"| IMG
+```
+
+| External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
+|---|---|---|---|---|
+| Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
+| Shared PMS | Both squads | Published partner listings and review statistics | Discovery, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Group10HN/customer/issues/31) |
+| Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
+| Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
+| Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Identity, Commerce, Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
+| Partner image hosts | PP and PMS | Room photos and provider logos at the URLs in search results | SPA | Customer Portal OpenAPI, `logoUrl` |
 
 ## Backend container diagram
 
@@ -107,7 +156,7 @@ flowchart TB
     SPA["Browser application<br/>React, TypeScript, Vite<br/>feature packages: identity, discovery, booking,<br/>membership, events, reviews, notifications"]
   end
   GW["CP API gateway"]
-  GOOGLE["Google sign-in page"]
+  GOOGLE["Google Identity<br/>sign-in page"]
   STRIPE["Stripe Checkout and Elements"]
   CDN["Provider image hosting<br/>room images and logos"]
 
@@ -116,7 +165,8 @@ flowchart TB
   SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| ING
   ING -->|"Forward requests, retry the other container on failure · HTTP"| NG
   NG -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
-  SPA -->|"Start Google sign-in · HTTPS browser redirect"| GOOGLE
+  SPA -->|"Follow the authorization URL from the gateway · HTTPS browser redirect"| GOOGLE
+  GOOGLE -->|"Return the authorization code to the SSO callback · HTTPS browser redirect"| ING
   SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
   STRIPE -->|"Send signed payment webhook · HTTPS"| ING
   SPA -->|"Load room photos and logos · HTTPS GET"| CDN
@@ -139,6 +189,7 @@ Avatars stay in a private bucket. The profile response's `avatarUrl` is a short-
 | 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
+| Outside the five machines | The customer's browser running the SPA, Stripe test mode, Google Identity, the SMTP relay and partner image hosts, reached over the public internet. Stripe webhooks and the Google callback arrive through the Machine 3 HTTPS ingress. |
 
 Every service, database and cache runs in Docker, one Compose stack per machine. The two Identity and Reviews instances sit on different machines, to tolerate instance failures when the relevant databases, directory and cache are reachable. Machine 4 is a single point of failure for Kafka and the gateway. The reactive gateway scales first by a second replica on Machine 4 behind the web proxy, without moving it off the machine DEP-U04 assigns.
 
