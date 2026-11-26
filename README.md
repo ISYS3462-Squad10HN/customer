@@ -10,7 +10,7 @@ Customer Portal subsystem of the **RoomScanner** accommodation booking platform.
 Course: EEET2582/ISYS3461 — System Architecture and Design.
 
 - **Partner subsystem:** [`ISYS3462-Group10HN/provider`](https://github.com/ISYS3462-Group10HN/provider) (Provider Portal team)
-- **Shared API contract:** [`ISYS3462-Group10HN/api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) — separate squad repo per TW-S02/TW-S06
+- **Shared API contract:** [`ISYS3462-Group10HN/api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) — separate squad repo per TW-S02/TW-S06. CP service mapping and contract gaps: [docs/api](docs/api/README.md)
 - **Backend architecture target:** Ultimo microservices (BE-U01…U09) with Kafka, database per service, account and review sharding, Redis, API Gateway, service discovery, rate limiting and circuit breakers.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
 - **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
@@ -37,7 +37,7 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 | Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design and CP contract co-owner |
 | Lê Khôi | [`khoile4058565`](https://github.com/khoile4058565) | Roster documentation and assigned reviewer for frontend C4 and UX |
 | Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | API reference and CP contract review |
-| Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Roster documentation and assigned data-model reviewer |
+| Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Reviewer for the Customer Portal and squad data models |
 
 The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group10HN/customer/issues/3).
 
