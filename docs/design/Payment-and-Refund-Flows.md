@@ -123,4 +123,4 @@ Once PP confirms cancellation, CP can show **Cancelled · refund pending**. CP c
 | Provider recovery succeeds while customer refund is pending or fails | PP records recovery as completed. CP continues to reconcile or report the customer's actual refund outcome. |
 | A release succeeds after the customer refund starts | CP links the late transfer to the same refund action, reverses the eligible amount once, and reports the separate recovery result. |
 
-These are design controls and expected test outcomes. Sandbox execution is still pending. Before implementation, agree the wire fields for the pre-payment total, terminal rejection without a booking ID, and separate refund and recovery results. Check which lower-tier payment evidence remains applicable against the amended Canvas SRS before claiming coverage.
+These scenarios define the expected sandbox behaviour for Milestone 2. The published wire contract and the CP integration design are indexed in the [integration decisions](CP-PP-Integration-Decisions.md).

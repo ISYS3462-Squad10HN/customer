@@ -1,6 +1,6 @@
 # RoomScanner Customer Portal • Milestone 1 design report
 
-**Team 19 · Squad 10 · Proposed baseline for team review**
+**Team 19 · Squad 10**
 
 **Milestone deadline:** 4 December 2026, 18:00 Vietnam time
 
@@ -8,13 +8,13 @@
 
 RoomScanner lets customers find, book and review accommodation shared by Provider Portal (PP). Customer Portal (CP) owns customer accounts, Premium membership, event favourites and notifications, customer payment records, and provider reviews and rating calculations. PP is authoritative for catalogue, availability, reservations, receptionist decisions, stay eligibility and room discount policies. Squad 10 selected Japan and South Korea for Milestone 2. The initial demo uses Tokyo and Seoul. An account's country of residence is an independent profile field.
 
-We target Ultimo for backend, frontend and integration. The team selected a sandbox payment flow that holds the customer's charge on CP's Stripe platform until PP authorises release. Sandbox evidence will determine coverage of the escrow bonus (CP-MONEY-U04). We will also attempt two-month favourite notification timing and full-text search, which the lecturer moved to bonus scope. The [requirements coverage](Requirements-Coverage.md) tracks applicable lower-tier features and partner work. The [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [candidate squad data model](Squad-Data-Model.md) are open for review.
+The design targets Ultimo for backend, frontend and integration. In the selected sandbox flow, CP captures the customer's payment and holds it on its Stripe platform until PP authorises release. The design also covers escrow, two-month favourite notification timing and full-text search as bonus scenarios. The [requirements coverage](Requirements-Coverage.md), [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [squad integration model](Squad-Data-Model.md) describe the design and its acceptance scenarios.
 
 ## 2. Architecture decision
 
 Keep the existing customer team monorepo decision. A single repository keeps changes to browser code, contracts, diagrams and deployment definitions reviewable together while the services remain independently deployable.
 
-The CP design proposes the five bounded contexts in [ADR-002](../decisions/ADR-002-customer-service-boundaries.md). Commerce owns booking coordination and payment state, Discovery owns search orchestration, and external adapters live with the use cases that own them. Keeping checkout, the payment ledger and the outbox in one Commerce database avoids a separate CP payment-service transaction during local order creation. PP and the payment provider still require reconciliation. The larger Commerce boundary means that booking and Premium can be affected by the same service failure. Review the proposed boundaries under [architecture issue #5](https://github.com/ISYS3462-Group10HN/customer/issues/5).
+The CP design uses the five bounded contexts in [ADR-002](../decisions/ADR-002-customer-service-boundaries.md). Commerce owns booking coordination and payment state, Discovery owns search orchestration, and external adapters live with the use cases that own them. Keeping checkout, the payment ledger and the outbox in one Commerce database avoids a separate CP payment-service transaction during local order creation. PP and the payment provider still require reconciliation. The larger Commerce boundary means that booking and Premium can be affected by the same service failure.
 
 | CP boundary | Owns | Interactions |
 |---|---|---|
@@ -99,13 +99,8 @@ Review statistics are calculated on request and cached rather than kept as runni
 | Browser | TLS 1.2/1.3 at the ingress with HSTS, a CSP that admits only the portal and Stripe origins, `nosniff` and a strict referrer policy. |
 | Audit | Admin event changes, logins, lockouts, refunds and cancellations are written with actor, time and outcome. Logs never contain tokens, passwords or card data. |
 
-## 6. Review gates
+## 6. Contract boundaries
 
-- Team reviews the service ownership, C4 names, data boundaries, stack and transport described by the current baseline.
-- Both portal teams agree pricing and revisions, booking outcomes, the settlement payload for releases, refunds and provider recovery, review eligibility, event transport and the real or mock path for each exchange. CP stores Provider-issued IDs as opaque values.
-- Both squads agree PMS discovery and booking paths, publish copies of the same PMS contract, and align the report, data models and diagrams with it. Track the work in [issue #31](https://github.com/ISYS3462-Group10HN/customer/issues/31).
-- Both teams approve the shared model and agree the exact contract revision. The existing pull request contains typed drafts. Submission evidence and approval remain pending.
-- Each member provides attributable data-model work or substantial feedback, and records substantive contributions and review across the required areas.
-- Authors attach versioned evidence to GitHub issues and rehearse their feature traces.
+CP stores Provider-issued identifiers as opaque values. The [CP–PP integration decisions](CP-PP-Integration-Decisions.md) describe the partner exchanges, and the [payment design](Payment-and-Refund-Flows.md) specifies settlement behaviour and its sandbox acceptance cases. The [squad integration model](Squad-Data-Model.md) documents the shared references. The two-squad PMS contract governs cross-squad discovery, booking and the fields each squad exposes.
 
 Sources: [Canvas Milestone 1](https://rmit.instructure.com/courses/181252/assignments/1300956), [Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1), [Customer Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1), [Provider Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580395?wrap=1), [contract PR #1](https://github.com/ISYS3462-Group10HN/api-contract/pull/1).

@@ -28,6 +28,6 @@ GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3
 
 | Feature | IDs | Evidence if selected |
 |---|---|---|
-| Escrow (targeted by the chosen sandbox design) | CP-MONEY-U04, PP-MONEY-U01 | Show authorisation and capture before review, then release to the hotel under PP authorisation. Demonstrate refund before release, refund with one reversal after release, a release resolving after cancellation, a replay that creates no duplicate refund or reversal, and a completed customer refund with failed hotel recovery owned by PP. Record payout evidence separately where supported. Verify which lower-tier payment evidence remains applicable against the amended Canvas SRS. |
+| Escrow (selected sandbox design) | CP-MONEY-U04, PP-MONEY-U01 | Acceptance cases cover capture before review, PP-authorised release, refund before release, refund and reversal after release, late release after cancellation, duplicate commands, and a successful customer refund with a separate failed recovery tracked by PP. Bank payout is a separate operation where supported. |
 | Two-month favourite notification | CP-EVENT-U03, PP-EVENT-U01, PP-EVENT-U02 | Show the applicable Kafka publication and timing behaviour, including immediate and scheduled favourites. Agree timing, transport and handling of date changes with PP. |
 | Full-text search | CP-SEARCH-M01, PP-SEARCH-M01 | Show partner multi-field search with the agreed OR semantics and filtering examples. |

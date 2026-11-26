@@ -1,6 +1,6 @@
 # Six assessed C4 views
 
-Proposed Customer Portal baseline. The two container views show applications and data stores. Each component view opens the named service or frontend component package. The outlined frame marks its scope. Rounded data-store symbols identify storage or the Kafka broker. Boxes outside the frame show callers, adjacent components or containers, and external systems. Arrows point from the caller, publisher or dependency to its destination. Each connection labels its purpose and the protocol where it crosses processes. The deployment table records machine placement separately.
+The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment table records machine placement separately.
 
 ## Backend container diagram
 

@@ -1,6 +1,6 @@
 # Data model
 
-Proposed Customer Portal data model. Partner-owned records and cross-subsystem references are described in the separate squad model. Each service owns its own PostgreSQL database (BE-U03). References to another service or to PP are stored as plain IDs with no foreign keys across databases. Money is stored as integer cents in USD.
+Each Customer Portal service owns its PostgreSQL data (BE-U03). Cross-service and Provider Portal references use opaque IDs. The [squad integration model](Squad-Data-Model.md) describes partner-owned records. Monetary amounts use integer minor units and a currency code.
 
 ## Identity and Profile
 

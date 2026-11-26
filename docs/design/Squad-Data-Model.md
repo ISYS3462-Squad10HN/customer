@@ -1,6 +1,6 @@
 # RoomScanner squad conceptual data model
 
-**Review candidate.** This is a proposed shared model derived from both SRS documents and the contract draft. Provider Portal must reconcile this with its physical model before both teams include the same agreed version in their submission folders.
+This model describes the logical records that connect the portals. Each portal owns its physical storage. Cross-portal references follow the shared API contract.
 
 ```mermaid
 erDiagram
