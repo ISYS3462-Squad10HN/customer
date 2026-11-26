@@ -10,7 +10,7 @@ Customer Portal subsystem of the **RoomScanner** accommodation booking platform.
 Course: EEET2582/ISYS3461 — System Architecture and Design.
 
 - **Partner subsystem:** [`ISYS3462-Group10HN/provider`](https://github.com/ISYS3462-Group10HN/provider) (Provider Portal team)
-- **Shared API contract:** [`ISYS3462-Group10HN/api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) — separate squad repo per TW-S02/TW-S06
+- **Shared API contract:** [`ISYS3462-Group10HN/api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) — separate squad repo per TW-S02/TW-S06. CP service mapping and contract gaps: [docs/api](docs/api/README.md)
 - **Backend architecture target:** Ultimo microservices (BE-U01…U09) with Kafka, database per service, account and review sharding, Redis, API Gateway, service discovery, rate limiting and circuit breakers.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
 - **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
