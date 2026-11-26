@@ -1,8 +1,6 @@
 # Customer Portal API
 
-This page maps the squad API contract onto the Customer Portal (CP) services. It also lists where the contract and the CP design in this repository still disagree.
-
-**The contract is the source of truth.** Payloads are not copied here, so they cannot drift. Change payloads in [`ISYS3462-Group10HN/api-contract`](https://github.com/ISYS3462-Group10HN/api-contract) and update this page afterwards (TW-S06).
+This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Group10HN/api-contract) (TW-S06).
 
 | Contract file | What it defines | Pinned version |
 |---|---|---|
@@ -115,19 +113,19 @@ The full rules are in the integration matrix. In short:
 - **Retries:** up to 3 resends with the same keys and backoff, then `.dlq` (INT-U02, INT-U03).
 - **Ordering and duplicates:** consumers dedupe on `eventId`. Booking messages are keyed by `orderId`, and CP ignores an older `revision`.
 
-## Gaps between the contract and the CP design
+## Published contract and design differences
 
-This table compares the published contract at `33a8a90` with the design update under review in [CP PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) records the payment decision in the integration matrix. Track wire changes under [#1](https://github.com/ISYS3462-Group10HN/customer/issues/1).
+This table compares the published contract at `33a8a90` with the [CP design in PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) records the payment decision in the integration matrix. [Contract issue #1](https://github.com/ISYS3462-Group10HN/customer/issues/1) tracks the wire changes.
 
 | # | Topic | Contract `33a8a90` | CP design | Interface difference |
 |---|---|---|---|---|
 | 1 | Refund authority | Status identifies terminal rejection by order ID. Booking outcomes and settlement currently require a booking ID. | PP authorises the release or refund. CP refunds the original charge and reverses any eligible transfer. | The design requires `paymentActionId` and supports terminal rejection before a booking ID exists. |
-| 2 | Settlement result | `PaymentSettlementPayload` has `action`, `result`, `amountUsd`, `providerReference` | Reports customer refund and provider recovery separately and versions the settlement snapshot. | Agree the pending and final states, recovery result and monotonic `settlementRevision` in AsyncAPI. |
-| 3 | Revision on create | `BookingCreateReplyPayload` has no `revision`; only status and outcome carry one | Monotonic revision across create, status and outcome (blocking item in [M1 review](../design/M1-Review-2026-11-24.md)) | Add `revision` to the create reply |
-| 4 | Pre-payment price | `provider-rooms` returns the nightly price and discount policy. Create can reject with `ERR_PRICE_MISMATCH`. | PP returns the final total and applied discount for the requested stay and quantity before CP charges. | Agree the pricing operation and typed amount, currency and expiry fields. |
-| 5 | Example data | Examples use Vietnam (Saigon, `VN`, Hung King's Temple Festival) | Squad 10 serves **Japan and South Korea**; tests use Tokyo/Seoul fixtures | Update contract examples (resolves contract open question 5) |
-| 6 | PMS scope | Only `pms.ratings.*` | PMS discovery and booking paths are still under discussion | Publish the two-squad PMS contract ([#31](https://github.com/ISYS3462-Group10HN/customer/issues/31)) |
-| 7 | Service directories | Five services (Identity, Discovery, Commerce, Engagement, Reviews) | The proposed bootstrap has all five service directories and moves gateway and registry under `infra/`. | Recheck the table after the design and bootstrap changes merge ([#5](https://github.com/ISYS3462-Group10HN/customer/issues/5)). |
+| 2 | Settlement result | `PaymentSettlementPayload` has `action`, `result`, `amountUsd` and `providerReference`. | CP reports customer refund and provider recovery as separate results. | The design uses pending and final states and a monotonic `settlementRevision` for both results. |
+| 3 | Revision on create | Status replies and outcomes include a `revision`. | CP applies a consistent version across create replies, status and outcomes. | The create reply schema omits the revision. |
+| 4 | Pre-payment price | `provider-rooms` returns the nightly price and discount policy. Create can reject with `ERR_PRICE_MISMATCH`. | PP returns the final total and applied discount for the requested stay and quantity before CP charges. | The design requires a pricing response that carries the total and currency and supports a quote expiry. |
+| 5 | Example data | Examples use Vietnam (Saigon, `VN`, Hùng King's Temple Festival). | Squad 10 serves **Japan and South Korea**, with Tokyo and Seoul as demo locations. | The examples are illustrative fixtures. |
+| 6 | PMS scope | The published interface includes the `pms.ratings.*` topics. | CP discovers partner listings and participates in booking through PMS. | A separate [two-squad agreement](https://github.com/ISYS3462-Group10HN/customer/issues/31) governs discovery and booking. |
+| 7 | Service directories | The schemas identify the five CP service responsibilities. | The bootstrap maps them to the directories above and places gateway and registry under `infra/`. | The directory layout does not change the wire interface. |
 
 Published contract rules and search freshness:
 - PP caps cached search results at 120 s and invalidates on room or catalogue changes. CP combines identical in-flight requests and only caches pages when source expiry and invalidation are available.
