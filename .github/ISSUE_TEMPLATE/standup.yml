@@ -1,6 +1,7 @@
 name: Stand-up record
 description: Weekly stand-up meeting minutes (at least 2 per week — TW-S04)
-title: "[STANDUP] YYYY-MM-DD #N"
+title: "[STANDUP] "
+labels: [standup, documentation]
 body:
   - type: input
     id: date

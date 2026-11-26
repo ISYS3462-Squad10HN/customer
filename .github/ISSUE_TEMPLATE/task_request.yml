@@ -7,28 +7,28 @@ body:
     id: description
     attributes:
       label: Task description
-      description: What needs to be done and why. Link related issues/PRs.
+      description: Describe the outcome and why it matters. Link the parent issue, dependencies and evidence where applicable.
     validations:
       required: true
   - type: input
     id: requirement-ids
     attributes:
       label: Requirement IDs
-      description: Related SRS / Common Requirements IDs (e.g., CP-RATING-U01, BE-U05, M1-D02)
+      description: Cite applicable SRS or Common Requirements IDs and versions.
     validations:
       required: false
   - type: input
     id: deadline
     attributes:
       label: Deadline
-      description: "YYYY-MM-DD (required from Sprint Backlog onward — TW-S03)"
+      description: "Internal target in YYYY-MM-DD. Set the same date on the Project card."
     validations:
       required: true
   - type: dropdown
     id: effort
     attributes:
       label: Cost / effort estimate
-      description: "Required from Sprint Backlog onward (TW-S03)"
+      description: "Set the same estimate on the Project card."
       options:
         - "1 (XS)"
         - "2 (S)"
@@ -41,14 +41,13 @@ body:
     id: dod
     attributes:
       label: Definition of Done (TW-U01)
-      description: All items must be complete before moving this task to Done.
+      description: Replace generic checks with task-specific evidence. Assign the owner and milestone in GitHub and set Peer reviewer on the Project before Review.
       value: |
-        - [ ] Assignee set on the task
-        - [ ] Work completed and pushed (commits linked)
-        - [ ] Tests written / manual verification documented
-        - [ ] Reviewer assigned (TW-M02) and feedback addressed
-        - [ ] Verified in Staging (integration / regression check)
-        - [ ] Documentation updated (report / diagrams / contract as applicable)
-        - [ ] Deployment items (Milestone 2 only — DEP-U01: dockerized and verified in target environment)
+        - [ ] Link the deliverable and the revision under review.
+        - [ ] Verify acceptance and relevant failure cases. Link the results.
+        - [ ] Record peer review and how the owner resolved feedback.
+        - [ ] Verify integration and regressions in Staging.
+        - [ ] Link affected requirements, design documents or published contract updates.
+        - [ ] For Milestone 2 development, link the Dockerized target-environment verification.
     validations:
       required: true
