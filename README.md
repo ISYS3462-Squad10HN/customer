@@ -27,7 +27,7 @@ Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal tar
 
 Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 
-## Team members
+## Team members — name ↔ GitHub username mapping (TW-E01)
 
 > GitHub contribution evidence is collected from these usernames at submission (repos go public ≤ 24h before the deadline, TW-E02). If your username does not contain both your first and last name, your full name **must** be stated here.
 
@@ -36,8 +36,10 @@ Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
 | Ngo Huy Hai Nam | [`ncpz`](https://github.com/ncpz) | Repository setup and CP contract co-owner |
 | Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | M1 design and CP contract co-owner |
 | Lê Khôi | [`khoile4058565`](https://github.com/khoile4058565) | Roster documentation and assigned reviewer for frontend C4 and UX |
-| Trần Minh Phong | [`mpe1903`](https://github.com/mpe1903) | API reference and CP contract review |
+| Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | API reference and CP contract review |
 | Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Roster documentation and assigned data-model reviewer |
+
+The handles above match the five GitHub Team 19 members. Each member confirms the spelling used on Canvas under [roster issue #3](https://github.com/ISYS3462-Group10HN/customer/issues/3).
 
 Each member must produce recognizable deliverables or substantial feedback on **all** of: data model, system architecture, UX/UI design, technical report, and development (TW-S07).
 
