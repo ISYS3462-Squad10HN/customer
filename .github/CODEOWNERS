@@ -5,5 +5,5 @@
 # Scope specific areas as ownership settles (examples — update at Sprint 0):
 # /services/identity-service/  @<owner>
 # /services/review-service/    @<owner>
-# /frontend/                   @<owner>
+# /apps/web/                   @<owner>
 # /docs/decisions/             @<integration-lead>

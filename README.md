@@ -68,18 +68,23 @@ customer/
 │   ├── design/                        ← design report, data model, C4 diagrams (M1)
 │   ├── decisions/                     ← architecture decision records (ADR)
 │   └── standups/                      ← stand-up minute records (TW-S04)
-├── services/                          ← backend microservices (BE-U01…U09), one folder each
-│   ├── api-gateway/                   ← controlled entry point (BE-U05)
-│   ├── service-discovery/             ← instance registry with credentials (BE-U06/U07)
-│   ├── identity-service/              ← accounts, SSO, sessions, sharding (CP 2.1–2.3)
-│   ├── booking-coordination-service/  ← search orchestration + booking requests (CP 2.4, 2.7)
-│   ├── payment-service/               ← booking payments and Premium membership
-│   ├── review-service/                ← reviews, statistics, sharding (CP 2.6)
-│   ├── event-service/                 ← events, favorites, notifications (CP 2.5)
-│   └── partner-adapter/               ← PP/PMS integration + mocks (INT-U01…U03)
-├── frontend/                          ← React application (FE-L01…L05, FE-U01/U02)
-└── infra/                             ← Docker Compose, deployment configs (DEP-U01…U06)
+├── architecture/                      ← C4-to-code map: which folder implements each container
+├── apps/web/                          ← React SPA (FE-L01…L05, FE-U01/U02)
+├── services/                          ← business services (BE-U01…U03), one per ADR-002 boundary
+│   ├── identity-service/              ← Identity and Profile: accounts, SSO, sessions, sharding
+│   ├── discovery-service/             ← Discovery: search through PP and PMS
+│   ├── commerce-service/              ← Commerce: checkout, payments, Premium
+│   ├── event-service/                 ← Regional Engagement: events, favourites, notifications
+│   └── review-service/                ← Reviews: reviews, archive, statistics
+├── infra/                             ← gateway, Eureka, Compose, data stores (DEP-U01…U06)
+│   ├── api-gateway/                   ← controlled entry point (BE-U04…U08)
+│   └── service-registry/              ← Eureka with credentials (BE-U06/U07)
+├── scripts/                           ← CI routing and release
+├── performance/                       ← k6 profiles
+└── verification/                      ← evidence rules
 ```
+
+Agents start at [AGENTS.md](AGENTS.md). C4 names and folder names differ; [architecture/CONTEXT.md](architecture/CONTEXT.md) maps them.
 
 ## Design deliverables for M1 (see docs/design/)
 

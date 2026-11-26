@@ -1,18 +1,6 @@
 # Customer Portal monorepo bootstrap
 
-Implementation draft for [issue #32](https://github.com/ISYS3462-Group10HN/customer/issues/32), part of [M2 #13](https://github.com/ISYS3462-Group10HN/customer/issues/13). The service names follow the proposal in [ADR-002 / PR #23](https://github.com/ISYS3462-Group10HN/customer/pull/23). The older placeholder READMEs remain available while that design review is open. Start with [AGENTS.md](AGENTS.md) for task routing.
-
-## Project-scoped agent skills
-
-Every teammate gets three agent skills in Claude Code for this repository:
-
-- **icm-architect** — Design processes and initiatives into ICM workspaces
-- **ponytail** — Lazy senior dev philosophy: write minimal, correct code without over-engineering
-- **taste-skill** (`design-taste-frontend`) — Visual design direction and critique
-
-`icm-architect` is committed in `.claude/skills`. Claude Code offers to install the ponytail and taste-skill plugins when you trust the folder. See [.claude/SKILLS.md](.claude/SKILLS.md) for first use.
-
----
+Implementation draft for [issue #32](https://github.com/ISYS3462-Group10HN/customer/issues/32), part of [M2 #13](https://github.com/ISYS3462-Group10HN/customer/issues/13). The modules implement the C4 containers in the [M1 design](docs/design/C4-Views.md), with the service boundaries from [ADR-002](docs/decisions/ADR-002-customer-service-boundaries.md). Start with [AGENTS.md](AGENTS.md) for task routing. The project agent skills and their first use are in [.claude/SKILLS.md](.claude/SKILLS.md).
 
 | Directory | Responsibility | Local port |
 |---|---|---:|

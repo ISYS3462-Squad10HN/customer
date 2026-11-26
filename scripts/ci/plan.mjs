@@ -44,7 +44,7 @@ export function select(paths, mode = 'diff') {
   if (mode !== 'diff') return { java: [...java.values()], web, webTests, audit };
 
   for (const file of paths) {
-    if (notes.test(file) || /^(docs|architecture|verification|frontend)\//.test(file)) continue;
+    if (notes.test(file) || /^(docs|architecture|verification)\//.test(file)) continue;
     if (rootInputs.has(file) || /^(scripts\/ci\/|\.github\/(?:workflows|actions)\/|contracts\/|api-contract\/)/.test(file)) {
       selectAll();
       continue;
