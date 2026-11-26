@@ -119,9 +119,9 @@ The full rules are in the integration matrix. In short:
 
 This table compares the published contract at `33a8a90` with the design update under review in [CP PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) records the payment decision in the integration matrix. Track wire changes under [#1](https://github.com/ISYS3462-Group10HN/customer/issues/1).
 
-| # | Topic | Contract `33a8a90` | CP design | Action |
+| # | Topic | Contract `33a8a90` | CP design | Interface difference |
 |---|---|---|---|---|
-| 1 | Refund authority | Status identifies terminal rejection by order ID. Booking outcomes and settlement currently require a booking ID. | PP authorises the release or refund. CP refunds the original charge and reverses any eligible transfer. | Carry `paymentActionId` and support terminal rejection before a booking ID exists. Verify the applicable payment evidence against the amended SRS. |
+| 1 | Refund authority | Status identifies terminal rejection by order ID. Booking outcomes and settlement currently require a booking ID. | PP authorises the release or refund. CP refunds the original charge and reverses any eligible transfer. | The design requires `paymentActionId` and supports terminal rejection before a booking ID exists. |
 | 2 | Settlement result | `PaymentSettlementPayload` has `action`, `result`, `amountUsd`, `providerReference` | Reports customer refund and provider recovery separately and versions the settlement snapshot. | Agree the pending and final states, recovery result and monotonic `settlementRevision` in AsyncAPI. |
 | 3 | Revision on create | `BookingCreateReplyPayload` has no `revision`; only status and outcome carry one | Monotonic revision across create, status and outcome (blocking item in [M1 review](../design/M1-Review-2026-11-24.md)) | Add `revision` to the create reply |
 | 4 | Pre-payment price | `provider-rooms` returns the nightly price and discount policy. Create can reject with `ERR_PRICE_MISMATCH`. | PP returns the final total and applied discount for the requested stay and quantity before CP charges. | Agree the pricing operation and typed amount, currency and expiry fields. |
@@ -129,7 +129,7 @@ This table compares the published contract at `33a8a90` with the design update u
 | 6 | PMS scope | Only `pms.ratings.*` | PMS discovery and booking paths are still under discussion | Publish the two-squad PMS contract ([#31](https://github.com/ISYS3462-Group10HN/customer/issues/31)) |
 | 7 | Service directories | Five services (Identity, Discovery, Commerce, Engagement, Reviews) | The proposed bootstrap has all five service directories and moves gateway and registry under `infra/`. | Recheck the table after the design and bootstrap changes merge ([#5](https://github.com/ISYS3462-Group10HN/customer/issues/5)). |
 
-Both sides already agree on these:
+Published contract rules and search freshness:
 - PP caps cached search results at 120 s and invalidates on room or catalogue changes. CP combines identical in-flight requests and only caches pages when source expiry and invalidation are available.
 - Kafka deadlines, retry count and DLQ.
 - The event-suggestion cutoff: start date − 2 months − 1 day; the 12 Apr 2027 event gives 11 Feb 2027.
