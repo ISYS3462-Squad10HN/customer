@@ -2,6 +2,8 @@
 
 Stay eligibility, provider-sharded reviews, archival and rating statistics.
 
+C4: [Reviews container](../../docs/design/C4-Views.md#backend-container-diagram). Partners: Provider Portal, shared PMS.
+
 ## Inputs
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).

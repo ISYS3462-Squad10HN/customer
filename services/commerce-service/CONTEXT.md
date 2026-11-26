@@ -2,6 +2,8 @@
 
 Orders, memberships, payment attempts, settlement and refund execution.
 
+C4: [Commerce container](../../docs/design/C4-Views.md#backend-container-diagram), opened in the [Commerce component view](../../docs/design/C4-Views.md#backend-1-commerce-service). External system: Stripe. Partner: Provider Portal.
+
 ## Inputs
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).

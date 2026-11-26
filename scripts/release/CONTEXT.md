@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- A published stable GitHub Release tagged `component/vX.Y.Z` at a commit on main.
+- A published stable GitHub Release tagged COMPONENT/vX.Y.Z (a tag name, not a path) at a commit on main.
 - The component’s last successful record on the target and the scanned image in GHCR, when available.
 - A provisioned Linux Compose target and a dedicated GitHub Actions runner for trusted release jobs.
 

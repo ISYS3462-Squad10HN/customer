@@ -2,6 +2,8 @@
 
 Regional events, favourites, suggestion timing, inbox and SSE.
 
+C4: [Regional Engagement container](../../docs/design/C4-Views.md#backend-container-diagram), opened in the [Regional Engagement component view](../../docs/design/C4-Views.md#backend-2-regional-engagement-service). External system: email service. Partner: Provider Portal.
+
 ## Inputs
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).

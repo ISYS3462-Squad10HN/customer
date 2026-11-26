@@ -2,6 +2,8 @@
 
 Provider search, room details, scoped result cursors and public result cache.
 
+C4: [Discovery container](../../docs/design/C4-Views.md#backend-container-diagram). Partners: Provider Portal, shared PMS.
+
 ## Inputs
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).

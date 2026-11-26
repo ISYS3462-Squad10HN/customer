@@ -2,6 +2,8 @@
 
 Eureka registration and service resolution.
 
+C4: [Service registry container](../../docs/design/C4-Views.md#backend-container-diagram).
+
 ## Inputs
 
 - [Infrastructure contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
