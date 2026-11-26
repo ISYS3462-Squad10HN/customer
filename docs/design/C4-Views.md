@@ -148,7 +148,7 @@ Inside two backend services and two frontend components. Containers outside the 
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. PP owns recovery of funds already transferred and follows up on any failure. Any bank payout is a separate step. Final partner payloads are tracked in #1.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. Commerce also recovers funds already transferred to the hotel and follows up on any failed reversal; PP only decides whether a release or refund is due. Any bank payout is a separate step. Final partner payloads are tracked in #1.
 
 ```mermaid
 flowchart TB

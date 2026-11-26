@@ -174,7 +174,7 @@ erDiagram
   }
 ```
 
-Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each payment action (CP-MONEY-U04) with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. PP owns recovery follow-up. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
+Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each payment action (CP-MONEY-U04) with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. CP owns recovery follow-up; PP only authorises the action. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
 
 ## Discovery
 

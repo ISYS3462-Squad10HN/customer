@@ -28,6 +28,6 @@ GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3
 
 | Feature | IDs | Evidence if selected |
 |---|---|---|
-| Escrow (selected sandbox design) | CP-MONEY-U04, PP-MONEY-U01 | PP SRS v1.2 §2.6.3 applies escrow in place of direct payment and separate return payouts for bookings using escrow. Acceptance cases cover capture, PP-authorised release, refund before release, refund and reversal after release, duplicate commands, and a successful customer refund with a separate failed recovery tracked by PP. Bank payout is a separate operation where supported. |
+| Escrow (selected sandbox design) | CP-MONEY-U04, PP-MONEY-U01 | PP SRS v1.2 §2.6.3 applies escrow in place of direct payment and separate return payouts for bookings using escrow. Acceptance cases cover capture, PP-authorised release, refund before release, refund and reversal after release, duplicate commands, and a successful customer refund with a separate failed recovery tracked by CP. Bank payout is a separate operation where supported. |
 | Two-month favourite notification | CP-EVENT-U03, PP-EVENT-U01, PP-EVENT-U02 | Show the applicable Kafka publication and timing behaviour, including immediate and scheduled favourites. Agree timing, transport and handling of date changes with PP. |
 | Full-text search | CP-SEARCH-M01, PP-SEARCH-M01 | Show partner multi-field search with the agreed OR semantics and filtering examples. |

@@ -1,6 +1,6 @@
 # RoomScanner Ultimo payment and refund flows
 
-Provider Portal (PP) owns pricing, inventory, reservation decisions, and the published booking outcome. Customer Portal (CP) owns the customer order, original charge, and gateway operations. PP authorizes each release or refund. For an approved refund, PP also owns recovery of any provider funds already transferred and follows up on recovery exceptions. CP executes the customer refund and any Stripe transfer reversal on the original platform account, then reports each result to PP.
+Provider Portal (PP) owns pricing, inventory, reservation decisions, and the published booking outcome. Customer Portal (CP) owns the customer order, original charge, and gateway operations. PP decides each release or refund and makes no money movement itself. CP handles all money movement: it executes the customer refund and any Stripe transfer reversal on the original platform account, owns recovery of provider funds already transferred, follows up on recovery exceptions, and reports each result to PP.
 
 The **receptionist** (lễ tân) is the hotel or accommodation provider's front-desk staff member. They sign in to the Provider Portal to review and approve pending reservations for their property. The approval triggers the transfer through CP's payment service.
 
@@ -67,7 +67,7 @@ flowchart TD
     H -->|Outcome known| E
     H -->|Still unknown after retries| HH["Keep request pending and escalate for reconciliation"]
     E -->|Cancelled or rejected| I["PP closes order and releases reserved inventory once"]
-    I --> J["PP authorizes refund and any recovery under one action ID"]
+    I --> J["PP authorizes the refund under one action ID"]
     J --> K["CP blocks new release attempts"]
     K --> L{"Customer charge state"}
     L -->|Capture pending or unknown| M["CP reconciles original capture"]
@@ -89,14 +89,14 @@ flowchart TD
     S --> T{"Provider recovery result"}
     T -->|Unknown| U["CP reconciles original reversal"]
     U --> T
-    T -->|Succeeded| AD["CP reports recovery and PP closes it"]
-    T -->|Definitively failed| AE["CP reports failure and PP owns follow-up"]
+    T -->|Succeeded| AD["CP closes recovery and reports it to PP"]
+    T -->|Definitively failed| AE["CP keeps the recovery case open and follows up"]
     AE -->|Retry authorized and prior reversal verified absent| S
-    AC -->|Reconciliation exhausted| AF["CP reports pending and PP owns follow-up"]
+    AC -->|Reconciliation exhausted| AF["CP escalates reconciliation and reports pending"]
     U -->|Reconciliation exhausted| AF
 ```
 
-Once PP confirms cancellation, CP can show **Cancelled · refund pending**. CP can refund a verified capture while transfer reconciliation or provider recovery is pending. PP records the customer refund and provider recovery independently. CP reports `NOT_REQUIRED` once it verifies that no eligible transfer succeeded, `PENDING` while the transfer or reversal is unresolved, `SUCCEEDED` after a verified reversal, and `FAILED` after a definitive reversal failure. PP owns the exception until it is recovered or resolved through documented reconciliation. CP reconciles gateway attempts and retries only within PP's authorization. The customer view shows the customer refund result, including Stripe pending or failure if the platform cannot fund it. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds)
+Once PP confirms cancellation, CP can show **Cancelled · refund pending**. CP can refund a verified capture while transfer reconciliation or provider recovery is pending. PP records the customer refund and provider recovery independently. CP reports `NOT_REQUIRED` once it verifies that no eligible transfer succeeded, `PENDING` while the transfer or reversal is unresolved, `SUCCEEDED` after a verified reversal, and `FAILED` after a definitive reversal failure. CP owns the exception until it is recovered or resolved through documented reconciliation, retrying only within PP's original refund authorization. The customer view shows the customer refund result, including Stripe pending or failure if the platform cannot fund it. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds)
 
 ## Safety and concurrency rules
 
@@ -121,8 +121,8 @@ Once PP confirms cancellation, CP can show **Cancelled · refund pending**. CP c
 | Process crashes after gateway success and before local save | Recovery reconciles the existing gateway transaction and republishes the result. The original monetary effect occurs once. |
 | Refund request is duplicated or a webhook arrives out of order | CP preserves the verified result and does not issue an extra refund. PP publishes the latest valid outcome. |
 | Refund before provider release | CP refunds the verified charge and reports recovery `NOT_REQUIRED` after confirming that no transfer succeeded. |
-| Customer refund succeeds and provider reversal fails | The customer sees the completed refund. CP reports the recovery failure, and PP owns the open case. |
-| Provider recovery succeeds while customer refund is pending or fails | PP records recovery as completed. CP continues to reconcile or report the customer's actual refund outcome. |
+| Customer refund succeeds and provider reversal fails | The customer sees the completed refund. CP reports the recovery failure to PP and keeps the case open until it is recovered. |
+| Provider recovery succeeds while customer refund is pending or fails | CP closes recovery and reports it; PP records it. CP continues to reconcile or report the customer's actual refund outcome. |
 | A release succeeds after the customer refund starts | CP links the late transfer to the same refund action, reverses the eligible amount once, and reports the separate recovery result. |
 
 These scenarios define the expected sandbox behaviour for Milestone 2. The published wire contract and the CP integration design are indexed in the [integration decisions](CP-PP-Integration-Decisions.md).
