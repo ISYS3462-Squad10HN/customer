@@ -5,13 +5,13 @@
 - Reference: [architecture and contracts](../architecture/CONTEXT.md) and [local build](../BOOTSTRAP.md).
 - Working: the feature issue, scoped contract and fixtures.
 
-| Module | Owner |
-|---|---|
-| [identity-service](identity-service/CONTEXT.md) | Accounts, profiles and sessions |
-| [discovery-service](discovery-service/CONTEXT.md) | Provider search and room details |
-| [commerce-service](commerce-service/CONTEXT.md) | Orders, Premium and payment operations |
-| [event-service](event-service/CONTEXT.md) | Events, favourites and notifications |
-| [review-service](review-service/CONTEXT.md) | Eligibility, reviews and ratings |
+| Module | Owner | Data stores (BE-U03) |
+|---|---|---|
+| [identity-service](identity-service/CONTEXT.md) | Accounts, profiles and sessions | Account directory and shards (PostgreSQL), session Redis, route Redis, avatar storage (MinIO) |
+| [discovery-service](discovery-service/CONTEXT.md) | Provider search and room details | Listing-source map (PostgreSQL), search-page and Kafka reply cache (Redis) |
+| [commerce-service](commerce-service/CONTEXT.md) | Orders, Premium and payment operations | Orders, payments, memberships and outbox (PostgreSQL), Kafka reply cache (Redis) |
+| [event-service](event-service/CONTEXT.md) | Events, favourites and notifications | Events, favourites, jobs and notifications (PostgreSQL), event-page cache (Redis) |
+| [review-service](review-service/CONTEXT.md) | Eligibility, reviews and ratings | Review shards and archive (PostgreSQL), statistics cache (Redis) |
 
 ## Process
 
