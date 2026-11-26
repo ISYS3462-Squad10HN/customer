@@ -5,7 +5,9 @@ umask 077
 config=$(mktemp)
 trap 'rm -f "$config"' EXIT
 cat > "$config" <<EOF
-security.protocol=SASL_PLAINTEXT
+security.protocol=SASL_SSL
+ssl.truststore.type=PEM
+ssl.truststore.location=/tls/ca.crt
 sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="$DATA_ADMIN_PASSWORD";
 request.timeout.ms=5000

@@ -29,6 +29,7 @@ coverage/
 infra/.env.dev
 !infra/.env.dev.example
 !infra/.env.vm.example
+infra/.kafka-tls/
 ci-images/
 compose.log
 perf-results/

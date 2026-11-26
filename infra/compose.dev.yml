@@ -31,6 +31,16 @@ x-redis: &redis
     retries: 12
 
 services:
+  kafka-tls:
+    networks: [data]
+    image: alpine/openssl:3.5.9
+    entrypoint: [sh, /bootstrap/kafka-tls.sh]
+    environment:
+      KAFKA_TLS_SANS: ${ROOMSCANNER_KAFKA_TLS_SANS:-DNS:kafka,DNS:localhost}
+    volumes:
+      - ./data:/bootstrap:ro
+      - ./.kafka-tls:/tls
+
   postgres:
     cpus: ${ROOMSCANNER_POSTGRES_CPUS:-1.0}
     mem_limit: ${ROOMSCANNER_POSTGRES_MEMORY:-512m}
@@ -64,7 +74,12 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: BROKER://:9092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:SASL_PLAINTEXT,CONTROLLER:SASL_PLAINTEXT
+      # Clients and inter-broker traffic use TLS; the controller listener stays inside the broker container.
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:SASL_SSL,CONTROLLER:SASL_PLAINTEXT
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/tls/broker/broker.pem
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /etc/kafka/tls/ca/ca.crt
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
@@ -94,6 +109,11 @@ services:
       KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
     volumes:
       - kafka-data:/var/lib/kafka/data
+      - ./.kafka-tls/broker:/etc/kafka/tls/broker:ro
+      - ./.kafka-tls/ca:/etc/kafka/tls/ca:ro
+    depends_on:
+      kafka-tls:
+        condition: service_completed_successfully
 
   kafka-init:
     cpus: 0.5
@@ -111,6 +131,7 @@ services:
       KAFKA_HEAP_OPTS: "-Xms32m -Xmx160m"
     volumes:
       - ./data:/bootstrap:ro
+      - ./.kafka-tls/ca:/tls:ro
     depends_on:
       kafka:
         condition: service_started
@@ -136,6 +157,8 @@ services:
       cache-identity:
         interface_name: eth2
     image: roomscanner/identity-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
     build:
       context: ..
       dockerfile: infra/docker/service.local.Dockerfile
@@ -173,6 +196,8 @@ services:
       cache-discovery:
         interface_name: eth2
     image: roomscanner/discovery-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
     build:
       context: ..
       dockerfile: infra/docker/service.local.Dockerfile
@@ -210,6 +235,8 @@ services:
       cache-commerce:
         interface_name: eth2
     image: roomscanner/commerce-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
     build:
       context: ..
       dockerfile: infra/docker/service.local.Dockerfile
@@ -247,6 +274,8 @@ services:
       cache-event:
         interface_name: eth2
     image: roomscanner/event-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
     build:
       context: ..
       dockerfile: infra/docker/service.local.Dockerfile
@@ -284,6 +313,8 @@ services:
       cache-review:
         interface_name: eth2
     image: roomscanner/review-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
     build:
       context: ..
       dockerfile: infra/docker/service.local.Dockerfile

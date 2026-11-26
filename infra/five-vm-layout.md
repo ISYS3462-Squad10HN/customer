@@ -33,7 +33,8 @@ From the repository root on each host, set `stack` once and select the workloads
 
 ```bash
 stack=(docker compose --env-file infra/.env.vm -f infra/compose.dev.yml -f infra/compose.deploy.yml -f infra/compose.vm.yml)
-# VM 4: broker and topic ACLs first, then the registry and gateway
+# VM 4: broker and topic ACLs first, then the registry and gateway.
+# kafka-tls creates infra/.kafka-tls once; copy infra/.kafka-tls/ca/ca.crt to the same path on VMs 1 and 2.
 "${stack[@]}" up -d --no-build kafka kafka-init service-registry api-gateway
 # VM 1: stores, then services
 "${stack[@]}" up -d --no-build postgres redis-identity redis-discovery redis-commerce redis-review
@@ -49,4 +50,4 @@ On a private VM, use one replica per published application port. To split a serv
 
 ## Bootstrap availability
 
-Replica routing can tolerate the loss of an application replica while another instance and its dependencies are reachable. VM 3 remains the only HTTPS ingress, and VM 4 the only broker, registry and gateway, so VM 4 is a shared single point of failure. Services authenticate to Kafka with SASL/SCRAM-SHA-512. Message content still crosses the private network unencrypted, so add a TLS listener before any untrusted network carries it. Shared stores and the broker retain their own failure boundaries. Verify process failover and host loss separately.
+Replica routing can tolerate the loss of an application replica while another instance and its dependencies are reachable. VM 3 remains the only HTTPS ingress, and VM 4 the only broker, registry and gateway, so VM 4 is a shared single point of failure. Services authenticate to Kafka with SASL/SCRAM-SHA-512 over TLS, so passwords and messages are encrypted between machines and clients verify the broker against the squad CA. Shared stores and the broker retain their own failure boundaries. Verify process failover and host loss separately.

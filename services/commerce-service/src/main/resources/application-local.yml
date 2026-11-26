@@ -19,7 +19,9 @@ spring:
     consumer:
       group-id: roomscanner.cp.commerce.local
     properties:
-      security.protocol: SASL_PLAINTEXT
+      security.protocol: SASL_SSL
+      ssl.truststore.type: PEM
+      ssl.truststore.location: /etc/roomscanner/kafka-tls/ca.crt
       sasl.mechanism: SCRAM-SHA-512
       sasl.jaas.config: >-
         org.apache.kafka.common.security.scram.ScramLoginModule required

@@ -8,7 +8,9 @@ client_config() {
   local service=$1
   local name="${service^^}_PASSWORD"
   cat > "$config" <<EOF
-security.protocol=SASL_PLAINTEXT
+security.protocol=SASL_SSL
+ssl.truststore.type=PEM
+ssl.truststore.location=/tls/ca.crt
 sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="$service" password="${!name}";
 request.timeout.ms=5000

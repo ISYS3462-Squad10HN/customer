@@ -18,6 +18,10 @@ services:
     environment:
       KAFKA_ADVERTISED_LISTENERS: "BROKER://${ROOMSCANNER_KAFKA_ADVERTISED_HOST:?set the private Kafka host name}:9092"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:9092:9092"]
+  kafka-tls:
+    environment:
+      # The broker certificate must also name the host clients use on the private network.
+      KAFKA_TLS_SANS: "DNS:kafka,DNS:${ROOMSCANNER_KAFKA_ADVERTISED_HOST:?set the private Kafka host name}"
   kafka-init:
     <<: *vm-workload
   postgres:
