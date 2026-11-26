@@ -66,18 +66,21 @@ customer/
 ├── README.md                          ← subsystem overview, milestones, name mapping
 ├── CONTRIBUTING.md                    ← branch, commit, PR, task-lifecycle conventions
 ├── docs/
-│   ├── charter/                       ← Project Charter
+│   ├── charter/                       ← Project Charter (due before M1, P4)
 │   ├── design/                        ← design report, data model, C4 diagrams (M1)
 │   ├── decisions/                     ← architecture decision records (ADR)
 │   └── standups/                      ← stand-up minute records (TW-S04)
-├── services/                          ← business microservices (BE-U01…U03), one folder each, see ADR-002
+├── services/                          ← backend microservices (BE-U01…U09), one folder each
+│   ├── api-gateway/                   ← controlled entry point (BE-U05)
+│   ├── service-discovery/             ← instance registry with credentials (BE-U06/U07)
 │   ├── identity-service/              ← accounts, SSO, sessions, sharding (CP 2.1–2.3)
-│   ├── discovery-service/             ← room search orchestration via PP and PMS (CP 2.4)
-│   ├── commerce-service/              ← bookings, payments, Premium membership (CP 2.5, 2.7)
-│   ├── event-service/                 ← regional events, favourites, notifications (CP 2.5)
-│   └── review-service/                ← reviews, statistics, sharding (CP 2.6)
-├── apps/web/                          ← React application (FE-L01…L05, FE-U01/U02)
-└── infra/                             ← API gateway, Eureka service registry (service-registry), Compose (BE-U05/U06, DEP-U01…U06)
+│   ├── booking-coordination-service/  ← search orchestration + booking requests (CP 2.4, 2.7)
+│   ├── payment-service/               ← booking payments and Premium membership
+│   ├── review-service/                ← reviews, statistics, sharding (CP 2.6)
+│   ├── event-service/                 ← events, favorites, notifications (CP 2.5)
+│   └── partner-adapter/               ← PP/PMS integration + mocks (INT-U01…U03)
+├── frontend/                          ← React application (FE-L01…L05, FE-U01/U02)
+└── infra/                             ← Docker Compose, deployment configs (DEP-U01…U06)
 ```
 
 ## Design deliverables for M1 (see docs/design/)
