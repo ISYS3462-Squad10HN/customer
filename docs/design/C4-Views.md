@@ -68,7 +68,7 @@ flowchart TB
 | API gateway | Single entry point. Checks the JWE and revocation, applies rate limits, and routes `lb://` requests to instances discovered in Eureka. The load balancer refreshes instances every 5 s and skips any whose readiness check fails (BE-U07). Opens the breaker when no Identity instance is healthy | Spring Cloud Gateway, Spring Cloud LoadBalancer, Resilience4j | REST, SSE |
 | Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
-| Discovery | Requests search pages from PP and published partner listings from PMS. Serves repeated searches from a 60 s cache and merges identical concurrent misses into one Kafka request. Records which squad and portal own each PMS listing so a booking reaches the right owner | Spring Boot | REST in, Kafka to PP and PMS |
+| Discovery | Requests search pages from PP and published partner listings from PMS. Combines identical in-flight requests and caches pages where upstream freshness and invalidation are available. Records which squad and portal own each PMS listing so a booking reaches the right owner | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
@@ -81,7 +81,7 @@ flowchart TB
 |---|---|---|---|
 | Identity session | Revoked JWE ID; failed-login counter per account | Gateway on every authenticated request; Identity at login | Revocation entry until the token's `exp`. Counter window 60 s, lock 15 min. |
 | Identity routes | Keyed hash of email → shard ID | Email login and profile reads | Deleted when the account migrates. A miss falls back to the indexed directory. |
-| Discovery search | Result page keyed by a hash of normalized city, stay dates, room types, amenities, keyword and cursor | Every search and lazy-loaded page (CP-SEARCH-M02) | 60 s TTL, below PP's 120 s freshness cap. One in-flight lock per key, so concurrent misses wait for one PP request. Stale prices are safe because checkout re-quotes with PP. |
+| Discovery search | Result page keyed by the upstream source and normalized country, city, dates, quantity, categories, room types, amenities, keyword and cursor | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
 | Discovery, Commerce replies | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
 | Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
 | Reviews | Statistics per provider and request scope; first page of each provider's active reviews | PP statistic requests; customers opening a provider | Evicted on create, edit or archive of a review for that provider |

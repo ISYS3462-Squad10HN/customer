@@ -4,7 +4,7 @@ Milestone 1 is due **4 December 2026 at 18:00 ICT**. The charter is due before t
 
 | Item | Current evidence | Completion evidence |
 |---|---|---|
-| CP report, data model and six C4 diagrams | [PR #23](https://github.com/ISYS3462-Group10HN/customer/pull/23) | CP peer feedback resolved and report/diagrams checked together. |
+| CP report, data model and six C4 diagrams | [Merged baseline #36](https://github.com/ISYS3462-Group10HN/customer/pull/36), [design review #42](https://github.com/ISYS3462-Group10HN/customer/pull/42) | Resolve peer feedback and verify the report, diagrams and contract together. |
 | CP UX and interview | [Wireframes](UX-Wireframes.md) and [walkthrough](Interview-Walkthrough.md) | Team verifies responsive states and rehearses representative feature traces. |
 | Team charter | [Charter content](../charter/PROJECT_CHARTER.md) | Confirm names and responsibilities, transfer to the [official template](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1) and record submission under #2. |
 | Shared squad model and CP–PP contract | [Combined model candidate](Squad-Data-Model.md) and [contract baseline](https://github.com/ISYS3462-Group10HN/api-contract/pull/1) | Review and record the accepted shared model revision in both team packages. Track Q1 and contract differences under #1. |

@@ -15,7 +15,7 @@ Course: EEET2582/ISYS3461 — System Architecture and Design.
 - **Frontend architecture target:** Ultimo — headless components (FE-U01/U02) on React (frontend level is selected independently from backend, §5 Common Requirements)
 - **Integration target:** Kafka request/reply and retry for applicable Ultimo exchanges. Each team is assessed separately and selects its own stack and effort level. Customer Portal will use real Provider interfaces where they supply the needed behaviour and provide contract-compatible mocks for higher-tier gaps.
 
-Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal targets Ultimo. Its payment flow delivers the escrow bonus, and it will also attempt two-month favourite notification timing and full-text search. See the [requirements coverage](docs/design/Requirements-Coverage.md).
+Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal targets Ultimo. The payment design targets the escrow bonus. The team also plans to attempt two-month favourite notification timing and full-text search. See the [requirements coverage](docs/design/Requirements-Coverage.md).
 
 ## Milestones
 

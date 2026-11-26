@@ -8,7 +8,7 @@
 
 RoomScanner lets customers find, book and review accommodation shared by Provider Portal (PP). Customer Portal (CP) owns customer accounts, Premium membership, event favourites and notifications, customer payment records, and provider reviews and rating calculations. PP is authoritative for catalogue, availability, reservations, receptionist decisions, stay eligibility and room discount policies. Squad 10 selected Japan and South Korea for Milestone 2. The initial demo uses Tokyo and Seoul. An account's country of residence is an independent profile field.
 
-We target Ultimo for backend, frontend and integration. The agreed payment flow holds the customer's charge on CP's Stripe platform until PP authorises release, which also delivers the escrow bonus (CP-MONEY-U04). We will also attempt two-month favourite notification timing and full-text search, which the lecturer moved to bonus scope. The design retains applicable lower-tier features such as local activation, account lockout and booking notification. The [requirements coverage](Requirements-Coverage.md) records the required behaviours and the parts awaiting partner agreement. The [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [candidate squad data model](Squad-Data-Model.md) are open for review.
+We target Ultimo for backend, frontend and integration. The team selected a sandbox payment flow that holds the customer's charge on CP's Stripe platform until PP authorises release. Sandbox evidence will determine coverage of the escrow bonus (CP-MONEY-U04). We will also attempt two-month favourite notification timing and full-text search, which the lecturer moved to bonus scope. The [requirements coverage](Requirements-Coverage.md) tracks applicable lower-tier features and partner work. The [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [candidate squad data model](Squad-Data-Model.md) are open for review.
 
 ## 2. Architecture decision
 
@@ -70,7 +70,7 @@ Browsing, searching and reading reviews far outnumber bookings. Each read path i
 
 | Read | First answer | Freshness rule |
 |---|---|---|
-| Search and lazy-loaded pages | Discovery Redis, keyed by normalized criteria, stay dates and cursor | 60 s TTL. Checkout re-quotes with PP, so a stale page cannot set a price or reserve a room. |
+| Search and lazy-loaded pages | Discovery combines identical in-flight requests. Redis may reuse pages with upstream freshness signals. | Up to 60 s within the source expiry, and invalidate with the source. Checkout gets current pricing from PP. |
 | Provider reviews | Reviews Redis (first page), then one indexed range scan on the provider's shard | Evicted when a review for that provider changes |
 | Rating statistics for PP | Reviews Redis per provider and scope | Evicted on review create, edit or archive |
 | Premium event pages | Engagement Redis | 5 min TTL, evicted on admin edit |

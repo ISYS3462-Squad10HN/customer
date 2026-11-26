@@ -192,7 +192,7 @@ erDiagram
   }
 ```
 
-Search pages themselves live only in Discovery Redis for 60 seconds (see the [C4 cache table](C4-Views.md#redis-cache-entries-be-m08)). A listing row is inserted the first time a search returns it (`ON CONFLICT DO NOTHING`), and `last_seen_at` is refreshed at most once a day, so repeated searches add no database writes. Rows not seen for 30 days are deleted.
+Discovery can store search pages in Redis for up to 60 seconds when the source supplies expiry and invalidation. The [C4 cache table](C4-Views.md#redis-cache-entries-be-m08) records the fallback. A listing row is inserted the first time a search returns it (`ON CONFLICT DO NOTHING`), and `last_seen_at` is refreshed at most once a day. Rows not seen for 30 days are deleted.
 
 ## Reviews
 
