@@ -5,7 +5,7 @@ One directory per microservice = one bounded context = one independently deploya
 | Service | Bounded context | Owns (data stores) | Key requirements |
 |---|---|---|---|
 | `identity-service` | Identity and Profile | account directory, account shards, session Redis, route Redis, avatar storage | CP 2.1–2.3; CP-REG-U01…U03, CP-LOGIN-U01…U06, CP-PROFILE-U01/U02 |
-| `discovery-service` | Room discovery | Kafka reply cache | CP 2.4; CP-SEARCH-S01…M03 |
+| `discovery-service` | Room discovery | listing-source map (PostgreSQL), search-page and Kafka reply cache (Redis) | CP 2.4; CP-SEARCH-S01…M03 |
 | `commerce-service` | Bookings, payments and Premium | orders, payments, memberships, outbox | CP 2.5 (subscription), 2.7; CP-SUB-S01/S02, CP-BOOK-S01/S02, CP-MONEY-S01…U04 |
 | `event-service` | Regional Engagement | events, favourites, jobs, notifications | CP-EVENT-S01, M01…M03, U01…U03 |
 | `review-service` | Reviews and rating statistics | review shards, archive, statistics cache | CP 2.6; CP-RATING-S01…S04, M01…M03, U01/U02 |
