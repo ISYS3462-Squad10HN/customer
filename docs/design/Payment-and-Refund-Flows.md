@@ -4,6 +4,8 @@ Provider Portal (PP) owns pricing, inventory, reservation decisions, and the pub
 
 The **receptionist** (lễ tân) is the hotel or accommodation provider's front-desk staff member. They sign in to the Provider Portal to review and approve pending reservations for their property. The approval triggers the transfer through CP's payment service.
 
+This is the team's selected sandbox flow. PP SRS v1.2 §2.6.3 applies escrow in place of the Medium direct-payment and separate return-payout flow for bookings using escrow. [Provider Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580395?wrap=1)
+
 ## Payment and provider release
 
 ```mermaid

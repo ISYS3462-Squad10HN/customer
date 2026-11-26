@@ -19,7 +19,7 @@ This is the design trace for Milestone 1. Scenarios are expected results for wal
 | FE-L01–L05, FE-U01–U02, referenced FE-M01–M02 | UI, hook, service and separate shared state. Review two common headless elements and two reused business behaviours, with different rendering. Show keyboard navigation and loading/empty/error states across responsive layouts. | #8, #9 |
 | INT-U01–U03, TW-S06, TW-M01, TW-U04 | Document the real interface or contract-compatible mock per exchange. Use paired Kafka channels, correlation, retry with a stable operation ID and duplicate handling where applicable. Include operation descriptions, typed requests and replies, and representative JSON examples. Record partner decisions and label mock demonstrations. | #1 |
 | M1-D01–D02, M1-P01–P04, ARCH-D01–D06 | Report, linked data models, exactly six assessed C4 diagrams, sample traces, six quality trade-offs, charter, contract, workflow and contribution evidence. | #2, #4–#12 |
-| TW-S01–S09, TW-M01–M03, TW-U01–U06, TW-E01–E04 | Review project history and evidence per member, charter receipt, stand-ups and sprint evidence. A reviewer is assigned alongside an owner during Review. Verify each required stage and checklist before Done. Distinguish M1 evidence from final M2 delivery and its release requirements. | #2, #3, #12 |
+| TW-S01–S09, TW-M01–M03, TW-U01–U06, TW-E01–E03 | GitHub history records member contributions, stand-ups, sprint evidence and reviewer assignments. Common Requirements v1.1 sets the charter deadline at the M1 submission and includes the charter in the final GitHub ZIP. | #2, #3, #12 |
 | DEP-U01–U06 | M1 design includes five-machine placement with separate frontend. Verify shared Machines 4 and 5 and PP booking-instance failover in M2. Validate Docker Compose first, then target the Kubernetes bonus under DEP-U06. | #5, #13 |
 
 GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3462-Group10HN/customer/issues).
@@ -28,6 +28,6 @@ GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3
 
 | Feature | IDs | Evidence if selected |
 |---|---|---|
-| Escrow (selected sandbox design) | CP-MONEY-U04, PP-MONEY-U01 | Acceptance cases cover capture before review, PP-authorised release, refund before release, refund and reversal after release, late release after cancellation, duplicate commands, and a successful customer refund with a separate failed recovery tracked by PP. Bank payout is a separate operation where supported. |
+| Escrow (selected sandbox design) | CP-MONEY-U04, PP-MONEY-U01 | PP SRS v1.2 §2.6.3 applies escrow in place of direct payment and separate return payouts for bookings using escrow. Acceptance cases cover capture, PP-authorised release, refund before release, refund and reversal after release, duplicate commands, and a successful customer refund with a separate failed recovery tracked by PP. Bank payout is a separate operation where supported. |
 | Two-month favourite notification | CP-EVENT-U03, PP-EVENT-U01, PP-EVENT-U02 | Show the applicable Kafka publication and timing behaviour, including immediate and scheduled favourites. Agree timing, transport and handling of date changes with PP. |
 | Full-text search | CP-SEARCH-M01, PP-SEARCH-M01 | Show partner multi-field search with the agreed OR semantics and filtering examples. |

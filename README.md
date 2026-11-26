@@ -22,7 +22,7 @@ Squad 10 selected **Japan and South Korea** for Milestone 2. Customer Portal tar
 | Milestone | Due 18:00 | Scope |
 |---|---|---|
 | API contract (squad repo) | **2026-11-20** | endpoint, protocol, JSON request/response structures + field types, **example JSON objects for every endpoint** (TW-S06, TW-M01, TW-U04) |
-| Milestone 1 — design | **2026-12-04** | design report, complete data model, C4 diagram set (ARCH-D01…D06), Project Charter (TW-E04/P4), task records, stand-up minutes, contribution declaration |
+| Milestone 1 — design | **2026-12-04** | design report, complete data model, C4 diagram set (ARCH-D01…D06), Project Charter, task records, stand-up minutes, contribution declaration |
 | Milestone 2 — implementation | **2027-01-13** | deployed subsystem, demo, API contract, deployment evidence, contribution evidence, final ZIP **on GitHub** (TW-E03/P3) |
 
 Deployment stage is exempt for Milestone 1 (Common Requirements §4.1).
@@ -62,7 +62,7 @@ customer/
 ├── README.md                          ← subsystem overview, milestones, name mapping
 ├── CONTRIBUTING.md                    ← branch, commit, PR, task-lifecycle conventions
 ├── docs/
-│   ├── charter/                       ← Project Charter (due before M1, P4)
+│   ├── charter/                       ← Project Charter
 │   ├── design/                        ← design report, data model, C4 diagrams (M1)
 │   ├── decisions/                     ← architecture decision records (ADR)
 │   └── standups/                      ← stand-up minute records (TW-S04)

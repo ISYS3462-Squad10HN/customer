@@ -1,6 +1,6 @@
 # Team 19 Milestone 1 evidence
 
-Milestone 1 is due **4 December 2026 at 18:00 ICT**. The charter is due before that cutoff. [Canvas assessment](https://rmit.instructure.com/courses/181252/assignments/1300956)
+Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [Canvas assessment](https://rmit.instructure.com/courses/181252/assignments/1300956) · [Common Requirements v1.1 amendment](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1)
 
 | Deliverable | Evidence |
 |---|---|
