@@ -96,7 +96,7 @@ Review statistics are calculated on request and cached rather than kept as runni
 | Account lockout (CP-LOGIN-M02) | Five failures in 60 seconds lock the account for 15 minutes. Anyone who knows an email can trigger that lock, so `/auth` is also limited per IP, and the lock email carries a one-time unlock link. |
 | Avatar upload (CP-PROFILE-M01) | Size limit and content check on the file's bytes, then re-encoding to the display size. Re-encoding drops embedded metadata such as GPS location. Stored in a private bucket. `GET /customers/me` returns `avatarUrl` as a short-lived signed link, so the image is never publicly addressable. |
 | Broker | Each service authenticates with SASL/SCRAM-SHA-512, so its password never crosses the network, and prefixed topic ACLs confine it to its own topics. |
-| Browser | TLS 1.2/1.3 at the ingress with HSTS, a CSP that admits only the portal and Stripe origins, `nosniff` and a strict referrer policy. |
+| Browser | TLS 1.2/1.3 at the ingress with HSTS, a CSP that limits scripts, frames and API calls to the portal and Stripe origins and allows images over HTTPS for provider photos and logos, `nosniff` and a strict referrer policy. |
 | Audit | Admin event changes, logins, lockouts, refunds and cancellations are written with actor, time and outcome. Logs never contain tokens, passwords or card data. |
 
 ## 6. Contract boundaries
