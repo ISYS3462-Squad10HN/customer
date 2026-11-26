@@ -1,6 +1,6 @@
 # RoomScanner squad conceptual data model
 
-Squad 10 approved this model for the logical records that connect Customer Portal (CP) and Provider Portal (PP). Each portal owns its physical storage. Cross-portal references follow the shared API contract.
+This model describes the logical records that connect Customer Portal (CP) and Provider Portal (PP). Squad approval is tracked in [api-contract#3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3). Each portal owns its physical storage. Cross-portal references follow the shared API contract.
 
 ```mermaid
 erDiagram

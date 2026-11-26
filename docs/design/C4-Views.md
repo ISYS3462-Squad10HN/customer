@@ -66,7 +66,7 @@ flowchart TB
     CO["Commerce service<br/>Spring Boot"]
     EN["Regional Engagement service<br/>Spring Boot"]
     RV["Reviews service<br/>Spring Boot, 2 instances"]
-    K[("Kafka broker<br/>KRaft, SASL/SCRAM per service, topic ACLs")]
+    K[("Kafka broker<br/>KRaft, SCRAM-SHA-512 over TLS, topic ACLs")]
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
     SEC[("Session Redis, owned by Identity<br/>revoked JWE IDs, login failures")]
     IDR[("Identity route Redis<br/>email-to-shard routes")]
@@ -121,7 +121,7 @@ flowchart TB
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
-| Kafka broker | Carries every service-to-service and partner message. Each service authenticates with its own principal and topic ACLs. Services authenticate with SASL/SCRAM-SHA-512, a challenge-response mechanism, so passwords never cross the network; the broker stores only salted hashes. Only the bootstrap admin uses SASL/PLAIN, to create topics, ACLs and SCRAM users. Message content is not encrypted between machines (see the security limitations in the design report). | Apache Kafka | Kafka |
+| Kafka broker | Carries every service-to-service and partner message. Each service authenticates with its own principal and topic ACLs. Services authenticate with SASL/SCRAM-SHA-512 over TLS and verify the broker hostname against the squad CA. TLS encrypts messages between machines. The bootstrap admin uses SASL/PLAIN over TLS to create topics, ACLs and SCRAM users. | Apache Kafka | Kafka |
 | Redis instances | One per service, each password-protected on a private network (BE-U03). The session instance is dedicated to JWE revocation and lockout counters (CP-LOGIN-M04). Identity owns it. The gateway reads it through a read-only ACL user so that every request can be rejected without an extra Identity call. If the session instance is unreachable, the gateway fails closed: it returns a controlled 503 and never accepts a token it cannot check (CP-LOGIN-U06). | Redis | Redis protocol |
 
 ### Redis cache entries (BE-M08)
