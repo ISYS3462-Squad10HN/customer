@@ -1,9 +1,0 @@
-# CODEOWNERS — auto-requested reviewers on pull requests (TW-M02 discipline)
-# Default owners for everything in the repository: the CP team.
-* @ISYS3462-Group10HN/customer-portal-team-19
-
-# Scope specific areas as ownership settles (examples — update at Sprint 0):
-# /services/identity-service/  @<owner>
-# /services/review-service/    @<owner>
-# /apps/web/                   @<owner>
-# /docs/decisions/             @<integration-lead>
