@@ -13,7 +13,7 @@ Use the [repository and documentation standards](docs/Repository-Standards.md) a
 
 | Branch | Purpose | Rules |
 |---|---|---|
-| `main` | Integration branch | The team uses squash-merged pull requests with one approving reviewer. |
+| `main` | Integration branch | Use regular merge commits for pull requests with one approving reviewer. |
 | `feature/<issue-number>-<slug>` | Feature or task work | Rebase onto `main` before review |
 | `fix/<issue-number>-<slug>` | Bug fixes | Same as feature branches |
 | `docs/<slug>` | Report, diagrams, charter, contract documentation | Same as feature branches |
