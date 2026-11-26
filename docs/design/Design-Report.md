@@ -8,7 +8,7 @@
 
 RoomScanner lets customers find, book and review accommodation shared by Provider Portal (PP). Customer Portal (CP) owns customer accounts, Premium membership, event favourites and notifications, customer payment records, and provider reviews and rating calculations. PP is authoritative for catalogue, availability, reservations, receptionist decisions, stay eligibility and room discount policies. Squad 10 selected Japan and South Korea for Milestone 2. The initial demo uses Tokyo and Seoul. An account's country of residence is an independent profile field.
 
-The design targets Ultimo for backend, frontend and integration. In the selected sandbox flow, CP captures the customer's payment and holds it on its Stripe platform until PP authorises release. The design also covers escrow, two-month favourite notification timing and full-text search as bonus scenarios. The [requirements coverage](Requirements-Coverage.md), [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [squad integration model](Squad-Data-Model.md) describe the design and its acceptance scenarios.
+The design targets Ultimo for backend, frontend and integration. The selected sandbox flow is escrow: CP captures the customer's payment and holds it on its Stripe platform until PP authorises release, which delivers the escrow bonus (CP-MONEY-U04). Two-month favourite notification timing and full-text search are also bonus scope. The [requirements coverage](Requirements-Coverage.md), [six C4 views](C4-Views.md), [Customer Portal data model](Customer-Data-Model.md) and [squad integration model](Squad-Data-Model.md) describe the design and its acceptance scenarios.
 
 ## 2. Architecture decision
 
