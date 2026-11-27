@@ -8,6 +8,14 @@
 
 The original scaffold separated booking coordination, payment and a partner adapter. The M1 design groups work into five business services. CP uses the same map for the C4 views, data model and proposed M2 bootstrap. [ADR-001](ADR-001-team-monorepo.md) covers repository layout.
 
+## Alternatives considered
+
+- **Single modular application.** A shared deployment and transaction boundary would simplify operations. It would also make login, search and ratings share a release and scaling unit, and would not satisfy the Ultimo independent deployment requirement.
+- **Separate booking and payment services.** Each could release independently, but checkout would need coordination across two services before talking to Provider Portal. Keeping both in Commerce allows one local commit for the order, payment attempt and outbox. A Commerce outage still affects both checkout and Premium purchases.
+- **Five business services.** The proposal meets the deployment requirement and lets search and checkout evolve independently, at the cost of more deployments and versioned contracts. Provider-side booking remains outside the local transaction and still needs idempotency and reconciliation.
+
+See the [design report](../design/Design-Report.md) and [M1 design review](https://github.com/ISYS3462-Group10HN/customer/pull/42). Formal ADR acceptance remains a peer decision tracked in issue #5.
+
 ## Proposal
 
 | Service | Owns | Proposed M2 directory |
