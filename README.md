@@ -71,7 +71,7 @@ customer/
 │   ├── charter/                       ← Project Charter (due with M1, TW-E04/P4)
 │   ├── design/                        ← design report, data model, C4 diagrams (M1)
 │   ├── decisions/                     ← architecture decision records (ADR)
-│   └── standups/                      ← stand-up minute records (TW-S04)
+│   └── Meeting Minute/                ← meeting minutes, Meet_Min_N.pdf (TW-S04)
 ├── architecture/                      ← C4-to-code map: which folder implements each container
 ├── apps/web/                          ← React SPA (FE-L01…L05, FE-U01/U02)
 ├── services/                          ← business services (BE-U01…U03), one per ADR-002 boundary
