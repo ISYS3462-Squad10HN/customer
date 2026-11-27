@@ -53,6 +53,8 @@ The shared PMS is external to both portals. CP retrieves listings from the partn
 4. **Event suggestion.** An administrator manages events. Active Premium customers favourite an individual event. CP provisions both Kafka channels and sends the event and city context when suggestions are due. PP ranks up to two available providers. CP checks the current favourite, schedule version and entitlement before it sends the notification and city search link. The bonus scheduler uses the published OpenAPI cutoff in the event's local time zone and keeps the schedule on descriptive edits. Verify the published timing fixture end to end.
 5. **Cross-squad discovery.** Discovery issues a broker request to PMS for published partner listings and renders only the fields authorised by the two-squad contract. Discovery passes the selected country and market code to PMS. The two-squad contract defines source-aware listing identifiers, booking ownership, availability freshness and behaviour when PMS is unavailable.
 
+For the three focused failure walkthroughs and their evidence labels, see [M1 design evidence review](M1-Design-Evidence-Review.md). These are design expectations, not run results.
+
 ## 5. Quality rationale and trade-offs
 
 | Quality | Two advantages | Two limitations and mitigation |
