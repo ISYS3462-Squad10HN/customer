@@ -1,4 +1,4 @@
-# Team 19 Milestone 1 evidence
+﻿# Team 19 Milestone 1 evidence
 
 Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [Canvas assessment](https://rmit.instructure.com/courses/181252/assignments/1300956) · [Common Requirements v1.1 amendment](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1)
 
@@ -19,3 +19,28 @@ Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [C
 | `mpe1903` | [Contract review and merge](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [API reference](https://github.com/ISYS3462-Group10HN/customer/pull/37) |
 | Lê Khôi (`khoile4058565`) | [Corrected his roster entry](https://github.com/ISYS3462-Group10HN/customer/commit/4a35442bc2550d425ff3605bd2fae16dac9ee400) and [added Trần Minh Phong's full name](https://github.com/ISYS3462-Group10HN/customer/commit/8a130409e426fd23f7f648f73a2690ea2f706330) in [the original design PR](https://github.com/ISYS3462-Group10HN/customer/pull/23). |
 | Trần Quốc Hùng (`s4045608`) | [Added his full name to the roster](https://github.com/ISYS3462-Group10HN/customer/commit/73858e4e4b1c45e422866f8e59463d7b156331ba) in [the original design PR](https://github.com/ISYS3462-Group10HN/customer/pull/23). |
+
+## Board audit · 28 November 2026
+
+This audit covers the Milestone 1 items on the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) for issue #12 (TW-S03, TW-U01, TW-U02 and TW-M02). It shows what the board recorded on 28 November 2026.
+
+| Item | Status | Owner | Reviewer | Estimate | Deadline | DoD ticked | Finding |
+|---|---|---|---|---|---|---|---|
+| #1 CP contract | In Progress | `ncpz`, `Vinhle1710` | `mpe1903` | 5 | 02/12 | 5/12 | OK |
+| #2 Project Charter | Todo | — | — | 3 | 03/12 | 2/6 | **No owner or reviewer.** Minute #6 names Phong for the template transfer. |
+| #3 Roster | Done | `ncpz` | `mpe1903` | 1 | 28/11 | 3/3 | Valid Done |
+| #5 Service boundaries | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 28/11 | 3/5 | Due today |
+| #6 Data models | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 27/11 | 1/6 | **Overdue.** Agree a new date. |
+| #7 Backend C4 | Done | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 27/11 | 4/4 | Valid Done |
+| #8 Frontend C4 | Done | `Vinhle1710` | `khoile4058565` | 3 | 27/11 | 4/4 | Valid Done |
+| #9 Responsive UX | Done | `ncpz` | `khoile4058565` | 3 | 27/11 | 4/4 | Valid Done |
+| #10 Design report | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 02/12 | 0/7 | OK |
+| #11 Interview traces | Todo | — | — | 3 | 03/12 | 0/5 | **No owner or reviewer.** Minute #6 names Khôi for the rehearsal. |
+| #12 Teamwork evidence | In Progress | `ncpz` | `mpe1903` | 3 | 04/12 | see issue | OK |
+| #31 PMS contract | Todo | — | — | 3 | 02/12 | 0/6 | **No owner or reviewer.** |
+| #43 CP API mapping | Done | `mpe1903` | `ncpz` | 2 | 02/12 | 11/11 | Valid Done |
+| #44 Repository standards | Done | `ncpz` | `mpe1903`, `Vinhle1710` | 2 | 02/12 | 5/5 | Valid Done |
+
+**Result:** 6 of 6 Done issues have a complete DoD, so the invalid Done rate is 0% (TW-U02 target is under 10%). Three issues with deadlines (#2, #11 and #31) have no assignee or reviewer, which breaks TW-S03 and TW-M02. #6 is past its deadline. Those four items need a team decision before the 02/12 internal freeze.
+
+Vinh owns or co-owns 6 of the 14 M1 issues, and Hùng and Khôi do not own an M1 issue on the board. Under TW-S07, the owners of #2, #11 and #31 should be spread across the team.

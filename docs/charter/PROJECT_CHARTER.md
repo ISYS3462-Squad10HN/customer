@@ -6,7 +6,17 @@ Team 19, Squad 10. The charter deadline is **4 December 2026, 18:00 ICT**.
 Team 19 delivers the RoomScanner Customer Portal for Squad 10. Customers can find accommodation, book and pay, review stays, and receive Premium regional-event notifications. Japan and South Korea are the M2 operating countries. Provider Portal owns listings and reservations. The shared PMS supports cross-squad discovery and booking under a separate agreement.
 
 ## 2. Team and roles
-The [repository roster](../../README.md#team-members) identifies the five team members and their GitHub accounts. Nam and Vinh own the CP contract work. Vinh owns the architecture, model, diagrams and report items assigned on the team board.
+The [repository roster](../../README.md#team-members) identifies the five team members and their GitHub accounts. The table records each member's M1 responsibilities as assigned on the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) on 28 November 2026.
+
+| Member | GitHub | M1 owner of | M1 reviewer of |
+|---|---|---|---|
+| Ngo Huy Hai Nam | `ncpz` | CP contract (#1, with Vinh), responsive UX (#9), repository and board standards (#44), teamwork evidence (#12) | Data models (#6), service boundaries (#5), backend C4 (#7), design report (#10), CP API mapping (#43) |
+| Le Pham Gia Vinh | `Vinhle1710` | CP contract (#1, with Nam), service boundaries (#5), data models (#6), backend C4 (#7), frontend C4 (#8), design report (#10) | Repository and board standards (#44) |
+| Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43) | CP contract (#1), roster (#3), data models (#6), backend C4 (#7), design report (#10), teamwork evidence (#12) |
+| Lê Khôi | `khoile4058565` | Responsive UX follow-up states ([PR #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47)) | Frontend C4 (#8), responsive UX (#9) |
+| Trần Quốc Hùng | `s4045608` | Lecturer progress meeting reflection (#50) | CP and squad data models (roster role) |
+
+The owners of the charter (#2), interview traces (#11) and PMS contract (#31) are still to be agreed by the team.
 
 Each member contributes recognisable work or substantive review to the data model, architecture, UX/UI, technical report and applicable development work (TW-S07). At sprint planning, the team agrees each member's tasks, time commitment and reviewer. Raise missed commitments at the stand-up and use the course's escalation procedure when needed.
 
@@ -27,7 +37,7 @@ Integration: Kafka request/reply (INT-U01…U03) for applicable exchanges. Each 
 | 2027-01-13 18:00 | **Milestone 2** — implementation + deployment + final ZIP on GitHub |
 
 ## 5. Communication and workflow
-- The [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) tracks work through Product Backlog, Sprint Backlog, In-Progress, Review, Staging, Deployment and Done. Documentation holds meeting records. M1 design work is exempt from Deployment.
+- The [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) tracks work through Product Backlog, Sprint Backlog, In-Progress, Review, Staging, Deployment and Done. Documentation holds meeting records. M1 design work is exempt from Deployment.
 - Task discipline: assignee + deadline + effort estimate + DoD checklist from Sprint Backlog onward (TW-S03/U01); reviewer alongside owner (TW-M02); invalid Done tasks < 10% (TW-U02).
 - Stand-up minutes uploaded to the board within 24 h (TW-S04).
 - Sprint retrospective/review at each sprint end (TW-S05); lecturer session the week before each milestone.
