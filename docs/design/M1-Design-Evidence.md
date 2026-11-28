@@ -1,0 +1,40 @@
+# Milestone 1 design evidence
+
+Use this index for the submission and interview tracked in [#4](https://github.com/ISYS3462-Squad10HN/customer/issues/4) and [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11). The [design report](Design-Report.md), [feature coverage](Requirements-Coverage.md), [interview traces](Interview-Walkthrough.md#representative-traces) and diagrams use the same Customer Portal service names. The system serves Japan and South Korea. Provider Portal (PP) owns its catalogue and reservation decisions. Customer Portal (CP) owns customer accounts, bookings and payment records on its side, Premium, event favourites and reviews.
+
+## Six assessed C4 views
+
+Use this exact set for Common Requirements v1.1 §2.1. [System context](C4-Views.md#system-context-supporting-view) is supporting material.
+
+| Requirement | Assessed view | What to point to |
+|---|---|---|
+| ARCH-D01 | [Backend container](C4-Views.md#backend-container-diagram) | Five CP services, the gateway, Eureka, Kafka, Redis, service stores and external PP, PMS, Google, Stripe and SMTP connections. |
+| ARCH-D01 | [Frontend container](C4-Views.md#frontend-container-diagram) | SPA, HTTPS ingress, static web containers, API gateway, authenticated REST and SSE, and directly used external systems. |
+| ARCH-D02 | [Commerce components](C4-Views.md#backend-1-commerce-service) | Checkout, payment workflow and persistence collaborate inside Commerce. The external paths reach PP via Kafka and Stripe via HTTPS. |
+| ARCH-D02 | [Regional Engagement components](C4-Views.md#backend-2-regional-engagement-service) | Favourites, scheduler, consumer and notification service collaborate inside Engagement. The external paths reach PP via Kafka and email via SMTP. |
+| ARCH-D03 | [Room Discovery business component](C4-Views.md#frontend-1-room-discovery-business-component) | Search UI, hooks and typed service route through the shared client. Room Discovery supplies the loader to the headless component. |
+| ARCH-D03 | [Headless paged results component](C4-Views.md#frontend-2-headless-paged-results) | Cursor and paging state, observation, de-duplication and the caller's loader. A search card grid and Trips table use the same paging behaviour. |
+
+For ARCH-D04–D06, use the selected component boundary, responsibilities and technology tables, and labelled arrows in these views. [PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42) records diagram render and Markdown link verification for the design baseline. The backend and frontend review evidence is recorded in [#7](https://github.com/ISYS3462-Squad10HN/customer/issues/7) and [#8](https://github.com/ISYS3462-Squad10HN/customer/issues/8).
+
+## Model coverage for M1-P01
+
+| Feature | Records and relationships to demonstrate | Boundary and evidence |
+|---|---|---|
+| Registration, SSO, login and profile | `LOGIN_IDENTIFIER` → `ACCOUNT_ROUTE` → `CUSTOMER_ACCOUNT` on one shard. Related records hold SSO identity, one-time tokens, refresh sessions and avatar metadata. Show the migration journal and distinguish Redis shard routing from session revocation. | [Identity and Profile](Customer-Data-Model.md#identity-and-profile) · CP SRS §§2.1–2.3 · [#18](https://github.com/ISYS3462-Squad10HN/customer/issues/18), [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19), [#20](https://github.com/ISYS3462-Squad10HN/customer/issues/20), [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21) |
+| Search, availability and room details | Use PP provider, branch and room listing references. `LISTING_SOURCE` preserves origin for cross-squad booking. Discovery Redis keys include the selected market, filters, stay context and cursor. | [Discovery](Customer-Data-Model.md#discovery) · [Cache keys](C4-Views.md#redis-cache-entries-be-m08) · CP SRS §2.4 · [#22](https://github.com/ISYS3462-Squad10HN/customer/issues/22) |
+| Booking, payment and cancellation | `BOOKING_ORDER`, payment attempts, payment steps and cancellation requests keep the reservation and customer refund outcomes separate. An optional PP reservation correlates to the CP order. Show a paid order with no booking ID yet. | [Commerce](Customer-Data-Model.md#commerce) · [Squad model](Squad-Data-Model.md) · CP SRS §2.7 and PP SRS §§2.6 and 2.8 · [#27](https://github.com/ISYS3462-Squad10HN/customer/issues/27), [#28](https://github.com/ISYS3462-Squad10HN/customer/issues/28) |
+| Premium membership, events and notification | A paid Premium period produces an entitlement with a validity window. An event favourite and its suggestion job link to the customer, event and schedule version. A deduplicated inbox item records the delivery. | [Commerce](Customer-Data-Model.md#commerce) · [Regional Engagement](Customer-Data-Model.md#regional-engagement) · CP SRS §2.5 and PP SRS §2.10 · [#24](https://github.com/ISYS3462-Squad10HN/customer/issues/24), [#25](https://github.com/ISYS3462-Squad10HN/customer/issues/25), [#30](https://github.com/ISYS3462-Squad10HN/customer/issues/30) |
+| Reviews and statistics | PP eligibility identifies the relevant stay and provider. A provider-sharded active review holds independent Overall and category scores and selected feedback. Archive preserves deleted reviews and excludes them from active statistics. | [Reviews](Customer-Data-Model.md#reviews) · CP SRS §2.6 and PP SRS §2.7 · [#26](https://github.com/ISYS3462-Squad10HN/customer/issues/26), [#29](https://github.com/ISYS3462-Squad10HN/customer/issues/29) |
+| Cross-squad exchange | PP controls its PMS subscription and the shared listing. A source-qualified listing resolves to the issuing squad and portal. The two-squad agreement defines allowed fields and operations for booking and ratings. | [Squad model](Squad-Data-Model.md) · CP SRS §§1 and 3 · PP SRS §2.9 · [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31), [#40](https://github.com/ISYS3462-Squad10HN/customer/issues/40) |
+
+## Report, interview and outstanding evidence
+
+- **M1-D01 and M1-P02–P04.** Use the [report](Design-Report.md), the [six feature traces](Interview-Walkthrough.md#representative-traces) and the [quality table](Design-Report.md#5-quality-rationale-and-trade-offs). The quality table provides two advantages and two limitations per quality. Record feedback and the integrated revision during report review and rehearsal. [#10](https://github.com/ISYS3462-Squad10HN/customer/issues/10), [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11)
+- **Service boundaries and squad model.** The reviewed CP diagrams and models establish the design baseline. The service-boundary ADR decision and alternatives review remain tracked in [#5](https://github.com/ISYS3462-Squad10HN/customer/issues/5). Confirm Provider Portal sign-off on the shared model revision and the matching model copy in both submission folders under [#6](https://github.com/ISYS3462-Squad10HN/customer/issues/6).
+- **Partner contracts.** The CP–PP quote and settlement schema is proposed in [AsyncAPI PR #6](https://github.com/ISYS3462-Squad10HN/api-contract/pull/6), and [Provider PR #11](https://github.com/ISYS3462-Squad10HN/provider/pull/11) proposes the corresponding settlement model. Keep shared-contract verification in [#1](https://github.com/ISYS3462-Squad10HN/customer/issues/1) and the separately agreed PMS contract in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31). Label any contract-compatible mock used for rehearsal or migration.
+- **Milestone evidence.** Use the [submission readiness register](M1-Submission-Readiness.md) for the charter, teamwork and submission evidence. Record who rehearsed, the revision and the actual feedback in [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11).
+
+## Requirements sources
+
+[Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1) · [Customer Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1) · [Provider Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580395?wrap=1)
