@@ -10,13 +10,13 @@ The [repository roster](../../README.md#team-members) identifies the five team m
 
 | Member | GitHub | M1 owner of | M1 reviewer of |
 |---|---|---|---|
-| Ngo Huy Hai Nam | `ncpz` | CP contract (#1, with Vinh), responsive UX (#9), repository and board standards (#44), teamwork evidence (#12) | Data models (#6), service boundaries (#5), backend C4 (#7), design report (#10), CP API mapping (#43) |
+| Ngo Huy Hai Nam | `ncpz` | CP contract (#1, with Vinh), responsive UX (#9), repository and board standards (#44) | Data models (#6), service boundaries (#5), backend C4 (#7), design report (#10), CP API mapping (#43) |
 | Le Pham Gia Vinh | `Vinhle1710` | CP contract (#1, with Nam), service boundaries (#5), data models (#6), backend C4 (#7), frontend C4 (#8), design report (#10) | Repository and board standards (#44) |
-| Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43) | CP contract (#1), roster (#3), data models (#6), backend C4 (#7), design report (#10), teamwork evidence (#12) |
+| Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43), Project Charter (#2), teamwork evidence (#12) | CP contract (#1), roster (#3), data models (#6), backend C4 (#7), design report (#10) |
 | Lê Khôi | `khoile4058565` | Responsive UX follow-up states ([PR #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47)) | Frontend C4 (#8), responsive UX (#9) |
 | Trần Quốc Hùng | `s4045608` | Lecturer progress meeting reflection (#50) | CP and squad data models (roster role) |
 
-The owners of the charter (#2), interview traces (#11) and PMS contract (#31) are still to be agreed by the team.
+The owners of the interview traces (#11) and PMS contract (#31) are still to be agreed by the team.
 
 Each member contributes recognisable work or substantive review to the data model, architecture, UX/UI, technical report and applicable development work (TW-S07). At sprint planning, the team agrees each member's tasks, time commitment and reviewer. Raise missed commitments at the stand-up and use the course's escalation procedure when needed.
 
