@@ -47,3 +47,11 @@ Maintainability, extensibility, resilience, scalability, security, performance �
 
 ## 8. Contribution declaration approach
 The [evidence register](../design/M1-Submission-Readiness.md) links individual GitHub contributions that support the [official contribution declaration](https://rmit.instructure.com/courses/181252/files/56375699?wrap=1). Each member validates their contribution records. The project board holds the team's review and meeting records.
+
+## Draft approval
+
+I approve the Team 19 charter draft at [the reviewed revision](https://github.com/ISYS3462-Squad10HN/customer/blob/35b503d247de1f74881a9011a837e3ec9a82ac1d/docs/charter/PROJECT_CHARTER.md).
+
+**Typed signature:** Ngo Huy Hai Nam (`ncpz`) · 29 November 2026 (ICT)
+
+This records Nam’s approval of this draft only. Each other member records their own approval. The final Canvas charter form and its member signatures are tracked separately in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
