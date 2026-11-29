@@ -36,11 +36,32 @@ This audit covers the Milestone 1 items on the [Customer Portal Project](https:/
 | #9 Responsive UX | Done | `ncpz` | `khoile4058565` | 3 | 27/11 | 4/4 | Valid Done |
 | #10 Design report | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 02/12 | 0/7 | OK |
 | #11 Interview traces | Todo | — | — | 3 | 03/12 | 0/5 | **No owner or reviewer.** Minute #6 names Khôi for the rehearsal. |
-| #12 Teamwork evidence | In Progress | `ncpz` | `mpe1903` | 3 | 04/12 | see issue | OK |
+| #12 Teamwork evidence | In Progress | `ncpz`, `mpe1903` | `mpe1903` | 3 | 04/12 | see issue | **Owner is also the reviewer.** Name a reviewer who is not an owner. |
 | #31 PMS contract | Todo | — | — | 3 | 02/12 | 0/6 | **No owner or reviewer.** |
 | #43 CP API mapping | Done | `mpe1903` | `ncpz` | 2 | 02/12 | 11/11 | Valid Done |
 | #44 Repository standards | Done | `ncpz` | `mpe1903`, `Vinhle1710` | 2 | 02/12 | 5/5 | Valid Done |
 
-**Result:** 6 of 6 Done issues have a complete DoD, so the invalid Done rate is 0% (TW-U02 target is under 10%). Three issues with deadlines (#2, #11 and #31) have no assignee or reviewer, which breaks TW-S03 and TW-M02. #5 and #6 are past their deadlines. Those five items need a team decision before the 02/12 internal freeze.
+**Result:** 6 of 6 Done issues have a complete DoD, so the invalid Done rate is 0% (TW-U02 target is under 10%). Three issues with deadlines (#2, #11 and #31) have no assignee or reviewer, which breaks TW-S03 and TW-M02. #5 and #6 are past their deadlines, and #12 has no independent reviewer. Those six items need a team decision before the 02/12 internal freeze.
 
 Vinh owns or co-owns 6 of the 14 M1 issues, and Hùng and Khôi do not own an M1 issue on the board. Under TW-S07, the owners of #2, #11 and #31 should be spread across the team.
+
+## Independent review check · 29 November 2026
+
+TW-M02 and the [repository standards](../Repository-Standards.md) require a teammate's approving review before a pull request merges. This table lists every merged pull request in the Team 19 repositories.
+
+| Pull request | Author | Merged by | Approved by | Finding |
+|---|---|---|---|---|
+| [customer #23](https://github.com/ISYS3462-Squad10HN/customer/pull/23) | `Vinhle1710` | `mpe1903` | `mpe1903` | Approved. Reverted in #35. |
+| [customer #35](https://github.com/ISYS3462-Squad10HN/customer/pull/35) | `mpe1903` | `mpe1903` | — | **No approval.** Revert of #23. |
+| [customer #36](https://github.com/ISYS3462-Squad10HN/customer/pull/36) | `mpe1903` | `mpe1903` | — | **No approval.** Re-land of the approved #23 content. |
+| [customer #37](https://github.com/ISYS3462-Squad10HN/customer/pull/37) | `mpe1903` | `ncpz` | `ncpz` | Approved |
+| [customer #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42) | `Vinhle1710` | `ncpz` | `s4045608`, `ncpz`, `khoile4058565`, `mpe1903` | Approved |
+| [customer #45](https://github.com/ISYS3462-Squad10HN/customer/pull/45) | `ncpz` | `ncpz` | `Vinhle1710`, `mpe1903` | Approved |
+| [customer #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47) | `khoile4058565` | `khoile4058565` | `mpe1903` | Approved |
+| [customer #48](https://github.com/ISYS3462-Squad10HN/customer/pull/48) | `mpe1903` | `mpe1903` | — | **No approval.** Meeting minutes. |
+| [customer #49](https://github.com/ISYS3462-Squad10HN/customer/pull/49) | `mpe1903` | `mpe1903` | — | **No approval.** Meeting minutes. |
+| [customer #51](https://github.com/ISYS3462-Squad10HN/customer/pull/51) | `khoile4058565` | `s4045608` | `s4045608` | Approved |
+| [api-contract #1](https://github.com/ISYS3462-Squad10HN/api-contract/pull/1) | `Vinhle1710` | `mpe1903` | — | **No formal approval.** `mpe1903` left a review before merging. |
+| [api-contract #5](https://github.com/ISYS3462-Squad10HN/api-contract/pull/5) | `Vinhle1710` | `ncpz` | `ncpz` | Approved |
+
+**Result:** 7 of 12 merged pull requests have an approving review from a teammate. Five were merged without one: #35, #36, #48 and #49 in `customer`, and #1 in `api-contract`. A teammate should review each of those after the fact and leave an approving review or comment that links back to this table. The same check also found that [api-contract #7](https://github.com/ISYS3462-Squad10HN/api-contract/pull/7) was merged without review by `Quang6574`, who is not in Team 19. Raise it with the Provider Portal team.

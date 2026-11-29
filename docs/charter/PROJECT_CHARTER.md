@@ -10,9 +10,9 @@ The [repository roster](../../README.md#team-members) identifies the five team m
 
 | Member | GitHub | M1 owner of | M1 reviewer of |
 |---|---|---|---|
-| Ngo Huy Hai Nam | `ncpz` | CP contract (#1, with Vinh), responsive UX (#9), repository and board standards (#44), teamwork evidence (#12) | Data models (#6), service boundaries (#5), backend C4 (#7), design report (#10), CP API mapping (#43) |
+| Ngo Huy Hai Nam | `ncpz` | CP contract (#1, with Vinh), responsive UX (#9), repository and board standards (#44), teamwork evidence (#12, with Phong) | Data models (#6), service boundaries (#5), backend C4 (#7), design report (#10), CP API mapping (#43) |
 | Le Pham Gia Vinh | `Vinhle1710` | CP contract (#1, with Nam), service boundaries (#5), data models (#6), backend C4 (#7), frontend C4 (#8), design report (#10) | Repository and board standards (#44) |
-| Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43) | CP contract (#1), roster (#3), data models (#6), backend C4 (#7), design report (#10), teamwork evidence (#12) |
+| Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43), teamwork evidence (#12, with Nam) | CP contract (#1), roster (#3), data models (#6), backend C4 (#7), design report (#10) |
 | Lê Khôi | `khoile4058565` | No M1 issue yet. Authored the responsive UX follow-up states ([PR #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47)) | Frontend C4 (#8), responsive UX (#9) |
 | Trần Quốc Hùng | `s4045608` | No M1 issue yet. Recorded the lecturer progress meeting reflection (#50) | The roster names him as data-model reviewer, but the board does not yet list him on #6 |
 
