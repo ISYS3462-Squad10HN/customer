@@ -6,15 +6,15 @@ Team 19, Squad 10. The charter deadline is **4 December 2026, 18:00 ICT**.
 Team 19 delivers the RoomScanner Customer Portal for Squad 10. Customers can find accommodation, book and pay, review stays, and receive Premium regional-event notifications. Japan and South Korea are the M2 operating countries. Provider Portal owns listings and reservations. The shared PMS supports cross-squad discovery and booking under a separate agreement.
 
 ## 2. Team and roles
-The [repository roster](../../README.md#team-members) identifies the five team members and their GitHub accounts. The table records each member's M1 responsibilities as assigned on the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) on 28 November 2026.
+The [repository roster](../../README.md#team-members) identifies the five team members and their GitHub accounts. The table records each member's M1 responsibilities as assigned on the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) on 29 November 2026.
 
 | Member | GitHub | M1 owner of | M1 reviewer of |
 |---|---|---|---|
 | Ngo Huy Hai Nam | `ncpz` | CP contract (#1, with Vinh), responsive UX (#9), repository and board standards (#44), teamwork evidence (#12) | Data models (#6), service boundaries (#5), backend C4 (#7), design report (#10), CP API mapping (#43) |
 | Le Pham Gia Vinh | `Vinhle1710` | CP contract (#1, with Nam), service boundaries (#5), data models (#6), backend C4 (#7), frontend C4 (#8), design report (#10) | Repository and board standards (#44) |
 | Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43) | CP contract (#1), roster (#3), data models (#6), backend C4 (#7), design report (#10), teamwork evidence (#12) |
-| Lê Khôi | `khoile4058565` | Responsive UX follow-up states ([PR #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47)) | Frontend C4 (#8), responsive UX (#9) |
-| Trần Quốc Hùng | `s4045608` | Lecturer progress meeting reflection (#50) | CP and squad data models (roster role) |
+| Lê Khôi | `khoile4058565` | No M1 issue yet. Authored the responsive UX follow-up states ([PR #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47)) | Frontend C4 (#8), responsive UX (#9) |
+| Trần Quốc Hùng | `s4045608` | No M1 issue yet. Recorded the lecturer progress meeting reflection (#50) | The roster names him as data-model reviewer, but the board does not yet list him on #6 |
 
 The owners of the charter (#2), interview traces (#11) and PMS contract (#31) are still to be agreed by the team.
 
