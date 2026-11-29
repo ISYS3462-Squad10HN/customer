@@ -27,7 +27,7 @@ This audit covers the Milestone 1 items on the [Customer Portal Project](https:/
 | Item | Status | Owner | Reviewer | Estimate | Deadline | DoD ticked | Finding |
 |---|---|---|---|---|---|---|---|
 | #1 CP contract | In Progress | `ncpz`, `Vinhle1710` | `mpe1903` | 5 | 02/12 | 5/12 | OK |
-| #2 Project Charter | Todo | `mpe1903` (team decision; not yet set on GitHub) | — | 3 | 03/12 | 2/6 | **No reviewer.** Set the assignee on GitHub. |
+| #2 Project Charter | Todo | — | — | 3 | 03/12 | 2/6 | **No owner or reviewer.** Minute #6 names Phong for the template transfer. |
 | #3 Roster | Done | `ncpz` | `mpe1903` | 1 | 28/11 | 3/3 | Valid Done |
 | #5 Service boundaries | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 28/11 | 3/5 | Due today |
 | #6 Data models | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 27/11 | 1/6 | **Overdue.** Agree a new date. |
@@ -36,11 +36,11 @@ This audit covers the Milestone 1 items on the [Customer Portal Project](https:/
 | #9 Responsive UX | Done | `ncpz` | `khoile4058565` | 3 | 27/11 | 4/4 | Valid Done |
 | #10 Design report | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 02/12 | 0/7 | OK |
 | #11 Interview traces | Todo | — | — | 3 | 03/12 | 0/5 | **No owner or reviewer.** Minute #6 names Khôi for the rehearsal. |
-| #12 Teamwork evidence | In Progress | `mpe1903` (team decision; GitHub still shows `ncpz`) | `mpe1903` | 3 | 04/12 | see issue | **Owner is also the reviewer.** Pick another reviewer and update the assignee. |
+| #12 Teamwork evidence | In Progress | `ncpz` | `mpe1903` | 3 | 04/12 | see issue | OK |
 | #31 PMS contract | Todo | — | — | 3 | 02/12 | 0/6 | **No owner or reviewer.** |
 | #43 CP API mapping | Done | `mpe1903` | `ncpz` | 2 | 02/12 | 11/11 | Valid Done |
 | #44 Repository standards | Done | `ncpz` | `mpe1903`, `Vinhle1710` | 2 | 02/12 | 5/5 | Valid Done |
 
-**Result:** 6 of 6 Done issues have a complete DoD, so the invalid Done rate is 0% (TW-U02 target is under 10%). #11 and #31 have deadlines but no assignee or reviewer, and #2 has no reviewer, which breaks TW-S03 and TW-M02. #12 needs a reviewer other than its owner. #6 is past its deadline. These items need fixing before the 02/12 internal freeze.
+**Result:** 6 of 6 Done issues have a complete DoD, so the invalid Done rate is 0% (TW-U02 target is under 10%). Three issues with deadlines (#2, #11 and #31) have no assignee or reviewer, which breaks TW-S03 and TW-M02. #6 is past its deadline. Those four items need a team decision before the 02/12 internal freeze.
 
-Vinh owns or co-owns 6 of the 14 M1 issues, and Hùng and Khôi do not own an M1 issue on the board. Under TW-S07, the owners of #11 and #31 should be spread across the team.
+Vinh owns or co-owns 6 of the 14 M1 issues, and Hùng and Khôi do not own an M1 issue on the board. Under TW-S07, the owners of #2, #11 and #31 should be spread across the team.
