@@ -2,11 +2,21 @@
 
 Team 19, Squad 10. The charter deadline is **4 December 2026, 18:00 ICT**.
 
+The official Canvas form is [`Team19_Project_Charter.docx`](Team19_Project_Charter.docx). It carries the same content as this page, laid out in the template's fields. Member signatures go on the form itself.
+
 ## 1. Project summary
 Team 19 delivers the RoomScanner Customer Portal for Squad 10. Customers can find accommodation, book and pay, review stays, and receive Premium regional-event notifications. Japan and South Korea are the M2 operating countries. Provider Portal owns listings and reservations. The shared PMS supports cross-squad discovery and booking under a separate agreement.
 
 ## 2. Team and roles
-The [repository roster](../../README.md#team-members) identifies the five team members and their GitHub accounts. Nam and Vinh own the CP contract work. Vinh owns the architecture, model, diagrams and report items assigned on the team board.
+The [repository roster](../../README.md#team-members) identifies the five team members and their GitHub accounts. Vinh is the team representative. The table lists the M1 work each member owns or reviews on the team board as of 30 November 2026.
+
+| Member | GitHub | M1 responsibilities |
+|---|---|---|
+| Ngo Huy Hai Nam | `ncpz` | Repository and board standards (#44); CP contract co-owner (#1); PMS contract with the partner squad (#31); teamwork evidence and submission audit (#12) |
+| Le Pham Gia Vinh | `Vinhle1710` | Team representative; service boundaries (#5), data models (#6), backend and frontend C4 views (#7, #8) and design report (#10); CP contract co-owner (#1) |
+| Tran Minh Phong | `mpe1903` | CP API mapping to the squad contract (#43); this charter (#2); teamwork evidence co-owner (#12) |
+| Le Khoi | `khoile4058565` | Responsive UX states (PR #47); M1 design evidence and interview walkthrough (PR #52, #11) |
+| Tran Quoc Hung | `s4045608` | Independent reviewer of the M1 design and data models (PR #42); lecturer progress meeting reflection (#50) |
 
 Each member contributes recognisable work or substantive review to the data model, architecture, UX/UI, technical report and applicable development work (TW-S07). At sprint planning, the team agrees each member's tasks, time commitment and reviewer. Raise missed commitments at the stand-up and use the course's escalation procedure when needed.
 
@@ -26,12 +36,26 @@ Integration: Kafka request/reply (INT-U01…U03) for applicable exchanges. Each 
 | week before each milestone | lecturer retrospective session |
 | 2027-01-13 18:00 | **Milestone 2** — implementation + deployment + final ZIP on GitHub |
 
+Sprint plan (Week 1 starts 26 October 2026):
+
+| Sprint | Goals |
+|---|---|
+| Sprint 1 (W2–W3, 2–15 Nov) | Set up the board, repository, roster and squad channels. Draft the data model, system context and container-level architecture. |
+| Sprint 2 (W4–W5, 16–29 Nov) | Merge the API contract baseline by 20 Nov. Agree the M1 design: C4 views, data models, service boundaries and responsive UX (PR #42, #47). Resolve review findings and record the PMS contract (#31). |
+| Week 6 (30 Nov–4 Dec) | Freeze the report, data model and diagrams on 2 Dec. Verify against the requirements, collect signatures and the contribution declaration. Aim to submit on 3 Dec before 17:00. |
+| Sprint 3 (W7–W8) | Bootstrap the monorepo and CI (#32). Identity and profile (#14). Search and room details (#15). |
+| Sprint 4 (W9–W10) | Booking and sandbox payment with escrow. Reviews and rating statistics (#17). Premium membership and events (#16). |
+| Final sprint (to 13 Jan 2027) | PP and PMS integration with labelled mocks. Deployment and end-to-end tests. Demo rehearsal and the M2 ZIP. |
+
 ## 5. Communication and workflow
-- The [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) tracks work through Product Backlog, Sprint Backlog, In-Progress, Review, Staging, Deployment and Done. Documentation holds meeting records. M1 design work is exempt from Deployment.
+- At least two online stand-ups per week (Did / Do / Blocks); daily progress updates in the team chat; decisions recorded on GitHub issues and PRs.
+- Members reply to a team request within 24 hours on working days.
+- Changes reach `main` only through a PR with one approving independent reviewer, using regular merges.
+- The [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) tracks work through Product Backlog, Sprint Backlog, In-Progress, Review, Staging, Deployment and Done. Documentation holds meeting records. M1 design work is exempt from Deployment.
 - Task discipline: assignee + deadline + effort estimate + DoD checklist from Sprint Backlog onward (TW-S03/U01); reviewer alongside owner (TW-M02); invalid Done tasks < 10% (TW-U02).
 - Stand-up minutes uploaded to the board within 24 h (TW-S04).
 - Sprint retrospective/review at each sprint end (TW-S05); lecturer session the week before each milestone.
-- Non-contributing members: re-task within 48 h, then escalate to Course Coordinator (TW-S07).
+- Missed commitments: raise at the next stand-up and re-task with a small task due within 48 h, then escalate to the Course Coordinator (TW-S07).
 
 ## 6. Quality attributes (M1-P03 targets)
 Maintainability, extensibility, resilience, scalability, security, performance — the design must present 2 advantages and 2 limitations per quality with concrete RoomScanner examples.
@@ -54,4 +78,4 @@ I approve the Team 19 charter draft at [the reviewed revision](https://github.co
 
 **Typed signature:** Ngo Huy Hai Nam (`ncpz`) · 29 November 2026 (ICT)
 
-This records Nam’s approval of this draft only. Each other member records their own approval. The final Canvas charter form and its member signatures are tracked separately in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
+This records Nam’s approval of that earlier draft only; it does not cover the official form or the changes made on 30 November. Each other member records their own approval. The final Canvas charter form and its member signatures are tracked separately in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
