@@ -1,6 +1,6 @@
 # Customer Portal wireframes
 
-Team 19 M1 review for [issue #9](https://github.com/ISYS3462-Group10HN/customer/issues/9). These layouts use Tokyo and Seoul as demo locations. The [frontend C4 views](C4-Views.md) describe the reusable behaviour behind the screens.
+Team 19 M1 review for [issue #9](https://github.com/ISYS3462-Group10HN/customer/issues/9). The local layouts use Tokyo and Seoul. The cross-squad fixture uses Hanoi. The [frontend C4 views](C4-Views.md) describe the reusable behaviour behind the screens.
 
 ## Search and room selection
 
@@ -32,31 +32,64 @@ Mobile
 
 Selecting a provider opens its room list. Show the room name, photos, classification, availability for the selected dates, nightly price and applicable Premium discount. The room detail carries the selection into checkout. On mobile, filters open in a dialog that restores focus to the Filters button when closed. The search retains applied filters in the URL and offers a keyboard-accessible Load more action alongside viewport-triggered paging.
 
-### Partial search results
+### Cross-squad city search
 
-Label listings with their source when the agreed cross-squad feed is available, for example **RoomScanner** or **Partner squad**. Keep the corresponding source-qualified listing ID with the selection when opening room details or starting checkout. With a PMS outage and successful local search, retain the local results and show a notice with a partner retry. If local search returns zero matches during that outage, say **No local matches. Partner listings are temporarily unavailable**. Reserve **No matches** for a completed search with no matches, and show a separate retryable error if local search cannot complete. A stale reply cannot overwrite a newer search or add cards from a previous filter set.
+For the M1 walkthrough, use the proposed single-source design from [story #40](https://github.com/ISYS3462-Squad10HN/customer/issues/40) and [API contract PR #8](https://github.com/ISYS3462-Squad10HN/api-contract/pull/8). Keep one RoomScanner search, detail and checkout experience. Discovery routes by the validated city code: Japan and South Korea use local Provider Portal, while Vietnam and Thailand use PMS. Ownership stays internal. A fresh room link carries `cityCode`, the original `providerId` and `roomId`. The route resolves from the configured market even with an empty Discovery cache. A catalogue “from” price is indicative. Checkout verifies stay availability and the current quote with the owner before asking the customer to pay.
 
 ```text
 Desktop
-+----------------------------------------------------------------------+
-| Tokyo results                          [Edit search] [Filters]       |
-| Partner listings unavailable.         [Retry partner listings]       |
-| Local results are still available.                                   |
-| Hotel card · Hotel · RoomScanner                  [View rooms]       |
-+----------------------------------------------------------------------+
+Rooms returned by search
++-------------------------------------------------------------------+
+| Hanoi · 12–15 Jan · 2 guests      [Edit search] [Filters]         |
+| Rooms in Hanoi                                                    |
+| [Twin room]  From USD 50                          [View room]     |
++-------------------------------------------------------------------+
+
+Successful search with no matches
++-------------------------------------------------------------------+
+| Hanoi · 12–15 Jan · 2 guests      [Edit search] [Filters]         |
+| No rooms found.                                                   |
+| Try changing your dates or filters.                [Edit search]  |
++-------------------------------------------------------------------+
+
+Search temporarily unavailable
++-------------------------------------------------------------------+
+| Hanoi · 12–15 Jan · 2 guests      [Edit search] [Filters]         |
+| Couldn’t load rooms right now. Try again.              [Retry]    |
++-------------------------------------------------------------------+
 
 Mobile
-+--------------------------------------+
-| Tokyo results                        |
-| Partner listings unavailable.        |
-| Local results are still available.   |
-| [Retry partner listings]             |
-| Hotel card · Hotel · RoomScanner     |
-| [View rooms]                         |
-+--------------------------------------+
+Rooms returned by search
++-------------------------------------+
+| Hanoi · 12–15 Jan · 2 guests        |
+| [Edit] [Filters]                    |
+| Rooms in Hanoi                      |
+| Twin room · From USD 50             |
+| [View room]                         |
++-------------------------------------+
+
+Successful search with no matches
++-------------------------------------+
+| Hanoi · 12–15 Jan · 2 guests        |
+| [Edit] [Filters]                    |
+| No rooms found.                     |
+| Try changing your dates or filters. |
+| [Edit search]                       |
++-------------------------------------+
+
+Search temporarily unavailable
++-------------------------------------+
+| Hanoi · 12–15 Jan · 2 guests        |
+| [Edit] [Filters]                    |
+| Couldn’t load rooms right now.      |
+| Try again.                          |
+| [Retry]                             |
++-------------------------------------+
 ```
 
-This is a design state for [cross-squad story #40](https://github.com/ISYS3462-Group10HN/customer/issues/40). The source and partial-result signals depend on the [two-squad PMS agreement #31](https://github.com/ISYS3462-Group10HN/customer/issues/31).
+A completed search with zero matches returns HTTP 200 and shows **No rooms found**. A required-source timeout or outage returns HTTP 503 (`SEARCH_UNAVAILABLE`) and shows the generic **Retry** state. Retry preserves the city, dates and filters and requests the same source. An old reply cannot replace a newer search. The customer sees the same room cards and status messages on either route, with a single result set.
+
+Use the [Hanoi fixture](https://github.com/ISYS3462-Squad10HN/api-contract/blob/b2c5f78eae9412f4d8f2db5bd254612afaf5f30b/API%20contracts/search-routing-acceptance.md) for rehearsal. Cross-squad sign-off and the live quote path are pending in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31). Label any contract-compatible mock. [#53](https://github.com/ISYS3462-Squad10HN/customer/issues/53) tracks the proposed interactive timeout.
 
 ## Checkout and booking status
 
@@ -152,7 +185,7 @@ Keep status changes available as text and announce asynchronous changes to assis
 | Screen | Main flow | Loading, empty, validation and error states |
 |---|---|---|
 | Account and profile | Choose email/phone login or Google sign-in. Registration prompts for the required fields, and profile supports residence changes and avatar updates. | Inline field errors, activation required, temporary login outage, session refresh, save/migration progress and avatar failure. |
-| Search and room detail | Search by city, keyword, room type and amenities. Choose available room and dates. | Initial skeleton, empty results, stale page discarded after filter change, local search unavailable with retry, partial results during a PMS outage, room no longer available at checkout. |
+| Search and room detail | Search by city, keyword, room type and amenities. Choose available room and dates. | Initial skeleton, empty results, stale page discarded after filter change, temporarily unavailable search with retry, room no longer available at checkout. |
 | Checkout and trips | Confirm traveller counts, price and payment before requesting the room. View approval, cancellation and refund outcome. | Invalid room count, quote changed, payment declined, payment or booking status check, provider rejection, refund pending or failed. |
 | Reviews | Open an eligible stay, enter independent Overall and category scores, choose matching feedback options, then submit, edit or archive. | Too early or cancelled stay, invalid score or comment length, no reviews yet, archive confirmation and retry. |
 | Premium, events and inbox | Show Premium purchase and expiry. Eligible users favourite an event and open suggestions or the city search link. Admin can maintain regional events. | Payment failure, locked event, empty favourites, expired membership, no suggestions, stream reconnect and inbox fallback, event date validation. |
@@ -166,7 +199,7 @@ Use both desktop and mobile for these Milestone 1 design walkthroughs. The same 
 | Scenario | Expected result on desktop and mobile | Requirement and test tracker |
 |---|---|---|
 | Filter by city, room type and amenities, then page while changing a filter | Initial load has a loading state. Both layouts show classifications and open the correct room details. Changing filters discards old replies. **Load more** remains keyboard operable and cannot duplicate cards. Completed searches with zero matches show an empty state. Closing mobile filters restores focus. | CP-SEARCH-S01–S03, M02–M03, FE-U01–U02 · [#22](https://github.com/ISYS3462-Group10HN/customer/issues/22) |
-| Search with local and partner matches, then make the partner feed unavailable | Available results carry source labels. During a PMS outage, local matches remain usable with a notice and retry. With zero local matches during the outage, the display still identifies incomplete coverage. A local search failure gets an error state. | Customer Portal SRS §1, BE-U09 · [#31](https://github.com/ISYS3462-Group10HN/customer/issues/31), [#40](https://github.com/ISYS3462-Group10HN/customer/issues/40) |
+| Search Hanoi, open a bookmarked room in a fresh session, then try empty and timeout responses | Render one RoomScanner result set and resolve the bookmarked room from the city and original IDs. Show a completed empty `200` as **No rooms found**. Show `503 SEARCH_UNAVAILABLE` as a generic retry with the original criteria. Recheck live availability and the price with the owner before charging. | Customer Portal SRS §1, BE-U09 · [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31), [#40](https://github.com/ISYS3462-Squad10HN/customer/issues/40), [#53](https://github.com/ISYS3462-Squad10HN/customer/issues/53) |
 | Enter invalid room quantity, then let Premium expire after a valid quote | Inline validation explains the quantity rule. The replacement quote shows previous and revised amounts, currency and the removed discount. Declining prevents payment. Accepting updates checkout before the customer pays. | CP-BOOK-S02, CP-MONEY-M01, PP-DISCOUNT-S01–S02 · [#27](https://github.com/ISYS3462-Group10HN/customer/issues/27) |
 | Lose a payment response or booking reply and reopen Trips | While capture is uncertain, no booking is sent. After verified capture, an unknown booking result shows a status check. A known pending reservation shows **Awaiting provider approval**. A definitive payment decline shows the cause and sends no booking. Returning to Trips resumes status for the same order without a duplicate charge or reservation. | CP-MONEY-M01, U01–U02 · [#27](https://github.com/ISYS3462-Group10HN/customer/issues/27), [#28](https://github.com/ISYS3462-Group10HN/customer/issues/28) |
 | Request cancellation for an eligible booking | Show **Cancellation requested** while the current reservation status remains visible. If PP declines, show the reason and preserve the reservation. If PP accepts, show cancellation and the actual refund status separately. | CP-MONEY-M02–M03, U02–U03 · [#28](https://github.com/ISYS3462-Group10HN/customer/issues/28) |
