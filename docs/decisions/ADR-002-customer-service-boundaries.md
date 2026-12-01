@@ -20,6 +20,22 @@ The original scaffold separated booking coordination, payment and a partner adap
 
 Place partner and payment adapters in the service that owns the use case. Kafka carries inter-service traffic. Each service owns its durable data and connection configuration. The gateway routes REST using Eureka. Keep deployment consistent with the [C4 views](../design/C4-Views.md).
 
+## Alternatives considered
+
+| Option | Benefit | Cost and decision |
+|---|---|---|
+| One deployable CP application with internal modules | Fewer deployments; a booking and its payment record could share a local transaction. | Search, checkout and reviews would share a release and failure boundary. It would not demonstrate independently deployable business services for the Ultimo target. Not selected. |
+| Separate booking coordinator, payment service and shared partner adapter (original scaffold) | Payment processing or partner integration could be deployed independently. | A checkout would cross another CP service boundary to record its payment state. A shared adapter would also couple unrelated booking, search and event workflows to one release. Not selected for the proposed scope. |
+| Five business services, with adapters owned by the calling use case (proposed) | Commerce can record its order, payment attempt and outbox together; Discovery can scale search without scaling checkout. | Commerce couples booking and Premium availability. Each service that calls PP must handle its own retries and correlation against the shared contract. Stripe and PP operations are **not** part of the local transaction. |
+
+## How to check the boundary
+
+- **Booking:** Commerce calls Stripe over HTTPS and sends booking requests to PP over Kafka after verified capture. PP owns the inventory decision; an uncertain outcome stays pending while Commerce reconciles using the original order ID. A timeout does not justify another charge.
+- **Discovery and engagement:** Discovery owns search orchestration, not partner inventory. Regional Engagement owns favourites and notifications; PP supplies recommendations. Neither is an alternate owner of Commerce payment state.
+- **Partner readiness:** Use the [CP–PP integration decisions](../design/CP-PP-Integration-Decisions.md) for wire-level responsibilities and the real/mock boundary. The [separate PMS agreement](https://github.com/ISYS3462-Squad10HN/customer/issues/31) does not turn PMS into a CP microservice. The [interactive PMS timeout check](https://github.com/ISYS3462-Squad10HN/customer/issues/53) tracks the time budget separately; this ADR does not set one.
+
+Compare the above with the [design report](../design/Design-Report.md), [C4 views](../design/C4-Views.md) and [CP data ownership](../design/Customer-Data-Model.md). Peer review of this comparison is still required before changing the ADR status.
+
 ## Consequences
 
 Commerce can persist an order, payment attempt and outbox record in one local transaction. Provider reservations and sandbox charges still need idempotency and reconciliation across systems. A Commerce outage affects both bookings and Premium purchase. Discovery can scale independently and retain a short-lived projection of public search results. Reviews can query only the shards needed for a statistics request.
