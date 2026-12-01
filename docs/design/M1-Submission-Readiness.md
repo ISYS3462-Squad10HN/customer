@@ -8,7 +8,7 @@ Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [C
 | UX and interview | [Wireframes](UX-Wireframes.md), [interview walkthrough](Interview-Walkthrough.md) |
 | Charter and contribution declaration | [Team charter](../charter/PROJECT_CHARTER.md), [Canvas charter form](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1), [Canvas declaration form](https://rmit.instructure.com/courses/181252/files/56375699?wrap=1) |
 | Squad integration | [Logical data model](Squad-Data-Model.md), [CP–PP contract baseline](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [PMS coordination record](https://github.com/ISYS3462-Group10HN/customer/issues/31) |
-| Teamwork | [Meeting evidence and open TW-S04 checks](../Meeting%20Minute/README.md) · [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) |
+| Teamwork | [Stand-up records #61–#66](https://github.com/ISYS3462-Squad10HN/customer/issues?q=label%3Astandup) (Project **Documentation**) · [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) |
 
 ## GitHub contribution evidence
 
@@ -31,7 +31,7 @@ This is a **dated snapshot** of the [Customer Portal Project](https://github.com
 | Item | Status | Owner | Reviewer | Estimate | Deadline | DoD ticked | Finding (29 Nov) |
 |---|---|---|---|---|---|---|---|
 | #1 CP contract | In Progress | `ncpz`, `Vinhle1710` | `mpe1903` | 5 | 02/12 | 5/12 | OK |
-| #2 Project Charter | Todo | — | — | 3 | 03/12 | 2/6 | **No owner or reviewer.** Minute #6 names Phong for the template transfer; still open (see follow-ups below). |
+| #2 Project Charter | Todo | — | — | 3 | 03/12 | 2/6 | **No owner or reviewer.** [Minute #6](https://github.com/ISYS3462-Squad10HN/customer/issues/66) names Phong for the template transfer; still open (see follow-ups below). |
 | #3 Roster | Done | `ncpz` | `mpe1903` | 1 | 28/11 | 3/3 | Done; see Done-row verification below. |
 | #5 Service boundaries | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 28/11 | 3/5 | **Overdue** since 28/11. Agree a new date. |
 | #6 Data models | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 27/11 | 1/6 | **Overdue.** Agree a new date. |
@@ -39,7 +39,7 @@ This is a **dated snapshot** of the [Customer Portal Project](https://github.com
 | #8 Frontend C4 | Done | `Vinhle1710` | `khoile4058565` | 3 | 27/11 | 4/4 | Done; see Done-row verification below. |
 | #9 Responsive UX | Done | `ncpz` | `khoile4058565` | 3 | 27/11 | 4/4 | Done; see Done-row verification below. |
 | #10 Design report | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 02/12 | 0/7 | OK |
-| #11 Interview traces | Todo | — | — | 3 | 03/12 | 0/5 | **No owner or reviewer.** Minute #6 names Khôi for the rehearsal; still open (see follow-ups below). |
+| #11 Interview traces | Todo | — | — | 3 | 03/12 | 0/5 | **No owner or reviewer.** [Minute #6](https://github.com/ISYS3462-Squad10HN/customer/issues/66) names Khôi for the rehearsal; still open (see follow-ups below). |
 | #12 Teamwork evidence | In Progress | `ncpz`, `mpe1903` | `mpe1903` | 3 | 04/12 | see issue | **Independent reviewer still open.** The named reviewer is also an owner; a reviewer who is not an owner is still needed. |
 | #31 PMS contract | Todo | — | — | 3 | 02/12 | 0/6 | **No owner or reviewer.** Still open (see follow-ups below). |
 | #43 CP API mapping | Done | `mpe1903` | `ncpz` | 2 | 02/12 | 11/11 | Done; see Done-row verification below. |
@@ -72,6 +72,7 @@ Each line names the change since the snapshot, as of 1 December 2026. "Issue ass
 - **#31 PMS contract.** Issue assigned to `ncpz`. The joint contract and an independent reviewer who is not the owner are both still open. The first partner-squad reply arrived on 29 Nov; that unblocks engagement but does not close the owner-reviewer decision.
 - **#11 Interview traces.** Issue remains unassigned. Minute #6 names Khôi for the rehearsal, which is a stand-up action rather than an assignment.
 - **#12 Teamwork evidence.** Issue assigned to `ncpz`, `Vinhle1710` and `mpe1903`. It still needs a reviewer who is not an owner, so it does not yet meet TW-M02.
+- **Stand-up records (TW-S04).** On 1 December the six PDF minutes were moved onto the Project board as [stand-up issues #61–#66](https://github.com/ISYS3462-Squad10HN/customer/issues?q=label%3Astandup) in the **Documentation** stage, and the `docs/Meeting Minute/` folder was removed. The PDFs record decisions and action items only, so each issue marks Did and Blocks as not recorded until members confirm. Filing them on 1 December does not establish the original 24-hour filing for those meetings. Minute #6's time (17:30–18:30 ICT) is confirmed by Phong only; the corrected PDF stays linked from [#66](https://github.com/ISYS3462-Squad10HN/customer/issues/66).
 
 **Merges since the snapshot.** Three Team 19 PRs merged after 29 November:
 
