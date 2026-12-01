@@ -197,6 +197,8 @@ Every service, database and cache runs in Docker, one Compose stack per machine.
 
 Inside two backend services and two frontend components. Containers outside the one being shown appear as plain boxes.
 
+The direct arrows to Provider Portal in the component views are logical publisher-to-consumer relationships. Their transport remains Kafka; they do not introduce a direct HTTP connection. Broker placement is shown in the backend container and deployment views.
+
 ## Backend 1: Commerce service
 
 Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. Commerce also recovers funds already transferred to the hotel and follows up on any failed reversal; PP only decides whether a release or refund is due. Any bank payout is a separate step. Final partner payloads are tracked in #1.
@@ -245,14 +247,13 @@ flowchart TB
   OH -->|"Execute PP-authorised release or refund"| PAY
   OH -->|"Persist PP outcome and settlement status"| REPO
   PPA -->|"Record request and reconciliation state"| REPO
-  PPA -->|"Send booking requests and reconcile by order ID · Kafka"| K
+  PPA -->|"Local quotes, booking and cancellation requests · Kafka"| PP
   REPO -->|"Read and write Commerce records · JDBC"| DB
   OB -->|"Read pending outbox and mark publication · JDBC"| DB
   OB -->|"Publish booking and membership events · Kafka"| K
-  K -->|"Deliver booking-outcome · Kafka"| OH
   PA -->|"Call sandbox gateway · HTTPS"| STRIPE
-  K -->|"Deliver booking requests · Kafka"| PP
-  PP -->|"Publish booking replies and outcomes · Kafka target"| K
+  PP -->|"Local correlated replies · Kafka"| PPA
+  PP -->|"Local booking outcomes and decisions · Kafka"| OH
   K -->|"Deliver booking and membership events · Kafka"| EN
 ```
 
@@ -305,8 +306,8 @@ flowchart TB
   EC -->|"Recalculate bonus due date on material edits"| SCH
   SCH -->|"Store or supersede the scheduled job"| REPO
   JOB -->|"Load eligible jobs and enqueue request"| REPO
-  JOB -->|"Publish event-suggestion.request via outbox · Kafka"| K
-  K -->|"Deliver event-suggestion.reply · Kafka"| SC
+  JOB -->|"Event-suggestion request via outbox · Kafka"| PP
+  PP -->|"Correlated event-suggestion reply · Kafka"| SC
   SC -->|"Correlate reply and recheck recipient"| RC
   RC -->|"Check current entitlement"| ENT
   RC -->|"Read current favourite and schedule"| REPO
@@ -315,8 +316,6 @@ flowchart TB
   NC -->|"Read inbox and subscribe to live updates"| NS
   NS -->|"Send configured email · SMTP"| MAIL
   REPO -->|"Persist events, favourites and inbox · JDBC"| DB
-  K -->|"Deliver event and market code · Kafka"| PP
-  PP -->|"Publish correlated suggestions · Kafka target"| K
   CO -->|"Publish membership and booking events · Kafka"| K
   K -->|"Deliver membership changes · Kafka"| ENT
 ```
