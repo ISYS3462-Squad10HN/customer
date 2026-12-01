@@ -35,4 +35,11 @@ Logical relationships across subsystem boundaries use shared identifiers. The op
 | CP Event and Favourite, Regional Engagement | event and favourite IDs, country and market code, dates, customer ID, revision | PP receives the event market and replies with qualifying providers. CP uses the same market in the search link. |
 | PP PMS Subscription and shared listing | subscription, provider and origin listing IDs, active period, external source, country and market code | Associate records with originating squad. Validate authorisation and source-of-truth ownership before reading or booking cross-squad listings. |
 
+
+### Cross-squad boundary under review
+
+For the proposed M1 flow, Discovery contacts PMS directly for a cross-squad market. The owning portal remains authoritative for its listing, current availability and quote. Provider PMS subscription determines cross-platform publication and access; customer Premium membership is a separate Customer Portal entitlement.
+
+A room link retains the selected market and the original provider and room identifiers. A cached listing does not prove that the provider is still entitled to share it. Rating Sharing ownership and permitted fields, booking outcomes and the final cross-squad payloads remain open under [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
+
 Each portal treats partner-issued IDs as opaque. The shared contract defines the exchange payloads for inventory reservation, settlement reporting and rating eligibility.
