@@ -26,35 +26,51 @@ This is a **dated snapshot** of the [Customer Portal Project](https://github.com
 
 **Scope.** Customer Portal issues only (14 items). The tracker in [#12](https://github.com/ISYS3462-Squad10HN/customer/issues/12) counts seven Done tasks including [api-contract #4](https://github.com/ISYS3462-Squad10HN/api-contract/pull/4); that cross-repository item is not counted here. API Contract and Provider Portal items belong in the squad-level TW-S03 tally, not this one.
 
-**"DoD ticked" is a count of ticks on the issue, not a verification.** It records how many Definition-of-Done checkboxes the owner had ticked on 29 Nov. Verified evidence is the linked PR, commit or document; see the per-issue trail on the board.
+**"DoD ticked" is a count of ticks on the issue, not a verification.** It records how many Definition-of-Done checkboxes the owner had ticked on 29 Nov. Verified evidence is the linked PR, commit or document; see the Done-row verification table below.
 
 | Item | Status | Owner | Reviewer | Estimate | Deadline | DoD ticked | Finding (29 Nov) |
 |---|---|---|---|---|---|---|---|
 | #1 CP contract | In Progress | `ncpz`, `Vinhle1710` | `mpe1903` | 5 | 02/12 | 5/12 | OK |
 | #2 Project Charter | Todo | — | — | 3 | 03/12 | 2/6 | **No owner or reviewer.** Minute #6 names Phong for the template transfer; still open (see follow-ups below). |
-| #3 Roster | Done | `ncpz` | `mpe1903` | 1 | 28/11 | 3/3 | Valid Done (DoD ticks match the merged roster entries). |
+| #3 Roster | Done | `ncpz` | `mpe1903` | 1 | 28/11 | 3/3 | Done; see Done-row verification below. |
 | #5 Service boundaries | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 28/11 | 3/5 | **Overdue** since 28/11. Agree a new date. |
 | #6 Data models | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 27/11 | 1/6 | **Overdue.** Agree a new date. |
-| #7 Backend C4 | Done | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 27/11 | 4/4 | Valid Done (DoD ticks match the merged C4 views). |
-| #8 Frontend C4 | Done | `Vinhle1710` | `khoile4058565` | 3 | 27/11 | 4/4 | Valid Done (DoD ticks match the merged C4 views). |
-| #9 Responsive UX | Done | `ncpz` | `khoile4058565` | 3 | 27/11 | 4/4 | Valid Done (DoD ticks match the merged UX states). |
+| #7 Backend C4 | Done | `Vinhle1710` | `ncpz`, `mpe1903` | 3 | 27/11 | 4/4 | Done; see Done-row verification below. |
+| #8 Frontend C4 | Done | `Vinhle1710` | `khoile4058565` | 3 | 27/11 | 4/4 | Done; see Done-row verification below. |
+| #9 Responsive UX | Done | `ncpz` | `khoile4058565` | 3 | 27/11 | 4/4 | Done; see Done-row verification below. |
 | #10 Design report | In Progress | `Vinhle1710` | `ncpz`, `mpe1903` | 5 | 02/12 | 0/7 | OK |
 | #11 Interview traces | Todo | — | — | 3 | 03/12 | 0/5 | **No owner or reviewer.** Minute #6 names Khôi for the rehearsal; still open (see follow-ups below). |
 | #12 Teamwork evidence | In Progress | `ncpz`, `mpe1903` | `mpe1903` | 3 | 04/12 | see issue | **Independent reviewer still open.** The named reviewer is also an owner; a reviewer who is not an owner is still needed. |
 | #31 PMS contract | Todo | — | — | 3 | 02/12 | 0/6 | **No owner or reviewer.** Still open (see follow-ups below). |
-| #43 CP API mapping | Done | `mpe1903` | `ncpz` | 2 | 02/12 | 11/11 | Valid Done (DoD ticks match [PR #37](https://github.com/ISYS3462-Squad10HN/customer/pull/37)). |
-| #44 Repository standards | Done | `ncpz` | `mpe1903`, `Vinhle1710` | 2 | 02/12 | 5/5 | Valid Done (DoD ticks match [PR #45](https://github.com/ISYS3462-Squad10HN/customer/pull/45)). |
+| #43 CP API mapping | Done | `mpe1903` | `ncpz` | 2 | 02/12 | 11/11 | Done; see Done-row verification below. |
+| #44 Repository standards | Done | `ncpz` | `mpe1903`, `Vinhle1710` | 2 | 02/12 | 5/5 | Done; see Done-row verification below. |
 
-**Snapshot result (29 Nov):** 6 of 6 Done Customer Portal issues have a complete DoD tick count, so the invalid Done rate is 0% on this scope (TW-U02 target is under 10%). Three issues with deadlines (#2, #11 and #31) have no assignee or reviewer, which breaks TW-S03 and TW-M02. #5 and #6 are past their deadlines, and #12 has no independent reviewer.
+### Done-row verification · 29 November
+
+Each row names the DoD items I checked against the linked artefact. Where I could not verify a DoD item from the artefact, it is listed under "Still needs verification" rather than treated as a pass.
+
+| Done issue | DoD items | Linked evidence | Verified against the evidence | Still needs verification |
+|---|---|---|---|---|
+| #3 Roster | 3 | [Merged README roster section](https://github.com/ISYS3462-Squad10HN/customer/blob/main/README.md#team-members--name--github-username-mapping-tw-e01), [PR #42 roster approval](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6069644121) | Full names, GitHub accounts and roles in the README; roster independently reviewed and merged in PR #42. | Spot-check the roster GitHub accounts against each member's confirmed handle in Minute #6 once attendees confirm. |
+| #7 Backend C4 | 4 | [`C4-Views.md`](https://github.com/ISYS3462-Squad10HN/customer/blob/main/docs/design/C4-Views.md), [PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42) and [Phong's approval](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6069644121) | One backend container and two backend component diagrams at the correct C4 abstraction; versioned diagrams linked with independent review. | The shared payment and PMS interfaces remain tracked in #1 and #31, so the "align service boundaries, data ownership, contract and deployment map" item is only partially evidenced here; close it when #1 and #31 land. |
+| #8 Frontend C4 | 4 | [`C4-Views.md` frontend section](https://github.com/ISYS3462-Squad10HN/customer/blob/main/docs/design/C4-Views.md#frontend-container-diagram), [Khôi's frontend approval](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6069418114) | Frontend container with Room Discovery and headless paged results components, responsibilities/technologies/comms labelled; versioned diagrams linked with independent review. | None against the evidence shown; "align with the backend contract" rests on #1. |
+| #9 Responsive UX | 4 | [`UX-Wireframes.md`](https://github.com/ISYS3462-Squad10HN/customer/blob/main/docs/design/UX-Wireframes.md), [`Requirements-Coverage.md`](https://github.com/ISYS3462-Squad10HN/customer/blob/main/docs/design/Requirements-Coverage.md), [PR #47](https://github.com/ISYS3462-Squad10HN/customer/pull/47) and [Phong's approval](https://github.com/ISYS3462-Squad10HN/customer/pull/47#pullrequestreview-6084575764) | Desktop and mobile wireframes; success / loading / empty / validation / error states; headless behaviour mapped to FE-L01–L05 and FE-U01–U02; independent review and hosted link check linked. | None against the evidence shown. |
+| #43 CP API mapping | 11 | [PR #37](https://github.com/ISYS3462-Squad10HN/customer/pull/37) and its [`ncpz` approval](https://github.com/ISYS3462-Squad10HN/customer/pull/37#pullrequestreview-6068838182) | CP API reference mapped to the squad contract and gaps recorded; merged with an approving independent review. | Keep the gap list open until #1 closes and the contract version is final. |
+| #44 Repository standards | 5 | [PR #45](https://github.com/ISYS3462-Squad10HN/customer/pull/45) and its approvals from `Vinhle1710` and `mpe1903` | Repository and board standards merged with two approving independent reviews. | None against the evidence shown. |
+
+**Snapshot result (29 Nov).** All six Done Customer Portal issues point at a linked PR or merged document, and each DoD item named above is evidenced by that artefact. Two rows (#7 and #43) have a DoD item that is only partially evidenced — service boundaries and the contract gap list — which do not currently invalidate the Done status but keep those items open until #1 and #31 land. This is **not** a verified 0% invalid-Done rate: the TW-U02 target applies at the squad level and depends on the whole package, not six checklists. Three issues with deadlines (#2, #11 and #31) have no reviewer that is not an owner, and some have no owner at all, which breaks TW-S03 and TW-M02; #5 and #6 are past their deadlines; #12 still needs an independent reviewer.
 
 Vinh owns or co-owns 6 of the 14 M1 issues, and Hùng and Khôi do not own an M1 issue on the board. Under TW-S07, the owners of #2, #11 and #31 should be spread across the team.
 
-### Follow-ups since 29 November
+### Follow-ups after 29 November
 
-- **#2 Project Charter.** Owner and reviewer still unset on the board. Phong is named in Minute #6 for the template transfer; that is a stand-up action, not an assignment. A team decision is still needed before 02/12.
-- **#31 PMS contract.** Owner and reviewer still unset on the board. The first partner-squad reply arrived on 29 Nov; that unblocks engagement but does not assign ownership.
-- **#12 Teamwork evidence.** Independent reviewer still open; the current reviewer is also an owner.
-- **Independently reviewed merge of [#52](https://github.com/ISYS3462-Squad10HN/customer/pull/52).** On 30 November, Khôi's M1 design evidence and interview walkthrough was merged by `ncpz` with approving reviews from `s4045608` and `ncpz` — the only PR since the 29 Nov snapshot. It meets TW-M02 as a currently-reviewed merge and should be listed as such in the next snapshot.
+Each line names the change since the snapshot. "Issue assignment" means the assignee field on the GitHub issue; the Project board's own Owner/Reviewer field may still differ, and the board remains the source of truth for TW-S03.
+
+- **#2 Project Charter.** Issue is now assigned to `mpe1903`. [PR #54](https://github.com/ISYS3462-Squad10HN/customer/pull/54) is open and requests independent review from `khoile4058565`. The Project board's Owner/Reviewer field was still blank on the snapshot; reconcile it with the issue assignment and the PR reviewer before 03/12.
+- **#31 PMS contract.** Issue is now assigned to `ncpz`. The joint contract and an independent reviewer who is not the owner are both still open. The first partner-squad reply arrived on 29 Nov; that unblocks engagement but does not close the owner-reviewer decision.
+- **#11 Interview traces.** Issue remains unassigned. Minute #6 names Khôi for the rehearsal, which is a stand-up action rather than an assignment.
+- **#12 Teamwork evidence.** Issue still needs a reviewer who is not an owner. The current reviewer is also an owner, so this does not yet meet TW-M02.
+- **Independently reviewed merge of [PR #52](https://github.com/ISYS3462-Squad10HN/customer/pull/52).** On 30 November, Khôi's M1 design evidence and interview walkthrough was merged by `ncpz` with pre-merge approving reviews from `s4045608` ([approval](https://github.com/ISYS3462-Squad10HN/customer/pull/52#pullrequestreview-6103324527)) and `ncpz` ([approval](https://github.com/ISYS3462-Squad10HN/customer/pull/52#pullrequestreview-6109383050)); Nam has verified these pre-merge approvals. It is the only PR since the 29 Nov snapshot and meets TW-M02 as a currently-reviewed merge.
 
 ## Independent review check · 29 November 2026 snapshot
 

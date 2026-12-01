@@ -4,7 +4,9 @@ This index records what Team 19 can verify for TW-S04. The PDFs list decisions a
 
 ## Minute #6 · 17:30–18:30 ICT, 27 November 2026 · confirmed by Phong, pending the other attendees
 
-Phong (`mpe1903`) confirmed on **30 November 2026** that the stand-up ran **17:30–18:30 ICT** and corrected the time field in the PDF that day. The value of **20:00–20:30** added in [PR #49](https://github.com/ISYS3462-Squad10HN/customer/pull/49) at 19:20:55 ICT was wrong. The repository is consistent with Phong's account: the first draft at 18:39 ICT and [PR #48](https://github.com/ISYS3462-Squad10HN/customer/pull/48) merged at 18:59:43 ICT both fall after a 17:30–18:30 stand-up, and before the [lecturer progress meeting](https://github.com/ISYS3462-Squad10HN/customer/issues/50) at 18:30–19:30 ICT. **Nam, Vinh, Khôi and Hùng have not confirmed the time yet**, so this remains a one-attendee confirmation until they do.
+Phong (`mpe1903`) confirmed on **30 November 2026** that the stand-up ran **17:30–18:30 ICT** and corrected the time field in the PDF that day. The value of **20:00–20:30** added in [PR #49](https://github.com/ISYS3462-Squad10HN/customer/pull/49) at 19:20:55 ICT was wrong.
+
+The only timing claim the repository supports is that the first draft (18:39 ICT) and [PR #48](https://github.com/ISYS3462-Squad10HN/customer/pull/48) merge (18:59:43 ICT) both fell **after** the reported stand-up end of 18:30 ICT. Both timestamps also fall **inside** the [lecturer progress meeting](https://github.com/ISYS3462-Squad10HN/customer/issues/50) slot of 18:30–19:30 ICT; the repository does not place them before that slot. **Nam, Vinh, Khôi and Hùng have not confirmed the time yet**, and the 24-hour Project **Documentation** filing evidence is also not yet established, so this remains a one-attendee confirmation until both are recorded.
 
 ## Record and filing check
 
