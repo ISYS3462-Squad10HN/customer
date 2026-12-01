@@ -191,7 +191,7 @@ PP owns the catalogue, availability and prices, so Discovery stores no copy of t
 ```mermaid
 erDiagram
   LISTING_SOURCE {
-    varchar listing_ref PK "source-aware ID shown to the browser"
+    varchar listing_ref PK "internal routing record identifier"
     varchar source "LOCAL_PP or PMS"
     varchar origin_squad "squad that published the listing"
     varchar origin_listing_id "ID inside the owning portal"
@@ -202,6 +202,10 @@ erDiagram
 ### Listing identity and authority
 
 `LISTING_SOURCE` is a routing aid, not the authority for whether a room is currently shared, available or bookable. A fresh room link must carry the selected city and the original owner-issued provider and room IDs so Discovery can resolve the owner without relying on a previous search or a cached listing row.
+
+`listing_ref` identifies an internal Discovery record; it is not required in a browser link. The proposed browser link contains the selected `cityCode` and the original owner-issued `providerId` and `roomId`. The configured market route identifies the source even when there is no previous search and no `LISTING_SOURCE` row.
+
+Where a source record is retained, `origin_listing_id` represents the owner-issued room or listing ID; `provider_id` remains the owner-issued provider ID. The contract must define the precise mapping and uniqueness scope before the record is implemented. A source record cannot establish current sharing entitlement or availability.
 
 For the proposed M1 rehearsal, the validated market selects one source: local Provider Portal for Japan and South Korea, or PMS for Vietnam and Thailand. Cross-squad routing and the permitted wire fields remain subject to the separate agreement tracked in
 [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
