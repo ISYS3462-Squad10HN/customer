@@ -382,7 +382,7 @@ flowchart TB
   subgraph H["Headless paged results (shared/headless/paged-results)"]
     PH["usePagedResults<br/>public hook"]
     CUR["Cursor state<br/>next cursor, hasMore"]
-    ST["View state<br/>loading, empty, partial, error, offline"]
+    ST["View state<br/>loading, results, empty,<br/>source unavailable and retry"]
     OBS["Viewport observer<br/>IntersectionObserver loads the next page"]
     DED["Request guard<br/>cancels stale fetches, drops duplicate IDs"]
   end
@@ -401,9 +401,11 @@ flowchart TB
 |---|---|---|
 | usePagedResults | React hook, TypeScript | Returns `items`, `status`, `loadMore` and `retry`. Each caller renders its own results. |
 | Cursor state | TypeScript | Tracks the opaque cursor and whether more pages exist (CP-SEARCH-M02). |
-| View state | React, TypeScript | Distinguishes first load, empty result, loading more, error with retry, and offline. |
+| View state | React, TypeScript | Distinguishes loading, results, a completed empty result, and an unavailable required source with retry. A retry preserves the selected city, dates and filters. |
 | Viewport observer | IntersectionObserver | Loads the next page when the sentinel enters view. |
 | Request guard | TypeScript, AbortController | Cancels stale requests and removes duplicate IDs across result pages. |
+
+For the proposed M1 search flow, a validated city selects one required source. A completed search with no matches displays an empty state. If that source is unavailable,the UI displays a retry state for the same search rather than presenting the response as an empty result. This does not establish cross-squad contract approval[#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
 
 ### Ultimo reuse to demonstrate (FE-U01/U02)
 
