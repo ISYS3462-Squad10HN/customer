@@ -191,6 +191,14 @@ erDiagram
     timestamptz last_seen_at "refreshed at most daily"
   }
 ```
+### Listing identity and authority
+
+`LISTING_SOURCE` is a routing aid, not the authority for whether a room is currently shared, available or bookable. A fresh room link must carry the selected city and the original owner-issued provider and room IDs so Discovery can resolve the owner without relying on a previous search or a cached listing row.
+
+For the proposed M1 rehearsal, the validated market selects one source: local Provider Portal for Japan and South Korea, or PMS for Vietnam and Thailand. Cross-squad routing and the permitted wire fields remain subject to the separate agreement tracked in
+[#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
+
+Before a cross-squad booking, the owning portal must confirm that the listing is still shared and obtain current availability and an authoritative quote. A cached listing or a `last_seen_at` value does not extend the provider's PMS entitlement or authorise a booking. Preserve owner-issued IDs as opaque values; do not generate replacement IDs or infer the owner from an ID's format.
 
 Discovery can store search pages in Redis for up to 60 seconds when the source supplies expiry and invalidation. The [C4 cache table](C4-Views.md#redis-cache-entries-be-m08) records the fallback. A listing row is inserted the first time a search returns it (`ON CONFLICT DO NOTHING`), and `last_seen_at` is refreshed at most once a day. Rows not seen for 30 days are deleted.
 
