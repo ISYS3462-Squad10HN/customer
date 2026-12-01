@@ -10,10 +10,12 @@ Use this exact set for Common Requirements v1.1 §2.1. [System context](C4-Views
 |---|---|---|
 | ARCH-D01 | [Backend container](C4-Views.md#backend-container-diagram) | Five CP services, the gateway, Eureka, Kafka, Redis, service stores and external PP, PMS, Google, Stripe and SMTP connections. |
 | ARCH-D01 | [Frontend container](C4-Views.md#frontend-container-diagram) | SPA, HTTPS ingress, static web containers, API gateway, authenticated REST and SSE, and directly used external systems. |
-| ARCH-D02 | [Commerce components](C4-Views.md#backend-1-commerce-service) | Checkout, payment workflow and persistence collaborate inside Commerce. The external paths reach PP via Kafka and Stripe via HTTPS. |
-| ARCH-D02 | [Regional Engagement components](C4-Views.md#backend-2-regional-engagement-service) | Favourites, scheduler, consumer and notification service collaborate inside Engagement. The external paths reach PP via Kafka and email via SMTP. |
+| ARCH-D02 | [Commerce components](C4-Views.md#backend-1-commerce-service) | Checkout, payment workflow and persistence collaborate inside Commerce. Stripe has a direct HTTPS relationship. The PP Kafka request/outcome arrows still need to be shown directly. |
+| ARCH-D02 | [Regional Engagement components](C4-Views.md#backend-2-regional-engagement-service) | Favourites, scheduler, consumer and notification service collaborate inside Engagement. Email has a direct SMTP relationship. The PP Kafka suggestion request/reply arrows still need to be shown directly. |
 | ARCH-D03 | [Room Discovery business component](C4-Views.md#frontend-1-room-discovery-business-component) | Search UI, hooks and typed service route through the shared client. Room Discovery supplies the loader to the headless component. |
 | ARCH-D03 | [Headless paged results component](C4-Views.md#frontend-2-headless-paged-results) | Cursor and paging state, observation, de-duplication and the caller's loader. A search card grid and Trips table use the same paging behaviour. |
+
+**ARCH-D02 verification remains open.** The [lecturer clarification and diagram follow-up in #10](https://github.com/ISYS3462-Squad10HN/customer/issues/10#issuecomment-7276045110) require each assessed backend component view to show internal interaction, a direct partner relationship and a direct external-system relationship. The current views route the partner arrows through a generic Kafka node. Recheck Commerce’s adapter → PP request and PP → outcome handler, and Regional Engagement’s due-job runner → PP suggestion request and PP → suggestion consumer reply, with Kafka labelled on each partner arrow. Keep the actual broker in the deployment view; this is not a transport change or a live integration test.
 
 For ARCH-D04–D06, use the selected component boundary, responsibilities and technology tables, and labelled arrows in these views. [PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42) records diagram render and Markdown link verification for the design baseline. The backend and frontend review evidence is recorded in [#7](https://github.com/ISYS3462-Squad10HN/customer/issues/7) and [#8](https://github.com/ISYS3462-Squad10HN/customer/issues/8).
 
@@ -37,4 +39,4 @@ For ARCH-D04–D06, use the selected component boundary, responsibilities and te
 
 ## Requirements sources
 
-[Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1) · [Customer Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1) · [Provider Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580395?wrap=1)
+[Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1) · [Customer Portal SRS v1.2](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1) · [Provider Portal SRS v1.3](https://rmit.instructure.com/courses/181252/files/57646823?wrap=1)
