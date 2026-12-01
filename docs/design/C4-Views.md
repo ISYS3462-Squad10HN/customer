@@ -21,6 +21,7 @@ flowchart TB
   CUST(["Customer<br/>Person: searches, books, pays, reviews.<br/>Premium adds events and favourites."])
   ADMIN(["Event administrator<br/>Person: manages regional events"])
   CP["Customer Portal<br/>Software system: web app, gateway<br/>and five Spring Boot services"]
+  OPP["Owning Provider Portal<br/>other squad"]
   PP["Provider Portal<br/>Partner system: rooms, prices, availability,<br/>reservations, decisions, suggestions"]
   PMS["Shared PMS<br/>Cross-squad system: published partner<br/>listings and review statistics"]
   STRIPE["Stripe, test mode<br/>Payment provider: captures, hotel transfers,<br/>refunds and reversals (Connect)"]
@@ -31,8 +32,12 @@ flowchart TB
   CUST -->|"Uses · HTTPS browser"| CP
   ADMIN -->|"Manages events · HTTPS browser"| CP
   CP -->|"Search, booking, suggestions and review exchanges · Kafka"| PP
-  CP -->|"Cross-squad listings and statistics · Kafka"| PMS
+  CP -->|"Cross-squad catalogue search · Kafka"| PMS
+  CP -->|"Partner quote, booking and cancellation · Kafka"| PMS
   CP -->|"Capture, transfer, refund and reverse payments · HTTPS"| STRIPE
+  PMS -->|"Relay owner requests · Kafka"| OPP
+  PMS -->|"Replies and outcomes · Kafka"| CP
+  OPP -->|"Owner replies and outcomes · Kafka"| PMS
   STRIPE -->|"Report payment outcomes · HTTPS signed webhook"| CP
   CUST -->|"Enter card details in hosted fields · HTTPS"| STRIPE
   CUST -->|"Sign in with Google · HTTPS browser redirect"| GOOGLE
@@ -80,8 +85,10 @@ flowchart TB
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
     OBJ[("Avatar storage<br/>MinIO")]
   end
-  PP["Provider Portal"]
-  PMS["Shared PMS"]
+  PP["Local Provider Portal"]
+  PMS["Shared PMS, Machine 5<br/>Listing Search and Booking Relay"]
+  OK[("Owning squad Kafka broker<br/>Machine 4")]
+  OPP["Owning Provider Portal<br/>other squad"]
   STRIPE["Stripe test mode"]
   GOOGLE["Google identity"]
   MAIL["Email service"]
@@ -106,7 +113,12 @@ flowchart TB
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
-  PMS -->|"Cross-squad listing exchange · Kafka"| K
+  K -->|"Discovery catalogue and Commerce booking requests · Kafka"| PMS
+  PMS -->|"Catalogue and booking replies and outcomes · Kafka"| K
+  PMS -->|"Relay owner requests · Kafka"| OK
+  OK -->|"Deliver requests · Kafka"| OPP
+  OPP -->|"Owner replies and outcomes · Kafka"| OK
+  OK -->|"Deliver owner replies and outcomes · Kafka"| PMS
   CO -->|"Handle sandbox payments · HTTPS"| STRIPE
   ID -->|"Verify Google identity · OpenID Connect over HTTPS"| GOOGLE
   ID & CO & EN -->|"Send account and workflow mail · SMTP"| MAIL
@@ -201,7 +213,7 @@ The direct arrows to Provider Portal in the component views are logical publishe
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. Commerce also recovers funds already transferred to the hotel and follows up on any failed reversal; PP only decides whether a release or refund is due. Any bank payout is a separate step. Final partner payloads are tracked in #1.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. Commerce also recovers funds already transferred to the hotel and follows up on any failed reversal; PP only decides whether a release or refund is due. Any bank payout is a separate step. Final partner payloads are tracked in #1.
 
 ```mermaid
 flowchart TB
@@ -216,6 +228,7 @@ flowchart TB
     PAY["Payment workflow<br/>authorise, capture, release, refund, reverse transfer"]
     OH["Outcome handler<br/>revision check, dedup"]
     PA["Stripe adapter<br/>PaymentPort"]
+    PMA["PMS booking adapter<br/>Kafka request/reply"]
     PPA["Provider Portal adapter<br/>ProviderPortalPort, Kafka request/reply"]
     REPO["Repositories<br/>orders, payments, memberships,<br/>idempotency, outbox, inbox"]
     OB["Outbox relay"]
@@ -225,9 +238,10 @@ flowchart TB
   K[("Kafka")]
   STRIPE["Stripe test mode"]
   PP["Provider Portal"]
+  PMS["Shared PMS<br/>Booking Relay"]
   EN["Regional Engagement service"]
 
-  GW -->|"REST"| BC & MC
+ GW -->|"REST"| BC & MC
   GW -->|"Forward signed webhook · REST"| WH
   BC -->|"Validate checkout"| CK
   BC -->|"Request cancellation"| CN
@@ -237,24 +251,35 @@ flowchart TB
   CK -->|"Get current price and validate quote"| PPA
   CK -->|"Persist order ID and quote"| REPO
   CK -->|"Start payment"| PAY
-  PAY -->|"Persist attempt before charge and record outcome"| REPO
-  PAY -->|"Initiate or reconcile sandbox charge"| PA
+  PAY -->|"Persist attempt and record outcome"| REPO
+  PAY -->|"Initiate or reconcile charge"| PA
   PAY -->|"After capture, request reservation"| PPA
-  CN -->|"Send customer cancellation request"| PPA
+  CN -->|"Send cancellation request"| PPA
   MS -->|"Initiate Premium purchase"| PA
   MS -->|"Record membership and outbox event"| REPO
   EXP -->|"Expire membership when due"| MS
-  OH -->|"Execute PP-authorised release or refund"| PAY
-  OH -->|"Persist PP outcome and settlement status"| REPO
+  OH -->|"Apply authorised release or refund"| PAY
+  OH -->|"Persist outcome and settlement status"| REPO
   PPA -->|"Record request and reconciliation state"| REPO
-  PPA -->|"Local quotes, booking and cancellation requests · Kafka"| PP
-  REPO -->|"Read and write Commerce records · JDBC"| DB
+
+  PPA -->|"Local quote, booking and cancellation requests · Kafka"| PP
+  PP -->|"Correlated replies · Kafka"| PPA
+  PP -->|"Booking outcomes and decisions · Kafka"| OH
+
+  CK -->|"Get partner quote"| PMA
+  PAY -->|"After capture, request partner reservation"| PMA
+  CN -->|"Request partner cancellation"| PMA
+  PMA -->|"Record request and reconciliation state"| REPO
+
+  PMA -->|"Partner quote, create and cancellation · Kafka"| PMS
+  PMS -->|"Correlated partner replies · Kafka"| PMA
+  PMS -->|"Partner booking outcomes · Kafka"| OH
+
+  REPO -->|"Read and write records · JDBC"| DB
   OB -->|"Read pending outbox and mark publication · JDBC"| DB
-  OB -->|"Publish booking and membership events · Kafka"| K
-  PA -->|"Call sandbox gateway · HTTPS"| STRIPE
-  PP -->|"Local correlated replies · Kafka"| PPA
-  PP -->|"Local booking outcomes and decisions · Kafka"| OH
+  OB -->|"Publish internal events · Kafka"| K
   K -->|"Deliver booking and membership events · Kafka"| EN
+  PA -->|"Call sandbox gateway · HTTPS"| STRIPE
 ```
 
 | Component | Responsibility | Technology | Channel |
@@ -268,6 +293,9 @@ flowchart TB
 | Stripe adapter | Calls Stripe with stable idempotency keys | Stripe Java SDK | HTTPS |
 | Outbox relay | Publishes rows written in the same transaction as the state change | Spring Kafka | Kafka |
 | Expiry scheduler | Ends Premium at `validUntil`, sends the expiry email, publishes the change | Spring Scheduling | In-process, Kafka |
+| PMS booking adapter | Sends partner quote, create and cancellation requests through Booking Relay and correlates replies | Spring Kafka | Kafka request/reply |
+
+The PMS path is proposed design evidence. Discovery reads the shared catalogue; Commerce reaches the owning Provider Portal through Booking Relay. Each portal uses its own squad broker. The shared contract and deployed connectivity remain open under #31.
 
 ## Backend 2: Regional Engagement service
 
@@ -301,13 +329,16 @@ flowchart TB
   FC -->|"Check active Premium membership"| EP
   EP -->|"Read membership snapshot"| ENT
   EC -->|"Persist event changes"| REPO
-  FC -->|"Save favourite. Queue now if bonus timing is off."| REPO
-  FC -->|"Calculate a bonus due date when enabled"| SCH
-  EC -->|"Recalculate bonus due date on material edits"| SCH
-  SCH -->|"Store or supersede the scheduled job"| REPO
-  JOB -->|"Load eligible jobs and enqueue request"| REPO
-  JOB -->|"Event-suggestion request via outbox · Kafka"| PP
+  FC -->|"Save favourite and queue request when due"| REPO
+  FC -->|"Calculate bonus due date when enabled"| SCH
+  EC -->|"Recalculate due date on material edits"| SCH
+  SCH -->|"Store or supersede scheduled job"| REPO
+  JOB -->|"Claim due jobs and write request to outbox"| REPO
+  OUT -->|"Read pending suggestion request"| REPO
+
+  OUT -->|"Event-suggestion request · Kafka"| PP
   PP -->|"Correlated event-suggestion reply · Kafka"| SC
+
   SC -->|"Correlate reply and recheck recipient"| RC
   RC -->|"Check current entitlement"| ENT
   RC -->|"Read current favourite and schedule"| REPO
@@ -329,6 +360,7 @@ flowchart TB
 | Suggestion consumer | Receives PP's top providers on the topic CP created (CP-EVENT-U02) | Spring Kafka | Kafka |
 | Recipient check | Verifies the current correlated job, schedule version, favourite and entitlement before delivery | Java | In-process |
 | Notification service | Saves the notification, pushes it to open SSE streams, emails when configured | Spring Web, Jakarta Mail | SSE, SMTP |
+| Suggestion outbox relay | Publishes due suggestion requests from the durable outbox to Provider Portal | Spring Kafka | Kafka |
 
 ## Frontend 1: Room Discovery business component
 
