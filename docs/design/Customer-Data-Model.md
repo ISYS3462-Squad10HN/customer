@@ -113,6 +113,9 @@ erDiagram
   BOOKING_ORDER {
     uuid order_id PK
     uuid customer_id "indexed"
+    varchar listing_source "LOCAL_PP or PMS"
+    varchar owner_squad_id "nullable until cross-squad contract is agreed"
+    varchar pms_relay_ref "nullable, when supplied by PMS"
     varchar pp_booking_id "nullable until PP replies"
     varchar provider_id
     varchar provider_name
@@ -173,6 +176,11 @@ erDiagram
     timestamptz decided_at
   }
 ```
+For a cross-squad order, CP retains its own `order_id` as the recovery key. `listing_source` and the proposed `owner_squad_id` identify the route to the owning portal. The provider, room and booking identifiers remain owner-issued opaque values. If PMS returns a relay reference, CP records it separately from both the local order ID and the owner's booking ID.
+
+An acknowledgement that the request was accepted for processing does not by itself confirm a reservation. When the payment or booking
+outcome is unknown, CP retains the order and reconciles the same request rather than creating another charge or booking. The PMS fields
+and definitive owner responses remain subject to the agreement in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
 
 Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each payment action (CP-MONEY-U04) with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. CP owns recovery follow-up; PP only authorises the action. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
 
