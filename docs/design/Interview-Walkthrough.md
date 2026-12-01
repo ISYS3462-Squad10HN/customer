@@ -35,6 +35,18 @@ Use the 3 December rehearsal date proposed in [#11](https://github.com/ISYS3462-
 
 Record the actual session time, revision, participants, trace rehearsed, feedback and resulting correction in [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11). The approved design, a mock walkthrough and a live integration result each have their own evidence.
 
+### Khôi's rehearsal sequence
+
+Use [the responsive checkout and Trips changes](https://github.com/ISYS3462-Squad10HN/customer/pull/47) to show your contribution. Then use [the Hanoi wireframes and interview changes](https://github.com/ISYS3462-Squad10HN/customer/pull/52) to connect the UI to the architecture. The examples below are expected results for a design rehearsal.
+
+| Prompt | Expected walkthrough result |
+|---|---|
+| **A quote changes before payment.** Open the [desktop and mobile walkthrough](UX-Wireframes.md#acceptance-walkthrough). | Show the previous and revised totals in the quote currency. Declining stops checkout. Accepting returns to checkout and the customer uses the separate pay action. The typed browser quote is tracked in [#1](https://github.com/ISYS3462-Squad10HN/customer/issues/1). |
+| **The booking reply is lost after verified capture.** Follow the [Commerce view](C4-Views.md#backend-1-commerce-service) and [order and payment model](Customer-Data-Model.md#commerce). | Trace the saved CP order through the payment attempt and the correlated booking request. Keep the same order ID while checking the outcome. Trips shows a status check until PP confirms a reservation or a terminal outcome. A terminal rejection and the customer's refund appear separately. Quote and pre-booking-ID status lookup are [M1 mocks for the local PP route](https://github.com/ISYS3462-Squad10HN/api-contract/pull/6#issuecomment-7305072262). |
+| **Compare Tokyo and Hanoi search.** Open the [Tokyo exact-search mock](https://github.com/ISYS3462-Squad10HN/api-contract/blob/a52b566931ed8c3b4a68f2978ba0851fddebc8e8/API%20contracts/search-routing-acceptance.md#m1-only-mock-exact-local-kafka-search) and the [Hanoi screens](UX-Wireframes.md#cross-squad-city-search). | In the Tokyo mock, the selected room types are alternatives and Wi-Fi plus kitchen must be on the same qualifying room. In the Hanoi design, resolve a fresh link using the city and original owner IDs. Show the completed empty state and the retry state separately. The two-squad agreement is pending in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31). |
+
+Use the [report's quality table](Design-Report.md#5-quality-rationale-and-trade-offs) to explain the trade-off behind the first two prompts. For example, the Commerce outbox and deduplication protect the order on replay. A second service instance still depends on the order store being recoverable.
+
 | Participant | Contribution and trace shown | Feedback or correction | Evidence link |
 |---|---|---|---|
 | Nam | | | |
