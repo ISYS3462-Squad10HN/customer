@@ -78,4 +78,8 @@ I approve the Team 19 charter at [revision `5e6b42f`](https://github.com/ISYS346
 
 **Typed signature:** Tran Minh Phong (`mpe1903`) · 1 December 2026 (ICT)
 
+I approve the Team 19 project charter at [revision `1979c47`](https://github.com/ISYS3462-Squad10HN/customer/blob/1979c47588911e14da5c017a62b734148f657909/docs/charter/PROJECT_CHARTER.md).
+
+**Typed signature:** Le Pham Gia Vinh (`Vinhle1710`) · 1 December 2026 (ICT)
+
 Each other member adds their own approval here and signs the official form. Final signatures and submission evidence are tracked in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
