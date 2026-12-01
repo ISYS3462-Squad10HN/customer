@@ -21,6 +21,6 @@
 
 ## Submit once and record the receipt
 
-- [ ] Record the reviewed candidate ZIP's final link and the verified paths for both folders.
+- [ ] From the exact candidate ZIP used for the extracted-folder checks above, compute the SHA-256 of the **whole ZIP** (Windows PowerShell: `(Get-FileHash -LiteralPath "<reviewed ZIP path>" -Algorithm SHA256).Hash`; Linux: `sha256sum -- "<reviewed ZIP path>"`; macOS: `shasum -a 256 -- "<reviewed ZIP path>"`). Record the reviewed artifact link, filename, SHA-256 and both verified folder paths in #12. If the archive is rebuilt, repeat the archive checks and record the new hash.
 - [ ] Confirm one Canvas uploader. Nam nominated Vinh; availability has not been confirmed here.
-- [ ] After the uploader submits the single ZIP through Canvas, record the resulting receipt in #12. Do not mark it submitted before the receipt is available.
+- [ ] Immediately before uploading, the confirmed uploader computes SHA-256 for the exact local ZIP selected for Canvas and compares it with the recorded hash (hex letter case does not matter). Do not submit on mismatch. If it matches, upload that file without renaming or replacing it between the check and selection. Record the matched hash, uploaded filename and Canvas receipt in #12; the receipt is not itself a file checksum. If Canvas makes the submitted file downloadable, check that its whole-file SHA-256 matches as well. Do not mark it submitted before the receipt is available.
