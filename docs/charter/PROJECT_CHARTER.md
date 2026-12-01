@@ -82,4 +82,8 @@ I approve the Team 19 project charter at [revision `1979c47`](https://github.com
 
 **Typed signature:** Le Pham Gia Vinh (`Vinhle1710`) · 1 December 2026 (ICT)
 
-Each other member adds their own approval here and signs the official form. Final signatures and submission evidence are tracked in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
+**Le Khoi** (`khoile4058565`) approved the charter at revision `dacd41c` in a [GitHub review](https://github.com/ISYS3462-Squad10HN/customer/pull/54#pullrequestreview-6132187713) · 1 December 2026 (ICT). The review asked for the lecturer's name, the updated roster and the separate Retrospective Meeting column, which were added in `5e6b42f`.
+
+**Tran Quoc Hung** (`s4045608`) approved the charter at revision `dacd41c` in a [GitHub review](https://github.com/ISYS3462-Squad10HN/customer/pull/54#pullrequestreview-6132279155) · 1 December 2026 (ICT).
+
+Nam has not yet approved the current revision. Each remaining member adds their own approval here and signs the official form. Final signatures and submission evidence are tracked in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
