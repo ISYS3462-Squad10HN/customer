@@ -72,10 +72,10 @@ Maintainability, extensibility, resilience, scalability, security, performance �
 ## 8. Contribution declaration approach
 The [evidence register](../design/M1-Submission-Readiness.md) links individual GitHub contributions that support the [official contribution declaration](https://rmit.instructure.com/courses/181252/files/56375699?wrap=1). Each member validates their contribution records. The project board holds the team's review and meeting records.
 
-## Draft approval
+## Member approval
 
-I approve the Team 19 charter draft at [the reviewed revision](https://github.com/ISYS3462-Squad10HN/customer/blob/35b503d247de1f74881a9011a837e3ec9a82ac1d/docs/charter/PROJECT_CHARTER.md).
+I approve the Team 19 charter at [revision `5e6b42f`](https://github.com/ISYS3462-Squad10HN/customer/blob/5e6b42f/docs/charter/PROJECT_CHARTER.md), including the official form [`Team19_Project_Charter.docx`](https://github.com/ISYS3462-Squad10HN/customer/blob/5e6b42f/docs/charter/Team19_Project_Charter.docx) at the same revision.
 
-**Typed signature:** Ngo Huy Hai Nam (`ncpz`) · 29 November 2026 (ICT)
+**Typed signature:** Tran Minh Phong (`mpe1903`) · 1 December 2026 (ICT)
 
-This records Nam’s approval of that earlier draft only; it does not cover the official form or the changes made on 30 November. Each other member records their own approval. The final Canvas charter form and its member signatures are tracked separately in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
+Each other member adds their own approval here and signs the official form. Final signatures and submission evidence are tracked in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
