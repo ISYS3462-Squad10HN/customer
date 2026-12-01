@@ -42,7 +42,7 @@ Sprint plan (Week 1 starts 26 October 2026):
 |---|---|
 | Sprint 1 (W2–W3, 2–15 Nov) | Set up the board, repository, roster and squad channels. Draft the data model, system context and container-level architecture. |
 | Sprint 2 (W4–W5, 16–29 Nov) | Merge the API contract baseline by 20 Nov. Agree the M1 design: C4 views, data models, service boundaries and responsive UX (PR #42, #47). Resolve review findings and record the PMS contract (#31). |
-| Week 6 (30 Nov–4 Dec) | Freeze the report, data model and diagrams on 2 Dec. Verify against the requirements, collect signatures and the contribution declaration. Aim to submit on 3 Dec before 17:00. |
+| Week 6 (30 Nov–4 Dec) | Freeze the report, data model and diagrams on 2 Dec. Verify against the requirements, collect signatures and the contribution declaration. Internal ZIP handoff on 3 Dec before 17:00 ICT; public release from 3 Dec 18:00 ICT; Canvas deadline 4 Dec 18:00 ICT. |
 | Sprint 3 (W7–W8) | Bootstrap the monorepo and CI (#32). Identity and profile (#14). Search and room details (#15). |
 | Sprint 4 (W9–W10) | Booking and sandbox payment with escrow. Reviews and rating statistics (#17). Premium membership and events (#16). |
 | Final sprint (to 13 Jan 2027) | PP and PMS integration with labelled mocks. Deployment and end-to-end tests. Demo rehearsal and the M2 ZIP. |
@@ -86,4 +86,6 @@ I approve the Team 19 project charter at [revision `1979c47`](https://github.com
 
 **Tran Quoc Hung** (`s4045608`) approved the charter at revision `dacd41c` in a [GitHub review](https://github.com/ISYS3462-Squad10HN/customer/pull/54#pullrequestreview-6132279155) · 1 December 2026 (ICT).
 
-Nam has not yet approved the current revision. Each remaining member adds their own approval here and signs the official form. Final signatures and submission evidence are tracked in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
+**Ngo Huy Hai Nam** (`ncpz`) approved the charter, including the internal ZIP handoff wording he requested, as confirmed to Phong · 1 December 2026 (ICT).
+
+All five members have approved, and each has a typed signature on the official form. Final signatures and submission evidence are tracked in [#2](https://github.com/ISYS3462-Squad10HN/customer/issues/2).
