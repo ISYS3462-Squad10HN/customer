@@ -1,6 +1,6 @@
 # Data model
 
-Proposed Customer Portal data model. Partner-owned records and cross-subsystem references are described in the separate squad model. Each service owns its own PostgreSQL database (BE-U03). References to another service or to PP are stored as plain IDs with no foreign keys across databases. Money is stored as integer cents in USD.
+Each Customer Portal service owns its PostgreSQL data (BE-U03). Cross-service and Provider Portal references use opaque IDs. The [squad integration model](Squad-Data-Model.md) describes partner-owned records. Monetary amounts use integer minor units and a currency code.
 
 ## Identity and Profile
 
@@ -79,7 +79,7 @@ erDiagram
   }
 ```
 
-Redis keeps the short-lived pieces. The security instance holds revoked token IDs until expiry and the failed-login counter per account (five in 60 seconds, then a 15-minute lock). The cache instance maps a keyed hash of each email to its shard.
+Identity owns two Redis instances for the short-lived pieces. The dedicated session instance (CP-LOGIN-M04) holds revoked token IDs until expiry and the failed-login counter per account (five in 60 seconds, then a 15-minute lock). The gateway reads it through a read-only ACL user. The route instance maps a keyed hash of each email to its shard. Cache entries for every service are listed in the [C4 views](C4-Views.md#redis-cache-entries-be-m08).
 
 ### Account shard key
 
@@ -113,6 +113,9 @@ erDiagram
   BOOKING_ORDER {
     uuid order_id PK
     uuid customer_id "indexed"
+    varchar listing_source "LOCAL_PP or PMS"
+    varchar owner_squad_id "nullable until cross-squad contract is agreed"
+    varchar pms_relay_ref "nullable, when supplied by PMS"
     varchar pp_booking_id "nullable until PP replies"
     varchar provider_id
     varchar provider_name
@@ -140,7 +143,6 @@ erDiagram
     uuid payment_id PK
     uuid order_id FK "nullable for Premium"
     varchar purpose "BOOKING, PREMIUM"
-    varchar mode "DIRECT, ESCROW"
     varchar idempotency_key UK
     varchar stripe_intent_id UK
     varchar status "AUTHORIZED ... REFUNDED"
@@ -151,7 +153,7 @@ erDiagram
   PAYMENT_STEP {
     uuid step_id PK
     uuid payment_id FK
-    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, RETURN_PAYOUT, TRANSFER_REVERSAL"
+    varchar step "AUTHORIZE, CAPTURE, RELEASE, PAYOUT, REFUND, TRANSFER_REVERSAL"
     varchar action_id "stable deduplication key for partner action"
     varchar result "PENDING, SUCCEEDED, FAILED"
     bigint amount_minor
@@ -174,12 +176,47 @@ erDiagram
     timestamptz decided_at
   }
 ```
+For a cross-squad order, CP retains its own `order_id` as the recovery key. `listing_source` and the proposed `owner_squad_id` identify the route to the owning portal. The provider, room and booking identifiers remain owner-issued opaque values. If PMS returns a relay reference, CP records it separately from both the local order ID and the owner's booking ID.
 
-Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each escrow action (CP-MONEY-U04) and the separate standard return payout, with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. PP owns recovery follow-up. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
+An acknowledgement that the request was accepted for processing does not by itself confirm a reservation. When the payment or booking
+outcome is unknown, CP retains the order and reconciles the same request rather than creating another charge or booking. The PMS fields
+and definitive owner responses remain subject to the agreement in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
+
+Record amounts in the transaction currency's minor units. Each order may have multiple payment attempts. CP reconciles any unresolved attempt before allowing another. `PAYMENT_STEP` records each payment action (CP-MONEY-U04) with the latest result and reference. CP tracks a customer refund and provider transfer reversal as separate steps under the same PP action ID. CP deduplicates a reversal by action ID and original transfer reference, retaining its attempt and Stripe idempotency key for reconciliation. Provider recovery status remains separate from the customer refund status. CP owns recovery follow-up; PP only authorises the action. Quote expiry applies to a new reservation request. Once PP accepts the reservation, approval confirms the allocated inventory and an authorised cancellation releases it.
+
+## Discovery
+
+PP owns the catalogue, availability and prices, so Discovery stores no copy of them. Its own database (BE-U03) records only where each cross-squad listing came from, so a booking for a PMS listing reaches the squad and portal that own it.
+
+```mermaid
+erDiagram
+  LISTING_SOURCE {
+    varchar listing_ref PK "internal routing record identifier"
+    varchar source "LOCAL_PP or PMS"
+    varchar origin_squad "squad that published the listing"
+    varchar origin_listing_id "ID inside the owning portal"
+    varchar provider_id
+    timestamptz last_seen_at "refreshed at most daily"
+  }
+```
+### Listing identity and authority
+
+`LISTING_SOURCE` is a routing aid, not the authority for whether a room is currently shared, available or bookable. A fresh room link must carry the selected city and the original owner-issued provider and room IDs so Discovery can resolve the owner without relying on a previous search or a cached listing row.
+
+`listing_ref` identifies an internal Discovery record; it is not required in a browser link. The proposed browser link contains the selected `cityCode` and the original owner-issued `providerId` and `roomId`. The configured market route identifies the source even when there is no previous search and no `LISTING_SOURCE` row.
+
+Where a source record is retained, `origin_listing_id` represents the owner-issued room or listing ID; `provider_id` remains the owner-issued provider ID. The contract must define the precise mapping and uniqueness scope before the record is implemented. A source record cannot establish current sharing entitlement or availability.
+
+For the proposed M1 rehearsal, the validated market selects one source: local Provider Portal for Japan and South Korea, or PMS for Vietnam and Thailand. Cross-squad routing and the permitted wire fields remain subject to the separate agreement tracked in
+[#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
+
+Before a cross-squad booking, the owning portal must confirm that the listing is still shared and obtain current availability and an authoritative quote. A cached listing or a `last_seen_at` value does not extend the provider's PMS entitlement or authorise a booking. Preserve owner-issued IDs as opaque values; do not generate replacement IDs or infer the owner from an ID's format.
+
+Discovery can store search pages in Redis for up to 60 seconds when the source supplies expiry and invalidation. The [C4 cache table](C4-Views.md#redis-cache-entries-be-m08) records the fallback. A listing row is inserted the first time a search returns it (`ON CONFLICT DO NOTHING`), and `last_seen_at` is refreshed at most once a day. Rows not seen for 30 days are deleted.
 
 ## Reviews
 
-Reviews are sharded by `provider_id` hash across two databases, so a statistics request touches only the shards of the providers asked for (CP-RATING-U02). A small index database finds a customer's own reviews without scanning.
+Reviews are sharded by `provider_id` hash across two databases, so a statistics request touches only the shards of the providers asked for (CP-RATING-U02). A small index database finds a customer's own reviews without scanning. Each shard indexes `(provider_id, created_at DESC)`, so the read-heavy provider review list is one index range scan on one shard. A read replica per shard is the next step if review reads outgrow the primary.
 
 ```mermaid
 erDiagram
@@ -250,13 +287,14 @@ erDiagram
     uuid event_id PK
     varchar name
     text description
-    varchar city
+    varchar city "market display name"
     char2 country
+    varchar city_code "search catalogue key"
     varchar time_zone "IANA"
     date start_date
     date end_date
     int revision
-    int schedule_version "changes for city, time zone, dates or cancellation"
+    int schedule_version "changes for market, time zone, dates or cancellation"
     timestamptz deleted_at
   }
   FAVORITE {
@@ -293,7 +331,7 @@ erDiagram
 
 `ENTITLEMENT` is a local copy built from Commerce membership events, so the Premium check does not need a call to Commerce.
 
-The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the city, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
+The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the event's market, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
 
 ## Shared tables in every service
 
@@ -307,7 +345,7 @@ The proposed recipient check correlates the reply to the current job and compare
 ## Model decisions to validate
 
 - The identity directory keeps unique normalised email, phone and provider identifier keys. Authentication and personal data live in the selected shard. Directory and shard writes use a recoverable workflow with concurrent login routed through the canonical directory version. Migration also moves session and avatar metadata and handles token lifecycle.
-- Search is a projection of PP data. Cache keys include location, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
+- Search is a projection of PP data. Cache keys include country, market code, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
 - The Commerce owner links payments to one purpose-specific order or subscription. Persist transaction currency, amounts, partner quote or revision and state transitions. Use stable keys and confirm the true provider result before display. Unknown PP booking state remains pending reconciliation.
 - The review eligibility snapshot is refreshed from PP evidence. Scores are independent, archived records are excluded from active statistics, and requests with no eligible entries return defined empty results. Define aggregation denominators in the contract and record agreement.
 - Event delivery checks the active favourite, correlated job and schedule version. The notification inbox deduplicates by source message ID. Recipient eligibility is rechecked on delivery. Terminal status and timestamps support retry and audit. Entitlement is a versioned Commerce projection with validity checked in the relevant time zone.

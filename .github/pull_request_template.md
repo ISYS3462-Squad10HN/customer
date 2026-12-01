@@ -1,20 +1,15 @@
-# Pull Request
+## Change
 
-## What changed
-<!-- Summary of the change and why. -->
+<!-- Describe the existing behaviour, the change and the reason for it. -->
 
-## Related task / requirement IDs
-<!-- Issue link + requirement IDs (e.g., CP-EVENT-U01, ARCH-D03). Closes #__. -->
+## Task and requirements
 
-## Review (TW-M02)
-- **Owner:** @
-- **Reviewer:** @  <!-- reviewer assigned ALONGSIDE the owner on every review task -->
-- **How owner addressed reviewer feedback:**
-  <!-- Documented per Reviewed Task — append after review. -->
+<!-- Link the issue and requirement IDs. Use Closes #123 only if this merge completes the task. Use Related #123 if other work remains. -->
 
-## Definition of Done check (TW-U01)
-- [ ] Tests written / verification documented
-- [ ] Reviewer approved
-- [ ] Staging integration verified (no regressions)
-- [ ] Documentation updated (report / diagrams / API contract as applicable)
-- [ ] Deployment items (Milestone 2 only: dockerized + verified in target environment)
+## Verification and review
+
+<!-- Link the check, test or walkthrough for this revision. Include the integrated result when available. Request the peer reviewer in GitHub and record feedback and its resolution on the task. -->
+
+## Documentation and deployment
+
+<!-- Link affected reports, diagrams, ADRs or versioned contract changes. For Milestone 2 development, link deployment evidence on the task before closing it. -->

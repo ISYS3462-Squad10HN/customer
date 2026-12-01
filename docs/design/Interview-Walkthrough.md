@@ -1,15 +1,44 @@
 # Milestone 1 interview walkthrough
 
-Use this guide with the [design report](Design-Report.md), [C4 views](C4-Views.md), [data model](Customer-Data-Model.md) and [wireframes](UX-Wireframes.md). These are design walkthroughs. The outcomes below are acceptance checks for implementation.
+Open the [design evidence index](M1-Design-Evidence.md), [design report](Design-Report.md#5-quality-rationale-and-trade-offs), [C4 views](C4-Views.md), [data model](Customer-Data-Model.md) and [wireframes](UX-Wireframes.md) before the interview. Start each trace from the screen or actor, follow the service and data record, then show the customer or partner outcome. The examples below are design walkthroughs. Identify any evidence presented as a live integration or a contract-compatible mock by its revision and result.
 
-| Journey | Walk through | Edge case to explain |
-|---|---|---|
-| Local login and sharding | Identify the UI, auth hook and service. Trace the gateway lookup to Identity, the indexed account route and the account shard. Show a Japan-resident account on shard A and a South Korea-resident account on shard B. | A Redis routing miss falls back to one indexed lookup. A valid profile change across the two countries migrates the account and preserves email and phone login. An unavailable instance opens the breaker and later recovers. |
-| Search, checkout and return | Open the Tokyo or Seoul search wireframe, then trace Discovery to PP. Show the CP order, payment attempt and outbox in Commerce, and the PP reservation reference in the squad model. Start with successful sandbox payment and explain the receptionist decision. | A failed payment sends no booking. After a booking timeout, reconcile with the same order ID. A later approval makes no second charge. Show the actual return state separately from the cancellation. For bonus escrow, demonstrate a completed customer refund while PP follows up on a failed hotel transfer reversal. |
-| Review and rating request | Follow PP booking eligibility into Reviews. Show separate Overall and category scores, archive on delete, and the relevant provider shard for a correlated statistics request. | Check a stay before its first day, a cancelled booking and a missing shard. Explain how an edit appears in the next request. |
-| Premium event suggestion | Walk from membership purchase to the entitlement projection, event favourite, partner suggestion and the inbox. Follow the city link back to search. | Check expiry or unfavouriting before a reply. Explain a duplicate reply and how the optional two-month scheduler preserves valid results after a description edit. |
-| Cross-squad listing | Show the PMS boundary on the backend container view and the source listing in the squad model. Explain how CP obtains the other squad's public listing. | Explain what CP shows if PMS is unavailable or availability is unknown. Bring the agreed two-squad contract under #31 when available. |
+## Representative traces
 
-When discussing qualities, use the report's two advantages and two limitations for each attribute. Point to the relevant decision while explaining it. For example, show how Redis reduces routing lookups and why a directory outage still affects a cache miss. Each member should bring one contribution they can explain from requirement through design decision and verification.
+| Journey and requirements | What to show in the interview |
+|---|---|
+| **Login, recovery and profile** · CP-LOGIN-S01, M01–M04, U02–U04 and U06 · CP-PROFILE-U01–U02 | Follow UI → hook → service → gateway → Identity → account shard. Show the indexed directory on a route-cache miss, controlled unavailability on a login outage and a JP-to-KR profile move. Recheck both login identifiers and the saved profile. [Identity model](Customer-Data-Model.md#account-shard-key) · [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19), [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21) |
+| **Search and room details** · CP-SEARCH-S01–S03 and M02–M03 · FE-U01–U02 | Use a Tokyo search to trace Room Discovery → headless paging → gateway → Discovery → local PP. Show lazy loading and a stale reply discarded after a filter change. [Room Discovery view](C4-Views.md#frontend-1-room-discovery-business-component) · [#22](https://github.com/ISYS3462-Squad10HN/customer/issues/22) |
+| **Booking, cancellation and refund** · CP-BOOK-S01–S02 · CP-MONEY-S01, M01–M03 and U01–U03 · PP-DISCOUNT-S01–S02 | Show the accepted authoritative quote, Commerce saving the order and claiming the payment attempt, verified sandbox capture, then the Kafka booking request. Recover a lost reply by CP order ID. PP decides cancellation and authorises refund. CP displays reservation and refund states separately. [Commerce view](C4-Views.md#backend-1-commerce-service) · [Payment flows](Payment-and-Refund-Flows.md) · [#27](https://github.com/ISYS3462-Squad10HN/customer/issues/27), [#28](https://github.com/ISYS3462-Squad10HN/customer/issues/28) |
+| **Review and on-demand statistics** · CP-RATING-S01–S04, M01–M03 and U01–U02 · PP-RATING-U01–U02 | Trace PP stay eligibility to a provider-sharded review. Show a pre-stay rejection, then edit or archive an eligible review. The next PP Kafka request carries the same correlation ID in its response and visits the relevant shards. Treat an unavailable shard as an error. [Reviews model](Customer-Data-Model.md#reviews) · [#26](https://github.com/ISYS3462-Squad10HN/customer/issues/26), [#29](https://github.com/ISYS3462-Squad10HN/customer/issues/29) |
+| **Premium event suggestions** · CP-SUB-S01–S02 · CP-EVENT-S01, M01–M03 and U01–U02 · PP-EVENT-U01 | Trace confirmed payment → entitlement → event favourite → PP’s Kafka suggestions → CP inbox. Show the event-city search link and suppress a late reply after expiry or unfavouriting. [Engagement view](C4-Views.md#backend-2-regional-engagement-service) · [#30](https://github.com/ISYS3462-Squad10HN/customer/issues/30) |
+| **Cross-squad city search and checkout** · CP SRS §§1 and 3 · PP SRS §2.9 · BE-U09 and DEP-U05 | Compare Tokyo via local PP with Hanoi via PMS (Machine 5). Open the Hanoi fixture’s room link in a fresh session. The city code selects the owner, and the link carries the original IDs. Verify the live stay and owner quote before payment. Run the same Hanoi search as a completed empty `200` (**No rooms found**) and as a timeout `503` (**Retry**, same search and source). The same RoomScanner UI serves both routes. [Redrawn wireframes](UX-Wireframes.md#cross-squad-city-search) · [Hanoi fixture](https://github.com/ISYS3462-Squad10HN/api-contract/blob/b2c5f78eae9412f4d8f2db5bd254612afaf5f30b/API%20contracts/search-routing-acceptance.md) · [#40](https://github.com/ISYS3462-Squad10HN/customer/issues/40) |
 
-Record the rehearsal and feedback under [interview issue #11](https://github.com/ISYS3462-Group10HN/customer/issues/11).
+Use the [proposed M1 flow confirmed for rehearsal](https://github.com/ISYS3462-Squad10HN/customer/pull/52#issuecomment-7256342184). Each market has one route: local PP for Japan and South Korea or PMS for Vietnam and Thailand. Keep cross-squad sign-off pending in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31), and label any fixture or mock shown during the walkthrough.
+
+## Selected bonus cases
+
+| Bonus | Design case to show |
+|---|---|
+| **Escrow** · CP-MONEY-U04 and PP-MONEY-U01 | Follow a verified capture held on the booking-side Stripe platform, PP-authorised transfer, then a cancellation with a refund and eligible transfer reversal. The selected escrow path replaces the Medium direct-payment and separate return-payout flow in Provider Portal SRS §2.6.3. A bank payout is a separate operation where supported. [Sandbox cases](Payment-and-Refund-Flows.md#sandbox-acceptance-cases) |
+| **Two-month favourite notification** · CP-EVENT-U03 and PP-EVENT-U02 | Use the published example's 12 April 2027 start and 11 February 2027 cutoff. Show an earlier favourite waiting until 11 February, a favourite after the cutoff receiving suggestions promptly, and an ongoing event. A description edit preserves the schedule. [Timing decision](CP-PP-Integration-Decisions.md#kafka-and-event-delivery) |
+| **Full-text search** · CP-SEARCH-M01 and PP-SEARCH-M01 | Discuss this optional SRS case separately from the proposed exact-search path. Explain the bonus OR behaviour only with an agreed fixture. The launch walkthrough uses the exact matching rules in [API contract PR #8](https://github.com/ISYS3462-Squad10HN/api-contract/pull/8). [Search decision](CP-PP-Integration-Decisions.md#search-and-freshness) |
+
+## Defend the design and data model
+
+For each quality, state the **two advantages and two limitations** in the [report's quality table](Design-Report.md#5-quality-rationale-and-trade-offs). Point to a design decision or stored record and explain what you would measure or demonstrate. For example, a review request for one provider should visit its indexed shard, while a request for a heavily reviewed provider can still concentrate load on that shard.
+
+For the data model, explain the difference between a local foreign key and an opaque partner identifier. Show `ACCOUNT_ROUTE` and `LOGIN_IDENTIFIER` for shard routing, the CP order and optional PP reservation for lost replies, and the active review and archive for eligibility and statistics. [Customer Portal data model](Customer-Data-Model.md) · [Squad integration model](Squad-Data-Model.md)
+
+## Rehearsal and feedback record
+
+Use the 3 December rehearsal date proposed in [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11) when confirmed. Each member should practise one trace and one design decision tied to their own GitHub contribution. Khôi's listed action is to rehearse the feature traces. Start with the [responsive UX walkthrough](UX-Wireframes.md#acceptance-walkthrough), then trace a changed quote or lost booking reply through Commerce, the payment attempt and the PP reservation. Finish with the customer-visible outcome and the open interface assumptions in [#1](https://github.com/ISYS3462-Squad10HN/customer/issues/1).
+
+Record the actual session time, revision, participants, trace rehearsed, feedback and resulting correction in [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11). The approved design, a mock walkthrough and a live integration result each have their own evidence.
+
+| Participant | Contribution and trace shown | Feedback or correction | Evidence link |
+|---|---|---|---|
+| Nam | | | |
+| Vinh | | | |
+| Phong | | | |
+| Khôi | | | |
+| Hùng | | | |
