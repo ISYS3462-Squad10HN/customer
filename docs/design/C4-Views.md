@@ -213,7 +213,7 @@ The direct arrows to Provider Portal in the component views are logical publishe
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. Commerce charges the customer once on CP's Stripe Connect platform and sends the booking request only after a verified capture. PP holds inventory while awaiting receptionist approval, independent of quote validity. PP authorises every release and refund. On approval, Commerce transfers the agreed amount to the hotel's connected account. On a refund, Commerce refunds the original charge, reverses any eligible transfer, and reports the two outcomes separately. Commerce also recovers funds already transferred to the hotel and follows up on any failed reversal; PP only decides whether a release or refund is due. Any bank payout is a separate step. Final partner payloads are tracked in #1.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. For a local booking, Commerce captures the customer's payment before requesting the reservation. Local PP holds inventory while awaiting receptionist approval and authorises the release or refund. Commerce executes the authorised action, including any eligible Stripe transfer or reversal, and reports the customer refund and provider recovery outcomes separately. For a cross-squad PMS booking, the requesting CP collects and, when authorised by a definitive outcome, refunds its own original charge. `OUTCOME_UNKNOWN` remains pending and does not trigger a refund. Cross-squad settlement is a separate proposed process; the local escrow transfer and reversal flow is not applied to it. The shared PMS contract remains subject to agreement under #31.
 
 ```mermaid
 flowchart TB
@@ -258,8 +258,9 @@ flowchart TB
   MS -->|"Initiate Premium purchase"| PA
   MS -->|"Record membership and outbox event"| REPO
   EXP -->|"Expire membership when due"| MS
-  OH -->|"Apply authorised release or refund"| PAY
-  OH -->|"Persist outcome and settlement status"| REPO
+  OH -->|"Local: apply PP-authorised release or refund"| PAY
+  OH -->|"PMS: refund own charge only after definitive authorisation"| PAY
+  OH -->|"Persist outcomes and separate settlement status"| REPO
   PPA -->|"Record request and reconciliation state"| REPO
 
   PPA -->|"Local quote, booking and cancellation requests · Kafka"| PP
@@ -273,7 +274,7 @@ flowchart TB
 
   PMA -->|"Partner quote, create and cancellation · Kafka"| PMS
   PMS -->|"Correlated partner replies · Kafka"| PMA
-  PMS -->|"Partner booking outcomes · Kafka"| OH
+  PMS -->|"Partner outcomes; unknown stays pending · Kafka"| OH
 
   REPO -->|"Read and write records · JDBC"| DB
   OB -->|"Read pending outbox and mark publication · JDBC"| DB
@@ -287,15 +288,15 @@ flowchart TB
 | Booking and membership controllers | Validate input, take the customer from the token, enforce the Idempotency-Key | Spring Web | REST |
 | Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | REST (webhook forwarded by the ingress) |
 | Checkout use case | Validate rooms ≤ adults + children and persist the order with the authoritative quote | Java | In-process |
-| Payment workflow | Persist each attempt before calling Stripe and request the reservation only after a verified capture. Execute PP-authorised releases and refunds, reconcile any in-flight transfer, reverse the eligible amount, and report the refund and recovery outcomes separately. | Java | In-process |
-| Outcome handler | Apply PP decisions in revision order and pass authorised release or refund actions to the payment workflow. | Spring Kafka listener | Kafka |
+| Payment workflow | Persist each attempt before calling Stripe and request the reservation only after verified capture. For local bookings, execute PP-authorised releases and refunds and any eligible transfer reversal. For PMS bookings, collect and, when authorised by a definitive outcome, refund the requesting CP's original charge; cross-squad settlement is separate. | Java | In-process |
+| Outcome handler | Deduplicate and persist local PP and PMS booking outcomes. Apply local PP decisions in revision order. Keep a PMS `OUTCOME_UNKNOWN` pending without refund; pass a refund action to the payment workflow only after a definitive failure or confirmed cancellation authorises it. | Spring Kafka listener | Kafka |
 | Provider Portal adapter | Builds requests, waits for the correlated reply, resends on timeout | Spring Kafka | Kafka request/reply |
 | Stripe adapter | Calls Stripe with stable idempotency keys | Stripe Java SDK | HTTPS |
 | Outbox relay | Publishes rows written in the same transaction as the state change | Spring Kafka | Kafka |
 | Expiry scheduler | Ends Premium at `validUntil`, sends the expiry email, publishes the change | Spring Scheduling | In-process, Kafka |
 | PMS booking adapter | Sends partner quote, create and cancellation requests through Booking Relay and correlates replies | Spring Kafka | Kafka request/reply |
 
-The PMS path is proposed design evidence. Discovery reads the shared catalogue; Commerce reaches the owning Provider Portal through Booking Relay. Each portal uses its own squad broker. The shared contract and deployed connectivity remain open under #31.
+The PMS path is proposed design evidence. Discovery reads the shared catalogue; Commerce reaches the owning Provider Portal through Booking Relay. Each portal uses its own squad broker. The [Squad 10 adapter mapping at `a24c3b0`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/a24c3b0b8250b008e6a5f0cb877bef9212dca1dc/API%20contracts/pms/squad10-proposal.md#cross-squad-adapter-baseline-team-19-m1-design) distinguishes permitted resends from reconciliation after `OUTCOME_UNKNOWN`. The shared contract and deployed connectivity remain open under #31.
 
 ## Backend 2: Regional Engagement service
 
@@ -311,6 +312,7 @@ flowchart TB
     EP["Entitlement policy<br/>Premium and admin checks"]
     SCH["Optional bonus scheduler<br/>two-month notification timing"]
     JOB["Due-job runner<br/>every minute"]
+    OUT["Suggestion outbox relay"]
     SC["Suggestion consumer<br/>dedicated consumer group"]
     RC["Recipient check<br/>active Premium, active favourite, current schedule"]
     NS["Notification service<br/>inbox, SSE fan-out, email"]
