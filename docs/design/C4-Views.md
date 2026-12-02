@@ -23,7 +23,7 @@ flowchart TB
   CP["Customer Portal<br/>Software system: web app, gateway<br/>and five Spring Boot services"]
   OPP["Owning Provider Portal<br/>other squad"]
   PP["Provider Portal<br/>Partner system: rooms, prices, availability,<br/>reservations, decisions, suggestions"]
-  PMS["Shared PMS<br/>Cross-squad system: published partner<br/>listings and review statistics"]
+  PMS["Shared PMS<br/>Proposed cross-squad catalogue,<br/>booking relay and rating exchange"]
   STRIPE["Stripe, test mode<br/>Payment provider: captures, hotel transfers,<br/>refunds and reversals (Connect)"]
   GOOGLE["Google Identity<br/>OAuth 2.0 / OpenID Connect provider for SSO"]
   MAIL["Email service<br/>Activation, booking and expiry mail"]
@@ -50,7 +50,7 @@ flowchart TB
 | External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
 |---|---|---|---|---|
 | Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
-| Shared PMS | Both squads | Published partner listings and review statistics | Discovery, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Group10HN/customer/issues/31) |
+| Shared PMS | Both squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes; review statistics | Discovery, Commerce, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
 | Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
 | Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Identity, Commerce, Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
@@ -130,7 +130,7 @@ flowchart TB
 | Service registry | Maintains the list of healthy instances. Services authenticate to register and send heartbeats. The gateway authenticates to look up routes. | Eureka | HTTP |
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
 | Discovery | Requests search pages from PP and published partner listings from PMS. Combines identical in-flight requests and caches pages where upstream freshness and invalidation are available. Records which squad and portal own each PMS listing so a booking reaches the right owner | Spring Boot | REST in, Kafka to PP and PMS |
-| Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to PP and internal, HTTPS to Stripe |
+| Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to local PP, proposed PMS Booking Relay and internal services; HTTPS to Stripe |
 | Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
 | Kafka broker | Carries every service-to-service and partner message. Each service authenticates with its own principal and topic ACLs. Services authenticate with SASL/SCRAM-SHA-512 over TLS and verify the broker hostname against the squad CA. TLS encrypts messages between machines. The bootstrap admin uses SASL/PLAIN over TLS to create topics, ACLs and SCRAM users. | Apache Kafka | Kafka |
