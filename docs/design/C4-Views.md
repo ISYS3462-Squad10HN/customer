@@ -32,8 +32,9 @@ flowchart TB
   CUST -->|"Uses · HTTPS browser"| CP
   ADMIN -->|"Manages events · HTTPS browser"| CP
   CP -->|"Search, booking, suggestions and review exchanges · Kafka"| PP
-  CP -->|"Cross-squad catalogue search · Kafka"| PMS
+ CP -->|"Cross-squad catalogue search · Kafka"| PMS
   CP -->|"Partner quote, booking and cancellation · Kafka"| PMS
+  CP -->|"Proposed partner rating exchange · Kafka"| PMS
   CP -->|"Capture, transfer, refund and reverse payments · HTTPS"| STRIPE
   PMS -->|"Relay owner requests · Kafka"| OPP
   PMS -->|"Replies and outcomes · Kafka"| CP
@@ -86,7 +87,7 @@ flowchart TB
     OBJ[("Avatar storage<br/>MinIO")]
   end
   PP["Local Provider Portal"]
-  PMS["Shared PMS, Machine 5<br/>Listing Search and Booking Relay"]
+  PMS["Shared PMS, Machine 5<br/>Listing Search, Booking Relay<br/>and proposed Rating Sharing"]
   OK[("Owning squad Kafka broker<br/>Machine 4")]
   OPP["Owning Provider Portal<br/>other squad"]
   STRIPE["Stripe test mode"]
@@ -113,10 +114,10 @@ flowchart TB
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
-  K -->|"Discovery catalogue and Commerce booking requests · Kafka"| PMS
+  K -->|"Discovery catalogue, Commerce booking requests and proposed rating snapshots · Kafka"| PMS
   PMS -->|"Catalogue and booking replies and outcomes · Kafka"| K
-  PMS -->|"Relay owner requests · Kafka"| OK
-  OK -->|"Deliver requests · Kafka"| OPP
+  PMS -->|"Relay owner requests and proposed rating snapshots · Kafka"| OK
+  OK -->|"Deliver requests and proposed rating snapshots · Kafka"| OPP
   OPP -->|"Owner replies and outcomes · Kafka"| OK
   OK -->|"Deliver owner replies and outcomes · Kafka"| PMS
   CO -->|"Handle sandbox payments · HTTPS"| STRIPE
