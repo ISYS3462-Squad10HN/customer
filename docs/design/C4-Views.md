@@ -114,10 +114,10 @@ flowchart TB
   EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
-  K -->|"Discovery catalogue, Commerce booking requests and proposed rating snapshots · Kafka"| PMS
+  K -->|"Discovery catalogue, Commerce booking requests and proposed aggregate rating exchange · Kafka"| PMS
   PMS -->|"Catalogue and booking replies and outcomes · Kafka"| K
   PMS -->|"Relay owner requests and proposed rating snapshots · Kafka"| OK
-  OK -->|"Deliver requests and proposed rating snapshots · Kafka"| OPP
+  OK -->|"Deliver requests and proposed rating · Kafka"| OPP
   OPP -->|"Owner replies and outcomes · Kafka"| OK
   OK -->|"Deliver owner replies and outcomes · Kafka"| PMS
   CO -->|"Handle sandbox payments · HTTPS"| STRIPE
