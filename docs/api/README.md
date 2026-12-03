@@ -8,6 +8,15 @@ This reference maps the published squad API contract to Customer Portal (CP) ser
 | [`customer-provider.asyncapi.yaml`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-provider.asyncapi.yaml) | CP ↔ Provider Portal (PP) and PMS Kafka topics. AsyncAPI 3.0.0, v1.0.0, 18 channels | `33a8a90` |
 | [`integration-matrix.md`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/integration-matrix.md) | Data ownership, request/reply rules, booking and money flow, mock fallback | `33a8a90` |
 
+## Cross-squad PMS contract (M1)
+
+The 2 December joint meeting selected the [shared snapshot at `feeb30d`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/feeb30d87d7943bafb6379cb48843a2f1c8f491c/technical-documents/pms-contract) as the M1 design baseline. This Team 19 copy keeps the upstream **Proposed** status and open points. It is separate from the local CP–PP contract above and does not claim live integration.
+
+- [PMS proposed M1 baseline index](pms-contract/00-index.md)
+- [Search operations](pms-contract/01-search-operations.md)
+- [Booking operations](pms-contract/02-booking-operations.md)
+- [Provider Portal operations](pms-contract/03-provider-portal-operations.md)
+
 ## Service names
 
 The contract maps to the five business services in [ADR-002](../decisions/ADR-002-customer-service-boundaries.md). The table distinguishes the proposed bootstrap directories from the merged scaffold that this PR was based on.
