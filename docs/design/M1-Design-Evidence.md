@@ -30,6 +30,18 @@ For ARCH-D04–D06, use the selected component boundary, responsibilities and te
 | Reviews and statistics | PP eligibility identifies the relevant stay and provider. A provider-sharded active review holds independent Overall and category scores and selected feedback. Archive preserves deleted reviews and excludes them from active statistics. | [Reviews](Customer-Data-Model.md#reviews) · CP SRS §2.6 and PP SRS §2.7 · [#26](https://github.com/ISYS3462-Squad10HN/customer/issues/26), [#29](https://github.com/ISYS3462-Squad10HN/customer/issues/29) |
 | Cross-squad exchange | PP controls its PMS subscription and the shared listing. In the proposed launch flow the validated city selects one source. The city and original provider/room IDs resolve the owning portal on a fresh link. The two-squad agreement for booking and ratings is pending. | [Squad model](Squad-Data-Model.md) · CP SRS §§1 and 3 · PP SRS §2.9 · [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31), [#40](https://github.com/ISYS3462-Squad10HN/customer/issues/40) |
 
+### Requirement-to-model checks
+
+These are design traces. Use the [coverage matrix](Requirements-Coverage.md) for the full requirement ranges and acceptance cases.
+
+| Requirement area | Model evidence | Representative case |
+|---|---|---|
+| CP-LOGIN-U03–U04; CP-PROFILE-U02 | [Identity and Profile](Customer-Data-Model.md#identity-and-profile): directory, shards and migration journal | After a residence change, login resolves the new route without scanning unrelated shards. |
+| CP-BOOK-S01–S02; CP-MONEY-U01–U03 | [Commerce](Customer-Data-Model.md#commerce): order, payment and cancellation records; [squad model](Squad-Data-Model.md) | A paid order without a booking ID remains tied to the same order during recovery. |
+| CP-RATING-S01–S04; CP-RATING-U01–U02 | [Reviews](Customer-Data-Model.md#reviews): eligibility, provider shards and archive | Cancellation revokes eligibility; archived reviews are excluded from active aggregates. |
+| CP-EVENT-U01–U02; CP-EVENT-U03 bonus | [Regional Engagement](Customer-Data-Model.md#regional-engagement): favourite, job, entitlement and notification | A schedule change supersedes the current job and suppresses a stale reply. |
+| PP-PMS and cross-squad exchange | [Discovery](Customer-Data-Model.md#discovery) and [squad model](Squad-Data-Model.md) | A fresh partner-room link keeps owner-issued IDs; the owner confirms availability and quote. |
+
 ## Report, interview and outstanding evidence
 
 - **M1-D01 and M1-P02–P04.** Use the [report](Design-Report.md), the [six feature traces](Interview-Walkthrough.md#representative-traces) and the [quality table](Design-Report.md#5-quality-rationale-and-trade-offs). The quality table provides two advantages and two limitations per quality. Record feedback and the integrated revision during report review and rehearsal. [#10](https://github.com/ISYS3462-Squad10HN/customer/issues/10), [#11](https://github.com/ISYS3462-Squad10HN/customer/issues/11)
