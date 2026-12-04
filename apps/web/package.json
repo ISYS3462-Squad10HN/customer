@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite",
     "lint": "oxlint --deny-warnings src vite.config.ts",
+    "format": "npm exec --yes --package=prettier@3.10.1 -- prettier --write \"src/**/*.{ts,tsx,css}\" vite.config.ts",
+    "format:check": "npm exec --yes --package=prettier@3.10.1 -- prettier --check \"src/**/*.{ts,tsx,css}\" vite.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "npm run typecheck && vite build",
