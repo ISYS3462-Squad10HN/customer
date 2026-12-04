@@ -2,6 +2,8 @@
 
 Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) for the course workflow, evidence requirements and document review.
 
+For implementation work, also follow the [M2 engineering standard](docs/M2-Engineering-Standard.md).
+
 ## Task lifecycle (board ↔ code)
 
 1. Tasks are created from the **Task** issue template — every task carries an assignee, deadline, effort estimate and Definition-of-Done checklist (TW-S03, TW-U01).
