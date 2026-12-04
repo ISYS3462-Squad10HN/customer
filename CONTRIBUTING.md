@@ -1,6 +1,6 @@
 # Contributing — Customer Portal
 
-Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) for the course workflow, evidence requirements and document review.
+Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) for the course workflow, evidence requirements and document review.
 
 For implementation work, also follow the [M2 engineering standard](docs/M2-Engineering-Standard.md).
 
