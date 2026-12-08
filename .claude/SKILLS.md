@@ -1,23 +1,5 @@
 # Project agent skills
 
-Every teammate gets these skills in Claude Code for this repository.
+The reviewed, vendored [ICM Architect skill](skills/icm-architect/SKILL.md) is available for routing work and maintaining component context. Its [license](skills/icm-architect/LICENSE) travels with it. Start with [the repository entry](../AGENTS.md) and [agent workflow](../docs/M2-Agent-Workflow.md); a normal build does not require an agent or plugin.
 
-| Skill | What it is for | How it reaches you |
-|---|---|---|
-| `icm-architect` | Design a process or repository into an ICM workspace, or audit one | Committed in [skills/icm-architect](skills/icm-architect/SKILL.md) |
-| `ponytail`, `ponytail-audit`, `ponytail-debt`, `ponytail-gain`, `ponytail-help`, `ponytail-review` | Keep code minimal and correct; audit for over-engineering | Plugin from [dietrichgebert/ponytail](https://github.com/dietrichgebert/ponytail) |
-| `design-taste-frontend` | Visual design direction and critique for frontend work | Plugin from [leonxlnx/taste-skill](https://github.com/leonxlnx/taste-skill) |
-
-## First use
-
-1. Open the repository in Claude Code and trust the folder when asked.
-2. Accept the prompt to install the `ponytail` and `taste-skill` plugins. [settings.json](settings.json) declares them, so everyone installs the same ones.
-3. Type `/` to see the skills. Plugin skills appear with their plugin name, for example `/ponytail:ponytail-audit`.
-
-If you skipped the prompt, run `/plugin` and install them from the `ponytail` and `taste-skill` marketplaces.
-
-## Notes
-
-- The ponytail plugin also adds a session-start hook that turns its mode on. Say "stop ponytail" to switch it off for a session.
-- Personal settings belong in `settings.local.json`, which git ignores.
-- All three skills are MIT-licensed. `icm-architect` keeps its upstream [LICENSE](skills/icm-architect/LICENSE).
+Third-party plugins, including Ponytail and Taste Skill, are not provisioned or enabled from tracked settings. If a teammate wants one, review its upstream source, hooks, requested permissions and exact revision first. Use the team's approved installation method in private settings only. If the revision cannot be pinned and verified, leave it disabled. Do not enable a session-start hook or wider permissions for the whole repository as a shortcut. A local install is never a CI or review requirement.
