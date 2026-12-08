@@ -4,7 +4,7 @@ compose=(docker compose -f infra/compose.dev.yml)
 
 "${compose[@]}" exec -T postgres bash -s <<'SQL_CHECK'
 set -euo pipefail
-for service in identity discovery commerce event review; do
+for service in identity discovery commerce event notification review; do
   variable="${service^^}_PASSWORD"
   export PGPASSWORD="${!variable}"
   result=$(psql -h 127.0.0.1 -XAt -U "$service" -d "$service" -c "SELECT current_user || ':' || current_database()")
@@ -17,7 +17,7 @@ if psql -h 127.0.0.1 -XAt -U identity -d review -c 'SELECT 1' >/dev/null 2>&1; t
 fi
 SQL_CHECK
 
-for service in identity discovery commerce event review; do
+for service in identity discovery commerce event notification review; do
   "${compose[@]}" exec -T "redis-$service" sh -ec '
     REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw ping | grep -qx PONG
     redis-cli --raw ping | grep -q "^NOAUTH"

@@ -27,7 +27,7 @@ if [[ "$ready" != true ]]; then
   exit 1
 fi
 
-for service in identity discovery commerce event review; do
+for service in identity discovery commerce event notification review; do
   password_variable="${service^^}_PASSWORD"
   /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --command-config "$config" \
     --alter --entity-type users --entity-name "$service" \

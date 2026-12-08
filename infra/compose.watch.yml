@@ -31,6 +31,14 @@ services:
           ignore: [target/]
         - action: rebuild
           path: ../pom.xml
+  notification-service:
+    develop:
+      watch:
+        - action: rebuild
+          path: ../services/notification-service
+          ignore: [target/]
+        - action: rebuild
+          path: ../pom.xml
   review-service:
     develop:
       watch:

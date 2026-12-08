@@ -7,6 +7,7 @@ export const javaModules = [
   ['discovery-service', 'services'],
   ['commerce-service', 'services'],
   ['event-service', 'services'],
+  ['notification-service', 'services'],
   ['review-service', 'services'],
   ['api-gateway', 'infra'],
   ['service-registry', 'infra'],

@@ -1,6 +1,8 @@
 # Contributing — Customer Portal
 
-Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) for the course workflow, evidence requirements and document review.
+Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) for the course workflow, evidence requirements and document review.
+
+For implementation work, also follow the [M2 engineering standard](docs/M2-Engineering-Standard.md).
 
 ## Task lifecycle (board ↔ code)
 
@@ -38,4 +40,4 @@ Never commit credentials, `.env` files, tokens, or payment-gateway keys (see `.g
 
 ## Stand-ups
 
-At least two per week; minutes use the **Stand-up record** issue template and are placed in the `Documentation` column within 24 hours of the meeting (TW-S04), with a PDF copy under `docs/Meeting Minute/` (`Meet_Min_N.pdf`).
+At least two per week; minutes use the **Stand-up record** issue template and are placed in the `Documentation` column within 24 hours of the meeting (TW-S04). The board item is the record; minutes are not filed as files in the repository.

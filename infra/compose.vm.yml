@@ -39,6 +39,9 @@ services:
   redis-event:
     <<: *vm-redis
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6382:6379"]
+  redis-notification:
+    <<: *vm-redis
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6384:6379"]
   redis-review:
     <<: *vm-redis
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:6383:6379"]
@@ -87,6 +90,17 @@ services:
       SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_EVENT_REDIS_PORT:-6382}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8084:8084"]
+  notification-service:
+    <<: *vm-workload
+    image: ${ROOMSCANNER_NOTIFICATION_IMAGE:-roomscanner/notification-service:bootstrap}
+    environment:
+      <<: *vm-discovery
+      ROOMSCANNER_SERVICE_PASSWORD: "${NOTIFICATION_PASSWORD:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_NOTIFICATION_JDBC_URL:-}"
+      SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_NOTIFICATION_REDIS_HOST:-}"
+      SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_NOTIFICATION_REDIS_PORT:-6384}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+    ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8086:8086"]
   review-service:
     <<: *vm-workload
     image: ${ROOMSCANNER_REVIEW_IMAGE:-roomscanner/review-service:bootstrap}

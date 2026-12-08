@@ -28,7 +28,7 @@ else
   await http://127.0.0.1:3000/ '<title>RoomScanner | Customer Portal</title>'
 fi
 
-for service in IDENTITY-SERVICE DISCOVERY-SERVICE COMMERCE-SERVICE EVENT-SERVICE REVIEW-SERVICE API-GATEWAY; do
+for service in IDENTITY-SERVICE DISCOVERY-SERVICE COMMERCE-SERVICE EVENT-SERVICE NOTIFICATION-SERVICE REVIEW-SERVICE API-GATEWAY; do
   await "http://127.0.0.1:8761/eureka/apps/$service" '<status>UP</status>' --user "registry:$REGISTRY_PASSWORD" --header "Accept: application/xml"
 done
 

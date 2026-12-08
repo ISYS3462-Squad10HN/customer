@@ -40,16 +40,16 @@ test('changes to an adapter still verify only its owning service', () => {
 });
 
 test('shared inputs select their consumers', () => {
-  assert.equal(select(['pom.xml']).java.length, 7);
+  assert.equal(select(['pom.xml']).java.length, 8);
   assert.equal(select(['pom.xml']).web, false);
-  assert.equal(select(['scripts/ci/plan.mjs']).java.length, 7);
+  assert.equal(select(['scripts/ci/plan.mjs']).java.length, 8);
   assert.equal(select(['contracts/booking.json']).web, true);
-  assert.equal(select(['services/new-service/pom.xml']).java.length, 7);
+  assert.equal(select(['services/new-service/pom.xml']).java.length, 8);
 });
 
 test('base image maintenance repackages modules without backend test runs', () => {
   const plan = select(['infra/docker/service.Dockerfile']);
-  assert.equal(plan.java.length, 7);
+  assert.equal(plan.java.length, 8);
   assert(plan.java.every(unit => unit.verify === false));
   const mixed = select(['infra/docker/service.Dockerfile', 'services/identity-service/pom.xml']);
   assert.deepEqual(mixed.java.filter(unit => unit.verify).map(unit => unit.name), ['identity-service']);
@@ -109,4 +109,10 @@ test('test-stack changes leave automated application jobs unselected', () => {
   checkGate(select(['infra/data/postgres.sql']), {
     plan: 'success', java: 'skipped', web: 'skipped', images: 'skipped',
   });
+});
+
+test('notification changes stay scoped to the delivery module', () => {
+  assert.deepEqual(select(['services/notification-service/src/main/resources/application.yml']).java, [
+    { name: 'notification-service', path: 'services/notification-service', verify: true },
+  ]);
 });

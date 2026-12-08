@@ -25,7 +25,7 @@ Use one issue for a verifiable deliverable. Record the requirement IDs, the expe
 | Staging | The current revision has peer approval and is ready for integration. Record the integrated or merge-candidate revision, interaction and regression checks, and results before advancing. |
 | Deployment | For Milestone 2 development, record the deployed revision or image, target environment, and Dockerized smoke or acceptance results. Milestone 1 has a deployment exemption. |
 | Done | The owner and reviewer can trace every applicable checklist item to evidence. Close the issue as completed, then verify its Stage and Status. |
-| Documentation | Contract work and factual meeting records. File at least two stand-up records a week, each within 24 hours, with each member's did, do and blocks. Record the review and retrospective at the end of each sprint. [Meeting records](Meeting%20Minute/) |
+| Documentation | Contract work and factual meeting records. File at least two stand-up records a week, each within 24 hours, with each member's did, do and blocks. Record the review and retrospective at the end of each sprint. [Stand-up records](https://github.com/ISYS3462-Squad10HN/customer/issues?q=label%3Astandup) |
 
 Use GitHub's native PR-to-issue link. On a PR targeting `main`, use `Closes #123` when merging the PR completes the linked task. Use a plain issue reference when deployment, partner confirmation or another PR is still needed. For a task that will close on merge, record the completed checklist evidence before merging. Use a parent issue for a deliverable that spans several PRs. Link each child to the work it owns. [GitHub issue linking](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
 

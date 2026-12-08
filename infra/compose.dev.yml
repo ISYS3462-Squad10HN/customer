@@ -53,6 +53,7 @@ services:
       DISCOVERY_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
       COMMERCE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
       EVENT_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
       REVIEW_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -127,6 +128,7 @@ services:
       DISCOVERY_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
       COMMERCE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
       EVENT_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
       REVIEW_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
       KAFKA_HEAP_OPTS: "-Xms32m -Xmx160m"
     volumes:
@@ -295,6 +297,45 @@ services:
       redis-event:
         condition: service_healthy
 
+  redis-notification:
+    networks: [cache-notification]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+    volumes:
+      - redis-notification-data:/data
+
+  notification-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-notification:
+        interface_name: eth2
+    image: roomscanner/notification-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/notification-service
+        ARTIFACT: notification-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-notification:
+        condition: service_healthy
+
   redis-review:
     networks: [cache-review]
     <<: *redis
@@ -393,6 +434,7 @@ volumes:
   redis-discovery-data:
   redis-commerce-data:
   redis-event-data:
+  redis-notification-data:
   redis-review-data:
 
 networks:
@@ -409,6 +451,8 @@ networks:
   cache-commerce:
     internal: true
   cache-event:
+    internal: true
+  cache-notification:
     internal: true
   cache-review:
     internal: true

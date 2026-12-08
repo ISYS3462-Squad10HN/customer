@@ -8,6 +8,15 @@ This reference maps the published squad API contract to Customer Portal (CP) ser
 | [`customer-provider.asyncapi.yaml`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-provider.asyncapi.yaml) | CP ↔ Provider Portal (PP) and PMS Kafka topics. AsyncAPI 3.0.0, v1.0.0, 18 channels | `33a8a90` |
 | [`integration-matrix.md`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/integration-matrix.md) | Data ownership, request/reply rules, booking and money flow, mock fallback | `33a8a90` |
 
+## Cross-squad PMS contract (M1)
+
+The 2 December joint meeting selected the [shared snapshot at `feeb30d`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/feeb30d87d7943bafb6379cb48843a2f1c8f491c/technical-documents/pms-contract) as the M1 design baseline. This Team 19 copy keeps the upstream **Proposed** status and open points. It is separate from the local CP–PP contract above and does not claim live integration.
+
+- [PMS proposed M1 baseline index](pms-contract/00-index.md)
+- [Search operations](pms-contract/01-search-operations.md)
+- [Booking operations](pms-contract/02-booking-operations.md)
+- [Provider Portal operations](pms-contract/03-provider-portal-operations.md)
+
 ## Service names
 
 The contract maps to the five business services in [ADR-002](../decisions/ADR-002-customer-service-boundaries.md). The table distinguishes the proposed bootstrap directories from the merged scaffold that this PR was based on.
@@ -105,13 +114,20 @@ Auth: 🔓 = public, 🔑 = `bearerJwe` access token, 🍪 = `refreshCookie`.
 | Payment settlement | `rs.cp.pp.payment-settlement` (event) | publishes | Commerce | CP-MONEY-U04 |
 | Rating statistics | `rs.pp.cp.rating-statistics.request` → `rs.cp.pp.rating-statistics.reply` | answers | Reviews | CP-RATING-M03, U01, U02 |
 | Event suggestions | `rs.cp.pp.event-suggestion.request` → `rs.pp.cp.event-suggestion.reply` | sends, owns topics | Regional Engagement | CP-EVENT-M02, U01–U03 |
-| PMS rating summaries | `pms.ratings.request` → `pms.ratings.reply` | sends and answers | Reviews | BE-U09 |
+| PMS ratings request/reply (published baseline) | `pms.ratings.request` → `pms.ratings.reply` | sends and answers | Reviews | BE-U09 |
 
 The full rules are in the integration matrix. In short:
 - **Headers:** every request carries `correlationId`, `idempotencyKey`, `replyTo` and `sentAt`.
 - **Timeouts:** queries time out after 2 s and booking commands after 10 s.
 - **Retries:** up to 3 resends with the same keys and backoff, then `.dlq` (INT-U02, INT-U03).
 - **Ordering and duplicates:** consumers dedupe on `eventId`. Booking messages are keyed by `orderId`, and CP ignores an older `revision`.
+
+### Ratings across portal boundaries
+
+- The authenticated `/reviews` and `/reviews/{reviewId}` read routes are for a customer’s own reviews. The CP that verifies the stay and accepts the review keeps the canonical record. Do not reuse those routes as a partner review-text feed. No M1 cross-squad review-text route is agreed here. If a CP screen needs it, agree the screen, authorization, and allowed fields with both squads first.
+- The same-squad PP rating-statistics request/reply tracked by [Customer #29](https://github.com/ISYS3462-Squad10HN/customer/issues/29) is separate from cross-squad ratings. It does not approve a cross-squad feed.
+- The [proposed PMS-API-16](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/c8b51d97e229ce7b3f9802aa4db662757691d588/technical-documents/pms-contract/03-provider-portal-operations.md#11-pms-api-16-partner-rating-summary-one-way) is a one-way aggregate snapshot on `pms.rating.snapshot`, not an alias of `pms.ratings.request`/`reply`. The PP receives the proposed provider/partner aggregate (count and average), not individual review text or customer identity. Edits and archives affect the aggregate; missing or unavailable data is not a verified zero. This proposal is not a new endpoint or a joint contract approval.
+- **M1 design fixture for out-of-order snapshots (proposed, not a runtime test):** for one `(providerId, partnerSquadCode)` pair, apply the archive snapshot at `2026-12-01T14:01:00Z` with `reviewCount: 0` and `overallAverage: null`. Then deliver the earlier snapshot at `2026-12-01T14:00:00Z` with `reviewCount: 1` and `overallAverage: 4.0`. Keep the newer snapshot by `asOf` and do not restore the old figures. An outage produces no snapshot and cannot create a verified zero.
 
 ## Published contract and design differences
 
@@ -124,7 +140,7 @@ This table compares the published contract at `33a8a90` with the [CP design in P
 | 3 | Revision on create | Status replies and outcomes include a `revision`. | CP applies a consistent version across create replies, status and outcomes. | The create reply schema omits the revision. |
 | 4 | Pre-payment price | `provider-rooms` returns the nightly price and discount policy. Create can reject with `ERR_PRICE_MISMATCH`. | PP returns the final total and applied discount for the requested stay and quantity before CP charges. | The design requires a pricing response that carries the total and currency and supports a quote expiry. |
 | 5 | Example data | Examples use Vietnam (Saigon, `VN`, Hùng King's Temple Festival). | Squad 10 serves **Japan and South Korea**, with Tokyo and Seoul as demo locations. | The examples are illustrative fixtures. |
-| 6 | PMS scope | The published interface includes the `pms.ratings.*` topics. | CP discovers partner listings and participates in booking through PMS. | A separate [two-squad agreement](https://github.com/ISYS3462-Group10HN/customer/issues/31) governs discovery and booking. |
+| 6 | PMS scope | The published interface includes the `pms.ratings.*` request/reply topics. | CP discovers partner listings and participates in booking through PMS. The proposed provider-facing rating snapshot is distinct from the published request/reply interface. | Track shared discovery, booking, and rating design in [Customer #31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) and [the Squad 10 proposal](https://github.com/ISYS3462-Squad10HN/api-contract/pull/9); neither is joint sign-off. |
 | 7 | Service directories | The schemas identify the five CP service responsibilities. | The bootstrap maps them to the directories above and places gateway and registry under `infra/`. | The directory layout does not change the wire interface. |
 
 Published contract rules and search freshness:

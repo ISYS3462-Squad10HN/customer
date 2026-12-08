@@ -23,6 +23,7 @@ The C4 names are the design's. The folder names are the code's. This table is th
 | Identity and Profile | [services/identity-service](../services/identity-service/CONTEXT.md) | none |
 | Discovery | [services/discovery-service](../services/discovery-service/CONTEXT.md) | none |
 | Commerce | [services/commerce-service](../services/commerce-service/CONTEXT.md) | [Commerce](../docs/design/C4-Views.md#backend-1-commerce-service) |
+| Notification (proposed M2 addition) | [services/notification-service](../services/notification-service/CONTEXT.md) | [Notification boundary](notification-boundary.md) |
 | Regional Engagement | [services/event-service](../services/event-service/CONTEXT.md) | [Regional Engagement](../docs/design/C4-Views.md#backend-2-regional-engagement-service) |
 | Reviews | [services/review-service](../services/review-service/CONTEXT.md) | none |
 | Kafka broker | [infra/data/kafka.sh](../infra/data/kafka.sh), `kafka` in [compose.dev.yml](../infra/compose.dev.yml) | none |

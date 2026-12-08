@@ -25,6 +25,7 @@
         <module>services/discovery-service</module>
         <module>services/commerce-service</module>
         <module>services/event-service</module>
+        <module>services/notification-service</module>
         <module>services/review-service</module>
         <module>infra/api-gateway</module>
         <module>infra/service-registry</module>

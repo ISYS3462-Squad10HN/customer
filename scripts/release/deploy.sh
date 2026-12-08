@@ -9,6 +9,7 @@ case "$COMPONENT" in
   discovery-service) port=8082 ;;
   commerce-service) port=8083 ;;
   event-service) port=8084 ;;
+  notification-service) port=8086 ;;
   review-service) port=8085 ;;
   api-gateway) port=8080 ;;
   service-registry) port=8761 ;;
@@ -49,7 +50,7 @@ fi
 [[ "${1:-}" == deploy && "$base" == "$EXPECTED_BASE" ]] || { echo 'The deployment baseline changed. Re-run the release.' >&2; exit 1; }
 [[ "$RELEASE_SHA" =~ $sha_pattern && "$IMAGE_DIGEST" =~ $digest_pattern && "$VERSION" =~ $version_pattern ]]
 [[ "$IMAGE_REPO" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+$ ]]
-for credential in REGISTRY_PASSWORD DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMMERCE_PASSWORD EVENT_PASSWORD REVIEW_PASSWORD; do
+for credential in REGISTRY_PASSWORD DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMMERCE_PASSWORD EVENT_PASSWORD NOTIFICATION_PASSWORD REVIEW_PASSWORD; do
   unset "$credential"
   if [[ $(grep -c "^$credential=" "$root/.env.deploy") != 1 ]] || ! grep -Eq "^$credential=[a-f0-9]{48}$" "$root/.env.deploy"; then
     printf 'Configure a unique 48-character hexadecimal value for %s in .env.deploy.\n' "$credential" >&2

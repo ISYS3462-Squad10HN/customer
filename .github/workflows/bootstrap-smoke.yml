@@ -1,0 +1,47 @@
+name: Bootstrap fresh-clone smoke
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-first-use-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  first-use:
+    # One-time proof for the bootstrap PR that installs the default-branch manual E2E workflow.
+    # Remove this workflow after the bootstrap and the first successful manual E2E run.
+    if: github.event.pull_request.number == 33 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: rs-bootstrap-${{ github.run_id }}
+      ROOMSCANNER_IMAGE_TAG: bootstrap-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Generate ephemeral credentials
+        run: bash scripts/ci/credentials.sh
+      - name: Build and smoke the documented first-use stack
+        run: |
+          git rev-parse HEAD
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          docker compose -f infra/compose.dev.yml config --quiet
+          docker compose -f infra/compose.dev.yml up --detach --build
+          bash infra/smoke-stack.sh
+          echo 'Web and gateway readiness, Eureka registration and unauthenticated denial: PASS'
+          bash infra/data/verify.sh
+          echo 'PostgreSQL, Redis authentication and Kafka isolation: PASS'
+          bash infra/data/verify-redis-pressure.sh
+      - name: Report status and remove the disposable stack
+        if: always()
+        run: |
+          docker compose -f infra/compose.dev.yml ps --all || true
+          docker compose -f infra/compose.dev.yml down --volumes --remove-orphans

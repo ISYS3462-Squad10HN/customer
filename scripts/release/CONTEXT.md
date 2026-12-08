@@ -24,11 +24,11 @@ Initialize the stateful dependencies once from the target root:
 
 ```bash
 docker compose --env-file .env.deploy -f infra/compose.dev.yml -f infra/compose.deploy.yml \
-  up -d --no-build postgres kafka kafka-init redis-identity redis-discovery redis-commerce redis-event redis-review
+  up -d --no-build postgres kafka kafka-init redis-identity redis-discovery redis-commerce redis-event redis-notification redis-review
 docker compose --env-file .env.deploy -f infra/compose.dev.yml -f infra/compose.deploy.yml wait kafka-init
 ```
 
-Configure HTTPS below before enabling releases. Set `ROOMSCANNER_DEPLOY_ENABLED=true` after the target, runner and TLS files are ready. For a fresh installation, publish registry and gateway releases before the first web release, and provision the data tier before the first business service release. Keep release automation on protected main and restrict who can publish service release tags. Give the repository’s workflow access to its GHCR packages.
+For an existing PostgreSQL volume, provision the Notification role/database through the reviewed deployment migration before releasing Notification; initialization scripts only run on a fresh volume. Configure HTTPS below before enabling releases. Set `ROOMSCANNER_DEPLOY_ENABLED=true` after the target, runner and TLS files are ready. For a fresh installation, publish registry and gateway releases before the first web release, and provision the data tier before the first business service release. Keep release automation on protected main and restrict who can publish service release tags. Give the repository’s workflow access to its GHCR packages.
 
 ### Configure HTTPS ingress
 

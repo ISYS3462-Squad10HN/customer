@@ -18,7 +18,7 @@ default.api.timeout.ms=8000
 EOF
 }
 
-for service in identity discovery commerce event review; do
+for service in identity discovery commerce event notification review; do
   client_config "$service"
   topic="roomscanner.cp.$service.local"
   # --list returns only the topics this principal may describe, so it checks the ACL directly.
