@@ -174,7 +174,7 @@ flowchart TB
 
 ## Frontend container diagram
 
-The frontend has three containers. On Machine 3, the HTTPS ingress terminates TLS and balances two static web containers. Each serves the bundle and forwards `/api` to the gateway. The SPA executes in the user's browser and reaches everything through one origin, so it needs no CORS exemptions.
+The frontend has three containers. On Machine 3, the HTTPS ingress terminates TLS and balances two static web containers. Each serves the bundle and forwards `/api` to the gateway. The SPA executes in the user's browser. The shell, API and planned SSE use the same portal origin. Google sign-in, Stripe hosted fields, and provider image hosting are intentional external connections.
 
 ```mermaid
 flowchart TB
@@ -209,9 +209,62 @@ flowchart TB
 | Static web server | Serves the bundle, falls back to `index.html` for client routes, forwards `/api` to the gateway and retries an eligible request once when the gateway is unreachable | nginx (unprivileged) |
 | Single-page app | All screens. Each feature package keeps UI, hooks and services in separate files. The session (access token, customer, role) lives in a Zustand store in memory, never in localStorage; the refresh token is an HttpOnly cookie the app cannot read. Server data is cached by TanStack Query | React, TypeScript, Vite, Zustand, TanStack Query |
 
-Avatars stay in a private bucket. The profile response's `avatarUrl` is a short-lived signed link to the customer's own image, so it cannot be guessed or reused later. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
+Avatars stay in a private bucket. The profile response's `avatarUrl` is designed as a short-lived signed link for the customer's own image. The serving route must keep the MinIO endpoint private; the bootstrap does not expose avatar reads. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
 
 ## Deployment (Ultimo, five machines)
+
+This is the target placement. A successful single-host Compose smoke does not verify deployed inter-VM traffic, failover, or the shared PMS.
+
+```mermaid
+flowchart LR
+  BROWSER["Customer browser / React SPA"]
+  EXTERNAL["Google Identity, Stripe and provider image hosts"]
+  MAIL["External SMTP relay"]
+  PP["Local Provider Portal"]
+  OWNER["Owning squad broker and Provider Portal"]
+  subgraph VM3["VM 3 · Frontend"]
+    EDGE["Nginx HTTPS ingress"]
+    WEB1["Static Nginx replica 1"]
+    WEB2["Static Nginx replica 2"]
+    EDGE --> WEB1 & WEB2
+  end
+  subgraph VM4["VM 4 · Infrastructure"]
+    GW["Spring Cloud Gateway"]
+    ER["Eureka"]
+    K[("Squad Kafka")]
+  end
+  subgraph VM1["VM 1 · Backend A"]
+    A["Identity 1, Discovery, Commerce, Reviews 1"]
+    AD[("PostgreSQL, session and service caches")]
+    A --> AD
+  end
+  subgraph VM2["VM 2 · Backend B"]
+    B["Identity 2, Regional Engagement, Reviews 2"]
+    BD[("PostgreSQL, service caches and MinIO")]
+    N["Notification Service scaffold · private 8086"]
+    ND[("Notification database and cache")]
+    B --> BD
+    N -->|"Planned persistence and fan-out"| ND
+  end
+  subgraph VM5["VM 5 · Shared PMS"]
+    PMS["PMS service"]
+    PD[("PMS database")]
+    PMS --> PD
+  end
+  BROWSER -->|"Portal and /api · HTTPS"| EDGE
+  BROWSER -->|"External integrations · HTTPS"| EXTERNAL
+  WEB1 & WEB2 -->|"Private /api proxy"| GW
+  GW -->|"Look up instances · Eureka HTTP"| ER
+  A & B & N -->|"Register and heartbeat · Eureka HTTP"| ER
+  GW -->|"Private REST routes"| A & B
+  GW -->|"Proposed inbox and SSE routes"| N
+  A & B -->|"Application events · Kafka TLS/SCRAM"| K
+  K -->|"Proposed Notification intents"| N
+  PP <-->|"Local partner Kafka exchange"| K
+  K <-->|"Cross-squad catalogue and booking relay"| PMS
+  PMS <-->|"Owning squad Kafka exchange"| OWNER
+  N -->|"Proposed transactional mail · SMTP"| MAIL
+```
 
 | Machine | Runs |
 |---|---|
@@ -279,15 +332,13 @@ flowchart TB
   CK -->|"Find authoritative quote for cross-squad owner"| PMA
   CK -->|"Persist order and accepted quote"| REPO
   CK -->|"Start persisted payment workflow"| PAY
-  PAY -->|"After verified capture, request local reservation"| PPA
-  PAY -->|"After verified capture, request partner reservation"| PMA
-  PAY -->|"Record payment and settlement attempts"| REPO
+  PAY -->|"Persist payment attempts; commit verified capture and booking command together"| REPO
   PAY -->|"Capture, transfer, refund or reverse as permitted"| PA
   CN -->|"Request local cancellation"| PPA
   CN -->|"Request cross-squad cancellation"| PMA
   CN -->|"Record cancellation intent"| REPO
   MS -->|"Start or reconcile Premium payment"| PA
-  MS -->|"Record entitlement and outbox event"| REPO
+  MS -->|"Commit entitlement or expiry and outbox event; delivery intent pending contract"| REPO
   EXP -->|"Expire when due"| MS
   PPA -->|"Quote, reserve or cancel · Kafka"| PP
   PP -->|"Correlated replies and booking decisions · Kafka"| PPA
@@ -296,11 +347,13 @@ flowchart TB
   PPA -->|"Map and hand off asynchronous PP decisions"| OH
   PMA -->|"Map and hand off partner outcomes"| OH
   OH -->|"Apply local authorisation or definitive partner outcome"| PAY
-  OH -->|"Deduplicate, order and persist outcomes"| REPO
+  OH -->|"Apply definitive outcome and persist outbox intent only for confirmed booking"| REPO
   PA -->|"Use stable provider idempotency keys · HTTPS"| STRIPE
   REPO -->|"Read/write records · JDBC"| DB
   OB -->|"Read outbox and record publication"| REPO
-  OB -->|"Publish booking and membership events · Kafka"| K
+  OB -->|"Dispatch committed local booking command"| PPA
+  OB -->|"Dispatch committed cross-squad booking command"| PMA
+  OB -->|"Publish booking/membership events and proposed delivery intents · Kafka"| K
   K -->|"Deliver existing booking and membership events · Kafka"| EN
   K -->|"Proposed delivery intent for confirmed booking or expiry · Kafka"| NO
 ```
@@ -370,7 +423,7 @@ flowchart TB
   K -->|"Receive membership changes · Kafka"| ML
   ML -->|"Apply versioned event to local projection"| MP
   MP -->|"Persist entitlement projection"| REPO
-  REPO -->|"Persist event, favourite, jobs, projection/outbox/inbox · JDBC"| DB
+  REPO -->|"Persist events, favourites, jobs, projections and producer outbox · JDBC"| DB
   CA -->|"Cache event pages · Redis"| CACHE
 ```
 
@@ -516,7 +569,7 @@ flowchart TB
 
 ## Backend supporting: Notification Service
 
-This is a proposed delivery boundary with a bootstrap scaffold on private port 8086. There are no implemented public inbox/SSE routes or live email deliveries in #33.
+The Notification Service is an agreed M2 boundary. This PR supplies the bootstrap scaffold on private port 8086; the components and interfaces below describe planned implementation. There are no implemented public inbox/SSE routes or live email deliveries in #33.
 
 ```mermaid
 flowchart TB
@@ -525,11 +578,13 @@ flowchart TB
   DB[("Notification PostgreSQL")]
   C[("Notification Redis cache")]
   SMTP["External SMTP relay"]
+  IDCONTACT["Identity-owned contact and consent<br/>lookup/projection contract unresolved"]
   subgraph N["Notification service"]
     KA["NotificationIntentKafkaAdapter · proposed inbound"]
     IC["NotificationInboxController · proposed authenticated REST"]
     SC["NotificationStreamController · proposed authenticated SSE"]
     TIMER["DeliveryRetryScheduler"]
+    CONTACT["RecipientContactPort · proposed"]
     DS["NotificationDeliveryService · application"]
     IS["CustomerNotificationInboxService · application"]
     R["NotificationRepository"]
@@ -538,21 +593,25 @@ flowchart TB
   end
   K -->|"Proposed delivery intents from Identity, Commerce or Engagement · Kafka"| KA
   KA -->|"Delegate versioned intent and stable deduplication key"| DS
-  GW -->|"List or update owned notification · REST"| IC
-  GW -->|"Subscribe or resume authenticated live updates · SSE"| SC
+  GW -->|"Proposed list or update of owned notification · REST"| IC
+  GW -->|"Proposed subscribe/resume for authenticated customer · SSE"| SC
   IC & SC -->|"Scope reads, writes and replay to the authenticated customer"| IS
   TIMER -->|"Claim due attempts for bounded retry"| DS
-  DS -->|"Record recipient/channel attempt and delivery state"| R
-  DS -->|"Send email when allowed for this intent"| MAIL
-  DS -->|"Notify active stream subscribers after commit"| FC
-  IS -->|"Read inbox and replay only this recipient's records"| R
+  DS -->|"Persist inbox and record deduplicated channel attempt and result"| R
+  DS -->|"Resolve minimum contact/consent when email is applicable"| CONTACT
+  CONTACT -->|"Proposed scoped lookup or projection; mechanism undecided"| IDCONTACT
+  DS -->|"Send permitted email and read relay result"| MAIL
+  DS -->|"Notify active stream subscribers only after inbox commit"| FC
+  IS -->|"List/read/update owned inbox; replay after cursor from durable records"| R
   IS -->|"Subscribe to transient fan-out"| FC
   R -->|"Persist inbox and attempts · JDBC"| DB
   FC -->|"Optional ephemeral acceleration · Redis"| C
-  MAIL -->|"Submit transactional message and record relay acknowledgement · SMTP"| SMTP
+  MAIL -->|"Submit transactional message · SMTP"| SMTP
+  SMTP -->|"Report relay acceptance or failure; not recipient delivery · SMTP"| MAIL
+  MAIL -->|"Return relay result for durable attempt update"| DS
 ```
 
-Identity owns activation tokens, account contact and consent; Commerce owns confirmed booking and Premium state; Regional Engagement owns current favourite/schedule eligibility. Notification owns templates, channel attempts and per-recipient/channel deduplication, not those business decisions. Use durable inbox state and bounded retries. Relay acknowledgement is not an end-user delivery receipt. Production egress, schemas, consent/contact projection and retry policy must be reviewed before enabling adapters.
+Identity owns activation tokens, account contact and consent; Commerce owns confirmed booking and Premium state; Regional Engagement owns current favourite/schedule eligibility. Notification owns templates, channel attempts and per-recipient/channel deduplication, not those business decisions. Use durable inbox state and bounded retries. On reconnect, authorize the customer and resume from their persisted cursor, not from Redis; Redis fan-out can be lost without losing inbox records. Persist relay acceptance, definitive failure or an unknown acknowledgement outcome separately; SMTP acceptance is not an end-user delivery receipt. Production egress, schemas, consent/contact projection and retry policy must be reviewed before enabling adapters.
 
 ## Frontend 1: Room Discovery business component
 
