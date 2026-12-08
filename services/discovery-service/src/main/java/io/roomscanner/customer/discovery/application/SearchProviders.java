@@ -1,0 +1,72 @@
+package io.roomscanner.customer.discovery.application;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.TimeoutException;
+
+/** Delegates to one catalogue source. The source must filter before it pages. */
+public final class SearchProviders {
+  private final Catalogue catalogue;
+
+  public SearchProviders(Catalogue catalogue) {
+    this.catalogue = Objects.requireNonNull(catalogue);
+  }
+
+  public Page search(Query query) {
+    try {
+      return catalogue.findExact(query);
+    } catch (TimeoutException timeout) {
+      throw new SourceUnavailable(timeout);
+    }
+  }
+
+  @FunctionalInterface
+  public interface Catalogue {
+    Page findExact(Query query) throws TimeoutException;
+  }
+
+  public record Query(
+      String city,
+      String country,
+      String cityCode,
+      String providerName,
+      Set<Category> categories,
+      Set<RoomType> roomTypes,
+      Set<Amenity> amenities,
+      int limit) {
+    public Query {
+      categories = Set.copyOf(categories);
+      roomTypes = Set.copyOf(roomTypes);
+      amenities = Set.copyOf(amenities);
+    }
+  }
+
+  public record Match(String id, String name) {}
+
+  /** Application projection only; not the public OpenAPI response DTO. */
+  public record Page(List<Match> matches, String nextCursor) {
+    public Page {
+      matches = List.copyOf(matches);
+    }
+  }
+
+  public enum Category {
+    RESORT, HOTEL, MOTEL_HOSTEL, HOMESTAY
+  }
+
+  public enum RoomType {
+    BUNK_BED, SINGLE_TWIN_BED, DOUBLE_BED
+  }
+
+  public enum Amenity {
+    FREE_WIFI, KITCHEN, WASHING_MACHINE, PETS_ALLOWED
+  }
+
+  /** A failed search is not a successful page with no results. */
+  public static final class SourceUnavailable extends RuntimeException {
+    private SourceUnavailable(TimeoutException cause) {
+      super("The required catalogue did not answer in time", cause);
+    }
+  }
+}
