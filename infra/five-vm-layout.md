@@ -14,7 +14,7 @@ The account directory, second account and review shards, Identity's route Redis 
 
 ## Local replica check
 
-Use Docker Compose 2.36 or newer. From the repository root, start the local stack with two Commerce instances. Bring your own gitignored local environment file with the registry password.
+Use Docker Engine 28.1 or newer (active daemon API 1.49+) and Docker Compose 2.36 or newer. From the repository root, start the local stack with two Commerce instances. Bring your own gitignored local environment file with the registry password.
 
 ```bash
 docker compose --env-file infra/.env.dev -f infra/compose.dev.yml up -d --build --scale commerce-service=2
@@ -24,7 +24,7 @@ The local app network supplies each instance's own address to Eureka. Each conta
 
 ## Configure the VM network
 
-1. Give each VM a routable private address. Use Compose 2.36+ and a separate `.env.vm` on each VM based on [the example](.env.vm.example). Fill in pinned image references and the connection settings for its assigned services. Use separate deployment credentials.
+1. Give each VM a routable private address. Use Docker Engine 28.1+ (active daemon API 1.49+), Compose 2.36+ and a separate `.env.vm` on each VM based on [the example](.env.vm.example). Fill in pinned image references and the connection settings for its assigned services. Use separate deployment credentials.
 2. Set `ROOMSCANNER_EUREKA_URLS` on clients to the authenticated private registry URL on VM 4. Set `ROOMSCANNER_KAFKA_ADVERTISED_HOST` on VM 4 to the broker's private name and point `ROOMSCANNER_KAFKA_ENDPOINTS` on every client at it. For each service, configure its shared authoritative Postgres and Redis endpoints from the table above. Each Redis has its own host port (Identity 6379, Discovery 6380, Commerce 6381, Engagement 6382, Reviews 6383, Notification 6384). Replicas of one service must use the same state endpoints. Provision those endpoints and their credentials before starting the clients.
 3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4. The web proxy re-resolves the name and retries eligible requests. Nginx on VM 3 balances its local web containers.
 4. Allow the gateway VM to reach the private HTTP ports of the application VMs and allow discovery clients to reach Eureka on 8761. Allow data traffic only to the relevant private database, cache or broker endpoints. The overlay binds the application and registry ports only to each VM's private IP. Publish Nginx HTTPS on the frontend VM through the agreed HTTPS entry point.

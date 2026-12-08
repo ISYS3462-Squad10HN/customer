@@ -89,6 +89,9 @@ jobs:
             test -s "ci-images/$image.tar.gz"
             test -s "ci-images/$image.sha256"
           done
+      - name: Prepare a compatible Docker runner
+        id: docker
+        run: bash scripts/ci/prepare-docker.sh
       - name: Set ephemeral credentials
         run: bash scripts/ci/credentials.sh
       - name: Run cross-service smoke checks
@@ -101,7 +104,7 @@ jobs:
           ROOMSCANNER_PERF_MODE: stress
         run: bash scripts/ci/performance.sh
       - name: Capture stack logs
-        if: failure()
+        if: failure() && steps.docker.outcome == 'success'
         run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml logs --no-color > compose.log
       - name: Upload validation evidence
         if: always()
@@ -114,7 +117,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Stop containers and remove runner data
-        if: always()
+        if: always() && steps.docker.outcome == 'success'
         run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml down --volumes --remove-orphans
 
   e2e-status:
