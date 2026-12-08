@@ -1,6 +1,6 @@
 # Customer Portal monorepo bootstrap
 
-Implementation draft for [issue #32](https://github.com/ISYS3462-Group10HN/customer/issues/32), part of [M2 #13](https://github.com/ISYS3462-Group10HN/customer/issues/13). The modules implement the C4 containers in the [M1 design](docs/design/C4-Views.md), with the service boundaries from [ADR-002](docs/decisions/ADR-002-customer-service-boundaries.md). Start with [AGENTS.md](AGENTS.md) for task routing. The project agent skills and their first use are in [.claude/SKILLS.md](.claude/SKILLS.md).
+Bootstrap for [issue #32](https://github.com/ISYS3462-Squad10HN/customer/issues/32), part of [M2 #13](https://github.com/ISYS3462-Squad10HN/customer/issues/13). See the [M2 C4 views](docs/design/M2-C4-Views.md) for the current scaffold, the [reviewed M1 diagrams](docs/design/C4-Views.md) for the submitted design, and [ADR-002](docs/decisions/ADR-002-customer-service-boundaries.md) for the original boundaries. Start with [AGENTS.md](AGENTS.md) for task routing. The project agent skills and their first use are in [.claude/SKILLS.md](.claude/SKILLS.md).
 
 | Directory | Responsibility | Local port |
 |---|---|---:|
@@ -14,7 +14,7 @@ Implementation draft for [issue #32](https://github.com/ISYS3462-Group10HN/custo
 | [infra/api-gateway](infra/api-gateway/CONTEXT.md) | Browser ingress | 8080 |
 | [infra/service-registry](infra/service-registry/CONTEXT.md) | Eureka registry | 8761 |
 
-The modules expose readiness and can run independently. Implement business endpoints, persistence, and Kafka bindings in their owning feature issues using the [architecture and contract references](architecture/CONTEXT.md). The gateway has no domain routes at scaffold stage. The [proposed M2 Notification split](architecture/notification-boundary.md) extends the M1 baseline without enabling email or public inbox/SSE routes.
+The modules expose readiness and can run independently. Implement business endpoints, persistence, and Kafka bindings in their owning feature issues using the [architecture and contract references](architecture/CONTEXT.md). The gateway has no domain routes at scaffold stage. The [M2 Notification Service](architecture/notification-boundary.md) extends the M1 baseline without enabling email or public inbox/SSE routes.
 
 ## Build and check
 
@@ -44,6 +44,8 @@ For local development, use the watch overlay. It syncs frontend source into Vite
 ```powershell
 docker compose --env-file infra/.env.dev -f infra/compose.dev.yml -f infra/compose.watch.yml up --watch
 ```
+
+On Windows Git Bash, run `MSYS_NO_PATHCONV=1 bash infra/data/verify.sh` from the repository root after the stack is running and the verifier environment is set. This prevents Git Bash from rewriting the container path `/bootstrap/verify-kafka.sh` for that command only.
 
 To stop either stack, run Compose down with the same compose and environment files. Named database, broker and Redis volumes persist across restarts. PostgreSQL initializes the six roles and databases when its data volume is first created. If you change a PostgreSQL role password later, update it in the existing database as well. Existing volumes created before the Notification module need its database and role provisioned explicitly, or use a fresh disposable stack. Never delete a shared database volume to initialise the new role.
 

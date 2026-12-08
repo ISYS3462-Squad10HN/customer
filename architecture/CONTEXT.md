@@ -4,7 +4,7 @@ One job: trace a change from its C4 element to the folder, contract and data own
 
 ## Inputs
 
-- Reference: [C4 views](../docs/design/C4-Views.md), [ADR-002 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md) and [data model](../docs/design/Customer-Data-Model.md).
+- Reference: [M2 C4 views](../docs/design/M2-C4-Views.md), [reviewed M1 views](../docs/design/C4-Views.md), [ADR-002 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md) and [reviewed M1 data model](../docs/design/Customer-Data-Model.md). #33 does not add a reviewed M2 Notification data model.
 - Reference: [shared API contract repository](https://github.com/ISYS3462-Group10HN/api-contract). A sibling checkout named api-contract can be used for local drafts. Select the revision before tracing the operation or event.
 - Working: the implementation issue and the affected OpenAPI operation, AsyncAPI channel, C4 view and model section.
 
@@ -16,20 +16,20 @@ The C4 names are the design's. The folder names are the code's. This table is th
 
 | C4 container (level 2) | Folder | Component view (level 3) |
 |---|---|---|
-| Single-page app | [apps/web](../apps/web/CONTEXT.md) | [Room Discovery](../docs/design/C4-Views.md#frontend-1-room-discovery-business-component), planned at `src/features/discovery`; [headless paged results](../docs/design/C4-Views.md#frontend-2-headless-paged-results), planned at `src/shared/headless/paged-results` |
+| Single-page app | [apps/web](../apps/web/CONTEXT.md) | [Room Discovery](../docs/design/M2-C4-Views.md#frontend-1-room-discovery-business-component), planned at `src/features/discovery`; [headless paged results](../docs/design/M2-C4-Views.md#frontend-2-headless-paged-results), planned at `src/shared/headless/paged-results` |
 | Static web server | [infra/docker/web.conf](../infra/docker/web.conf), [web.Dockerfile](../infra/docker/web.Dockerfile) | none |
 | API gateway | [infra/api-gateway](../infra/api-gateway/CONTEXT.md) | none |
 | Service registry | [infra/service-registry](../infra/service-registry/CONTEXT.md) | none |
 | Identity and Profile | [services/identity-service](../services/identity-service/CONTEXT.md) | none |
 | Discovery | [services/discovery-service](../services/discovery-service/CONTEXT.md) | none |
-| Commerce | [services/commerce-service](../services/commerce-service/CONTEXT.md) | [Commerce](../docs/design/C4-Views.md#backend-1-commerce-service) |
-| Notification (proposed M2 addition) | [services/notification-service](../services/notification-service/CONTEXT.md) | [Notification boundary](notification-boundary.md) |
-| Regional Engagement | [services/event-service](../services/event-service/CONTEXT.md) | [Regional Engagement](../docs/design/C4-Views.md#backend-2-regional-engagement-service) |
+| Commerce | [services/commerce-service](../services/commerce-service/CONTEXT.md) | [Commerce](../docs/design/M2-C4-Views.md#backend-1-commerce-service) |
+| Notification (M2 scaffold) | [services/notification-service](../services/notification-service/CONTEXT.md) | [Notification boundary](notification-boundary.md) |
+| Regional Engagement | [services/event-service](../services/event-service/CONTEXT.md) | [Regional Engagement](../docs/design/M2-C4-Views.md#backend-2-regional-engagement-service) |
 | Reviews | [services/review-service](../services/review-service/CONTEXT.md) | none |
 | Kafka broker | [infra/data/kafka.sh](../infra/data/kafka.sh), `kafka` in [compose.dev.yml](../infra/compose.dev.yml) | none |
 | PostgreSQL, Redis, MinIO stores | [infra/data/postgres.sql](../infra/data/postgres.sql), [compose.dev.yml](../infra/compose.dev.yml) | none |
 
-Deployment: the [five-machine table](../docs/design/C4-Views.md#deployment-ultimo-five-machines) is implemented by [five-vm-layout.md](../infra/five-vm-layout.md) and [compose.vm.yml](../infra/compose.vm.yml). External systems (level 1) are in the [system context](../docs/design/C4-Views.md#system-context-supporting-view) and are reached only through the adapters of the owning service.
+Deployment: the [five-machine table](../docs/design/M2-C4-Views.md#deployment-ultimo-five-machines) is mapped to the deployment template in [five-vm-layout.md](../infra/five-vm-layout.md) and [compose.vm.yml](../infra/compose.vm.yml). External systems (level 1) are in the [system context](../docs/design/M2-C4-Views.md#system-context-supporting-view) and are reached only through the adapters of the owning service.
 
 ## Design status for the bootstrap
 

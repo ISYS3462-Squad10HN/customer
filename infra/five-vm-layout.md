@@ -1,6 +1,6 @@
 # Five-VM bootstrap layout
 
-Placement follows the Ultimo allocation (DEP-U01–U05) and the [M1 C4 views](../docs/design/C4-Views.md#deployment-ultimo-five-machines), plus the [proposed M2 Notification boundary](../architecture/notification-boundary.md).
+Placement follows the Ultimo allocation (DEP-U01–U05) and the [M1 C4 views](../docs/design/C4-Views.md#deployment-ultimo-five-machines), with the current [M2 deployment view](../docs/design/M2-C4-Views.md#deployment-ultimo-five-machines) and [Notification boundary](../architecture/notification-boundary.md).
 
 | VM | Workloads to start | Stores on this VM | Replica placement |
 |---|---|---|---|
