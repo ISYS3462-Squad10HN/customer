@@ -1,0 +1,92 @@
+:root {
+  --rs-color-ink: #15283c;
+  --rs-color-muted: #476071;
+  --rs-color-bg: #eff5f4;
+  --rs-color-surface: #fff;
+  --rs-color-border: #859a9a;
+  --rs-color-brand: #23584e;
+  --rs-color-on-brand: #fff;
+  --rs-color-focus: #164e9b;
+  --rs-color-selected: #e2f2eb;
+  --rs-color-error: #8b2838;
+  --rs-color-error-bg: #fbecef;
+  --rs-font: system-ui, sans-serif;
+  --rs-text-small: 0.875rem;
+  --rs-space-1: 0.25rem;
+  --rs-space-2: 0.5rem;
+  --rs-space-3: 0.75rem;
+  --rs-space-4: 1rem;
+  --rs-space-6: 1.5rem;
+  --rs-radius: 0.375rem;
+  --rs-focus-ring: 3px solid var(--rs-color-focus);
+}
+
+:where(.rs-button, .rs-field, .rs-choice input):focus-visible {
+  outline: var(--rs-focus-ring);
+  outline-offset: 3px;
+}
+
+.rs-button,
+.rs-field {
+  box-sizing: border-box;
+  min-block-size: 2.75rem;
+  font: inherit;
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+}
+
+.rs-button {
+  padding: var(--rs-space-2) var(--rs-space-4);
+  color: var(--rs-color-ink);
+  background: var(--rs-color-surface);
+  cursor: pointer;
+}
+
+.rs-button--primary {
+  color: var(--rs-color-on-brand);
+  background: var(--rs-color-brand);
+  border-color: var(--rs-color-brand);
+}
+
+.rs-button--danger {
+  color: var(--rs-color-on-brand);
+  background: var(--rs-color-error);
+  border-color: var(--rs-color-error);
+}
+
+.rs-field {
+  inline-size: 100%;
+  padding: var(--rs-space-2) var(--rs-space-3);
+  color: var(--rs-color-ink);
+  background: var(--rs-color-surface);
+}
+
+.rs-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--rs-space-2);
+  min-block-size: 2.75rem;
+  cursor: pointer;
+}
+
+.rs-choice input {
+  accent-color: var(--rs-color-brand);
+}
+
+.rs-choice:has(input:disabled) {
+  color: var(--rs-color-muted);
+  cursor: default;
+}
+
+.rs-status {
+  margin: 0;
+  padding: var(--rs-space-3);
+  border-radius: var(--rs-radius);
+  color: var(--rs-color-ink);
+  background: var(--rs-color-bg);
+}
+
+.rs-status--error {
+  color: var(--rs-color-error);
+  background: var(--rs-color-error-bg);
+}
