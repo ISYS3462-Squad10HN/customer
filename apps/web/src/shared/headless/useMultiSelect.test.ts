@@ -43,3 +43,25 @@ test('RS-115-S2: caps feedback at two and keeps selected choices removable', () 
   selected.onChange(checkboxChange(false));
   expect(onChange).toHaveBeenCalledExactlyOnceWith(['Quick check-in']);
 });
+
+test('RS-115-S3: reflects the selection supplied by the caller after a rating band changes', () => {
+  type Feedback = 'Quick check-in' | 'Helpful staff' | 'Long wait';
+  const onChange = vi.fn<(next: Feedback[]) => void>();
+  const positive = useMultiSelect<Feedback>({
+    value: ['Quick check-in', 'Helpful staff'],
+    onChange,
+    maxSelected: 2,
+  });
+  expect(positive.atLimit).toBe(true);
+  expect(positive.getOptionProps('Helpful staff').checked).toBe(true);
+
+  const mixed = useMultiSelect<Feedback>({ value: [], onChange, maxSelected: 2 });
+  expect(mixed.atLimit).toBe(false);
+  expect(mixed.getOptionProps('Helpful staff').checked).toBe(false);
+  const longWait = mixed.getOptionProps('Long wait');
+  expect(longWait).toMatchObject({ checked: false, disabled: false });
+  expect(onChange).not.toHaveBeenCalled();
+
+  longWait.onChange(checkboxChange(true));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(['Long wait']);
+});
