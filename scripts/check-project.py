@@ -5,7 +5,7 @@ import re
 import subprocess
 
 
-ORG = "ISYS3462-Group10HN"
+ORG = "ISYS3462-Squad10HN"
 REPO = f"{ORG}/customer"
 PROJECT = "4"
 ITEM_LIMIT = "1000"
@@ -29,7 +29,10 @@ def check_issue(issue, card, stage):
     if stage == "Product Backlog":
         return []
 
-    missing = [name for name in ("assignees", "deadline", "estimate") if not card.get(name)]
+    fields = {name.strip().casefold(): value for name, value in card.items()}
+    missing = [name for name in ("assignees", "deadline") if not fields.get(name)]
+    if not (fields.get("effort (hours)") or fields.get("estimate")):
+        missing.append("effort (hours) or estimate")
     problems = [f"set {', '.join(missing)}"] if missing else []
     if not CHECKBOX.search(issue["body"] or ""):
         problems.append("add a Definition of Done checklist")
