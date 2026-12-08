@@ -7,3 +7,11 @@ Regional events, favorites and notifications bounded context (CP SRS §2.5).
 - **Notifications (Ultimo):** CP creates the Kafka topics and provides the agreed event and city information to PP (CP-EVENT-U01); a dedicated Kafka consumer receives PP's suggestion messages and displays notifications in the frontend only to eligible active Premium customers who favored that event (CP-EVENT-U02); notification timing coordinates the immediate case and the two-month trigger (CP-EVENT-U03) with duplicate-notification prevention documented in the API contract.
 - **Real-time delivery:** in-app notification with event information, location, top-two provider data, and the room-search link for the event city (CP-EVENT-M02/M03).
 - **Data stores:** events, favorites, notification dispatch state.
+
+## Admin event lifecycle
+
+[Issue #25](https://github.com/ISYS3462-Squad10HN/customer/issues/25) implements CP-EVENT-S01 against the [pinned event operations](https://github.com/ISYS3462-Squad10HN/api-contract/blob/c00d75cceb22726cd63342dfa939ef5b5a34ce52/API%20contracts/customer-portal.openapi.yaml#L522). The application use cases require an admin actor and validate the selected catalogue market, time zone and event dates. An event can start and end on the same local date.
+
+A description or name edit changes the event revision and preserves the suggestion schedule. A change to the dates, market or time zone advances the schedule version. Removal records a tombstone and cancels pending work. The storage adapter must apply the event update and its job change in one transaction, conditional on the previous revision.
+
+The [use-case tests](src/test/java/io/roomscanner/customer/event/application/EventAdministrationTest.java) use a synthetic market directory and store. The HTTP adapter still needs a trusted admin identity from the gateway, merge-patch validation and the production market directory. The PostgreSQL adapter, pending-job integration and admin screens remain part of #25. Customer read access is tracked in [#30](https://github.com/ISYS3462-Squad10HN/customer/issues/30).
