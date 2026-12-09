@@ -15,3 +15,19 @@ Regional events, favorites and notifications bounded context (CP SRS §2.5).
 A description or name edit changes the event revision and preserves the suggestion schedule. A change to the dates, market or time zone advances the schedule version. Removal records a tombstone and cancels pending work. The storage adapter must apply the event update and its job change in one transaction, conditional on the previous revision.
 
 The [use-case tests](src/test/java/io/roomscanner/customer/event/application/EventAdministrationTest.java) use a synthetic market directory and store. The HTTP adapter still needs a trusted admin identity from the gateway, merge-patch validation and the production market directory. The PostgreSQL adapter, pending-job integration and admin screens remain part of #25. Customer read access is tracked in [#30](https://github.com/ISYS3462-Squad10HN/customer/issues/30).
+
+### Admin HTTP and persistence slice
+
+The opt-in HTTP adapter handles POST, JSON Merge PATCH and DELETE on event resources.
+A PATCH omits a field to keep it; explicit null and unknown fields are rejected.
+Admin authorization comes from the servlet's authenticated principal and `ADMIN` role, never from a request header.
+
+The JDBC adapter uses the owned event database. A revision-checked update and the
+durable schedule transition commit together; a losing concurrent write changes neither.
+The migration is in `src/main/resources/db/event/V001__regional_event_administration.sql`.
+The adapter does not dispatch jobs or send partner messages.
+
+Keep `roomscanner.event.admin-http.enabled` off until verified gateway identity reaches the
+servlet principal, a production `MarketDirectory` is supplied, and the migration is applied
+to the event database. The background job adapter still needs to apply persisted schedule changes.
+The HTTP tests exercise the servlet adapter; JDBC tests use an in-memory SQL database, not deployed PostgreSQL.
