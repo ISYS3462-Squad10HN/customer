@@ -28,6 +28,18 @@ Open `/examples/trips/` on the Vite development server. Use Menu to show or hide
 - SCAFFOLD [Vinh / Vinhle1710] and [Nam / ncpz] confirm mutually exclusive grouping, final-date boundary, fresh-session discovery of unresolved/cancelled/rejected orders, and payment detail recovery. The optional `recent` adapter is intentionally not mapped to an invented HTTP endpoint. `GET /bookings/{bookingId}` already reads the CP order even when PP identity is absent. The current browser Booking DTO does not establish an authoritative property time zone or current review eligibility.
 - SCAFFOLD [Hùng / s4045608] connect authoritative review eligibility under #88/#100 and cancellation/refund actions under #86. An available date or an absent review ID alone cannot authorize review creation. A 202 cancellation response is only submission acknowledgement. Notification-triggered refresh and payment detail retrieval need the agreed interfaces; the present code reads the status in the booking DTO.
 
+## Commerce recovery acceptance (Vinh's review of #166)
+
+The pinned browser contract allows authenticated reads of known CP order and payment IDs: `GET /bookings/{bookingId}` and `GET /payments/{paymentId}`. The booking ID is available before PP acknowledgement; it is not the owner reservation ID. The booking DTO does not expose a payment ID. The Trips adapter does not send checkout requests or fabricate a recent-orders endpoint.
+
+Required integration cases (not demonstrated by these fixtures):
+
+1. Under #96, persist an original checkout attempt, lose its browser response after submission, then replay `POST /bookings` with the original Idempotency-Key and unchanged payload. Recover the same bookingId and paymentId even if the quote has since expired or been superseded. Read both owned resources and verify one capture, one order and no duplicate reservation request. A changed body with the same key must conflict. The checkout owner must provide the replay and durable-attempt evidence; Trips consumes the recovered IDs.
+2. In a new authenticated session without the old key or IDs, verify that the three groups do not imply complete recovery of unresolved orders. The production adapter must not supply the synthetic `recent` loader. Show the recovery limitation, avoid offering another payment action, and retain the original attempt's unknown status until Commerce can resolve it. No generic fresh-session discovery endpoint is pinned.
+3. With a second authenticated account, request the original booking and payment IDs and replay the original checkout attempt. Verify no owned resource or attempt details are disclosed, including on errors. A missing and a foreign booking must have the same customer-visible unavailable-order message. Test authorization at the gateway/Commerce boundary, not just the frontend stub.
+
+Open questions for #28 / #99 / API Contract #11: should Pending and Active take precedence for an ongoing unreviewed stay, and is the final stay date inclusive in the property's authoritative local zone? What customer-owned lookup should recover unresolved orders or their payment IDs after the original checkout context is lost? Until agreed, Commerce owns group assignment and recent discovery remains fixture-only.
+
 ## Verification
 
 Run `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm run coverage` with Node 24. Record the exact tested commit, browser widths and keyboard results. The unit tests are fixture/static-render tests, not evidence of live Commerce or PP. Client hook integration and browser tests are still required; do not mark #99 Done until the linked acceptance and deployment evidence is complete.

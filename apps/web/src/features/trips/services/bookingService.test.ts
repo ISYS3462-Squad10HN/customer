@@ -47,3 +47,11 @@ test('deduplicates repeated IDs and rejects cursor loops', () => {
   expect(() => mergeBookingPage([], { items: [], nextCursor: 'a' }, 'b', ['a'])).toThrow();
   expect(mergeBookingPage([], { items: [], nextCursor: null }, 'b', ['a'])).toEqual([]);
 });
+
+test('does not decode a foreign or missing booking error body as order data', async () => {
+  const get = vi.fn(async () => Response.json({ ...order, providerName: 'Private fixture' }, { status: 404 }));
+  const service = createBookingService(get);
+  await expect(service.detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'not-found', message: 'not-found' });
+  await expect(service.detail(order.roomId, signal)).rejects.toMatchObject({ kind: 'not-found', message: 'not-found' });
+  expect(get).toHaveBeenCalledTimes(2);
+});

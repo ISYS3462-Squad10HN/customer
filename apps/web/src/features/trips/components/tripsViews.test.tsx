@@ -41,3 +41,21 @@ test('initial view distinguishes missing recent integration from an empty respon
   expect(markup).toContain('Recent order recovery is not connected yet');
   expect(markup).not.toContain('No bookings in this group');
 });
+
+test('fresh session without recovery IDs does not offer another payment or claim complete recovery', () => {
+  const markup = renderToStaticMarkup(<TripsPage service={{ list: vi.fn(), detail: vi.fn() }} />);
+  expect(markup).toContain('Some unresolved orders may not appear');
+  expect(markup).toContain('do not pay again to recover it');
+  expect(markup).not.toContain('Order details');
+  expect(markup).not.toContain('Refresh updates');
+  expect(markup).not.toContain('No recent order updates');
+  expect(markup).not.toContain('Pay again');
+});
+
+test('missing or non-owned order shows only the generic unavailable message', () => {
+  const markup = renderToStaticMarkup(<ReadStatus error="not-found" retry={vi.fn()} />);
+  expect(markup).toContain('This order is not available to your account.');
+  expect(markup).not.toContain(order.bookingId);
+  expect(markup).not.toContain('Refund pending');
+  expect(markup).not.toContain('>Retry<');
+});

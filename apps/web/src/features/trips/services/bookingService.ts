@@ -12,7 +12,7 @@ export type BookingService = {
   list: (request: BookingPageRequest) => Promise<BookingPage>;
   detail: (bookingId: string, signal: AbortSignal) => Promise<Booking>;
   // SCAFFOLD [Vinh / Vinhle1710] and [Nam / ncpz] agree owned recent-order discovery.
-  // Do not invent an endpoint or use a global unowned list. A supplied adapter must be customer-scoped.
+  // Fixture-only until an agreed customer-owned discovery contract exists. Do not use the grouped lists as complete recovery.
   recent?: (signal: AbortSignal) => Promise<Booking[]>;
 };
 
