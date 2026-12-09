@@ -55,3 +55,31 @@ test('does not decode a foreign or missing booking error body as order data', as
   await expect(service.detail(order.roomId, signal)).rejects.toMatchObject({ kind: 'not-found', message: 'not-found' });
   expect(get).toHaveBeenCalledTimes(2);
 });
+
+test('fresh session requests only pinned grouped reads and exposes no discovery adapter', async () => {
+  const get = vi.fn(async () => Response.json({ items: [], nextCursor: null }));
+  const service = createBookingService(get);
+  for (const group of ['PENDING_AND_ACTIVE', 'NOT_REVIEWED', 'PAST'] as const) {
+    await expect(service.list({ group, cursor: null, limit: 20, signal })).resolves.toEqual({ items: [], nextCursor: null });
+  }
+  expect(get.mock.calls).toEqual([
+    ['/api/bookings?group=PENDING_AND_ACTIVE&limit=20', signal],
+    ['/api/bookings?group=NOT_REVIEWED&limit=20', signal],
+    ['/api/bookings?group=PAST&limit=20', signal],
+  ]);
+  expect(service.recent).toBeUndefined();
+});
+
+test('known unresolved order ignores server-only checkout metadata', async () => {
+  const get = vi.fn(async () => Response.json({
+    ...order, status: 'RECONCILING_PAYMENT', paymentStatus: 'PROCESSING',
+    stripeReference: 'synthetic-processor-reference', idempotencyKey: 'synthetic-replay-key',
+    paymentCredentials: 'synthetic-credential', customerId: 'synthetic-customer',
+  }));
+  const result = await createBookingService(get).detail(order.bookingId, signal);
+  expect(result).toMatchObject({ bookingId: order.bookingId, status: 'RECONCILING_PAYMENT', paymentStatus: 'PROCESSING' });
+  for (const field of ['stripeReference', 'idempotencyKey', 'paymentCredentials', 'customerId']) {
+    expect(result).not.toHaveProperty(field);
+  }
+  expect(get.mock.calls).toEqual([[`/api/bookings/${order.bookingId}`, signal]]);
+});

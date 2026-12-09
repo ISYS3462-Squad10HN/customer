@@ -5,6 +5,7 @@ import { TripGroupTabs } from './TripGroupTabs';
 import { TripList } from './TripList';
 import { ReadStatus } from './ReadStatus';
 import { TripsPage } from '../pages/TripsPage';
+import { createBookingService } from '../services/bookingService';
 
 const order: Booking = {
   bookingId: '019af234-5100-7000-8d00-000000000002', providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
@@ -43,7 +44,11 @@ test('initial view distinguishes missing recent integration from an empty respon
 });
 
 test('fresh session without recovery IDs does not offer another payment or claim complete recovery', () => {
-  const markup = renderToStaticMarkup(<TripsPage service={{ list: vi.fn(), detail: vi.fn() }} />);
+  const get = vi.fn();
+  const service = createBookingService(get);
+  const markup = renderToStaticMarkup(<TripsPage service={service} />);
+  expect(service.recent).toBeUndefined();
+  expect(get).not.toHaveBeenCalled(); // Static render performs no network requests.
   expect(markup).toContain('Some unresolved orders may not appear');
   expect(markup).toContain('do not pay again to recover it');
   expect(markup).not.toContain('Order details');

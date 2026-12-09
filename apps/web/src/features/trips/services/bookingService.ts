@@ -12,7 +12,8 @@ export type BookingService = {
   list: (request: BookingPageRequest) => Promise<BookingPage>;
   detail: (bookingId: string, signal: AbortSignal) => Promise<Booking>;
   // SCAFFOLD [Vinh / Vinhle1710] and [Nam / ncpz] agree owned recent-order discovery.
-  // Fixture-only until an agreed customer-owned discovery contract exists. Do not use the grouped lists as complete recovery.
+  // #166 proposes a separate session-owned Commerce read of durable unresolved attempts (#28/#96).
+  // Until the browser contract is agreed, recent is fixture-only; grouped lists are not complete recovery.
   recent?: (signal: AbortSignal) => Promise<Booking[]>;
 };
 

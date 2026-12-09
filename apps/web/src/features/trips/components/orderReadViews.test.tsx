@@ -20,6 +20,7 @@ test('known CP order exposes separate processing states and no new payment', () 
   expect(markup).toContain('Not yet assigned');
   expect(markup).toContain('Checking payment outcome');
   expect(markup).toContain('Processing');
+  expect(markup).not.toContain('Payment failed');
   expect(markup).toContain('Refresh order status');
   expect(markup).not.toContain('Pay again');
 });
@@ -33,7 +34,11 @@ test('denied details render no resource content', () => {
 test('recent fixture results, empty and errors remain distinct', () => {
   const render = () => renderToStaticMarkup(<RecentOrderUpdates service={service} onOpen={vi.fn()} onUnauthorized={vi.fn()} />);
   vi.mocked(useRecentOrders).mockReturnValue({ value: [order], loading: false, error: undefined, retry: vi.fn() });
-  expect(render()).toContain('Checking payment outcome');
+  const processing = render();
+  expect(processing).toContain('Checking payment outcome');
+  expect(processing).toContain('Processing');
+  expect(processing).not.toContain('Payment failed');
+  expect(processing).not.toContain('Pay again');
   vi.mocked(useRecentOrders).mockReturnValue({ value: [], loading: false, error: undefined, retry: vi.fn() });
   expect(render()).toContain('No recent order updates.');
   vi.mocked(useRecentOrders).mockReturnValue({ value: undefined, loading: false, error: 'unavailable', retry: vi.fn() });

@@ -25,7 +25,7 @@ Open `/examples/trips/` on the Vite development server. Use Menu to show or hide
 
 - SCAFFOLD [Phong / mpe1903] implement authenticated shared HTTP GET and signed-in route. Inject `createBookingService(authenticatedGet)` into `TripsPage`; mount with a key that changes on session identity changes and keep the injected service stable for that session. Handle 401 centrally and never trust IDs as authorization.
 - SCAFFOLD [Khôi / khoile4058565] implement shared `usePagedResults` (#116). Replace the temporary Trips-specific coordinator with the shared hook; preserve the `BookingPageRequest` loader and the independent Trips rendering. Do not create a second shared paging abstraction.
-- SCAFFOLD [Vinh / Vinhle1710] and [Nam / ncpz] align Commerce and the pinned contract with the Trips owner's grouping decision below; confirm fresh-session discovery of unresolved/cancelled/rejected orders and payment detail recovery. The optional `recent` adapter is intentionally not mapped to an invented HTTP endpoint. `GET /bookings/{bookingId}` already reads the CP order even when PP identity is absent. The current browser Booking DTO does not establish an authoritative property time zone or current review eligibility.
+- SCAFFOLD [Vinh / Vinhle1710] and [Nam / ncpz] align Commerce and the pinned contract with the Trips owner's grouping decision below; agree the fresh-session recovery proposal below and confirm access to cancelled/rejected orders and payment detail recovery. The optional `recent` adapter is intentionally not mapped to an invented HTTP endpoint. `GET /bookings/{bookingId}` already reads the CP order even when PP identity is absent. The current browser Booking DTO does not establish an authoritative property time zone or current review eligibility.
 - SCAFFOLD [Hùng / s4045608] connect authoritative review eligibility under #88/#100 and cancellation/refund actions under #86. An available date or an absent review ID alone cannot authorize review creation. A 202 cancellation response is only submission acknowledgement. Notification-triggered refresh and payment detail retrieval need the agreed interfaces; the present code reads the status in the booking DTO.
 
 ## Commerce recovery acceptance (Vinh's review of #166)
@@ -40,7 +40,13 @@ Required integration cases (not demonstrated by these fixtures):
 
 Trips owner decision (9 December 2026): Pending and Active takes precedence for ongoing paid stays, and checkout is inclusive in the property's local zone. The example and boundary tests implement this rule. Commerce must apply the same mutually exclusive grouping before pagination; Vinh/Nam coordination and contract confirmation remain outstanding. This is not a change to the PP/PMS wire contract or a team-wide sign-off. Review eligibility remains separately authoritative under #100.
 
-Open question for #28 / #99 / API Contract #11: what customer-owned lookup should recover unresolved orders or their payment IDs after the original checkout context is lost? Recent discovery remains fixture-only until agreed.
+### Fresh-session recovery proposal
+
+[Vinh's follow-up on #166](https://github.com/ISYS3462-Squad10HN/customer/pull/166#issuecomment-7555119953) proposes a separate authenticated Commerce read of the signed-in customer's unresolved checkout attempts from the durable attempts store (#28/#96). Return stable CP order and payment IDs and the current status when known. Derive ownership from the authenticated session; never accept a browser-supplied customer ID as authority. Keep Stripe references, replay/idempotency keys and payment credentials server-side. Unknown capture remains checking/processing, not failed. The read must not initiate another capture, reservation request or refund.
+
+This is a browser-contract proposal for Vinh and Nam to agree through [API Contract #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11), not a pinned endpoint or response schema. The three Trips groups stay unchanged. `createBookingService` exposes only the existing grouped and known-order reads; `recent` remains fixture-only. Keep the fresh-session warning until the agreed read is available and verified.
+
+For the future integration, test customer isolation and absence of payment credentials or replay keys in returned data, recovery of the same IDs after losing checkout context, unknown capture staying in processing, and a transition to an authoritative result without another payment action. Clarify whether the proposed lookup also includes rejected or cancelled orders with outstanding refunds, or whether those need a separate owned history path. A resolved checkout must not disappear from all customer-accessible views.
 
 ## Verification
 
