@@ -32,7 +32,7 @@ Snapshot of what is on `main` on **9 Dec 2026**. The issues linked below own liv
 
 - **20 Dec:** Team 19’s internal fixture demo: search → quote → sandbox payment → pending → simulated Provider outcome in Trips. Label simulated steps as fixtures.
 - **23 Dec:** Internal target for typed API examples and partner review in the [versioned squad contract](https://github.com/ISYS3462-Squad10HN/api-contract/blob/main/M2-Contract-Baseline.md). See [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11) for live contract tracking. The Dec 23 target is not the official final deadline.
-- **13 Jan 2027, 18:00 Hanoi time:** one squad ZIP on Canvas, uploaded by Vinh after Hùng verifies it. Include both teams’ source and seed data, contribution statistics and declarations. Track the matching GitHub evidence and archive separately in [#87](https://github.com/ISYS3462-Squad10HN/customer/issues/87); the internal ZIP check is Jan 12.
+- **13 Jan 2027, 18:00 Hanoi time:** one squad ZIP on Canvas. Include both teams’ source and seed data, contribution statistics and declarations. See [#87](https://github.com/ISYS3462-Squad10HN/customer/issues/87) for the representative, independent verification, GitHub evidence and receipt. The internal ZIP check is Jan 12.
 
 Live partner integration, [staging and seeded verification](https://github.com/ISYS3462-Squad10HN/customer/issues/81), [deployment acceptance](https://github.com/ISYS3462-Squad10HN/customer/issues/84) and [team evidence](https://github.com/ISYS3462-Squad10HN/customer/issues/106) are still open. See the [Canvas M2 brief](https://rmit.instructure.com/courses/181252/assignments/1300957) and [requirements coverage](docs/design/Requirements-Coverage.md).
 
@@ -45,7 +45,7 @@ Live partner integration, [staging and seeded verification](https://github.com/I
 | Full name | GitHub username | Primary role |
 |---|---|---|
 | Ngo Huy Hai Nam | [`ncpz`](https://github.com/ncpz) | Discovery, PMS/partner contract coordination and GitHub resources |
-| Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | Team lead; Commerce, shared backend setup and release; squad Canvas uploader |
+| Le Pham Gia Vinh | [`Vinhle1710`](https://github.com/Vinhle1710) | Team lead; Commerce, shared backend setup and release |
 | Lê Khôi | [`khoile4058565`](https://github.com/khoile4058565) | Regional Engagement, Premium frontend and shared UI |
 | Tran Minh Phong | [`mpe1903`](https://github.com/mpe1903) | Identity and Profile; teamwork evidence |
 | Trần Quốc Hùng | [`s4045608`](https://github.com/s4045608) | Trips, Reviews and integration QA; independent ZIP verification |
