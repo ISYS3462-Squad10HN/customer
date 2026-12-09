@@ -9,8 +9,8 @@ The issue owner remains responsible for the change and its evidence. Agents may 
 
 **Copy into an agent task**
 
-> Issue + requirement: … · Owner: … · Allowed paths: … · Contract/fixture version: …  
-> Expected behavior and failure cases: … · Checks to run: … · Stop and ask if: …  
+> Issue + requirement: … · Owner: … · Allowed paths: … · Contract/fixture version: …\
+> Expected behavior and failure cases: … · Checks to run: … · Stop and ask if: …\
 > Return the diff summary, exact checks and results, known gaps and human decisions. No publishing, approval, merge, deployment or board changes without explicit authorization.
 
 Use [AGENTS.md](../AGENTS.md) as the common entry point and [SECURITY.md](../SECURITY.md) for security-sensitive changes. External plugins are optional and must not be necessary for builds, tests or CI.
