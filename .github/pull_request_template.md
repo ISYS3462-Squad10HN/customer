@@ -13,3 +13,7 @@
 ## Documentation and deployment
 
 <!-- Link affected diagrams, ADRs, schemas or migrations. For M2 development, record deployed revision/image digest, target and smoke result on the issue before moving it to Done. Never paste credentials, customer data or signed forms. -->
+
+## Review notes (where applicable)
+
+<!-- List relevant authorization/retry/failure cases checked, and browser/keyboard evidence for UI changes. For agent-assisted work, follow course disclosure rules and list the checks the owner actually ran and any remaining gaps. An AI review does not replace peer review. -->

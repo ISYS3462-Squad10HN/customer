@@ -2,7 +2,7 @@
 
 Stay eligibility, provider-sharded reviews, archival and rating statistics.
 
-C4: [Reviews container](../../docs/design/C4-Views.md#backend-container-diagram). Partners: Provider Portal, shared PMS.
+C4: [Reviews container](../../docs/design/M2-C4-Views.md#backend-container-diagram). Partners: Provider Portal, shared PMS.
 
 ## Inputs
 

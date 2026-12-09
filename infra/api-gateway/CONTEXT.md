@@ -2,7 +2,7 @@
 
 Browser REST and SSE ingress, eventual authentication and route policy.
 
-C4: [API gateway container](../../docs/design/C4-Views.md#backend-container-diagram). Inbound from the SPA, Stripe webhooks and the Google SSO callback.
+C4: [API gateway container](../../docs/design/M2-C4-Views.md#backend-container-diagram). Inbound from the SPA, Stripe webhooks and the Google SSO callback.
 
 ## Inputs
 

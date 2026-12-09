@@ -2,7 +2,7 @@
 
 Account directory, registration, sessions, profile and shard movement.
 
-C4: [Identity and Profile container](../../docs/design/C4-Views.md#backend-container-diagram). External systems: Google Identity, email service.
+C4: [Identity and Profile container](../../docs/design/M2-C4-Views.md#backend-container-diagram). External systems: Google Identity, email service.
 
 ## Inputs
 

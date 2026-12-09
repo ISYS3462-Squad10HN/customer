@@ -1,7 +1,5 @@
 # C4 views of the Customer Portal
 
-This is the proposed M2 refinement on bootstrap PR #33. The six assessed M1 views remain identifiable; added Notification and supporting component views describe intended boundaries, not deployed behavior.
-
 The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment table records machine placement separately.
 
 ## C4 levels in this document
@@ -11,7 +9,6 @@ The two container views show the Customer Portal applications and data stores. E
 | 1. System context | [System context](#system-context-supporting-view) | No, a supporting view |
 | 2. Container | [Backend containers](#backend-container-diagram), [frontend containers](#frontend-container-diagram) | Yes, 2 of 6 |
 | 3. Component | [Commerce](#backend-1-commerce-service), [Regional Engagement](#backend-2-regional-engagement-service), [Room Discovery](#frontend-1-room-discovery-business-component), [headless paged results](#frontend-2-headless-paged-results) | Yes, 4 of 6 |
-| 3. Supporting components | [Identity](#backend-supporting-identity-and-profile), [Discovery](#backend-supporting-discovery), [Reviews](#backend-supporting-reviews), [Notification](#backend-supporting-notification-service) | No, proposed M2 views |
 | Deployment | [Five machines](#deployment-ultimo-five-machines) | No, a table |
 | 4. Code | The repository folders; `architecture/CONTEXT.md` maps each container and component to its folder | No |
 
@@ -23,7 +20,7 @@ Who uses the Customer Portal and which outside systems it depends on. It is not 
 flowchart TB
   CUST(["Customer<br/>Person: searches, books, pays, reviews.<br/>Premium adds events and favourites."])
   ADMIN(["Event administrator<br/>Person: manages regional events"])
-  CP["Customer Portal<br/>Software system: web app, gateway<br/>and six Spring Boot service boundaries"]
+  CP["Customer Portal<br/>Software system: web app, gateway<br/>and five Spring Boot services"]
   OPP["Owning Provider Portal<br/>other squad"]
   PP["Provider Portal<br/>Partner system: rooms, prices, availability,<br/>reservations, decisions, suggestions"]
   PMS["Shared PMS<br/>Proposed cross-squad catalogue,<br/>booking relay and rating exchange"]
@@ -35,7 +32,7 @@ flowchart TB
   CUST -->|"Uses · HTTPS browser"| CP
   ADMIN -->|"Manages events · HTTPS browser"| CP
   CP -->|"Search, booking, suggestions and review exchanges · Kafka"| PP
-  CP -->|"Cross-squad catalogue search · Kafka"| PMS
+ CP -->|"Cross-squad catalogue search · Kafka"| PMS
   CP -->|"Partner quote, booking and cancellation · Kafka"| PMS
   CP -->|"Proposed partner rating exchange · Kafka"| PMS
   CP -->|"Capture, transfer, refund and reverse payments · HTTPS"| STRIPE
@@ -57,7 +54,7 @@ flowchart TB
 | Shared PMS | Both squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes; review statistics | Discovery, Commerce, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
 | Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
-| Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Notification (proposed M2); policy stays with Identity, Commerce and Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
+| Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Identity, Commerce, Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
 | Partner image hosts | PP and PMS | Room photos and provider logos at the URLs in search results | SPA | Customer Portal OpenAPI, `logoUrl` |
 
 ## Backend container diagram
@@ -75,7 +72,6 @@ flowchart TB
     CO["Commerce service<br/>Spring Boot"]
     EN["Regional Engagement service<br/>Spring Boot"]
     RV["Reviews service<br/>Spring Boot, 2 instances"]
-    NOTI["Notification service<br/>Spring Boot, proposed M2; scaffold 8086"]
     K[("Kafka broker<br/>KRaft, SCRAM-SHA-512 over TLS, topic ACLs")]
     IDDB[("Account directory + account shards A and B<br/>PostgreSQL")]
     SEC[("Session Redis, owned by Identity<br/>revoked JWE IDs, login failures")]
@@ -87,8 +83,6 @@ flowchart TB
     RVR[("Reviews Redis<br/>statistics, first review page")]
     COD[("Commerce DB<br/>PostgreSQL")]
     END[("Engagement DB<br/>PostgreSQL")]
-    NDB[("Notification DB<br/>PostgreSQL, inbox and delivery attempts")]
-    NRED[("Notification Redis<br/>evicting cache only")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
     OBJ[("Avatar storage<br/>MinIO")]
   end
@@ -103,15 +97,10 @@ flowchart TB
   WEB -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
   STRIPE -->|"Signed payment webhook · HTTPS to the Machine 3 ingress, forwarded on /api"| WEB
   GW -->|"Find healthy instances · Eureka HTTP"| SD
-  GW -->|"Route portal requests · REST"| ID & DS & CO & RV
-  GW -->|"Route verified-by-Commerce webhook path, retaining original body and signature · REST"| CO
-  GW -->|"Route event and favourite requests · REST"| EN
-  GW -->|"Proposed inbox/read-state requests and live stream · REST/SSE"| NOTI
+  GW -->|"Route requests · REST"| ID & DS & CO & RV
+  GW -->|"Route requests and streams · REST/SSE"| EN
   GW -->|"Check token revocation, read-only ACL · Redis"| SEC
   ID & DS & CO & EN & RV -->|"Publish and consume · Kafka"| K
-  ID & CO & EN -->|"Proposed delivery intents/events · Kafka"| K
-  K -->|"Proposed delivery intents · Kafka"| NOTI
-  ID & DS & CO & EN & RV & NOTI -->|"Register, heartbeat and report instance status · Eureka HTTP"| SD
   ID -->|"Route and persist accounts · JDBC"| IDDB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
   ID -->|"Cache shard routes · Redis"| IDR
@@ -122,9 +111,7 @@ flowchart TB
   EN -->|"Cache event pages · Redis"| ENR
   RV -->|"Cache statistics and first review page · Redis"| RVR
   CO -->|"Store orders and payments · JDBC"| COD
-  EN -->|"Store events, favourites and suggestion jobs · JDBC"| END
-  NOTI -->|"Persist inbox/read state and delivery attempts · JDBC"| NDB
-  NOTI -->|"Optional transient fan-out/cache · Redis"| NRED
+  EN -->|"Store favourites and notifications · JDBC"| END
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
   K -->|"Discovery catalogue, Commerce booking requests and proposed aggregate rating exchange · Kafka"| PMS
@@ -135,7 +122,7 @@ flowchart TB
   OK -->|"Deliver owner replies and outcomes · Kafka"| PMS
   CO -->|"Handle sandbox payments · HTTPS"| STRIPE
   ID -->|"Verify Google identity · OpenID Connect over HTTPS"| GOOGLE
-  NOTI -->|"Proposed transactional mail transport · SMTP"| MAIL
+  ID & CO & EN -->|"Send account and workflow mail · SMTP"| MAIL
 ```
 
 | Container | Responsibility | Technology | Talks over |
@@ -145,8 +132,7 @@ flowchart TB
 | Identity and Profile | Registration, activation, login, SSO, sessions, lockout, profile, shard routing and moves, avatars | Spring Boot | REST in, Kafka out |
 | Discovery | Requests search pages from PP and published partner listings from PMS. Combines identical in-flight requests and caches pages where upstream freshness and invalidation are available. Records which squad and portal own each PMS listing so a booking reaches the right owner | Spring Boot | REST in, Kafka to PP and PMS |
 | Commerce | Premium purchase and expiry, checkout, payment outcomes, cancellations and booking history | Spring Boot | REST in, Kafka to local PP, proposed PMS Booking Relay and internal services; HTTPS to Stripe |
-| Regional Engagement | Events, favourites, suggestion eligibility and timing; hands off eligible delivery intents | Spring Boot | REST in, Kafka to PP and internally |
-| Notification (proposed M2) | Inbox, read state, SSE, channel delivery, retries and deduplication. No public routes or live relay in bootstrap. | Spring Boot | Proposed REST/SSE in, Kafka in, SMTP out |
+| Regional Engagement | Events, favorites, suggestion jobs, notifications and the live stream | Spring Boot | REST and SSE in, Kafka to PP and internal |
 | Reviews | Reviews, archive, feedback options, statistics for PP and the PMS | Spring Boot | REST in, Kafka to PP and PMS |
 | Kafka broker | Carries every service-to-service and partner message. Each service authenticates with its own principal and topic ACLs. Services authenticate with SASL/SCRAM-SHA-512 over TLS and verify the broker hostname against the squad CA. TLS encrypts messages between machines. The bootstrap admin uses SASL/PLAIN over TLS to create topics, ACLs and SCRAM users. | Apache Kafka | Kafka |
 | Redis instances | One per service, each password-protected on a private network (BE-U03). The session instance is dedicated to JWE revocation and lockout counters (CP-LOGIN-M04). Identity owns it. The gateway reads it through a read-only ACL user so that every request can be rejected without an extra Identity call. If the session instance is unreachable, the gateway fails closed: it returns a controlled 503 and never accepts a token it cannot check (CP-LOGIN-U06). | Redis | Redis protocol |
@@ -160,17 +146,15 @@ flowchart TB
 | Discovery search | Result page keyed by the upstream source and normalized country, market code, dates, quantity, categories, room types, amenities, keyword and cursor | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
 | Discovery, Commerce replies | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
 | Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
-| Notification | Optional transient delivery view or fan-out state | Notification only; PostgreSQL is authoritative for inbox and delivery attempts | Bounded TTL; replay from PostgreSQL |
 | Reviews | Statistics per provider and request scope; first page of each provider's active reviews | PP statistic requests; customers opening a provider | Evicted on create, edit or archive of a review for that provider |
 
 ### Internal Kafka topics
 
 | Topic | Producer | Consumers | Why |
 |---|---|---|---|
-| `cp.commerce.booking-events` | Commerce | Reviews, Engagement (existing baseline) | Reviews learns eligibility. Under the proposed split, Notification owns delivery; confirm the delivery-intent contract before changing consumers. |
+| `cp.commerce.booking-events` | Commerce | Reviews, Engagement | Reviews learns which stays can be reviewed and from when. Engagement creates booking notifications |
 | `cp.commerce.membership-events` | Commerce | Engagement, Identity | Premium started or expired, for event access and the profile view |
-| `cp.identity.contact.request` / `.reply` | Engagement (existing request publisher); Identity (reply publisher) | Identity (requests); Engagement (replies) | Existing contact lookup; any move to Notification requires versioned contract and narrow PII access. |
-| Proposed delivery intents (topic names and schemas pending review) | Identity, Commerce, Regional Engagement | Notification | Transactional and in-app delivery after the originator has applied its own policy. Not part of the existing contract. |
+| `cp.identity.contact.request` / `.reply` | Engagement | Identity | Email address for a notification, only when needed |
 
 ## Frontend container diagram
 
@@ -185,7 +169,6 @@ flowchart TB
     SPA["Browser application<br/>React, TypeScript, Vite<br/>feature packages: identity, discovery, booking,<br/>membership, events, reviews, notifications"]
   end
   GW["CP API gateway"]
-  NOTI["Notification service<br/>proposed M2"]
   GOOGLE["Google Identity<br/>sign-in page"]
   STRIPE["Stripe Checkout and Elements"]
   CDN["Provider image hosting<br/>room images and logos"]
@@ -195,7 +178,6 @@ flowchart TB
   SPA -->|"Read live updates · fetch-based SSE over HTTPS with JWE bearer"| ING
   ING -->|"Forward requests, retry the other container on failure · HTTP"| NG
   NG -->|"Forward /api requests and streams · REST, SSE over private HTTP"| GW
-  GW -->|"Proposed customer-scoped inbox and live updates · REST/SSE"| NOTI
   SPA -->|"Follow the authorization URL from the gateway · HTTPS browser redirect"| GOOGLE
   GOOGLE -->|"Return the authorization code to the SSO callback · HTTPS browser redirect"| ING
   SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
@@ -216,7 +198,7 @@ Avatars stay in a private bucket. The profile response's `avatarUrl` is a short-
 | Machine | Runs |
 |---|---|
 | 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, Discovery DB, session Redis, Discovery, Commerce and Reviews Redis |
-| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO; proposed M2 Notification service (8086), own PostgreSQL database and Redis cache |
+| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO |
 | 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
@@ -226,11 +208,7 @@ Every service, database and cache runs in Docker, one Compose stack per machine.
 
 
 
-## Component naming and direction
-
-The assessed diagrams open Commerce, Regional Engagement and two frontend packages. Supporting views open the other business containers. Adjacent containers and external systems stay outside each component boundary.
-
-Backend application services use `<Domain><UseCase>Service` names (for example `BookingCheckoutService`), live under the module’s `application` package and own use-case sequencing. HTTP controllers, schedulers and inbound Kafka listeners delegate to a named application service; independent policy types use `Policy`, and outbound interfaces use `Port` with transport implementations named `Adapter`. `Repository` names identify persistence boundaries. Arrow direction follows the initiating call or delivered message. Frontend hooks are `use<Behaviour>`, typed domain service modules use `<domain>Service`, and shared state stays separate.
+Inside two backend services and two frontend components. Containers outside the one being shown appear as plain boxes.
 
 The direct arrows to Provider Portal in the component views are logical publisher-to-consumer relationships. Their transport remains Kafka; they do not introduce a direct HTTP connection. Broker placement is shown in the backend container and deployment views.
 
@@ -240,319 +218,152 @@ Handles Premium purchase, checkout, cancellation and booking history. External s
 
 ```mermaid
 flowchart TB
-  STRIPE["Stripe test mode"]
-  IN["Machine 3 HTTPS ingress / web proxy"]
   GW["API gateway"]
-  PP["Local Provider Portal"]
-  PMS["Shared PMS Booking Relay"]
-  K[("Squad Kafka")]
-  EN["Regional Engagement service"]
-  NO["Notification service (proposed)"]
-  DB[("Commerce DB")]
   subgraph C["Commerce service"]
-    BC["BookingController · REST"]
-    MC["MembershipController · REST"]
-    WH["StripeWebhookController · signature on raw body"]
-    CK["BookingCheckoutService · application"]
-    CN["BookingCancellationService · application"]
-    MS["PremiumMembershipService · application"]
-    PAY["BookingPaymentService · application"]
-    OH["BookingOutcomeService · application"]
-    PA["StripePaymentAdapter · PaymentPort"]
-    PMA["PmsBookingKafkaAdapter · request/reply and outcomes"]
-    PPA["ProviderPortalBookingKafkaAdapter · request/reply and decisions"]
-    REPO["CommerceRepository · orders, payments, memberships, inbox and outbox"]
-    OB["CommerceOutboxKafkaAdapter"]
-    EXP["MembershipExpiryScheduler"]
+    BC["Booking controller<br/>REST"]
+    MC["Membership controller<br/>REST"]
+    WH["Stripe webhook controller<br/>REST, signature check"]
+    CK["Checkout use case<br/>validate quantity and price, persist order"]
+    CN["Cancellation use case"]
+    MS["Membership use case<br/>activate, expire"]
+    PAY["Payment workflow<br/>authorise, capture, release, refund, reverse transfer"]
+    OH["Outcome handler<br/>revision check, dedup"]
+    PA["Stripe adapter<br/>PaymentPort"]
+    PMA["PMS booking adapter<br/>Kafka request/reply"]
+    PPA["Provider Portal adapter<br/>ProviderPortalPort, Kafka request/reply"]
+    REPO["Repositories<br/>orders, payments, memberships,<br/>idempotency, outbox, inbox"]
+    OB["Outbox relay"]
+    EXP["Expiry scheduler<br/>daily"]
   end
+  DB[("Commerce DB")]
+  K[("Kafka")]
+  STRIPE["Stripe test mode"]
+  PP["Provider Portal"]
+  PMS["Shared PMS<br/>Booking Relay"]
+  EN["Regional Engagement service"]
 
-  STRIPE -->|"POST /api/webhooks/payments/stripe · HTTPS"| IN
-  IN -->|"Forward signature header and original body · private HTTP"| GW
-  GW -->|"Route webhook without customer JWE; preserve Stripe-Signature and raw body · REST"| WH
-  GW -->|"Authenticated portal calls · REST"| BC & MC
-  BC -->|"Begin checkout with stable idempotency key"| CK
+ GW -->|"REST"| BC & MC
+  GW -->|"Forward signed webhook · REST"| WH
+  BC -->|"Validate checkout"| CK
   BC -->|"Request cancellation"| CN
-  MC -->|"Start Premium purchase"| MS
-  WH -->|"Verify provider event before reconciling booking payment"| PAY
-  WH -->|"Verify provider event before reconciling Premium payment"| MS
-  CK -->|"Find authoritative quote for local owner"| PPA
-  CK -->|"Find authoritative quote for cross-squad owner"| PMA
-  CK -->|"Persist order and accepted quote"| REPO
-  CK -->|"Start persisted payment workflow"| PAY
-  PAY -->|"After verified capture, request local reservation"| PPA
-  PAY -->|"After verified capture, request partner reservation"| PMA
-  PAY -->|"Record payment and settlement attempts"| REPO
-  PAY -->|"Capture, transfer, refund or reverse as permitted"| PA
-  CN -->|"Request local cancellation"| PPA
-  CN -->|"Request cross-squad cancellation"| PMA
-  CN -->|"Record cancellation intent"| REPO
-  MS -->|"Start or reconcile Premium payment"| PA
-  MS -->|"Record entitlement and outbox event"| REPO
-  EXP -->|"Expire when due"| MS
-  PPA -->|"Quote, reserve or cancel · Kafka"| PP
-  PP -->|"Correlated replies and booking decisions · Kafka"| PPA
-  PMA -->|"Quote, create or cancel · Kafka"| PMS
-  PMS -->|"Correlated replies and booking outcomes · Kafka"| PMA
-  PPA -->|"Map and hand off asynchronous PP decisions"| OH
-  PMA -->|"Map and hand off partner outcomes"| OH
-  OH -->|"Apply local authorisation or definitive partner outcome"| PAY
-  OH -->|"Deduplicate, order and persist outcomes"| REPO
-  PA -->|"Use stable provider idempotency keys · HTTPS"| STRIPE
-  REPO -->|"Read/write records · JDBC"| DB
-  OB -->|"Read outbox and record publication"| REPO
-  OB -->|"Publish booking and membership events · Kafka"| K
-  K -->|"Deliver existing booking and membership events · Kafka"| EN
-  K -->|"Proposed delivery intent for confirmed booking or expiry · Kafka"| NO
+  MC -->|"Start membership purchase"| MS
+  WH -->|"Reconcile booking payment"| PAY
+  WH -->|"Reconcile membership payment"| MS
+  CK -->|"Get current price and validate quote"| PPA
+  CK -->|"Persist order ID and quote"| REPO
+  CK -->|"Start payment"| PAY
+  PAY -->|"Persist attempt and record outcome"| REPO
+  PAY -->|"Initiate or reconcile charge"| PA
+  PAY -->|"After capture, request reservation"| PPA
+  CN -->|"Send cancellation request"| PPA
+  MS -->|"Initiate Premium purchase"| PA
+  MS -->|"Record membership and outbox event"| REPO
+  EXP -->|"Expire membership when due"| MS
+  OH -->|"Local: apply PP-authorised release or refund"| PAY
+  OH -->|"PMS: refund own charge only after definitive authorisation"| PAY
+  OH -->|"Persist outcomes and separate settlement status"| REPO
+  PPA -->|"Record request and reconciliation state"| REPO
+
+  PPA -->|"Local quote, booking and cancellation requests · Kafka"| PP
+  PP -->|"Correlated replies · Kafka"| PPA
+  PP -->|"Booking outcomes and decisions · Kafka"| OH
+
+  CK -->|"Get partner quote"| PMA
+  PAY -->|"After capture, request partner reservation"| PMA
+  CN -->|"Request partner cancellation"| PMA
+  PMA -->|"Record request and reconciliation state"| REPO
+
+  PMA -->|"Partner quote, create and cancellation · Kafka"| PMS
+  PMS -->|"Correlated partner replies · Kafka"| PMA
+  PMS -->|"Partner outcomes; unknown stays pending · Kafka"| OH
+
+  REPO -->|"Read and write records · JDBC"| DB
+  OB -->|"Read pending outbox and mark publication · JDBC"| DB
+  OB -->|"Publish internal events · Kafka"| K
+  K -->|"Deliver booking and membership events · Kafka"| EN
+  PA -->|"Call sandbox gateway · HTTPS"| STRIPE
 ```
 
-| Component | Layer and responsibility |
-|---|---|
-| BookingController, MembershipController | Inbound REST. Validate request shape, derive the customer from authentication and accept the idempotency key. |
-| StripeWebhookController | Inbound provider REST. Verify the required `Stripe-Signature` against the untouched body before delegating a parsed event. The public operation is `POST /api/webhooks/payments/stripe` (OpenAPI server base `/api` plus the operation path); it does not use customer bearer authentication. Application services persist provider event IDs to make duplicate callbacks safe. |
-| BookingCheckoutService, BookingCancellationService | Application. Enforce party/room limits, persist the accepted authoritative quote, select local PP or PMS by listing owner, and coordinate the relevant cancellation. |
-| BookingPaymentService | Application. Persist attempts before calling Stripe, request booking only after verified capture, and carry out authorised release/refund. Local PP decisions may authorise eligible reversals; PMS refunds the requesting CP's original charge only, with no local escrow transfer/reversal. |
-| BookingOutcomeService | Application. Deduplicate and order local PP decisions and PMS outcomes; keep `OUTCOME_UNKNOWN` pending. Hand a definitive, authorised settlement action to BookingPaymentService. |
-| PremiumMembershipService, MembershipExpiryScheduler | Application and scheduling adapter respectively. Commerce owns entitlement and expiry; the delivery of an expiry message moves to Notification only under the reviewed M2 contract. |
-| ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
-| StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
+| Component | Responsibility | Technology | Channel |
+|---|---|---|---|
+| Booking and membership controllers | Validate input, take the customer from the token, enforce the Idempotency-Key | Spring Web | REST |
+| Webhook controller | Verify the Stripe signature on the raw body and drop repeated event IDs | Spring Web | REST (webhook forwarded by the ingress) |
+| Checkout use case | Validate rooms ≤ adults + children and persist the order with the authoritative quote | Java | In-process |
+| Payment workflow | Persist each attempt before calling Stripe and request the reservation only after verified capture. For local bookings, execute PP-authorised releases and refunds and any eligible transfer reversal. For PMS bookings, collect and, when authorised by a definitive outcome, refund the requesting CP's original charge; cross-squad settlement is separate. | Java | In-process |
+| Outcome handler | Deduplicate and persist local PP and PMS booking outcomes. Apply local PP decisions in revision order. Keep a PMS `OUTCOME_UNKNOWN` pending without refund; pass a refund action to the payment workflow only after a definitive failure or confirmed cancellation authorises it. | Spring Kafka listener | Kafka |
+| Provider Portal adapter | Builds requests, waits for the correlated reply, resends on timeout | Spring Kafka | Kafka request/reply |
+| Stripe adapter | Calls Stripe with stable idempotency keys | Stripe Java SDK | HTTPS |
+| Outbox relay | Publishes rows written in the same transaction as the state change | Spring Kafka | Kafka |
+| Expiry scheduler | Ends Premium at `validUntil`, sends the expiry email, publishes the change | Spring Scheduling | In-process, Kafka |
+| PMS booking adapter | Sends partner quote, create and cancellation requests through Booking Relay and correlates replies | Spring Kafka | Kafka request/reply |
 
 The PMS path is proposed design evidence. Discovery reads the shared catalogue; Commerce reaches the owning Provider Portal through Booking Relay. Each portal uses its own squad broker. The [Squad 10 adapter mapping at `a24c3b0`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/a24c3b0b8250b008e6a5f0cb877bef9212dca1dc/API%20contracts/pms/squad10-proposal.md#cross-squad-adapter-baseline-team-19-m1-design) distinguishes permitted resends from reconciliation after `OUTCOME_UNKNOWN`. The shared contract and deployed connectivity remain open under #31.
 
 ## Backend 2: Regional Engagement service
 
-Regional Engagement owns events, favourites, suggestion timing and eligibility, not customer inbox or message transport under the proposed M2 split. CP provisions the suggestion topics; the optional scheduler defers work to the published two-month cutoff, and PP returns up to two ranked available providers. Verify timing under #1.
+Handles events, favourites, suggestion delivery and notifications. External system: email. Partner: Provider Portal. CP provisions both topics and queues a request on an eligible favourite. The bonus scheduler can defer it to the published two-month cutoff. PP returns up to two ranked available providers. Verify the timing fixture end to end under #1.
 
 ```mermaid
 flowchart TB
   GW["API gateway"]
-  PP["Provider Portal"]
-  DB[("Engagement DB")]
-  CACHE[("Engagement Redis")]
-  CO["Commerce service"]
-  K[("Squad Kafka")]
-  NO["Notification service (proposed)"]
   subgraph E["Regional Engagement service"]
-    EC["EventController · REST"]
-    FC["FavouriteController · REST"]
-    ES["RegionalEventManagementService · application"]
-    FS["EventFavouriteService · application"]
-    EP["PremiumEligibilityPolicy"]
-    SCH["FavouriteSuggestionScheduler"]
-    JS["FavouriteSuggestionSchedulingService · application"]
-    OUT["SuggestionOutboxKafkaAdapter"]
-    SC["ProviderSuggestionKafkaAdapter · reply listener"]
-    SS["ProviderSuggestionEligibilityService · application"]
-    ML["MembershipEventKafkaAdapter"]
-    MP["EngagementMembershipProjectionService · application"]
-    REPO["EngagementRepository"]
-    CA["EventPageCacheAdapter"]
+    EC["Event controller<br/>REST, admin role"]
+    FC["Favourite controller<br/>REST, Premium only"]
+    NC["Notification controller<br/>REST and SSE"]
+    EP["Entitlement policy<br/>Premium and admin checks"]
+    SCH["Optional bonus scheduler<br/>two-month notification timing"]
+    JOB["Due-job runner<br/>every minute"]
+    OUT["Suggestion outbox relay"]
+    SC["Suggestion consumer<br/>dedicated consumer group"]
+    RC["Recipient check<br/>active Premium, active favourite, current schedule"]
+    NS["Notification service<br/>inbox, SSE fan-out, email"]
+    ENT["Entitlement projection<br/>from membership events"]
+    REPO["Repositories<br/>events, favorites, jobs,<br/>notifications, outbox, inbox"]
   end
-  GW -->|"REST · event CRUD"| EC
-  GW -->|"REST · favourites"| FC
-  EC -->|"List or maintain events"| ES
-  FC -->|"Add/remove favourite"| FS
-  ES & FS -->|"Validate role or Premium policy"| EP
-  EP -->|"Read local entitlement snapshot"| REPO
-  ES -->|"Persist event and update page cache"| REPO & CA
-  FS -->|"Persist favourite; schedule or supersede permitted job"| REPO & JS
-  ES -->|"Reschedule on relevant event edits"| JS
-  SCH -->|"Claim due work and coordinate durable request"| JS
-  JS -->|"Record due job and outbox request"| REPO
-  OUT -->|"Read and update outbox"| REPO
-  OUT -->|"Publish suggestion request · Kafka"| PP
-  PP -->|"Correlated ranked suggestions · Kafka"| SC
-  SC -->|"Delegate mapped result with correlation ID"| SS
-  SS -->|"Check active membership, current favourite and schedule"| EP & REPO
-  SS -->|"Record permitted delivery intent in outbox"| REPO
-  OUT -->|"Proposed notification intent · Kafka"| K
-  K -->|"Proposed intent consumption · Kafka"| NO
-  CO -->|"Publish membership changes · Kafka"| K
-  K -->|"Receive membership changes · Kafka"| ML
-  ML -->|"Apply versioned event to local projection"| MP
-  MP -->|"Persist entitlement projection"| REPO
-  REPO -->|"Persist event, favourite, jobs, projection/outbox/inbox · JDBC"| DB
-  CA -->|"Cache event pages · Redis"| CACHE
-```
-
-| Component | Responsibility |
-|---|---|
-| EventController, FavouriteController | REST entry points for event management/reading and favourites. |
-| RegionalEventManagementService, EventFavouriteService | Apply role and Premium policy, persist events and favourites, and coordinate changes to jobs/cache. |
-| FavouriteSuggestionScheduler, FavouriteSuggestionSchedulingService | Trigger and coordinate due jobs, persist requests before publication, retain stable retry keys. |
-| ProviderSuggestionKafkaAdapter, ProviderSuggestionEligibilityService | Correlate replies, recheck current eligibility and emit a proposed delivery intent only when still allowed. |
-| MembershipEventKafkaAdapter, EngagementMembershipProjectionService | Handle Commerce's membership events and maintain a local projection without owning entitlement. |
-| SuggestionOutboxKafkaAdapter, EngagementRepository, EventPageCacheAdapter | Publish durable requests/intents and keep data and caches within Regional Engagement's boundary. |
-
-## Backend supporting: Identity and Profile
-
-```mermaid
-flowchart TB
-  GW["API gateway"]
-  GOOGLE["Google Identity"]
-  K[("Squad Kafka")]
-  DIR[("Directory and account shards")]
-  SESSION[("Identity session Redis")]
-  ROUTE[("Identity route cache")]
-  OBJ[("Private avatar object store")]
-  subgraph I["Identity and Profile service"]
-    AC["AccountController · REST"]
-    AU["AuthenticationController · REST and OIDC callback"]
-    PC["ProfileController · REST"]
-    RS["AccountRegistrationService · application"]
-    AS["AccountAuthenticationService · application"]
-    PS["CustomerProfileService · application"]
-    CS["CustomerContactService · application"]
-    TOK["AccountTokenPolicy"]
-    OIDC["GoogleOidcAdapter"]
-    CONTACT["ContactRequestKafkaAdapter"]
-    PUBLISH["IdentityOutboxKafkaAdapter"]
-    ADB["AccountShardRepository"]
-    SRED["SessionRedisAdapter"]
-    RRED["AccountRouteCacheAdapter"]
-    STORE["AvatarStorageAdapter"]
-  end
-  GW -->|"Registration and activation · REST"| AC
-  GW -->|"Login, session and forwarded OIDC callback · REST"| AU
-  GW -->|"Own-profile requests · REST"| PC
-  AC -->|"Register or verify one-time activation"| RS
-  AU -->|"Verify credentials or reconcile OIDC callback"| AS
-  PC -->|"Read or update authorised profile"| PS
-  RS -->|"Generate or verify Identity-owned token"| TOK
-  AS -->|"Verify Google authorization and identity"| OIDC
-  OIDC -->|"Exchange code and validate ID token · HTTPS/OIDC"| GOOGLE
-  AS -->|"Track lockouts and revocations"| SRED
-  RS & AS & PS -->|"Find authoritative account and persist changes"| ADB
-  AS & PS -->|"Look up account route, fall back to directory"| RRED
-  PS -->|"Store and serve authorised avatar link"| STORE
-  RS -->|"Record proposed activation delivery intent in outbox"| ADB
-  K -->|"Existing authorised contact request · Kafka"| CONTACT
-  CONTACT -->|"Resolve minimum allowed contact data"| CS
-  CS -->|"Read authoritative contact and consent"| ADB
-  CONTACT -->|"Reply to the authorised requester · Kafka"| K
-  PUBLISH -->|"Read and update outbox"| ADB
-  PUBLISH -->|"Proposed activation delivery intent · Kafka"| K
-  ADB -->|"Read directory/shards · JDBC"| DIR
-  SRED -->|"Persist session state · Redis"| SESSION
-  RRED -->|"Cache shard routes · Redis"| ROUTE
-  STORE -->|"Private avatar traffic · S3 API"| OBJ
-```
-
-## Backend supporting: Discovery
-
-```mermaid
-flowchart TB
-  GW["API gateway"]
-  PP["Local Provider Portal"]
-  PMS["Shared PMS Listing Search (proposed)"]
-  DDB[("Discovery DB")]
-  R[("Discovery Redis")]
-  subgraph D["Discovery service"]
-    SC["ProviderSearchController · REST"]
-    RC["ProviderRoomsController · REST"]
-    SS["ProviderSearchService · application"]
-    RS["ProviderRoomDetailsService · application"]
-    PPA["ProviderCatalogueKafkaAdapter"]
-    PMA["PmsCatalogueKafkaAdapter"]
-    CP["SearchPageCacheAdapter"]
-    SRC["ListingOriginRepository"]
-  end
-  GW -->|"Search and lazy loading · REST"| SC
-  GW -->|"Open provider and room details · REST"| RC
-  SC -->|"Validate filters and select one source"| SS
-  RC -->|"Load listing details from the owner"| RS
-  SS & RS -->|"Resolve local catalogue and rooms"| PPA
-  SS & RS -->|"Resolve eligible external catalogue data"| PMA
-  PPA -->|"Send search/details requests · Kafka"| PP
-  PP -->|"Return correlated results · Kafka"| PPA
-  PMA -->|"Send catalogue requests · Kafka"| PMS
-  PMS -->|"Return correlated catalogue and owner data · Kafka"| PMA
-  PPA & PMA -->|"Resolve typed response or source error to waiting application call"| SS & RS
-  SS -->|"Coalesce/cache results when source freshness allows"| CP
-  SS & RS -->|"Record or resolve authoritative listing origin"| SRC
-  CP -->|"Search page and reply cache · Redis"| R
-  SRC -->|"Read/write listing-source mapping · JDBC"| DDB
-```
-
-## Backend supporting: Reviews
-
-```mermaid
-flowchart TB
-  GW["API gateway"]
-  K[("Squad Kafka")]
+  DB[("Engagement DB")]
+  K[("Kafka")]
   PP["Provider Portal"]
-  PMS["Shared PMS Rating Sharing (proposed)"]
-  DB[("Review shards and archive")]
-  C[("Reviews Redis")]
-  subgraph R["Reviews service"]
-    RC["ReviewController · REST"]
-    RW["CustomerReviewService · application"]
-    RS["ProviderRatingStatisticsService · application"]
-    EP["ReviewEligibilityProjectionService · application"]
-    BA["BookingEventKafkaAdapter"]
-    PA["ProviderRatingKafkaAdapter"]
-    PMA["PmsRatingKafkaAdapter (proposed)"]
-    RV["ReviewShardRepository"]
-    RP["ReviewEligibilityRepository"]
-    CA["ReviewCacheAdapter"]
-  end
-  GW -->|"Read/write eligible customer reviews · REST"| RC
-  RC -->|"Validate review policy and ownership"| RW
-  RW -->|"Check booking and first-day eligibility"| RP
-  RW -->|"Persist or archive review; invalidate affected data"| RV & CA
-  K -->|"Deliver Commerce booking events · Kafka"| BA
-  BA -->|"Update local booking eligibility"| EP
-  EP -->|"Persist eligibility projection"| RP
-  PP -->|"Request provider statistics · Kafka"| PA
-  PA -->|"Delegate requested provider scope"| RS
-  PA -->|"Return correlated result or retryable failure · Kafka"| PP
-  PMS -->|"Proposed statistics request · Kafka"| PMA
-  PMA -->|"Delegate proposed rating scope"| RS
-  PMA -->|"Return proposed aggregate result · Kafka"| PMS
-  RS -->|"Load only needed shards and aggregate consistent scope"| RV
-  RS -->|"Use cache without converting source failure to zero reviews"| CA
-  RV & RP -->|"Persist service-owned data · JDBC"| DB
-  CA -->|"Cache scoped statistics/page · Redis"| C
+  MAIL["Email service"]
+  CO["Commerce service"]
+
+  GW -->|"REST"| EC & FC
+  GW -->|"REST, SSE"| NC
+  EC -->|"Check administrator or reader entitlement"| EP
+  FC -->|"Check active Premium membership"| EP
+  EP -->|"Read membership snapshot"| ENT
+  EC -->|"Persist event changes"| REPO
+  FC -->|"Save favourite and queue request when due"| REPO
+  FC -->|"Calculate bonus due date when enabled"| SCH
+  EC -->|"Recalculate due date on material edits"| SCH
+  SCH -->|"Store or supersede scheduled job"| REPO
+  JOB -->|"Claim due jobs and write request to outbox"| REPO
+  OUT -->|"Read pending suggestion request"| REPO
+
+  OUT -->|"Event-suggestion request · Kafka"| PP
+  PP -->|"Correlated event-suggestion reply · Kafka"| SC
+
+  SC -->|"Correlate reply and recheck recipient"| RC
+  RC -->|"Check current entitlement"| ENT
+  RC -->|"Read current favourite and schedule"| REPO
+  RC -->|"Pass valid suggestion for notification"| NS
+  NS -->|"Store inbox item and deduplication key"| REPO
+  NC -->|"Read inbox and subscribe to live updates"| NS
+  NS -->|"Send configured email · SMTP"| MAIL
+  REPO -->|"Persist events, favourites and inbox · JDBC"| DB
+  CO -->|"Publish membership and booking events · Kafka"| K
+  K -->|"Deliver membership changes · Kafka"| ENT
 ```
 
-## Backend supporting: Notification Service
-
-This is a proposed delivery boundary with a bootstrap scaffold on private port 8086. There are no implemented public inbox/SSE routes or live email deliveries in #33.
-
-```mermaid
-flowchart TB
-  GW["API gateway"]
-  K[("Squad Kafka")]
-  DB[("Notification PostgreSQL")]
-  C[("Notification Redis cache")]
-  SMTP["External SMTP relay"]
-  subgraph N["Notification service"]
-    KA["NotificationIntentKafkaAdapter · proposed inbound"]
-    IC["NotificationInboxController · proposed authenticated REST"]
-    SC["NotificationStreamController · proposed authenticated SSE"]
-    TIMER["DeliveryRetryScheduler"]
-    DS["NotificationDeliveryService · application"]
-    IS["CustomerNotificationInboxService · application"]
-    R["NotificationRepository"]
-    FC["NotificationFanoutCacheAdapter"]
-    MAIL["SmtpDeliveryAdapter · ChannelDeliveryPort"]
-  end
-  K -->|"Proposed delivery intents from Identity, Commerce or Engagement · Kafka"| KA
-  KA -->|"Delegate versioned intent and stable deduplication key"| DS
-  GW -->|"List or update owned notification · REST"| IC
-  GW -->|"Subscribe or resume authenticated live updates · SSE"| SC
-  IC & SC -->|"Scope reads, writes and replay to the authenticated customer"| IS
-  TIMER -->|"Claim due attempts for bounded retry"| DS
-  DS -->|"Record recipient/channel attempt and delivery state"| R
-  DS -->|"Send email when allowed for this intent"| MAIL
-  DS -->|"Notify active stream subscribers after commit"| FC
-  IS -->|"Read inbox and replay only this recipient's records"| R
-  IS -->|"Subscribe to transient fan-out"| FC
-  R -->|"Persist inbox and attempts · JDBC"| DB
-  FC -->|"Optional ephemeral acceleration · Redis"| C
-  MAIL -->|"Submit transactional message and record relay acknowledgement · SMTP"| SMTP
-```
-
-Identity owns activation tokens, account contact and consent; Commerce owns confirmed booking and Premium state; Regional Engagement owns current favourite/schedule eligibility. Notification owns templates, channel attempts and per-recipient/channel deduplication, not those business decisions. Use durable inbox state and bounded retries. Relay acknowledgement is not an end-user delivery receipt. Production egress, schemas, consent/contact projection and retry policy must be reviewed before enabling adapters.
+| Component | Responsibility | Technology | Channel |
+|---|---|---|---|
+| Event, favorite and notification controllers | Admin CRUD, Premium-only favorites, inbox and live stream | Spring Web | REST, SSE |
+| Entitlement policy and projection | Answers "is this customer Premium right now" from a local copy of membership events | Java, Spring Kafka | Kafka |
+| Bonus scheduler | Works out the cutoff in the event's time zone and stores the job | Java `java.time` | In-process |
+| Due-job runner | Claims due jobs and writes a durable request. Retries use the same idempotency key. | Spring Scheduling, PostgreSQL, Spring Kafka | JDBC, Kafka |
+| Suggestion consumer | Receives PP's top providers on the topic CP created (CP-EVENT-U02) | Spring Kafka | Kafka |
+| Recipient check | Verifies the current correlated job, schedule version, favourite and entitlement before delivery | Java | In-process |
+| Notification service | Saves the notification, pushes it to open SSE streams, emails when configured | Spring Web, Jakarta Mail | SSE, SMTP |
+| Suggestion outbox relay | Publishes due suggestion requests from the durable outbox to Provider Portal | Spring Kafka | Kafka |
 
 ## Frontend 1: Room Discovery business component
 
@@ -572,7 +383,6 @@ flowchart TB
   HS["Headless selection<br/>useMultiSelect"]
   HTTP["Shared HTTP client<br/>GET, POST, PUT, PATCH, DELETE"]
   STATE["Shared state layer<br/>in-memory Zustand session"]
-  WEB["Same-origin HTTPS ingress and web proxy"]
   GW["CP API gateway"]
 
   SP -->|"Renders filters"| FB
@@ -584,8 +394,7 @@ flowchart TB
   UH -->|"Supplies the loader callback"| SV
   RH -->|"Loads room data"| SV
   SV -->|"Sends typed request through shared client"| HTTP
-  HTTP -->|"Same-origin HTTPS GET /api/providers/search or /api/providers/{providerId}/rooms"| WEB
-  WEB -->|"Forward API call · private HTTP"| GW
+  HTTP -->|"HTTPS GET /providers/search, /providers/{providerId}/rooms"| GW
 ```
 
 | Component | Layer and technology | Responsibility |
@@ -618,7 +427,6 @@ flowchart TB
   PH -->|"Maintains the next cursor"| CUR
   PH -->|"Exposes loading, data and error state"| ST
   PH -->|"Connects optional scroll observation"| OBS
-  OBS -->|"Triggers the next eligible page load"| DED
   PH -->|"Guards against stale or repeated requests"| DED
   DED -->|"Invokes the caller's typed loader"| LOADER
 ```
@@ -631,7 +439,7 @@ flowchart TB
 | Viewport observer | IntersectionObserver | Loads the next page when the sentinel enters view. |
 | Request guard | TypeScript, AbortController | Cancels stale requests and removes duplicate IDs across result pages. |
 
-For the proposed M1 search flow, a validated city selects one required source. A completed search with no matches displays an empty state. If that source is unavailable, the UI displays a retry state for the same search rather than presenting the response as an empty result. This does not establish cross-squad contract approval [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
+For the proposed M1 search flow, a validated city selects one required source. A completed search with no matches displays an empty state. If that source is unavailable,the UI displays a retry state for the same search rather than presenting the response as an empty result. This does not establish cross-squad contract approval[#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31).
 
 ### Ultimo reuse to demonstrate (FE-U01/U02)
 
@@ -641,3 +449,4 @@ For the proposed M1 search flow, a validated city selects one required source. A
 | Common multi-select via `useMultiSelect` | Search amenities | Rating feedback options |
 | Business paging via `usePagedResults` | Room Discovery card grid | Booking history grouped table |
 | Business submit/wait/error via `useAsyncAction` | Booking checkout | Premium purchase |
+

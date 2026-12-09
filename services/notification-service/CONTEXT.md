@@ -1,6 +1,6 @@
 # Notification Service
 
-Delivery for authorised in-app inbox entries, SSE and transactional email. See the [proposed boundary](../../architecture/notification-boundary.md). Identity, Commerce and Regional Engagement retain policy and event ownership.
+Delivery for authorised in-app inbox entries, SSE and transactional email. See the [agreed M2 boundary](../../architecture/notification-boundary.md). Identity, Commerce and Regional Engagement retain policy and event ownership.
 
 ## Inputs
 
