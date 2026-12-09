@@ -5,7 +5,7 @@ Related #88, #100 and #101. This slice is pure Java; no endpoint, database migra
 ## Source and decisions
 
 - CP SRS v1.2 §2.6 (CP-RATING-S01–S04, M01–M03, U01–U02) and Common Requirements v1.1 (BE-M02–M08): [Canvas CP SRS](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1), [Common Requirements](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1).
-- [Customer model](../../docs/design/Customer-Data-Model.md#reviews) and [M2 C4 views](../../docs/design/M2-C4-Views.md#backend-supporting-reviews-service), based on main ac27bac18013c4c18a25d7371c69a178a764b11a after #33 merged. The submitted M1 baseline remains unchanged.
+- [Customer model](../../docs/design/Customer-Data-Model.md#reviews) and [M2 C4 views](../../docs/design/M2-C4-Views.md#backend-supporting-reviews), based on main ac27bac18013c4c18a25d7371c69a178a764b11a after #33 merged. The submitted M1 baseline remains unchanged.
 - [M2 pinned contracts](https://github.com/ISYS3462-Squad10HN/api-contract/blob/cb5fcd8d5330337d3d803ba306354237fab3a630/M2-Contract-Baseline.md): OpenAPI, AsyncAPI and matrix at c00d75cceb22726cd63342dfa939ef5b5a34ce52 (2.0.0-draft.1).
 - [Shared PMS Proposed 0.1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/feeb30d87d7943bafb6379cb48843a2f1c8f491c/technical-documents/pms-contract), including PMS-API-16. No final partner agreement is assumed.
 
