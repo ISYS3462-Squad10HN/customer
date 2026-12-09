@@ -45,3 +45,50 @@ test('fixture exposes empty and failure scenarios distinctly', async () => {
   await expect(list(fixtureService('unavailable'), 'PAST')).rejects.toMatchObject({ kind: 'unavailable' });
   await expect(list(fixtureService('unauthorized'), 'PAST')).rejects.toMatchObject({ kind: 'unauthorized' });
 });
+
+test.each([
+  ['2026-12-11T14:59:59.999Z', 'PENDING_AND_ACTIVE'],
+  ['2026-12-11T15:00:00.000Z', 'NOT_REVIEWED'],
+] as const)('unreviewed Seoul stay belongs only to %s boundary group %s', async (instant, expected) => {
+  const service = fixtureService('normal', () => false, new Date(instant));
+  const id = '019af234-5100-7000-8d00-000000000002';
+  const memberships: BookingGroup[] = [];
+  for (const group of ['PENDING_AND_ACTIVE', 'NOT_REVIEWED', 'PAST'] as const) {
+    let cursor: string | null = null;
+    do {
+      const page = await list(service, group, cursor);
+      if (page.items.some(row => row.bookingId === id)) memberships.push(group);
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+  }
+  expect(memberships).toEqual([expected]);
+  const detail = await service.detail(id, signal);
+  expect(detail.status).toBe('CONFIRMED');
+  expect(detail.paymentStatus).toBe('CAPTURED');
+});
+
+test.each([
+  ['2026-11-23T14:59:59.999Z', 'PENDING_AND_ACTIVE'],
+  ['2026-11-23T15:00:00.000Z', 'PAST'],
+] as const)('reviewed Tokyo stay at %s belongs only to %s', async (instant, expected) => {
+  const service = fixtureService('normal', () => false, new Date(instant));
+  const id = '019af234-5100-7000-8d00-000000000005';
+  const memberships: BookingGroup[] = [];
+  for (const group of ['PENDING_AND_ACTIVE', 'NOT_REVIEWED', 'PAST'] as const) {
+    let cursor: string | null = null;
+    do {
+      const page = await list(service, group, cursor);
+      if (page.items.some(row => row.bookingId === id)) memberships.push(group);
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+  }
+  expect(memberships).toEqual([expected]);
+  expect((await service.detail(id, signal)).reviewId).toBeTruthy();
+});
+
+test('passing checkout does not invent an owner decision for an unresolved stay', async () => {
+  const service = fixtureService('normal', () => false, new Date('2027-01-15T15:00:00Z'));
+  const id = '019af234-5100-7000-8d00-000000000001';
+  expect((await service.detail(id, signal)).status).toBe('PENDING_APPROVAL');
+  expect((await service.recent?.(signal))?.find(row => row.bookingId === id)?.paymentStatus).toBe('CAPTURED');
+});
