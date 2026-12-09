@@ -28,6 +28,17 @@ npm --prefix apps/web run coverage
 npm --prefix apps/web run build
 ```
 
+## Formatting pilot
+
+These opt-in commands use fixed formatter versions. They do not change the existing lint, coverage or merge gates. The first run requires access to Maven Central and the npm registry.
+
+```sh
+mvn -Pengineering-format spotless:check
+npm --prefix apps/web run format:check
+```
+
+Use `mvn -Pengineering-format spotless:apply` or `npm --prefix apps/web run format` for a deliberate formatting pass. Put any one-time baseline reformat in its own commit. Before attaching either command to required CI, run it successfully from an independent clean clone, verify the baseline on the same revision, and, for the web app, add the pinned formatter to the dependency lockfile. No formatter runs as part of dependency installation.
+
 ## Run the portal on one device
 
 Use Docker Engine 28.1 or newer (the active daemon must support API 1.49+) and Docker Compose 2.36 or newer. The stack uses `interface_name` to keep network interface names stable. Check the active daemon with `docker version --format '{{.Server.Version}} {{.Server.APIVersion}}'` and the plugin with `docker compose version --short`. The local Dockerfiles build all Java and web images from source. Copy the local environment template and start the stack from the repository root.

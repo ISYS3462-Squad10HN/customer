@@ -27,7 +27,11 @@ export function useMultiSelect<Value extends string>({
           return;
         }
 
-        onChange(nextChecked ? [...value, option] : value.filter((item) => item !== option));
+        onChange(
+          nextChecked
+            ? [...value, option]
+            : value.filter((item) => item !== option),
+        );
       },
     };
   }
