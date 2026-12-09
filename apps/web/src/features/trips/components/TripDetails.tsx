@@ -1,0 +1,30 @@
+import { useCallback, useEffect, useRef } from 'react';
+import type { BookingService } from '../services/bookingService';
+import { useBookingRead } from '../hooks/useBookingRead';
+import { formatBookingMoney } from '../model/bookingMoney';
+import { reviewStatus } from '../model/bookingStatus';
+import { BookingStates } from './BookingStates';
+import { ReadStatus } from './ReadStatus';
+
+export function TripDetails({ id, service, onClose, onUnauthorized }: { id: string; service: BookingService; onClose: () => void; onUnauthorized: () => void }) {
+  const load = useCallback((signal: AbortSignal) => service.detail(id, signal), [service, id]);
+  const { value: booking, loading, error, retry } = useBookingRead(load);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
+  return <section className="trips-panel" aria-label="Order details" aria-busy={loading}>
+    <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>Order details</h2><button type="button" className="rs-button" onClick={onClose}>Close details</button></div>
+    {loading && <p role="status">Checking latest order status…</p>}
+    {error && <ReadStatus error={error} retry={retry} />}
+    {booking && <>
+      <h3>{booking.providerName || 'Accommodation'}</h3><BookingStates booking={booking} />
+      <dl className="trips-detail-grid">
+        <div><dt>CP order ID</dt><dd>{booking.bookingId}</dd></div><div><dt>Provider booking ID</dt><dd>{booking.providerBookingId ?? 'Not yet assigned'}</dd></div>
+        <div><dt>PMS reference</dt><dd>{booking.pmsBookingId ?? 'Not supplied'}</dd></div><div><dt>Room</dt><dd>{booking.roomName || booking.roomId}</dd></div>
+        <div><dt>Stay</dt><dd>{booking.checkInDate} to {booking.checkOutDate}</dd></div><div><dt>Guests / rooms</dt><dd>{booking.adults} adults, {booking.children} children / {booking.roomQuantity} rooms</dd></div>
+        <div><dt>Total</dt><dd>{formatBookingMoney(booking.currency, booking.amountMinor)}</dd></div><div><dt>Review</dt><dd>{reviewStatus(booking)}</dd></div>
+      </dl>
+      <button className="rs-button" type="button" onClick={retry}>Refresh order status</button>
+    </>}
+  </section>;
+}

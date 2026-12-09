@@ -1,0 +1,46 @@
+import { useEffect, useState } from 'react';
+import type { Booking, BookingGroup, BookingPage } from '../model/booking.types';
+import type { BookingService } from '../services/bookingService';
+import { BookingReadError } from '../services/bookingService';
+import { mergeBookingPage } from './paging';
+
+type Request = { cursor: string | null; attempt: number; previous: Booking[]; seen: string[] };
+type Result = { request: Request; page?: BookingPage; error?: ReturnType<typeof errorKind> };
+export const errorKind = (error: unknown) => error instanceof BookingReadError ? error.kind : 'unavailable';
+
+/** SCAFFOLD [Khôi / khoile4058565] integrate shared usePagedResults (#116).
+ * This feature-local coordinator uses the same group/cursor/signal loader boundary.
+ * Mount once per group and authenticated session; never retain customer pages globally.
+ */
+export function useTrips(service: BookingService, group: BookingGroup) {
+  const [request, setRequest] = useState<Request>({ cursor: null, attempt: 0, previous: [], seen: [] });
+  const [result, setResult] = useState<Result | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const page = await service.list({ group, cursor: request.cursor, limit: 20, signal: controller.signal });
+        const items = mergeBookingPage(request.previous, page, request.cursor, request.seen);
+        if (!controller.signal.aborted) setResult({ request, page: { items, nextCursor: page.nextCursor } });
+      } catch (error) {
+        if (!controller.signal.aborted) setResult({ request, error: errorKind(error) });
+      }
+    })();
+    return () => controller.abort();
+  }, [service, group, request]);
+  const current = result?.request === request ? result : null;
+  const error = current?.error;
+  const items = error === 'unauthorized' ? [] : current?.page?.items ?? request.previous;
+  const nextCursor = current?.page?.nextCursor ?? null;
+  return {
+    items, error, loading: current === null, hasMore: nextCursor !== null,
+    retry: () => setRequest(old => ({ ...old, attempt: old.attempt + 1 })),
+    refresh: () => setRequest(old => ({ cursor: null, attempt: old.attempt + 1, previous: [], seen: [] })),
+    loadMore: () => {
+      if (nextCursor !== null && current?.page) setRequest(old => old === request ? {
+        cursor: nextCursor, attempt: old.attempt + 1, previous: items,
+        seen: request.cursor === null ? request.seen : [...request.seen, request.cursor],
+      } : old);
+    },
+  };
+}
