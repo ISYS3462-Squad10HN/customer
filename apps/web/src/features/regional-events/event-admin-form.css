@@ -1,0 +1,64 @@
+.event-admin-form {
+  max-inline-size: 37rem;
+}
+
+.event-admin-form fieldset {
+  display: grid;
+  gap: 0.875rem;
+  min-inline-size: 0;
+  padding: clamp(0.875rem, 3vw, 1.5rem);
+  border: 1px solid #b9cec8;
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+.event-admin-form legend {
+  padding-inline: 0.4rem;
+  font-weight: 700;
+}
+
+.event-admin-form__field {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.25rem;
+}
+
+.event-admin-form label {
+  font-weight: 600;
+}
+
+.event-admin-form__dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.875rem;
+}
+
+.event-admin-form :is(input, select, textarea, button) {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid #77978e;
+  border-radius: 0.35rem;
+  background: #fff;
+  color: #15283c;
+  font: inherit;
+}
+
+.event-admin-form :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid #15283c;
+  outline-offset: 2px;
+}
+
+.event-admin-form button {
+  justify-self: start;
+  background: #23584e;
+  color: #fff;
+  font-weight: 700;
+}
+
+.event-admin-form [role="alert"] {
+  margin: 0;
+  color: #8b2525;
+}
