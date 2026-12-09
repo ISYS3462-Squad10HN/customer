@@ -1,0 +1,19 @@
+services:
+  web:
+    ports: !reset []
+  nginx:
+    image: nginx:1.31-alpine
+    cpus: ${ROOMSCANNER_NGINX_CPUS:-0.5}
+    mem_limit: ${ROOMSCANNER_NGINX_MEMORY:-128m}
+    networks: [edge]
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      NGINX_ENVSUBST_FILTER: '^ROOMSCANNER_SERVER_NAME$'
+      ROOMSCANNER_SERVER_NAME: ${ROOMSCANNER_SERVER_NAME:-localhost}
+    ports:
+      - "${ROOMSCANNER_HTTPS_BIND_IP:-127.0.0.1}:${ROOMSCANNER_HTTPS_PORT:-3443}:8443"
+    volumes:
+      - ./nginx/https.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${ROOMSCANNER_TLS_DIR:?set ROOMSCANNER_TLS_DIR to the TLS certificate directory}:/etc/nginx/tls:ro

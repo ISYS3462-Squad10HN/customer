@@ -1,0 +1,458 @@
+name: roomscanner-customer-dev
+
+x-jvm-limits: &jvm-limits
+  cpus: ${ROOMSCANNER_APP_CPUS:-0.75}
+  mem_limit: ${ROOMSCANNER_APP_MEMORY:-512m}
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+x-discovery-environment: &discovery-env
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+  SPRING_CLOUD_INETUTILS_IGNOREDINTERFACES: "eth[1-9][0-9]*"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
+  DISCOVERY_ENABLED: "true"
+  EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@service-registry:8761/eureka/"
+
+x-data-environment: &data-env
+  <<: *discovery-env
+  SPRING_PROFILES_ACTIVE: local
+
+x-redis: &redis
+  cpus: ${ROOMSCANNER_REDIS_CPUS:-0.25}
+  mem_limit: ${ROOMSCANNER_REDIS_MEMORY:-128m}
+  image: redis:7.4-alpine
+  user: redis
+  # Cache role: no persistence, and evict least-recently-used keys before reaching the container limit.
+  command: [sh, -ec, 'exec redis-server --appendonly no --save "" --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD"']
+  healthcheck:
+    test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --raw ping | grep -qx PONG']
+    interval: 5s
+    timeout: 3s
+    retries: 12
+
+services:
+  kafka-tls:
+    networks: [data]
+    image: alpine/openssl:3.5.9
+    entrypoint: [sh, /bootstrap/kafka-tls.sh]
+    environment:
+      KAFKA_TLS_SANS: ${ROOMSCANNER_KAFKA_TLS_SANS:-DNS:kafka,DNS:localhost}
+    volumes:
+      - ./data:/bootstrap:ro
+      - ./.kafka-tls:/tls
+
+  postgres:
+    cpus: ${ROOMSCANNER_POSTGRES_CPUS:-1.0}
+    mem_limit: ${ROOMSCANNER_POSTGRES_MEMORY:-512m}
+    networks: [data]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_PASSWORD: ${DATA_ADMIN_PASSWORD:-local-data-admin}
+      IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+      DISCOVERY_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+      COMMERCE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+      EVENT_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+      REVIEW_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./data/postgres.sql:/docker-entrypoint-initdb.d/010-service-databases.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    cpus: ${ROOMSCANNER_KAFKA_CPUS:-1.0}
+    mem_limit: ${ROOMSCANNER_KAFKA_MEMORY:-1g}
+    networks: [data]
+    image: apache/kafka:4.1.1
+    environment:
+      CLUSTER_ID: MDEyMzQ1Njc4OWFiY2RlZg
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: BROKER://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:9092
+      # Clients and inter-broker traffic use TLS; the controller listener stays inside the broker container.
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:SASL_SSL,CONTROLLER:SASL_PLAINTEXT
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/tls/broker/broker.pem
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /etc/kafka/tls/ca/ca.crt
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      # Services authenticate with SCRAM-SHA-512, so their passwords never cross the network.
+      # PLAIN is limited to the admin principal that bootstraps topics, ACLs and SCRAM users.
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN,SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_CONTROLLER_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
+      KAFKA_LISTENER_NAME_BROKER_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}";
+      # Credentials live in the cluster metadata; the image maps ___ to - in this name.
+      KAFKA_LISTENER_NAME_BROKER_SCRAM___SHA___512_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required;
+      KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="${DATA_ADMIN_PASSWORD:-local-data-admin}" user_admin="${DATA_ADMIN_PASSWORD:-local-data-admin}";
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:admin
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+      - ./.kafka-tls/broker:/etc/kafka/tls/broker:ro
+      - ./.kafka-tls/ca:/etc/kafka/tls/ca:ro
+    depends_on:
+      kafka-tls:
+        condition: service_completed_successfully
+
+  kafka-init:
+    cpus: 0.5
+    mem_limit: 384m
+    networks: [data]
+    image: apache/kafka:4.1.1
+    entrypoint: [bash, /bootstrap/kafka.sh]
+    environment:
+      DATA_ADMIN_PASSWORD: ${DATA_ADMIN_PASSWORD:-local-data-admin}
+      IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+      DISCOVERY_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+      COMMERCE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+      EVENT_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+      REVIEW_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+      KAFKA_HEAP_OPTS: "-Xms32m -Xmx160m"
+    volumes:
+      - ./data:/bootstrap:ro
+      - ./.kafka-tls/ca:/tls:ro
+    depends_on:
+      kafka:
+        condition: service_started
+
+  redis-identity:
+    networks: [cache-identity]
+    <<: *redis
+    # Session role (CP-LOGIN-M03/M04): revocations must survive restarts and must never be evicted,
+    # because an evicted revocation would make a revoked token valid again.
+    command: [sh, -ec, 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"']
+    environment:
+      REDIS_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+    volumes:
+      - redis-identity-data:/data
+
+  identity-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-identity:
+        interface_name: eth2
+    image: roomscanner/identity-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/identity-service
+        ARTIFACT: identity-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${IDENTITY_PASSWORD:-local-identity-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-identity:
+        condition: service_healthy
+
+  redis-discovery:
+    networks: [cache-discovery]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+    volumes:
+      - redis-discovery-data:/data
+
+  discovery-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-discovery:
+        interface_name: eth2
+    image: roomscanner/discovery-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/discovery-service
+        ARTIFACT: discovery-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${DISCOVERY_PASSWORD:-local-discovery-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-discovery:
+        condition: service_healthy
+
+  redis-commerce:
+    networks: [cache-commerce]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+    volumes:
+      - redis-commerce-data:/data
+
+  commerce-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-commerce:
+        interface_name: eth2
+    image: roomscanner/commerce-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/commerce-service
+        ARTIFACT: commerce-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${COMMERCE_PASSWORD:-local-commerce-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-commerce:
+        condition: service_healthy
+
+  redis-event:
+    networks: [cache-event]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+    volumes:
+      - redis-event-data:/data
+
+  event-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-event:
+        interface_name: eth2
+    image: roomscanner/event-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/event-service
+        ARTIFACT: event-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-event:
+        condition: service_healthy
+
+  redis-notification:
+    networks: [cache-notification]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+    volumes:
+      - redis-notification-data:/data
+
+  notification-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-notification:
+        interface_name: eth2
+    image: roomscanner/notification-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/notification-service
+        ARTIFACT: notification-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-notification:
+        condition: service_healthy
+
+  redis-review:
+    networks: [cache-review]
+    <<: *redis
+    environment:
+      REDIS_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+    volumes:
+      - redis-review-data:/data
+
+  review-service:
+    <<: *jvm-limits
+    networks:
+      app:
+        interface_name: eth0
+      data:
+        interface_name: eth1
+      cache-review:
+        interface_name: eth2
+    image: roomscanner/review-service:${ROOMSCANNER_IMAGE_TAG:-local}
+    volumes:
+      - ./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: services/review-service
+        ARTIFACT: review-service
+    environment:
+      <<: *data-env
+      ROOMSCANNER_SERVICE_PASSWORD: ${REVIEW_PASSWORD:-local-review-password}
+    depends_on:
+      service-registry:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis-review:
+        condition: service_healthy
+
+  api-gateway:
+    <<: *jvm-limits
+    cpus: ${ROOMSCANNER_GATEWAY_CPUS:-0.75}
+    mem_limit: ${ROOMSCANNER_GATEWAY_MEMORY:-512m}
+    networks:
+      app:
+        interface_name: eth0
+      edge:
+        interface_name: eth1
+    image: roomscanner/api-gateway:${ROOMSCANNER_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: infra/api-gateway
+        ARTIFACT: api-gateway
+    environment:
+      <<: *discovery-env
+    depends_on:
+      - service-registry
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  service-registry:
+    <<: *jvm-limits
+    networks: [app, diagnostic]
+    image: roomscanner/service-registry:${ROOMSCANNER_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: infra/docker/service.local.Dockerfile
+      args:
+        MODULE_PATH: infra/service-registry
+        ARTIFACT: service-registry
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
+      REGISTRY_PASSWORD: "${REGISTRY_PASSWORD:?set a local registry password}"
+    ports:
+      - "127.0.0.1:8761:8761"
+
+  web:
+    cpus: ${ROOMSCANNER_WEB_CPUS:-0.25}
+    mem_limit: ${ROOMSCANNER_WEB_MEMORY:-128m}
+    networks: [edge]
+    image: roomscanner/web:${ROOMSCANNER_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: infra/docker/web.local.Dockerfile
+    depends_on:
+      - api-gateway
+    ports:
+      - "127.0.0.1:3000:8080"
+
+volumes:
+  postgres-data:
+  kafka-data:
+  redis-identity-data:
+  redis-discovery-data:
+  redis-commerce-data:
+  redis-event-data:
+  redis-notification-data:
+  redis-review-data:
+
+networks:
+  edge:
+  diagnostic:
+  app:
+    internal: true
+  data:
+    internal: true
+  cache-identity:
+    internal: true
+  cache-discovery:
+    internal: true
+  cache-commerce:
+    internal: true
+  cache-event:
+    internal: true
+  cache-notification:
+    internal: true
+  cache-review:
+    internal: true

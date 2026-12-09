@@ -1,0 +1,5 @@
+# Project agent skills
+
+The reviewed, vendored [ICM Architect skill](skills/icm-architect/SKILL.md) is available for routing work and maintaining component context. Its [license](skills/icm-architect/LICENSE) travels with it. Start with [the repository entry](../AGENTS.md); a normal build does not require an agent or plugin.
+
+Third-party plugins, including Ponytail and Taste Skill, are not provisioned or enabled from tracked settings. If a teammate wants one, review its upstream source, hooks, requested permissions and exact revision first. Use the team's approved installation method in private settings only. If the revision cannot be pinned and verified, leave it disabled. Do not enable a session-start hook or wider permissions for the whole repository as a shortcut. A local install is never a CI or review requirement.

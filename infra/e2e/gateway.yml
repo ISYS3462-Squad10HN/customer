@@ -1,0 +1,13 @@
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: pr-e2e-commerce-readiness
+              uri: lb://commerce-service
+              predicates:
+                - Path=/api/v1/_e2e/readiness
+                - Method=GET
+              filters:
+                - SetPath=/actuator/health/readiness

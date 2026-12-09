@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: service-registry
+  security:
+    user:
+      name: ${REGISTRY_USER:registry}
+      password: ${REGISTRY_PASSWORD}
+
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8761}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+eureka:
+  client:
+    register-with-eureka: false
+    fetch-registry: false
+

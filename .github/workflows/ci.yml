@@ -1,0 +1,289 @@
+name: Customer Portal CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  workflow_call:
+    inputs:
+      component:
+        required: true
+        type: string
+      base_sha:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CI_BASE: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+  CI_COMPONENT: ${{ inputs.component }}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Select affected components
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      java: ${{ steps.select.outputs.java }}
+      web: ${{ steps.select.outputs.web }}
+      webTests: ${{ steps.select.outputs.webTests }}
+      audit: ${{ steps.select.outputs.audit }}
+      plan: ${{ steps.select.outputs.plan }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Test change routing and required check
+        run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
+      - name: Calculate an affected-component plan
+        id: select
+        run: node scripts/ci/plan.mjs
+
+  java:
+    name: Java / ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.java != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.java) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MODULE: ${{ matrix.name }}
+      MODULE_PATH: ${{ matrix.path }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            ${{ matrix.path }}/pom.xml
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        if: matrix.verify
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Verify selected module
+        if: matrix.verify
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
+      - name: Require 90% coverage on changed executable lines
+        if: matrix.verify
+        run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Package for a runtime-only change
+        if: '!matrix.verify'
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true package
+      - name: Write resolved dependency SBOM
+        run: mvn --batch-mode --no-transfer-progress -f "$MODULE_PATH/pom.xml" org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+      - name: Build and export this module image
+        run: |
+          mkdir -p ci-images
+          image="roomscanner/$MODULE:ci-$GITHUB_SHA"
+          docker build --file infra/docker/service.Dockerfile \
+            --build-arg "MODULE_PATH=$MODULE_PATH" --build-arg "ARTIFACT=$MODULE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          docker save "$image" | gzip -1 > "ci-images/$MODULE.tar.gz"
+          sha256sum "ci-images/$MODULE.tar.gz" > "ci-images/$MODULE.sha256"
+      - name: Upload this module image
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: image-${{ matrix.name }}
+          overwrite: true
+          path: |
+            ci-images/${{ matrix.name }}.tar.gz
+            ci-images/${{ matrix.name }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Upload this module evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: evidence-${{ matrix.name }}
+          overwrite: true
+          path: |
+            ${{ matrix.path }}/target/surefire-reports/*.xml
+            ${{ matrix.path }}/target/site/jacoco/jacoco.xml
+            ${{ matrix.path }}/target/bom.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  web:
+    name: Frontend / web
+    needs: plan
+    if: needs.plan.outputs.web == 'true' || needs.plan.outputs.audit == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Audit the frontend dependency graph
+        if: needs.plan.outputs.audit == 'true'
+        working-directory: apps/web
+        run: npm audit --audit-level=high
+      - name: Install from the lockfile
+        if: needs.plan.outputs.web == 'true'
+        working-directory: apps/web
+        run: npm ci
+      - name: Oxlint and 90% web line coverage
+        if: needs.plan.outputs.webTests == 'true'
+        working-directory: apps/web
+        run: |
+          npm run lint
+          npm run coverage
+      - name: Require 90% coverage on changed executable lines
+        if: needs.plan.outputs.webTests == 'true'
+        run: node scripts/ci/coverage.mjs lcov apps/web/coverage/lcov.info apps/web/src
+      - name: Upload frontend coverage
+        if: always() && needs.plan.outputs.webTests == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: evidence-web
+          overwrite: true
+          path: apps/web/coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Type-check and bundle
+        if: needs.plan.outputs.web == 'true'
+        working-directory: apps/web
+        run: npm run build
+      - name: Build and export the web image
+        if: needs.plan.outputs.web == 'true'
+        run: |
+          mkdir -p ci-images
+          image="roomscanner/web:ci-$GITHUB_SHA"
+          docker build --file infra/docker/web.Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          docker save "$image" | gzip -1 > ci-images/web.tar.gz
+          sha256sum ci-images/web.tar.gz > ci-images/web.sha256
+      - name: Smoke the web image in isolation
+        if: needs.plan.outputs.web == 'true'
+        run: |
+          container=$(docker run --detach --rm -p 127.0.0.1::8080 "roomscanner/web:ci-$GITHUB_SHA")
+          trap 'docker rm --force "$container" >/dev/null 2>&1 || true' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://$address/healthz"
+          curl --fail --silent "http://$address/" | grep -F '<title>RoomScanner | Customer Portal</title>'
+      - name: Upload web image
+        if: needs.plan.outputs.web == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: image-web
+          overwrite: true
+          path: |
+            ci-images/web.tar.gz
+            ci-images/web.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  images:
+    name: Verify and scan selected images
+    needs: [plan, java, web]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.java != '[]' || needs.plan.outputs.web == 'true') &&
+      (needs.java.result == 'success' || needs.java.result == 'skipped') &&
+      (needs.web.result == 'success' || needs.web.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: ci-images
+      - name: Scan archives for high and critical vulnerabilities
+        run: bash scripts/ci/scan-images.sh
+      - name: Upload image scan reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: image-scan-reports
+          overwrite: true
+          path: scan-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  required:
+    name: CI required
+    if: always()
+    needs: [plan, java, web, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CI_PLAN: ${{ needs.plan.outputs.plan }}
+      CI_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Require the selected jobs and permitted skips
+        run: node scripts/ci/plan.mjs --gate
+
+      - name: Write the verified PR revision
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const { CI_PLAN, CI_BASE, PR_HEAD, PR_NUMBER, GITHUB_SHA } = process.env;
+            const plan = JSON.parse(CI_PLAN);
+            const images = plan.java.map(unit => unit.name);
+            if (plan.web) images.push("web");
+            writeFileSync("pr-revision.json", JSON.stringify({
+              number: Number(PR_NUMBER), head: PR_HEAD, base: CI_BASE, merge: GITHUB_SHA, images,
+            }));
+          '
+      - name: Upload the verified PR revision
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: pr-revision-${{ github.run_attempt }}
+          path: pr-revision.json
+          if-no-files-found: error
+          retention-days: 7

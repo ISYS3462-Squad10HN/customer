@@ -1,0 +1,36 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #15283c;
+  background: #eff5f4;
+  line-height: 1.6;
+}
+
+body {
+  margin: 0;
+}
+
+.portal {
+  box-sizing: border-box;
+  inline-size: min(100%, 56rem);
+  margin-inline: auto;
+  margin-block-start: clamp(3rem, 15vh, 9rem);
+  padding: clamp(1.5rem, 6vw, 4rem);
+}
+
+.portal__brand {
+  margin: 0;
+  font-weight: 700;
+  color: #23584e;
+}
+
+.portal h1 {
+  margin-block: 0.25em;
+  font-size: clamp(2.75rem, 8vw, 5rem);
+  line-height: 1.06;
+  letter-spacing: -0.045em;
+}
+
+.portal__summary {
+  max-inline-size: 34rem;
+  font-size: 1.125rem;
+}

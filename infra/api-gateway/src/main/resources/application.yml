@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    discovery:
+      enabled: ${DISCOVERY_ENABLED:false}
+    loadbalancer:
+      configurations: health-check
+      health-check:
+        path:
+          default: /actuator/health/readiness
+        refetch-instances: true
+        refetch-instances-interval: 5s
+        repeat-health-check: false
+    gateway:
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: false
+
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+eureka:
+  instance:
+    instance-id: ${spring.application.name}:${HOSTNAME:${random.uuid}}:${server.port}
+    prefer-ip-address: ${EUREKA_INSTANCE_PREFER_IP_ADDRESS:false}
+    non-secure-port: ${server.port}
+  client:
+    healthcheck:
+      enabled: ${DISCOVERY_ENABLED:false}
+    enabled: ${DISCOVERY_ENABLED:false}
+    service-url:
+      defaultZone: ${EUREKA_DEFAULT_ZONE:http://127.0.0.1:8761/eureka/}
+

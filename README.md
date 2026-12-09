@@ -77,7 +77,8 @@ customer/
 │   ├── identity-service/              ← Identity and Profile: accounts, SSO, sessions, sharding
 │   ├── discovery-service/             ← Discovery: search through PP and PMS
 │   ├── commerce-service/              ← Commerce: checkout, payments, Premium
-│   ├── event-service/                 ← Regional Engagement: events, favourites, notifications
+│   ├── event-service/                 ← Regional Engagement: events, favourites, suggestion policy
+│   ├── notification-service/          ← Notification: inbox, SSE and email delivery scaffold
 │   └── review-service/                ← Reviews: reviews, archive, statistics
 ├── infra/                             ← gateway, Eureka, Compose, data stores (DEP-U01…U06)
 │   ├── api-gateway/                   ← controlled entry point (BE-U04…U08)
@@ -86,6 +87,8 @@ customer/
 ├── performance/                       ← k6 profiles
 └── verification/                      ← evidence rules
 ```
+
+Agents start at [AGENTS.md](AGENTS.md). C4 names and folder names differ; [architecture/CONTEXT.md](architecture/CONTEXT.md) maps them.
 
 ## Design deliverables for M1 (see docs/design/)
 
