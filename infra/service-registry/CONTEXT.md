@@ -2,7 +2,7 @@
 
 Eureka registration and service resolution.
 
-C4: [Service registry container](../../docs/design/C4-Views.md#backend-container-diagram).
+C4: [Service registry container](../../docs/design/M2-C4-Views.md#backend-container-diagram).
 
 ## Inputs
 

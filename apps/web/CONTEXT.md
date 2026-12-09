@@ -1,6 +1,6 @@
 # Customer Portal web app
 
-C4: [Single-page app container](../../docs/design/C4-Views.md#frontend-container-diagram), opened in the [Room Discovery](../../docs/design/C4-Views.md#frontend-1-room-discovery-business-component) and [headless paged results](../../docs/design/C4-Views.md#frontend-2-headless-paged-results) component views. External systems: Stripe hosted fields, Google sign-in, partner image hosts.
+C4: [Single-page app container](../../docs/design/M2-C4-Views.md#frontend-container-diagram), opened in the [Room Discovery](../../docs/design/M2-C4-Views.md#frontend-1-room-discovery-business-component) and [headless paged results](../../docs/design/M2-C4-Views.md#frontend-2-headless-paged-results) component views. External systems: Stripe hosted fields, Google sign-in, partner image hosts.
 
 ## Inputs
 
