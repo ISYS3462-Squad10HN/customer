@@ -85,6 +85,9 @@ jobs:
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
+      - name: Check Java formatting (Spotless)
+        if: github.event_name == 'pull_request' && matrix.verify
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Pengineering-format spotless:check
       - name: Verify selected module
         if: matrix.verify
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
@@ -155,6 +158,10 @@ jobs:
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
         run: npm ci
+      - name: Check web formatting (Prettier)
+        if: github.event_name == 'pull_request' && needs.plan.outputs.webTests == 'true'
+        working-directory: apps/web
+        run: npm run format:check
       - name: Oxlint and 90% web line coverage
         if: needs.plan.outputs.webTests == 'true'
         working-directory: apps/web
