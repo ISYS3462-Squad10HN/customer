@@ -1,0 +1,102 @@
+import { membershipView } from './membership';
+import type { Membership } from './membership';
+import './premium.css';
+
+type MembershipState =
+  | { status: 'loading' | 'unavailable' }
+  | { status: 'ready'; membership: Membership };
+
+type CheckoutState = 'idle' | 'starting' | 'pending' | 'declined' | 'cancelled' | 'unavailable';
+
+type PremiumMembershipProps = {
+  account: MembershipState;
+  checkout: CheckoutState;
+  now: number;
+  onStartCheckout: () => void;
+  onRefreshMembership: () => void;
+};
+
+const paymentMessages: Record<CheckoutState, string> = {
+  idle: '',
+  starting: 'Opening secure checkout…',
+  pending: 'Waiting for payment confirmation. Check your membership status before paying again.',
+  declined: 'The payment was declined. You can try again when you’re ready.',
+  cancelled: 'Checkout was cancelled. You can start again when you’re ready.',
+  unavailable: 'We couldn’t verify checkout. Check your membership status before paying again.',
+};
+
+const dateTime = new Intl.DateTimeFormat('en', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'UTC',
+});
+
+export function PremiumMembership({
+  account,
+  checkout,
+  now,
+  onStartCheckout,
+  onRefreshMembership,
+}: PremiumMembershipProps) {
+  const membership = account.status === 'ready' ? membershipView(account.membership, now) : null;
+  const busy = checkout === 'starting';
+  const canStart =
+    membership?.tier === 'Standard' && !busy && checkout !== 'pending' && checkout !== 'unavailable';
+  const paymentMessage = membership?.allowsEvents ? '' : paymentMessages[checkout];
+
+  return (
+    <section className="premium-membership" aria-label="Premium membership">
+      <header>
+        <h2>Premium membership</h2>
+        <p>USD 100 for one year. No automatic renewal.</p>
+      </header>
+
+      <div className="premium-membership__status" aria-live="polite">
+        {membership ? (
+          <>
+            <h3>{membership.tier} membership</h3>
+            {membership.expired && <p>Your Premium membership has expired.</p>}
+            {membership.period && (
+              <dl>
+                <div>
+                  <dt>Premium started</dt>
+                  <dd>{dateTime.format(membership.period.start)} UTC</dd>
+                </div>
+                <div>
+                  <dt>Premium {membership.expired ? 'ended' : 'valid until'}</dt>
+                  <dd>{dateTime.format(membership.period.end)} UTC</dd>
+                </div>
+              </dl>
+            )}
+            <p>{membership.allowsEvents ? 'Regional events are available.' : 'Regional events require active Premium.'}</p>
+          </>
+        ) : (
+          <p>
+            {account.status === 'loading' ? 'Checking membership…' : 'We couldn’t load your membership.'}
+          </p>
+        )}
+      </div>
+
+      <div className="premium-membership__actions">
+        {membership?.tier !== 'Premium' && (
+          <button
+            className="premium-membership__buy"
+            type="button"
+            onClick={onStartCheckout}
+            disabled={!canStart}
+          >
+            Buy Premium
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onRefreshMembership}
+          disabled={account.status === 'loading' || busy}
+        >
+          Check membership status
+        </button>
+      </div>
+      <p className="premium-membership__feedback" role="status">{paymentMessage}</p>
+    </section>
+  );
+}
