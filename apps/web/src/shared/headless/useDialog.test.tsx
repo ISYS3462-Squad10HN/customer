@@ -8,10 +8,19 @@ test('RS-115-D1: gives each dialog a separate accessible name', () => {
   function Example({ title }: { title: string }) {
     const { dialogProps, titleId } = useDialog();
     collect(titleId);
-    return <dialog {...dialogProps}><h2 id={titleId}>{title}</h2></dialog>;
+    return (
+      <dialog {...dialogProps}>
+        <h2 id={titleId}>{title}</h2>
+      </dialog>
+    );
   }
 
-  const markup = renderToStaticMarkup(<><Example title="Filters" /><Example title="Cancellation" /></>);
+  const markup = renderToStaticMarkup(
+    <>
+      <Example title="Filters" />
+      <Example title="Cancellation" />
+    </>,
+  );
   const [first, second] = collect.mock.calls.map(([id]) => id);
 
   expect(first).toBeTruthy();
@@ -33,8 +42,12 @@ test('RS-115-D2: opens and closes a native modal safely', () => {
   const trigger = { focus: vi.fn() };
   const modal = {
     open: false,
-    showModal: vi.fn(() => { modal.open = true; }),
-    close: vi.fn(() => { modal.open = false; }),
+    showModal: vi.fn(() => {
+      modal.open = true;
+    }),
+    close: vi.fn(() => {
+      modal.open = false;
+    }),
   };
 
   control.openDialog(trigger as unknown as HTMLElement);
