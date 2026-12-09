@@ -15,10 +15,9 @@ function harness<T>(hook: () => T) {
   let index = 0;
   let previousDeps: readonly unknown[] | undefined;
   let cleanup: void | (() => void);
-  let pending: (() => void) | undefined;
   function render() {
     index = 0;
-    pending = undefined;
+    const pending: Array<() => void> = [];
     state.mockImplementation((initial: unknown) => {
       const slot = index++;
       if (!(slot in slots)) slots[slot] = initial;
@@ -28,16 +27,15 @@ function harness<T>(hook: () => T) {
     });
     effect.mockImplementation((run: () => void | (() => void), deps: readonly unknown[]) => {
       if (!previousDeps || deps.some((dep, i) => !Object.is(dep, previousDeps?.[i]))) {
-        pending = () => {
+        pending.push(() => {
           cleanup?.();
           previousDeps = deps;
           cleanup = run();
-        };
+        });
       }
     });
     const value = hook();
-    const commitEffect: (() => void) | undefined = pending;
-    if (commitEffect) commitEffect();
+    pending.forEach(run => run());
     return value;
   }
   return { render, unmount: () => cleanup?.() };
