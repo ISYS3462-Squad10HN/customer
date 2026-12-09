@@ -1,0 +1,49 @@
+import { expect, test, vi } from 'vitest';
+import { createBookingService } from './bookingService';
+import { mergeBookingPage } from '../hooks/paging';
+import type { Booking } from '../model/booking.types';
+
+const order: Booking = {
+  bookingId: '019af234-5100-7000-8d00-000000000002', providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994', checkInDate: '2027-01-12', checkOutDate: '2027-01-13',
+  roomQuantity: 1, adults: 2, children: 0, status: 'RECONCILING_DISPATCH', paymentStatus: 'CAPTURED', currency: 'KRW', amountMinor: 55000,
+};
+const signal = new AbortController().signal;
+
+test('sends server-owned group and opaque cursor without client regrouping', async () => {
+  const get = vi.fn(async () => Response.json({ items: [order], nextCursor: 'next+/=' }));
+  const service = createBookingService(get);
+  const result = await service.list({ group: 'NOT_REVIEWED', cursor: 'old+/=', limit: 20, signal });
+  expect(result.items[0]?.bookingId).toBe(order.bookingId);
+  expect(result.nextCursor).toBe('next+/=');
+  expect(get).toHaveBeenCalledWith('/api/bookings?group=NOT_REVIEWED&limit=20&cursor=old%2B%2F%3D', signal);
+  expect(service.recent).toBeUndefined();
+});
+test('loads details using CP order identity even with no provider reference', async () => {
+  const get = vi.fn(async () => Response.json(order));
+  expect((await createBookingService(get).detail(order.bookingId, signal)).providerBookingId).toBeUndefined();
+  expect(get).toHaveBeenCalledWith(`/api/bookings/${order.bookingId}`, signal);
+  await expect(createBookingService(get).detail(order.roomId, signal)).rejects.toMatchObject({ kind: 'invalid' });
+  await expect(createBookingService(get).detail('../other', signal)).rejects.toMatchObject({ kind: 'invalid' });
+});
+test.each([[400, 'invalid'], [401, 'unauthorized'], [404, 'not-found'], [503, 'unavailable'], [429, 'unavailable']])('distinguishes HTTP %s from empty results', async (status, kind) => {
+  const service = createBookingService(async () => new Response(null, { status: Number(status) }));
+  await expect(service.detail(order.bookingId, signal)).rejects.toMatchObject({ kind });
+});
+test('distinguishes malformed and unavailable data from an empty successful page', async () => {
+  const request = { group: 'PAST', cursor: null, limit: 20, signal } as const;
+  const list = (value: unknown) => createBookingService(async () => Response.json(value)).list(request);
+  expect(await list({ items: [], nextCursor: null })).toEqual({ items: [], nextCursor: null });
+  await expect(list({ items: [null], nextCursor: null })).rejects.toMatchObject({ kind: 'invalid' });
+  await expect(list({ items: [], nextCursor: 3 })).rejects.toMatchObject({ kind: 'invalid' });
+  await expect(createBookingService(async () => new Response('bad JSON')).list(request)).rejects.toMatchObject({ kind: 'invalid' });
+  await expect(createBookingService(async () => { throw new Error('offline'); }).list(request)).rejects.toMatchObject({ kind: 'unavailable' });
+  await expect(createBookingService(async () => Response.json({})).list({ ...request, limit: 0 })).rejects.toMatchObject({ kind: 'invalid' });
+});
+test('deduplicates repeated IDs and rejects cursor loops', () => {
+  const next = { ...order, bookingId: order.roomId };
+  expect(mergeBookingPage([order], { items: [order, next, next], nextCursor: 'b' }, 'a', [])).toEqual([order, next]);
+  expect(() => mergeBookingPage([], { items: [], nextCursor: 'a' }, 'a', [])).toThrow();
+  expect(() => mergeBookingPage([], { items: [], nextCursor: 'a' }, 'b', ['a'])).toThrow();
+  expect(mergeBookingPage([], { items: [], nextCursor: null }, 'b', ['a'])).toEqual([]);
+});

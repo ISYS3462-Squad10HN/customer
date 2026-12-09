@@ -11,7 +11,7 @@ import { ReadStatus } from '../components/ReadStatus';
 import '../styles/trips.css';
 
 function GroupBookings({ group, service, onOpen, onUnauthorized }: { group: BookingGroup; service: BookingService; onOpen: (id: string) => void; onUnauthorized: () => void }) {
-  const { items, error, loading, hasMore, loadMore, retry, refresh } = useTrips(service, group);
+  const { items, error, loading, hasMore, loadingMore, loadMore, retry, refresh } = useTrips(service, group);
   useEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
   return <section className="trips-panel" aria-label={groupLabels[group]} aria-busy={loading}>
     <div className="trips-heading"><h2>{groupLabels[group]}</h2><button className="rs-button" type="button" disabled={loading} onClick={refresh}>Refresh bookings</button></div>
@@ -19,7 +19,7 @@ function GroupBookings({ group, service, onOpen, onUnauthorized }: { group: Book
     {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
     {loading && <p role="status">Loading bookings…</p>}
     {!loading && !error && !items.length && <p role="status">No bookings in this group.</p>}
-    {hasMore && <button className="rs-button" type="button" onClick={loadMore}>Load more</button>}
+    {(hasMore || loadingMore) && <button className="rs-button" type="button" aria-disabled={loadingMore} onClick={loadMore}>{loadingMore ? 'Loading more…' : 'Load more'}</button>}
   </section>;
 }
 

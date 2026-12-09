@@ -1,0 +1,43 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, test, vi } from 'vitest';
+import type { Booking } from '../model/booking.types';
+import { TripGroupTabs } from './TripGroupTabs';
+import { TripList } from './TripList';
+import { ReadStatus } from './ReadStatus';
+import { TripsPage } from '../pages/TripsPage';
+
+const order: Booking = {
+  bookingId: '019af234-5100-7000-8d00-000000000002', providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994', checkInDate: '2027-01-12', checkOutDate: '2027-01-13',
+  roomQuantity: 1, adults: 2, children: 0, status: 'REJECTED', paymentStatus: 'REFUND_PENDING', currency: 'KRW', amountMinor: 55000,
+};
+test('renders all groups as keyboard-operable native buttons', () => {
+  const markup = renderToStaticMarkup(<TripGroupTabs group="NOT_REVIEWED" onChange={vi.fn()} />);
+  expect(markup).toContain('Pending and Active');
+  expect(markup).toContain('Not Reviewed');
+  expect(markup).toContain('Past');
+  expect(markup).toMatch(/aria-pressed="true"[^>]*>Not Reviewed/);
+});
+test('shows a rejected booking and pending refund independently', () => {
+  const markup = renderToStaticMarkup(<TripList bookings={[order]} onOpen={vi.fn()} />);
+  expect(markup).toContain('Rejected by provider');
+  expect(markup).toContain('Refund pending');
+  expect(markup).toContain('KRW');
+  expect(markup).toContain(order.bookingId);
+  expect(markup).not.toContain('Pay again');
+});
+test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)('renders safe %s state', error => {
+  const markup = renderToStaticMarkup(<ReadStatus error={error} retry={vi.fn()} />);
+  expect(markup).toContain('role="status"');
+  if (error === 'unauthorized' || error === 'not-found') expect(markup).not.toContain('>Retry<');
+  else expect(markup).toContain('>Retry<');
+});
+test('initial view distinguishes missing recent integration from an empty response', () => {
+  const service = { list: vi.fn(), detail: vi.fn() };
+  const markup = renderToStaticMarkup(<TripsPage service={service} initialBookingId={order.bookingId} />);
+  expect(markup).toContain('My Trips');
+  expect(markup).toContain('Loading bookings');
+  expect(markup).toContain('Checking latest order status');
+  expect(markup).toContain('Recent order recovery is not connected yet');
+  expect(markup).not.toContain('No bookings in this group');
+});

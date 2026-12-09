@@ -30,10 +30,11 @@ export function useTrips(service: BookingService, group: BookingGroup) {
   }, [service, group, request]);
   const current = result?.request === request ? result : null;
   const error = current?.error;
-  const items = error === 'unauthorized' ? [] : current?.page?.items ?? request.previous;
+  const items = error === 'unauthorized' || error === 'not-found' ? [] : current?.page?.items ?? request.previous;
   const nextCursor = current?.page?.nextCursor ?? null;
   return {
     items, error, loading: current === null, hasMore: nextCursor !== null,
+    loadingMore: current === null && request.cursor !== null,
     retry: () => setRequest(old => ({ ...old, attempt: old.attempt + 1 })),
     refresh: () => setRequest(old => ({ cursor: null, attempt: old.attempt + 1, previous: [], seen: [] })),
     loadMore: () => {
