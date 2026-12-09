@@ -1,0 +1,142 @@
+package io.roomscanner.customer.event.application;
+
+import io.roomscanner.customer.event.domain.RegionalEvent;
+import java.io.Serial;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+public final class EventFavouriteService {
+    public enum Failure { UNAUTHENTICATED, PREMIUM_REQUIRED, EVENT_NOT_FOUND }
+
+    public static final class Rejected extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private final Failure reason;
+
+        public Rejected(Failure reason) {
+            super(reason.name());
+            this.reason = reason;
+        }
+
+        public Failure reason() {
+            return reason;
+        }
+    }
+
+    public record PremiumPeriod(Instant startsAt, Instant validUntil) {
+        private boolean includes(Instant now) {
+            return !now.isBefore(startsAt) && now.isBefore(validUntil);
+        }
+    }
+
+    public record Favourite(UUID id, RegionalEvent event, Instant favouritedAt) {}
+
+    public record Page(List<Favourite> items, String nextCursor) {
+        public Page {
+            items = List.copyOf(items);
+        }
+    }
+
+    public record SuggestionRecipient(UUID customerId, RegionalEvent event, int requestedScheduleVersion) {}
+
+    @FunctionalInterface
+    public interface PremiumEntitlements {
+        // Read the current active-Premium period from the trusted Commerce projection.
+        Optional<PremiumPeriod> find(UUID customerId);
+    }
+
+    public interface Store {
+        // Atomically check the event, upsert by customer and event, and record planning work
+        // only when activating a favourite. Keep its ID and activation time on retries.
+        Optional<Favourite> save(UUID customerId, UUID eventId, UUID newFavouriteId, Instant now);
+
+        // Atomically remove the customer's favourite and cancel its current job.
+        // Return false for missing/deleted events. Repeating removal on a live event succeeds.
+        boolean remove(UUID customerId, UUID eventId);
+
+        // Include only this customer's active favourites for live events. Scope the cursor to the customer.
+        Page list(UUID customerId, String cursor, int limit);
+
+        // Match the dispatched correlation ID of the current job for an active favourite.
+        // A removed and reactivated favourite must never reuse its old correlation ID.
+        Optional<SuggestionRecipient> findCurrentSuggestion(UUID correlationId);
+    }
+
+    private final Store store;
+    private final PremiumEntitlements entitlements;
+    private final Supplier<UUID> ids;
+    private final Clock clock;
+
+    public EventFavouriteService(Store store, PremiumEntitlements entitlements, Supplier<UUID> ids, Clock clock) {
+        this.store = store;
+        this.entitlements = entitlements;
+        this.ids = ids;
+        this.clock = clock;
+    }
+
+    // The inbound adapter supplies the authenticated customer ID from the session.
+    public Favourite save(UUID customerId, UUID eventId) {
+        requireCustomer(customerId);
+        Instant now = clock.instant();
+        requirePremium(customerId, now);
+        return store.save(customerId, eventId, ids.get(), now)
+                .orElseThrow(() -> new Rejected(Failure.EVENT_NOT_FOUND));
+    }
+
+    public Page list(UUID customerId, String cursor, int limit) {
+        requireCustomer(customerId);
+        requirePremium(customerId, clock.instant());
+        if (limit < 1 || limit > 50) {
+            throw new IllegalArgumentException("Page size must be between 1 and 50");
+        }
+        return store.list(customerId, cursor, limit);
+    }
+
+    public void remove(UUID customerId, UUID eventId) {
+        requireCustomer(customerId);
+        if (!store.remove(customerId, eventId)) {
+            throw new Rejected(Failure.EVENT_NOT_FOUND);
+        }
+    }
+
+    // Resolve the recipient from trusted job state immediately before preparing delivery.
+    public Optional<UUID> eligibleSuggestionRecipient(UUID correlationId) {
+        Optional<SuggestionRecipient> target = store.findCurrentSuggestion(correlationId);
+        Instant now = clock.instant();
+        return target
+                .filter(recipient -> currentEventAllowsSuggestion(recipient, now))
+                .map(SuggestionRecipient::customerId)
+                .filter(customerId -> hasPremium(customerId, now));
+    }
+
+    private static boolean currentEventAllowsSuggestion(SuggestionRecipient target, Instant now) {
+        RegionalEvent event = target.event();
+        if (event.deletedAt() != null || event.scheduleVersion() != target.requestedScheduleVersion()) {
+            return false;
+        }
+        LocalDate localDate = LocalDate.ofInstant(now, event.details().market().timeZone());
+        return !localDate.isAfter(event.details().endDate());
+    }
+
+    private boolean hasPremium(UUID customerId, Instant now) {
+        return entitlements.find(customerId).filter(period -> period.includes(now)).isPresent();
+    }
+
+    private void requirePremium(UUID customerId, Instant now) {
+        if (!hasPremium(customerId, now)) {
+            throw new Rejected(Failure.PREMIUM_REQUIRED);
+        }
+    }
+
+    private static void requireCustomer(UUID customerId) {
+        if (customerId == null) {
+            throw new Rejected(Failure.UNAUTHENTICATED);
+        }
+    }
+}
