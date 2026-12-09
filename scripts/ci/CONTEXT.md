@@ -26,11 +26,11 @@ The required check accepts a skip only when the planner deliberately omitted tha
 
 ## Pull requests and releases
 
-Use short-lived branches and small PRs into protected main. Use develop as a PR target only if the team already needs a shared integration branch. Direct branch pushes have no separate CI trigger. A push to a branch with an open PR refreshes the PR checks.
+Use short-lived branches and small PRs into protected main. Use develop as a PR target only if the team already needs a shared integration branch. Direct branch pushes have no separate CI trigger. A push to a branch with an open PR refreshes the PR checks. Retargeting a stacked PR to `main` does not by itself start the default PR workflow. Update the branch from `main` or push the next change, then confirm the exact revision has a run.
 
 After **CI required** passes, go to Actions → **Customer Portal PR validation** → **Run workflow**. Select the default branch, enter the open PR number and choose **e2e**. The run matches the current test merge commit to successful component CI evidence, reuses the selected scanned image archives and builds any other images with unit tests disabled. The hosted bootstrap and manual validation jobs share [the Docker preflight](prepare-docker.sh), which checks the active daemon API (1.49+) and Compose (2.36+) before starting containers. The temporary environment runs the same Nginx HTTPS template and web proxy as deployment. It verifies certificate trust, frontend responses and a gateway request to Commerce through the HTTPS endpoint. The Commerce probe is mounted only on the disposable PR stack. The suite also checks Eureka registration and data boundaries. A changed PR revision needs fresh CI and E2E evidence. If an artifact expired, rerun component CI.
 
-To enforce the gate, enable the **CI required** job and the **Cross-service E2E** commit status in the main and develop branch protections. Require branches to be up to date before merging and disable direct pushes. Install the workflow on the default branch and get one successful manual E2E run before making its status required. Each PR then needs an E2E pass on its current test merge commit. Use ordinary PR merges with this policy.
+The active default-branch ruleset requires one PR approval and **CI required**. It does not require branches to be up to date or make **Cross-service E2E** mandatory for all PRs. Use manual E2E for changes that need cross-service evidence; a result is valid only for the tested revision. After starting or rerunning a check, follow the exact run to a terminal result and verify it still applies to the current PR.
 
 The **stress** option is available from the same manual workflow. It runs the bounded k6 profile and uploads its results. Its result has no merge requirement.
 
@@ -42,4 +42,4 @@ Component checks attach test, coverage, dependency and image evidence to the PR 
 
 ## Check
 
-Use a single-service PR to confirm that only its component jobs run. After the manual E2E succeeds, push another commit and confirm the older status no longer satisfies the branch rule. Run stress separately and verify that it does not affect merge eligibility.
+Use a single-service PR to confirm that only its component jobs run. After manual E2E succeeds, check that a new PR revision is not reported as tested by the earlier result. Run stress separately and verify that it does not affect merge eligibility.
