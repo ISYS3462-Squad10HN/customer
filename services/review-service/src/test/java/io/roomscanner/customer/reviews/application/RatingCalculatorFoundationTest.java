@@ -90,8 +90,13 @@ class RatingCalculatorFoundationTest {
     void recentAveragesUseAtMostOneHundredRowsWithoutChangingFullStatistics() {
         var rows = new ArrayList<Review>();
         for (int i = 1; i <= 105; i++) {
-            rows.add(review(i, i <= 5 ? new ReviewScores(1, 1, 1, 1)
-                    : new ReviewScores(5, 4, null, 3)));
+            if (i <= 5) {
+                rows.add(review(i, new ReviewScores(1, 1, 1, 1), SERVICE_SLOW));
+            } else if (i <= 55) {
+                rows.add(review(i, new ReviewScores(5, 4, null, 3), SERVICE_CONVENIENT));
+            } else {
+                rows.add(review(i, new ReviewScores(5, 4, null, 3)));
+            }
         }
         Collections.reverse(rows);
         var recent = calculator.calculateRecentAverages(PROVIDER, rows, 100);
@@ -99,8 +104,19 @@ class RatingCalculatorFoundationTest {
         assertEquals(new RatingCalculator.Score(100, decimal("4.0")), recent.subcategories().get(RatingCategory.SERVICE));
         assertEquals(new RatingCalculator.Score(0, null), recent.subcategories().get(RatingCategory.FRIENDLINESS));
         assertEquals(new RatingCalculator.Score(100, decimal("3.0")), recent.subcategories().get(RatingCategory.ROOM));
-        assertEquals(105, calculator.calculate(PROVIDER, rows).overall().count());
-        assertEquals(decimal("4.8"), calculator.calculate(PROVIDER, rows).overall().average());
+        // Expected full PP statistics: the older five rows must not disappear from a reply.
+        var full = calculator.calculate(PROVIDER, rows);
+        assertEquals(new RatingCalculator.Score(105, decimal("4.8")), full.overall());
+        var service = full.subcategories().get(RatingCategory.SERVICE);
+        assertEquals(new RatingCalculator.Score(105, decimal("3.9")), service.score());
+        assertEquals(new RatingCalculator.Score(5, decimal("1.0")),
+                full.subcategories().get(RatingCategory.FRIENDLINESS).score());
+        assertEquals(new RatingCalculator.Score(105, decimal("2.9")),
+                full.subcategories().get(RatingCategory.ROOM).score());
+        assertEquals(new RatingCalculator.Preset(SERVICE_SLOW, 5, 5, decimal("100.0")),
+                preset(service, SERVICE_SLOW));
+        assertEquals(new RatingCalculator.Preset(SERVICE_CONVENIENT, 50, 100, decimal("50.0")),
+                preset(service, SERVICE_CONVENIENT));
         assertEquals(2, calculator.calculateRecentAverages(PROVIDER, rows, 2).overall().count());
         assertEquals(new RatingCalculator.Score(0, null), calculator.calculateRecentAverages(PROVIDER, List.of(), 100).overall());
         assertEquals(1, calculator.calculateRecentAverages(PROVIDER, List.of(rows.getFirst()), 100).overall().count());
