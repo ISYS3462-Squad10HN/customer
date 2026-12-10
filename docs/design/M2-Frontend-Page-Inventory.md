@@ -45,7 +45,12 @@ Provider Portal statistics requests, Kafka exchanges, PMS owner routing, mail de
 
 Nam owns one typed URL parser in [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91) for submitted Discovery criteria. In #173, the shared shell passes the original URL to the view. Use the provider and room IDs exactly as returned by the API. Track the local wire format in [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11).
 
-- Open a Tokyo room in a fresh tab with empty browser state using `/providers/:providerId/rooms/:roomId?cityCode=JP-TYO`. Also verify the direct provider-room-list link with the market in its URL. Keep IDs from the selected fixture unchanged.
+- Use these Tokyo paths from the [pinned contract example](https://github.com/ISYS3462-Squad10HN/api-contract/blob/c00d75cceb22726cd63342dfa939ef5b5a34ce52/API%20contracts/customer-portal.openapi.yaml#L401-L447). Open each in a fresh tab with empty browser state and check that it resolves to Asakusa Sakura Homestay and the selected room, respectively.
+
+  ```text
+  /providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms?cityCode=JP-TYO
+  /providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms/01a1f640-bc00-7f6d-ae9a-0c2ace5710e9?cityCode=JP-TYO
+  ```
 - Start a search with dates, party size, room count and applied filters. Open the provider and room, go Back, and reload. Verify that the original stay criteria and filters remain intact and the market is consistent through both links.
 - Try a missing or unknown city code and a valid code for the wrong market. Show the corresponding validation or not-found state with a way back to Search. Use only the specified market and owning source.
 
