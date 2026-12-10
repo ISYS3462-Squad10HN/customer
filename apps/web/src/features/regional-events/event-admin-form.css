@@ -58,7 +58,7 @@
   font-weight: 700;
 }
 
-.event-admin-form [role="alert"] {
+.event-admin-form [role='alert'] {
   margin: 0;
   color: #8b2525;
 }

@@ -21,65 +21,90 @@ import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class JdbcEventStoreTest {
-    private EmbeddedDatabase database;
-    private JdbcClient sql;
-    private JdbcEventStore store;
-    private RegionalEvent event;
+  private EmbeddedDatabase database;
+  private JdbcClient sql;
+  private JdbcEventStore store;
+  private RegionalEvent event;
 
-    @BeforeEach
-    void setup() {
-        database = new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2)
-                .addScript("db/event/V001__regional_event_administration.sql").build();
-        sql = JdbcClient.create(database);
-        store = new JdbcEventStore(sql, new TransactionTemplate(new DataSourceTransactionManager(database)));
-        var market = new RegionalEvent.Market("Seoul", "KR", "KR-SEL", ZoneId.of("Asia/Seoul"));
-        event = RegionalEvent.create(UUID.randomUUID(), new RegionalEvent.Details(
-                "Festival", "Parade", market, LocalDate.of(2027, 4, 12), LocalDate.of(2027, 4, 18)));
-        store.insert(event);
+  @BeforeEach
+  void setup() {
+    database =
+        new EmbeddedDatabaseBuilder()
+            .generateUniqueName(true)
+            .setType(EmbeddedDatabaseType.H2)
+            .addScript("db/event/V001__regional_event_administration.sql")
+            .build();
+    sql = JdbcClient.create(database);
+    store =
+        new JdbcEventStore(
+            sql, new TransactionTemplate(new DataSourceTransactionManager(database)));
+    var market = new RegionalEvent.Market("Seoul", "KR", "KR-SEL", ZoneId.of("Asia/Seoul"));
+    event =
+        RegionalEvent.create(
+            UUID.randomUUID(),
+            new RegionalEvent.Details(
+                "Festival",
+                "Parade",
+                market,
+                LocalDate.of(2027, 4, 12),
+                LocalDate.of(2027, 4, 18)));
+    store.insert(event);
+  }
+
+  @AfterEach
+  void close() {
+    if (database != null) {
+      database.shutdown();
     }
+  }
 
-    @AfterEach
-    void close() {
-        if (database != null) {
-            database.shutdown();
-        }
-    }
+  @Test
+  void checksRevisionAndPersistsOnlyMaterialScheduleChanges() {
+    assertThat(store.find(event.id())).contains(event);
+    assertThat(store.find(UUID.randomUUID())).isEmpty();
 
-    @Test
-    void checksRevisionAndPersistsOnlyMaterialScheduleChanges() {
-        assertThat(store.find(event.id())).contains(event);
-        assertThat(store.find(UUID.randomUUID())).isEmpty();
-
-        var d = event.details();
-        var edited = event.update(new RegionalEvent.Details(
+    var d = event.details();
+    var edited =
+        event.update(
+            new RegionalEvent.Details(
                 d.name(), "A new description", d.market(), d.startDate(), d.endDate()));
-        assertThat(store.replace(edited, event.revision(), ScheduleChange.KEEP)).isTrue();
-        assertThat(store.replace(event.remove(Instant.EPOCH), event.revision(), ScheduleChange.CANCEL)).isFalse();
-        assertThat(changes()).isEmpty();
+    assertThat(store.replace(edited, event.revision(), ScheduleChange.KEEP)).isTrue();
+    assertThat(store.replace(event.remove(Instant.EPOCH), event.revision(), ScheduleChange.CANCEL))
+        .isFalse();
+    assertThat(changes()).isEmpty();
 
-        var moved = edited.update(new RegionalEvent.Details(
+    var moved =
+        edited.update(
+            new RegionalEvent.Details(
                 d.name(), d.description(), d.market(), d.startDate().plusDays(1), d.endDate()));
-        assertThat(store.replace(moved, edited.revision(), ScheduleChange.SUPERSEDE)).isTrue();
-        var deleted = moved.remove(Instant.EPOCH);
-        assertThat(store.replace(deleted, moved.revision(), ScheduleChange.CANCEL)).isTrue();
-        assertThat(store.find(event.id())).contains(deleted);
-        assertThat(changes()).containsExactly("SUPERSEDE", "CANCEL");
-    }
+    assertThat(store.replace(moved, edited.revision(), ScheduleChange.SUPERSEDE)).isTrue();
+    var deleted = moved.remove(Instant.EPOCH);
+    assertThat(store.replace(deleted, moved.revision(), ScheduleChange.CANCEL)).isTrue();
+    assertThat(store.find(event.id())).contains(deleted);
+    assertThat(changes()).containsExactly("SUPERSEDE", "CANCEL");
+  }
 
-    @Test
-    void rollsBackEventUpdateWhenScheduleWriteFails() {
-        sql.sql("""
+  @Test
+  void rollsBackEventUpdateWhenScheduleWriteFails() {
+    sql.sql(
+            """
                 INSERT INTO regional_event_schedule_change (event_id, schedule_version, change_type)
                 VALUES (:id, 2, 'SUPERSEDE')
-                """).param("id", event.id()).update();
-        assertThatThrownBy(() -> store.replace(event.remove(Instant.EPOCH), event.revision(), ScheduleChange.CANCEL))
-                .isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(store.find(event.id())).contains(event);
-        assertThat(changes()).containsExactly("SUPERSEDE");
-    }
+                """)
+        .param("id", event.id())
+        .update();
+    assertThatThrownBy(
+            () ->
+                store.replace(event.remove(Instant.EPOCH), event.revision(), ScheduleChange.CANCEL))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThat(store.find(event.id())).contains(event);
+    assertThat(changes()).containsExactly("SUPERSEDE");
+  }
 
-    private java.util.List<String> changes() {
-        return sql.sql("SELECT change_type FROM regional_event_schedule_change ORDER BY schedule_version")
-                .query(String.class).list();
-    }
+  private java.util.List<String> changes() {
+    return sql.sql(
+            "SELECT change_type FROM regional_event_schedule_change ORDER BY schedule_version")
+        .query(String.class)
+        .list();
+  }
 }
