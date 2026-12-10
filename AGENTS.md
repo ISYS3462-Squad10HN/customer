@@ -15,3 +15,11 @@ This repository contains the Customer Portal web app and independently deployabl
 | Check CI evidence or acceptance criteria | [verification/CONTEXT.md](verification/CONTEXT.md) |
 
 Open the selected module's CONTEXT for its inputs, ownership and acceptance check. Read only the contract operation and fixtures affected by the task.
+
+For all agent work, follow [M2 agent workflow](docs/M2-Agent-Workflow.md) and [security boundaries](SECURITY.md). Use an issue-scoped branch or worktree and return the exact tests and gaps. For browser work, use the [web implementation checklist](docs/M2-Web-Standard.md). Do not install plugins, run outside the assigned scope, supply credentials, publish, approve, merge or deploy without explicit authorization.
+
+## Code Review Rules
+
+- Prioritize broken authorization, cross-service data access, changed wire contracts, data leaks and unsafe payment state transitions.
+- Flag missing failure-case evidence when behavior changes. Report whether tests were fixture, local, staging or partner tests.
+- Distinguish a demonstrated issue from a question. Do not claim a check passed unless it was run on the reviewed revision.
