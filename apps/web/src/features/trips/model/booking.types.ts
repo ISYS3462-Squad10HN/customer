@@ -1,14 +1,33 @@
-export const bookingGroups = ['PENDING_AND_ACTIVE', 'NOT_REVIEWED', 'PAST'] as const;
+export const bookingGroups = [
+  'PENDING_AND_ACTIVE',
+  'NOT_REVIEWED',
+  'PAST',
+] as const;
 export type BookingGroup = (typeof bookingGroups)[number];
 
 export const bookingStatuses = [
-  'RECONCILING_PAYMENT', 'RECONCILING_DISPATCH', 'AWAITING_PROVIDER', 'PENDING_APPROVAL',
-  'CONFIRMED', 'CANCELLATION_REQUESTED', 'CANCELLED_BY_CUSTOMER', 'CANCELLED_BY_PROVIDER', 'REJECTED',
+  'RECONCILING_PAYMENT',
+  'RECONCILING_DISPATCH',
+  'AWAITING_PROVIDER',
+  'PENDING_APPROVAL',
+  'CONFIRMED',
+  'CANCELLATION_REQUESTED',
+  'CANCELLED_BY_CUSTOMER',
+  'CANCELLED_BY_PROVIDER',
+  'REJECTED',
 ] as const;
 export type BookingStatus = (typeof bookingStatuses)[number];
 export const paymentStatuses = [
-  'PROCESSING', 'REQUIRES_ACTION', 'AUTHORIZED', 'CAPTURED', 'RELEASED', 'PAID_OUT',
-  'REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED', 'FAILED',
+  'PROCESSING',
+  'REQUIRES_ACTION',
+  'AUTHORIZED',
+  'CAPTURED',
+  'RELEASED',
+  'PAID_OUT',
+  'REFUND_PENDING',
+  'REFUNDED',
+  'REFUND_FAILED',
+  'FAILED',
 ] as const;
 export type PaymentStatus = (typeof paymentStatuses)[number];
 
@@ -35,4 +54,9 @@ export type Booking = {
   reviewId?: string | null;
 };
 export type BookingPage = { items: Booking[]; nextCursor: string | null };
-export type BookingPageRequest = { group: BookingGroup; cursor: string | null; limit: number; signal: AbortSignal };
+export type BookingPageRequest = {
+  group: BookingGroup;
+  cursor: string | null;
+  limit: number;
+  signal: AbortSignal;
+};

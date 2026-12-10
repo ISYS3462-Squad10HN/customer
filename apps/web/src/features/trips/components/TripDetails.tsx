@@ -7,31 +7,100 @@ import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
 
 // Focus the persistent heading before the read removes a refresh or retry button.
-export function focusBeforeRefresh(heading: Pick<HTMLHeadingElement, 'focus'> | null, retry: () => void) {
+export function focusBeforeRefresh(
+  heading: Pick<HTMLHeadingElement, 'focus'> | null,
+  retry: () => void,
+) {
   heading?.focus();
   retry();
 }
 
-export function TripDetails({ id, service, onClose, onUnauthorized }: { id: string; service: BookingService; onClose: () => void; onUnauthorized: () => void }) {
-  const load = useCallback((signal: AbortSignal) => service.detail(id, signal), [service, id]);
+export function TripDetails({
+  id,
+  service,
+  onClose,
+  onUnauthorized,
+}: {
+  id: string;
+  service: BookingService;
+  onClose: () => void;
+  onUnauthorized: () => void;
+}) {
+  const load = useCallback(
+    (signal: AbortSignal) => service.detail(id, signal),
+    [service, id],
+  );
   const { value: booking, loading, error, retry } = useBookingRead(load);
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
-  useEffect(() => { heading.current?.focus(); }, []);
-  useLayoutEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
-  return <section className="trips-panel" aria-label="Order details" aria-busy={loading}>
-    <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>Order details</h2><button type="button" className="rs-button" onClick={onClose}>Close details</button></div>
-    {loading && <p role="status">Checking latest order status…</p>}
-    {error && <ReadStatus error={error} retry={refresh} />}
-    {booking && <>
-      <h3>{booking.providerName || 'Accommodation'}</h3><BookingStates booking={booking} />
-      <dl className="trips-detail-grid">
-        <div><dt>CP order ID</dt><dd>{booking.bookingId}</dd></div><div><dt>Provider booking ID</dt><dd>{booking.providerBookingId ?? 'Not yet assigned'}</dd></div>
-        <div><dt>Room</dt><dd>{booking.roomName || 'Room details pending'}</dd></div>
-        <div><dt>Stay</dt><dd>{booking.checkInDate} to {booking.checkOutDate}</dd></div><div><dt>Guests / rooms</dt><dd>{booking.adults} adults, {booking.children} children / {booking.roomQuantity} rooms</dd></div>
-        <div><dt>Total</dt><dd>{formatBookingMoney(booking.currency, booking.amountMinor)}</dd></div><div><dt>Review</dt><dd>{reviewStatus(booking)}</dd></div>
-      </dl>
-      <button className="rs-button" type="button" onClick={refresh}>Refresh order status</button>
-    </>}
-  </section>;
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  useLayoutEffect(() => {
+    if (error === 'unauthorized') onUnauthorized();
+  }, [error, onUnauthorized]);
+  return (
+    <section
+      className="trips-panel"
+      aria-label="Order details"
+      aria-busy={loading}
+    >
+      <div className="trips-heading">
+        <h2 ref={heading} tabIndex={-1}>
+          Order details
+        </h2>
+        <button type="button" className="rs-button" onClick={onClose}>
+          Close details
+        </button>
+      </div>
+      {loading && <p role="status">Checking latest order status…</p>}
+      {error && <ReadStatus error={error} retry={refresh} />}
+      {booking && (
+        <>
+          <h3>{booking.providerName || 'Accommodation'}</h3>
+          <BookingStates booking={booking} />
+          <dl className="trips-detail-grid">
+            <div>
+              <dt>CP order ID</dt>
+              <dd>{booking.bookingId}</dd>
+            </div>
+            <div>
+              <dt>Provider booking ID</dt>
+              <dd>{booking.providerBookingId ?? 'Not yet assigned'}</dd>
+            </div>
+            <div>
+              <dt>Room</dt>
+              <dd>{booking.roomName || 'Room details pending'}</dd>
+            </div>
+            <div>
+              <dt>Stay</dt>
+              <dd>
+                {booking.checkInDate} to {booking.checkOutDate}
+              </dd>
+            </div>
+            <div>
+              <dt>Guests / rooms</dt>
+              <dd>
+                {booking.adults} adults, {booking.children} children /{' '}
+                {booking.roomQuantity} rooms
+              </dd>
+            </div>
+            <div>
+              <dt>Total</dt>
+              <dd>
+                {formatBookingMoney(booking.currency, booking.amountMinor)}
+              </dd>
+            </div>
+            <div>
+              <dt>Review</dt>
+              <dd>{reviewStatus(booking)}</dd>
+            </div>
+          </dl>
+          <button className="rs-button" type="button" onClick={refresh}>
+            Refresh order status
+          </button>
+        </>
+      )}
+    </section>
+  );
 }

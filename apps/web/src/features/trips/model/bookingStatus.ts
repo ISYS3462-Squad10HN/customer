@@ -1,21 +1,37 @@
-import type { Booking, BookingGroup, BookingStatus, PaymentStatus } from './booking.types';
+import type {
+  Booking,
+  BookingGroup,
+  BookingStatus,
+  PaymentStatus,
+} from './booking.types';
 
 export const groupLabels: Record<BookingGroup, string> = {
-  PENDING_AND_ACTIVE: 'Pending and Active', NOT_REVIEWED: 'Not Reviewed', PAST: 'Past',
+  PENDING_AND_ACTIVE: 'Pending and Active',
+  NOT_REVIEWED: 'Not Reviewed',
+  PAST: 'Past',
 };
 export const bookingLabels: Record<BookingStatus, string> = {
   RECONCILING_PAYMENT: 'Checking payment outcome',
   RECONCILING_DISPATCH: 'Checking reservation delivery',
   AWAITING_PROVIDER: 'Awaiting provider acknowledgement',
   PENDING_APPROVAL: 'Awaiting provider approval',
-  CONFIRMED: 'Confirmed', CANCELLATION_REQUESTED: 'Cancellation requested',
-  CANCELLED_BY_CUSTOMER: 'Cancelled by customer', CANCELLED_BY_PROVIDER: 'Cancelled by provider',
+  CONFIRMED: 'Confirmed',
+  CANCELLATION_REQUESTED: 'Cancellation requested',
+  CANCELLED_BY_CUSTOMER: 'Cancelled by customer',
+  CANCELLED_BY_PROVIDER: 'Cancelled by provider',
   REJECTED: 'Rejected by provider',
 };
 export const paymentLabels: Record<PaymentStatus, string> = {
-  PROCESSING: 'Processing', REQUIRES_ACTION: 'Action required', AUTHORIZED: 'Authorized',
-  CAPTURED: 'Captured', RELEASED: 'Released to provider', PAID_OUT: 'Paid out to provider',
-  REFUND_PENDING: 'Refund pending', REFUNDED: 'Refunded', REFUND_FAILED: 'Refund failed', FAILED: 'Payment failed',
+  PROCESSING: 'Processing',
+  REQUIRES_ACTION: 'Action required',
+  AUTHORIZED: 'Authorized',
+  CAPTURED: 'Captured',
+  RELEASED: 'Released to provider',
+  PAID_OUT: 'Paid out to provider',
+  REFUND_PENDING: 'Refund pending',
+  REFUNDED: 'Refunded',
+  REFUND_FAILED: 'Refund failed',
+  FAILED: 'Payment failed',
 };
 
 export function reviewStatus(booking: Booking): string {

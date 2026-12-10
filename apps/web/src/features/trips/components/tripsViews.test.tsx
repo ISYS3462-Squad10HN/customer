@@ -8,35 +8,58 @@ import { finishPageFocus, nextTripsScope, TripsPage } from '../pages/TripsPage';
 import { createBookingService } from '../services/bookingService';
 
 const order: Booking = {
-  bookingId: '019af234-5100-7000-8d00-000000000002', providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
-  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994', checkInDate: '2027-01-12', checkOutDate: '2027-01-13',
-  roomQuantity: 1, adults: 2, children: 0, status: 'REJECTED', paymentStatus: 'REFUND_PENDING', currency: 'KRW', amountMinor: 55000,
+  bookingId: '019af234-5100-7000-8d00-000000000002',
+  providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994',
+  checkInDate: '2027-01-12',
+  checkOutDate: '2027-01-13',
+  roomQuantity: 1,
+  adults: 2,
+  children: 0,
+  status: 'REJECTED',
+  paymentStatus: 'REFUND_PENDING',
+  currency: 'KRW',
+  amountMinor: 55000,
 };
 test('renders all groups as keyboard-operable native buttons', () => {
-  const markup = renderToStaticMarkup(<TripGroupTabs group="NOT_REVIEWED" onChange={vi.fn()} />);
+  const markup = renderToStaticMarkup(
+    <TripGroupTabs group="NOT_REVIEWED" onChange={vi.fn()} />,
+  );
   expect(markup).toContain('Pending and Active');
   expect(markup).toContain('Not Reviewed');
   expect(markup).toContain('Past');
   expect(markup).toMatch(/aria-pressed="true"[^>]*>Not Reviewed/);
 });
 test('shows a rejected booking and pending refund independently', () => {
-  const markup = renderToStaticMarkup(<TripList bookings={[order]} onOpen={vi.fn()} />);
+  const markup = renderToStaticMarkup(
+    <TripList bookings={[order]} onOpen={vi.fn()} />,
+  );
   expect(markup).toContain('Rejected by provider');
   expect(markup).toContain('Refund pending');
   expect(markup).toContain('KRW');
-  expect(markup).toContain(`aria-label="View order status ${order.bookingId.slice(-8)}"`);
+  expect(markup).toContain(
+    `aria-label="View order status ${order.bookingId.slice(-8)}"`,
+  );
   expect(markup).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
 });
-test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)('renders safe %s state', error => {
-  const markup = renderToStaticMarkup(<ReadStatus error={error} retry={vi.fn()} />);
-  expect(markup).toContain('role="status"');
-  if (error === 'unauthorized' || error === 'not-found') expect(markup).not.toContain('>Retry<');
-  else expect(markup).toContain('>Retry<');
-});
+test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)(
+  'renders safe %s state',
+  (error) => {
+    const markup = renderToStaticMarkup(
+      <ReadStatus error={error} retry={vi.fn()} />,
+    );
+    expect(markup).toContain('role="status"');
+    if (error === 'unauthorized' || error === 'not-found')
+      expect(markup).not.toContain('>Retry<');
+    else expect(markup).toContain('>Retry<');
+  },
+);
 test('initial view distinguishes missing recent integration from an empty response', () => {
   const service = { list: vi.fn(), detail: vi.fn() };
-  const markup = renderToStaticMarkup(<TripsPage service={service} initialBookingId={order.bookingId} />);
+  const markup = renderToStaticMarkup(
+    <TripsPage service={service} initialBookingId={order.bookingId} />,
+  );
   expect(markup).toContain('My Trips');
   expect(markup).toContain('Loading bookings');
   expect(markup).toContain('Checking latest order status');
@@ -59,7 +82,9 @@ test('fresh session without recovery IDs does not offer another payment or claim
 });
 
 test('missing or non-owned order shows only the generic unavailable message', () => {
-  const markup = renderToStaticMarkup(<ReadStatus error="not-found" retry={vi.fn()} />);
+  const markup = renderToStaticMarkup(
+    <ReadStatus error="not-found" retry={vi.fn()} />,
+  );
   expect(markup).toContain('This order is not available to your account.');
   expect(markup).not.toContain(order.bookingId);
   expect(markup).not.toContain('Refund pending');
@@ -92,13 +117,24 @@ test('session identity or transport replacement resets the entire view generatio
   expect(nextTripsScope(original, service, original.sessionKey)).toBe(original);
   const replacement = nextTripsScope(original, service, 'synthetic-login-b');
   expect(replacement.generation).toBe(1);
-  expect(nextTripsScope(replacement, service, 'synthetic-login-a').generation).toBe(2);
-  expect(nextTripsScope(replacement, { ...service }, replacement.sessionKey).generation).toBe(2);
+  expect(
+    nextTripsScope(replacement, service, 'synthetic-login-a').generation,
+  ).toBe(2);
+  expect(
+    nextTripsScope(replacement, { ...service }, replacement.sessionKey)
+      .generation,
+  ).toBe(2);
 });
 
 test('renders untrusted property names as text, without executable markup', () => {
-  const hostile = { ...order, providerName: '<script>bad()</script>', roomName: '<img src=x onerror=bad()>' };
-  const markup = renderToStaticMarkup(<TripList bookings={[hostile]} onOpen={vi.fn()} />);
+  const hostile = {
+    ...order,
+    providerName: '<script>bad()</script>',
+    roomName: '<img src=x onerror=bad()>',
+  };
+  const markup = renderToStaticMarkup(
+    <TripList bookings={[hostile]} onOpen={vi.fn()} />,
+  );
   expect(markup).toContain('&lt;script&gt;');
   expect(markup).toContain('&lt;img');
   expect(markup).not.toContain('<script>');

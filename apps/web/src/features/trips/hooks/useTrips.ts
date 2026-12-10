@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { Booking, BookingGroup, BookingPage } from '../model/booking.types';
+import type {
+  Booking,
+  BookingGroup,
+  BookingPage,
+} from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { BookingReadError } from '../services/bookingService';
 import { mergeBookingPage } from './paging';
@@ -82,9 +86,7 @@ export function useTrips(service: BookingService, group: BookingGroup) {
         );
     },
     refresh: () =>
-      setRequest((old) =>
-        old === request ? firstPage(service, group) : old,
-      ),
+      setRequest((old) => (old === request ? firstPage(service, group) : old)),
     loadMore: () => {
       if (nextCursor !== null && current?.page)
         setRequest((old) =>

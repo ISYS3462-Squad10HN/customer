@@ -4,7 +4,11 @@ import type { BookingService } from '../services/bookingService';
 import { errorKind } from './useTrips';
 
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
-type Request<T> = { load: Loader<T> | undefined; scope: unknown; attempt: number };
+type Request<T> = {
+  load: Loader<T> | undefined;
+  scope: unknown;
+  attempt: number;
+};
 type Result<T> = {
   request: Request<T>;
   value?: T;
@@ -12,7 +16,11 @@ type Result<T> = {
 };
 
 function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
-  const [stored, setRequest] = useState<Request<T>>({ load, scope, attempt: 0 });
+  const [stored, setRequest] = useState<Request<T>>({
+    load,
+    scope,
+    attempt: 0,
+  });
   const [result, setResult] = useState<Result<T> | null>(null);
   // A new source must not resurrect a result from an earlier visit to that source.
   const request =
@@ -48,7 +56,9 @@ function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
   };
 }
 
-export function useBookingRead(load: (signal: AbortSignal) => Promise<Booking>) {
+export function useBookingRead(
+  load: (signal: AbortSignal) => Promise<Booking>,
+) {
   return useRead(load);
 }
 

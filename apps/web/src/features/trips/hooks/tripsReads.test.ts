@@ -3,9 +3,16 @@ import { useTrips } from './useTrips';
 import { useBookingRead, useRecentOrders } from './useBookingRead';
 import { BookingReadError } from '../services/bookingService';
 import type { BookingService } from '../services/bookingService';
-import type { Booking, BookingGroup, BookingPage } from '../model/booking.types';
+import type {
+  Booking,
+  BookingGroup,
+  BookingPage,
+} from '../model/booking.types';
 
-const { state, effect } = vi.hoisted(() => ({ state: vi.fn(), effect: vi.fn() }));
+const { state, effect } = vi.hoisted(() => ({
+  state: vi.fn(),
+  effect: vi.fn(),
+}));
 vi.mock('react', () => ({ useState: state, useEffect: effect }));
 
 // Drive the real hook functions with deterministic state/effect scheduling.
@@ -21,42 +28,72 @@ function harness<T>(hook: () => T) {
     state.mockImplementation((initial: unknown) => {
       const slot = index++;
       if (!(slot in slots)) slots[slot] = initial;
-      return [slots[slot], (next: unknown) => {
-        slots[slot] = typeof next === 'function' ? (next as (old: unknown) => unknown)(slots[slot]) : next;
-      }];
+      return [
+        slots[slot],
+        (next: unknown) => {
+          slots[slot] =
+            typeof next === 'function'
+              ? (next as (old: unknown) => unknown)(slots[slot])
+              : next;
+        },
+      ];
     });
-    effect.mockImplementation((run: () => void | (() => void), deps: readonly unknown[]) => {
-      if (!previousDeps || deps.some((dep, i) => !Object.is(dep, previousDeps?.[i]))) {
-        pending.push(() => {
-          cleanup?.();
-          previousDeps = deps;
-          cleanup = run();
-        });
-      }
-    });
+    effect.mockImplementation(
+      (run: () => void | (() => void), deps: readonly unknown[]) => {
+        if (
+          !previousDeps ||
+          deps.some((dep, i) => !Object.is(dep, previousDeps?.[i]))
+        ) {
+          pending.push(() => {
+            cleanup?.();
+            previousDeps = deps;
+            cleanup = run();
+          });
+        }
+      },
+    );
     const value = hook();
-    pending.forEach(run => run());
+    pending.forEach((run) => run());
     return value;
   }
   return { render, unmount: () => cleanup?.() };
 }
-async function settle() { await Promise.resolve(); await Promise.resolve(); }
+async function settle() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
   return { promise, resolve, reject };
 }
 const order: Booking = {
-  bookingId: '019af234-5100-7000-8d00-000000000002', providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
-  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994', checkInDate: '2027-01-12', checkOutDate: '2027-01-13',
-  roomQuantity: 1, adults: 2, children: 0, status: 'PENDING_APPROVAL', paymentStatus: 'CAPTURED', currency: 'USD', amountMinor: 5500,
+  bookingId: '019af234-5100-7000-8d00-000000000002',
+  providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994',
+  checkInDate: '2027-01-12',
+  checkOutDate: '2027-01-13',
+  roomQuantity: 1,
+  adults: 2,
+  children: 0,
+  status: 'PENDING_APPROVAL',
+  paymentStatus: 'CAPTURED',
+  currency: 'USD',
+  amountMinor: 5500,
 };
 const next = { ...order, bookingId: '019af234-5100-7000-8d00-000000000003' };
-const page = (items: Booking[], nextCursor: string | null): BookingPage => ({ items, nextCursor });
+const page = (items: Booking[], nextCursor: string | null): BookingPage => ({
+  items,
+  nextCursor,
+});
 
 test('loads server group, retries the same cursor, deduplicates and clears rows on refresh', async () => {
-  const list = vi.fn<BookingService['list']>()
+  const list = vi
+    .fn<BookingService['list']>()
     .mockResolvedValueOnce(page([order], 'cursor'))
     .mockRejectedValueOnce(new BookingReadError('unavailable'))
     .mockResolvedValueOnce(page([order, next], null))
@@ -70,23 +107,37 @@ test('loads server group, retries the same cursor, deduplicates and clears rows 
   const first = driver.render();
   expect(first.items).toEqual([order]);
   expect(first.hasMore).toBe(true);
-  expect(list.mock.calls[0]?.[0]).toMatchObject({ group: 'NOT_REVIEWED', cursor: null, limit: 20 });
+  expect(list.mock.calls[0]?.[0]).toMatchObject({
+    group: 'NOT_REVIEWED',
+    cursor: null,
+    limit: 20,
+  });
   first.loadMore();
   first.loadMore();
   expect(driver.render()).toMatchObject({ loadingMore: true, items: [order] });
   await settle();
   const failed = driver.render();
-  expect(failed).toMatchObject({ error: 'unavailable', items: [order], loading: false });
+  expect(failed).toMatchObject({
+    error: 'unavailable',
+    items: [order],
+    loading: false,
+  });
   failed.retry();
   driver.render();
   await settle();
   const recovered = driver.render();
   expect(recovered).toMatchObject({ items: [order, next], hasMore: false });
-  expect(list.mock.calls.slice(1, 3).map(([request]) => request.cursor)).toEqual(['cursor', 'cursor']);
+  expect(
+    list.mock.calls.slice(1, 3).map(([request]) => request.cursor),
+  ).toEqual(['cursor', 'cursor']);
   recovered.refresh();
   expect(driver.render()).toMatchObject({ items: [], loading: true });
   await settle();
-  expect(driver.render()).toMatchObject({ items: [], loading: false, error: undefined });
+  expect(driver.render()).toMatchObject({
+    items: [],
+    loading: false,
+    error: undefined,
+  });
   expect(list).toHaveBeenCalledTimes(4);
   driver.unmount();
 });
@@ -94,7 +145,8 @@ test('loads server group, retries the same cursor, deduplicates and clears rows 
 test('discards a late response after refresh and aborts an unmounted request', async () => {
   const stale = deferred<BookingPage>();
   const later = deferred<BookingPage>();
-  const list = vi.fn<BookingService['list']>()
+  const list = vi
+    .fn<BookingService['list']>()
     .mockReturnValueOnce(stale.promise)
     .mockResolvedValueOnce(page([next], null))
     .mockReturnValueOnce(later.promise);
@@ -116,28 +168,38 @@ test('discards a late response after refresh and aborts an unmounted request', a
   await settle();
 });
 
-test.each(['unauthorized', 'not-found'] as const)('removes previous results on %s during paging', async kind => {
-  const list = vi.fn<BookingService['list']>()
-    .mockResolvedValueOnce(page([order], 'cursor'))
-    .mockRejectedValueOnce(new BookingReadError(kind));
-  const service = { list, detail: vi.fn<BookingService['detail']>() };
-  const driver = harness(() => useTrips(service, 'PAST'));
-  driver.render();
-  await settle();
-  driver.render().loadMore();
-  driver.render();
-  await settle();
-  const denied = driver.render();
-  expect(denied).toMatchObject({ items: [], error: kind, hasMore: false, loading: false });
-  denied.retry();
-  expect(driver.render().items).toEqual([]);
-  expect(list).toHaveBeenCalledTimes(2);
-  driver.unmount();
-});
+test.each(['unauthorized', 'not-found'] as const)(
+  'removes previous results on %s during paging',
+  async (kind) => {
+    const list = vi
+      .fn<BookingService['list']>()
+      .mockResolvedValueOnce(page([order], 'cursor'))
+      .mockRejectedValueOnce(new BookingReadError(kind));
+    const service = { list, detail: vi.fn<BookingService['detail']>() };
+    const driver = harness(() => useTrips(service, 'PAST'));
+    driver.render();
+    await settle();
+    driver.render().loadMore();
+    driver.render();
+    await settle();
+    const denied = driver.render();
+    expect(denied).toMatchObject({
+      items: [],
+      error: kind,
+      hasMore: false,
+      loading: false,
+    });
+    denied.retry();
+    expect(driver.render().items).toEqual([]);
+    expect(list).toHaveBeenCalledTimes(2);
+    driver.unmount();
+  },
+);
 
 test('reads latest owned order, clears stale details on retry and handles unavailable evidence', async () => {
   const load = vi.fn<BookingService['detail']>();
-  const reader = vi.fn<(signal: AbortSignal) => Promise<Booking>>()
+  const reader = vi
+    .fn<(signal: AbortSignal) => Promise<Booking>>()
     .mockResolvedValueOnce(order)
     .mockRejectedValueOnce(new BookingReadError('not-found'))
     .mockRejectedValueOnce(new Error('offline'))
@@ -153,7 +215,11 @@ test('reads latest owned order, clears stale details on retry and handles unavai
   expect(driver.render().value).toBeUndefined();
   await settle();
   const missing = driver.render();
-  expect(missing).toMatchObject({ error: 'not-found', value: undefined, loading: false });
+  expect(missing).toMatchObject({
+    error: 'not-found',
+    value: undefined,
+    loading: false,
+  });
   missing.retry();
   driver.render();
   await settle();
@@ -162,20 +228,28 @@ test('reads latest owned order, clears stale details on retry and handles unavai
   offline.retry();
   driver.render();
   await settle();
-  expect(driver.render().value).toMatchObject({ status: 'CONFIRMED', paymentStatus: 'CAPTURED' });
+  expect(driver.render().value).toMatchObject({
+    status: 'CONFIRMED',
+    paymentStatus: 'CAPTURED',
+  });
   driver.unmount();
 });
 
 test('changing the detail loader hides the old result and cancels the previous read', async () => {
   const old = deferred<Booking>();
-  let load = vi.fn<(signal: AbortSignal) => Promise<Booking>>().mockResolvedValueOnce(order).mockReturnValueOnce(old.promise);
+  let load = vi
+    .fn<(signal: AbortSignal) => Promise<Booking>>()
+    .mockResolvedValueOnce(order)
+    .mockReturnValueOnce(old.promise);
   const driver = harness(() => useBookingRead(load));
   driver.render();
   await settle();
   driver.render().retry();
   driver.render();
   const previous = load;
-  load = vi.fn<(signal: AbortSignal) => Promise<Booking>>().mockResolvedValue(next);
+  load = vi
+    .fn<(signal: AbortSignal) => Promise<Booking>>()
+    .mockResolvedValue(next);
   expect(driver.render()).toMatchObject({ loading: true, value: undefined });
   expect(previous.mock.calls[1]?.[0].aborted).toBe(true);
   await settle();
@@ -188,7 +262,11 @@ test('changing the detail loader hides the old result and cancels the previous r
 test('recent discovery is absent from the production boundary; a supplied fixture can return empty', async () => {
   const service: BookingService = { list: vi.fn(), detail: vi.fn() };
   const driver = harness(() => useRecentOrders(service));
-  expect(driver.render()).toMatchObject({ loading: false, value: undefined, error: undefined });
+  expect(driver.render()).toMatchObject({
+    loading: false,
+    value: undefined,
+    error: undefined,
+  });
   service.recent = vi.fn(async () => []);
   expect(driver.render().loading).toBe(true);
   await settle();
@@ -198,7 +276,8 @@ test('recent discovery is absent from the production boundary; a supplied fixtur
 
 test('changing group or service starts at page one and ignores stale controls and replies', async () => {
   const stale = deferred<BookingPage>();
-  const list = vi.fn<BookingService['list']>()
+  const list = vi
+    .fn<BookingService['list']>()
     .mockResolvedValueOnce(page([order], 'cursor-a'))
     .mockReturnValueOnce(stale.promise)
     .mockResolvedValueOnce(page([next], 'cursor-b'));
@@ -211,9 +290,16 @@ test('changing group or service starts at page one and ignores stale controls an
   first.loadMore();
   driver.render();
   group = 'PAST';
-  expect(driver.render()).toMatchObject({ items: [], loading: true, loadingMore: false });
+  expect(driver.render()).toMatchObject({
+    items: [],
+    loading: true,
+    loadingMore: false,
+  });
   expect(list.mock.calls[1]?.[0].signal.aborted).toBe(true);
-  expect(list.mock.calls[2]?.[0]).toMatchObject({ group: 'PAST', cursor: null });
+  expect(list.mock.calls[2]?.[0]).toMatchObject({
+    group: 'PAST',
+    cursor: null,
+  });
   first.refresh();
   first.loadMore();
   await settle();
@@ -223,10 +309,19 @@ test('changing group or service starts at page one and ignores stale controls an
   expect(latest.items).toEqual([next]);
   expect(list).toHaveBeenCalledTimes(3);
 
-  const replacement = vi.fn<BookingService['list']>().mockResolvedValue(page([], null));
+  const replacement = vi
+    .fn<BookingService['list']>()
+    .mockResolvedValue(page([], null));
   service = { list: replacement, detail: vi.fn() };
-  expect(driver.render()).toMatchObject({ items: [], loading: true, hasMore: false });
-  expect(replacement.mock.calls[0]?.[0]).toMatchObject({ group: 'PAST', cursor: null });
+  expect(driver.render()).toMatchObject({
+    items: [],
+    loading: true,
+    hasMore: false,
+  });
+  expect(replacement.mock.calls[0]?.[0]).toMatchObject({
+    group: 'PAST',
+    cursor: null,
+  });
   latest.loadMore();
   latest.refresh();
   await settle();
@@ -237,7 +332,8 @@ test('changing group or service starts at page one and ignores stale controls an
 
 test('switching away and back to a detail loader cannot restore its old snapshot', async () => {
   const pending = deferred<Booking>();
-  const first = vi.fn<(signal: AbortSignal) => Promise<Booking>>()
+  const first = vi
+    .fn<(signal: AbortSignal) => Promise<Booking>>()
     .mockResolvedValueOnce(order)
     .mockReturnValueOnce(pending.promise);
   const other = deferred<Booking>();
@@ -247,7 +343,9 @@ test('switching away and back to a detail loader cannot restore its old snapshot
   await settle();
   const prior = driver.render();
   expect(prior.value).toEqual(order);
-  load = vi.fn<(signal: AbortSignal) => Promise<Booking>>().mockReturnValue(other.promise);
+  load = vi
+    .fn<(signal: AbortSignal) => Promise<Booking>>()
+    .mockReturnValue(other.promise);
   driver.render();
   load = first;
   expect(driver.render()).toMatchObject({ value: undefined, loading: true });
@@ -264,7 +362,8 @@ test('switching away and back to a detail loader cannot restore its old snapshot
 
 test('recent results reset when a replacement service shares the same loader', async () => {
   const pending = deferred<Booking[]>();
-  const recent = vi.fn<(signal: AbortSignal) => Promise<Booking[]>>()
+  const recent = vi
+    .fn<(signal: AbortSignal) => Promise<Booking[]>>()
     .mockResolvedValueOnce([order])
     .mockReturnValueOnce(pending.promise);
   let service: BookingService = { list: vi.fn(), detail: vi.fn(), recent };
@@ -281,7 +380,8 @@ test('recent results reset when a replacement service shares the same loader', a
 });
 
 test('non-progressing pages fail visibly and refresh starts a new server-owned traversal', async () => {
-  const list = vi.fn<BookingService['list']>()
+  const list = vi
+    .fn<BookingService['list']>()
     .mockResolvedValueOnce(page([order], 'cursor-a'))
     .mockResolvedValueOnce(page([order], 'cursor-b'))
     .mockResolvedValueOnce(page([next], null));
@@ -293,13 +393,25 @@ test('non-progressing pages fail visibly and refresh starts a new server-owned t
   driver.render();
   await settle();
   const failed = driver.render();
-  expect(failed).toMatchObject({ error: 'invalid', items: [order], hasMore: false, loading: false });
+  expect(failed).toMatchObject({
+    error: 'invalid',
+    items: [order],
+    hasMore: false,
+    loading: false,
+  });
   failed.loadMore();
   expect(list).toHaveBeenCalledTimes(2);
   failed.refresh();
   expect(driver.render()).toMatchObject({ items: [], loading: true });
   await settle();
-  expect(driver.render()).toMatchObject({ items: [next], error: undefined, hasMore: false });
-  expect(list.mock.calls[2]?.[0]).toMatchObject({ group: 'PAST', cursor: null });
+  expect(driver.render()).toMatchObject({
+    items: [next],
+    error: undefined,
+    hasMore: false,
+  });
+  expect(list.mock.calls[2]?.[0]).toMatchObject({
+    group: 'PAST',
+    cursor: null,
+  });
   driver.unmount();
 });
