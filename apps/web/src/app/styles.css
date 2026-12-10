@@ -1,7 +1,9 @@
+@import '../shared/ui/styles.css';
+
 :root {
-  font-family: system-ui, sans-serif;
-  color: #15283c;
-  background: #eff5f4;
+  font-family: var(--rs-font);
+  color: var(--rs-color-ink);
+  background: var(--rs-color-bg);
   line-height: 1.6;
 }
 
@@ -20,7 +22,7 @@ body {
 .portal__brand {
   margin: 0;
   font-weight: 700;
-  color: #23584e;
+  color: var(--rs-color-brand);
 }
 
 .portal h1 {

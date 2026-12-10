@@ -4,7 +4,7 @@
 
 ## Task and requirements
 
-<!-- Link the issue, M2 requirement IDs and affected contract revision. Use Closes #123 only if this merge completes the task; use Related #123 when staging, deployment or partner confirmation remains. -->
+<!-- Link the issue, M2 requirement IDs and affected contract revision. Use Closes #123 only if this merge completes the task; use Related #123 when staging, deployment or partner confirmation remains. Check that the Development sidebar won't auto-close an unfinished issue. -->
 
 ## Verification and review
 
