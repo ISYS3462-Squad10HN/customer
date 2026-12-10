@@ -12,19 +12,19 @@ Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [C
 
 ## GitHub contribution evidence
 
-This index lists GitHub evidence from 20 November to 4 December 2026 at 18:00 ICT. Counts cover each member’s authored PRs merged into `main`, checked against GitHub. Reviews, issues and cross-squad contributions are separate evidence. Phong’s Customer count includes the M1 design revert and re-land.
+This index lists GitHub evidence from 20 November to 4 December 2026 at 18:00 ICT. Counts cover each member’s authored PRs merged into `main`, checked against GitHub. Reviews, issues and cross-squad contributions are separate evidence. The `mpe1903` Customer count includes the M1 design revert and re-land.
 
-| Member | GitHub | Customer PRs | API Contract PRs | Authored example | Peer review example |
-|---|---|---:|---:|---|---|
-| Ngo Huy Hai Nam | `ncpz` | 5 | 1 | [Aligned the shared data model with the PMS proposal](https://github.com/ISYS3462-Squad10HN/customer/pull/73) | [Checked data ownership and checkout/refund flows](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6068922117) |
-| Le Pham Gia Vinh | `Vinhle1710` | 10 | 6 | [Defined checkout quotes, price acceptance and booking recovery](https://github.com/ISYS3462-Squad10HN/api-contract/pull/10) | [Checked late outcome replay and local booking states](https://github.com/ISYS3462-Squad10HN/customer/pull/67#pullrequestreview-6133803548) |
-| Tran Minh Phong | `mpe1903` | 7 | 0 | [Mapped 40 REST operations and 10 Kafka exchanges to five services](https://github.com/ISYS3462-Squad10HN/customer/pull/37) | [Flagged the missing checkout quote currency](https://github.com/ISYS3462-Squad10HN/customer/pull/47#discussion_r4716513774) |
-| Lê Khôi | `khoile4058565` | 4 | 0 | [Linked feature flows to data records and wrote the walkthrough](https://github.com/ISYS3462-Squad10HN/customer/pull/52) | [Flagged missing Provider Portal links in two C4 diagrams](https://github.com/ISYS3462-Squad10HN/customer/pull/60#pullrequestreview-6133703559) |
-| Trần Quốc Hùng | `s4045608` | 3 | 0 | [Updated C4 diagrams for local Kafka and proposed PMS routes](https://github.com/ISYS3462-Squad10HN/customer/pull/69) | [Checked Hanoi booking recovery and outcome replay](https://github.com/ISYS3462-Squad10HN/customer/pull/67#pullrequestreview-6133833480) |
+| GitHub | Customer PRs | API Contract PRs | Authored example | Peer review example |
+|---|---:|---:|---|---|
+| `ncpz` | 5 | 1 | [Aligned the shared data model with the PMS proposal](https://github.com/ISYS3462-Squad10HN/customer/pull/73) | [Checked data ownership and checkout/refund flows](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6068922117) |
+| `Vinhle1710` | 10 | 6 | [Defined checkout quotes, price acceptance and booking recovery](https://github.com/ISYS3462-Squad10HN/api-contract/pull/10) | [Checked late outcome replay and local booking states](https://github.com/ISYS3462-Squad10HN/customer/pull/67#pullrequestreview-6133803548) |
+| `mpe1903` | 7 | 0 | [Mapped 40 REST operations and 10 Kafka exchanges to five services](https://github.com/ISYS3462-Squad10HN/customer/pull/37) | [Flagged the missing checkout quote currency](https://github.com/ISYS3462-Squad10HN/customer/pull/47#discussion_r4716513774) |
+| `khoile4058565` | 4 | 0 | [Linked feature flows to data records and wrote the walkthrough](https://github.com/ISYS3462-Squad10HN/customer/pull/52) | [Flagged missing Provider Portal links in two C4 diagrams](https://github.com/ISYS3462-Squad10HN/customer/pull/60#pullrequestreview-6133703559) |
+| `s4045608` | 3 | 0 | [Updated C4 diagrams for local Kafka and proposed PMS routes](https://github.com/ISYS3462-Squad10HN/customer/pull/69) | [Checked Hanoi booking recovery and outcome replay](https://github.com/ISYS3462-Squad10HN/customer/pull/67#pullrequestreview-6133833480) |
 
 This index is not the contribution declaration. The submitted declaration went through the private Canvas handoff and is not included in this change. [Customer #12](https://github.com/ISYS3462-Squad10HN/customer/issues/12) tracks verification of the exact copy in the final ZIP.
 
-### Phong’s substantive reviews
+### `mpe1903` substantive reviews
 
 | Area | Evidence |
 |---|---|
