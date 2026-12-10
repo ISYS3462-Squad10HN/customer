@@ -48,23 +48,38 @@ function GroupBookings({
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useRef<HTMLElement>(null);
   const more = useRef<HTMLButtonElement>(null);
-  const [pendingFrom, setPendingFrom] = useState<number | null>(null);
+  const pendingFrom = useRef<number | null>(null);
+  const detachedWithFocus = useRef(false);
+  const bindMore = useCallback((control: HTMLButtonElement | null) => {
+    // Ref detachment runs before React removes the terminal paging button.
+    // Remember its focus so the following layout effect can reach the new row.
+    if (control) {
+      more.current = control;
+      detachedWithFocus.current = false;
+    } else {
+      detachedWithFocus.current = document.activeElement === more.current;
+    }
+  }, []);
   useLayoutEffect(() => {
-    if (pendingFrom === null || loading) return;
+    if (pendingFrom.current === null || loading) return;
     const firstNew = !error
       ? section.current?.querySelectorAll<HTMLButtonElement>(
           'button[data-trip-open]',
-        )[pendingFrom]
+        )[pendingFrom.current]
       : undefined;
+    const active = document.activeElement;
     finishPageFocus(
-      document.activeElement,
+      detachedWithFocus.current && active === document.body
+        ? more.current
+        : active,
       more.current,
       firstNew,
       heading.current,
       hasMore,
     );
-    setPendingFrom(null);
-  }, [pendingFrom, loading, error, hasMore]);
+    pendingFrom.current = null;
+    detachedWithFocus.current = false;
+  }, [items, loading, error, hasMore]);
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
@@ -85,7 +100,7 @@ function GroupBookings({
           aria-disabled={loading && !loadingMore}
           onClick={() => {
             if (!loading || loadingMore) {
-              setPendingFrom(null);
+              pendingFrom.current = null;
               focusBeforeRefresh(heading.current, refresh);
             }
           }}
@@ -104,15 +119,15 @@ function GroupBookings({
       {!loading && !error && !items.length && (
         <p role="status">No bookings in this group.</p>
       )}
-      {(hasMore || loadingMore || pendingFrom !== null) && (
+      {(hasMore || loadingMore) && (
         <button
-          ref={more}
+          ref={bindMore}
           className="rs-button"
           type="button"
           aria-disabled={loadingMore || !hasMore}
           onClick={() => {
             if (!hasMore || loadingMore) return;
-            setPendingFrom(items.length);
+            pendingFrom.current = items.length;
             loadMore();
           }}
         >

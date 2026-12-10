@@ -1,4 +1,5 @@
 .trips-page {
+  overflow-wrap: anywhere;
   min-inline-size: 0;
   max-inline-size: 74rem;
   margin-inline: auto;

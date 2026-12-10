@@ -15,18 +15,18 @@ type Result<T> = {
   error?: ReturnType<typeof errorKind>;
 };
 
+function firstRead<T>(load: Loader<T> | undefined, scope: unknown): Request<T> {
+  return { load, scope, attempt: 0 };
+}
+
 function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
-  const [stored, setRequest] = useState<Request<T>>({
-    load,
-    scope,
-    attempt: 0,
-  });
+  const [stored, setRequest] = useState<Request<T>>(firstRead(load, scope));
   const [result, setResult] = useState<Result<T> | null>(null);
   // A new source must not resurrect a result from an earlier visit to that source.
   const request =
     stored.load === load && stored.scope === scope
       ? stored
-      : { load, scope, attempt: 0 };
+      : firstRead(load, scope);
   if (request !== stored) setRequest(request);
 
   useEffect(() => {
