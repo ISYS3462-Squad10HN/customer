@@ -26,22 +26,23 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Prepare a compatible Docker runner
+        id: docker
+        run: bash scripts/ci/prepare-docker.sh
       - name: Generate ephemeral credentials
         run: bash scripts/ci/credentials.sh
       - name: Build and smoke the documented first-use stack
         run: |
           git rev-parse HEAD
-          docker version --format '{{.Server.Version}}'
-          docker compose version
           docker compose -f infra/compose.dev.yml config --quiet
           docker compose -f infra/compose.dev.yml up --detach --build
           bash infra/smoke-stack.sh
-          echo 'Web and gateway readiness, Eureka registration and unauthenticated denial: PASS'
+          echo 'Web and gateway ready; Eureka reports Identity, Discovery, Commerce, Event, Notification, Reviews and API Gateway UP; unauthenticated registry denied.'
           bash infra/data/verify.sh
           echo 'PostgreSQL, Redis authentication and Kafka isolation: PASS'
           bash infra/data/verify-redis-pressure.sh
       - name: Report status and remove the disposable stack
-        if: always()
+        if: always() && steps.docker.outcome == 'success'
         run: |
           docker compose -f infra/compose.dev.yml ps --all || true
           docker compose -f infra/compose.dev.yml down --volumes --remove-orphans

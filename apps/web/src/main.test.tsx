@@ -31,6 +31,8 @@ test('mounts the application at the expected browser root', async () => {
 test('reports a missing root before attempting to mount', async () => {
   vi.stubGlobal('document', { getElementById: vi.fn(() => null) });
 
-  await expect(import('./main')).rejects.toThrow('Customer Portal root is missing');
+  await expect(import('./main')).rejects.toThrow(
+    'Customer Portal root is missing',
+  );
   expect(createRoot).not.toHaveBeenCalled();
 });

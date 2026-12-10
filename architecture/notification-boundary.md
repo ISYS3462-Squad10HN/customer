@@ -1,6 +1,6 @@
-# Proposed M2 change: Notification Service
+# M2 decision: Notification Service
 
-This is an additive proposal to the submitted [M1 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md), not a change to their historical record. PR #33 adds the deployable scaffold only. Review the updated C4 and browser/Kafka contracts before moving existing notification behavior.
+The team agreed to a separate Notification Service for M2. The submitted [M1 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md) remain unchanged. PR #33 adds only the scaffold shown in the [M2 C4 views](../docs/design/M2-C4-Views.md); review the browser and Kafka contracts before moving notification behavior.
 
 | Owner | Keeps |
 |---|---|

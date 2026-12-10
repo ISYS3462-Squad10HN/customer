@@ -1,8 +1,8 @@
 # event-service
 
-Regional events, favourites and suggestion policy. The [proposed M2 Notification boundary](../../architecture/notification-boundary.md) moves inbox, SSE and channel delivery out of Regional Engagement without moving eligibility rules.
+Regional events, favourites and suggestion policy. The [M2 Notification boundary](../../architecture/notification-boundary.md) moves inbox, SSE and channel delivery out of Regional Engagement without moving eligibility rules.
 
-C4: [Regional Engagement container](../../docs/design/C4-Views.md#backend-container-diagram), opened in the [Regional Engagement component view](../../docs/design/C4-Views.md#backend-2-regional-engagement-service). Partner: Provider Portal. The M1 diagram is historical; Notification owns channel delivery in the proposed M2 split.
+C4: [Regional Engagement container](../../docs/design/M2-C4-Views.md#backend-container-diagram), opened in the [Regional Engagement component view](../../docs/design/M2-C4-Views.md#backend-2-regional-engagement-service). Partner: Provider Portal. Notification owns channel delivery in the agreed M2 split; this bootstrap adds its scaffold only.
 
 ## Inputs
 
