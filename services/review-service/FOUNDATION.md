@@ -47,6 +47,6 @@ Shared synthetic fixture (eligible date 2027-01-12, Asia/Tokyo): confirmation re
 
 All new test classes end in FoundationTest and have a FOUNDATION TEST marker. They use synthetic values and have no external dependencies. They are easy to locate and may be replaced when feature tests mature, provided equivalent boundary coverage remains.
 
-Run from the root with Java 25: `mvn -pl services/review-service -am verify`. To run just the new tests: `mvn -pl services/review-service -am test -Dtest='*FoundationTest' -Dsurefire.failIfNoSpecifiedTests=false`. The existing coverage gate is unchanged.
+Run from the root with Java 21: `mvn -pl services/review-service -am verify`. To run just the new tests: `mvn -pl services/review-service -am test -Dtest='*FoundationTest' -Dsurefire.failIfNoSpecifiedTests=false`. The existing coverage gate is unchanged.
 
 These cases cover independent scores, range and band validation, catalogue groups, duplicates, stale feedback on edit, text limits, immutable review identity, full versus capped statistics, percentages, successful empty reads, failed-read propagation and policy construction. The eligibility fixture additionally covers ownership, missing evidence, Tokyo midnight, duplicate and stale revisions, conflicting revisions and definitive cancellation. These are pure policy tests; live authentication, eligibility persistence, transactional archive, actual shard reads, cache refresh, Kafka and staging behavior remain unverified.
