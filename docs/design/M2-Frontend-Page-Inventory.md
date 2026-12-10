@@ -4,7 +4,7 @@ This is a proposed browser design and ownership map for Team 19. It extends the 
 
 ## Who owns the homepage?
 
-**Khôi owns the homepage and common navigation** under [#173](https://github.com/ISYS3462-Squad10HN/customer/issues/173). **Nam owns Discovery** and supplies the search interaction and result routes. **Phong owns session and account behavior**. The homepage is a search-first entry at `/`. Its primary action leads to Discovery without losing the city and stay criteria. For the 20 December local demo, prioritize the route from Home through Search, room detail, checkout and the same order in Trips.
+**Nam owns the search-first homepage and Discovery** under [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91), including the homepage search controls, validation, responsive layout and transition to results. **Khôi owns the shared app layout and responsive navigation** under [#173](https://github.com/ISYS3462-Squad10HN/customer/issues/173). He mounts Nam’s Home and Search views in it. **Phong owns session and account behavior.** The homepage at `/` leads to Discovery without losing city and stay criteria. For the 20 December local demo, trace Home to Search, room detail, checkout and the same order in Trips.
 
 On desktop, put Search, Trips, Events, Inbox and Account in the shared header. Use the same destinations at narrow widths, with a mobile layout that keeps focus visible and labels usable. Put Profile, Premium and My reviews in Account. Expose Admin events for the authorized role. Preserve allowed destinations around sign-in and state when recovering a previous page.
 
@@ -14,8 +14,8 @@ A screen can share a route with other states, or use the same component as a cre
 
 | Surface | Proposed browser location or placement | Owner and task | Review states or handoff |
 | --- | --- | --- | --- |
-| Home | `/` | Khôi, [#173](https://github.com/ISYS3462-Squad10HN/customer/issues/173); Nam supplies Discovery | Search-first entry, validation or direct search action, signed-in and signed-out header |
-| Shared page layout and route recovery | All routes and unmatched link | Khôi, [#173](https://github.com/ISYS3462-Squad10HN/customer/issues/173); Phong supplies session | Active navigation, missing page, protected-route return and forbidden state |
+| Home | `/` | Nam, [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91); Khôi wires the route under [#173](https://github.com/ISYS3462-Squad10HN/customer/issues/173) | Responsive search-first view, early validation, validated criteria passed to results, signed-in and signed-out header from the shared layout |
+| Shared page layout and route recovery | All routes and unmatched link | Khôi, [#173](https://github.com/ISYS3462-Squad10HN/customer/issues/173); Phong supplies session | Responsive header and mobile navigation, active destination, missing page, protected-route return and forbidden state |
 | Sign in | `/sign-in` | Phong, [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19), [#77](https://github.com/ISYS3462-Squad10HN/customer/issues/77), [#82](https://github.com/ISYS3462-Squad10HN/customer/issues/82) | Email or phone, incorrect credentials, inactive, locked, dependency outage, sign out/session expiry |
 | Register | `/register` | Phong, [#18](https://github.com/ISYS3462-Squad10HN/customer/issues/18) | Required SRS fields and optional passport, country independent of phone code, validation, email activation next step |
 | Activate account | `/activate` | Phong, [#18](https://github.com/ISYS3462-Squad10HN/customer/issues/18) | Pending, valid, expired/used token, return to sign-in |
@@ -42,6 +42,8 @@ A screen can share a route with other states, or use the same component as a cre
 Provider Portal statistics requests, Kafka exchanges, PMS owner routing, mail delivery, refunds, and optional payout have owning service and evidence issues. They surface through the relevant customer screens. Keep operational workflows with their service owners and display customer-visible outcomes in the associated screens.
 
 ## Wireframes for the new handoffs
+
+Nam owns the Home sketch and its mobile search interactions. Khôi owns the responsive header and route composition shown around it.
 
 ```text
 DESKTOP HOME
