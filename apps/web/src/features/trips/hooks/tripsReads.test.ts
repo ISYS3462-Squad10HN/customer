@@ -279,3 +279,27 @@ test('recent results reset when a replacement service shares the same loader', a
   expect(driver.render().value).toEqual([]);
   driver.unmount();
 });
+
+test('non-progressing pages fail visibly and refresh starts a new server-owned traversal', async () => {
+  const list = vi.fn<BookingService['list']>()
+    .mockResolvedValueOnce(page([order], 'cursor-a'))
+    .mockResolvedValueOnce(page([order], 'cursor-b'))
+    .mockResolvedValueOnce(page([next], null));
+  const service = { list, detail: vi.fn<BookingService['detail']>() };
+  const driver = harness(() => useTrips(service, 'PAST'));
+  driver.render();
+  await settle();
+  driver.render().loadMore();
+  driver.render();
+  await settle();
+  const failed = driver.render();
+  expect(failed).toMatchObject({ error: 'invalid', items: [order], hasMore: false, loading: false });
+  failed.loadMore();
+  expect(list).toHaveBeenCalledTimes(2);
+  failed.refresh();
+  expect(driver.render()).toMatchObject({ items: [], loading: true });
+  await settle();
+  expect(driver.render()).toMatchObject({ items: [next], error: undefined, hasMore: false });
+  expect(list.mock.calls[2]?.[0]).toMatchObject({ group: 'PAST', cursor: null });
+  driver.unmount();
+});
