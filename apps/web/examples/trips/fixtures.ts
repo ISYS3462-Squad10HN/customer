@@ -59,9 +59,24 @@ export function fixtureService(scenario: Scenario, confirmed = () => false, asOf
       check(signal);
       if (scenario === 'empty') return { items: [], nextCursor: null };
       const rows = assigned().filter(row => row.group === group).map(row => row.value);
-      if (cursor !== null && cursor !== `${group}:2`) throw new BookingReadError('invalid');
-      const start = cursor === null ? 0 : 2;
-      return { items: rows.slice(start, start + 2), nextCursor: start + 2 < rows.length ? `${group}:2` : null };
+      // Two rows per fixture page exercise the real UI's opaque cursor handling.
+      const pageSize = 2;
+      const start = cursor === null ? 0 : Number(cursor.slice(group.length + 1));
+      if (
+        cursor !== null &&
+        (!Number.isSafeInteger(start) ||
+          start < pageSize ||
+          start % pageSize !== 0 ||
+          start >= rows.length ||
+          cursor !== `${group}:${start}`)
+      ) {
+        throw new BookingReadError('invalid');
+      }
+      const end = start + pageSize;
+      return {
+        items: rows.slice(start, end),
+        nextCursor: end < rows.length ? `${group}:${end}` : null,
+      };
     },
     async detail(id, signal) {
       check(signal);

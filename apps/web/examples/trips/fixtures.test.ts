@@ -4,6 +4,41 @@ import type { BookingGroup } from '../../src/features/trips/model/booking.types'
 const signal = new AbortController().signal;
 const list = (service: ReturnType<typeof fixtureService>, group: BookingGroup, cursor: string | null = null) => service.list({ group, cursor, limit: 20, signal });
 
+// Bound the traversal independently of the test runner's timeout. A broken
+// fixture must fail immediately instead of spinning in resolved promises.
+async function collectIds(service: ReturnType<typeof fixtureService>, group: BookingGroup) {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  for (let pageNumber = 0; pageNumber < 10; pageNumber++) {
+    const page = await list(service, group, cursor);
+    ids.push(...page.items.map(row => row.bookingId));
+    if (page.nextCursor === null) return ids;
+    if (seen.has(page.nextCursor)) throw new Error('Repeated fixture cursor: ' + page.nextCursor);
+    seen.add(page.nextCursor);
+    cursor = page.nextCursor;
+  }
+  throw new Error('Fixture pagination did not terminate within ten pages');
+}
+
+test('five active stays advance through three pages without repeating a cursor or booking', async () => {
+  const service = fixtureService('normal', () => false, new Date('2026-11-23T14:59:59.999Z'));
+  const group = 'PENDING_AND_ACTIVE';
+  const first = await list(service, group);
+  expect(first.nextCursor).toBe(group + ':2');
+  const second = await list(service, group, first.nextCursor);
+  expect(second.nextCursor).toBe(group + ':4');
+  const third = await list(service, group, second.nextCursor);
+  expect([first.items.length, second.items.length, third.items.length]).toEqual([2, 2, 1]);
+  expect(third.nextCursor).toBeNull();
+  const ids = await collectIds(service, group);
+  expect(ids).toHaveLength(5);
+  expect(new Set(ids).size).toBe(5);
+  for (const cursor of ['PAST:2', group + ':0', group + ':1', group + ':02', group + ':6', group + ':NaN']) {
+    await expect(list(service, group, cursor)).rejects.toMatchObject({ kind: 'invalid' });
+  }
+});
+
 test('fixture returns separate assigned groups and supports load more', async () => {
   const service = fixtureService('normal');
   const first = await list(service, 'PENDING_AND_ACTIVE');
@@ -54,12 +89,9 @@ test.each([
   const id = '019af234-5100-7000-8d00-000000000002';
   const memberships: BookingGroup[] = [];
   for (const group of ['PENDING_AND_ACTIVE', 'NOT_REVIEWED', 'PAST'] as const) {
-    let cursor: string | null = null;
-    do {
-      const page = await list(service, group, cursor);
-      if (page.items.some(row => row.bookingId === id)) memberships.push(group);
-      cursor = page.nextCursor;
-    } while (cursor !== null);
+    const ids = await collectIds(service, group);
+    expect(new Set(ids).size).toBe(ids.length);
+    if (ids.includes(id)) memberships.push(group);
   }
   expect(memberships).toEqual([expected]);
   const detail = await service.detail(id, signal);
@@ -75,12 +107,9 @@ test.each([
   const id = '019af234-5100-7000-8d00-000000000005';
   const memberships: BookingGroup[] = [];
   for (const group of ['PENDING_AND_ACTIVE', 'NOT_REVIEWED', 'PAST'] as const) {
-    let cursor: string | null = null;
-    do {
-      const page = await list(service, group, cursor);
-      if (page.items.some(row => row.bookingId === id)) memberships.push(group);
-      cursor = page.nextCursor;
-    } while (cursor !== null);
+    const ids = await collectIds(service, group);
+    expect(new Set(ids).size).toBe(ids.length);
+    if (ids.includes(id)) memberships.push(group);
   }
   expect(memberships).toEqual([expected]);
   expect((await service.detail(id, signal)).reviewId).toBeTruthy();
