@@ -6,7 +6,8 @@ type MembershipState =
   | { status: 'loading' | 'unavailable' }
   | { status: 'ready'; membership: Membership };
 
-type CheckoutState = 'idle' | 'starting' | 'pending' | 'declined' | 'cancelled' | 'unavailable';
+type CheckoutState =
+  'idle' | 'starting' | 'pending' | 'declined' | 'cancelled' | 'unavailable';
 
 type PremiumMembershipProps = {
   account: MembershipState;
@@ -19,10 +20,12 @@ type PremiumMembershipProps = {
 const paymentMessages: Record<CheckoutState, string> = {
   idle: '',
   starting: 'Opening secure checkout…',
-  pending: 'Waiting for payment confirmation. Check your membership status before paying again.',
+  pending:
+    'Waiting for payment confirmation. Check your membership status before paying again.',
   declined: 'The payment was declined. You can try again when you’re ready.',
   cancelled: 'Checkout was cancelled. You can start again when you’re ready.',
-  unavailable: 'We couldn’t verify checkout. Check your membership status before paying again.',
+  unavailable:
+    'We couldn’t verify checkout. Check your membership status before paying again.',
 };
 
 const dateTime = new Intl.DateTimeFormat('en', {
@@ -38,11 +41,17 @@ export function PremiumMembership({
   onStartCheckout,
   onRefreshMembership,
 }: PremiumMembershipProps) {
-  const membership = account.status === 'ready' ? membershipView(account.membership, now) : null;
+  const membership =
+    account.status === 'ready' ? membershipView(account.membership, now) : null;
   const busy = checkout === 'starting';
   const canStart =
-    membership?.tier === 'Standard' && !busy && checkout !== 'pending' && checkout !== 'unavailable';
-  const paymentMessage = membership?.allowsEvents ? '' : paymentMessages[checkout];
+    membership?.tier === 'Standard' &&
+    !busy &&
+    checkout !== 'pending' &&
+    checkout !== 'unavailable';
+  const paymentMessage = membership?.allowsEvents
+    ? ''
+    : paymentMessages[checkout];
 
   return (
     <section className="premium-membership" aria-label="Premium membership">
@@ -63,16 +72,24 @@ export function PremiumMembership({
                   <dd>{dateTime.format(membership.period.start)} UTC</dd>
                 </div>
                 <div>
-                  <dt>Premium {membership.expired ? 'ended' : 'valid until'}</dt>
+                  <dt>
+                    Premium {membership.expired ? 'ended' : 'valid until'}
+                  </dt>
                   <dd>{dateTime.format(membership.period.end)} UTC</dd>
                 </div>
               </dl>
             )}
-            <p>{membership.allowsEvents ? 'Regional events are available.' : 'Regional events require active Premium.'}</p>
+            <p>
+              {membership.allowsEvents
+                ? 'Regional events are available.'
+                : 'Regional events require active Premium.'}
+            </p>
           </>
         ) : (
           <p>
-            {account.status === 'loading' ? 'Checking membership…' : 'We couldn’t load your membership.'}
+            {account.status === 'loading'
+              ? 'Checking membership…'
+              : 'We couldn’t load your membership.'}
           </p>
         )}
       </div>
@@ -96,7 +113,9 @@ export function PremiumMembership({
           Check membership status
         </button>
       </div>
-      <p className="premium-membership__feedback" role="status">{paymentMessage}</p>
+      <p className="premium-membership__feedback" role="status">
+        {paymentMessage}
+      </p>
     </section>
   );
 }

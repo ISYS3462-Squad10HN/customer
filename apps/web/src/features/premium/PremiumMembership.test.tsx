@@ -18,7 +18,9 @@ const premium = {
   validUntil: '2027-11-20T09:00:00Z',
 } satisfies Membership;
 
-function renderMembership(props: Partial<ComponentProps<typeof PremiumMembership>> = {}) {
+function renderMembership(
+  props: Partial<ComponentProps<typeof PremiumMembership>> = {},
+) {
   return renderToStaticMarkup(
     <PremiumMembership
       account={{ status: 'ready', membership: standard }}
@@ -43,34 +45,50 @@ test.each([
   ['starting', 'Opening secure checkout'],
   ['pending', 'Waiting for payment confirmation'],
   ['unavailable', 'We couldn’t verify checkout'],
-] as const)('prevents a second checkout while the outcome is %s', (checkout, message) => {
-  const markup = renderMembership({ checkout });
+] as const)(
+  'prevents a second checkout while the outcome is %s',
+  (checkout, message) => {
+    const markup = renderMembership({ checkout });
 
-  expect(markup).toContain(message);
-  expect(markup).toContain('type="button" disabled="">Buy Premium</button>');
-  expect(markup).not.toContain('Regional events are available.');
-});
+    expect(markup).toContain(message);
+    expect(markup).toContain('type="button" disabled="">Buy Premium</button>');
+    expect(markup).not.toContain('Regional events are available.');
+  },
+);
 
 test.each([
   ['declined', 'The payment was declined.'],
   ['cancelled', 'Checkout was cancelled.'],
-] as const)('permits retry after an explicitly %s attempt', (checkout, message) => {
-  const markup = renderMembership({ checkout });
+] as const)(
+  'permits retry after an explicitly %s attempt',
+  (checkout, message) => {
+    const markup = renderMembership({ checkout });
 
-  expect(markup).toContain(message);
-  expect(markup).toContain('type="button">Buy Premium</button>');
-  expect(markup).toContain('Standard membership');
-});
+    expect(markup).toContain(message);
+    expect(markup).toContain('type="button">Buy Premium</button>');
+    expect(markup).toContain('Standard membership');
+  },
+);
 
-test.each(['loading', 'unavailable'] as const)('keeps checkout disabled when membership is %s', (status) => {
-  const markup = renderMembership({ account: { status } });
+test.each(['loading', 'unavailable'] as const)(
+  'keeps checkout disabled when membership is %s',
+  (status) => {
+    const markup = renderMembership({ account: { status } });
 
-  expect(markup).toContain(status === 'loading' ? 'Checking membership' : 'We couldn’t load your membership');
-  expect(markup).toContain('type="button" disabled="">Buy Premium</button>');
-});
+    expect(markup).toContain(
+      status === 'loading'
+        ? 'Checking membership'
+        : 'We couldn’t load your membership',
+    );
+    expect(markup).toContain('type="button" disabled="">Buy Premium</button>');
+  },
+);
 
 test('shows an active Premium period after a confirmed membership read', () => {
-  const markup = renderMembership({ account: { status: 'ready', membership: premium }, checkout: 'pending' });
+  const markup = renderMembership({
+    account: { status: 'ready', membership: premium },
+    checkout: 'pending',
+  });
 
   expect(markup).toContain('Premium valid until');
   expect(markup).toContain('UTC');

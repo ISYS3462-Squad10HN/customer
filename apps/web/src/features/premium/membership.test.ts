@@ -12,26 +12,36 @@ const start = Date.parse(premium.startedAt);
 const end = Date.parse(premium.validUntil);
 
 describe('Premium entitlement display', () => {
-  test.each([start, end - 1])('allows events inside the confirmed period (%s)', (now) => {
-    expect(membershipView(premium, now)).toEqual({
-      tier: 'Premium',
-      expired: false,
-      allowsEvents: true,
-      period: { start, end },
-    });
-  });
+  test.each([start, end - 1])(
+    'allows events inside the confirmed period (%s)',
+    (now) => {
+      expect(membershipView(premium, now)).toEqual({
+        tier: 'Premium',
+        expired: false,
+        allowsEvents: true,
+        period: { start, end },
+      });
+    },
+  );
 
-  test.each([end, end + 1])('restores Standard access at and after expiry (%s)', (now) => {
-    expect(membershipView(premium, now)).toEqual({
-      tier: 'Standard',
-      expired: true,
-      allowsEvents: false,
-      period: { start, end },
-    });
-  });
+  test.each([end, end + 1])(
+    'restores Standard access at and after expiry (%s)',
+    (now) => {
+      expect(membershipView(premium, now)).toEqual({
+        tier: 'Standard',
+        expired: true,
+        allowsEvents: false,
+        period: { start, end },
+      });
+    },
+  );
 
   test('retains expired dates on the Standard snapshot returned by Commerce', () => {
-    const expired: Membership = { ...premium, tier: 'STANDARD', status: 'EXPIRED' };
+    const expired: Membership = {
+      ...premium,
+      tier: 'STANDARD',
+      status: 'EXPIRED',
+    };
 
     expect(membershipView(expired, end + 1)).toEqual({
       tier: 'Standard',
@@ -42,12 +52,17 @@ describe('Premium entitlement display', () => {
   });
 
   test('recognizes a Standard account without a Premium history', () => {
-    expect(membershipView({
-      tier: 'STANDARD',
-      status: 'ACTIVE',
-      startedAt: null,
-      validUntil: null,
-    }, start)).toEqual({
+    expect(
+      membershipView(
+        {
+          tier: 'STANDARD',
+          status: 'ACTIVE',
+          startedAt: null,
+          validUntil: null,
+        },
+        start,
+      ),
+    ).toEqual({
       tier: 'Standard',
       expired: false,
       allowsEvents: false,
@@ -55,9 +70,12 @@ describe('Premium entitlement display', () => {
     });
   });
 
-  test.each([null, 'invalid', premium.startedAt])('rejects an invalid Premium end date (%s)', (validUntil) => {
-    expect(membershipView({ ...premium, validUntil }, start)).toBeNull();
-  });
+  test.each([null, 'invalid', premium.startedAt])(
+    'rejects an invalid Premium end date (%s)',
+    (validUntil) => {
+      expect(membershipView({ ...premium, validUntil }, start)).toBeNull();
+    },
+  );
 
   test('rejects a Premium period that has yet to start', () => {
     expect(membershipView(premium, start - 1)).toBeNull();
