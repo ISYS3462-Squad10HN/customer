@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { BookingGroup } from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { groupLabels } from '../model/bookingStatus';
@@ -38,7 +38,7 @@ function GroupBookings({ group, service, onOpen, onUnauthorized }: { group: Book
     finishPageFocus(document.activeElement, more.current, firstNew, heading.current, hasMore);
     setPendingFrom(null);
   }, [pendingFrom, loading, error, hasMore]);
-  useEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
+  useLayoutEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
   return <section ref={section} className="trips-panel" aria-label={groupLabels[group]} aria-busy={loading}>
     <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>{groupLabels[group]}</h2><button className="rs-button" type="button" aria-disabled={loading && !loadingMore} onClick={() => { if (!loading || loadingMore) { setPendingFrom(null); focusBeforeRefresh(heading.current, refresh); } }}>Refresh bookings</button></div>
     {error && <ReadStatus error={error} retry={() => focusBeforeRefresh(heading.current, retry)} />}
@@ -63,14 +63,60 @@ function GroupBookings({ group, service, onOpen, onUnauthorized }: { group: Book
   </section>;
 }
 
-/** SCAFFOLD [Phong / mpe1903] wire authenticated route; remount on session identity change. */
-export function TripsPage({ service, initialBookingId }: { service: BookingService; initialBookingId?: string }) {
+type TripsScope = {
+  service: BookingService;
+  sessionKey?: string;
+  generation: number;
+};
+
+export function nextTripsScope(
+  previous: TripsScope,
+  service: BookingService,
+  sessionKey?: string,
+): TripsScope {
+  if (previous.service === service && previous.sessionKey === sessionKey)
+    return previous;
+  return { service, sessionKey, generation: previous.generation + 1 };
+}
+
+type TripsPageProps = {
+  service: BookingService;
+  initialBookingId?: string;
+  // A non-secret per-login identity, never a JWE or refresh token.
+  sessionKey?: string;
+};
+
+/** SCAFFOLD [Phong / mpe1903] mount only while signed in, supply session identity
+ * and a stable service; remount the route for a new authenticated deep link.
+ */
+export function TripsPage({ service, initialBookingId, sessionKey }: TripsPageProps) {
+  const [previous, setScope] = useState<TripsScope>({
+    service,
+    sessionKey,
+    generation: 0,
+  });
+  const scope = nextTripsScope(previous, service, sessionKey);
+  if (scope !== previous) setScope(scope);
+  // The keyed subtree clears selection, error and all read state together.
+  // Do not reuse a previous account's deep link on an in-place session change.
+  return (
+    <TripsSession
+      key={scope.generation}
+      service={service}
+      initialBookingId={scope.generation === 0 ? initialBookingId : undefined}
+    />
+  );
+}
+
+function TripsSession({ service, initialBookingId }: TripsPageProps) {
   const [group, setGroup] = useState<BookingGroup>('PENDING_AND_ACTIVE');
   const [selected, setSelected] = useState<string | null>(initialBookingId ?? null);
   const [unauthorized, setUnauthorized] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const onUnauthorized = useCallback(() => {
+    opener.current = null;
+    setSelected(null);
     title.current?.focus();
     setUnauthorized(true);
   }, []);

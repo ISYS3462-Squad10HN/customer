@@ -98,3 +98,58 @@ test('rejects unexpected success codes and oversized pages', async () => {
   const accepted = createBookingService(async () => Response.json(order, { status: 202 }));
   await expect(accepted.detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'invalid' });
 });
+
+test('validates group and cursor before dispatch and rejects empty continuation cursors', async () => {
+  const request = { group: 'PAST', cursor: null, limit: 20, signal } as const;
+  const get = vi.fn(async () => Response.json({ items: [order], nextCursor: '' }));
+  const service = createBookingService(get);
+  await expect(service.list({ ...request, group: 'invalid' as typeof request.group })).rejects.toMatchObject({ kind: 'invalid' });
+  await expect(service.list({ ...request, cursor: '' })).rejects.toMatchObject({ kind: 'invalid' });
+  expect(get).not.toHaveBeenCalled();
+  await expect(service.list(request)).rejects.toMatchObject({ kind: 'invalid' });
+});
+
+test('rejects malformed UUID and currency values with trailing newlines', async () => {
+  const get = vi.fn(async () => Response.json(order));
+  await expect(createBookingService(get).detail(order.bookingId + '\n', signal)).rejects.toMatchObject({ kind: 'invalid' });
+  expect(get).not.toHaveBeenCalled();
+  for (const malformed of [{ ...order, providerId: order.providerId + '\n' }, { ...order, currency: 'KRW\n' }]) {
+    await expect(createBookingService(async () => Response.json(malformed)).detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'invalid' });
+  }
+});
+
+test('rejects non-JSON and redirected success responses', async () => {
+  const redirected = Response.json(order);
+  Object.defineProperty(redirected, 'redirected', { value: true });
+  for (const response of [new Response(JSON.stringify(order)), redirected]) {
+    await expect(createBookingService(async () => response).detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'invalid' });
+  }
+  await expect(createBookingService(async () => new Response('malformed', { headers: { 'content-type': 'application/json' } })).detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'invalid' });
+});
+
+test('aborted reads do not dispatch or return old account responses', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const get = vi.fn(async () => Response.json(order));
+  await expect(createBookingService(get).detail(order.bookingId, controller.signal)).rejects.toMatchObject({ kind: 'unavailable' });
+  expect(get).not.toHaveBeenCalled();
+  const duringRead = new AbortController();
+  const service = createBookingService(async () => {
+    duringRead.abort();
+    return Response.json(order);
+  });
+  await expect(service.detail(order.bookingId, duringRead.signal)).rejects.toMatchObject({ kind: 'unavailable' });
+  const duringParse = new AbortController();
+  const response = Response.json(order);
+  vi.spyOn(response, 'json').mockImplementation(async () => {
+    duringParse.abort();
+    return order;
+  });
+  await expect(createBookingService(async () => response).detail(order.bookingId, duringParse.signal)).rejects.toMatchObject({ kind: 'unavailable' });
+});
+
+test('rejects non-progressing continuation pages without rejecting a valid terminal duplicate', () => {
+  expect(() => mergeBookingPage([order], { items: [order], nextCursor: 'new' }, 'old', [])).toThrow();
+  expect(() => mergeBookingPage([], { items: [], nextCursor: 'new' }, null, [])).toThrow();
+  expect(mergeBookingPage([order], { items: [order], nextCursor: null }, 'old', [])).toEqual([order]);
+});

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { focusBeforeRefresh } from './TripDetails';
 import type { BookingService } from '../services/bookingService';
 import { useRecentOrders } from '../hooks/useBookingRead';
@@ -9,7 +9,7 @@ export function RecentOrderUpdates({ service, onOpen, onUnauthorized }: { servic
   const { value, error, loading, retry } = useRecentOrders(service);
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
-  useEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
+  useLayoutEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
   return <section className="trips-panel" aria-label="Recent order updates" aria-busy={loading}>
     <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>Recent order updates</h2>{service.recent && !loading && !error && <button className="rs-button" type="button" onClick={refresh}>Refresh updates</button>}</div>
     {service.recent && <p>Fixture only. Recent-order discovery is not connected to Commerce.</p>}

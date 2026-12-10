@@ -1,6 +1,6 @@
 /** Use the quoted currency's minor units; the discount is already in the total. */
 export function formatBookingMoney(currency: string, amountMinor: number): string {
-  if (!/^[A-Z]{3}$/.test(currency) || !Number.isSafeInteger(amountMinor) || amountMinor < 0) {
+  if (currency.length !== 3 || !/^[A-Z]{3}$/.test(currency) || !Number.isSafeInteger(amountMinor) || amountMinor < 0) {
     throw new RangeError('Invalid booking money');
   }
   const formatter = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' });

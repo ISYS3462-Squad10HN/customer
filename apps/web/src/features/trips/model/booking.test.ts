@@ -39,3 +39,7 @@ test('review date is informational, not a browser eligibility decision', () => {
   expect(reviewStatus({ ...booking, status: 'CANCELLED_BY_PROVIDER' })).toBe('Review availability not established');
   expect(reviewStatus({ ...booking, reviewId: example.bookingId })).toBe('Review recorded');
 });
+
+test('rejects a currency code containing a trailing newline', () => {
+  expect(() => formatBookingMoney('USD\n', 100)).toThrow(RangeError);
+});

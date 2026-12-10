@@ -4,7 +4,7 @@ import type { Booking } from '../model/booking.types';
 import { TripGroupTabs } from './TripGroupTabs';
 import { TripList } from './TripList';
 import { ReadStatus } from './ReadStatus';
-import { finishPageFocus, TripsPage } from '../pages/TripsPage';
+import { finishPageFocus, nextTripsScope, TripsPage } from '../pages/TripsPage';
 import { createBookingService } from '../services/bookingService';
 
 const order: Booking = {
@@ -84,4 +84,23 @@ test('pagination sends focus to the first new booking only when the paging butto
   finishPageFocus(control, control, undefined, heading, false);
   expect(heading.focus).toHaveBeenCalledTimes(1);
   finishPageFocus(control, control, undefined, null, false);
+});
+
+test('session identity or transport replacement resets the entire view generation', () => {
+  const service = { list: vi.fn(), detail: vi.fn() };
+  const original = { service, sessionKey: 'synthetic-login-a', generation: 0 };
+  expect(nextTripsScope(original, service, original.sessionKey)).toBe(original);
+  const replacement = nextTripsScope(original, service, 'synthetic-login-b');
+  expect(replacement.generation).toBe(1);
+  expect(nextTripsScope(replacement, service, 'synthetic-login-a').generation).toBe(2);
+  expect(nextTripsScope(replacement, { ...service }, replacement.sessionKey).generation).toBe(2);
+});
+
+test('renders untrusted property names as text, without executable markup', () => {
+  const hostile = { ...order, providerName: '<script>bad()</script>', roomName: '<img src=x onerror=bad()>' };
+  const markup = renderToStaticMarkup(<TripList bookings={[hostile]} onOpen={vi.fn()} />);
+  expect(markup).toContain('&lt;script&gt;');
+  expect(markup).toContain('&lt;img');
+  expect(markup).not.toContain('<script>');
+  expect(markup).not.toContain('<img');
 });

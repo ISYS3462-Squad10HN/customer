@@ -67,3 +67,13 @@ test('the details heading stays available during a fresh read without stale orde
   expect(markup).not.toContain(order.bookingId);
   expect(markup).not.toContain('Refresh order status');
 });
+
+test('customer detail retains the CP and owner booking references but omits internal relay and room identifiers', () => {
+  const booking = { ...order, status: 'CONFIRMED' as const, paymentStatus: 'CAPTURED' as const, providerBookingId: '019af234-5100-7000-8d00-000000000099', pmsBookingId: 'synthetic-relay-reference' };
+  vi.mocked(useBookingRead).mockReturnValue({ value: booking, loading: false, error: undefined, retry: vi.fn() });
+  const markup = renderToStaticMarkup(<TripDetails id={booking.bookingId} service={service} onClose={vi.fn()} onUnauthorized={vi.fn()} />);
+  expect(markup).toContain(booking.bookingId);
+  expect(markup).toContain(booking.providerBookingId);
+  expect(markup).not.toContain(booking.pmsBookingId);
+  expect(markup).not.toContain(booking.roomId);
+});
