@@ -83,3 +83,18 @@ test('known unresolved order ignores server-only checkout metadata', async () =>
   }
   expect(get.mock.calls).toEqual([[`/api/bookings/${order.bookingId}`, signal]]);
 });
+
+test('fails closed on gateway refusal without decoding resource details', async () => {
+  const get = vi.fn(async () => Response.json(order, { status: 403 }));
+  const service = createBookingService(get);
+  await expect(service.detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'not-found', message: 'not-found' });
+  await expect(service.list({ group: 'PAST', cursor: null, limit: 20, signal })).rejects.toMatchObject({ kind: 'unauthorized' });
+});
+
+test('rejects unexpected success codes and oversized pages', async () => {
+  const request = { group: 'PAST', cursor: null, limit: 1, signal } as const;
+  const oversized = createBookingService(async () => Response.json({ items: [order, order], nextCursor: null }));
+  await expect(oversized.list(request)).rejects.toMatchObject({ kind: 'invalid' });
+  const accepted = createBookingService(async () => Response.json(order, { status: 202 }));
+  await expect(accepted.detail(order.bookingId, signal)).rejects.toMatchObject({ kind: 'invalid' });
+});

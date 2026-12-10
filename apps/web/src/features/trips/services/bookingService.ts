@@ -61,16 +61,19 @@ export function decodeBooking(value: unknown): Booking {
     reviewEligibleFrom: b.reviewEligibleFrom as Booking['reviewEligibleFrom'], reviewId: b.reviewId as Booking['reviewId'],
     discountAmountMinor: b.discountAmountMinor as Booking['discountAmountMinor'] };
 }
-async function read(get: AuthenticatedGet, path: string, signal: AbortSignal): Promise<unknown> {
+async function read(get: AuthenticatedGet, path: string, signal: AbortSignal, forbidden: 'unauthorized' | 'not-found'): Promise<unknown> {
   let response: Response;
   try { response = await get(path, signal); } catch (error) {
     if (signal.aborted) throw error;
     throw new BookingReadError('unavailable');
   }
   if (response.status === 401) throw new BookingReadError('unauthorized');
+  // A gateway may reject before Commerce maps an unowned order to 404.
+  if (response.status === 403) throw new BookingReadError(forbidden);
   if (response.status === 404) throw new BookingReadError('not-found');
   if (response.status === 400) throw new BookingReadError('invalid');
   if (!response.ok) throw new BookingReadError('unavailable');
+  if (response.status !== 200) throw new BookingReadError('invalid');
   try { return await response.json(); } catch { throw new BookingReadError('invalid'); }
 }
 export function createBookingService(get: AuthenticatedGet): BookingService {
@@ -79,13 +82,13 @@ export function createBookingService(get: AuthenticatedGet): BookingService {
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new BookingReadError('invalid');
       const query = new URLSearchParams({ group, limit: String(limit) });
       if (cursor !== null) query.set('cursor', cursor);
-      const page = record(await read(get, `/api/bookings?${query}`, signal));
-      if (!Array.isArray(page.items) || !(page.nextCursor === null || typeof page.nextCursor === 'string')) throw new BookingReadError('invalid');
+      const page = record(await read(get, `/api/bookings?${query}`, signal, 'unauthorized'));
+      if (!Array.isArray(page.items) || page.items.length > limit || !(page.nextCursor === null || typeof page.nextCursor === 'string')) throw new BookingReadError('invalid');
       return { items: page.items.map(decodeBooking), nextCursor: page.nextCursor };
     },
     async detail(bookingId, signal) {
       if (!id(bookingId)) throw new BookingReadError('invalid');
-      const booking = decodeBooking(await read(get, `/api/bookings/${encodeURIComponent(bookingId)}`, signal));
+      const booking = decodeBooking(await read(get, `/api/bookings/${encodeURIComponent(bookingId)}`, signal, 'not-found'));
       if (booking.bookingId !== bookingId) throw new BookingReadError('invalid');
       return booking;
     },

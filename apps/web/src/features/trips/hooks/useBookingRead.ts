@@ -4,26 +4,54 @@ import type { BookingService } from '../services/bookingService';
 import { errorKind } from './useTrips';
 
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
-type Result<T> = { attempt: number; load: Loader<T>; value?: T; error?: ReturnType<typeof errorKind> };
-function useRead<T>(load: Loader<T> | undefined) {
-  const [attempt, setAttempt] = useState(0);
+type Request<T> = { load: Loader<T> | undefined; scope: unknown; attempt: number };
+type Result<T> = {
+  request: Request<T>;
+  value?: T;
+  error?: ReturnType<typeof errorKind>;
+};
+
+function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
+  const [stored, setRequest] = useState<Request<T>>({ load, scope, attempt: 0 });
   const [result, setResult] = useState<Result<T> | null>(null);
+  // A new source must not resurrect a result from an earlier visit to that source.
+  const request =
+    stored.load === load && stored.scope === scope
+      ? stored
+      : { load, scope, attempt: 0 };
+  if (request !== stored) setRequest(request);
+
   useEffect(() => {
-    if (!load) return;
+    const loader = request.load;
+    if (!loader) return;
     const controller = new AbortController();
     void (async () => {
       try {
-        const value = await load(controller.signal);
-        if (!controller.signal.aborted) setResult({ attempt, load, value });
+        const value = await loader(controller.signal);
+        if (!controller.signal.aborted) setResult({ request, value });
       } catch (error) {
-        if (!controller.signal.aborted) setResult({ attempt, load, error: errorKind(error) });
+        if (!controller.signal.aborted)
+          setResult({ request, error: errorKind(error) });
       }
     })();
     return () => controller.abort();
-  }, [load, attempt]);
-  const current = load && result?.load === load && result.attempt === attempt ? result : null;
-  return { value: current?.value, error: current?.error, loading: Boolean(load) && current === null,
-    retry: () => setAttempt(old => old + 1) };
+  }, [request]);
+  const current = result?.request === request ? result : null;
+  return {
+    value: current?.value,
+    error: current?.error,
+    loading: Boolean(load) && current === null,
+    retry: () =>
+      setRequest((old) =>
+        old === request ? { ...old, attempt: old.attempt + 1 } : old,
+      ),
+  };
 }
-export function useBookingRead(load: (signal: AbortSignal) => Promise<Booking>) { return useRead(load); }
-export function useRecentOrders(service: BookingService) { return useRead(service.recent); }
+
+export function useBookingRead(load: (signal: AbortSignal) => Promise<Booking>) {
+  return useRead(load);
+}
+
+export function useRecentOrders(service: BookingService) {
+  return useRead(service.recent, service);
+}
