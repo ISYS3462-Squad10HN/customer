@@ -89,6 +89,7 @@ public final class ReviewPersistenceChecks {
     invalid(() -> new ReviewContent(CONTENT.scores(), CONTENT.feedback(), "word ".repeat(1001)));
     invalid(() -> new ReviewContent(CONTENT.scores(), CONTENT.feedback(), "bad\u0000text"));
     invalid(() -> new ReviewContent(CONTENT.scores(), CONTENT.feedback(), "\uD800"));
+    exercisePatch(eligible, review);
     var updated = service(eligibleStore, MIDNIGHT.minusSeconds(5)).edit(OWNER, review.reviewId(),
         old -> new ReviewContent(new ReviewScores(3, 4, null, 3), old.feedback(), null));
     check(updated.reviewId().equals(review.reviewId()) && updated.createdAt().equals(review.createdAt()));
@@ -104,6 +105,47 @@ public final class ReviewPersistenceChecks {
     fails(Kind.NOT_FOUND, () -> eligible.delete(OWNER, review.reviewId()));
     check(eligible.list(OWNER, null, 1).items().isEmpty());
     fails(Kind.INELIGIBLE, () -> eligible.create(OWNER, ORDER, CONTENT));
+    eligibleProjection.apply(evidence(5, ReservationStatus.CONFIRMED, true));
+    fails(Kind.CONFLICT, () -> eligible.create(OWNER, ORDER, CONTENT));
+  }
+
+  private void exercisePatch(CustomerReviewService service, Review review) {
+    var original = ReviewContent.from(review);
+    var comment = new HashMap<String, Object>();
+    comment.put("comment", null);
+    check(ReviewEditPatch.from(comment).apply(original).comment() == null);
+    check(ReviewEditPatch.from(Map.of("overall", 1)).apply(original).scores().overall() == 1);
+    check(ReviewEditPatch.from(Map.of("overall", 1)).apply(original).feedback().equals(original.feedback()));
+    var roomEdit = ReviewEditPatch.from(Map.of("subratings", Map.of("room", 4)));
+    check(roomEdit.apply(original).scores().room() == 4);
+    check(roomEdit.apply(original).scores().service() == 4);
+    check(roomEdit.apply(original).scores().friendliness() == null);
+    invalid(() -> ReviewEditPatch.from(Map.of("subratings", Map.of("service", 1))).apply(original));
+    var replacement = ReviewEditPatch.from(Map.of(
+        "subratings", Map.of("service", 1), "feedback", Map.of("service", List.of("SERVICE_SLOW"))));
+    check(replacement.apply(original).feedback().equals(List.of(FeedbackOption.SERVICE_SLOW)));
+    check(ReviewEditPatch.from(Map.of("feedback", Map.of("service", List.of()))).apply(original).feedback().isEmpty());
+    invalid(() -> ReviewEditPatch.from(Map.of()));
+    invalid(() -> ReviewEditPatch.from(Map.of("customerId", OTHER.toString())));
+    invalid(() -> ReviewEditPatch.from(Map.of("providerId", "untrusted")));
+    invalid(() -> ReviewEditPatch.from(Map.of("bookingId", ORDER.toString())));
+    invalid(() -> ReviewEditPatch.from(Map.of("overall", "5")));
+    invalid(() -> ReviewEditPatch.from(Map.of("overall", 6)));
+    invalid(() -> ReviewEditPatch.from(Map.of("subratings", Map.of("overall", 1))));
+    invalid(() -> ReviewEditPatch.from(Map.of("feedback", Map.of("service", List.of("ROOM_CLEAN")))));
+    invalid(() -> ReviewEditPatch.from(Map.of("feedback", Map.of("service", List.of("SECRET_UNKNOWN")))));
+    invalid(() -> ReviewEditPatch.from(Map.of("feedback", Map.of("service", List.of("SERVICE_SLOW", "SERVICE_SLOW")))));
+    fails(Kind.NOT_FOUND, () -> service.edit(OTHER, review.reviewId(), replacement));
+    invalid(() -> service.edit(OWNER, review.reviewId(), ReviewEditPatch.from(Map.of("subratings", Map.of("service", 1)))));
+    check(service.get(OWNER, review.reviewId()).equals(review));
+    var unordered = new ReviewContent(
+        new ReviewScores(5, 4, null, 5),
+        List.of(FeedbackOption.SERVICE_CONVENIENT, FeedbackOption.ROOM_CLEAN), null);
+    check(unordered.feedback().equals(List.of(FeedbackOption.ROOM_CLEAN, FeedbackOption.SERVICE_CONVENIENT)));
+    var mutable = new java.util.ArrayList<>(List.of("SERVICE_FOOD_DELICIOUS"));
+    var immutable = ReviewEditPatch.from(Map.of("feedback", Map.of("service", mutable)));
+    mutable.clear();
+    check(immutable.apply(original).feedback().equals(List.of(FeedbackOption.SERVICE_FOOD_DELICIOUS)));
   }
 
   private static CustomerReviewService service(ReviewShardRepository store, Instant now) {
@@ -159,7 +201,8 @@ public final class ReviewPersistenceChecks {
     }
     @Override public void saveEligibility(ReviewEligibility current) { evidence.put(current.evidence().orderId(), current); }
     @Override public void insert(Review review) {
-      if (active.values().stream().anyMatch(r -> r.orderId().equals(review.orderId()))) throw new ReviewFailure(Kind.CONFLICT);
+      if (active.values().stream().anyMatch(r -> r.orderId().equals(review.orderId()))
+          || archived.values().stream().anyMatch(r -> r.orderId().equals(review.orderId()))) throw new ReviewFailure(Kind.CONFLICT);
       active.put(review.reviewId(), review);
     }
     @Override public Optional<Review> owned(UUID owner, UUID id, boolean lock) {
