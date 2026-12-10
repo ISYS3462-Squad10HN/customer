@@ -4,7 +4,7 @@ import type { Booking } from '../model/booking.types';
 import { TripGroupTabs } from './TripGroupTabs';
 import { TripList } from './TripList';
 import { ReadStatus } from './ReadStatus';
-import { TripsPage } from '../pages/TripsPage';
+import { finishPageFocus, TripsPage } from '../pages/TripsPage';
 import { createBookingService } from '../services/bookingService';
 
 const order: Booking = {
@@ -24,7 +24,8 @@ test('shows a rejected booking and pending refund independently', () => {
   expect(markup).toContain('Rejected by provider');
   expect(markup).toContain('Refund pending');
   expect(markup).toContain('KRW');
-  expect(markup).toContain(order.bookingId);
+  expect(markup).toContain(`aria-label="View order status ${order.bookingId.slice(-8)}"`);
+  expect(markup).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
 });
 test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)('renders safe %s state', error => {
@@ -63,4 +64,24 @@ test('missing or non-owned order shows only the generic unavailable message', ()
   expect(markup).not.toContain(order.bookingId);
   expect(markup).not.toContain('Refund pending');
   expect(markup).not.toContain('>Retry<');
+});
+
+test('pagination sends focus to the first new booking only when the paging button still owns focus', () => {
+  const control = { focus: vi.fn() };
+  const firstNew = { focus: vi.fn() };
+  const heading = { focus: vi.fn() };
+  finishPageFocus(control, control, firstNew, heading, true);
+  finishPageFocus(control, control, firstNew, heading, false);
+  expect(firstNew.focus).toHaveBeenCalledTimes(2);
+  expect(heading.focus).not.toHaveBeenCalled();
+
+  finishPageFocus(heading, control, firstNew, heading, false);
+  finishPageFocus(null, null, firstNew, heading, false);
+  expect(firstNew.focus).toHaveBeenCalledTimes(2);
+
+  finishPageFocus(control, control, undefined, heading, true);
+  expect(heading.focus).not.toHaveBeenCalled();
+  finishPageFocus(control, control, undefined, heading, false);
+  expect(heading.focus).toHaveBeenCalledTimes(1);
+  finishPageFocus(control, control, undefined, null, false);
 });

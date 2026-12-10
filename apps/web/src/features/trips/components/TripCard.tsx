@@ -10,6 +10,6 @@ export function TripCard({ booking, onOpen }: { booking: Booking; onOpen: (id: s
     <td role="cell"><span className="trips-mobile-label" aria-hidden="true">Reservation</span>{bookingLabels[booking.status]}</td>
     <td role="cell"><span className="trips-mobile-label" aria-hidden="true">Payment</span>{paymentLabels[booking.paymentStatus]}</td>
     <td role="cell"><div className="trips-total"><strong>{formatBookingMoney(booking.currency, booking.amountMinor)}</strong><p>{reviewStatus(booking)}</p>
-      <button type="button" className="rs-button" aria-label={`View order ${booking.bookingId}`} onClick={() => onOpen(booking.bookingId)}>View order status</button></div></td>
+      <button type="button" className="rs-button" data-trip-open="" aria-label={`View order status ${booking.bookingId.slice(-8)}`} onClick={() => onOpen(booking.bookingId)}>View order status</button></div></td>
   </tr>;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BookingGroup } from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { groupLabels } from '../model/bookingStatus';
@@ -10,17 +10,56 @@ import { RecentOrderUpdates } from '../components/RecentOrderUpdates';
 import { ReadStatus } from '../components/ReadStatus';
 import '../styles/trips.css';
 
+// Only transfer focus if the user is still on the paging control.
+export function finishPageFocus(
+  active: unknown,
+  control: Pick<HTMLButtonElement, 'focus'> | null,
+  firstNew: Pick<HTMLButtonElement, 'focus'> | undefined,
+  fallback: Pick<HTMLHeadingElement, 'focus'> | null,
+  hasMore: boolean,
+) {
+  if (control && active === control) {
+    if (firstNew) firstNew.focus();
+    else if (!hasMore) fallback?.focus();
+  }
+}
+
 function GroupBookings({ group, service, onOpen, onUnauthorized }: { group: BookingGroup; service: BookingService; onOpen: (id: string) => void; onUnauthorized: () => void }) {
   const { items, error, loading, hasMore, loadingMore, loadMore, retry, refresh } = useTrips(service, group);
   const heading = useRef<HTMLHeadingElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [pendingFrom, setPendingFrom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingFrom === null || loading) return;
+    const firstNew = !error
+      ? section.current?.querySelectorAll<HTMLButtonElement>('button[data-trip-open]')[pendingFrom]
+      : undefined;
+    finishPageFocus(document.activeElement, more.current, firstNew, heading.current, hasMore);
+    setPendingFrom(null);
+  }, [pendingFrom, loading, error, hasMore]);
   useEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
-  return <section className="trips-panel" aria-label={groupLabels[group]} aria-busy={loading}>
-    <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>{groupLabels[group]}</h2><button className="rs-button" type="button" aria-disabled={loading && !loadingMore} onClick={() => { if (!loading || loadingMore) focusBeforeRefresh(heading.current, refresh); }}>Refresh bookings</button></div>
+  return <section ref={section} className="trips-panel" aria-label={groupLabels[group]} aria-busy={loading}>
+    <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>{groupLabels[group]}</h2><button className="rs-button" type="button" aria-disabled={loading && !loadingMore} onClick={() => { if (!loading || loadingMore) { setPendingFrom(null); focusBeforeRefresh(heading.current, refresh); } }}>Refresh bookings</button></div>
     {error && <ReadStatus error={error} retry={() => focusBeforeRefresh(heading.current, retry)} />}
     {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
     {loading && <p role="status">Loading bookings…</p>}
     {!loading && !error && !items.length && <p role="status">No bookings in this group.</p>}
-    {(hasMore || loadingMore) && <button className="rs-button" type="button" aria-disabled={loadingMore} onClick={() => { if (!loadingMore) focusBeforeRefresh(heading.current, loadMore); }}>{loadingMore ? 'Loading more…' : 'Load more'}</button>}
+    {(hasMore || loadingMore || pendingFrom !== null) && (
+      <button
+        ref={more}
+        className="rs-button"
+        type="button"
+        aria-disabled={loadingMore || !hasMore}
+        onClick={() => {
+          if (!hasMore || loadingMore) return;
+          setPendingFrom(items.length);
+          loadMore();
+        }}
+      >
+        {loadingMore ? 'Loading more…' : 'Load more'}
+      </button>
+    )}
   </section>;
 }
 
