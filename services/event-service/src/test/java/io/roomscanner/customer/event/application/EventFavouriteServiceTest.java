@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.roomscanner.customer.event.application.EventFavouriteService.EntitlementUnavailable;
 import io.roomscanner.customer.event.application.EventFavouriteService.Failure;
 import io.roomscanner.customer.event.application.EventFavouriteService.Favourite;
 import io.roomscanner.customer.event.application.EventFavouriteService.Page;
@@ -41,6 +42,8 @@ class EventFavouriteServiceTest {
   private final FixtureStore store = new FixtureStore();
   private final Map<UUID, PremiumPeriod> entitlements =
       new HashMap<>(Map.of(CUSTOMER, new PremiumPeriod(NOW, EXPIRY)));
+  private boolean entitlementUnavailable;
+  private int entitlementLookups;
   private final EventFavouriteService service = at(NOW);
 
   EventFavouriteServiceTest() {
@@ -64,6 +67,47 @@ class EventFavouriteServiceTest {
     assertEquals(1, at(EXPIRY.minusNanos(1)).list(CUSTOMER, null, 10).items().size());
     rejects(Failure.PREMIUM_REQUIRED, () -> at(EXPIRY).save(CUSTOMER, EVENT));
     rejects(Failure.PREMIUM_REQUIRED, () -> at(EXPIRY).list(CUSTOMER, null, 10));
+  }
+
+  @Test
+  void unavailablePremiumEvidencePreventsSavingAndListingWithoutCallingStorage() {
+    entitlementUnavailable = true;
+
+    assertThrows(EntitlementUnavailable.class, () -> service.save(CUSTOMER, EVENT));
+    assertThrows(EntitlementUnavailable.class, () -> service.list(CUSTOMER, null, 10));
+    assertEquals(0, store.saveCalls);
+    assertEquals(0, store.listCalls);
+  }
+
+  @Test
+  void unavailablePremiumEvidenceDefersAReplyUntilTheSameCorrelationCanBeRetried() {
+    service.save(CUSTOMER, EVENT);
+    UUID correlation = store.dispatchSuggestion(CUSTOMER, EVENT);
+    entitlementUnavailable = true;
+
+    assertThrows(
+        EntitlementUnavailable.class, () -> service.eligibleSuggestionRecipient(correlation));
+    assertTrue(store.findCurrentSuggestion(correlation).isPresent());
+
+    entitlementUnavailable = false;
+    assertEquals(Optional.of(CUSTOMER), service.eligibleSuggestionRecipient(correlation));
+    entitlements.remove(CUSTOMER);
+    assertTrue(service.eligibleSuggestionRecipient(correlation).isEmpty());
+  }
+
+  @Test
+  void removalCancelsThePendingJobWithoutLookingUpPremiumDuringAnOutage() {
+    service.save(CUSTOMER, EVENT);
+    UUID correlation = store.dispatchSuggestion(CUSTOMER, EVENT);
+    int lookupsBeforeOutage = entitlementLookups;
+    entitlementUnavailable = true;
+
+    service.remove(CUSTOMER, EVENT);
+    assertTrue(service.eligibleSuggestionRecipient(correlation).isEmpty());
+    assertEquals(lookupsBeforeOutage, entitlementLookups);
+
+    entitlementUnavailable = false;
+    assertTrue(service.list(CUSTOMER, null, 10).items().isEmpty());
   }
 
   @Test
@@ -164,7 +208,11 @@ class EventFavouriteServiceTest {
   private EventFavouriteService at(Instant instant) {
     return new EventFavouriteService(
         store,
-        id -> Optional.ofNullable(entitlements.get(id)),
+        id -> {
+          entitlementLookups++;
+          if (entitlementUnavailable) throw new EntitlementUnavailable();
+          return Optional.ofNullable(entitlements.get(id));
+        },
         UUID::randomUUID,
         Clock.fixed(instant, ZoneOffset.UTC));
   }
@@ -188,10 +236,13 @@ class EventFavouriteServiceTest {
     private final Map<Key, Selection> selections = new HashMap<>();
     private final Map<Key, Job> jobs = new HashMap<>();
     private int planningRequests;
+    private int saveCalls;
+    private int listCalls;
 
     @Override
     public Optional<Favourite> save(
         UUID customerId, UUID eventId, UUID newFavouriteId, Instant now) {
+      saveCalls++;
       RegionalEvent event = events.get(eventId);
       if (event == null || event.deletedAt() != null) return Optional.empty();
 
@@ -219,6 +270,7 @@ class EventFavouriteServiceTest {
 
     @Override
     public Page list(UUID customerId, String cursor, int limit) {
+      listCalls++;
       String prefix = customerId + "/";
       if (cursor != null && !cursor.startsWith(prefix))
         throw new IllegalArgumentException("Invalid cursor");

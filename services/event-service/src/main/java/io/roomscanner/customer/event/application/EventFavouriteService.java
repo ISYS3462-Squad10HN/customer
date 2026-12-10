@@ -32,6 +32,14 @@ public final class EventFavouriteService {
     }
   }
 
+  public static final class EntitlementUnavailable extends RuntimeException {
+    @Serial private static final long serialVersionUID = 1L;
+
+    public EntitlementUnavailable() {
+      super("Premium entitlement could not be verified");
+    }
+  }
+
   public record PremiumPeriod(Instant startsAt, Instant validUntil) {
     private boolean includes(Instant now) {
       return !now.isBefore(startsAt) && now.isBefore(validUntil);
@@ -51,8 +59,14 @@ public final class EventFavouriteService {
 
   @FunctionalInterface
   public interface PremiumEntitlements {
-    // Read the current active-Premium period from the trusted Commerce projection.
-    Optional<PremiumPeriod> find(UUID customerId);
+    /**
+     * Reads the current Premium evidence from Commerce. An empty result confirms the customer has
+     * no Premium period.
+     *
+     * @throws EntitlementUnavailable if Commerce evidence is unavailable or cannot be trusted as
+     *     current
+     */
+    Optional<PremiumPeriod> find(UUID customerId) throws EntitlementUnavailable;
   }
 
   public interface Store {
@@ -87,6 +101,7 @@ public final class EventFavouriteService {
   }
 
   // The inbound adapter supplies the authenticated customer ID from the session.
+  // For save/list, map EntitlementUnavailable to 503 and PREMIUM_REQUIRED to 403.
   public Favourite save(UUID customerId, UUID eventId) {
     requireCustomer(customerId);
     Instant now = clock.instant();
@@ -112,7 +127,12 @@ public final class EventFavouriteService {
     }
   }
 
-  // Resolve the recipient from trusted job state immediately before preparing delivery.
+  /**
+   * Resolves the recipient from trusted job state immediately before preparing delivery. An empty
+   * result is a definitive rejection of this reply.
+   *
+   * @throws EntitlementUnavailable to defer and retry the same reply without completing its job
+   */
   public Optional<UUID> eligibleSuggestionRecipient(UUID correlationId) {
     Optional<SuggestionRecipient> target = store.findCurrentSuggestion(correlationId);
     Instant now = clock.instant();
