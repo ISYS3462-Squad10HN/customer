@@ -39,25 +39,45 @@ type EventSuggestion = {
   providers: readonly SuggestedProvider[];
 };
 
-const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', currencyDisplay: 'code' });
+const usd = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  currencyDisplay: 'code',
+});
 
 function partnerLogo(value: string | null | undefined) {
-  return value?.startsWith('https://') && URL.canParse(value) ? value : undefined;
+  return value?.startsWith('https://') && URL.canParse(value)
+    ? value
+    : undefined;
 }
 
-export function EventSuggestionInbox({ notifications }: { notifications: readonly InboxNotification[] }) {
+export function EventSuggestionInbox({
+  notifications,
+}: {
+  notifications: readonly InboxNotification[];
+}) {
   // Use the current signed-in inbox snapshot. Replayed or overlapping pages may contain the same ID.
   const suggestions = new Map<string, EventSuggestion>();
   for (const { notificationId, type, event, topProviders } of notifications) {
     if (type !== 'EVENT_ROOMS_SUGGESTED' || suggestions.has(notificationId)) {
       continue;
     }
-    if (!event?.name || !event.city || !event.country || !event.cityCode
-        || !/^[A-Z]{2}-[A-Z]{3}$/.test(event.cityCode) || !event.cityCode.startsWith(event.country + '-')) {
+    if (
+      !event?.name ||
+      !event.city ||
+      !event.country ||
+      !event.cityCode ||
+      !/^[A-Z]{2}-[A-Z]{3}$/.test(event.cityCode) ||
+      !event.cityCode.startsWith(event.country + '-')
+    ) {
       continue;
     }
 
-    const query = new URLSearchParams({ city: event.city, country: event.country, cityCode: event.cityCode });
+    const query = new URLSearchParams({
+      city: event.city,
+      country: event.country,
+      cityCode: event.cityCode,
+    });
     suggestions.set(notificationId, {
       eventName: event.name,
       location: event.city + ', ' + event.country,
@@ -79,20 +99,43 @@ export function EventSuggestionInbox({ notifications }: { notifications: readonl
               <article className="event-suggestions__item">
                 <h3>{item.eventName}</h3>
                 <p>{item.location}</p>
-                {item.startDate && <p>Starts <time dateTime={item.startDate}>{item.startDate}</time></p>}
+                {item.startDate && (
+                  <p>
+                    Starts{' '}
+                    <time dateTime={item.startDate}>{item.startDate}</time>
+                  </p>
+                )}
                 {item.providers.length === 0 ? (
-                  <p className="event-suggestions__empty">No providers were available for these event dates.</p>
+                  <p className="event-suggestions__empty">
+                    No providers were available for these event dates.
+                  </p>
                 ) : (
                   <ul className="event-suggestions__providers">
                     {item.providers.map((provider) => {
                       const logo = partnerLogo(provider.logoUrl);
                       return (
                         <li key={provider.providerId}>
-                          {logo && <img src={logo} alt="" width={40} height={40} loading="lazy" referrerPolicy="no-referrer" />}
+                          {logo && (
+                            <img
+                              src={logo}
+                              alt=""
+                              width={40}
+                              height={40}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                            />
+                          )}
                           <h4>{provider.name}</h4>
-                          <p>{provider.accommodationProviderName} · {providerTypes[provider.type]}</p>
+                          <p>
+                            {provider.accommodationProviderName} ·{' '}
+                            {providerTypes[provider.type]}
+                          </p>
                           <p>{usd.format(provider.pricePerNight)} per night</p>
-                          {provider.overallRating !== null && <p>Overall rating {provider.overallRating} out of 5</p>}
+                          {provider.overallRating !== null && (
+                            <p>
+                              Overall rating {provider.overallRating} out of 5
+                            </p>
+                          )}
                         </li>
                       );
                     })}

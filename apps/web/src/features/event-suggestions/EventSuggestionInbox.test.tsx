@@ -29,7 +29,9 @@ const suggestion = {
 } satisfies InboxNotification;
 
 function render(notifications: readonly InboxNotification[]) {
-  return renderToStaticMarkup(<EventSuggestionInbox notifications={notifications} />);
+  return renderToStaticMarkup(
+    <EventSuggestionInbox notifications={notifications} />,
+  );
 }
 
 test('shows event context, the Provider Portal result and a market-specific search link', () => {
@@ -42,8 +44,12 @@ test('shows event context, the Provider Portal result and a market-specific sear
   expect(markup).toContain('USD');
   expect(markup).toContain('52.00');
   expect(markup).toContain('Overall rating 4.9 out of 5');
-  expect(markup).toContain('src="https://cdn.roomscanner.local/logos/prv-11223344.webp"');
-  expect(markup).toContain('href="/search?city=Seoul&amp;country=KR&amp;cityCode=KR-SEL"');
+  expect(markup).toContain(
+    'src="https://cdn.roomscanner.local/logos/prv-11223344.webp"',
+  );
+  expect(markup).toContain(
+    'href="/search?city=Seoul&amp;country=KR&amp;cityCode=KR-SEL"',
+  );
   expect(markup.match(/<h4>/g)).toHaveLength(1);
 });
 
@@ -57,7 +63,9 @@ test('preserves provider order and omits absent ratings and logos', () => {
     overallRating: null,
   };
   const markup = render([{ ...suggestion, topProviders: [hotel, second] }]);
-  expect(markup.indexOf('Riverside Seoul Hotel')).toBeLessThan(markup.indexOf('Garden Resort'));
+  expect(markup.indexOf('Riverside Seoul Hotel')).toBeLessThan(
+    markup.indexOf('Garden Resort'),
+  );
   expect(markup.match(/<h4>/g)).toHaveLength(2);
   expect(markup.match(/Overall rating/g)).toHaveLength(1);
   expect(markup.match(/<img/g)).toHaveLength(1);
@@ -65,13 +73,19 @@ test('preserves provider order and omits absent ratings and logos', () => {
 
 test('keeps the city link when no providers were available', () => {
   const markup = render([{ ...suggestion, topProviders: [] }]);
-  expect(markup).toContain('No providers were available for these event dates.');
+  expect(markup).toContain(
+    'No providers were available for these event dates.',
+  );
   expect(markup).toContain('Search all accommodation in Seoul, KR');
   expect(markup).not.toContain('<h4>');
 });
 
 test('uses the latest inbox snapshot and deduplicates overlapping notification IDs', () => {
-  const markup = render([suggestion, suggestion, { ...suggestion, type: 'BOOKING_CONFIRMED' }]);
+  const markup = render([
+    suggestion,
+    suggestion,
+    { ...suggestion, type: 'BOOKING_CONFIRMED' },
+  ]);
   expect(markup.match(/<article/g)).toHaveLength(1);
   expect(render([])).toContain('No event suggestions yet.');
 });
@@ -89,12 +103,16 @@ test('skips unrelated notifications and event records without a valid market', (
 });
 
 test('encodes display city text in a local search link and omits an unusable logo', () => {
-  const markup = render([{
-    ...suggestion,
-    event: { ...event, city: 'A & B', startDate: undefined },
-    topProviders: [{ ...hotel, logoUrl: 'https://' }],
-  }]);
-  expect(markup).toContain('href="/search?city=A+%26+B&amp;country=KR&amp;cityCode=KR-SEL"');
+  const markup = render([
+    {
+      ...suggestion,
+      event: { ...event, city: 'A & B', startDate: undefined },
+      topProviders: [{ ...hotel, logoUrl: 'https://' }],
+    },
+  ]);
+  expect(markup).toContain(
+    'href="/search?city=A+%26+B&amp;country=KR&amp;cityCode=KR-SEL"',
+  );
   expect(markup).not.toContain('<img');
   expect(markup).not.toContain('<time');
 });
