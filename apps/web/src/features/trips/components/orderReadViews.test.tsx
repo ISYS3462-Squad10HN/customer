@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
-import { TripDetails } from './TripDetails';
+import { focusBeforeRefresh, TripDetails } from './TripDetails';
 import { RecentOrderUpdates } from './RecentOrderUpdates';
 import { useBookingRead, useRecentOrders } from '../hooks/useBookingRead';
 import type { Booking } from '../model/booking.types';
@@ -45,4 +45,23 @@ test('recent fixture results, empty and errors remain distinct', () => {
   const markup = render();
   expect(markup).toContain('Booking information is temporarily unavailable.');
   expect(markup).not.toContain('No recent order updates.');
+});
+
+test('moves focus to the persistent heading before discarding the previous booking', () => {
+  const calls: string[] = [];
+  const heading = { focus: vi.fn(() => { calls.push('focus'); }) };
+  const retry = vi.fn(() => { calls.push('retry'); });
+  focusBeforeRefresh(heading, retry);
+  expect(calls).toEqual(['focus', 'retry']);
+  focusBeforeRefresh(null, retry);
+  expect(retry).toHaveBeenCalledTimes(2);
+});
+
+test('the details heading stays available during a fresh read without stale order data', () => {
+  vi.mocked(useBookingRead).mockReturnValue({ value: undefined, loading: true, error: undefined, retry: vi.fn() });
+  const markup = renderToStaticMarkup(<TripDetails id={order.bookingId} service={service} onClose={vi.fn()} onUnauthorized={vi.fn()} />);
+  expect(markup).toContain('<h2 tabindex="-1">Order details</h2>');
+  expect(markup).toContain('Checking latest order status');
+  expect(markup).not.toContain(order.bookingId);
+  expect(markup).not.toContain('Refresh order status');
 });

@@ -6,16 +6,23 @@ import { reviewStatus } from '../model/bookingStatus';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
 
+// Focus the persistent heading before the read removes a refresh or retry button.
+export function focusBeforeRefresh(heading: Pick<HTMLHeadingElement, 'focus'> | null, retry: () => void) {
+  heading?.focus();
+  retry();
+}
+
 export function TripDetails({ id, service, onClose, onUnauthorized }: { id: string; service: BookingService; onClose: () => void; onUnauthorized: () => void }) {
   const load = useCallback((signal: AbortSignal) => service.detail(id, signal), [service, id]);
   const { value: booking, loading, error, retry } = useBookingRead(load);
   const heading = useRef<HTMLHeadingElement>(null);
+  const refresh = () => focusBeforeRefresh(heading.current, retry);
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => { if (error === 'unauthorized') onUnauthorized(); }, [error, onUnauthorized]);
   return <section className="trips-panel" aria-label="Order details" aria-busy={loading}>
     <div className="trips-heading"><h2 ref={heading} tabIndex={-1}>Order details</h2><button type="button" className="rs-button" onClick={onClose}>Close details</button></div>
     {loading && <p role="status">Checking latest order status…</p>}
-    {error && <ReadStatus error={error} retry={retry} />}
+    {error && <ReadStatus error={error} retry={refresh} />}
     {booking && <>
       <h3>{booking.providerName || 'Accommodation'}</h3><BookingStates booking={booking} />
       <dl className="trips-detail-grid">
@@ -24,7 +31,7 @@ export function TripDetails({ id, service, onClose, onUnauthorized }: { id: stri
         <div><dt>Stay</dt><dd>{booking.checkInDate} to {booking.checkOutDate}</dd></div><div><dt>Guests / rooms</dt><dd>{booking.adults} adults, {booking.children} children / {booking.roomQuantity} rooms</dd></div>
         <div><dt>Total</dt><dd>{formatBookingMoney(booking.currency, booking.amountMinor)}</dd></div><div><dt>Review</dt><dd>{reviewStatus(booking)}</dd></div>
       </dl>
-      <button className="rs-button" type="button" onClick={retry}>Refresh order status</button>
+      <button className="rs-button" type="button" onClick={refresh}>Refresh order status</button>
     </>}
   </section>;
 }
