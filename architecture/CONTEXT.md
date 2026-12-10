@@ -4,8 +4,8 @@ One job: trace a change from its C4 element to the folder, contract and data own
 
 ## Inputs
 
-- Reference: [M2 C4 views](../docs/design/M2-C4-Views.md), [reviewed M1 views](../docs/design/C4-Views.md), [ADR-002 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md) and [reviewed M1 data model](../docs/design/Customer-Data-Model.md). #33 does not add a reviewed M2 Notification data model.
-- Reference: [shared API contract repository](https://github.com/ISYS3462-Group10HN/api-contract). A sibling checkout named api-contract can be used for local drafts. Select the revision before tracing the operation or event.
+- Reference: [M2 C4 views](../docs/design/M2-C4-Views.md), [reviewed M1 views](../docs/design/C4-Views.md), [ADR-002 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md) and [reviewed M1 data model](../docs/design/Customer-Data-Model.md). The M2 Notification scaffold does not establish a reviewed Notification data model.
+- Reference: [shared API contract repository](https://github.com/ISYS3462-Squad10HN/api-contract). A sibling checkout named api-contract can be used for local drafts. Select the revision before tracing the operation or event.
 - Working: the implementation issue and the affected OpenAPI operation, AsyncAPI channel, C4 view and model section.
 
 Do NOT load: every C4 view, or the whole contract. Open the one view and operation the issue touches.
@@ -33,11 +33,11 @@ Deployment: the [five-machine table](../docs/design/M2-C4-Views.md#deployment-ul
 
 ## Design status for the bootstrap
 
-The agreed design is in [PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42) (`docs/design`). The bootstrap already matches it on one Redis per service with a dedicated session store, the Discovery database, Kafka SCRAM over TLS and the five-machine placement. These design elements arrive with their features, not with the bootstrap:
+The agreed design is in [PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42) (`docs/design`). The bootstrap already matches it on one Redis per service with a dedicated session store, the Discovery database, Kafka SCRAM over TLS and the five-machine placement. These design elements arrive with their features, not with the bootstrap:
 
-- Gateway revocation check against the session Redis, failing closed when it is unreachable, and gateway rate limits: [#19](https://github.com/ISYS3462-Group10HN/customer/issues/19).
-- Identity's separate route Redis for email-to-shard lookups: [#19](https://github.com/ISYS3462-Group10HN/customer/issues/19).
-- MinIO avatar storage with short-lived signed links: [#21](https://github.com/ISYS3462-Group10HN/customer/issues/21).
+- Gateway revocation check against the session Redis, failing closed when it is unreachable, and gateway rate limits: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
+- Identity's separate route Redis for email-to-shard lookups: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
+- MinIO avatar storage with short-lived signed links: [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21).
 
 ## Process
 
