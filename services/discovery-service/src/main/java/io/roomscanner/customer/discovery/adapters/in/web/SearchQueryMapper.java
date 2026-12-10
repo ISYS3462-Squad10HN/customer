@@ -13,8 +13,14 @@ public final class SearchQueryMapper {
   private SearchQueryMapper() {}
 
   public static Query map(
-      String city, String country, String cityCode, String q, List<String> categories,
-      List<String> roomTypes, List<String> amenities, Integer limit) {
+      String city,
+      String country,
+      String cityCode,
+      String q,
+      List<String> categories,
+      List<String> roomTypes,
+      List<String> amenities,
+      Integer limit) {
     if (city == null || city.isBlank() || city.length() > 100) {
       throw new IllegalArgumentException("Invalid city");
     }
@@ -33,8 +39,15 @@ public final class SearchQueryMapper {
       throw new IllegalArgumentException("Invalid limit");
     }
     String name = q == null || q.isBlank() ? null : q.strip();
-    return new Query(city.strip(), country, cityCode, name, parse(Category.class, categories),
-        parse(RoomType.class, roomTypes), parse(Amenity.class, amenities), pageSize);
+    return new Query(
+        city.strip(),
+        country,
+        cityCode,
+        name,
+        parse(Category.class, categories),
+        parse(RoomType.class, roomTypes),
+        parse(Amenity.class, amenities),
+        pageSize);
   }
 
   private static <E extends Enum<E>> Set<E> parse(Class<E> type, List<String> values) {

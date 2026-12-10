@@ -52,15 +52,23 @@ public final class SearchProviders {
   }
 
   public enum Category {
-    RESORT, HOTEL, MOTEL_HOSTEL, HOMESTAY
+    RESORT,
+    HOTEL,
+    MOTEL_HOSTEL,
+    HOMESTAY
   }
 
   public enum RoomType {
-    BUNK_BED, SINGLE_TWIN_BED, DOUBLE_BED
+    BUNK_BED,
+    SINGLE_TWIN_BED,
+    DOUBLE_BED
   }
 
   public enum Amenity {
-    FREE_WIFI, KITCHEN, WASHING_MACHINE, PETS_ALLOWED
+    FREE_WIFI,
+    KITCHEN,
+    WASHING_MACHINE,
+    PETS_ALLOWED
   }
 
   /** A failed search is not a successful page with no results. */
