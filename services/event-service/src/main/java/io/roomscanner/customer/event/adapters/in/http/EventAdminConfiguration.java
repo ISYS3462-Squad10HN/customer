@@ -16,10 +16,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "roomscanner.event.admin-http.enabled", havingValue = "true")
 class EventAdminConfiguration {
-    @Bean
-    EventAdministration eventAdministration(DataSource dataSource, MarketDirectory markets) {
-        var transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-        var store = new JdbcEventStore(JdbcClient.create(dataSource), transactions);
-        return new EventAdministration(store, markets, UUID::randomUUID, Clock.systemUTC());
-    }
+  @Bean
+  EventAdministration eventAdministration(DataSource dataSource, MarketDirectory markets) {
+    var transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    var store = new JdbcEventStore(JdbcClient.create(dataSource), transactions);
+    return new EventAdministration(store, markets, UUID::randomUUID, Clock.systemUTC());
+  }
 }
