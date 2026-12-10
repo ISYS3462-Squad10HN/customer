@@ -3,6 +3,7 @@ package io.roomscanner.customer.reviews.application;
 import io.roomscanner.customer.reviews.domain.FeedbackOption;
 import io.roomscanner.customer.reviews.domain.RatingCategory;
 import io.roomscanner.customer.reviews.domain.ReviewScores;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -94,14 +95,21 @@ public final class ReviewEditPatch implements UnaryOperator<ReviewContent> {
   }
 
   private static int score(Object value) {
-    // JSON integer values 1..5 fit int. Do not coerce strings, fractions or null.
-    if (!(value instanceof Integer number)) {
+    // JSON Schema integers include 1.0 and integral exponent notation. Preserve
+    // exact numeric values across parser settings; never coerce text or round.
+    if (!(value instanceof Number number)) {
       throw new Malformed();
     }
-    if (number < 1 || number > 5) {
+    final int result;
+    try {
+      result = new BigDecimal(number.toString()).intValueExact();
+    } catch (NumberFormatException | ArithmeticException invalid) {
+      throw new Malformed();
+    }
+    if (result < 1 || result > 5) {
       throw new IllegalArgumentException("Rating must be between 1 and 5");
     }
-    return number;
+    return result;
   }
 
   private static List<FeedbackOption> options(RatingCategory category, Object value) {

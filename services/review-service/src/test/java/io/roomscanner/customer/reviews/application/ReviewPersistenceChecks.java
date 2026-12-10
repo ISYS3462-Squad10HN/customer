@@ -117,7 +117,7 @@ public final class ReviewPersistenceChecks {
     check(eligible.list(OWNER, null, 1).items().isEmpty());
     fails(Kind.INELIGIBLE, () -> eligible.create(OWNER, ORDER, CONTENT));
     eligibleProjection.apply(evidence(5, ReservationStatus.CONFIRMED, true));
-    fails(Kind.CONFLICT, () -> eligible.create(OWNER, ORDER, CONTENT));
+    fails(Kind.UNAVAILABLE, () -> eligible.create(OWNER, ORDER, CONTENT));
   }
 
   private void exerciseIndexDelivery() {

@@ -43,7 +43,20 @@ public record ReviewEligibility(BookingEligibilityEvidence evidence, boolean con
       // Contradictory data at the same revision is unsafe until reconciled.
       return new ReviewEligibility(evidence, true);
     }
+    // A committed rejection/cancellation closes this order. A higher counter
+    // cannot by itself authorize reopening it. Keep the terminal evidence and
+    // quarantine contradictory nonterminal snapshots until reconciled.
+    if (terminal(evidence.reservationStatus()) && !terminal(incoming.reservationStatus())) {
+      return new ReviewEligibility(evidence, true);
+    }
     return initial(incoming);
+  }
+
+  private static boolean terminal(BookingEligibilityEvidence.ReservationStatus status) {
+    return switch (status) {
+      case REJECTED, CANCELLED_BY_CUSTOMER, CANCELLED_BY_PROVIDER -> true;
+      default -> false;
+    };
   }
 
   /**
