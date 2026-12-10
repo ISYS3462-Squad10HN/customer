@@ -81,7 +81,8 @@ public final class CustomerReviewService {
           var content = Objects.requireNonNull(patch.apply(ReviewContent.from(existing)));
           var changedAt = notBefore(timestamp(), existing.updatedAt());
           var updated =
-              existing.withContent(content.scores(), content.feedback(), content.comment(), changedAt);
+              existing.withContent(
+                  content.scores(), content.feedback(), content.comment(), changedAt);
           tx.replace(updated);
           return updated;
         });

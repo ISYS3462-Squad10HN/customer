@@ -23,8 +23,9 @@ public final class JdbcCustomerReviewIndex {
     Objects.requireNonNull(customerId);
     Objects.requireNonNull(reviewId);
     try (var connection = source.getConnection();
-        var statement = connection.prepareStatement(
-            "SELECT shard_id FROM customer_review_index WHERE customer_id = ? AND review_id = ? AND revision = 1")) {
+        var statement =
+            connection.prepareStatement(
+                "SELECT shard_id FROM customer_review_index WHERE customer_id = ? AND review_id = ? AND revision = 1")) {
       statement.setQueryTimeout(5);
       statement.setObject(1, customerId);
       statement.setObject(2, reviewId);
@@ -37,12 +38,15 @@ public final class JdbcCustomerReviewIndex {
   }
 
   public void apply(String shardId, IndexChange change) {
-    if (shardId == null || shardId.isBlank() || (change.revision() != 1 && change.revision() != 2)) {
+    if (shardId == null
+        || shardId.isBlank()
+        || (change.revision() != 1 && change.revision() != 2)) {
       throw new IllegalArgumentException("Invalid index change");
     }
     try (var connection = source.getConnection();
-        var statement = connection.prepareStatement(
-            """
+        var statement =
+            connection.prepareStatement(
+                """
             INSERT INTO customer_review_index AS existing
                 (review_id, customer_id, provider_id, shard_id, created_at, revision)
             VALUES (?, ?, ?, ?, ?, ?)

@@ -104,9 +104,10 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
     var array = result.getArray("feedback_codes");
     List<FeedbackOption> feedback;
     try {
-      feedback = Arrays.stream((Object[]) array.getArray())
-          .map(code -> FeedbackOption.valueOf(code.toString()))
-          .toList();
+      feedback =
+          Arrays.stream((Object[]) array.getArray())
+              .map(code -> FeedbackOption.valueOf(code.toString()))
+              .toList();
     } finally {
       array.free();
     }
@@ -195,8 +196,13 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
               reservation_status, eligible_from, property_time_zone)
           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING
           """,
-          evidence.orderId(), evidence.customerId(), evidence.providerId(), evidence.appliedRevision(),
-          evidence.reservationStatus().name(), evidence.eligibleFrom(), zone(evidence));
+          evidence.orderId(),
+          evidence.customerId(),
+          evidence.providerId(),
+          evidence.appliedRevision(),
+          evidence.reservationStatus().name(),
+          evidence.eligibleFrom(),
+          zone(evidence));
       return eligibility(evidence.orderId(), true)
           .orElseThrow(() -> new ReviewFailure(Kind.UNAVAILABLE));
     }
@@ -208,15 +214,21 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
     @Override
     public void saveEligibility(ReviewEligibility projection) {
       var evidence = projection.evidence();
-      one(execute(
-          """
+      one(
+          execute(
+              """
           UPDATE review_eligibility SET reservation_revision = ?, reservation_status = ?,
               eligible_from = ?, property_time_zone = ?, conflicting_revision = ?
           WHERE order_id = ? AND customer_id = ? AND provider_id = ?
           """,
-          evidence.appliedRevision(), evidence.reservationStatus().name(), evidence.eligibleFrom(),
-          zone(evidence), projection.conflictingRevision(), evidence.orderId(), evidence.customerId(),
-          evidence.providerId()));
+              evidence.appliedRevision(),
+              evidence.reservationStatus().name(),
+              evidence.eligibleFrom(),
+              zone(evidence),
+              projection.conflictingRevision(),
+              evidence.orderId(),
+              evidence.customerId(),
+              evidence.providerId()));
     }
 
     @Override
@@ -224,27 +236,41 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
       var scores = review.scores();
       // The application holds the order's projection row lock, shared with projection writers.
       // Until re-review policy is agreed, an archived order also conflicts.
-      int inserted = execute(
-          """
+      int inserted =
+          execute(
+              """
           INSERT INTO review (review_id, order_id, provider_id, customer_id, overall, service,
               friendliness, room, comment, created_at, updated_at)
           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE NOT EXISTS (SELECT 1 FROM review_archive WHERE order_id = ?)
           ON CONFLICT (order_id) DO NOTHING
           """,
-          review.reviewId(), review.orderId(), review.providerId(), review.customerId(),
-          scores.overall(), scores.service(), scores.friendliness(), scores.room(), review.comment(),
-          utc(review.createdAt()), utc(review.updatedAt()), review.orderId());
+              review.reviewId(),
+              review.orderId(),
+              review.providerId(),
+              review.customerId(),
+              scores.overall(),
+              scores.service(),
+              scores.friendliness(),
+              scores.room(),
+              review.comment(),
+              utc(review.createdAt()),
+              utc(review.updatedAt()),
+              review.orderId());
       if (inserted == 0) {
         throw new ReviewFailure(Kind.CONFLICT);
       }
       saveFeedback(review);
-      one(execute(
-          """
+      one(
+          execute(
+              """
           INSERT INTO review_index_change (review_id, customer_id, provider_id, created_at, revision)
           VALUES (?, ?, ?, ?, 1)
           """,
-          review.reviewId(), review.customerId(), review.providerId(), utc(review.createdAt())));
+              review.reviewId(),
+              review.customerId(),
+              review.providerId(),
+              utc(review.createdAt())));
     }
 
     private void saveFeedback(Review review) {
@@ -256,32 +282,52 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
     @Override
     public Optional<Review> owned(UUID customerId, UUID reviewId, boolean lock) {
       // Lock in a separate statement so READ COMMITTED re-reads feedback after a concurrent edit.
-      if (lock && query("SELECT review_id FROM review WHERE customer_id = ? AND review_id = ? FOR UPDATE",
-          result -> uuid(result, "review_id"), customerId, reviewId).isEmpty()) {
+      if (lock
+          && query(
+                  "SELECT review_id FROM review WHERE customer_id = ? AND review_id = ? FOR UPDATE",
+                  result -> uuid(result, "review_id"),
+                  customerId,
+                  reviewId)
+              .isEmpty()) {
         return Optional.empty();
       }
-      return query(REVIEW_SELECT + " WHERE r.customer_id = ? AND r.review_id = ?",
-          JdbcReviewShardRepository::review, customerId, reviewId).stream().findFirst();
+      return query(
+              REVIEW_SELECT + " WHERE r.customer_id = ? AND r.review_id = ?",
+              JdbcReviewShardRepository::review,
+              customerId,
+              reviewId)
+          .stream()
+          .findFirst();
     }
 
     @Override
     public void replace(Review review) {
       var scores = review.scores();
-      one(execute(
-          """
+      one(
+          execute(
+              """
           UPDATE review SET overall = ?, service = ?, friendliness = ?, room = ?, comment = ?,
               updated_at = ? WHERE review_id = ? AND customer_id = ? AND order_id = ? AND provider_id = ?
           """,
-          scores.overall(), scores.service(), scores.friendliness(), scores.room(), review.comment(),
-          utc(review.updatedAt()), review.reviewId(), review.customerId(), review.orderId(), review.providerId()));
+              scores.overall(),
+              scores.service(),
+              scores.friendliness(),
+              scores.room(),
+              review.comment(),
+              utc(review.updatedAt()),
+              review.reviewId(),
+              review.customerId(),
+              review.orderId(),
+              review.providerId()));
       execute("DELETE FROM review_feedback WHERE review_id = ?", review.reviewId());
       saveFeedback(review);
     }
 
     @Override
     public void archive(Review review, Instant archivedAt) {
-      one(execute(
-          """
+      one(
+          execute(
+              """
           INSERT INTO review_archive (review_id, order_id, provider_id, customer_id, snapshot, archived_at)
           SELECT r.review_id, r.order_id, r.provider_id, r.customer_id,
               to_jsonb(r) || jsonb_build_object('feedback', COALESCE(
@@ -289,11 +335,18 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
                    FROM review_feedback f WHERE f.review_id = r.review_id), '[]'::jsonb)), ?
           FROM review r WHERE r.review_id = ? AND r.customer_id = ?
           """,
-          utc(archivedAt), review.reviewId(), review.customerId()));
-      one(execute("DELETE FROM review WHERE review_id = ? AND customer_id = ?",
-          review.reviewId(), review.customerId()));
-      one(execute("UPDATE review_index_change SET revision = 2 WHERE review_id = ? AND revision = 1",
-          review.reviewId()));
+              utc(archivedAt),
+              review.reviewId(),
+              review.customerId()));
+      one(
+          execute(
+              "DELETE FROM review WHERE review_id = ? AND customer_id = ?",
+              review.reviewId(),
+              review.customerId()));
+      one(
+          execute(
+              "UPDATE review_index_change SET revision = 2 WHERE review_id = ? AND revision = 1",
+              review.reviewId()));
     }
 
     @Override
@@ -302,11 +355,22 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
         throw new IllegalArgumentException("Invalid page limit");
       }
       String sort = " ORDER BY r.created_at DESC, r.review_id DESC LIMIT ?";
-      List<Review> rows = cursor == null
-          ? query(REVIEW_SELECT + " WHERE r.customer_id = ?" + sort,
-              JdbcReviewShardRepository::review, customerId, limit + 1)
-          : query(REVIEW_SELECT + " WHERE r.customer_id = ? AND (r.created_at, r.review_id) < (?, ?)" + sort,
-              JdbcReviewShardRepository::review, customerId, utc(cursor.createdAt()), cursor.reviewId(), limit + 1);
+      List<Review> rows =
+          cursor == null
+              ? query(
+                  REVIEW_SELECT + " WHERE r.customer_id = ?" + sort,
+                  JdbcReviewShardRepository::review,
+                  customerId,
+                  limit + 1)
+              : query(
+                  REVIEW_SELECT
+                      + " WHERE r.customer_id = ? AND (r.created_at, r.review_id) < (?, ?)"
+                      + sort,
+                  JdbcReviewShardRepository::review,
+                  customerId,
+                  utc(cursor.createdAt()),
+                  cursor.reviewId(),
+                  limit + 1);
       if (rows.size() <= limit) {
         return new Page(rows, null);
       }
@@ -316,8 +380,10 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
 
     @Override
     public List<Review> activeForProvider(String providerId) {
-      return query(REVIEW_SELECT + " WHERE r.provider_id = ? ORDER BY r.created_at DESC, r.review_id DESC",
-          JdbcReviewShardRepository::review, providerId);
+      return query(
+          REVIEW_SELECT + " WHERE r.provider_id = ? ORDER BY r.created_at DESC, r.review_id DESC",
+          JdbcReviewShardRepository::review,
+          providerId);
     }
 
     @Override
@@ -325,9 +391,16 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
       if (limit < 1 || limit > 100) {
         throw new IllegalArgumentException("Invalid index batch limit");
       }
-      return query("SELECT * FROM review_index_change WHERE delivered_revision < revision ORDER BY review_id LIMIT ?",
-          row -> new IndexChange(uuid(row, "review_id"), uuid(row, "customer_id"),
-              row.getString("provider_id"), instant(row, "created_at"), row.getInt("revision")), limit);
+      return query(
+          "SELECT * FROM review_index_change WHERE delivered_revision < revision ORDER BY review_id LIMIT ?",
+          row ->
+              new IndexChange(
+                  uuid(row, "review_id"),
+                  uuid(row, "customer_id"),
+                  row.getString("provider_id"),
+                  instant(row, "created_at"),
+                  row.getInt("revision")),
+          limit);
     }
 
     @Override
@@ -336,8 +409,12 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
         throw new IllegalArgumentException("Invalid index revision");
       }
       // If archive superseded a create delivery, leave the new revision pending.
-      execute("UPDATE review_index_change SET delivered_revision = ? WHERE review_id = ? AND revision = ? AND delivered_revision < ?",
-          revision, reviewId, revision, revision);
+      execute(
+          "UPDATE review_index_change SET delivered_revision = ? WHERE review_id = ? AND revision = ? AND delivered_revision < ?",
+          revision,
+          reviewId,
+          revision,
+          revision);
     }
   }
 }

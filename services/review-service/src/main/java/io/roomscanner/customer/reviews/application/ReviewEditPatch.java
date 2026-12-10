@@ -45,7 +45,10 @@ public final class ReviewEditPatch implements UnaryOperator<ReviewContent> {
    * enforce a bounded request size before calling this method.
    */
   public static ReviewEditPatch from(Map<?, ?> fields) {
-    if (fields == null || fields.isEmpty() || fields.keySet().stream().anyMatch(key -> !(key instanceof String name) || !FIELDS.contains(name))) {
+    if (fields == null
+        || fields.isEmpty()
+        || fields.keySet().stream()
+            .anyMatch(key -> !(key instanceof String name) || !FIELDS.contains(name))) {
       throw new Malformed();
     }
     Integer overall = fields.containsKey("overall") ? score(fields.get("overall")) : null;
