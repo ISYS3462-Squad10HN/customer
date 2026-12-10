@@ -17,15 +17,24 @@ public final class ReviewIndexDelivery {
 
   public int deliver(int limit) {
     var pending = shard.transaction(tx -> tx.pendingIndexChanges(limit));
+    ReviewFailure firstFailure = null;
     for (IndexChange change : pending) {
-      // Never acknowledge before the independent index commit succeeds.
-      index.accept(change);
-      shard.transaction(
-          tx -> {
-            tx.acknowledgeIndexChange(change.reviewId(), change.revision());
-            return null;
-          });
+      try {
+        // Never acknowledge before the independent index commit succeeds.
+        index.accept(change);
+        shard.transaction(
+            tx -> {
+              tx.acknowledgeIndexChange(change.reviewId(), change.revision());
+              return null;
+            });
+      } catch (ReviewFailure failure) {
+        // Leave the failed revision pending, but allow independent entries in
+        // this bounded batch to progress. Surface the failure to the scheduler.
+        if (firstFailure == null) firstFailure = failure;
+        else if (firstFailure != failure) firstFailure.addSuppressed(failure);
+      }
     }
+    if (firstFailure != null) throw firstFailure;
     return pending.size();
   }
 }
