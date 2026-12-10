@@ -23,6 +23,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -313,8 +314,22 @@ final class PostgresReviewPersistenceChecks {
   private record TestSource(String schema) implements DataSource {
     private Connection raw() throws SQLException {
       String url = System.getenv("REVIEW_TEST_JDBC_URL");
-      if (url == null || url.isBlank()) throw new IllegalStateException("Disposable JDBC URL required");
-      return DriverManager.getConnection(url, System.getenv("REVIEW_TEST_JDBC_USER"), System.getenv("REVIEW_TEST_JDBC_PASSWORD"));
+      // Require a disposable, dedicated local database, not an arbitrary JDBC target.
+      // Do not accept query options that could override connection parameters.
+      if (url == null || !url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/review_test")) {
+        throw new IllegalStateException("Use a dedicated loopback review_test database with an explicit port");
+      }
+      String user = System.getenv("REVIEW_TEST_JDBC_USER");
+      String password = System.getenv("REVIEW_TEST_JDBC_PASSWORD");
+      if (!"review_test".equals(user) || password == null || password.isBlank()) {
+        throw new IllegalStateException("Use the dedicated review_test role and a test-only password");
+      }
+      var properties = new Properties();
+      properties.setProperty("user", user);
+      properties.setProperty("password", password);
+      properties.setProperty("connectTimeout", "5");
+      properties.setProperty("socketTimeout", "15");
+      return DriverManager.getConnection(url, properties);
     }
     void create(String resource) throws Exception {
       try (var connection = raw(); var statement = connection.createStatement()) {
@@ -333,8 +348,17 @@ final class PostgresReviewPersistenceChecks {
     }
     @Override public Connection getConnection() throws SQLException {
       var connection = raw();
-      try { connection.setSchema(schema); return connection; }
-      catch (SQLException failure) { connection.close(); throw failure; }
+      try {
+        connection.setSchema(schema);
+        try (var statement = connection.createStatement()) {
+          statement.execute("SET statement_timeout = '10s'");
+          statement.execute("SET lock_timeout = '3s'");
+        }
+        return connection;
+      } catch (SQLException failure) {
+        try { connection.close(); } catch (SQLException close) { failure.addSuppressed(close); }
+        throw failure;
+      }
     }
     @Override public Connection getConnection(String user, String password) throws SQLException {
       throw new SQLFeatureNotSupportedException();

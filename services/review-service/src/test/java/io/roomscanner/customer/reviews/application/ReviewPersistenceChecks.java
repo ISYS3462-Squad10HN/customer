@@ -43,6 +43,7 @@ public final class ReviewPersistenceChecks {
   }
 
   private void exercise() {
+    exerciseIndexDelivery();
     var store = new FakeShard();
     var projection = new ReviewEligibilityProjectionService(store);
     var service = service(store, MIDNIGHT);
@@ -107,6 +108,37 @@ public final class ReviewPersistenceChecks {
     fails(Kind.INELIGIBLE, () -> eligible.create(OWNER, ORDER, CONTENT));
     eligibleProjection.apply(evidence(5, ReservationStatus.CONFIRMED, true));
     fails(Kind.CONFLICT, () -> eligible.create(OWNER, ORDER, CONTENT));
+  }
+
+  private void exerciseIndexDelivery() {
+    var store = new FakeShard();
+    var id = UUID.randomUUID();
+    var change = new ReviewShardRepository.IndexChange(id, OWNER, PROVIDER, MIDNIGHT, 1);
+    store.pending = List.of(change);
+    var delivered = new java.util.ArrayList<ReviewShardRepository.IndexChange>();
+    var failing = new ReviewIndexDelivery(store, item -> { throw new ReviewFailure(Kind.UNAVAILABLE); });
+    fails(Kind.UNAVAILABLE, () -> failing.deliver(1));
+    check(store.pending.equals(List.of(change)));
+    check(store.acknowledged == 0);
+    var retry = new ReviewIndexDelivery(store, delivered::add);
+    store.failAcknowledgement = true;
+    fails(Kind.UNAVAILABLE, () -> retry.deliver(1));
+    check(store.pending.equals(List.of(change)));
+    check(delivered.equals(List.of(change)));
+    store.failAcknowledgement = false;
+    check(retry.deliver(1) == 1);
+    check(delivered.equals(List.of(change, change)));
+    check(store.acknowledged == 1);
+    check(retry.deliver(1) == 0);
+    // The archive can supersede an in-flight creation delivery.
+    store.pending = List.of(change);
+    var archive = new ReviewShardRepository.IndexChange(id, OWNER, PROVIDER, MIDNIGHT, 2);
+    var raced = new ReviewIndexDelivery(store, item -> store.pending = List.of(archive));
+    check(raced.deliver(1) == 1);
+    check(store.pending.equals(List.of(archive)));
+    check(retry.deliver(1) == 1);
+    check(store.pending.isEmpty());
+    check(delivered.getLast().revision() == 2);
   }
 
   private void exercisePatch(CustomerReviewService service, Review review) {
@@ -185,6 +217,9 @@ public final class ReviewPersistenceChecks {
     private final Map<UUID, Review> active = new HashMap<>();
     private final Map<UUID, Review> archived = new HashMap<>();
     private Runnable afterNextTransaction;
+    private List<IndexChange> pending = List.of();
+    private boolean failAcknowledgement;
+    private int acknowledged;
 
     @Override public <T> T transaction(Function<Session, T> action) {
       T result = action.apply(this);
@@ -216,7 +251,13 @@ public final class ReviewPersistenceChecks {
     @Override public List<Review> activeForProvider(String provider) {
       return active.values().stream().filter(r -> r.providerId().equals(provider)).toList();
     }
-    @Override public List<IndexChange> pendingIndexChanges(int limit) { return List.of(); }
-    @Override public void acknowledgeIndexChange(UUID id, int revision) { throw new UnsupportedOperationException(); }
+    @Override public List<IndexChange> pendingIndexChanges(int limit) { return pending.stream().limit(limit).toList(); }
+    @Override public void acknowledgeIndexChange(UUID id, int revision) {
+      if (failAcknowledgement) throw new ReviewFailure(Kind.UNAVAILABLE);
+      var remaining = pending.stream()
+          .filter(change -> !change.reviewId().equals(id) || change.revision() != revision).toList();
+      acknowledged += pending.size() - remaining.size();
+      pending = remaining;
+    }
   }
 }
