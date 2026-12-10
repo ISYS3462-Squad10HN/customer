@@ -91,6 +91,12 @@ public final class CustomerReviewService {
     requireCustomer(customerId);
     repository.transaction(
         tx -> {
+          // Match create/projection lock order: eligibility first, then active review.
+          // Otherwise an insert could race the archive/delete and miss its tombstone.
+          var observed = requireOwned(tx.owned(customerId, reviewId, false));
+          if (tx.eligibility(observed.orderId(), true).isEmpty()) {
+            throw new ReviewFailure(Kind.UNAVAILABLE);
+          }
           var existing = requireOwned(tx.owned(customerId, reviewId, true));
           tx.archive(existing, notBefore(timestamp(), existing.updatedAt()));
           return null;
