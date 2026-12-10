@@ -1,11 +1,271 @@
-export function App() {
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { ComponentType, ReactNode, Ref } from 'react';
+import {
+  browserHref,
+  followPortalLink,
+  navigate,
+  subscribeToNavigation,
+} from './navigation';
+import {
+  afterSignIn,
+  matchPortalRoute,
+  primaryNavigation,
+  readPortalUrl,
+  routeAccess,
+  signInHref,
+} from './routes';
+import type { PortalRoute, PortalSession, RouteId } from './routes';
+
+const guest: PortalSession = { status: 'signed-out' };
+
+export type PortalPageProps = { href: string; navigate: typeof navigate };
+export type PortalPages = Partial<
+  Record<RouteId, ComponentType<PortalPageProps>>
+>;
+
+type AppProps = {
+  pages?: PortalPages;
+  session?: PortalSession;
+  retrySession?: () => void;
+};
+
+function PortalLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <main className="portal">
-      <p className="portal__brand">RoomScanner</p>
-      <h1>Customer Portal</h1>
-      <p className="portal__summary">
-        Accommodation search and booking for Japan and South Korea.
-      </p>
-    </main>
+    <a href={href} onClick={(event) => followPortalLink(event, href)}>
+      {children}
+    </a>
+  );
+}
+
+function AccountLinks({ admin }: { admin: boolean }) {
+  return (
+    <section className="portal-page">
+      <h1>Account</h1>
+      <ul className="portal-account-links">
+        <li>
+          <PortalLink href="/account/profile">Profile</PortalLink>
+        </li>
+        <li>
+          <PortalLink href="/account/premium">Premium membership</PortalLink>
+        </li>
+        <li>
+          <PortalLink href="/account/reviews">My reviews</PortalLink>
+        </li>
+        {admin && (
+          <li>
+            <PortalLink href="/admin/events">Manage regional events</PortalLink>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+function PortalNotice({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="portal-page">
+      <h1>{title}</h1>
+      {children}
+    </section>
+  );
+}
+
+function RouteContent({
+  route,
+  href,
+  pages,
+  session,
+  retrySession,
+}: AppProps & { route?: PortalRoute; href: string; session: PortalSession }) {
+  if (!route) {
+    return (
+      <PortalNotice title="Page not found">
+        <p>
+          Check the address or{' '}
+          <PortalLink href="/search">go to Search</PortalLink>.
+        </p>
+      </PortalNotice>
+    );
+  }
+
+  const access = routeAccess(route, session);
+  if (access === 'signed-out') {
+    return (
+      <PortalNotice title={route.title}>
+        <p>
+          <PortalLink href={signInHref(href)}>Sign in</PortalLink> to continue.
+        </p>
+      </PortalNotice>
+    );
+  }
+  if (access === 'checking') {
+    return (
+      <PortalNotice title={route.title}>
+        <p role="status">Checking your session…</p>
+      </PortalNotice>
+    );
+  }
+  if (access === 'unavailable') {
+    return (
+      <PortalNotice title={route.title}>
+        <p role="status">
+          Your session could not be checked. Try again or{' '}
+          <PortalLink href="/search">go to Search</PortalLink>.
+        </p>
+        {retrySession && (
+          <button className="rs-button" type="button" onClick={retrySession}>
+            Retry session check
+          </button>
+        )}
+      </PortalNotice>
+    );
+  }
+  if (access === 'forbidden') {
+    return (
+      <PortalNotice title="Access denied">
+        <p>
+          This page requires an administrator account.{' '}
+          <PortalLink href="/account">Go to Account</PortalLink>.
+        </p>
+      </PortalNotice>
+    );
+  }
+  if (access === 'premium-required') {
+    return (
+      <PortalNotice title={route.title}>
+        <p>
+          This page requires active Premium.{' '}
+          <PortalLink href="/account/premium">View membership</PortalLink>.
+        </p>
+      </PortalNotice>
+    );
+  }
+
+  const Page = pages?.[route.id];
+  if (Page) return <Page href={href} navigate={navigate} />;
+  if (route.id === 'account' && session.status === 'signed-in') {
+    return <AccountLinks admin={session.admin} />;
+  }
+  if (route.id === 'home') {
+    return (
+      <PortalNotice title="Customer Portal">
+        <p>Accommodation search and booking for Japan and South Korea.</p>
+      </PortalNotice>
+    );
+  }
+  return (
+    <PortalNotice title={route.title}>
+      <p>This page is currently unavailable.</p>
+    </PortalNotice>
+  );
+}
+
+export function PortalLayout({
+  href,
+  route,
+  mainRef,
+  session = guest,
+  pages,
+  retrySession,
+}: AppProps & {
+  href: string;
+  route?: PortalRoute;
+  mainRef?: Ref<HTMLElement>;
+}) {
+  const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
+  return (
+    <>
+      <a className="portal-skip-link" href="#portal-content">
+        Skip to main content
+      </a>
+      <header className="portal-header">
+        <div className="portal-header__inner">
+          <div className="portal-brand">
+            <PortalLink href="/">RoomScanner</PortalLink>
+          </div>
+          <nav className="portal-nav" aria-label="Primary">
+            <ul>
+              {primaryNavigation.map((item) => {
+                const current = route?.section === item.id;
+                return (
+                  <li key={item.id}>
+                    <a
+                      href={item.href}
+                      aria-current={
+                        current
+                          ? pathname === item.href
+                            ? 'page'
+                            : 'location'
+                          : undefined
+                      }
+                      onClick={(event) => followPortalLink(event, item.href)}
+                    >
+                      {item.label}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        </div>
+      </header>
+      <main
+        className="portal-main"
+        id="portal-content"
+        ref={mainRef}
+        tabIndex={-1}
+      >
+        <RouteContent
+          href={href}
+          route={route}
+          pages={pages}
+          session={session}
+          retrySession={retrySession}
+        />
+      </main>
+    </>
+  );
+}
+
+export function App({ pages, session = guest, retrySession }: AppProps = {}) {
+  const href = useSyncExternalStore(
+    subscribeToNavigation,
+    browserHref,
+    () => '/',
+  );
+  const pathname = readPortalUrl(href)?.pathname ?? '/';
+  const route = matchPortalRoute(pathname);
+  const main = useRef<HTMLElement>(null);
+  const previousPath = useRef(pathname);
+
+  useEffect(() => {
+    document.title = (route?.title ?? 'Page not found') + ' · RoomScanner';
+    if (pathname !== previousPath.current) {
+      main.current?.focus();
+      previousPath.current = pathname;
+    }
+  }, [pathname, route?.title]);
+
+  useEffect(() => {
+    if (session.status === 'signed-in' && route?.id === 'signIn') {
+      navigate(afterSignIn(href, session), true);
+    }
+  }, [href, route?.id, session]);
+
+  return (
+    <PortalLayout
+      href={href}
+      route={route}
+      mainRef={main}
+      pages={pages}
+      session={session}
+      retrySession={retrySession}
+    />
   );
 }

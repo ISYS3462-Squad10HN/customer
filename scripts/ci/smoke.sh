@@ -43,5 +43,29 @@ if (( ${#missing[@]} )); then
 fi
 
 "${compose[@]}" up --detach --no-build --scale commerce-service="${ROOMSCANNER_COMMERCE_REPLICAS:-1}"
-bash infra/smoke-stack.sh "$cert_dir/fullchain.pem"
+if ! bash infra/smoke-stack.sh "$cert_dir/fullchain.pem"; then
+  printf '\nCommerce readiness contributors in the disposable stack:\n' >&2
+  for ((replica=1; replica<=${ROOMSCANNER_COMMERCE_REPLICAS:-1}; replica++)); do
+    printf 'Replica %s:\n' "$replica" >&2
+    if ! timeout 8 "${compose[@]}" exec -T --index "$replica" commerce-service bash -ec '
+      exec 3<>/dev/tcp/127.0.0.1/8083
+      printf "GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3
+      sed "1,/^\r$/d" <&3
+    ' | jq -ce '{status, components: ((.components // {}) | map_values(.status))}'; then
+      echo 'No usable direct readiness response.' >&2
+    fi
+    for dependency in redis-commerce:6379 postgres:5432; do
+      host=${dependency%:*}
+      port=${dependency##*:}
+      if timeout 5 "${compose[@]}" exec -T --index "$replica" commerce-service \
+          bash -c 'exec 3<>"/dev/tcp/$1/$2"' bash "$host" "$port" 2>/dev/null; then
+        printf '%s: TCP reachable\n' "$host"
+      else
+        printf '%s: TCP unreachable\n' "$host"
+      fi
+    done
+  done
+  # Diagnostics explain a failure without changing the smoke gate.
+  exit 1
+fi
 bash infra/data/verify.sh
