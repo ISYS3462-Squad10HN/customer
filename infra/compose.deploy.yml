@@ -1,0 +1,49 @@
+name: roomscanner-customer-deploy
+
+services:
+  postgres:
+    restart: unless-stopped
+  kafka:
+    restart: unless-stopped
+  redis-identity:
+    restart: unless-stopped
+  redis-discovery:
+    restart: unless-stopped
+  redis-commerce:
+    restart: unless-stopped
+  redis-event:
+    restart: unless-stopped
+  redis-notification:
+    restart: unless-stopped
+  redis-review:
+    restart: unless-stopped
+  identity-service:
+    build: !reset null
+    restart: unless-stopped
+  discovery-service:
+    build: !reset null
+    restart: unless-stopped
+  commerce-service:
+    build: !reset null
+    restart: unless-stopped
+  event-service:
+    build: !reset null
+    restart: unless-stopped
+  notification-service:
+    build: !reset null
+    restart: unless-stopped
+  review-service:
+    build: !reset null
+    restart: unless-stopped
+  api-gateway:
+    build: !reset null
+    restart: unless-stopped
+    ports: !reset []
+  service-registry:
+    build: !reset null
+    restart: unless-stopped
+    ports: !reset []
+    networks: !override [app]
+  web:
+    build: !reset null
+    restart: unless-stopped

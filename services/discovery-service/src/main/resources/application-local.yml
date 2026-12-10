@@ -1,0 +1,34 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/discovery
+    username: discovery
+    password: ${ROOMSCANNER_SERVICE_PASSWORD}
+    hikari:
+      minimum-idle: 0
+      maximum-pool-size: 4
+      connection-timeout: 3000
+  data:
+    redis:
+      host: redis-discovery
+      password: ${ROOMSCANNER_SERVICE_PASSWORD}
+      timeout: 2s
+      connect-timeout: 2s
+  kafka:
+    bootstrap-servers: kafka:9092
+    client-id: discovery-service
+    consumer:
+      group-id: roomscanner.cp.discovery.local
+    properties:
+      security.protocol: SASL_SSL
+      ssl.truststore.type: PEM
+      ssl.truststore.location: /etc/roomscanner/kafka-tls/ca.crt
+      sasl.mechanism: SCRAM-SHA-512
+      sasl.jaas.config: >-
+        org.apache.kafka.common.security.scram.ScramLoginModule required
+        username="discovery" password="${ROOMSCANNER_SERVICE_PASSWORD}";
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,redis

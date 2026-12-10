@@ -1,6 +1,8 @@
 # Contributing — Customer Portal
 
-Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Group10HN/projects/4) for the course workflow, evidence requirements and document review.
+Use the [repository and documentation standards](docs/Repository-Standards.md) and the [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) for the course workflow, evidence requirements and document review.
+
+For implementation work, also follow the [M2 engineering standard](docs/M2-Engineering-Standard.md).
 
 ## Task lifecycle (board ↔ code)
 
@@ -13,7 +15,7 @@ Use the [repository and documentation standards](docs/Repository-Standards.md) a
 
 | Branch | Purpose | Rules |
 |---|---|---|
-| `main` | Integration branch | Use regular merge commits for pull requests with one approving reviewer. |
+| `main` | Integration branch | Use regular merge commits after independent approval and passing `CI required`. |
 | `feature/<issue-number>-<slug>` | Feature or task work | Rebase onto `main` before review |
 | `fix/<issue-number>-<slug>` | Bug fixes | Same as feature branches |
 | `docs/<slug>` | Report, diagrams, charter, contract documentation | Same as feature branches |
@@ -24,7 +26,7 @@ Conventional Commits format: `type(scope): summary` — for example `feat(bookin
 
 ## Pull requests
 
-Use the repository pull-request template. A pull request states the task it closes, the requirement IDs it implements (SRS and Common Requirements IDs), the owner and the reviewer, and the checked Definition-of-Done items. Reviewer feedback and its resolution are recorded on the linked task (TW-M02).
+Use the repository pull-request template. A pull request states the task it supports, the requirement IDs it implements (SRS and Common Requirements IDs), the owner and the reviewer, and the checked Definition-of-Done items. Use `Related #123` for a partial change and make sure `Development` does not list an unfinished issue that the merge would auto-close. Use `Closes #123` only if the merge completes the issue’s checklist. Reviewer feedback and its resolution are recorded on the linked task (TW-M02).
 
 ## Service boundaries (BE-U01…U03)
 

@@ -10,7 +10,7 @@ target/
 .next/
 .vite/
 
-# Environment / secrets — never commit
+# Environment / secrets - never commit
 .env
 .env.*
 *.pem
@@ -25,3 +25,18 @@ Thumbs.db
 # Local throwaway
 *.local
 tmp/
+coverage/
+infra/.env.dev
+!infra/.env.dev.example
+!infra/.env.vm.example
+infra/.kafka-tls/
+ci-images/
+compose.log
+perf-results/
+scan-results/
+infra/.ci-tls/
+
+# Claude Code: personal settings and optional plugins stay local
+.claude/settings.local.json
+.claude/skills/ponytail/
+.claude/skills/taste-skill/

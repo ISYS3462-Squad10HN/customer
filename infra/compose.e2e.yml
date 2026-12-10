@@ -1,0 +1,6 @@
+services:
+  api-gateway:
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/etc/roomscanner/e2e-gateway.yml
+    volumes:
+      - ./e2e/gateway.yml:/etc/roomscanner/e2e-gateway.yml:ro

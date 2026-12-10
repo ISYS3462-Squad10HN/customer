@@ -1,0 +1,16 @@
+**/.git
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/node_modules
+**/coverage
+**/target/*
+!**/target/*-service.jar
+!**/target/api-gateway.jar
+!**/target/service-registry.jar
+ci-images/
+compose.log
+perf-results/
+scan-results/
+infra/.ci-tls/

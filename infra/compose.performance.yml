@@ -1,0 +1,10 @@
+services:
+  loadgen:
+    networks: [edge, app]
+    image: grafana/k6:1.4.0
+    profiles: [performance]
+    command: [run, --quiet, --no-color, /tests/portal.k6.js]
+    environment:
+      ROOMSCANNER_PERF_MODE: ${ROOMSCANNER_PERF_MODE:-stress}
+    volumes:
+      - ../performance/portal.k6.js:/tests/portal.k6.js:ro
