@@ -28,16 +28,18 @@ npm --prefix apps/web run coverage
 npm --prefix apps/web run build
 ```
 
-## Formatting pilot
+## Required formatting on code pull requests
 
-These opt-in commands use fixed formatter versions. They do not change the existing lint, coverage or merge gates. The first run requires access to Maven Central and the npm registry.
+The existing **CI required** check includes Spotless for selected Java modules and Prettier for selected web changes. The checks use the fixed formatter versions in the Maven profile and npm lockfile. They do not rewrite files, run as part of installation, or add a separate branch-protection requirement.
 
-```sh
+```text
 mvn -Pengineering-format spotless:check
 npm --prefix apps/web run format:check
 ```
 
-Use `mvn -Pengineering-format spotless:apply` or `npm --prefix apps/web run format` for a deliberate formatting pass. Put any one-time baseline reformat in its own commit. Before attaching either command to required CI, run it successfully from an independent clean clone, verify the baseline on the same revision, and, for the web app, add the pinned formatter to the dependency lockfile. No formatter runs as part of dependency installation.
+To fix formatting, run `mvn -Pengineering-format spotless:apply` or `npm --prefix apps/web run format` after the locked frontend install. Review the diff before committing. Prettier checks the web source and Vite config covered by the existing script. Documentation-only PRs do not run the code formatters.
+
+On an existing Windows checkout, if `git ls-files --eol -- '*.css'` shows `w/crlf` after pulling the CSS attributes change, use a fresh clone or re-checkout only the named, unmodified CSS files after checking for staged and unstaged changes. Verify `w/lf` rather than resetting the whole repo.
 
 ## Run the portal on one device
 
