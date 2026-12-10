@@ -35,6 +35,8 @@ test('recent fixture results, empty and errors remain distinct', () => {
   const render = () => renderToStaticMarkup(<RecentOrderUpdates service={service} onOpen={vi.fn()} onUnauthorized={vi.fn()} />);
   vi.mocked(useRecentOrders).mockReturnValue({ value: [order], loading: false, error: undefined, retry: vi.fn() });
   const processing = render();
+  expect(processing).toContain('Fixture only. Recent-order discovery is not connected to Commerce.');
+  expect(processing).toContain('<h2 tabindex="-1">Recent order updates</h2>');
   expect(processing).toContain('Checking payment outcome');
   expect(processing).toContain('Processing');
   expect(processing).not.toContain('Payment failed');
