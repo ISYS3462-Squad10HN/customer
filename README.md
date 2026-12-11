@@ -11,7 +11,7 @@ The badges report the latest PR workflow results, not deployment status or proof
 
 ## Run and verify
 
-Use JDK 21, Maven 3.9+, Node 24 and npm for local checks. The [bootstrap guide](BOOTSTRAP.md) has the Compose setup (Docker Engine 28.1+, Compose 2.36+), local ports, data boundaries and commands. The Compose web entry point is `http://localhost:3000`. This is a development stack, not a live booking demo.
+Use JDK 25 (LTS), Maven 3.9+, Node 24 and npm for local checks. The [bootstrap guide](BOOTSTRAP.md) has the Compose setup (Docker Engine 28.1+, Compose 2.36+), local ports, data boundaries and commands. The Compose web entry point is `http://localhost:3000`. This is a development stack, not a live booking demo.
 
 ## Service readiness
 
