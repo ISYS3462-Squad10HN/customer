@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
@@ -23,6 +24,9 @@ import java.util.stream.Stream;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
 
 /** Synthetic catalogue on the test classpath. Run it explicitly with spring-boot:test-run. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -78,6 +82,13 @@ public class FixtureDiscoveryApplication {
     return FixtureDiscoveryApplication::findExact;
   }
 
+  @Bean
+  RouterFunction<ServerResponse> fixtureProviderRooms() {
+    return RouterFunctions.route()
+        .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
+        .build();
+  }
+
   public static Page findExact(Query query) throws TimeoutException {
     if (marketMatches(query, "Seoul", "KR", "KR-SEL")) {
       throw new TimeoutException("Synthetic Seoul catalogue outage");
@@ -85,13 +96,8 @@ public class FixtureDiscoveryApplication {
     if (!marketMatches(query, "Tokyo", "JP", "JP-TYO")) {
       throw new IllegalArgumentException("Unconfigured fixture market");
     }
-    var arrival = query.stay().checkIn();
-    boolean inFixtureWindow =
-        arrival == null
-            || (!arrival.isBefore(LocalDate.of(2027, 1, 1))
-                && !query.stay().checkOut().isAfter(LocalDate.of(2027, 2, 1)));
     var matching =
-        inFixtureWindow
+        withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
                 && (query.categories().isEmpty() || query.categories().contains(Category.HOTEL))
             ? matchingProviders(query)
             : List.<Match>of();
@@ -168,7 +174,17 @@ public class FixtureDiscoveryApplication {
     return UUID.nameUUIDFromBytes(scope.toString().getBytes(StandardCharsets.UTF_8)).toString();
   }
 
-  private record Provider(String id, String name, List<Room> rooms) {}
+  static boolean withinFixtureWindow(LocalDate checkIn, LocalDate checkOut) {
+    return checkIn == null
+        || (!checkIn.isBefore(LocalDate.of(2027, 1, 1))
+            && !checkOut.isAfter(LocalDate.of(2027, 2, 1)));
+  }
 
-  private record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
+  static Optional<Provider> tokyoProvider(String id) {
+    return TOKYO.stream().filter(provider -> provider.id().equalsIgnoreCase(id)).findFirst();
+  }
+
+  record Provider(String id, String name, List<Room> rooms) {}
+
+  record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
 }

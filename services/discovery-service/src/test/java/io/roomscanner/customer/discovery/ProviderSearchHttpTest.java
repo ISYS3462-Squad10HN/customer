@@ -55,6 +55,53 @@ class ProviderSearchHttpTest {
         .contains("\"items\":[]");
   }
 
+  @Test
+  void listsRoomsForTheSelectedProviderAndUsesRequestedStay() throws Exception {
+    String market = "?cityCode=JP-TYO";
+    String dates = "&checkInDate=2027-01-12&checkOutDate=2027-01-15";
+    var response = rooms(FixtureDiscoveryApplication.SPLIT_ID, market + dates + "&roomQuantity=3");
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+    var body = json.readTree(response.body());
+    assertThat(body.path("providerId").asText()).isEqualTo(FixtureDiscoveryApplication.SPLIT_ID);
+    assertThat(body.path("providerName").asText()).isEqualTo("Tokyo A Hotel");
+    assertThat(body.path("rooms").size()).isEqualTo(1);
+    var room = body.path("rooms").get(0);
+    assertThat(room.path("roomName").asText()).isEqualTo("Twin Room");
+    assertThat(room.path("availableQuantity").asInt()).isEqualTo(3);
+    assertThat(room.has("listedQuantity")).isFalse();
+    assertThat(room.path("discountPolicy").isNull()).isTrue();
+
+    var catalogue = json.readTree(rooms(FixtureDiscoveryApplication.SPLIT_ID, market).body());
+    assertThat(catalogue.path("rooms").size()).isEqualTo(2);
+    var listing = catalogue.path("rooms").get(1);
+    assertThat(listing.path("roomId").asText()).isEqualTo(room.path("roomId").asText());
+    assertThat(listing.path("stockBasis").asText()).isEqualTo("CATALOGUE");
+    assertThat(listing.path("listedQuantity").asInt()).isEqualTo(3);
+    assertThat(listing.has("availableQuantity")).isFalse();
+  }
+
+  @Test
+  void roomListDistinguishesInvalidMarketSelectionEmptyStayAndOutage() throws Exception {
+    String provider = FixtureDiscoveryApplication.ELIGIBLE_ID;
+    assertThat(rooms(provider, "").statusCode()).isEqualTo(400);
+    assertThat(rooms(provider, "?cityCode=JP-TYO&adults=3").statusCode()).isEqualTo(400);
+    assertThat(rooms(provider, "?cityCode=KR-SEL").statusCode()).isEqualTo(404);
+    assertThat(rooms("01a1f640-bc00-7cf6-bcad-121d5cd73111", "?cityCode=JP-TYO").statusCode())
+        .isEqualTo(404);
+    var empty = rooms(provider, "?cityCode=JP-TYO&checkInDate=2027-02-02&checkOutDate=2027-02-04");
+    assertThat(empty.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(empty.body()).path("rooms").isEmpty()).isTrue();
+    assertThat(rooms("01a1f640-bc00-7cf6-bcad-121d5cd73072", "?cityCode=KR-SEL").statusCode())
+        .isEqualTo(503);
+  }
+
+  private HttpResponse<String> rooms(String id, String query) throws Exception {
+    var uri = URI.create("http://localhost:" + port + "/providers/" + id + "/rooms" + query);
+    var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).GET().build();
+    return client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
