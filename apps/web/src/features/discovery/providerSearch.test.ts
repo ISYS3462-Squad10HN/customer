@@ -24,6 +24,7 @@ test('uses the pinned HTTP path and keeps repeated filters and the cancellation 
   expect(await fetchProviderSearch(query, signal)).toEqual({
     kind: 'results',
     providers: [match],
+    nextCursor: null,
   });
   expect(request).toHaveBeenCalledWith(`/api/providers/search?${query}`, {
     signal,
@@ -35,7 +36,7 @@ test.each([
   [
     200,
     { items: [], nextCursor: null, hasMore: false },
-    { kind: 'results', providers: [] },
+    { kind: 'results', providers: [], nextCursor: null },
   ],
   [400, { code: 'VALIDATION_FAILED' }, { kind: 'invalid' }],
   [503, { code: 'SEARCH_UNAVAILABLE' }, { kind: 'unavailable' }],
@@ -86,7 +87,7 @@ test('reports a failed connection as unavailable', async () => {
   });
 });
 
-test('cancels the old query and ignores its reply after the new query finishes', async () => {
+test('a filter change cancels the old continuation and starts a fresh first page', async () => {
   let resolveOld!: (response: Response) => void;
   const old = new Promise<Response>((resolve) => {
     resolveOld = resolve;
@@ -102,14 +103,24 @@ test('cancels the old query and ignores its reply after the new query finishes',
     .mockResolvedValueOnce(newPage);
   const received = vi.fn();
   vi.stubGlobal('fetch', request);
-  const stopOld = watchProviderSearch('q=old', received);
+  const stopOld = watchProviderSearch('q=old', received, 'cursor+a/=');
   stopOld();
   expect(request.mock.calls[0]?.[1].signal.aborted).toBe(true);
-  const stopNew = watchProviderSearch('q=new', received);
+  const stopNew = watchProviderSearch(
+    'amenities=FREE_WIFI&amenities=KITCHEN',
+    received,
+  );
+  expect(request.mock.calls[0]?.[0]).toBe(
+    '/api/providers/search?q=old&cursor=cursor%2Ba%2F%3D',
+  );
+  expect(request.mock.calls[1]?.[0]).toBe(
+    '/api/providers/search?amenities=FREE_WIFI&amenities=KITCHEN',
+  );
   await vi.waitFor(() =>
     expect(received).toHaveBeenCalledExactlyOnceWith({
       kind: 'results',
       providers: [match],
+      nextCursor: 'fixtures-next',
     }),
   );
   const oldResponse = Response.json({

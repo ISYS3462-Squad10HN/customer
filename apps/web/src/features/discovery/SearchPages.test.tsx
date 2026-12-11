@@ -28,21 +28,28 @@ test('Search restores valid details and offers recovery for a mismatched market'
 
 test('the result view keeps invalid, empty and unavailable outcomes distinct', () => {
   const retry = vi.fn();
+  const actions = { retry, loadMore: vi.fn() };
+  const completed = {
+    kind: 'results',
+    nextCursor: null,
+    continuation: 'ready',
+    focusAfterAppend: null,
+  } as const;
   expect(
     renderToStaticMarkup(
-      <ProviderSearchFeedback state={{ kind: 'invalid' }} retry={retry} />,
+      <ProviderSearchFeedback state={{ kind: 'invalid' }} {...actions} />,
     ),
   ).toContain('Check your search criteria');
   expect(
     renderToStaticMarkup(
       <ProviderSearchFeedback
-        state={{ kind: 'results', providers: [] }}
-        retry={retry}
+        state={{ ...completed, providers: [] }}
+        {...actions}
       />,
     ),
   ).toContain('No rooms found.');
   const outage = renderToStaticMarkup(
-    <ProviderSearchFeedback state={{ kind: 'unavailable' }} retry={retry} />,
+    <ProviderSearchFeedback state={{ kind: 'unavailable' }} {...actions} />,
   );
   expect(outage).toContain('Could not load rooms right now.');
   expect(outage).toContain('Retry search');
@@ -55,11 +62,46 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   };
   const match = renderToStaticMarkup(
     <ProviderSearchFeedback
-      state={{ kind: 'results', providers: [provider] }}
-      retry={retry}
+      state={{ ...completed, providers: [provider] }}
+      {...actions}
     />,
   );
   expect(match).toContain('Tokyo B Hotel');
   expect(match).toContain('4 rooms available');
   expect(match).toContain('58.00');
+  expect(match).not.toContain('Load more');
+  const pending = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{ ...completed, providers: [provider], nextCursor: 'next' }}
+      loadingMore
+      {...actions}
+    />,
+  );
+  expect(pending).toContain('aria-disabled="true"');
+  expect(pending).toContain('Loading more providers');
+  const expired = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        ...completed,
+        providers: [provider],
+        nextCursor: 'old',
+        continuation: 'expired',
+      }}
+      {...actions}
+    />,
+  );
+  expect(expired).toContain('Start search again');
+  const failed = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        ...completed,
+        providers: [provider],
+        nextCursor: 'next',
+        continuation: 'failed',
+      }}
+      {...actions}
+    />,
+  );
+  expect(failed).toContain('Retry loading more');
+  expect(failed).toContain('Tokyo B Hotel');
 });

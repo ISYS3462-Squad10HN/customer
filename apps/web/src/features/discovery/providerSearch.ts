@@ -9,7 +9,7 @@ export type ProviderResult = {
 };
 
 export type ProviderSearchOutcome =
-  | { kind: 'results'; providers: ProviderResult[] }
+  | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
   | { kind: 'invalid' }
   | { kind: 'unavailable' };
 
@@ -34,9 +34,13 @@ function isProvider(value: unknown): value is ProviderResult {
 export async function fetchProviderSearch(
   query: string,
   signal: AbortSignal,
+  cursor: string | null = null,
 ): Promise<ProviderSearchOutcome> {
   try {
-    const response = await fetch(`/api/providers/search?${query}`, {
+    const params = new URLSearchParams(query);
+    params.delete('cursor');
+    if (cursor !== null) params.set('cursor', cursor);
+    const response = await fetch(`/api/providers/search?${params}`, {
       signal,
       headers: { Accept: 'application/json' },
     });
@@ -50,13 +54,18 @@ export async function fetchProviderSearch(
       'hasMore' in body &&
       'nextCursor' in body &&
       typeof body.hasMore === 'boolean' &&
-      (body.hasMore
-        ? typeof body.nextCursor === 'string' && body.nextCursor.length > 0
-        : body.nextCursor === null) &&
+      (body.nextCursor === null ||
+        (typeof body.nextCursor === 'string' && body.nextCursor.length > 0)) &&
+      body.hasMore === (body.nextCursor !== null) &&
       Array.isArray(body.items) &&
+      (!body.hasMore || body.items.length > 0) &&
       body.items.every(isProvider)
     ) {
-      return { kind: 'results', providers: body.items };
+      return {
+        kind: 'results',
+        providers: body.items,
+        nextCursor: body.nextCursor,
+      };
     }
   } catch {
     // A transport or decoding failure is retryable, just like an unavailable source.
@@ -67,9 +76,10 @@ export async function fetchProviderSearch(
 export function watchProviderSearch(
   query: string,
   onResponse: (outcome: ProviderSearchOutcome) => void,
+  cursor: string | null = null,
 ) {
   const request = new AbortController();
-  void fetchProviderSearch(query, request.signal).then((response) => {
+  void fetchProviderSearch(query, request.signal, cursor).then((response) => {
     if (!request.signal.aborted) onResponse(response);
   });
   return () => request.abort();

@@ -18,6 +18,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -32,19 +34,37 @@ public class FixtureDiscoveryApplication {
   public static final String SPLIT_ID = "01a1f640-bc00-7cf6-bcad-121d5cd73071";
 
   private static final List<Provider> TOKYO =
-      List.of(
-          new Provider(
-              SPLIT_ID,
-              "Tokyo A Hotel",
-              List.of(
-                  new Room(RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI), 2, 45),
-                  new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.KITCHEN), 3, 25))),
-          new Provider(
-              ELIGIBLE_ID,
-              "Tokyo B Hotel",
-              List.of(
-                  new Room(RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI, Amenity.KITCHEN), 4, 58),
-                  new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.FREE_WIFI), 7, 15))));
+      Stream.concat(
+              Stream.of(
+                  new Provider(
+                      SPLIT_ID,
+                      "Tokyo A Hotel",
+                      List.of(
+                          new Room(RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI), 2, 45),
+                          new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.KITCHEN), 3, 25))),
+                  new Provider(
+                      ELIGIBLE_ID,
+                      "Tokyo B Hotel",
+                      List.of(
+                          new Room(
+                              RoomType.DOUBLE_BED,
+                              Set.of(Amenity.FREE_WIFI, Amenity.KITCHEN),
+                              4,
+                              58),
+                          new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.FREE_WIFI), 7, 15)))),
+              IntStream.rangeClosed(1, 10)
+                  .mapToObj(
+                      number ->
+                          new Provider(
+                              new UUID(0, number).toString(),
+                              String.format(Locale.ROOT, "Tokyo Demo Lodge %02d", number),
+                              List.of(
+                                  new Room(
+                                      RoomType.BUNK_BED,
+                                      Set.of(Amenity.FREE_WIFI),
+                                      5,
+                                      30 + number)))))
+          .toList();
 
   public static void main(String[] args) {
     new SpringApplicationBuilder(

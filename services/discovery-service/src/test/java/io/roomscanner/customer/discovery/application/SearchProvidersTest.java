@@ -54,10 +54,12 @@ class SearchProvidersTest {
     assertThat(query.providerName()).isNull();
     assertThat(query.categories()).isEmpty();
     assertThat(query.limit()).isEqualTo(10);
-    assertThat(new SearchProviders(FixtureDiscoveryApplication::findExact).search(query).matches())
+    var page = new SearchProviders(FixtureDiscoveryApplication::findExact).search(query);
+    assertThat(page.matches())
         .extracting(Match::id)
-        .containsExactly(
-            FixtureDiscoveryApplication.SPLIT_ID, FixtureDiscoveryApplication.ELIGIBLE_ID);
+        .hasSize(10)
+        .startsWith(FixtureDiscoveryApplication.SPLIT_ID, FixtureDiscoveryApplication.ELIGIBLE_ID);
+    assertThat(page.nextCursor()).isNotBlank();
   }
 
   @Test

@@ -103,6 +103,18 @@ class ProviderSearchHttpTest {
     assertError(get(first + "&amenities=KITCHEN" + cursor), 400, "VALIDATION_FAILED");
   }
 
+  @Test
+  void defaultPageLimitOffersAContinuationAndThenEndsTheFixtureResults() throws Exception {
+    var first = json.readTree(get(TOKYO + STAY).body());
+    assertThat(first.path("items").size()).isEqualTo(10);
+    assertThat(first.path("hasMore").asBoolean()).isTrue();
+    var next =
+        json.readTree(get(TOKYO + STAY + "&cursor=" + first.path("nextCursor").asText()).body());
+    assertThat(next.path("items").size()).isEqualTo(2);
+    assertThat(next.path("hasMore").asBoolean()).isFalse();
+    assertThat(next.path("nextCursor").isNull()).isTrue();
+  }
+
   private void assertError(HttpResponse<String> response, int status, String code)
       throws Exception {
     assertThat(response.statusCode()).isEqualTo(status);
