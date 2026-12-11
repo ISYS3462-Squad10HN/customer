@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 import './premium.css';
@@ -12,7 +13,7 @@ type CheckoutState =
 type PremiumMembershipProps = {
   account: MembershipState;
   checkout: CheckoutState;
-  now: number;
+  now?: number;
   onStartCheckout: () => void;
   onRefreshMembership: () => void;
 };
@@ -34,6 +35,49 @@ const dateTime = new Intl.DateTimeFormat('en', {
   timeZone: 'UTC',
 });
 
+const maxTimeout = 2_147_483_647;
+
+function useMembershipTime(account: MembershipState, now?: number) {
+  const [liveTime, setLiveTime] = useState(Date.now);
+  const active =
+    account.status === 'ready' &&
+    account.membership.tier === 'PREMIUM' &&
+    account.membership.status === 'ACTIVE'
+      ? account.membership
+      : null;
+  const start = Date.parse(active?.startedAt ?? '');
+  const end = Date.parse(active?.validUntil ?? '');
+
+  useEffect(() => {
+    if (now !== undefined || !Number.isFinite(start) || !(start < end)) return;
+
+    let timeout: number | undefined;
+    function updateTime() {
+      window.clearTimeout(timeout);
+      const current = Date.now();
+      setLiveTime(current);
+      const boundary = current < start ? start : end;
+      if (boundary > current) {
+        timeout = window.setTimeout(
+          updateTime,
+          Math.min(boundary - current, maxTimeout),
+        );
+      }
+    }
+
+    updateTime();
+    window.addEventListener('focus', updateTime);
+    document.addEventListener('visibilitychange', updateTime);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener('focus', updateTime);
+      document.removeEventListener('visibilitychange', updateTime);
+    };
+  }, [start, end, now]);
+
+  return now ?? liveTime;
+}
+
 export function PremiumMembership({
   account,
   checkout,
@@ -41,8 +85,11 @@ export function PremiumMembership({
   onStartCheckout,
   onRefreshMembership,
 }: PremiumMembershipProps) {
+  const observedTime = useMembershipTime(account, now);
   const membership =
-    account.status === 'ready' ? membershipView(account.membership, now) : null;
+    account.status === 'ready'
+      ? membershipView(account.membership, observedTime)
+      : null;
   const busy = checkout === 'starting';
   const canStart =
     membership?.tier === 'Standard' &&
@@ -97,7 +144,7 @@ export function PremiumMembership({
       <div className="premium-membership__actions">
         {membership?.tier !== 'Premium' && (
           <button
-            className="premium-membership__buy"
+            className="rs-button rs-button--primary"
             type="button"
             onClick={onStartCheckout}
             disabled={!canStart}
@@ -106,6 +153,7 @@ export function PremiumMembership({
           </button>
         )}
         <button
+          className="rs-button"
           type="button"
           onClick={onRefreshMembership}
           disabled={account.status === 'loading' || busy}

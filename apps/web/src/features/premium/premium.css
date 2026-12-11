@@ -1,9 +1,9 @@
 .premium-membership {
   max-inline-size: 36rem;
   padding: clamp(1rem, 4vw, 2rem);
-  border: 1px solid #b9cec8;
-  border-radius: 0.75rem;
-  background: #fff;
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-surface);
 }
 
 .premium-membership h2,
@@ -13,17 +13,17 @@
 }
 
 .premium-membership__status {
-  margin-block: 1.25rem;
-  padding: 1rem;
-  border-radius: 0.5rem;
-  background: #eff5f4;
+  margin-block: var(--rs-space-6);
+  padding: var(--rs-space-4);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-bg);
 }
 
 .premium-membership dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem 1.5rem;
-  margin-block: 0.75rem;
+  gap: var(--rs-space-3) var(--rs-space-6);
+  margin-block: var(--rs-space-3);
 }
 
 .premium-membership dt {
@@ -37,34 +37,13 @@
 .premium-membership__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.premium-membership button {
-  min-block-size: 2.75rem;
-  padding: 0.5rem 0.85rem;
-  border: 1px solid #23584e;
-  border-radius: 0.4rem;
-  background: #fff;
-  color: #23584e;
-  font: inherit;
-  font-weight: 600;
-}
-
-.premium-membership .premium-membership__buy {
-  background: #23584e;
-  color: #fff;
+  gap: var(--rs-space-3);
 }
 
 .premium-membership button:disabled {
   opacity: 0.55;
 }
 
-.premium-membership button:focus-visible {
-  outline: 2px solid #15283c;
-  outline-offset: 3px;
-}
-
 .premium-membership__feedback:not(:empty) {
-  margin-block-start: 0.75rem;
+  margin-block-start: var(--rs-space-3);
 }

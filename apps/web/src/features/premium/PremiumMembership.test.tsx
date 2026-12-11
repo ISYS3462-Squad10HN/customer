@@ -37,6 +37,7 @@ test('offers the annual price to a Standard account with events locked', () => {
   const markup = renderMembership();
 
   expect(markup).toContain('USD 100 for one year');
+  expect(markup).toContain('class="rs-button rs-button--primary"');
   expect(markup).toContain('Regional events require active Premium.');
   expect(markup).toContain('type="button">Buy Premium</button>');
 });
