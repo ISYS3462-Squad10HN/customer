@@ -67,13 +67,13 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.merge }}
           persist-credentials: false
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
       - name: Download the images built and scanned by component CI
         if: needs.resolve.outputs.images != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           github-token: ${{ github.token }}
           run-id: ${{ needs.resolve.outputs.run }}
@@ -108,7 +108,7 @@ jobs:
         run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml logs --no-color > compose.log
       - name: Upload validation evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-${{ inputs.pr_number }}-${{ inputs.suite }}-${{ github.run_attempt }}
           path: |

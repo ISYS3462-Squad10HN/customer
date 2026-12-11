@@ -1,0 +1,108 @@
+body {
+  margin: 0;
+  color: var(--rs-color-ink);
+  background: var(--rs-color-bg);
+  font: 1rem/1.55 var(--rs-font);
+}
+
+.ui-examples {
+  display: grid;
+  gap: var(--rs-space-6);
+  max-inline-size: 62rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+
+.ui-examples h1,
+.ui-examples h2 {
+  margin-block: 0 var(--rs-space-2);
+  line-height: 1.2;
+}
+
+.ui-examples header p {
+  margin: 0;
+  color: var(--rs-color-muted);
+}
+
+.example-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--rs-space-4);
+}
+
+.ui-examples section {
+  min-inline-size: 0;
+  padding: var(--rs-space-4);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-surface);
+}
+
+.ui-examples fieldset {
+  min-inline-size: 0;
+  margin: var(--rs-space-4) 0;
+  padding: var(--rs-space-2) var(--rs-space-3);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+}
+
+.example-dialog {
+  box-sizing: border-box;
+  inline-size: min(30rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: var(--rs-space-6);
+  color: var(--rs-color-ink);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-surface);
+}
+
+.example-dialog::backdrop {
+  background: rgb(21 40 60 / 55%);
+}
+
+.example-field {
+  display: grid;
+  gap: var(--rs-space-1);
+  margin-block-start: var(--rs-space-3);
+}
+
+.example-actions,
+.example-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rs-space-2);
+}
+
+.example-actions {
+  justify-content: flex-end;
+}
+
+.example-feedback .rs-choice {
+  padding-inline: var(--rs-space-3);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+}
+
+.example-feedback .rs-choice:has(input:checked) {
+  background: var(--rs-color-selected);
+}
+
+#feedback-limit {
+  margin-block: var(--rs-space-2) 0;
+  font-size: var(--rs-text-small);
+}
+
+@media (width <= 36rem) {
+  .example-dialog--filters {
+    inline-size: 100%;
+    max-inline-size: none;
+    margin: auto 0 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  .example-actions > button {
+    flex: 1 1 10rem;
+  }
+}
