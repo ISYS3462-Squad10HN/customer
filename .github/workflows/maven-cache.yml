@@ -50,8 +50,19 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.m2/repository
-          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+          # Rerun the seed when the recipe changes; GitHub cache keys are immutable.
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd', '.github/workflows/maven-cache.yml') }}
           restore-keys: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
       - name: Prefetch dependencies and build plugins without running tests
         if: steps.seed.outputs.cache-hit != 'true'
         run: mvn --batch-mode --no-transfer-progress -Pengineering-format org.apache.maven.plugins:maven-dependency-plugin:go-offline
+
+      - name: Warm the formatter Spotless resolves at runtime
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mvn --batch-mode --no-transfer-progress -Pengineering-format spotless:check
+      - name: Verify the formatter works from the seed without Maven Central
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: |
+          # Force a fresh format check rather than accepting an incremental index.
+          find services infra -type f -path '*/target/spotless-index' -delete
+          mvn --batch-mode --no-transfer-progress --offline -Pengineering-format spotless:check
