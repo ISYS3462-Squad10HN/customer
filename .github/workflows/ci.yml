@@ -73,10 +73,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: java-runtime
         with:
           distribution: temurin
           java-version: '25'
       - name: Restore Maven dependencies
+        if: github.event_name != 'pull_request'
         id: maven-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -86,6 +88,7 @@ jobs:
             roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-
             roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
       - name: Report Maven cache result
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           CACHE_HIT: ${{ steps.maven-cache.outputs.cache-hit }}
@@ -97,20 +100,104 @@ jobs:
             *) result='Cold miss' ;;
           esac
           printf '### Maven dependencies: %s\n\n%s\n' "$CI_MODULE" "$result" >> "$GITHUB_STEP_SUMMARY"
+      # Separate lookups keep a PR-branch prefix hit from shadowing the
+      # exact default-branch seed. Only the last tier uses a restore prefix.
+      - name: Restore exact verified PR Maven dependencies
+        id: maven-exact
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: roomscanner-maven-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ steps.java-runtime.outputs.version }}-verified-${{ matrix.name }}-${{ hashFiles('pom.xml', format('{0}/pom.xml', matrix.path), '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+      - name: Restore matching formatter-ready main Maven seed
+        id: maven-seed
+        if: github.event_name == 'pull_request' && steps.maven-exact.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          # Same inputs and full key as the formatter-ready main seed recipe.
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd', '.github/workflows/maven-cache.yml') }}
+      - name: Restore matching legacy main Maven seed
+        id: maven-legacy-seed
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.maven-exact.outputs.cache-hit != 'true' &&
+          steps.maven-seed.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          # Prior seed recipe warmed Maven dependencies, not the formatter.
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+      - name: Restore older verified Maven dependencies for this component
+        id: maven-fallback
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.maven-exact.outputs.cache-hit != 'true' &&
+          steps.maven-seed.outputs.cache-hit != 'true' &&
+          steps.maven-legacy-seed.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-exact.outputs.cache-primary-key }}
+          restore-keys: roomscanner-maven-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ steps.java-runtime.outputs.version }}-verified-${{ matrix.name }}-
+      - name: Report PR Maven cache result
+        id: maven-report
+        if: github.event_name == 'pull_request'
+        env:
+          CI_MODULE: ${{ matrix.name }}
+          EXACT_KEY: ${{ steps.maven-exact.outputs.cache-hit == 'true' && steps.maven-exact.outputs.cache-matched-key || '' }}
+          SEED_KEY: ${{ steps.maven-seed.outputs.cache-hit == 'true' && steps.maven-seed.outputs.cache-matched-key || '' }}
+          LEGACY_SEED_KEY: ${{ steps.maven-legacy-seed.outputs.cache-hit == 'true' && steps.maven-legacy-seed.outputs.cache-matched-key || '' }}
+          FALLBACK_KEY: ${{ steps.maven-fallback.outputs.cache-matched-key }}
+        run: |
+          result='Cold miss'
+          key=''
+          if [[ -n "$EXACT_KEY" ]]; then
+            result='Exact verified component'
+            key="$EXACT_KEY"
+          elif [[ -n "$SEED_KEY" ]]; then
+            result='Matching formatter-ready main seed'
+            key="$SEED_KEY"
+          elif [[ -n "$LEGACY_SEED_KEY" ]]; then
+            result='Matching legacy main seed (formatter not prewarmed)'
+            key="$LEGACY_SEED_KEY"
+          elif [[ -n "$FALLBACK_KEY" ]]; then
+            result='Older verified component fallback'
+            key="$FALLBACK_KEY"
+          fi
+          printf '### Maven dependencies: %s\n\n%s\n' "$CI_MODULE" "$result" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$key" ]]; then
+            printf 'Matched cache key: `%s`\n' "$key" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.verify
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
       - name: Check Java formatting (Spotless)
+        id: maven-format
         if: github.event_name == 'pull_request' && matrix.verify
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Pengineering-format spotless:check
       - name: Verify selected module
+        id: maven-verify
         if: matrix.verify
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
       - name: Require 90% coverage on changed executable lines
+        id: maven-coverage
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Save verified PR Maven dependencies
+        id: maven-save
+        if: >-
+          github.event_name == 'pull_request' && matrix.verify &&
+          steps.maven-format.outcome == 'success' &&
+          steps.maven-verify.outcome == 'success' &&
+          steps.maven-coverage.outcome == 'success' &&
+          steps.maven-exact.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-exact.outputs.cache-primary-key }}
       - name: Package for a runtime-only change
         if: '!matrix.verify'
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true package
