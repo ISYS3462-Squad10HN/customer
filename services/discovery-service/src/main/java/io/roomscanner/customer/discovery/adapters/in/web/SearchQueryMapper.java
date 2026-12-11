@@ -4,11 +4,14 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
+import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.util.MultiValueMap;
 
-/** Maps the initial search filter subset; no HTTP route is registered here. */
+/** Validates and translates browser search parameters before calling the use case. */
 public final class SearchQueryMapper {
   private SearchQueryMapper() {}
 
@@ -21,6 +24,79 @@ public final class SearchQueryMapper {
       List<String> roomTypes,
       List<String> amenities,
       Integer limit) {
+    return map(
+        city,
+        country,
+        cityCode,
+        q,
+        categories,
+        roomTypes,
+        amenities,
+        limit,
+        new Stay(null, null, null, null, null),
+        null);
+  }
+
+  static Query fromRequest(MultiValueMap<String, String> params) {
+    String checkIn = one(params, "checkInDate");
+    String checkOut = one(params, "checkOutDate");
+    LocalDate arrival = checkIn == null ? null : LocalDate.parse(checkIn);
+    LocalDate departure = checkOut == null ? null : LocalDate.parse(checkOut);
+    if ((arrival == null) != (departure == null)
+        || (arrival != null && !departure.isAfter(arrival))) {
+      throw new IllegalArgumentException("Invalid stay dates");
+    }
+    var stay =
+        new Stay(
+            arrival,
+            departure,
+            integer(params, "roomQuantity", 1, 20),
+            integer(params, "adults", 1, 30),
+            integer(params, "children", 0, 30));
+    String cursor = one(params, "cursor");
+    if (cursor != null && (cursor.isBlank() || cursor.length() > 1024)) {
+      throw new IllegalArgumentException("Invalid cursor");
+    }
+    return map(
+        one(params, "city"),
+        one(params, "country"),
+        one(params, "cityCode"),
+        one(params, "q"),
+        params.get("categories"),
+        params.get("roomTypes"),
+        params.get("amenities"),
+        integer(params, "limit", 1, 50),
+        stay,
+        cursor);
+  }
+
+  private static String one(MultiValueMap<String, String> params, String name) {
+    var values = params.get(name);
+    if (values == null) return null;
+    if (values.size() != 1) throw new IllegalArgumentException("Repeated " + name);
+    return values.getFirst();
+  }
+
+  private static Integer integer(
+      MultiValueMap<String, String> params, String name, int min, int max) {
+    String raw = one(params, name);
+    if (raw == null) return null;
+    int value = Integer.parseInt(raw);
+    if (value < min || value > max) throw new IllegalArgumentException("Invalid " + name);
+    return value;
+  }
+
+  private static Query map(
+      String city,
+      String country,
+      String cityCode,
+      String q,
+      List<String> categories,
+      List<String> roomTypes,
+      List<String> amenities,
+      Integer limit,
+      Stay stay,
+      String cursor) {
     if (city == null || city.isBlank() || city.length() > 100) {
       throw new IllegalArgumentException("Invalid city");
     }
@@ -47,7 +123,9 @@ public final class SearchQueryMapper {
         parse(Category.class, categories),
         parse(RoomType.class, roomTypes),
         parse(Amenity.class, amenities),
-        pageSize);
+        pageSize,
+        stay,
+        cursor);
   }
 
   private static <E extends Enum<E>> Set<E> parse(Class<E> type, List<String> values) {

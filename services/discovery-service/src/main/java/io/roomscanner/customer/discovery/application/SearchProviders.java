@@ -1,5 +1,7 @@
 package io.roomscanner.customer.discovery.application;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -34,7 +36,9 @@ public final class SearchProviders {
       Set<Category> categories,
       Set<RoomType> roomTypes,
       Set<Amenity> amenities,
-      int limit) {
+      int limit,
+      Stay stay,
+      String cursor) {
     public Query {
       categories = Set.copyOf(categories);
       roomTypes = Set.copyOf(roomTypes);
@@ -42,7 +46,20 @@ public final class SearchProviders {
     }
   }
 
-  public record Match(String id, String name) {}
+  public record Stay(
+      LocalDate checkIn, LocalDate checkOut, Integer rooms, Integer adults, Integer children) {}
+
+  public record Match(
+      String id,
+      String name,
+      Category category,
+      String city,
+      String country,
+      String cityCode,
+      Set<RoomType> roomTypes,
+      Set<Amenity> amenities,
+      int availableRooms,
+      BigDecimal fromPrice) {}
 
   /** Application projection only; not the public OpenAPI response DTO. */
   public record Page(List<Match> matches, String nextCursor) {
