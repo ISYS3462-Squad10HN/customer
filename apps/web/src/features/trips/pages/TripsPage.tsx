@@ -157,6 +157,7 @@ export function nextTripsScope(
 type TripsPageProps = {
   service: BookingService;
   initialBookingId?: string;
+  onBookingOpen?: (id: string) => void;
   // A non-secret per-login identity, never a JWE or refresh token.
   sessionKey?: string;
 };
@@ -168,6 +169,7 @@ export function TripsPage({
   service,
   initialBookingId,
   sessionKey,
+  onBookingOpen,
 }: TripsPageProps) {
   const [previous, setScope] = useState<TripsScope>({
     service,
@@ -183,11 +185,16 @@ export function TripsPage({
       key={scope.generation}
       service={service}
       initialBookingId={scope.generation === 0 ? initialBookingId : undefined}
+      onBookingOpen={onBookingOpen}
     />
   );
 }
 
-function TripsSession({ service, initialBookingId }: TripsPageProps) {
+function TripsSession({
+  service,
+  initialBookingId,
+  onBookingOpen,
+}: TripsPageProps) {
   const [group, setGroup] = useState<BookingGroup>('PENDING_AND_ACTIVE');
   const [selected, setSelected] = useState<string | null>(
     initialBookingId ?? null,
@@ -202,6 +209,10 @@ function TripsSession({ service, initialBookingId }: TripsPageProps) {
     setUnauthorized(true);
   }, []);
   function open(id: string) {
+    if (onBookingOpen) {
+      onBookingOpen(id);
+      return;
+    }
     opener.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement

@@ -7,6 +7,10 @@
   display: grid;
   gap: var(--rs-space-4);
 }
+.portal-main > .trips-page {
+  max-inline-size: none;
+  padding: 0;
+}
 .trips-page h1,
 .trips-page h2,
 .trips-page h3,

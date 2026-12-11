@@ -9,6 +9,7 @@ import {
 import type { ReactElement, ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { TripsPage } from '../pages/TripsPage';
+import { TripsOrderRoute } from '../pages/TripsRoutes';
 import { TripCard } from './TripCard';
 import { TripGroupTabs } from './TripGroupTabs';
 import { useTrips } from '../hooks/useTrips';
@@ -115,16 +116,82 @@ afterEach(() => {
   vi.clearAllMocks();
   doc.activeElement = null;
 });
-function session() {
+function session(onBookingOpen?: (id: string) => void) {
   vi.stubGlobal('document', doc);
   vi.stubGlobal('HTMLElement', FocusTarget);
-  const root = driver(() => TripsPage({ service }));
+  const root = driver(() => TripsPage({ service, onBookingOpen }));
   const sessionView = root.render() as View;
   return driver(() => invoke(sessionView));
 }
 function bind(view: View, target: unknown) {
   (view.props.ref as { current: unknown }).current = target;
 }
+
+test('the list route opens the shared order destination instead of inline details', () => {
+  const navigate = vi.fn();
+  const app = session(navigate);
+  let view = app.render();
+  call(find(view, 'GroupBookings'), 'onOpen', order.bookingId);
+  view = app.render();
+  expect(navigate).toHaveBeenCalledWith(order.bookingId);
+  expect(
+    elements(view).some(
+      (e) => typeof e.type === 'function' && e.type.name === 'TripDetails',
+    ),
+  ).toBe(false);
+});
+
+test('the owned route closes through navigation and clears content on session refusal', () => {
+  vi.stubGlobal('document', doc);
+  const navigate = vi.fn();
+  const props = {
+    href: `/trips/${order.bookingId}`,
+    navigate,
+    service,
+    sessionKey: 'login-a',
+  };
+  const app = driver(() => invoke(TripsOrderRoute(props) as View));
+  let view = app.render();
+  const heading = new FocusTarget();
+  bind(find(view, 'h1'), heading);
+  call(find(view, 'TripDetails'), 'onClose');
+  expect(navigate).toHaveBeenCalledWith('/trips');
+  call(find(view, 'TripDetails'), 'onUnauthorized');
+  expect(heading.focus).toHaveBeenCalledOnce();
+  view = app.render();
+  expect(find(view, 'ReadStatus').props.error).toBe('unauthorized');
+  expect(
+    elements(view).some(
+      (e) => typeof e.type === 'function' && e.type.name === 'TripDetails',
+    ),
+  ).toBe(false);
+});
+
+test.each(['identity', 'service'] as const)(
+  'the owned route drops the previous deep link after an in-place %s change',
+  (changed) => {
+    const props = {
+      href: `/trips/${order.bookingId}`,
+      navigate: vi.fn(),
+      service,
+      sessionKey: 'login-a',
+    };
+    const app = driver(() => invoke(TripsOrderRoute(props) as View));
+    expect(find(app.render(), 'TripDetails').props.id).toBe(order.bookingId);
+    if (changed === 'identity') props.sessionKey = 'login-b';
+    else props.service = { list: vi.fn(), detail: vi.fn() };
+    const view = app.render();
+    expect(
+      elements(view).some(
+        (e) => typeof e.type === 'function' && e.type.name === 'TripDetails',
+      ),
+    ).toBe(false);
+    expect(find(view, 'p').props.children).toContain('Your session changed');
+    expect(find(app.render(), 'p').props.children).toContain(
+      'Your session changed',
+    );
+  },
+);
 
 test('row and group controls pass the selected booking and group to their owners', () => {
   const onOpen = vi.fn();
