@@ -92,13 +92,45 @@ export function selectComponent(component) {
   return { java: [{ ...unit, verify: true }], web: false, webTests: false, audit: false };
 }
 
-export function checkGate(plan, results) {
-  if (results.plan !== 'success') throw new Error('Change planning did not succeed.');
-  const expected = {
+function expectedJobs(plan) {
+  return {
     java: plan.java.length > 0,
     web: plan.web || plan.audit,
     images: plan.web || plan.java.length > 0,
   };
+}
+
+export function gateSummary(plan, results, env = process.env) {
+  const sha = key => /^[a-f0-9]{40}$/i.test(env[key] ?? '') ? `\`${env[key]}\`` : 'not available';
+  const status = job => {
+    const result = results[job];
+    return ['success', 'failure', 'skipped', 'cancelled'].includes(result) ? result : 'unavailable';
+  };
+  const selection = plan ? expectedJobs(plan) : null;
+  const rows = [
+    '| Change planner | Run | ' + status('plan') + ' |',
+    ...['java', 'web', 'images'].map((job, index) => {
+      const labels = ['Java modules', 'Frontend checks', 'Image scan'];
+      const scope = selection ? selection[job] ? 'Run' : 'Not selected' : 'Unknown (planner failed)';
+      return `| ${labels[index]} | ${scope} | ${status(job)} |`;
+    }),
+  ];
+  const modules = plan?.java.map(unit => {
+    const name = javaModules.find(candidate => candidate.name === unit.name)?.name;
+    return name ? `- ${name}: ${unit.verify ? 'verify and build image' : 'build image only'}` : '- Unknown Java module';
+  }) ?? [];
+  return [
+    '## Customer Portal CI', '',
+    `PR head: ${sha('PR_HEAD')} · base: ${sha('CI_BASE')} · tested commit: ${sha('GITHUB_SHA')}`, '',
+    '| Check | Planned | Result |', '| --- | --- | --- |', ...rows, '',
+    ...modules, ...(modules.length ? [''] : []),
+    'This run does not establish cross-service E2E, staging, or deployment.', '',
+  ].join('\n');
+}
+
+export function checkGate(plan, results) {
+  if (results.plan !== 'success') throw new Error('Change planning did not succeed.');
+  const expected = expectedJobs(plan);
   const rejected = Object.entries(expected).filter(([job, selected]) =>
     results[job] !== (selected ? 'success' : 'skipped'));
   if (rejected.length) {
@@ -133,8 +165,12 @@ function main() {
   if (process.argv[2] === '--gate') {
     const jobs = JSON.parse(process.env.CI_RESULTS);
     const results = Object.fromEntries(Object.entries(jobs).map(([job, value]) => [job, value.result]));
-    if (results.plan !== 'success') throw new Error('Change planning did not succeed.');
-    checkGate(JSON.parse(process.env.CI_PLAN), results);
+    const plan = results.plan === 'success' ? JSON.parse(process.env.CI_PLAN) : null;
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, gateSummary(plan, results));
+    }
+    if (!plan) throw new Error('Change planning did not succeed.');
+    checkGate(plan, results);
     console.log('Selected jobs succeeded and unselected jobs were skipped.');
     return;
   }
