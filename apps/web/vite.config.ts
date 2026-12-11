@@ -1,6 +1,8 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
+const fixtureTarget = process.env.WEB_DISCOVERY_FIXTURE_TARGET;
+
 export default defineConfig({
   plugins: [react()],
   test: {
@@ -18,6 +20,12 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      ...(fixtureTarget && {
+        '^/api/providers/search(?:\\?|$)': {
+          target: fixtureTarget,
+          rewrite: (url) => url.replace(/^\/api/, ''),
+        },
+      }),
       '/api': process.env.WEB_API_PROXY_TARGET ?? 'http://127.0.0.1:8080',
     },
   },
