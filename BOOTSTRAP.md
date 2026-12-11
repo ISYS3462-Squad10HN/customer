@@ -18,7 +18,7 @@ The modules expose readiness and can run independently. Implement business endpo
 
 ## Build and check
 
-Use JDK 21, Maven 3.9+, Node 24 and npm.
+Use JDK 25 (LTS), Maven 3.9+, Node 24 and npm. Confirm that `mvn -v` reports Java 25 before building.
 
 ```sh
 mvn --batch-mode --no-transfer-progress verify

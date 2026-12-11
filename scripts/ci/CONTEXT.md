@@ -43,3 +43,9 @@ Component checks attach test, coverage, dependency and image evidence to the PR 
 ## Check
 
 Use a single-service PR to confirm that only its component jobs run. After manual E2E succeeds, check that a new PR revision is not reported as tested by the earlier result. Run stress separately and verify that it does not affect merge eligibility.
+
+## Maven dependency caching
+
+Java jobs hash their Maven build inputs. On a miss they can reuse dependencies from an earlier run of the same component or the seed populated on protected main. Only the seed workflow writes the shared main seed, after dependency-definition or seed-recipe changes, or a manual run on main. On a new seed key it resolves build dependencies, runs Spotless to populate its dynamically resolved formatter, and proves it can repeat that formatting check offline before saving. GitHub scopes PR cache writes to the PR merge ref; do not run unreviewed PR code in a privileged main-branch cache job. Only the Maven repository is cached, not `target/`, credentials, test results, or release images. The seed is best effort: Maven still resolves required versions normally and any missing artifact still needs Central.
+
+For a failed run, open the CI summary to see what ran, what was not selected, and which revision was tested. If Central returns HTTP 429 after Maven's own backoff, rerun failed jobs once rather than restarting all successful builds. For the cache rollout, compare cold, fallback and exact restores across two runs and one new PR after the main seed is available. Do not infer runner-minute savings from elapsed time alone.
