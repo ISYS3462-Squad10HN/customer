@@ -76,10 +76,27 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
-          cache-dependency-path: |
-            pom.xml
-            ${{ matrix.path }}/pom.xml
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ hashFiles('pom.xml', format('{0}/pom.xml', matrix.path), '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+          restore-keys: |
+            roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-
+            roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
+      - name: Report Maven cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.maven-cache.outputs.cache-hit }}
+          CI_MODULE: ${{ matrix.name }}
+        run: |
+          case "$CACHE_HIT" in
+            true) result='Exact hit' ;;
+            false) result='Fallback restored' ;;
+            *) result='Cold miss' ;;
+          esac
+          printf '### Maven dependencies: %s\n\n%s\n' "$CI_MODULE" "$result" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.verify
         with:
@@ -259,6 +276,7 @@ jobs:
     env:
       CI_PLAN: ${{ needs.plan.outputs.plan }}
       CI_RESULTS: ${{ toJSON(needs) }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
