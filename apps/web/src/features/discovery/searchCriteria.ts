@@ -48,6 +48,19 @@ const singleValueKeys = [
   'q',
 ] as const;
 
+export const stayKeys = [
+  'checkInDate',
+  'checkOutDate',
+  'roomQuantity',
+  'adults',
+  'children',
+] as const;
+
+export type StayCriteria = Pick<
+  SearchCriteria,
+  'cityCode' | (typeof stayKeys)[number]
+>;
+
 type InvalidField =
   (typeof singleValueKeys)[number] | 'roomTypes' | 'categories' | 'amenities';
 type SearchCriteriaResult =
@@ -195,13 +208,7 @@ export function readStayForm(
   params.set('city', city.city);
   params.set('country', city.country);
   params.set('cityCode', city.cityCode);
-  for (const key of [
-    'checkInDate',
-    'checkOutDate',
-    'adults',
-    'children',
-    'roomQuantity',
-  ]) {
+  for (const key of stayKeys) {
     const value = form.get(key);
     if (typeof value === 'string' && value) params.set(key, value);
     else params.delete(key);

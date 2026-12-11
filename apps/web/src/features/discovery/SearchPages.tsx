@@ -10,7 +10,6 @@ import {
   readStayForm,
   roomTypes,
   searchHref,
-  searchParams,
 } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
 import './searchPages.css';
@@ -234,7 +233,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
           withFilters
         />
         {parsed.kind === 'valid' && (
-          <ProviderResults query={searchParams(parsed.criteria).toString()} />
+          <ProviderResults criteria={parsed.criteria} />
         )}
       </Fragment>
     </section>

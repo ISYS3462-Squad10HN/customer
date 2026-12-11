@@ -1,4 +1,8 @@
 import { useEffect, useReducer, useRef } from 'react';
+import { followPortalLink } from '../../app/navigation';
+import { providerRoomsHref } from './roomList';
+import { searchParams } from './searchCriteria';
+import type { SearchCriteria, StayCriteria } from './searchCriteria';
 import { watchProviderSearch } from './providerSearch';
 import type { ProviderResult } from './providerSearch';
 import { providerPaging, startProviderPaging } from './providerPaging';
@@ -20,11 +24,13 @@ export function ProviderSearchFeedback({
   state,
   retry,
   loadMore,
+  stay,
   loadingMore = false,
 }: {
   state: SearchView;
   retry: () => void;
   loadMore: () => void;
+  stay: StayCriteria;
   loadingMore?: boolean;
 }) {
   const firstNewHeading = useRef<HTMLHeadingElement>(null);
@@ -80,7 +86,7 @@ export function ProviderSearchFeedback({
               </h2>
               <p>{providerCategories[provider.category]}</p>
             </div>
-            <div>
+            <div className="discovery-provider__summary">
               <p>
                 From {prices.format(provider.startingPricePerNight)} per night
               </p>
@@ -89,6 +95,7 @@ export function ProviderSearchFeedback({
                 {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
                 available
               </p>
+              <RoomListLink provider={provider} stay={stay} />
             </div>
           </li>
         ))}
@@ -128,7 +135,28 @@ export function ProviderSearchFeedback({
   );
 }
 
-export function ProviderResults({ query }: { query: string }) {
+function RoomListLink({
+  provider,
+  stay,
+}: {
+  provider: ProviderResult;
+  stay: StayCriteria;
+}) {
+  const href = providerRoomsHref(provider.providerId, stay);
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      aria-label={`View rooms at ${provider.providerName}`}
+      onClick={(event) => followPortalLink(event, href)}
+    >
+      View rooms
+    </a>
+  );
+}
+
+export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
+  const query = searchParams(criteria).toString();
   const [{ view, request }, dispatch] = useReducer(
     providerPaging,
     undefined,
@@ -146,6 +174,7 @@ export function ProviderResults({ query }: { query: string }) {
   return (
     <ProviderSearchFeedback
       state={view}
+      stay={criteria}
       retry={() => dispatch({ type: 'restart' })}
       loadMore={() => dispatch({ type: 'more' })}
       loadingMore={request?.cursor != null}

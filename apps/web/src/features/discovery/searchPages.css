@@ -56,6 +56,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  row-gap: var(--rs-space-2);
   column-gap: var(--rs-space-6);
   padding: var(--rs-space-4);
   background: var(--rs-color-surface);
@@ -65,6 +66,12 @@
 
 .discovery-provider :is(h2, p) {
   margin: 0;
+}
+
+.discovery-provider__summary a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
 }
 
 .discovery-search-error {

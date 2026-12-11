@@ -28,7 +28,18 @@ test('Search restores valid details and offers recovery for a mismatched market'
 
 test('the result view keeps invalid, empty and unavailable outcomes distinct', () => {
   const retry = vi.fn();
-  const actions = { retry, loadMore: vi.fn() };
+  const actions = {
+    retry,
+    loadMore: vi.fn(),
+    stay: {
+      cityCode: 'JP-TYO',
+      checkInDate: '2027-01-12',
+      checkOutDate: '2027-01-15',
+      roomQuantity: 2,
+      adults: 3,
+      children: 0,
+    },
+  };
   const completed = {
     kind: 'results',
     nextCursor: null,
@@ -54,7 +65,7 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   expect(outage).toContain('Could not load rooms right now.');
   expect(outage).toContain('Retry search');
   const provider = {
-    providerId: 'fixture-provider-id',
+    providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
     providerName: 'Tokyo B Hotel',
     category: 'HOTEL' as const,
     totalAvailableRooms: 4,
@@ -69,6 +80,10 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   expect(match).toContain('Tokyo B Hotel');
   expect(match).toContain('4 rooms available');
   expect(match).toContain('58.00');
+  expect(match).toContain('aria-label="View rooms at Tokyo B Hotel"');
+  expect(match).toContain(
+    'href="/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"',
+  );
   expect(match).not.toContain('Load more');
   const pending = renderToStaticMarkup(
     <ProviderSearchFeedback
