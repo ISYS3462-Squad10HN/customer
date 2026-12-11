@@ -8,6 +8,7 @@ import {
   roomListApiUrl,
   watchRoomList,
 } from './roomList';
+import type { Room } from './roomList';
 
 const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
 const otherId = '01a1f640-bc00-7cf6-bcad-121d5cd73071';
@@ -21,14 +22,16 @@ const stay = {
   children: 0,
 };
 const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=2`;
-const room = {
+const criteria = parseRoomListHref(providerRoomsHref(id, stay)!)!.criteria;
+const room: Room = {
   roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
   roomName: 'Double Room',
   roomType: 'DOUBLE_BED',
   pricePerNight: 58,
   stockBasis: 'STAY_AVAILABILITY',
   availableQuantity: 4,
-} as const;
+  amenities: ['FREE_WIFI'],
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -118,7 +121,12 @@ test.each([
     fetchRoomList(apiUrl, id, new AbortController().signal),
   ).resolves.toEqual({ kind });
   const markup = renderToStaticMarkup(
-    <RoomListFeedback state={{ kind }} retry={vi.fn()} />,
+    <RoomListFeedback
+      state={{ kind }}
+      retry={vi.fn()}
+      providerId={id}
+      criteria={criteria}
+    />,
   );
   expect(markup.includes('Retry room list')).toBe(kind === 'unavailable');
 });
@@ -177,6 +185,8 @@ test('renders empty, stay availability and catalogue stock separately', () => {
     renderToStaticMarkup(
       <RoomListFeedback
         state={{ kind: 'results', providerName: 'Tokyo B Hotel', rooms }}
+        providerId={id}
+        criteria={criteria}
         retry={vi.fn()}
       />,
     );
@@ -186,6 +196,11 @@ test('renders empty, stay availability and catalogue stock separately', () => {
     stockBasis: 'CATALOGUE',
     listedQuantity: 4,
   } as const;
-  expect(render([room])).toContain('Available for this stay: 4');
+  const match = render([room]);
+  expect(match).toContain('Available for this stay: 4');
+  expect(match).toContain('aria-label="View details for Double Room"');
+  expect(match).toContain(
+    `href="${path}/${room.roomId}?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"`,
+  );
   expect(render([listed])).toContain('Listed rooms: 4');
 });

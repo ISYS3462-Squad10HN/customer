@@ -1,67 +1,28 @@
 import { useEffect, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
-import { parseRoomListHref, roomListApiUrl, watchRoomList } from './roomList';
+import {
+  parseRoomListHref,
+  roomDetailHref,
+  roomListApiUrl,
+  watchRoomList,
+} from './roomList';
 import type { RoomListOutcome } from './roomList';
 import { searchHref } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
+import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
 import './searchPages.css';
-
-const dateFormat = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'medium',
-  timeZone: 'UTC',
-});
-const currency = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  currencyDisplay: 'code',
-});
-const typeLabels = {
-  BUNK_BED: 'Bunk bed',
-  SINGLE_TWIN_BED: 'Single/twin bed',
-  DOUBLE_BED: 'Double bed',
-};
-
-function StaySummary({ stay }: { stay: SearchCriteria }) {
-  const guests = [
-    stay.adults === undefined
-      ? null
-      : `${stay.adults} ${stay.adults === 1 ? 'adult' : 'adults'}`,
-    stay.children === undefined
-      ? null
-      : `${stay.children} ${stay.children === 1 ? 'child' : 'children'}`,
-    stay.roomQuantity === undefined
-      ? null
-      : `${stay.roomQuantity} ${stay.roomQuantity === 1 ? 'room' : 'rooms'}`,
-  ].filter(Boolean);
-
-  return (
-    <>
-      <p>
-        {stay.city}, {stay.country}
-      </p>
-      {stay.checkInDate && stay.checkOutDate && (
-        <p>
-          <time dateTime={stay.checkInDate}>
-            {dateFormat.format(new Date(stay.checkInDate))}
-          </time>
-          {' to '}
-          <time dateTime={stay.checkOutDate}>
-            {dateFormat.format(new Date(stay.checkOutDate))}
-          </time>
-        </p>
-      )}
-      {guests.length > 0 && <p>{guests.join(' · ')}</p>}
-    </>
-  );
-}
 
 export function RoomListFeedback({
   state,
   retry,
+  providerId,
+  criteria,
 }: {
   state: RoomListOutcome | { kind: 'loading' };
   retry: () => void;
+  providerId: string;
+  criteria: SearchCriteria;
 }) {
   switch (state.kind) {
     case 'loading':
@@ -94,22 +55,34 @@ export function RoomListFeedback({
         return <p role="status">No rooms available for this stay.</p>;
       return (
         <ul className="discovery-provider-list" aria-label="Room listings">
-          {state.rooms.map((room) => (
-            <li className="discovery-provider" key={room.roomId}>
-              <div>
-                <h2>{room.roomName}</h2>
-                <p>{typeLabels[room.roomType]}</p>
-              </div>
-              <div>
-                <p>{currency.format(room.pricePerNight)} per night</p>
-                <p>
-                  {room.stockBasis === 'STAY_AVAILABILITY'
-                    ? `Available for this stay: ${room.availableQuantity}`
-                    : `Listed rooms: ${room.listedQuantity}`}
-                </p>
-              </div>
-            </li>
-          ))}
+          {state.rooms.map((room) => {
+            const detail = roomDetailHref(providerId, room.roomId, criteria);
+            return (
+              <li className="discovery-provider" key={room.roomId}>
+                <div>
+                  <h2>{room.roomName}</h2>
+                  <p>{roomTypeLabels[room.roomType]}</p>
+                </div>
+                <div className="discovery-provider__summary">
+                  <p>{roomCurrency.format(room.pricePerNight)} per night</p>
+                  <p>
+                    {room.stockBasis === 'STAY_AVAILABILITY'
+                      ? `Available for this stay: ${room.availableQuantity}`
+                      : `Listed rooms: ${room.listedQuantity}`}
+                  </p>
+                  {detail && (
+                    <a
+                      href={detail}
+                      aria-label={`View details for ${room.roomName}`}
+                      onClick={(event) => followPortalLink(event, detail)}
+                    >
+                      View details
+                    </a>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       );
   }
@@ -146,6 +119,8 @@ function RoomList({
       )}
       <RoomListFeedback
         state={state}
+        providerId={providerId}
+        criteria={criteria}
         retry={() => {
           setState({ kind: 'loading' });
           setAttempt((current) => current + 1);

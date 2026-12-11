@@ -21,7 +21,7 @@ export default defineConfig({
   server: {
     proxy: {
       ...(fixtureTarget && {
-        '^/api/providers/(?:search|[^/?]+/rooms)(?:\\?|$)': {
+        '^/api/providers/(?:search|[^/?]+/rooms(?:/[^/?]+)?)(?:\\?|$)': {
           target: fixtureTarget,
           rewrite: (url) => url.replace(/^\/api/, ''),
         },

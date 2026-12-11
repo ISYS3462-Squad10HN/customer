@@ -86,6 +86,7 @@ public class FixtureDiscoveryApplication {
   RouterFunction<ServerResponse> fixtureProviderRooms() {
     return RouterFunctions.route()
         .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
+        .GET("/providers/{providerId}/rooms/{roomId}", FixtureRoomList::detail)
         .build();
   }
 

@@ -17,22 +17,34 @@ import org.springframework.http.MediaType;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
-/** Test-classpath implementation of the pinned browser room-list operation. */
+/** Test-classpath implementation of the pinned browser room-list and detail operations. */
 final class FixtureRoomList {
-  private static final Set<String> LOOKUP_PARAMS =
-      Set.of("cityCode", "checkInDate", "checkOutDate", "roomQuantity");
+  private static final Set<String> STAY_PARAMS = Set.of("cityCode", "checkInDate", "checkOutDate");
+  private static final String RESOURCE_ID = "(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
   private static final String SEOUL_UNAVAILABLE_ID = "01a1f640-bc00-7cf6-bcad-121d5cd73072";
 
   private FixtureRoomList() {}
 
   static ServerResponse list(ServerRequest request) {
+    return lookup(request, null);
+  }
+
+  static ServerResponse detail(ServerRequest request) {
+    String roomId = request.pathVariable("roomId");
+    return roomId.matches(RESOURCE_ID) ? lookup(request, roomId) : invalid();
+  }
+
+  private static ServerResponse lookup(ServerRequest request, String roomId) {
     var params = request.params();
-    if (!LOOKUP_PARAMS.containsAll(params.keySet())
+    if (params.keySet().stream()
+            .anyMatch(
+                key ->
+                    !STAY_PARAMS.contains(key) && (roomId != null || !key.equals("roomQuantity")))
         || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
     String id = request.pathVariable("providerId");
     String cityCode = params.getFirst("cityCode");
-    if (!id.matches("(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
-        || (!"JP-TYO".equals(cityCode) && !"KR-SEL".equals(cityCode))) return invalid();
+    if (!id.matches(RESOURCE_ID) || (!"JP-TYO".equals(cityCode) && !"KR-SEL".equals(cityCode)))
+      return invalid();
 
     try {
       String arrival = params.getFirst("checkInDate");
@@ -52,11 +64,21 @@ final class FixtureRoomList {
       }
       var provider = FixtureDiscoveryApplication.tokyoProvider(id).orElse(null);
       if (provider == null) return missing();
+      boolean withinStay = FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut);
+      boolean hasDates = checkIn != null;
+      if (roomId != null) {
+        return provider.rooms().stream()
+            .map(room -> project(provider.id(), room, hasDates, withinStay))
+            .filter(room -> room.roomId().equalsIgnoreCase(roomId))
+            .findFirst()
+            .map(room -> json(200).body(room))
+            .orElseGet(FixtureRoomList::missing);
+      }
       var rooms =
-          FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut)
+          withinStay
               ? provider.rooms().stream()
                   .filter(room -> room.quantity() >= quantity)
-                  .map(room -> project(provider.id(), room, checkIn != null))
+                  .map(room -> project(provider.id(), room, hasDates, true))
                   .toList()
               : List.<RoomListing>of();
       return json(200)
@@ -76,7 +98,10 @@ final class FixtureRoomList {
   }
 
   private static RoomListing project(
-      String providerId, FixtureDiscoveryApplication.Room room, boolean hasStay) {
+      String providerId,
+      FixtureDiscoveryApplication.Room room,
+      boolean hasStay,
+      boolean withinStay) {
     String key = providerId + "/" + room.type();
     String name =
         switch (room.type()) {
@@ -89,7 +114,7 @@ final class FixtureRoomList {
         name,
         room.type(),
         hasStay ? "STAY_AVAILABILITY" : "CATALOGUE",
-        hasStay ? room.quantity() : null,
+        hasStay ? (withinStay ? room.quantity() : 0) : null,
         hasStay ? null : room.quantity(),
         BigDecimal.valueOf(room.price()),
         room.amenities(),
@@ -102,7 +127,7 @@ final class FixtureRoomList {
   }
 
   private static ServerResponse missing() {
-    return error(404, "NOT_FOUND", "Provider not found in this market.");
+    return error(404, "NOT_FOUND", "Provider or room not found in this market.");
   }
 
   private static ServerResponse error(int status, String code, String message) {

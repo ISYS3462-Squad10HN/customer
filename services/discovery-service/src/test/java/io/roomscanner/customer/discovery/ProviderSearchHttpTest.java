@@ -96,8 +96,53 @@ class ProviderSearchHttpTest {
         .isEqualTo(503);
   }
 
-  private HttpResponse<String> rooms(String id, String query) throws Exception {
-    var uri = URI.create("http://localhost:" + port + "/providers/" + id + "/rooms" + query);
+  @Test
+  void freshRoomDetailMatchesTheIdFromTheSelectedProvidersList() throws Exception {
+    String provider = FixtureDiscoveryApplication.SPLIT_ID;
+    String market = "?cityCode=JP-TYO";
+    String dates = "&checkInDate=2027-01-12&checkOutDate=2027-01-15";
+    var list = json.readTree(rooms(provider, market + dates + "&roomQuantity=3").body());
+    var selected = list.path("rooms").get(0);
+    String roomPath = "/" + selected.path("roomId").asText();
+    var detail = rooms(provider, roomPath + market + dates);
+    assertThat(detail.statusCode()).isEqualTo(200);
+    assertThat(detail.headers().firstValue("Cache-Control")).contains("no-store");
+    assertThat(json.readTree(detail.body())).isEqualTo(selected);
+    assertError(
+        rooms(FixtureDiscoveryApplication.ELIGIBLE_ID, roomPath + market), 404, "NOT_FOUND");
+    assertError(rooms(provider, roomPath + "?cityCode=KR-SEL" + dates), 404, "NOT_FOUND");
+    assertError(rooms(provider, roomPath), 400, "VALIDATION_FAILED");
+    assertError(
+        rooms(provider, roomPath + market + dates + "&roomQuantity=3"), 400, "VALIDATION_FAILED");
+    assertError(rooms(provider, roomPath + market + dates + "&adults=4"), 400, "VALIDATION_FAILED");
+    assertError(rooms(provider, "/malformed" + market), 400, "VALIDATION_FAILED");
+  }
+
+  @Test
+  void roomDetailDistinguishesExpiredAvailabilityAndCatalogueStock() throws Exception {
+    String provider = FixtureDiscoveryApplication.SPLIT_ID;
+    String market = "?cityCode=JP-TYO";
+    var list = json.readTree(rooms(provider, market).body());
+    var selected = list.path("rooms").get(0);
+    String roomPath = "/" + selected.path("roomId").asText();
+    var catalogue = rooms(provider, roomPath + market);
+    assertThat(catalogue.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(catalogue.body())).isEqualTo(selected);
+    var changedStay =
+        rooms(provider, roomPath + market + "&checkInDate=2027-02-02&checkOutDate=2027-02-04");
+    assertThat(changedStay.statusCode()).isEqualTo(200);
+    var stale = json.readTree(changedStay.body());
+    assertThat(stale.path("roomId").asText()).isEqualTo(selected.path("roomId").asText());
+    assertThat(stale.path("stockBasis").asText()).isEqualTo("STAY_AVAILABILITY");
+    assertThat(stale.path("availableQuantity").asInt()).isZero();
+    assertError(
+        rooms("01a1f640-bc00-7cf6-bcad-121d5cd73072", roomPath + "?cityCode=KR-SEL"),
+        503,
+        "SERVICE_UNAVAILABLE");
+  }
+
+  private HttpResponse<String> rooms(String id, String suffix) throws Exception {
+    var uri = URI.create("http://localhost:" + port + "/providers/" + id + "/rooms" + suffix);
     var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).GET().build();
     return client.send(request, HttpResponse.BodyHandlers.ofString());
   }

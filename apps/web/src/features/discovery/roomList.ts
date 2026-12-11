@@ -1,4 +1,5 @@
 import {
+  amenities,
   localCities,
   parseSearchCriteria,
   roomTypes,
@@ -6,7 +7,7 @@ import {
 } from './searchCriteria';
 import type { StayCriteria } from './searchCriteria';
 
-const providerIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const roomResourceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const lookupKeys = [
   'cityCode',
@@ -15,46 +16,78 @@ const lookupKeys = [
   'roomQuantity',
 ] as const;
 
-export function providerRoomsHref(providerId: string, stay: StayCriteria) {
-  if (!providerIdPattern.test(providerId)) return;
+function stayParams(stay: StayCriteria) {
   const params = new URLSearchParams({ cityCode: stay.cityCode });
   for (const key of stayKeys) {
     if (stay[key] !== undefined) params.set(key, String(stay[key]));
   }
-  return `/providers/${providerId}/rooms?${params}`;
+  return params;
+}
+
+export function providerRoomsHref(providerId: string, stay: StayCriteria) {
+  if (!roomResourceId.test(providerId)) return;
+  return `/providers/${providerId}/rooms?${stayParams(stay)}`;
+}
+
+export function roomDetailHref(
+  providerId: string,
+  roomId: string,
+  stay: StayCriteria,
+) {
+  if (!roomResourceId.test(providerId) || !roomResourceId.test(roomId)) return;
+  return `/providers/${providerId}/rooms/${roomId}?${stayParams(stay)}`;
 }
 
 export function parseRoomListHref(href: string) {
   const url = new URL(href, 'https://roomscanner.invalid');
   const providerId = /^\/providers\/([^/]+)\/rooms\/?$/.exec(url.pathname)?.[1];
-  if (!providerId || !providerIdPattern.test(providerId)) return;
-
-  const cityCode = url.searchParams.get('cityCode');
-  const market = localCities.find((city) => city.cityCode === cityCode);
-  if (!market || url.searchParams.getAll('cityCode').length !== 1) return;
-  const params = new URLSearchParams({ ...market });
-  for (const key of stayKeys) {
-    for (const value of url.searchParams.getAll(key)) params.append(key, value);
-  }
-  const parsed = parseSearchCriteria(params);
-  return parsed.kind === 'valid'
-    ? { providerId, criteria: parsed.criteria }
-    : undefined;
+  if (!providerId || !roomResourceId.test(providerId)) return;
+  const criteria = parseRoomStay(url.searchParams);
+  return criteria ? { providerId, criteria } : undefined;
 }
 
-type Room = {
+export function parseRoomDetailHref(href: string) {
+  const url = new URL(href, 'https://roomscanner.invalid');
+  const [, providerId, roomId] =
+    /^\/providers\/([^/]+)\/rooms\/([^/]+)\/?$/.exec(url.pathname) ?? [];
+  if (
+    !providerId ||
+    !roomId ||
+    !roomResourceId.test(providerId) ||
+    !roomResourceId.test(roomId)
+  )
+    return;
+  const criteria = parseRoomStay(url.searchParams);
+  return criteria ? { providerId, roomId, criteria } : undefined;
+}
+
+function parseRoomStay(search: URLSearchParams) {
+  const cityCode = search.get('cityCode');
+  const market = localCities.find((city) => city.cityCode === cityCode);
+  if (!market || search.getAll('cityCode').length !== 1) return;
+  const params = new URLSearchParams({ ...market });
+  for (const key of stayKeys) {
+    for (const value of search.getAll(key)) params.append(key, value);
+  }
+  const parsed = parseSearchCriteria(params);
+  return parsed.kind === 'valid' ? parsed.criteria : undefined;
+}
+
+export type Room = {
   roomId: string;
   roomName: string;
   roomType: (typeof roomTypes)[number];
   pricePerNight: number;
+  amenities: (typeof amenities)[number][];
 } & (
   | { stockBasis: 'STAY_AVAILABILITY'; availableQuantity: number }
   | { stockBasis: 'CATALOGUE'; listedQuantity: number }
 );
 
+type RoomFailure = { kind: 'invalid' | 'missing' | 'unavailable' };
 export type RoomListOutcome =
-  | { kind: 'results'; providerName: string; rooms: Room[] }
-  | { kind: 'invalid' | 'missing' | 'unavailable' };
+  { kind: 'results'; providerName: string; rooms: Room[] } | RoomFailure;
+export type RoomDetailOutcome = { kind: 'detail'; room: Room } | RoomFailure;
 
 function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
@@ -68,12 +101,16 @@ function isRoom(value: unknown): value is Room {
   };
   return (
     typeof room.roomId === 'string' &&
-    providerIdPattern.test(room.roomId) &&
+    roomResourceId.test(room.roomId) &&
     typeof room.roomName === 'string' &&
     roomTypes.some((type) => type === room.roomType) &&
     typeof room.pricePerNight === 'number' &&
     Number.isFinite(room.pricePerNight) &&
     room.pricePerNight >= 0 &&
+    Array.isArray(room.amenities) &&
+    room.amenities.every((value) =>
+      amenities.some((amenity) => amenity === value),
+    ) &&
     (room.stockBasis === 'STAY_AVAILABILITY'
       ? isQuantity(room.availableQuantity)
       : room.stockBasis === 'CATALOGUE' && isQuantity(room.listedQuantity))
@@ -81,18 +118,38 @@ function isRoom(value: unknown): value is Room {
 }
 
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
-  const params = new URLSearchParams();
-  for (const key of lookupKeys) {
-    if (stay[key] !== undefined) params.set(key, String(stay[key]));
-  }
-  return `/api/providers/${providerId}/rooms?${params}`;
+  return roomLookupUrl(`/api/providers/${providerId}/rooms`, stay, lookupKeys);
 }
 
-export async function fetchRoomList(
-  url: string,
+export function roomDetailApiUrl(
   providerId: string,
+  roomId: string,
+  stay: StayCriteria,
+) {
+  return roomLookupUrl(`/api/providers/${providerId}/rooms/${roomId}`, stay, [
+    'cityCode',
+    'checkInDate',
+    'checkOutDate',
+  ]);
+}
+
+function roomLookupUrl(
+  path: string,
+  stay: StayCriteria,
+  keys: readonly (keyof StayCriteria)[],
+) {
+  const params = new URLSearchParams();
+  for (const key of keys) {
+    if (stay[key] !== undefined) params.set(key, String(stay[key]));
+  }
+  return `${path}?${params}`;
+}
+
+async function fetchRoomResource<T>(
+  url: string,
   signal: AbortSignal,
-): Promise<RoomListOutcome> {
+  read: (body: unknown) => T | undefined,
+): Promise<T | RoomFailure> {
   try {
     const response = await fetch(url, {
       signal,
@@ -102,7 +159,18 @@ export async function fetchRoomList(
     if (response.status === 404) return { kind: 'missing' };
     if (!response.ok) return { kind: 'unavailable' };
 
-    const body: unknown = await response.json();
+    return read(await response.json()) ?? { kind: 'unavailable' };
+  } catch {
+    return { kind: 'unavailable' };
+  }
+}
+
+export function fetchRoomList(
+  url: string,
+  providerId: string,
+  signal: AbortSignal,
+): Promise<RoomListOutcome> {
+  return fetchRoomResource(url, signal, (body) => {
     if (
       typeof body === 'object' &&
       body !== null &&
@@ -116,15 +184,36 @@ export async function fetchRoomList(
       body.rooms.every(isRoom)
     ) {
       return {
-        kind: 'results',
+        kind: 'results' as const,
         providerName: body.providerName,
         rooms: body.rooms,
       };
     }
-  } catch {
-    // A transport or decoding error uses the same retry path as an unavailable source.
-  }
-  return { kind: 'unavailable' };
+    return undefined;
+  });
+}
+
+export function fetchRoomDetail(
+  url: string,
+  roomId: string,
+  signal: AbortSignal,
+): Promise<RoomDetailOutcome> {
+  return fetchRoomResource(url, signal, (body) =>
+    isRoom(body) && body.roomId.toLowerCase() === roomId.toLowerCase()
+      ? { kind: 'detail', room: body }
+      : undefined,
+  );
+}
+
+export function watchRoomResource<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  onResponse: (outcome: T) => void,
+) {
+  const request = new AbortController();
+  void load(request.signal).then((outcome) => {
+    if (!request.signal.aborted) onResponse(outcome);
+  });
+  return () => request.abort();
 }
 
 export function watchRoomList(
@@ -132,9 +221,36 @@ export function watchRoomList(
   providerId: string,
   onResponse: (outcome: RoomListOutcome) => void,
 ) {
-  const request = new AbortController();
-  void fetchRoomList(url, providerId, request.signal).then((outcome) => {
-    if (!request.signal.aborted) onResponse(outcome);
+  return watchRoomResource(
+    (signal) => fetchRoomList(url, providerId, signal),
+    onResponse,
+  );
+}
+
+export type RoomSelection = NonNullable<ReturnType<typeof parseRoomDetailHref>>;
+
+export function watchRoomSelection(
+  { providerId, roomId, criteria }: RoomSelection,
+  onDetail: (outcome: RoomDetailOutcome) => void,
+  onProviderName: (name: string) => void,
+) {
+  const stopDetail = watchRoomResource(
+    (signal) =>
+      fetchRoomDetail(
+        roomDetailApiUrl(providerId, roomId, criteria),
+        roomId,
+        signal,
+      ),
+    onDetail,
+  );
+  const providerUrl = roomListApiUrl(providerId, {
+    cityCode: criteria.cityCode,
   });
-  return () => request.abort();
+  const stopProvider = watchRoomList(providerUrl, providerId, (outcome) => {
+    if (outcome.kind === 'results') onProviderName(outcome.providerName);
+  });
+  return () => {
+    stopDetail();
+    stopProvider();
+  };
 }
