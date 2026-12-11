@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { changedPaths, checkGate, select } from './plan.mjs';
+import { changedPaths, checkGate, gateSummary, select } from './plan.mjs';
 
 test('frontend code verifies the web app without backend jobs', () => {
   assert.deepEqual(select(['apps/web/src/app/App.tsx']), {
@@ -115,4 +115,17 @@ test('notification changes stay scoped to the delivery module', () => {
   assert.deepEqual(select(['services/notification-service/src/main/resources/application.yml']).java, [
     { name: 'notification-service', path: 'services/notification-service', verify: true },
   ]);
+});
+
+test('CI summary distinguishes a planned skip from a missing verification', () => {
+  const plan = select(['services/discovery-service/pom.xml']);
+  const results = { plan: 'success', java: 'failure', web: 'skipped', images: 'skipped' };
+  const report = gateSummary(plan, results, { PR_HEAD: 'a'.repeat(40), CI_BASE: '<bad>' });
+  assert.match(report, /Java modules \| Run \| failure/);
+  assert.match(report, /Frontend checks \| Not selected \| skipped/);
+  assert.match(report, /Image scan \| Run \| skipped/);
+  assert.match(report, /discovery-service: verify and build image/);
+  assert.match(report, /PR head: `a{40}`/);
+  assert.doesNotMatch(report, /<bad>/);
+  assert.match(gateSummary(null, { plan: 'failure' }, {}), /Unknown \(planner failed\)/);
 });
