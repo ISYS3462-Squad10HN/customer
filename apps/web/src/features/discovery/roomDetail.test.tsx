@@ -1,11 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vitest';
+import { afterSignIn, signInHref } from '../../app/routes';
 import { RoomDetailFeedback, RoomDetailsPage } from './RoomDetailsPage';
 import {
   fetchRoomDetail,
   parseRoomDetailHref,
   roomDetailApiUrl,
   roomDetailHref,
+  roomCheckoutHref,
   watchRoomSelection,
 } from './roomList';
 import type { Room, RoomDetailOutcome } from './roomList';
@@ -134,9 +136,12 @@ test('loads the provider name independently from the exact room and cancels both
   expect(otherName).not.toHaveBeenCalled();
 });
 
-function render(state: RoomDetailOutcome) {
+function render(
+  state: RoomDetailOutcome,
+  selection = parseRoomDetailHref(roomDetailHref(providerId, roomId, stay)!)!,
+) {
   return renderToStaticMarkup(
-    <RoomDetailFeedback state={state} requested={3} retry={vi.fn()} />,
+    <RoomDetailFeedback state={state} selection={selection} retry={vi.fn()} />,
   );
 }
 
@@ -177,4 +182,64 @@ test('shows current stock, stale availability and catalogue stock distinctly', (
       room: { ...room, stockBasis: 'CATALOGUE', listedQuantity: 3 },
     }),
   ).toContain('Choose dates to check availability');
+});
+
+test('the room-detail link carries only the selected stay and keeps it through sign-in', () => {
+  const parsed = parseRoomDetailHref(
+    roomDetailHref(providerId, roomId, stay)!,
+  )!;
+  const href = roomCheckoutHref(parsed)!;
+  const url = new URL(href, 'https://roomscanner.invalid');
+  expect(url.pathname).toBe('/checkout');
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    providerId,
+    roomId,
+    cityCode: stay.cityCode,
+    checkInDate: stay.checkInDate,
+    checkOutDate: stay.checkOutDate,
+    roomQuantity: '3',
+    adults: '4',
+    children: '1',
+  });
+  expect(render({ kind: 'detail', room })).toContain(
+    `href="${href.replaceAll('&', '&amp;')}"`,
+  );
+  expect(
+    afterSignIn(signInHref(href), {
+      status: 'signed-in',
+      admin: false,
+      premium: false,
+    }),
+  ).toBe(href);
+});
+
+test.each([
+  { checkInDate: undefined, checkOutDate: undefined },
+  { adults: undefined },
+  { children: undefined },
+  { roomQuantity: undefined },
+  { roomQuantity: 6 },
+])(
+  'offers Search to complete or correct the stay before checkout',
+  (invalid) => {
+    const parsed = parseRoomDetailHref(
+      roomDetailHref(providerId, roomId, { ...stay, ...invalid })!,
+    )!;
+    const markup = render(
+      { kind: 'detail', room: { ...room, availableQuantity: 6 } },
+      parsed,
+    );
+    expect(markup).toContain('Complete stay details in Search');
+    expect(markup).not.toContain('Continue to checkout');
+  },
+);
+
+test('an unavailable room cannot start checkout from its detail page', () => {
+  expect(
+    render({ kind: 'detail', room: { ...room, availableQuantity: 0 } }),
+  ).not.toContain('Continue to checkout');
+  expect(
+    render({ kind: 'detail', room: { ...room, availableQuantity: 2 } }),
+  ).not.toContain('Continue to checkout');
+  expect(render({ kind: 'unavailable' })).not.toContain('Continue to checkout');
 });

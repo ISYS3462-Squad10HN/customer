@@ -4,10 +4,12 @@ import { followPortalLink } from '../../app/navigation';
 import {
   parseRoomDetailHref,
   providerRoomsHref,
+  roomCheckoutHref,
   watchRoomSelection,
 } from './roomList';
 import type { Room, RoomDetailOutcome, RoomSelection } from './roomList';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
+import { searchHref } from './searchCriteria';
 import './searchPages.css';
 
 const amenityLabels = {
@@ -40,11 +42,11 @@ function Availability({ room, requested }: { room: Room; requested: number }) {
 
 export function RoomDetailFeedback({
   state,
-  requested,
+  selection,
   retry,
 }: {
   state: RoomDetailOutcome | { kind: 'loading' };
-  requested: number;
+  selection: RoomSelection;
   retry: () => void;
 }) {
   switch (state.kind) {
@@ -75,6 +77,11 @@ export function RoomDetailFeedback({
       );
     case 'detail': {
       const { room } = state;
+      const requested = selection.criteria.roomQuantity ?? 1;
+      const checkout = roomCheckoutHref(selection);
+      const search = searchHref(selection.criteria);
+      const canContinue =
+        room.stockBasis === 'CATALOGUE' || room.availableQuantity >= requested;
       return (
         <>
           <p>{roomTypeLabels[room.roomType]}</p>
@@ -88,6 +95,25 @@ export function RoomDetailFeedback({
           <p>{roomCurrency.format(room.pricePerNight)} per night</p>
           <Availability room={room} requested={requested} />
           <p>Final price and availability are confirmed at checkout.</p>
+          {canContinue && (
+            <p>
+              {checkout ? (
+                <a
+                  href={checkout}
+                  onClick={(event) => followPortalLink(event, checkout)}
+                >
+                  Continue to checkout
+                </a>
+              ) : (
+                <a
+                  href={search}
+                  onClick={(event) => followPortalLink(event, search)}
+                >
+                  Complete stay details in Search
+                </a>
+              )}
+            </p>
+          )}
         </>
       );
     }
@@ -114,7 +140,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
       <StaySummary stay={criteria} />
       <RoomDetailFeedback
         state={state}
-        requested={criteria.roomQuantity ?? 1}
+        selection={selection}
         retry={() => {
           setState({ kind: 'loading' });
           setAttempt((current) => current + 1);

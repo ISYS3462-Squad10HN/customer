@@ -229,6 +229,29 @@ export function watchRoomList(
 
 export type RoomSelection = NonNullable<ReturnType<typeof parseRoomDetailHref>>;
 
+export function roomCheckoutHref({
+  providerId,
+  roomId,
+  criteria,
+}: RoomSelection) {
+  const { checkInDate, checkOutDate, roomQuantity, adults, children } =
+    criteria;
+  if (
+    !checkInDate ||
+    !checkOutDate ||
+    roomQuantity === undefined ||
+    adults === undefined ||
+    children === undefined ||
+    roomQuantity > adults + children
+  )
+    return;
+
+  const params = stayParams(criteria);
+  params.set('providerId', providerId);
+  params.set('roomId', roomId);
+  return `/checkout?${params}`;
+}
+
 export function watchRoomSelection(
   { providerId, roomId, criteria }: RoomSelection,
   onDetail: (outcome: RoomDetailOutcome) => void,
