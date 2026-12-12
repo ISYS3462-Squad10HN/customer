@@ -1,0 +1,173 @@
+import { useId } from 'react';
+import type { FormEventHandler } from 'react';
+import type { EventMarket, EventWrite } from './eventWrite';
+import { useEventAdminActions } from './useEventAdminActions';
+import './event-admin-form.css';
+
+type EventAdminFormProps = {
+  event?: EventWrite;
+  markets: readonly EventMarket[];
+  onSubmit: FormEventHandler<HTMLFormElement>;
+  error?: string;
+  saving?: boolean;
+  conflict?: { reloadLatest: () => void; reloading?: boolean };
+  onRemove?: () => void;
+  removing?: boolean;
+};
+
+export function EventAdminForm({
+  event,
+  markets,
+  onSubmit,
+  error,
+  saving = false,
+  conflict,
+  onRemove,
+  removing = false,
+}: EventAdminFormProps) {
+  const id = useId();
+  const busy = saving || removing;
+  const blocked = busy || Boolean(conflict);
+  const {
+    dialogProps,
+    titleId,
+    submit,
+    askToRemove,
+    closeDialog,
+    confirmRemoval,
+  } = useEventAdminActions({ blocked, onSubmit, onRemove });
+
+  return (
+    <>
+      <form className="event-admin-form" onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <legend>
+            {event ? 'Edit regional event' : 'Create regional event'}
+          </legend>
+          <div className="event-admin-form__field">
+            <label htmlFor={id + '-name'}>Event name</label>
+            <input
+              className="rs-field"
+              id={id + '-name'}
+              name="name"
+              defaultValue={event?.name}
+              required
+            />
+          </div>
+          <div className="event-admin-form__field">
+            <label htmlFor={id + '-description'}>Description</label>
+            <textarea
+              className="rs-field"
+              id={id + '-description'}
+              name="description"
+              rows={4}
+              defaultValue={event?.description}
+            />
+          </div>
+          <div className="event-admin-form__field">
+            <label htmlFor={id + '-market'}>Market</label>
+            <select
+              className="rs-field"
+              id={id + '-market'}
+              name="cityCode"
+              defaultValue={event?.cityCode ?? ''}
+              required
+            >
+              <option value="" disabled>
+                Select a market
+              </option>
+              {markets.map(({ cityCode, city, country, timeZone }) => (
+                <option key={cityCode} value={cityCode}>
+                  {city}, {country} · {timeZone}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="event-admin-form__dates">
+            <div className="event-admin-form__field">
+              <label htmlFor={id + '-start'}>Start date</label>
+              <input
+                className="rs-field"
+                id={id + '-start'}
+                type="date"
+                name="startDate"
+                defaultValue={event?.startDate}
+                required
+              />
+            </div>
+            <div className="event-admin-form__field">
+              <label htmlFor={id + '-end'}>End date</label>
+              <input
+                className="rs-field"
+                id={id + '-end'}
+                type="date"
+                name="endDate"
+                defaultValue={event?.endDate}
+                required
+              />
+            </div>
+          </div>
+          {error && (
+            <p className="rs-status rs-status--error" role="alert">
+              {error}
+            </p>
+          )}
+          {conflict && (
+            <div className="event-admin-form__conflict">
+              <p className="rs-status rs-status--error" role="alert">
+                This event has changed. Reload the latest version before saving
+                again.
+              </p>
+              <button
+                className="rs-button"
+                type="button"
+                onClick={conflict.reloadLatest}
+                disabled={conflict.reloading}
+              >
+                {conflict.reloading ? 'Reloading…' : 'Reload latest event'}
+              </button>
+            </div>
+          )}
+          <div className="event-admin-form__actions">
+            <button
+              className="rs-button rs-button--primary"
+              type="submit"
+              disabled={Boolean(conflict)}
+            >
+              {saving ? 'Saving…' : 'Save event'}
+            </button>
+            {event && onRemove && (
+              <button
+                className="rs-button rs-button--danger"
+                type="button"
+                disabled={Boolean(conflict)}
+                onClick={askToRemove}
+              >
+                {removing ? 'Removing…' : 'Remove event'}
+              </button>
+            )}
+          </div>
+        </fieldset>
+      </form>
+      {event && onRemove && (
+        <dialog {...dialogProps} className="event-admin-dialog">
+          <h2 id={titleId}>Remove {event.name}?</h2>
+          <p>This event will no longer be available to customers.</p>
+          <div className="event-admin-form__actions">
+            <button className="rs-button" type="button" onClick={closeDialog}>
+              Keep event
+            </button>
+            <button
+              className="rs-button rs-button--danger"
+              type="button"
+              disabled={blocked}
+              onClick={confirmRemoval}
+            >
+              Confirm removal
+            </button>
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,65 @@
+.event-admin-form {
+  max-inline-size: 37rem;
+}
+
+.event-admin-form fieldset {
+  display: grid;
+  gap: var(--rs-space-4);
+  min-inline-size: 0;
+  padding: clamp(0.875rem, 3vw, 1.5rem);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-surface);
+}
+
+.event-admin-form legend {
+  padding-inline: 0.4rem;
+  font-weight: 700;
+}
+
+.event-admin-form__field {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--rs-space-1);
+}
+
+.event-admin-form label {
+  font-weight: 600;
+}
+
+.event-admin-form__dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--rs-space-4);
+}
+
+.event-admin-form .rs-field {
+  min-inline-size: 0;
+}
+
+.event-admin-form__conflict {
+  display: grid;
+  justify-items: start;
+  gap: var(--rs-space-2);
+}
+
+.event-admin-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rs-space-3);
+}
+
+.event-admin-dialog {
+  box-sizing: border-box;
+  max-inline-size: min(32rem, calc(100% - 2rem));
+  padding: var(--rs-space-6);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+  color: var(--rs-color-ink);
+  background: var(--rs-color-surface);
+}
+
+.event-admin-dialog h2 {
+  margin-block-start: 0;
+  overflow-wrap: anywhere;
+}
