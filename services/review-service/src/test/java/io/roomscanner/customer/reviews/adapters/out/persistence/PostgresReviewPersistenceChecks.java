@@ -1,0 +1,716 @@
+package io.roomscanner.customer.reviews.adapters.out.persistence;
+
+import io.roomscanner.customer.reviews.application.CustomerReviewService;
+import io.roomscanner.customer.reviews.application.ReviewContent;
+import io.roomscanner.customer.reviews.application.ReviewEditPatch;
+import io.roomscanner.customer.reviews.application.ReviewEligibilityProjectionService;
+import io.roomscanner.customer.reviews.application.ReviewFailure;
+import io.roomscanner.customer.reviews.application.ReviewFailure.Kind;
+import io.roomscanner.customer.reviews.application.ReviewIndexDelivery;
+import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
+import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
+import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence.ReservationStatus;
+import io.roomscanner.customer.reviews.domain.FeedbackOption;
+import io.roomscanner.customer.reviews.domain.ReviewScores;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.logging.Logger;
+import javax.sql.DataSource;
+
+/** Explicit disposable PostgreSQL acceptance suite. Never target a deployed database. */
+final class PostgresReviewPersistenceChecks {
+  private static final UUID OWNER = UUID.fromString("019af234-5100-7000-8d00-000000000002");
+  private static final UUID OTHER = UUID.fromString("019af234-5100-7000-8d00-000000000003");
+  private static final String PROVIDER = "10b585c2-146d-4be1-aefb-bffe77ba0749";
+  private static final Clock CLOCK =
+      Clock.fixed(Instant.parse("2027-01-11T15:00:00Z"), ZoneOffset.UTC);
+  private static final ReviewContent CONTENT =
+      new ReviewContent(
+          new ReviewScores(5, 4, null, 3),
+          List.of(FeedbackOption.SERVICE_CONVENIENT),
+          "Synthetic review");
+
+  static void cancellationAndDuplicateRace() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 2, ReservationStatus.CONFIRMED));
+      var observed = new CountDownLatch(1);
+      var proceed = new CountDownLatch(1);
+      var paused =
+          afterFirstRead(
+              db.shard,
+              () -> {
+                observed.countDown();
+                await(proceed);
+              });
+      var executor = Executors.newFixedThreadPool(2);
+      try {
+        var attempt = executor.submit(() -> service(paused).create(OWNER, order, CONTENT));
+        await(observed);
+        db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
+        proceed.countDown();
+        try {
+          attempt.get(10, TimeUnit.SECONDS);
+          throw new AssertionError("Stale review committed");
+        } catch (java.util.concurrent.ExecutionException failure) {
+          check(
+              failure.getCause() instanceof ReviewFailure review
+                  && review.kind() == Kind.INELIGIBLE);
+        }
+        db.projection.apply(evidence(order, 2, ReservationStatus.CONFIRMED));
+        check(
+            db.shard
+                    .transaction(tx -> tx.eligibility(order, false))
+                    .orElseThrow()
+                    .evidence()
+                    .appliedRevision()
+                == 3);
+        check(db.count("review") == 0);
+        var reopening = db.projection.apply(evidence(order, 4, ReservationStatus.CONFIRMED));
+        check(reopening.conflictingRevision());
+        check(reopening.evidence().appliedRevision() == 3);
+        fail(Kind.UNAVAILABLE, () -> service(db.shard).create(OWNER, order, CONTENT));
+        db.projection.apply(evidence(order, 5, ReservationStatus.CANCELLED_BY_PROVIDER));
+        fail(Kind.INELIGIBLE, () -> service(db.shard).create(OWNER, order, CONTENT));
+        UUID duplicate = UUID.randomUUID();
+        db.projection.apply(evidence(duplicate, 1, ReservationStatus.CONFIRMED));
+        var barrier = new CyclicBarrier(2);
+        Runnable synchronize =
+            () -> {
+              try {
+                barrier.await(5, TimeUnit.SECONDS);
+              } catch (Exception failure) {
+                throw new AssertionError("Barrier failed", failure);
+              }
+            };
+        var first =
+            executor.submit(
+                () -> submit(service(afterFirstRead(db.shard, synchronize)), duplicate));
+        var second =
+            executor.submit(
+                () -> submit(service(afterFirstRead(db.shard, synchronize)), duplicate));
+        check(
+            List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)).stream()
+                .sorted()
+                .toList()
+                .equals(List.of("CONFLICT", "CREATED")));
+        check(db.count("review") == 1);
+        check(db.count("review_index_change") == 1);
+      } finally {
+        proceed.countDown();
+        executor.shutdownNow();
+        check(executor.awaitTermination(10, TimeUnit.SECONDS));
+      }
+    }
+  }
+
+  static void ownedLifecycleAndIndex() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var service = service(db.shard);
+      var created = service.create(OWNER, order, CONTENT);
+      check(db.count("feedback_option") == 18);
+      try (var connection = db.shardSource.getConnection();
+          var statement =
+              connection.prepareStatement(
+                  "SELECT category, star_group, label FROM feedback_option WHERE option_code = ?")) {
+        for (var option : FeedbackOption.values()) {
+          statement.setString(1, option.name());
+          try (var row = statement.executeQuery()) {
+            check(row.next());
+            check(row.getString(1).equals(option.category().name()));
+            check(row.getString(2).equals(option.band().code()));
+            check(row.getString(3).equals(option.label()));
+          }
+        }
+      }
+      // A direct incompatible score update must fail the deferred database check.
+      try (var connection = db.shardSource.getConnection();
+          var statement =
+              connection.prepareStatement("UPDATE review SET service = 1 WHERE review_id = ?")) {
+        statement.setObject(1, created.reviewId());
+        try {
+          statement.executeUpdate();
+          throw new AssertionError("Incompatible stored feedback was accepted");
+        } catch (SQLException failure) {
+          check("23514".equals(failure.getSQLState()));
+        }
+      }
+      check(service.get(OWNER, created.reviewId()).equals(created));
+      fail(Kind.NOT_FOUND, () -> service.get(OTHER, created.reviewId()));
+      fail(Kind.NOT_FOUND, () -> service.edit(OTHER, created.reviewId(), old -> old));
+      fail(Kind.NOT_FOUND, () -> service.delete(OTHER, created.reviewId()));
+      check(service.list(OTHER, null, 10).items().isEmpty());
+      var change = db.shard.transaction(tx -> tx.pendingIndexChanges(10)).getFirst();
+      var delivery = new ReviewIndexDelivery(db.shard, item -> db.index.apply("shard-a", item));
+      var failedDelivery =
+          new ReviewIndexDelivery(
+              db.shard,
+              item -> {
+                throw new ReviewFailure(Kind.UNAVAILABLE);
+              });
+      fail(Kind.UNAVAILABLE, () -> failedDelivery.deliver(10));
+      check(db.shard.transaction(tx -> tx.pendingIndexChanges(10)).size() == 1);
+      check(delivery.deliver(10) == 1);
+      check(delivery.deliver(10) == 0);
+      check(db.index.activeShard(OWNER, created.reviewId()).orElseThrow().equals("shard-a"));
+      check(db.index.activeShard(OTHER, created.reviewId()).isEmpty());
+      var updated =
+          service.edit(
+              OWNER,
+              created.reviewId(),
+              old ->
+                  new ReviewContent(
+                      new ReviewScores(2, 1, null, 3), List.of(FeedbackOption.SERVICE_SLOW), null));
+      check(service.get(OWNER, created.reviewId()).equals(updated));
+      check(db.shard.transaction(tx -> tx.activeForProvider(PROVIDER)).equals(List.of(updated)));
+      // Create another review at the same timestamp: keyset cursor must distinguish UUIDs.
+      UUID order2 = UUID.randomUUID();
+      db.projection.apply(evidence(order2, 1, ReservationStatus.CONFIRMED));
+      var second = service.create(OWNER, order2, CONTENT);
+      var firstPage = service.list(OWNER, null, 1);
+      var secondPage = service.list(OWNER, firstPage.nextCursor(), 1);
+      check(firstPage.items().size() == 1 && secondPage.items().size() == 1);
+      check(
+          !firstPage
+              .items()
+              .getFirst()
+              .reviewId()
+              .equals(secondPage.items().getFirst().reviewId()));
+      check(secondPage.nextCursor() == null);
+      service.delete(OWNER, created.reviewId());
+      fail(Kind.NOT_FOUND, () -> service.get(OWNER, created.reviewId()));
+      fail(Kind.CONFLICT, () -> service.create(OWNER, order, CONTENT));
+      check(db.count("review_archive") == 1);
+      check(db.count("review_feedback") == 1);
+      check(db.shard.transaction(tx -> tx.activeForProvider(PROVIDER)).equals(List.of(second)));
+      check(
+          db.scalar(
+                  "SELECT count(*) FROM review_archive WHERE snapshot->>'overall' = '2' AND snapshot->'feedback' = '[\"SERVICE_SLOW\"]'::jsonb")
+              == 1);
+      db.shard.transaction(
+          tx -> {
+            tx.acknowledgeIndexChange(created.reviewId(), 1);
+            return null;
+          });
+      check(delivery.deliver(10) == 2);
+      db.index.apply("shard-a", change); // delayed creation cannot resurrect an archived locator
+      check(db.index.activeShard(OWNER, created.reviewId()).isEmpty());
+      fail(Kind.UNAVAILABLE, () -> db.index.apply("wrong-shard", change));
+      // Force an archive failure after the archive insert/delete, then verify rollback.
+      try (var connection = db.shardSource.getConnection();
+          var statement =
+              connection.prepareStatement("DELETE FROM review_index_change WHERE review_id = ?")) {
+        statement.setObject(1, second.reviewId());
+        check(statement.executeUpdate() == 1);
+      }
+      fail(Kind.UNAVAILABLE, () -> service.delete(OWNER, second.reviewId()));
+      check(service.get(OWNER, second.reviewId()).equals(second));
+      check(db.count("review_archive") == 1 && db.count("review_feedback") == 1);
+    }
+  }
+
+  static void editArchiveAndRecreateRace() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var service = service(db.shard);
+      var created = service.create(OWNER, order, CONTENT);
+      var locked = new CountDownLatch(1);
+      var release = new CountDownLatch(1);
+      var executor = Executors.newFixedThreadPool(2);
+      try {
+        var edit =
+            executor.submit(
+                () ->
+                    service.edit(
+                        OWNER,
+                        created.reviewId(),
+                        old -> {
+                          locked.countDown();
+                          await(release);
+                          return new ReviewContent(
+                              old.scores(), old.feedback(), "Last committed edit");
+                        }));
+        await(locked);
+        var archiveStarted = new CountDownLatch(1);
+        var archive =
+            executor.submit(
+                () -> {
+                  archiveStarted.countDown();
+                  service.delete(OWNER, created.reviewId());
+                });
+        await(archiveStarted);
+        release.countDown();
+        edit.get(10, TimeUnit.SECONDS);
+        archive.get(10, TimeUnit.SECONDS);
+        check(
+            db.scalar(
+                    "SELECT count(*) FROM review_archive WHERE snapshot->>'comment' = 'Last committed edit'")
+                == 1);
+        fail(Kind.CONFLICT, () -> service.create(OWNER, order, CONTENT));
+        fail(Kind.NOT_FOUND, () -> service.edit(OWNER, created.reviewId(), old -> old));
+        UUID anotherOrder = UUID.randomUUID();
+        db.projection.apply(evidence(anotherOrder, 1, ReservationStatus.CONFIRMED));
+        var anotherReview = service.create(OWNER, anotherOrder, CONTENT);
+        var archiveWritten = new CountDownLatch(1);
+        var allowCommit = new CountDownLatch(1);
+        var creationObserved = new CountDownLatch(1);
+        var allowCreate = new CountDownLatch(1);
+        try {
+          var archiving =
+              executor.submit(
+                  () ->
+                      db.shard.transaction(
+                          tx -> {
+                            tx.eligibility(anotherOrder, true).orElseThrow();
+                            var current =
+                                tx.owned(OWNER, anotherReview.reviewId(), true).orElseThrow();
+                            tx.archive(current, CLOCK.instant());
+                            archiveWritten.countDown();
+                            await(allowCommit);
+                            return null;
+                          }));
+          await(archiveWritten);
+          var creating =
+              executor.submit(
+                  () ->
+                      submit(
+                          service(
+                              afterFirstRead(
+                                  db.shard,
+                                  () -> {
+                                    creationObserved.countDown();
+                                    await(allowCreate);
+                                  })),
+                          anotherOrder));
+          await(creationObserved);
+          allowCommit.countDown();
+          archiving.get(10, TimeUnit.SECONDS);
+          allowCreate.countDown();
+          check(creating.get(10, TimeUnit.SECONDS).equals("CONFLICT"));
+          check(db.count("review") == 0 && db.count("review_archive") == 2);
+        } finally {
+          allowCommit.countDown();
+          allowCreate.countDown();
+        }
+      } finally {
+        release.countDown();
+        executor.shutdownNow();
+        check(executor.awaitTermination(10, TimeUnit.SECONDS));
+      }
+    }
+  }
+
+  static void restartAfterIndexCommitAndAcknowledgementRollback() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var created = service(db.shard).create(OWNER, order, CONTENT);
+      var indexWritten = new AtomicBoolean();
+      var failOnce = new AtomicBoolean(true);
+      ReviewShardRepository uncertainAcknowledgement =
+          new ReviewShardRepository() {
+            @Override
+            public <T> T transaction(Function<Session, T> action) {
+              return db.shard.transaction(
+                  tx -> {
+                    T result = action.apply(tx);
+                    if (indexWritten.get() && failOnce.getAndSet(false)) {
+                      throw new ReviewFailure(Kind.UNAVAILABLE);
+                    }
+                    return result;
+                  });
+            }
+          };
+      var delivery =
+          new ReviewIndexDelivery(
+              uncertainAcknowledgement,
+              item -> {
+                db.index.apply("shard-a", item);
+                indexWritten.set(true);
+              });
+      fail(Kind.UNAVAILABLE, () -> delivery.deliver(10));
+      check(db.index.activeShard(OWNER, created.reviewId()).isPresent());
+      check(db.shard.transaction(tx -> tx.pendingIndexChanges(10)).size() == 1);
+      check(db.scalar("SELECT delivered_revision FROM review_index_change") == 0);
+      // New adapters use new connections and reconstruct all state from the stores.
+      var restartedShard = new JdbcReviewShardRepository(db.shardSource);
+      var restartedIndex = new JdbcCustomerReviewIndex(db.indexSource);
+      check(service(restartedShard).get(OWNER, created.reviewId()).equals(created));
+      var restartedDelivery =
+          new ReviewIndexDelivery(restartedShard, item -> restartedIndex.apply("shard-a", item));
+      check(restartedDelivery.deliver(10) == 1);
+      check(restartedDelivery.deliver(10) == 0);
+      check(db.scalar("SELECT delivered_revision FROM review_index_change") == 1);
+      service(restartedShard).delete(OWNER, created.reviewId());
+      check(restartedDelivery.deliver(10) == 1);
+      check(restartedIndex.activeShard(OWNER, created.reviewId()).isEmpty());
+    }
+  }
+
+  static void failedIndexEntryDoesNotBlockHealthyEntries() throws Exception {
+    try (var db = new Fixture()) {
+      for (int i = 0; i < 2; i++) {
+        UUID order = UUID.randomUUID();
+        db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+        service(db.shard).create(OWNER, order, CONTENT);
+      }
+      var pending = db.shard.transaction(tx -> tx.pendingIndexChanges(10));
+      var failed = pending.getFirst();
+      var healthy = pending.getLast();
+      var delivery =
+          new ReviewIndexDelivery(
+              db.shard,
+              item -> {
+                if (item.reviewId().equals(failed.reviewId()))
+                  throw new ReviewFailure(Kind.UNAVAILABLE);
+                db.index.apply("shard-a", item);
+              });
+      fail(Kind.UNAVAILABLE, () -> delivery.deliver(10));
+      check(db.index.activeShard(OWNER, healthy.reviewId()).isPresent());
+      check(db.index.activeShard(OWNER, failed.reviewId()).isEmpty());
+      check(db.shard.transaction(tx -> tx.pendingIndexChanges(10)).equals(List.of(failed)));
+      check(
+          new ReviewIndexDelivery(db.shard, item -> db.index.apply("shard-a", item)).deliver(10)
+              == 1);
+      check(db.shard.transaction(tx -> tx.pendingIndexChanges(10)).isEmpty());
+    }
+  }
+
+  static void concurrentPatchesMergeLatestLockedFeedback() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var reviews = service(db.shard);
+      var created = reviews.create(OWNER, order, CONTENT);
+      var locked = new CountDownLatch(1);
+      var release = new CountDownLatch(1);
+      var executor = Executors.newFixedThreadPool(2);
+      try {
+        var first =
+            executor.submit(
+                () ->
+                    reviews.edit(
+                        OWNER,
+                        created.reviewId(),
+                        current -> {
+                          locked.countDown();
+                          await(release);
+                          return new ReviewContent(
+                              new ReviewScores(5, 1, null, 3),
+                              List.of(FeedbackOption.SERVICE_SLOW),
+                              current.comment());
+                        }));
+        await(locked);
+        var patch = ReviewEditPatch.from(Map.of("overall", 2));
+        var second = executor.submit(() -> reviews.edit(OWNER, created.reviewId(), patch));
+        awaitBlockedShard(db);
+        release.countDown();
+        first.get(10, TimeUnit.SECONDS);
+        var merged = second.get(10, TimeUnit.SECONDS);
+        check(merged.scores().overall() == 2 && merged.scores().service() == 1);
+        check(merged.feedback().equals(List.of(FeedbackOption.SERVICE_SLOW)));
+        check(reviews.get(OWNER, created.reviewId()).equals(merged));
+      } finally {
+        release.countDown();
+        executor.shutdownNow();
+        check(executor.awaitTermination(10, TimeUnit.SECONDS));
+      }
+    }
+  }
+
+  static void lockTimeoutRollsBackAndAllowsSafeRetry() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var reviews = service(db.shard);
+      var created = reviews.create(OWNER, order, CONTENT);
+      var locked = new CountDownLatch(1);
+      var release = new CountDownLatch(1);
+      var executor = Executors.newSingleThreadExecutor();
+      try {
+        var blocker =
+            executor.submit(
+                () ->
+                    db.shard.transaction(
+                        tx -> {
+                          tx.owned(OWNER, created.reviewId(), true).orElseThrow();
+                          locked.countDown();
+                          await(release);
+                          return null;
+                        }));
+        await(locked);
+        var patch = ReviewEditPatch.from(Map.of("comment", "Retried synthetic edit"));
+        fail(Kind.UNAVAILABLE, () -> reviews.edit(OWNER, created.reviewId(), patch));
+        release.countDown();
+        blocker.get(10, TimeUnit.SECONDS);
+        check(reviews.get(OWNER, created.reviewId()).equals(created));
+        check(
+            reviews
+                .edit(OWNER, created.reviewId(), patch)
+                .comment()
+                .equals("Retried synthetic edit"));
+      } finally {
+        release.countDown();
+        executor.shutdownNow();
+        check(executor.awaitTermination(10, TimeUnit.SECONDS));
+      }
+    }
+  }
+
+  private static void awaitBlockedShard(Fixture db) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+    while (System.nanoTime() < deadline) {
+      try (var connection = db.indexSource.getConnection();
+          var statement =
+              connection.prepareStatement(
+                  "SELECT count(*) FROM pg_stat_activity WHERE application_name = ? AND wait_event_type = 'Lock'")) {
+        statement.setString(1, db.shardSource.schema());
+        try (var result = statement.executeQuery()) {
+          check(result.next());
+          if (result.getInt(1) > 0) return;
+        }
+      }
+      Thread.sleep(10);
+    }
+    throw new AssertionError("Concurrent edit did not reach its database lock");
+  }
+
+  private static String submit(CustomerReviewService service, UUID order) {
+    try {
+      service.create(OWNER, order, CONTENT);
+      return "CREATED";
+    } catch (ReviewFailure failure) {
+      return failure.kind().name();
+    }
+  }
+
+  private static ReviewShardRepository afterFirstRead(
+      ReviewShardRepository delegate, Runnable pause) {
+    return new ReviewShardRepository() {
+      private final AtomicBoolean first = new AtomicBoolean(true);
+
+      @Override
+      public <T> T transaction(Function<Session, T> action) {
+        T result = delegate.transaction(action);
+        if (first.getAndSet(false)) pause.run();
+        return result;
+      }
+    };
+  }
+
+  private static BookingEligibilityEvidence evidence(
+      UUID order, long revision, ReservationStatus status) {
+    boolean confirmed = status == ReservationStatus.CONFIRMED;
+    return new BookingEligibilityEvidence(
+        order,
+        OWNER,
+        PROVIDER,
+        revision,
+        status,
+        confirmed ? LocalDate.of(2027, 1, 12) : null,
+        confirmed ? ZoneId.of("Asia/Tokyo") : null);
+  }
+
+  private static CustomerReviewService service(ReviewShardRepository repository) {
+    return new CustomerReviewService(repository, CLOCK, UUID::randomUUID);
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      check(latch.await(5, TimeUnit.SECONDS));
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static void check(boolean condition) {
+    if (!condition) throw new AssertionError("PostgreSQL acceptance check failed");
+  }
+
+  private static void fail(Kind kind, Runnable operation) {
+    try {
+      operation.run();
+      throw new AssertionError("Expected " + kind);
+    } catch (ReviewFailure failure) {
+      check(failure.kind() == kind);
+    }
+  }
+
+  private static final class Fixture implements AutoCloseable {
+    private final TestSource shardSource;
+    private final TestSource indexSource;
+    private final JdbcReviewShardRepository shard;
+    private final JdbcCustomerReviewIndex index;
+    private final ReviewEligibilityProjectionService projection;
+
+    Fixture() throws Exception {
+      String suffix = UUID.randomUUID().toString().replace("-", "");
+      shardSource = new TestSource("rv_shard_" + suffix);
+      indexSource = new TestSource("rv_index_" + suffix);
+      try {
+        shardSource.create("/db/migration/V1__review_shard.sql");
+        indexSource.create("/db/index/V1__customer_review_index.sql");
+      } catch (Exception failure) {
+        try {
+          close();
+        } catch (Exception cleanup) {
+          failure.addSuppressed(cleanup);
+        }
+        throw failure;
+      }
+      shard = new JdbcReviewShardRepository(shardSource);
+      index = new JdbcCustomerReviewIndex(indexSource);
+      projection = new ReviewEligibilityProjectionService(shard);
+    }
+
+    int count(String table) throws SQLException {
+      return scalar("SELECT count(*) FROM " + table);
+    }
+
+    int scalar(String sql) throws SQLException {
+      try (var connection = shardSource.getConnection();
+          var statement = connection.createStatement();
+          var result = statement.executeQuery(sql)) {
+        check(result.next());
+        return result.getInt(1);
+      }
+    }
+
+    @Override
+    public void close() throws SQLException {
+      try {
+        shardSource.drop();
+      } finally {
+        indexSource.drop();
+      }
+    }
+  }
+
+  private record TestSource(String schema) implements DataSource {
+    private Connection raw() throws SQLException {
+      String url = System.getenv("REVIEW_TEST_JDBC_URL");
+      // Require a disposable, dedicated local database, not an arbitrary JDBC target.
+      // Do not accept query options that could override connection parameters.
+      if (url == null || !url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/review_test")) {
+        throw new IllegalStateException(
+            "Use a dedicated loopback review_test database with an explicit port");
+      }
+      String user = System.getenv("REVIEW_TEST_JDBC_USER");
+      String password = System.getenv("REVIEW_TEST_JDBC_PASSWORD");
+      if (!"review_test".equals(user) || password == null || password.isBlank()) {
+        throw new IllegalStateException(
+            "Use the dedicated review_test role and a test-only password");
+      }
+      var properties = new Properties();
+      properties.setProperty("user", user);
+      properties.setProperty("password", password);
+      properties.setProperty("connectTimeout", "5");
+      properties.setProperty("socketTimeout", "15");
+      properties.setProperty("ApplicationName", schema);
+      return DriverManager.getConnection(url, properties);
+    }
+
+    void create(String resource) throws Exception {
+      try (var connection = raw();
+          var statement = connection.createStatement()) {
+        statement.execute("CREATE SCHEMA " + schema);
+      }
+      try (var input = PostgresReviewPersistenceChecks.class.getResourceAsStream(resource);
+          var connection = getConnection();
+          var statement = connection.createStatement()) {
+        if (input == null) throw new IllegalStateException("Missing migration " + resource);
+        statement.execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+      }
+    }
+
+    void drop() throws SQLException {
+      try (var connection = raw();
+          var statement = connection.createStatement()) {
+        statement.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+      }
+    }
+
+    @Override
+    public Connection getConnection() throws SQLException {
+      var connection = raw();
+      try {
+        connection.setSchema(schema);
+        try (var statement = connection.createStatement()) {
+          statement.execute("SET statement_timeout = '10s'");
+          statement.execute("SET lock_timeout = '3s'");
+        }
+        return connection;
+      } catch (SQLException failure) {
+        try {
+          connection.close();
+        } catch (SQLException close) {
+          failure.addSuppressed(close);
+        }
+        throw failure;
+      }
+    }
+
+    @Override
+    public Connection getConnection(String user, String password) throws SQLException {
+      throw new SQLFeatureNotSupportedException();
+    }
+
+    @Override
+    public PrintWriter getLogWriter() {
+      return null;
+    }
+
+    @Override
+    public void setLogWriter(PrintWriter writer) throws SQLException {
+      throw new SQLFeatureNotSupportedException();
+    }
+
+    @Override
+    public void setLoginTimeout(int seconds) throws SQLException {
+      throw new SQLFeatureNotSupportedException();
+    }
+
+    @Override
+    public int getLoginTimeout() {
+      return 0;
+    }
+
+    @Override
+    public Logger getParentLogger() {
+      return Logger.getLogger("review-test");
+    }
+
+    @Override
+    public <T> T unwrap(Class<T> type) throws SQLException {
+      throw new SQLFeatureNotSupportedException();
+    }
+
+    @Override
+    public boolean isWrapperFor(Class<?> type) {
+      return false;
+    }
+  }
+}

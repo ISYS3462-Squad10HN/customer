@@ -67,6 +67,22 @@ jobs:
     env:
       MODULE: ${{ matrix.name }}
       MODULE_PATH: ${{ matrix.path }}
+    services:
+      review-postgres:
+        # Empty image disables this service for other modules and package-only jobs.
+        image: ${{ matrix.name == 'review-service' && matrix.verify && 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0' || '' }}
+        env:
+          POSTGRES_DB: review_test
+          POSTGRES_USER: review_test
+          # Disposable runner-only credentials; never a deployment secret.
+          POSTGRES_PASSWORD: ${{ format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) }}
+        ports:
+          - '127.0.0.1::5432'
+        options: >-
+          --health-cmd "pg_isready -U review_test -d review_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -107,6 +123,10 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Pengineering-format spotless:check
       - name: Verify selected module
         if: matrix.verify
+        env:
+          REVIEW_TEST_JDBC_URL: ${{ matrix.name == 'review-service' && format('jdbc:postgresql://127.0.0.1:{0}/review_test', job.services.review-postgres.ports['5432']) || '' }}
+          REVIEW_TEST_JDBC_USER: ${{ matrix.name == 'review-service' && 'review_test' || '' }}
+          REVIEW_TEST_JDBC_PASSWORD: ${{ matrix.name == 'review-service' && format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
       - name: Require 90% coverage on changed executable lines
         if: matrix.verify

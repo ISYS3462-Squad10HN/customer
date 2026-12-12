@@ -1,0 +1,42 @@
+package io.roomscanner.customer.reviews.adapters.out.persistence;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+@EnabledIfEnvironmentVariable(named = "REVIEW_TEST_JDBC_URL", matches = ".+")
+class PostgresReviewPersistenceTest {
+  @Test
+  void restartAfterIndexCommitAndAcknowledgementRollback() throws Exception {
+    PostgresReviewPersistenceChecks.restartAfterIndexCommitAndAcknowledgementRollback();
+  }
+
+  @Test
+  void failedIndexEntryDoesNotBlockHealthyEntries() throws Exception {
+    PostgresReviewPersistenceChecks.failedIndexEntryDoesNotBlockHealthyEntries();
+  }
+
+  @Test
+  void concurrentPatchesMergeLatestLockedFeedback() throws Exception {
+    PostgresReviewPersistenceChecks.concurrentPatchesMergeLatestLockedFeedback();
+  }
+
+  @Test
+  void lockTimeoutRollsBackAndAllowsSafeRetry() throws Exception {
+    PostgresReviewPersistenceChecks.lockTimeoutRollsBackAndAllowsSafeRetry();
+  }
+
+  @Test
+  void cancellationAndDuplicateRace() throws Exception {
+    PostgresReviewPersistenceChecks.cancellationAndDuplicateRace();
+  }
+
+  @Test
+  void ownedLifecycleAndIndex() throws Exception {
+    PostgresReviewPersistenceChecks.ownedLifecycleAndIndex();
+  }
+
+  @Test
+  void editArchiveAndRecreateRace() throws Exception {
+    PostgresReviewPersistenceChecks.editArchiveAndRecreateRace();
+  }
+}

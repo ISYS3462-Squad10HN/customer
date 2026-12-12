@@ -93,6 +93,26 @@ class ReviewEligibilityFoundationTest {
   }
 
   @Test
+  void higherNonterminalRevisionsCannotReopenDefinitivelyClosedOrders() {
+    for (var status :
+        new BookingEligibilityEvidence.ReservationStatus[] {
+          REJECTED, CANCELLED_BY_CUSTOMER, CANCELLED_BY_PROVIDER
+        }) {
+      var terminal = ReviewEligibility.initial(evidence(3, status, null, null));
+      for (var incoming :
+          new BookingEligibilityEvidence.ReservationStatus[] {
+            CONFIRMED, PENDING_APPROVAL, UNKNOWN
+          }) {
+        var conflict = terminal.apply(evidence(4, incoming, FIRST_DAY, TOKYO));
+        assertTrue(conflict.conflictingRevision());
+        assertEquals(terminal.evidence(), conflict.evidence());
+        assertEquals(UNAVAILABLE, evaluate(conflict, MIDNIGHT));
+        assertEquals(REVOKED, evaluate(conflict.apply(evidence(5, status, null, null)), MIDNIGHT));
+      }
+    }
+  }
+
+  @Test
   void rejectsMismatchedIdentityAndInvalidRevision() {
     var current = ReviewEligibility.initial(evidence(2, CONFIRMED, FIRST_DAY, TOKYO));
     assertThrows(
