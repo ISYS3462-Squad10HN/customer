@@ -1,0 +1,20 @@
+/* Optional preview palette; scoped to this example, never changes the shared kit. */
+.trips-demo { --rs-color-bg: #b8c3c8; --rs-color-surface: #fff; --rs-color-ink: #242c32; --rs-color-muted: #49545b; --rs-color-brand: #8b2635; --rs-color-border: #9ba8ae; --rs-color-selected: #f4e7e9; --rs-color-focus: #154c85; --demo-gold: #b28a36; min-height: 100vh; color: var(--rs-color-ink); background: #e9edef; }
+.trips-demo__top { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .65rem clamp(.75rem, 3vw, 2rem); background: white; border-bottom: 3px solid var(--demo-gold); }
+.trips-demo__brand { display: flex; align-items: center; gap: .75rem; color: var(--rs-color-brand); }
+.trips-demo__top nav, .trips-demo__side nav { display: flex; flex-wrap: wrap; gap: .25rem; }
+.trips-demo__top nav > *, .trips-demo__side nav > * { box-sizing: border-box; padding: .5rem .75rem; color: var(--rs-color-muted); font-size: .875rem; }
+.trips-demo [aria-current='page'] { background: var(--rs-color-selected); color: var(--rs-color-brand); font-weight: 700; border-radius: .375rem; }
+.trips-demo__layout { display: flex; align-items: flex-start; min-width: 0; }
+.trips-demo__layout main { flex: 1; min-width: 0; }
+.trips-demo__side { box-sizing: border-box; width: 14rem; flex: 0 0 14rem; padding: 1rem; background: var(--rs-color-bg); border-inline-end: 1px solid var(--rs-color-border); }
+.trips-demo__side nav { flex-direction: column; margin-bottom: 1.5rem; }
+.trips-demo__label { font-weight: 700; font-size: .875rem; }
+.trips-demo__notice { padding: .5rem 1rem; color: #51400f; background: #fff8e7; font-size: .875rem; }
+.trips-demo__skip { position: absolute; left: 1rem; top: -5rem; padding: .5rem 1rem; background: white; z-index: 3; }
+.trips-demo__skip:focus { top: .5rem; }
+.trips-demo a:focus-visible { outline: var(--rs-focus-ring); outline-offset: 3px; }
+#trips-main { scroll-margin-top: 7rem; }
+@media (max-width: 44rem) { .trips-demo__layout { display: block; } .trips-demo__side { width: 100%; border-inline-end: 0; border-bottom: 1px solid var(--rs-color-border); } .trips-demo__top nav { width: 100%; } .trips-demo__top nav > * { padding: .4rem .55rem; } }
+.trips-demo__side > button { width: 100%; margin-top: .75rem; }
+.trips-demo__side > p:last-child { font-size: .875rem; }
