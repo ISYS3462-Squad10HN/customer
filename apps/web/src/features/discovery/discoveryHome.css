@@ -124,6 +124,14 @@ body:has(.portal-main > .discovery-home) {
   gap: 1.5rem;
   padding-bottom: 2rem;
 }
+.discovery-cities button:focus-visible {
+  outline: 3px solid var(--rs-color-brand);
+  outline-offset: 0.25rem;
+}
+.discovery-cities button:focus-visible .city-arrow {
+  background: white;
+  color: var(--rs-color-brand);
+}
 .discovery-cities button {
   display: flex;
   align-items: end;
