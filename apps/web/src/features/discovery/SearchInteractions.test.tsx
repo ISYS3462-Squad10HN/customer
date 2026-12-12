@@ -43,19 +43,24 @@ afterEach(() => {
   navigate.mockClear();
 });
 
-test('Home shortcuts retain the stay, focus arrival and validate dates before navigating', async () => {
+test('Home shortcuts browse the city immediately and preserve entered stay details', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
   input('adults').value = '4';
   await click('.discovery-cities button');
-  expect(document.activeElement).toBe(input('checkInDate'));
+  expect(navigate).toHaveBeenLastCalledWith(
+    '/search?city=Tokyo&country=JP&cityCode=JP-TYO&roomQuantity=1&adults=4&children=0',
+  );
+  navigate.mockClear();
   input('checkInDate').value = '2027-01-12';
   await click('button[type=submit]');
   expect(document.activeElement).toBe(input('checkOutDate'));
   expect(navigate).not.toHaveBeenCalled();
   input('checkOutDate').value = '2027-01-15';
-  await click('button[type=submit]');
+  await click('.discovery-cities button:last-child');
   expect(navigate).toHaveBeenLastCalledWith(
-    expect.stringContaining('adults=4'),
+    expect.stringContaining(
+      'city=Seoul&country=KR&cityCode=KR-SEL&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=1&adults=4',
+    ),
   );
 });
 
