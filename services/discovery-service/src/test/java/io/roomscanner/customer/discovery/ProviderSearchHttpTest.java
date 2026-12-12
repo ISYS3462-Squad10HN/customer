@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = FixtureDiscoveryApplication.NO_DATABASE)
+    properties = {FixtureDiscoveryApplication.NO_DATABASE, "fixture.outage-market=JP-AAB"})
 @Import(FixtureDiscoveryApplication.class)
 class ProviderSearchHttpTest {
   private static final String TOKYO = "?city=Tokyo&country=JP&cityCode=JP-TYO";
@@ -51,7 +51,7 @@ class ProviderSearchHttpTest {
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body())
         .contains("\"items\":[]", "\"nextCursor\":null", "\"hasMore\":false");
-    assertThat(get(TOKYO + "&checkInDate=2027-02-15&checkOutDate=2027-02-16").body())
+    assertThat(get(TOKYO + "&checkInDate=2099-02-15&checkOutDate=2099-02-16").body())
         .contains("\"items\":[]");
   }
 
@@ -95,8 +95,28 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void suggestedNightHasDistinctSeoulStaysAndBookableRoomTypes() throws Exception {
+    var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+    String stay =
+        "?city=Seoul&country=KR&cityCode=KR-SEL&checkInDate="
+            + today.plusDays(1)
+            + "&checkOutDate="
+            + today.plusDays(2);
+    var items = json.readTree(get(stay).body()).path("items");
+    assertThat(items.size()).isEqualTo(4);
+    assertThat(get(stay + "&categories=HOMESTAY&amenities=PETS_ALLOWED").body())
+        .contains("Seoul Maple House")
+        .doesNotContain("Seoul Garden Hotel");
+    var three =
+        json.readTree(get(stay + "&roomQuantity=3&categories=HOTEL").body()).path("items").get(0);
+    assertThat(three.path("startingPricePerNight").asInt()).isEqualTo(74);
+    assertThat(three.path("totalAvailableRooms").asInt()).isEqualTo(3);
+    assertThat(get(stay + "&roomQuantity=4&categories=HOTEL").body()).contains("\"items\":[]");
+  }
+
+  @Test
   void deadlineMapsToUnavailable() throws Exception {
-    var response = get("?city=Seoul&country=KR&cityCode=KR-SEL" + STAY);
+    var response = get("?city=Abiko&country=JP&cityCode=JP-AAB" + STAY);
     assertError(response, 503, "SEARCH_UNAVAILABLE");
     assertThat(response.body()).doesNotContain("Synthetic", "\"items\"");
   }

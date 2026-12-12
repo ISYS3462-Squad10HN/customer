@@ -1,4 +1,11 @@
 import { useEffect, useReducer, useRef } from 'react';
+import { featuredCities, marketFor } from './destinations';
+import { followPortalLink } from '../../app/navigation';
+import {
+  searchHref,
+  searchParams,
+  type SearchCriteria,
+} from './searchCriteria';
 import { watchProviderSearch } from './providerSearch';
 import type { ProviderResult } from './providerSearch';
 import { providerPaging, startProviderPaging } from './providerPaging';
@@ -133,7 +140,8 @@ export function ProviderSearchFeedback({
   );
 }
 
-export function ProviderResults({ query }: { query: string }) {
+export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
+  const query = searchParams(criteria).toString();
   const [{ view, request }, dispatch] = useReducer(
     providerPaging,
     undefined,
@@ -148,6 +156,37 @@ export function ProviderResults({ query }: { query: string }) {
     );
   }, [query, request]);
 
+  if (
+    view.kind === 'results' &&
+    view.providers.length === 0 &&
+    marketFor(criteria.cityCode)?.hasSampleStays === false
+  ) {
+    return (
+      <div className="discovery-search-error">
+        <p role="status">
+          No rooms found. This preview has no listings in {criteria.city}. Try
+          another city with the same dates and filters.
+        </p>
+        <div className="discovery-alternatives">
+          {featuredCities
+            .filter((city) => city.country === criteria.country)
+            .map((city) => {
+              const href = searchHref({ ...criteria, ...city });
+              return (
+                <a
+                  className="rs-button"
+                  href={href}
+                  key={city.cityCode}
+                  onClick={(event) => followPortalLink(event, href)}
+                >
+                  Search {city.city}
+                </a>
+              );
+            })}
+        </div>
+      </div>
+    );
+  }
   return (
     <ProviderSearchFeedback
       state={view}

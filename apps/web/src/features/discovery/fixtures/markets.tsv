@@ -1,14 +1,14 @@
-JP-TYO	Tokyo	Tokyo	東京都	13000	東京都
-KR-SEL	Seoul	Seoul	서울특별시	11000	서울특별시
-JP-KYO	Kyoto	Kyoto	京都市	26100	京都府
-JP-OSA	Osaka	Osaka	大阪市	27100	大阪府
-KR-PUS	Busan	Busan	부산광역시	21000	부산광역시
-KR-CJU	Jeju	Jeju-do	제주시	39010	제주특별자치도
-JP-SPK	Sapporo	Hokkaido	札幌市	01100	北海道
-JP-FUK	Fukuoka	Fukuoka	福岡市	40130	福岡県
-JP-NRA	Nara	Nara	奈良市	29201	奈良県
-KR-ICN	Incheon	Incheon	인천광역시	23000	인천광역시
-KR-TAE	Daegu	Daegu	대구광역시	22000	대구광역시
+JP-TYO	Tokyo	Tokyo	東京都	13000	東京都	25
+KR-SEL	Seoul	Seoul	서울특별시	11000	서울특별시	58
+JP-KYO	Kyoto	Kyoto	京都市	26100	京都府	48
+JP-OSA	Osaka	Osaka	大阪市	27100	大阪府	52
+KR-PUS	Busan	Busan	부산광역시	21000	부산광역시	44
+KR-CJU	Jeju	Jeju-do	제주시	39010	제주특별자치도	60
+JP-SPK	Sapporo	Hokkaido	札幌市	01100	北海道	47
+JP-FUK	Fukuoka	Fukuoka	福岡市	40130	福岡県	43
+JP-NRA	Nara	Nara	奈良市	29201	奈良県	41
+KR-ICN	Incheon	Incheon	인천광역시	23000	인천광역시	46
+KR-TAE	Daegu	Daegu	대구광역시	22000	대구광역시	39
 JP-AAA	Abashiri	Hokkaido	網走市	01211	北海道
 JP-AAB	Abiko	Chiba	我孫子市	12222	千葉県
 JP-AAC	Abira	Hokkaido	安平町	01585	北海道

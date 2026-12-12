@@ -32,6 +32,19 @@ test('fixture markets have distinct codes and resolve consistently from links', 
     });
   }
 });
+test('suggests sample destinations without hiding an exact unseeded city', () => {
+  expect(suggestions('')).toHaveLength(11);
+  expect(
+    suggestions('Japan')
+      .slice(0, 6)
+      .every((m) => m.hasSampleStays),
+  ).toBe(true);
+  expect(suggestions('Abashiri')[0]).toMatchObject({
+    city: 'Abashiri',
+    hasSampleStays: false,
+  });
+});
+
 test('searches country, region, native name and romanization, with exact city first', () => {
   expect(suggestions('kYŌto')[0]?.cityCode).toBe('JP-KYO');
   expect(suggestions('北海道')[0]?.city).toBe('Sapporo');

@@ -334,7 +334,7 @@ function SearchResults({
         <SearchFilters key={query} criteria={criteria} onSearch={apply} />
         <div className="discovery-matches">
           <AppliedFilters criteria={criteria} onSearch={apply} />
-          <ProviderResults key={query} query={query} />
+          <ProviderResults key={query} criteria={criteria} />
         </div>
       </div>
     </section>

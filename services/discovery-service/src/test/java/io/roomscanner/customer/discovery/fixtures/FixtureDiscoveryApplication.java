@@ -11,6 +11,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -20,6 +21,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -33,18 +35,33 @@ public class FixtureDiscoveryApplication {
   public static final String ELIGIBLE_ID = "01a1f640-bc00-7cf6-bcad-121d5cd73070";
   public static final String SPLIT_ID = "01a1f640-bc00-7cf6-bcad-121d5cd73071";
 
+  private static final List<String> LODGES =
+      List.of(
+          "Aoyama House",
+          "Asakusa Lodge",
+          "Ebisu Terrace",
+          "Ginza Central",
+          "Kanda House",
+          "Meguro House",
+          "Nippori Inn",
+          "Shibuya Loft",
+          "Ueno Lodge",
+          "Yanaka House");
+
   private static final List<Provider> TOKYO =
       Stream.concat(
               Stream.of(
                   new Provider(
                       SPLIT_ID,
-                      "Tokyo A Hotel",
+                      "Tokyo Akasaka Hotel",
+                      Category.HOTEL,
                       List.of(
                           new Room(RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI), 2, 45),
                           new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.KITCHEN), 3, 25))),
                   new Provider(
                       ELIGIBLE_ID,
-                      "Tokyo B Hotel",
+                      "Tokyo Bay Hotel",
+                      Category.HOTEL,
                       List.of(
                           new Room(
                               RoomType.DOUBLE_BED,
@@ -52,12 +69,13 @@ public class FixtureDiscoveryApplication {
                               4,
                               58),
                           new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.FREE_WIFI), 7, 15)))),
-              IntStream.rangeClosed(1, 10)
+              IntStream.rangeClosed(1, LODGES.size())
                   .mapToObj(
                       number ->
                           new Provider(
                               new UUID(0, number).toString(),
-                              String.format(Locale.ROOT, "Tokyo Demo Lodge %02d", number),
+                              "Tokyo " + LODGES.get(number - 1),
+                              Category.MOTEL_HOSTEL,
                               List.of(
                                   new Room(
                                       RoomType.BUNK_BED,
@@ -74,18 +92,19 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
-  Catalogue fixtureCatalogue() {
-    return FixtureDiscoveryApplication::findExact;
+  Catalogue fixtureCatalogue(@Value("${fixture.outage-market:}") String outageMarket) {
+    return query -> {
+      if (!outageMarket.isBlank() && FixtureMarkets.resolve(query).code().equals(outageMarket)) {
+        throw new TimeoutException("Synthetic catalogue outage");
+      }
+      return findExact(query);
+    };
   }
 
   public static Page findExact(Query query) throws TimeoutException {
     var market = FixtureMarkets.resolve(query);
-    if (market.code().equals("KR-SEL")) {
-      throw new TimeoutException("Synthetic Seoul catalogue outage");
-    }
     var matching =
         withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
-                && (query.categories().isEmpty() || query.categories().contains(Category.HOTEL))
             ? matchingProviders(query, market)
             : List.<Match>of();
 
@@ -103,27 +122,53 @@ public class FixtureDiscoveryApplication {
   }
 
   static List<Provider> providers(FixtureMarkets market) {
-    return switch (market.code()) {
-      case "JP-TYO" -> TOKYO;
-      case "JP-KYO",
-          "JP-OSA",
-          "JP-SPK",
-          "JP-FUK",
-          "JP-NRA",
-          "KR-PUS",
-          "KR-ICN",
-          "KR-TAE",
-          "KR-CJU" ->
-          List.of(
-              new Provider(
-                  UUID.nameUUIDFromBytes(market.code().getBytes(StandardCharsets.UTF_8)).toString(),
-                  market.city() + " Garden Hotel",
-                  List.of(
-                      new Room(
-                          RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI, Amenity.KITCHEN), 3, 64),
-                      new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.FREE_WIFI), 2, 48))));
-      default -> List.of();
-    };
+    if (market.code().equals("JP-TYO")) return TOKYO;
+    int base = market.basePrice();
+    if (base == 0) return List.of();
+    String city = market.city();
+    return List.of(
+        new Provider(
+            providerId(market.code()),
+            city + " Garden Hotel",
+            Category.HOTEL,
+            List.of(
+                new Room(
+                    RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI, Amenity.KITCHEN), 3, base + 16),
+                new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.FREE_WIFI), 2, base))),
+        new Provider(
+            providerId(market.code() + "/house"),
+            city + " Maple House",
+            Category.HOMESTAY,
+            List.of(
+                new Room(
+                    RoomType.DOUBLE_BED,
+                    Set.of(Amenity.KITCHEN, Amenity.WASHING_MACHINE, Amenity.PETS_ALLOWED),
+                    1,
+                    base + 8))),
+        new Provider(
+            providerId(market.code() + "/lodge"),
+            city + " Station Lodge",
+            Category.MOTEL_HOSTEL,
+            List.of(
+                new Room(
+                    RoomType.BUNK_BED,
+                    Set.of(Amenity.FREE_WIFI, Amenity.WASHING_MACHINE),
+                    6,
+                    base - 18))),
+        new Provider(
+            providerId(market.code() + "/resort"),
+            city + " Terrace Resort",
+            Category.RESORT,
+            List.of(
+                new Room(
+                    RoomType.DOUBLE_BED,
+                    Set.of(Amenity.FREE_WIFI, Amenity.PETS_ALLOWED),
+                    2,
+                    base + 54))));
+  }
+
+  private static String providerId(String key) {
+    return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
   }
 
   private static List<Match> matchingProviders(Query query, FixtureMarkets market) {
@@ -131,16 +176,20 @@ public class FixtureDiscoveryApplication {
     String term = query.providerName() == null ? "" : query.providerName().toLowerCase(Locale.ROOT);
     int requestedRooms = query.stay().rooms() == null ? 1 : query.stay().rooms();
     for (Provider provider : providers(market)) {
+      if (!query.categories().isEmpty() && !query.categories().contains(provider.category()))
+        continue;
       if (!provider.name().toLowerCase(Locale.ROOT).contains(term)) continue;
       List<Room> rooms =
           provider.rooms().stream()
               .filter(
                   room ->
-                      (query.roomTypes().isEmpty() || query.roomTypes().contains(room.type()))
+                      room.quantity() >= requestedRooms
+                          && (query.roomTypes().isEmpty()
+                              || query.roomTypes().contains(room.type()))
                           && room.amenities().containsAll(query.amenities()))
               .toList();
       int quantity = rooms.stream().mapToInt(Room::quantity).sum();
-      if (quantity < requestedRooms) continue;
+      if (rooms.isEmpty()) continue;
       var types = rooms.stream().map(Room::type).collect(Collectors.toUnmodifiableSet());
       var amenities =
           rooms.stream()
@@ -151,7 +200,7 @@ public class FixtureDiscoveryApplication {
           new Match(
               provider.id(),
               provider.name(),
-              Category.HOTEL,
+              provider.category(),
               market.city(),
               query.country(),
               market.code(),
@@ -180,12 +229,15 @@ public class FixtureDiscoveryApplication {
   }
 
   static boolean withinFixtureWindow(LocalDate checkIn, LocalDate checkOut) {
+    // Japan and South Korea share a calendar day. Keep the pinned January demo replayable.
+    LocalDate today = LocalDate.now(ZoneId.of("Asia/Tokyo"));
     return checkIn == null
+        || (!checkIn.isBefore(today) && !checkOut.isAfter(today.plusYears(1)))
         || (!checkIn.isBefore(LocalDate.of(2027, 1, 1))
             && !checkOut.isAfter(LocalDate.of(2027, 2, 1)));
   }
 
-  record Provider(String id, String name, List<Room> rooms) {}
+  record Provider(String id, String name, Category category, List<Room> rooms) {}
 
   record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
 }

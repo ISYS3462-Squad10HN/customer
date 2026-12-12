@@ -8,6 +8,7 @@ export type Destination = {
   region: string;
   native: string;
   nativeRegion?: string;
+  hasSampleStays?: boolean;
 };
 
 const registered: Destination[] = [
@@ -42,6 +43,7 @@ export const localCities: Destination[] =
             native = '',
             ,
             nativeRegion,
+            nightlyRate,
           ] = line.split('\t');
           return {
             cityCode,
@@ -50,6 +52,7 @@ export const localCities: Destination[] =
             region,
             native,
             nativeRegion,
+            hasSampleStays: Boolean(nightlyRate),
           };
         })
     : registered;
@@ -99,9 +102,10 @@ const index = localCities.map((market) => {
     ),
   };
 });
+const sampleCities = localCities.filter((city) => city.hasSampleStays);
 export function suggestions(value: string) {
   const term = normalize(value);
-  if (!term) return localCities.slice(0, 11);
+  if (!term) return sampleCities.length ? sampleCities : localCities;
   const words = term.split(' ');
   const matches = index.filter((entry) =>
     words.every((word) => entry.text.includes(word)),
@@ -110,7 +114,12 @@ export function suggestions(value: string) {
     return name === term ? 0 : name.startsWith(term) ? 1 : 2;
   }
   return matches
-    .sort((a, b) => rank(a.name) - rank(b.name))
+    .sort(
+      (a, b) =>
+        rank(a.name) - rank(b.name) ||
+        Number(Boolean(b.market.hasSampleStays)) -
+          Number(Boolean(a.market.hasSampleStays)),
+    )
     .map((entry) => entry.market);
 }
 

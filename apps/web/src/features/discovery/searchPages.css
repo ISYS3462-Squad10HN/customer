@@ -160,6 +160,11 @@
   margin: 0 0 1rem;
   color: var(--rs-color-muted);
 }
+.discovery-alternatives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
 .discovery-search-error {
   display: grid;
   justify-items: start;

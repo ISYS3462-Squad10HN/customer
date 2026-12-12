@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Test-only CP market codes shared with the browser fixture. */
-record FixtureMarkets(String code, String city) {
+record FixtureMarkets(String code, String city, int basePrice) {
   private static final Map<String, FixtureMarkets> MARKETS = load();
 
   private static Map<String, FixtureMarkets> load() {
@@ -20,7 +20,9 @@ record FixtureMarkets(String code, String city) {
     try (var reader = new BufferedReader(new InputStreamReader(source, StandardCharsets.UTF_8))) {
       for (String line; (line = reader.readLine()) != null; ) {
         var fields = line.split("\t");
-        var market = new FixtureMarkets(fields[0], fields[1]);
+        var market =
+            new FixtureMarkets(
+                fields[0], fields[1], fields.length > 6 ? Integer.parseInt(fields[6]) : 0);
         if (entries.put(market.code(), market) != null)
           throw new IllegalStateException("Duplicate market code");
       }
