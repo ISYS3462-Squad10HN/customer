@@ -82,6 +82,19 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void resolvesNewMarketsAndRejectsAmbiguousNames() throws Exception {
+    var match =
+        json.readTree(get("?city=Kyoto&country=JP&cityCode=JP-KYO").body()).path("items").get(0);
+    assertThat(match.path("cityCode").asText()).isEqualTo("JP-KYO");
+    assertThat(get("?city=Busan&country=KR").body()).contains("KR-PUS");
+    var empty = get("?city=Abashiri&country=JP&cityCode=JP-AAA");
+    assertThat(empty.statusCode()).isEqualTo(200);
+    assertThat(empty.body()).contains("\"items\":[]");
+    assertError(get("?city=Goseong-gun&country=KR"), 400, "VALIDATION_FAILED");
+    assertError(get("?city=Busan&country=KR&cityCode=KR-SEL"), 400, "VALIDATION_FAILED");
+  }
+
+  @Test
   void deadlineMapsToUnavailable() throws Exception {
     var response = get("?city=Seoul&country=KR&cityCode=KR-SEL" + STAY);
     assertError(response, 503, "SEARCH_UNAVAILABLE");

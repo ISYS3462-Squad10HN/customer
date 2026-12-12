@@ -79,21 +79,14 @@ public class FixtureDiscoveryApplication {
   }
 
   public static Page findExact(Query query) throws TimeoutException {
-    if (marketMatches(query, "Seoul", "KR", "KR-SEL")) {
+    var market = FixtureMarkets.resolve(query);
+    if (market.code().equals("KR-SEL")) {
       throw new TimeoutException("Synthetic Seoul catalogue outage");
     }
-    if (!marketMatches(query, "Tokyo", "JP", "JP-TYO")) {
-      throw new IllegalArgumentException("Unconfigured fixture market");
-    }
-    var arrival = query.stay().checkIn();
-    boolean inFixtureWindow =
-        arrival == null
-            || (!arrival.isBefore(LocalDate.of(2027, 1, 1))
-                && !query.stay().checkOut().isAfter(LocalDate.of(2027, 2, 1)));
     var matching =
-        inFixtureWindow
+        withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
                 && (query.categories().isEmpty() || query.categories().contains(Category.HOTEL))
-            ? matchingProviders(query)
+            ? matchingProviders(query, market)
             : List.<Match>of();
 
     // Fixture-only cursors identify the preceding page boundary under the same criteria.
@@ -109,17 +102,35 @@ public class FixtureDiscoveryApplication {
         matching.subList(start, end), end < matching.size() ? cursor(query, end) : null);
   }
 
-  private static boolean marketMatches(Query query, String city, String country, String code) {
-    return query.city().equalsIgnoreCase(city)
-        && query.country().equals(country)
-        && (query.cityCode() == null || query.cityCode().equals(code));
+  static List<Provider> providers(FixtureMarkets market) {
+    return switch (market.code()) {
+      case "JP-TYO" -> TOKYO;
+      case "JP-KYO",
+          "JP-OSA",
+          "JP-SPK",
+          "JP-FUK",
+          "JP-NRA",
+          "KR-PUS",
+          "KR-ICN",
+          "KR-TAE",
+          "KR-CJU" ->
+          List.of(
+              new Provider(
+                  UUID.nameUUIDFromBytes(market.code().getBytes(StandardCharsets.UTF_8)).toString(),
+                  market.city() + " Garden Hotel",
+                  List.of(
+                      new Room(
+                          RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI, Amenity.KITCHEN), 3, 64),
+                      new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.FREE_WIFI), 2, 48))));
+      default -> List.of();
+    };
   }
 
-  private static List<Match> matchingProviders(Query query) {
+  private static List<Match> matchingProviders(Query query, FixtureMarkets market) {
     var matches = new java.util.ArrayList<Match>();
     String term = query.providerName() == null ? "" : query.providerName().toLowerCase(Locale.ROOT);
     int requestedRooms = query.stay().rooms() == null ? 1 : query.stay().rooms();
-    for (Provider provider : TOKYO) {
+    for (Provider provider : providers(market)) {
       if (!provider.name().toLowerCase(Locale.ROOT).contains(term)) continue;
       List<Room> rooms =
           provider.rooms().stream()
@@ -141,9 +152,9 @@ public class FixtureDiscoveryApplication {
               provider.id(),
               provider.name(),
               Category.HOTEL,
-              "Tokyo",
-              "JP",
-              "JP-TYO",
+              market.city(),
+              query.country(),
+              market.code(),
               types,
               amenities,
               quantity,
@@ -168,7 +179,13 @@ public class FixtureDiscoveryApplication {
     return UUID.nameUUIDFromBytes(scope.toString().getBytes(StandardCharsets.UTF_8)).toString();
   }
 
-  private record Provider(String id, String name, List<Room> rooms) {}
+  static boolean withinFixtureWindow(LocalDate checkIn, LocalDate checkOut) {
+    return checkIn == null
+        || (!checkIn.isBefore(LocalDate.of(2027, 1, 1))
+            && !checkOut.isAfter(LocalDate.of(2027, 2, 1)));
+  }
 
-  private record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
+  record Provider(String id, String name, List<Room> rooms) {}
+
+  record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
 }

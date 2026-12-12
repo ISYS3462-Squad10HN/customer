@@ -3,7 +3,6 @@ import type { FormEvent, Ref } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { ProviderResults } from './ProviderResults';
 import {
-  localCities,
   parseLocalSearchHref,
   readStayForm,
   searchHref,
@@ -15,6 +14,16 @@ import { clearFilters, staySummary } from './filterCriteria';
 import './searchPages.css';
 import './discoveryHome.css';
 import './stayForm.css';
+import {
+  DestinationPicker,
+  type DestinationShortcut,
+} from './DestinationPicker';
+import {
+  featuredCities,
+  countryName,
+  destinationLabel,
+  marketFor,
+} from './destinations';
 
 const partyFields = [
   { name: 'adults', label: 'Adults', min: 1, max: 30 },
@@ -91,7 +100,7 @@ function StayForm({
   onSearch,
   onCancel,
 }: {
-  cityRef?: Ref<HTMLSelectElement>;
+  cityRef?: Ref<DestinationShortcut>;
   onCityChange?: (code: string) => void;
   initial?: SearchCriteria;
   onSearch: (href: string) => void;
@@ -119,26 +128,11 @@ function StayForm({
       onChange={() => setDateError(false)}
     >
       <div className="discovery-stay-form__fields">
-        <label>
-          Destination
-          <select
-            ref={cityRef}
-            onChange={(event) => onCityChange?.(event.target.value)}
-            className="rs-field"
-            name="cityCode"
-            defaultValue={initial?.cityCode ?? ''}
-            required
-          >
-            <option value="" disabled>
-              Choose a city
-            </option>
-            {localCities.map(({ city, cityCode }) => (
-              <option key={cityCode} value={cityCode}>
-                {city}
-              </option>
-            ))}
-          </select>
-        </label>
+        <DestinationPicker
+          shortcut={cityRef}
+          initialCode={initial?.cityCode}
+          onCityChange={onCityChange}
+        />
         <label>
           Check-in
           <input
@@ -199,26 +193,18 @@ export function openHomeSearch(
 
 export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
-  const citySelect = useRef<HTMLSelectElement>(null);
+  const citySelect = useRef<DestinationShortcut>(null);
 
   const [selected, setSelected] = useState(
     parsed.kind === 'valid' ? parsed.criteria.cityCode : '',
   );
-  const scene = selected === 'KR-SEL' ? 'seoul' : 'fuji';
-  function chooseCity(cityCode: string) {
-    const select = citySelect.current;
-    if (!select) return;
-    setSelected(cityCode);
-    select.value = cityCode;
-    select.form?.requestSubmit();
-  }
-
+  const scene = selected.startsWith('KR-') ? 'seoul' : 'fuji';
   return (
     <section className="discovery-home">
       <div className="discovery-hero">
         <div className="discovery-hero__content">
           <h1>
-            Find a stay in <em>Tokyo or Seoul</em>
+            Find a stay in <em>Japan or South Korea</em>
           </h1>
           <p>Browse stays now and choose your dates later.</p>
           <StayForm
@@ -264,27 +250,30 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
       </div>
       <h2>Explore by city</h2>
       <div className="discovery-cities">
-        {localCities.map(({ city, cityCode, country }) => {
+        {featuredCities.map((market) => {
+          const { city, cityCode, country } = market;
           const photo = '/discovery/destinations/' + city.toLowerCase();
           return (
             <button
               type="button"
               key={cityCode}
               aria-label={'Browse stays in ' + city}
-              onClick={() => chooseCity(cityCode)}
+              onClick={() => citySelect.current?.browse(market)}
             >
               <img
                 src={photo + '-640.webp'}
                 srcSet={photo + '-360.webp 360w, ' + photo + '-640.webp 640w'}
-                sizes="(max-width: 36rem) 92vw, (min-width: 72rem) 532px, 45vw"
+                sizes="(max-width: 40rem) 92vw, (max-width:62rem) 45vw, 347px"
                 loading="lazy"
                 width="640"
-                height="480"
+                height={
+                  cityCode === 'JP-TYO' || cityCode === 'KR-SEL' ? 480 : 424
+                }
                 alt=""
               />
               <span>
                 {city}
-                <small>{country === 'JP' ? 'Japan' : 'South Korea'}</small>
+                <small>{countryName(country)}</small>
               </span>
               <span className="city-arrow" aria-hidden="true" />
             </button>
@@ -320,7 +309,7 @@ function SearchResults({
     <section className="discovery-search">
       <header className="discovery-search-header">
         <h1 ref={heading} tabIndex={-1}>
-          Stays in <em>{criteria.city}</em>
+          Stays in <em>{destinationLabel(marketFor(criteria.cityCode)!)}</em>
         </h1>
         <p>{staySummary(criteria)}</p>
         <button
