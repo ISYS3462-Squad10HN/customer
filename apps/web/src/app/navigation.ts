@@ -42,17 +42,29 @@ type LinkActivation = Pick<
   | 'preventDefault'
 >;
 
+function isPlainActivation(event: LinkActivation) {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  );
+}
+
+export function skipToContent(event: LinkActivation) {
+  if (!isPlainActivation(event)) return;
+  const main = document.getElementById('portal-content');
+  if (!main) return;
+  // Native anchor navigation would replace a page's fragment, including an activation token.
+  event.preventDefault();
+  main.focus({ preventScroll: true });
+  main.scrollIntoView({ block: 'start' });
+}
+
 export function followPortalLink(event: LinkActivation, href: string) {
-  if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey
-  ) {
-    return;
-  }
+  if (!isPlainActivation(event)) return;
   event.preventDefault();
   navigate(href);
 }
