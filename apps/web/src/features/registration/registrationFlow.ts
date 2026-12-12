@@ -1,0 +1,158 @@
+import type { ActivationOutcome, RegistrationApi } from './registrationApi';
+import { validateRegistration } from './registrationRules';
+import type { FieldErrors, LocalRegistration } from './registrationRules';
+
+/** Headless state for the two public account flows. Views own markup and focus. */
+export type Flow<State> = {
+  getState: () => State;
+  subscribe: (listener: () => void) => () => void;
+};
+
+function createState<State>(initial: State) {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  return {
+    getState: () => state,
+    set(next: State) {
+      state = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export function waitMessage(retryAfter?: number) {
+  if (!retryAfter) return 'Too many attempts. Wait a minute, then try again.';
+  return `Too many attempts. Try again in ${retryAfter} ${retryAfter === 1 ? 'second' : 'seconds'}.`;
+}
+
+export type RegistrationState =
+  | { status: 'editing'; errors: FieldErrors; message?: string }
+  | { status: 'submitting' }
+  | { status: 'created'; email: string; emailSent: boolean };
+
+export type RegistrationFlow = Flow<RegistrationState> & {
+  submit: (input: LocalRegistration) => Promise<void>;
+};
+
+export function createRegistrationFlow(
+  api: Pick<RegistrationApi, 'register'>,
+): RegistrationFlow {
+  const store = createState<RegistrationState>({
+    status: 'editing',
+    errors: {},
+  });
+  const edit = (errors: FieldErrors, message?: string) =>
+    store.set({ status: 'editing', errors, message });
+
+  return {
+    getState: store.getState,
+    subscribe: store.subscribe,
+    async submit(input) {
+      // A double click or a second Enter must not send a second registration.
+      if (store.getState().status !== 'editing') return;
+      const errors = validateRegistration(input);
+      if (Object.keys(errors).length > 0) {
+        edit(errors);
+        return;
+      }
+      store.set({ status: 'submitting' });
+      const outcome = await api.register(input);
+      switch (outcome.kind) {
+        case 'created':
+          store.set({
+            status: 'created',
+            email: input.email,
+            emailSent: outcome.emailSent,
+          });
+          return;
+        case 'invalid':
+          edit(
+            outcome.errors,
+            Object.keys(outcome.errors).length > 0
+              ? undefined
+              : 'Some details were not accepted. Check the form and try again.',
+          );
+          return;
+        case 'email-taken':
+          edit({
+            email:
+              'This email is already registered. Sign in, or use another email.',
+          });
+          return;
+        case 'phone-taken':
+          edit({
+            'phone.number':
+              'This phone number is already registered. Use another number.',
+          });
+          return;
+        case 'limited':
+          edit({}, waitMessage(outcome.retryAfter));
+          return;
+        case 'unavailable':
+          edit(
+            {},
+            'Registration is temporarily unavailable. Your details are still here, so you can try again.',
+          );
+          return;
+        case 'unknown':
+          edit(
+            {},
+            'We could not confirm whether your account was created. Check your connection and try again. If your email is then shown as already registered, look for the activation email.',
+          );
+      }
+    },
+  };
+}
+
+export type ActivationState =
+  | { status: 'ready'; message?: string }
+  | { status: 'activating' | 'activated' | 'malformed' | 'gone' };
+
+export type ActivationFlow = Flow<ActivationState> & {
+  activate: () => Promise<void>;
+};
+
+function afterActivation(outcome: ActivationOutcome): ActivationState {
+  switch (outcome.kind) {
+    case 'limited':
+      return { status: 'ready', message: waitMessage(outcome.retryAfter) };
+    case 'unavailable':
+      return {
+        status: 'ready',
+        message: 'Activation is temporarily unavailable. Try again shortly.',
+      };
+    case 'unknown':
+      return {
+        status: 'ready',
+        message:
+          'We could not confirm the activation. Check your connection and try again.',
+      };
+    default:
+      return { status: outcome.kind };
+  }
+}
+
+export function createActivationFlow(
+  api: Pick<RegistrationApi, 'activate'>,
+  token: string | null,
+): ActivationFlow {
+  const store = createState<ActivationState>({
+    status: token ? 'ready' : 'malformed',
+  });
+
+  return {
+    getState: store.getState,
+    subscribe: store.subscribe,
+    async activate() {
+      if (!token || store.getState().status !== 'ready') return;
+      store.set({ status: 'activating' });
+      store.set(afterActivation(await api.activate(token)));
+    },
+  };
+}

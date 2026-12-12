@@ -1,7 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
+import type { PortalPages } from './app/App';
+import { ActivatePage } from './features/registration/ActivatePage';
+import { RegisterPage } from './features/registration/RegisterPage';
 import './app/styles.css';
+
+const pages: PortalPages = { register: RegisterPage, activate: ActivatePage };
 
 const root = document.getElementById('root');
 
@@ -11,6 +16,6 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <App pages={pages} />
   </StrictMode>,
 );
