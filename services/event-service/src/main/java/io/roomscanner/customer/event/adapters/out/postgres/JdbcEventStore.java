@@ -5,6 +5,8 @@ import io.roomscanner.customer.event.application.EventAdministration.ScheduleCha
 import io.roomscanner.customer.event.domain.RegionalEvent;
 import io.roomscanner.customer.event.domain.RegionalEvent.Details;
 import io.roomscanner.customer.event.domain.RegionalEvent.Market;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -47,30 +49,31 @@ public final class JdbcEventStore implements EventStore {
                 FROM regional_event WHERE event_id = :id
                 """)
         .param("id", id)
-        .query(
-            (row, number) -> {
-              var market =
-                  new Market(
-                      row.getString("city"),
-                      row.getString("country"),
-                      row.getString("city_code"),
-                      ZoneId.of(row.getString("time_zone")));
-              var details =
-                  new Details(
-                      row.getString("name"),
-                      row.getString("description"),
-                      market,
-                      row.getObject("start_date", LocalDate.class),
-                      row.getObject("end_date", LocalDate.class));
-              var deletedAt = row.getObject("deleted_at", OffsetDateTime.class);
-              return new RegionalEvent(
-                  row.getObject("event_id", UUID.class),
-                  details,
-                  row.getInt("revision"),
-                  row.getInt("schedule_version"),
-                  deletedAt == null ? null : deletedAt.toInstant());
-            })
+        .query((row, number) -> readEvent(row))
         .optional();
+  }
+
+  static RegionalEvent readEvent(ResultSet row) throws SQLException {
+    var market =
+        new Market(
+            row.getString("city"),
+            row.getString("country"),
+            row.getString("city_code"),
+            ZoneId.of(row.getString("time_zone")));
+    var details =
+        new Details(
+            row.getString("name"),
+            row.getString("description"),
+            market,
+            row.getObject("start_date", LocalDate.class),
+            row.getObject("end_date", LocalDate.class));
+    var deletedAt = row.getObject("deleted_at", OffsetDateTime.class);
+    return new RegionalEvent(
+        row.getObject("event_id", UUID.class),
+        details,
+        row.getInt("revision"),
+        row.getInt("schedule_version"),
+        deletedAt == null ? null : deletedAt.toInstant());
   }
 
   @Override
