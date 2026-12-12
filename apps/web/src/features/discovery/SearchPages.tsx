@@ -1,5 +1,5 @@
-import { Fragment, useState } from 'react';
-import type { FormEvent } from 'react';
+import { Fragment, useRef, useState } from 'react';
+import type { FormEvent, Ref } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { ProviderResults } from './ProviderResults';
 import {
@@ -14,12 +14,17 @@ import {
 } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
 import './searchPages.css';
+import './discoveryHome.css';
 
 function StayForm({
+  cityRef,
+  arrivalRef,
   initial,
   onSearch,
   withFilters = false,
 }: {
+  cityRef?: Ref<HTMLSelectElement>;
+  arrivalRef?: Ref<HTMLInputElement>;
   initial?: SearchCriteria;
   onSearch: (href: string) => void;
   withFilters?: boolean;
@@ -45,6 +50,7 @@ function StayForm({
         <label>
           City
           <select
+            ref={cityRef}
             className="rs-field"
             name="cityCode"
             defaultValue={initial?.cityCode ?? ''}
@@ -63,6 +69,7 @@ function StayForm({
         <label>
           Check-in
           <input
+            ref={arrivalRef}
             className="rs-field"
             name="checkInDate"
             type="date"
@@ -130,7 +137,7 @@ function StayForm({
         </p>
       )}
       <button className="rs-button rs-button--primary" type="submit">
-        Search
+        {withFilters ? 'Search' : 'Search stays'}
       </button>
     </form>
   );
@@ -198,20 +205,86 @@ function SearchFilters({ initial }: { initial?: SearchCriteria }) {
   );
 }
 
+export function openHomeSearch(
+  destination: string,
+  navigate: PortalPageProps['navigate'],
+) {
+  // Restore the submitted stay when the visitor goes Back from Search.
+  navigate(destination.replace('/search?', '/?'), true);
+  navigate(destination);
+}
+
 export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
+  const citySelect = useRef<HTMLSelectElement>(null);
+  const arrival = useRef<HTMLInputElement>(null);
+
+  function chooseCity(cityCode: string) {
+    if (citySelect.current) citySelect.current.value = cityCode;
+    arrival.current?.focus();
+  }
+
   return (
-    <section className="portal-page">
-      <h1>Find a stay</h1>
-      <StayForm
-        key={href}
-        initial={parsed.kind === 'valid' ? parsed.criteria : undefined}
-        onSearch={(destination) => {
-          // The Home history entry also needs the criteria when the customer goes Back.
-          navigate(destination.replace('/search?', '/?'), true);
-          navigate(destination);
-        }}
-      />
+    <section className="discovery-home">
+      <div className="discovery-hero">
+        <div className="discovery-hero__content">
+          <h1>
+            Find a stay in <em>Tokyo or Seoul</em>
+          </h1>
+          <p>Choose your dates and guests to compare rooms for your stay.</p>
+          <StayForm
+            cityRef={citySelect}
+            arrivalRef={arrival}
+            key={href}
+            initial={parsed.kind === 'valid' ? parsed.criteria : undefined}
+            onSearch={(destination) => openHomeSearch(destination, navigate)}
+          />
+        </div>
+        <picture className="discovery-hero__photo">
+          <source
+            media="(max-width: 47.99rem)"
+            srcSet="/discovery/home/arrival-wide-480.webp 480w, /discovery/home/arrival-wide-960.webp 960w"
+            sizes="92vw"
+          />
+          <img
+            src="/discovery/home/arrival-768.webp"
+            srcSet="/discovery/home/arrival-768.webp 768w, /discovery/home/arrival-1120.webp 1120w"
+            sizes="(min-width: 72rem) 560px, 46vw"
+            width="1120"
+            height="1400"
+            alt=""
+            fetchPriority="high"
+          />
+        </picture>
+      </div>
+      <h2>Choose a city</h2>
+      <div className="discovery-cities">
+        {localCities.map(({ city, cityCode, country }) => {
+          const photo = '/discovery/destinations/' + city.toLowerCase();
+          return (
+            <button
+              type="button"
+              key={cityCode}
+              onClick={() => chooseCity(cityCode)}
+            >
+              <img
+                src={photo + '-640.webp'}
+                srcSet={photo + '-360.webp 360w, ' + photo + '-640.webp 640w'}
+                sizes="(max-width: 36rem) 92vw, (min-width: 72rem) 532px, 45vw"
+                loading="lazy"
+                width="640"
+                height="480"
+                alt=""
+              />
+              <span>
+                {city}
+                <small>{country === 'JP' ? 'Japan' : 'South Korea'}</small>
+              </span>
+              <span aria-hidden="true">↗</span>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 }
