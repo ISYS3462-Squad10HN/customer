@@ -1,0 +1,233 @@
+.provider-actions,
+.stay-dates__actions,
+.room-photo-controls,
+.room-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.provider-actions {
+  justify-content: flex-end;
+  gap: 0.5rem 1rem;
+}
+.provider-actions:has(button) {
+  margin-top: 0.75rem;
+}
+@container (width < 31rem) {
+  .provider-actions {
+    justify-content: flex-start;
+  }
+}
+.stay-dates {
+  background: white;
+  color: var(--rs-color-ink);
+  width: min(26rem, 95vw);
+  border: 0;
+  padding: 0;
+  border-radius: 0.875rem;
+}
+.stay-dates::backdrop {
+  background: #10283980;
+}
+.stay-dates form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  padding: clamp(1rem, 4vw, 1.75rem);
+  text-align: start;
+}
+.stay-dates h2 {
+  font:
+    400 1.75rem/1.15 Georgia,
+    serif;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.stay-dates input {
+  display: block;
+  min-width: 0;
+  margin-top: 0.25rem;
+}
+.stay-dates button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.room-page {
+  overflow-wrap: anywhere;
+  color: var(--rs-color-muted);
+}
+.room-page a {
+  color: var(--rs-color-brand);
+  text-underline-offset: 0.2rem;
+}
+.room-page > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+.room-heading {
+  border-bottom: 1px solid var(--rs-color-ink);
+  padding: 1rem 0 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.room-page h1,
+.room-page h2,
+.room-price strong {
+  font:
+    400 clamp(2.2rem, 5vw, 3.6rem)/1.12 Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  color: var(--rs-color-ink);
+  margin: 0;
+}
+.room-page h2,
+.room-price strong {
+  font-size: clamp(1.6rem, 3vw, 2rem);
+}
+.room-heading p,
+.room-option p {
+  margin: 0.25rem 0 0;
+}
+.room-heading p {
+  display: inline-block;
+  margin-right: 1rem;
+}
+.room-page .rs-button {
+  font-weight: 600;
+}
+.room-page a.rs-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  text-decoration: none;
+}
+.room-page .rs-button:hover,
+.provider-actions button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
+}
+.room-options {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1.25rem;
+}
+.room-option,
+.room-booking {
+  background: white;
+  border: 1px solid #cededb;
+  border-radius: 0.875rem;
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
+.room-option {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) auto;
+  gap: 1.5rem;
+}
+.room-option .room-amenities {
+  margin-top: 1rem;
+  color: var(--rs-color-brand);
+  font-weight: 600;
+}
+.room-rate {
+  text-align: right;
+}
+.room-rate strong {
+  font-size: 1.125rem;
+  color: var(--rs-color-ink);
+}
+.room-rate a {
+  margin-top: 0.75rem;
+}
+.room-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1rem, 3vw, 2rem);
+}
+.room-booking {
+  padding: clamp(1rem, 3vw, 2rem);
+}
+.room-booking > button,
+.room-booking a.rs-button {
+  width: 100%;
+}
+.room-booking:has(a.rs-button) > button {
+  background: transparent;
+  color: var(--rs-color-brand);
+}
+.room-booking > p:last-child {
+  margin-bottom: 0;
+}
+.room-price {
+  border-top: 1px solid #cededb;
+  padding-top: 1.25rem;
+}
+.room-photo {
+  aspect-ratio: 4/3;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  background: #dfebe8;
+  border-radius: 0.625rem;
+}
+.room-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.room-photo small {
+  position: absolute;
+  bottom: 0.625rem;
+  left: 0.625rem;
+  color: white;
+  background: #15283cdc;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.25rem;
+}
+.room-photo-controls {
+  margin-top: 0.75rem;
+  gap: 0.5rem;
+}
+@media (max-width: 50rem) {
+  .room-option {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .room-option .room-gallery {
+    grid-row: span 2;
+  }
+  .room-rate {
+    text-align: start;
+  }
+  .room-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 36rem) {
+  .room-option {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .room-option .room-gallery {
+    grid-row: auto;
+  }
+  .room-rate {
+    border-top: 1px solid #cededb;
+    padding-top: 0.75rem;
+  }
+  .room-rate a,
+  .room-heading button {
+    width: 100%;
+  }
+  .room-photo-controls button {
+    font-size: 0.875rem;
+    padding-inline: 0.5rem;
+  }
+}

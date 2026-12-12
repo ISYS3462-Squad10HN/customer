@@ -76,6 +76,8 @@ function parseRoomStay(search: URLSearchParams) {
 export type Room = {
   roomId: string;
   roomName: string;
+  images?: string[];
+  branchAddress?: string;
   roomType: (typeof roomTypes)[number];
   pricePerNight: number;
   amenities: (typeof amenities)[number][];
@@ -103,6 +105,10 @@ function isRoom(value: unknown): value is Room {
     typeof room.roomId === 'string' &&
     roomResourceId.test(room.roomId) &&
     typeof room.roomName === 'string' &&
+    (room.branchAddress == null || typeof room.branchAddress === 'string') &&
+    (room.images === undefined ||
+      (Array.isArray(room.images) &&
+        room.images.every((image) => typeof image === 'string'))) &&
     roomTypes.some((type) => type === room.roomType) &&
     typeof room.pricePerNight === 'number' &&
     Number.isFinite(room.pricePerNight) &&

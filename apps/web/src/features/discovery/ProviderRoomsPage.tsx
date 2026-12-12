@@ -1,8 +1,12 @@
+import { RoomGallery } from './RoomGallery';
+import { StayDates } from './StayDates';
+import { filterLabels } from './filterCriteria';
 import { useEffect, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
   parseRoomListHref,
+  providerRoomsHref,
   roomDetailHref,
   roomListApiUrl,
   watchRoomList,
@@ -51,20 +55,54 @@ export function RoomListFeedback({
         </div>
       );
     case 'results':
-      if (state.rooms.length === 0)
-        return <p role="status">No rooms available for this stay.</p>;
+      if (state.rooms.length === 0) {
+        const flexible = providerRoomsHref(providerId, {
+          ...criteria,
+          checkInDate: undefined,
+          checkOutDate: undefined,
+        });
+        return (
+          <>
+            <p role="status">
+              {criteria.checkInDate
+                ? 'No rooms available for this stay.'
+                : 'No rooms match your request.'}
+            </p>
+            {criteria.checkInDate && flexible && (
+              <a
+                href={flexible}
+                onClick={(event) => followPortalLink(event, flexible)}
+              >
+                Browse rooms without dates
+              </a>
+            )}
+          </>
+        );
+      }
       return (
-        <ul className="discovery-provider-list" aria-label="Room listings">
+        <ul className="room-options" aria-label="Room listings">
           {state.rooms.map((room) => {
             const detail = roomDetailHref(providerId, room.roomId, criteria);
             return (
-              <li className="discovery-provider" key={room.roomId}>
+              <li className="room-option" key={room.roomId}>
+                <RoomGallery room={room} thumbnail />
                 <div>
                   <h2>{room.roomName}</h2>
                   <p>{roomTypeLabels[room.roomType]}</p>
+                  {room.branchAddress && <p>{room.branchAddress}</p>}
+                  {room.amenities.length > 0 && (
+                    <p className="room-amenities">
+                      {room.amenities
+                        .map((value) => filterLabels[value])
+                        .join(' · ')}
+                    </p>
+                  )}
                 </div>
-                <div className="discovery-provider__summary">
-                  <p>{roomCurrency.format(room.pricePerNight)} per night</p>
+                <div className="room-rate">
+                  <p>
+                    <strong>{roomCurrency.format(room.pricePerNight)}</strong>{' '}
+                    per night
+                  </p>
                   <p>
                     {room.stockBasis === 'STAY_AVAILABILITY'
                       ? `Available for this stay: ${room.availableQuantity}`
@@ -72,6 +110,7 @@ export function RoomListFeedback({
                   </p>
                   {detail && (
                     <a
+                      className="rs-button rs-button--primary"
                       href={detail}
                       aria-label={`View details for ${room.roomName}`}
                       onClick={(event) => followPortalLink(event, detail)}
@@ -107,14 +146,28 @@ function RoomList({
 
   const search = searchHref(criteria);
   return (
-    <section className="portal-page">
-      <h1>{state.kind === 'results' ? state.providerName : 'Rooms'}</h1>
-      <StaySummary stay={criteria} />
+    <section className="room-page">
+      <a href={search} onClick={(event) => followPortalLink(event, search)}>
+        ← Search in {criteria.city}
+      </a>
+      <header className="room-heading">
+        <div>
+          <h1>{state.kind === 'results' ? state.providerName : 'Rooms'}</h1>
+          <StaySummary stay={criteria} />
+        </div>
+        {state.kind === 'results' && (
+          <StayDates
+            stay={criteria}
+            providerId={providerId}
+            name={state.providerName}
+          />
+        )}
+      </header>
       {state.kind === 'results' && state.rooms.length > 0 && (
         <p>
           {criteria.checkInDate
             ? 'Final price and availability are confirmed at checkout.'
-            : 'Choose dates in Search to check availability for your stay.'}
+            : 'Prices are per night. Choose dates to check availability.'}
         </p>
       )}
       <RoomListFeedback
@@ -126,11 +179,6 @@ function RoomList({
           setAttempt((current) => current + 1);
         }}
       />
-      <p>
-        <a href={search} onClick={(event) => followPortalLink(event, search)}>
-          Search with these stay details
-        </a>
-      </p>
     </section>
   );
 }

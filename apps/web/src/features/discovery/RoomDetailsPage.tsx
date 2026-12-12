@@ -1,3 +1,6 @@
+import { RoomGallery } from './RoomGallery';
+import { StayDates } from './StayDates';
+import { filterLabels } from './filterCriteria';
 import { useEffect, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
@@ -11,13 +14,6 @@ import type { Room, RoomDetailOutcome, RoomSelection } from './roomList';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
 import { searchHref } from './searchCriteria';
 import './searchPages.css';
-
-const amenityLabels = {
-  FREE_WIFI: 'Wi-Fi',
-  KITCHEN: 'Kitchen',
-  WASHING_MACHINE: 'Washing machine',
-  PETS_ALLOWED: 'Pets allowed',
-};
 
 function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
@@ -81,40 +77,55 @@ export function RoomDetailFeedback({
       const checkout = roomCheckoutHref(selection);
       const search = searchHref(selection.criteria);
       const canContinue =
-        room.stockBasis === 'CATALOGUE' || room.availableQuantity >= requested;
+        room.stockBasis === 'STAY_AVAILABILITY' &&
+        room.availableQuantity >= requested;
       return (
-        <>
-          <p>{roomTypeLabels[room.roomType]}</p>
-          {room.amenities.length > 0 && (
-            <p>
-              {room.amenities
-                .map((amenity) => amenityLabels[amenity])
-                .join(' · ')}
+        <div className="room-detail">
+          <RoomGallery room={room} />
+          <div className="room-booking">
+            <h2>{roomTypeLabels[room.roomType]}</h2>
+            {room.branchAddress && <p>{room.branchAddress}</p>}
+            {room.amenities.length > 0 && (
+              <p>
+                {room.amenities
+                  .map((amenity) => filterLabels[amenity])
+                  .join(' · ')}
+              </p>
+            )}
+            <p className="room-price">
+              <strong>{roomCurrency.format(room.pricePerNight)}</strong> per
+              night
             </p>
-          )}
-          <p>{roomCurrency.format(room.pricePerNight)} per night</p>
-          <Availability room={room} requested={requested} />
-          <p>Final price and availability are confirmed at checkout.</p>
-          {canContinue && (
-            <p>
-              {checkout ? (
-                <a
-                  href={checkout}
-                  onClick={(event) => followPortalLink(event, checkout)}
-                >
-                  Continue to checkout
-                </a>
-              ) : (
-                <a
-                  href={search}
-                  onClick={(event) => followPortalLink(event, search)}
-                >
-                  Complete stay details in Search
-                </a>
-              )}
-            </p>
-          )}
-        </>
+            <Availability room={room} requested={requested} />
+            <p>Final price and availability are confirmed at checkout.</p>
+            <StayDates
+              stay={selection.criteria}
+              providerId={selection.providerId}
+              roomId={selection.roomId}
+              name={room.roomName}
+            />
+            {canContinue && (
+              <p>
+                {checkout ? (
+                  <a
+                    className="rs-button rs-button--primary"
+                    href={checkout}
+                    onClick={(event) => followPortalLink(event, checkout)}
+                  >
+                    Continue to checkout
+                  </a>
+                ) : (
+                  <a
+                    href={search}
+                    onClick={(event) => followPortalLink(event, search)}
+                  >
+                    Complete stay details in Search
+                  </a>
+                )}
+              </p>
+            )}
+          </div>
+        </div>
       );
     }
   }
@@ -134,10 +145,19 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
 
   const list = providerRoomsHref(providerId, criteria) ?? '/search';
   return (
-    <section className="portal-page">
-      <h1>{state.kind === 'detail' ? state.room.roomName : 'Room details'}</h1>
-      {providerName && <p>{providerName}</p>}
-      <StaySummary stay={criteria} />
+    <section className="room-page">
+      <a href={list} onClick={(event) => followPortalLink(event, list)}>
+        ← Back to provider rooms
+      </a>
+      <header className="room-heading">
+        <div>
+          <h1>
+            {state.kind === 'detail' ? state.room.roomName : 'Room details'}
+          </h1>
+          {providerName && <p>{providerName}</p>}
+          <StaySummary stay={criteria} />
+        </div>
+      </header>
       <RoomDetailFeedback
         state={state}
         selection={selection}
@@ -146,11 +166,6 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
           setAttempt((current) => current + 1);
         }}
       />
-      <p>
-        <a href={list} onClick={(event) => followPortalLink(event, list)}>
-          Back to provider rooms
-        </a>
-      </p>
     </section>
   );
 }

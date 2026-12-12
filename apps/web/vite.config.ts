@@ -5,6 +5,9 @@ const fixtureTarget = process.env.WEB_DISCOVERY_FIXTURE_TARGET;
 
 export default defineConfig({
   plugins: [react()],
+  define: {
+    'import.meta.env.DISCOVERY_FIXTURES': Boolean(fixtureTarget),
+  },
   test: {
     coverage: {
       provider: 'v8',

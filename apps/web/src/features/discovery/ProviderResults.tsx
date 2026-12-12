@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { followPortalLink } from '../../app/navigation';
+import { StayDates } from './StayDates';
 import { providerRoomsHref } from './roomList';
 import { searchParams } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
@@ -95,12 +96,23 @@ export function ProviderSearchFeedback({
                 <strong>{prices.format(provider.startingPricePerNight)}</strong>{' '}
                 per night
               </p>
-              <p>
-                {provider.totalAvailableRooms}{' '}
-                {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
-                available
-              </p>
-              <RoomListLink provider={provider} stay={stay} />
+              {stay.checkInDate && (
+                <p>
+                  {provider.totalAvailableRooms}{' '}
+                  {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
+                  available
+                </p>
+              )}
+              <div className="provider-actions">
+                <RoomListLink provider={provider} stay={stay} />
+                {!stay.checkInDate && (
+                  <StayDates
+                    stay={stay}
+                    providerId={provider.providerId}
+                    name={provider.providerName}
+                  />
+                )}
+              </div>
             </div>
           </li>
         ))}
