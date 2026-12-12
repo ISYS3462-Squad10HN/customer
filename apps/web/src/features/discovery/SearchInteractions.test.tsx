@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { DiscoverySearch, DiscoveryHome } from './SearchPages';
+
+const stay =
+  '/search?city=Tokyo&country=JP&cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=2&adults=3&children=1';
+const navigate = vi.fn();
+const host = document.createElement('div');
+let root: ReturnType<typeof createRoot>;
+const input = (name: string) =>
+  host.querySelector<HTMLInputElement>('[name="' + name + '"]')!;
+async function click(selector: string) {
+  await act(() => host.querySelector<HTMLElement>(selector)!.click());
+}
+async function render(href: string) {
+  await act(() =>
+    root.render(<DiscoverySearch href={href} navigate={navigate} />),
+  );
+}
+
+beforeEach(() => {
+  document.body.append(host);
+  root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({ items: [], nextCursor: null, hasMore: false }),
+    ),
+  );
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  navigate.mockClear();
+});
+
+test('Home shortcuts retain the stay, focus arrival and validate dates before navigating', async () => {
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+  input('adults').value = '4';
+  await click('.discovery-cities button');
+  expect(document.activeElement).toBe(input('checkInDate'));
+  input('checkInDate').value = '2027-01-12';
+  await click('button[type=submit]');
+  expect(document.activeElement).toBe(input('checkOutDate'));
+  expect(navigate).not.toHaveBeenCalled();
+  input('checkOutDate').value = '2027-01-15';
+  await click('button[type=submit]');
+  expect(navigate).toHaveBeenLastCalledWith(
+    expect.stringContaining('adults=4'),
+  );
+});
+
+test('results lead with the stay, cancel restores it, editing preserves filters', async () => {
+  await render(stay + '&amenities=KITCHEN');
+  expect(host.textContent).toContain('4 guests · 2 rooms');
+  expect(input('adults')).toBeNull();
+  await click('[aria-expanded]');
+  input('adults').value = '1';
+  await click('.discovery-stay-form button[type=button]');
+  expect(navigate).not.toHaveBeenCalled();
+  await click('[aria-expanded]');
+  expect(input('adults').value).toBe('3');
+  input('adults').value = '2';
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).toHaveBeenCalledWith(
+    stay.replace('adults=3', 'adults=2') + '&amenities=KITCHEN',
+  );
+});
+
+test('apply, remove one of two amenities, and clear filters preserve the stay', async () => {
+  await render(stay);
+  await click('[value="FREE_WIFI"]');
+  await click('[value="KITCHEN"]');
+  input('q').value = ' Tokyo ';
+  await click('.discovery-filters button[type=submit]');
+  const filtered = stay + '&q=Tokyo&amenities=FREE_WIFI&amenities=KITCHEN';
+  expect(navigate).toHaveBeenLastCalledWith(filtered);
+  await render(filtered);
+  await click('[aria-label="Remove Wi-Fi"]');
+  expect(navigate).toHaveBeenLastCalledWith(
+    stay + '&q=Tokyo&amenities=KITCHEN',
+  );
+  await click('.discovery-filter-actions button[type=button]');
+  expect(input('q').value).toBe('');
+  await click('.discovery-filters button[type=submit]');
+  expect(navigate).toHaveBeenLastCalledWith(stay);
+});
+
+test('mobile cancellation discards the draft and returns to the applied filters', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  await render(stay + '&amenities=KITCHEN');
+  const dialog = host.querySelector('dialog')!;
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  dialog.close = () => {
+    dialog.open = false;
+    dialog.dispatchEvent(new Event('close'));
+  };
+  await click('[aria-haspopup=dialog]');
+  expect(dialog.open).toBe(true);
+  await click('[value="KITCHEN"]');
+  await click('dialog .discovery-filter-title button');
+  await click('[aria-haspopup=dialog]');
+  expect(
+    host.querySelector<HTMLInputElement>('[value="KITCHEN"]')!.checked,
+  ).toBe(true);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('loading more appends and focuses the next provider, changing filters resets paging', async () => {
+  const page = (providerName: string, nextCursor: string | null) =>
+    Response.json({
+      items: [
+        {
+          providerName,
+          providerId: providerName,
+          category: 'HOTEL',
+          stockBasis: 'STAY_AVAILABILITY',
+          totalAvailableRooms: 1,
+          startingPricePerNight: 55,
+        },
+      ],
+      nextCursor,
+      hasMore: !!nextCursor,
+    });
+  const fetchPage = vi.mocked(fetch);
+  fetchPage
+    .mockResolvedValueOnce(page('First', 'next'))
+    .mockResolvedValueOnce(page('Second', null))
+    .mockResolvedValueOnce(page('Third', null));
+  await render(stay);
+  await click('.discovery-matches button');
+  expect(document.activeElement?.textContent).toBe('Second');
+  expect(fetchPage.mock.calls[1]?.[0]).toContain('cursor=next');
+  await render(stay + '&amenities=KITCHEN');
+  expect(fetchPage.mock.calls[2]?.[0]).not.toContain('cursor');
+  expect(host.textContent).not.toContain('Second');
+  expect(host.textContent).toContain('Third');
+});

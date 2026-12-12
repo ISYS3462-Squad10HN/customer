@@ -1,16 +1,27 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { ProviderSearchFeedback } from './ProviderResults';
-import { DiscoveryHome, DiscoverySearch } from './SearchPages';
+import { DiscoveryHome, DiscoverySearch, openHomeSearch } from './SearchPages';
 
 const stay =
   'city=Tokyo&country=JP&cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&adults=3&children=0&roomQuantity=2';
+
+test('Home replaces the current stay before adding the Search history entry', () => {
+  const navigate = vi.fn();
+  openHomeSearch(`/search?${stay}`, navigate);
+  expect(navigate.mock.calls).toEqual([
+    [`/?${stay}`, true],
+    [`/search?${stay}`],
+  ]);
+});
 
 test('Home renders the submitted values from its history entry', () => {
   const markup = renderToStaticMarkup(
     <DiscoveryHome href={`/?${stay}`} navigate={vi.fn()} />,
   );
-  expect(markup).toContain('<h1>Find a stay</h1>');
+  expect(markup).toContain('<h1>Find a stay in <em>Tokyo or Seoul</em></h1>');
+  expect(markup).toContain('Search stays');
+  expect(markup).toContain('Choose a city</h2>');
   expect(markup).toContain('value="JP-TYO" selected="">Tokyo');
   expect(markup).toContain('name="checkInDate" value="2027-01-12"');
   expect(markup).toContain('name="roomQuantity" value="2"');

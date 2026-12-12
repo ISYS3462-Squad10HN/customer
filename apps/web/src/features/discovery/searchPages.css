@@ -19,64 +19,258 @@
   min-inline-size: 0;
 }
 
-.discovery-filters {
-  inline-size: 100%;
+.discovery-search {
+  --display: Georgia, 'Times New Roman', serif;
+  overflow-wrap: anywhere;
 }
 
-.discovery-filters summary {
-  cursor: pointer;
-}
-
-.discovery-filters__name {
-  display: grid;
-  margin-block: var(--rs-space-3);
-}
-
-.discovery-filters__choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--rs-space-3);
-}
-
-.discovery-filters fieldset {
-  min-inline-size: 0;
-  border: 1px solid var(--rs-color-border);
-  border-radius: var(--rs-radius);
-}
-
-.discovery-provider-list {
-  display: grid;
-  gap: var(--rs-space-3);
-  max-inline-size: 52rem;
-  padding: 0;
-  list-style: none;
-}
-
+.discovery-filter-title,
+.discovery-filter-actions,
 .discovery-provider {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  row-gap: var(--rs-space-2);
-  column-gap: var(--rs-space-6);
-  padding: var(--rs-space-4);
-  background: var(--rs-color-surface);
-  border: 1px solid var(--rs-color-border);
-  border-radius: var(--rs-radius);
+  align-items: center;
+  gap: 0.75rem;
 }
 
+.discovery-search-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.75rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--rs-color-ink);
+}
+.discovery-search-header button {
+  grid-area: 1 / 2 / 3;
+}
+.discovery-search-header h1 {
+  scroll-margin-top: 1rem;
+}
+
+.discovery-search h1 {
+  font: 400 clamp(2.25rem, 5vw, 3.75rem)/1.1 var(--display);
+  margin: 0;
+  letter-spacing: -0.04em;
+}
+
+.discovery-search h1 em {
+  color: var(--rs-color-brand);
+}
+.discovery-search-header p {
+  margin: 0.5rem 0 0;
+  color: var(--rs-color-muted);
+}
+.discovery-search .rs-button {
+  font-weight: 600;
+}
+.discovery-search .rs-button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.discovery-search .discovery-stay-form,
+.discovery-filters,
+.discovery-provider {
+  background: var(--rs-color-surface);
+  border: 1px solid #cededb;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  border-radius: 0.75rem;
+}
+
+.discovery-search .discovery-stay-form {
+  margin-top: 1.25rem;
+  max-inline-size: none;
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.discovery-search .rs-field {
+  min-width: 0;
+  border-color: #778d8b;
+}
+.discovery-search .rs-status {
+  width: 100%;
+  box-sizing: border-box;
+}
+.discovery-search-layout {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1rem, 3vw, 2.5rem);
+  margin-top: 1.5rem;
+}
+
+.discovery-filters h2 {
+  margin: 0;
+  font: 2rem/1.2 var(--display);
+}
+.discovery-filters__name {
+  display: grid;
+  gap: 0.4rem;
+  margin: 1rem 0;
+  font-weight: 600;
+}
+.discovery-filters__name input {
+  font-weight: 400;
+}
+.discovery-filters fieldset {
+  padding: 0 0 0.75rem;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.discovery-filters legend {
+  font-weight: 650;
+  padding: 0.25rem 0;
+}
+.discovery-filters input[type='checkbox'] {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+.discovery-filter-actions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding-bottom: 0.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #cededb;
+}
+.discovery-filter-actions button {
+  flex: 1 0 auto;
+}
+.discovery-filter-dialog {
+  width: min(26rem, 95vw);
+  max-height: 90dvh;
+  color: inherit;
+  border: 0;
+  border-radius: 0.75rem;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.discovery-filter-dialog::backdrop {
+  background: #10283980;
+}
+.discovery-filter-dialog .discovery-filter-title,
+.discovery-filter-dialog .discovery-filter-actions {
+  position: sticky;
+  background: white;
+  padding-block: 0.5rem;
+  z-index: 1;
+}
+.discovery-filter-dialog .discovery-filter-title {
+  top: 0;
+}
+.discovery-filter-dialog .discovery-filter-actions {
+  bottom: 0;
+}
+.discovery-filter-dialog :is(input, button) {
+  scroll-margin-block: 6rem;
+}
+.discovery-chips {
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.discovery-chips li {
+  min-width: 0;
+}
+.discovery-chips button {
+  color: var(--rs-color-brand);
+  border-radius: 2rem;
+  background: var(--rs-color-selected);
+}
+.discovery-matches {
+  container-type: inline-size;
+}
+.discovery-filters input {
+  scroll-margin-bottom: 9rem;
+}
+.discovery-matches [role='status'] {
+  margin: 0 0 1rem;
+  color: var(--rs-color-muted);
+}
+.discovery-provider-list {
+  display: grid;
+  gap: 1rem;
+  list-style: none;
+  padding: 0;
+}
 .discovery-provider :is(h2, p) {
   margin: 0;
 }
-
-.discovery-provider__summary a {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 2.75rem;
+.discovery-provider h2 {
+  font: 1.6rem/1.25 var(--display);
+  letter-spacing: -0.025em;
 }
-
+.discovery-provider p {
+  color: var(--rs-color-muted);
+}
+.discovery-provider > div:last-child {
+  text-align: end;
+}
+.discovery-provider strong {
+  color: var(--rs-color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.discovery-provider a {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  color: var(--rs-color-brand);
+  font-weight: 650;
+  text-underline-offset: 0.25rem;
+}
 .discovery-search-error {
   display: grid;
   justify-items: start;
-  gap: var(--rs-space-2);
-  margin-block-start: var(--rs-space-4);
+  gap: 0.75rem;
+}
+.discovery-matches section > .discovery-search-error {
+  justify-items: center;
+}
+@media (max-width: 47.99rem) {
+  .discovery-search-header button {
+    grid-row: 1;
+  }
+  .discovery-search-header p {
+    grid-column: 1 / -1;
+  }
+  .discovery-search-layout {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 1rem;
+  }
+  .discovery-filter-trigger {
+    justify-self: start;
+  }
+  .discovery-filter-dialog .discovery-filters {
+    padding-block: 0;
+  }
+}
+@media (max-width: 23rem) {
+  .discovery-search-header {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: 0.5rem;
+  }
+}
+@container (width < 31rem) {
+  .discovery-provider {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .discovery-provider > div:last-child {
+    text-align: start;
+  }
+}
+@media (max-width: 40rem) {
+  .discovery-search-header {
+    padding-bottom: 1rem;
+  }
 }

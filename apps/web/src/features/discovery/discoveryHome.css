@@ -1,0 +1,212 @@
+.discovery-home {
+  --home-serif: Georgia, 'Times New Roman', serif;
+  --home-gap: clamp(1.5rem, 4vw, 3.5rem);
+}
+
+.discovery-hero {
+  display: grid;
+  grid-template-columns: minmax(22rem, 5fr) minmax(0, 6fr);
+  gap: var(--home-gap);
+}
+
+.discovery-hero__content {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.discovery-home h1,
+.discovery-home h2 {
+  margin: 0;
+  font: 400 clamp(2.25rem, 1rem + 10cqi, 4.5rem) / 1.03 var(--home-serif);
+  letter-spacing: -0.045em;
+}
+
+.discovery-home em {
+  display: block;
+  color: var(--rs-color-brand);
+}
+
+.discovery-hero p {
+  margin: 1rem 0 1.5rem;
+  color: var(--rs-color-muted);
+  max-width: 42ch;
+  font-size: 1.0625rem;
+}
+
+.discovery-home .discovery-stay-form {
+  background: white;
+  padding: clamp(0.875rem, 5cqi, 1.5rem);
+  border: 1px solid #d2e1dd;
+  border-radius: 0.75rem;
+  box-shadow: 0 8px 28px #15283c0a;
+  gap: 1.25rem;
+}
+
+.discovery-home .discovery-stay-form__fields {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  row-gap: 1rem;
+}
+
+.discovery-home label {
+  grid-column: span 2;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.discovery-home label:has(input[type='date']) {
+  grid-column: span 3;
+}
+
+.discovery-home label:has(select) {
+  grid-column: 1 / -1;
+}
+
+.discovery-home .rs-field {
+  min-width: 0;
+  border-color: #778d8b;
+  font: 400 1rem / 1.4 var(--rs-font);
+  padding-inline: clamp(0.375rem, 2cqi, 0.75rem);
+}
+
+.discovery-home .rs-button {
+  width: 100%;
+  min-height: 3.125rem;
+  font-weight: 600;
+}
+
+.discovery-home .rs-button:hover {
+  background: #173f37;
+}
+
+.discovery-home .rs-status {
+  margin: 0;
+  color: var(--rs-color-error);
+}
+
+.discovery-hero__photo,
+.discovery-cities button {
+  display: block;
+  position: relative;
+  background: #d3e5df;
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+
+.discovery-home img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.discovery-hero__photo::after {
+  content: '';
+  position: absolute;
+  inset: 1rem;
+  border: 1px solid #ffffff80;
+  border-radius: 0.25rem;
+}
+
+.discovery-home h2 {
+  margin: var(--home-gap) 0 1.25rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rs-color-ink);
+  font-size: clamp(2rem, 3vw, 2.625rem);
+}
+
+.discovery-cities {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.discovery-cities button {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  padding: 1.5rem;
+  min-height: 12rem;
+  aspect-ratio: 2;
+  width: 100%;
+  border: 0;
+  text-align: left;
+  color: white;
+  font: 2.25rem / 1.1 var(--home-serif);
+  background: var(--rs-color-ink);
+  cursor: pointer;
+  isolation: isolate;
+}
+
+.discovery-cities button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 12%, #081927ed);
+  z-index: -1;
+}
+
+.discovery-cities img {
+  z-index: -2;
+  object-position: center top;
+}
+
+.discovery-cities small {
+  display: block;
+  font: 500 0.9375rem / 1.6 var(--rs-font);
+}
+
+.discovery-cities button:focus-visible {
+  outline: var(--rs-focus-ring);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .discovery-hero__photo::after {
+    animation: discovery-frame 220ms ease-out;
+  }
+
+  .discovery-cities img {
+    transition: transform 160ms ease-out;
+  }
+
+  .discovery-cities button:is(:hover, :focus-visible) img {
+    transform: scale(1.025);
+  }
+}
+
+@keyframes discovery-frame {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .discovery-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .discovery-hero__photo {
+    aspect-ratio: 16 / 9;
+  }
+}
+
+@media (max-width: 36rem) {
+  .discovery-cities {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+}
+
+@container (width < 21rem) {
+  .discovery-home label:has(input[type='date']) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (width < 18.5rem) {
+  .discovery-home label {
+    grid-column: 1 / -1;
+  }
+}
