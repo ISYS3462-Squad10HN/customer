@@ -80,6 +80,16 @@ class EventFavouriteServiceTest {
   }
 
   @Test
+  void rejectsInvalidPageSizesBeforeCheckingEntitlement() {
+    entitlementUnavailable = true;
+
+    assertThrows(IllegalArgumentException.class, () -> service.list(CUSTOMER, null, 0));
+    assertThrows(IllegalArgumentException.class, () -> service.list(CUSTOMER, null, 51));
+    assertEquals(0, entitlementLookups);
+    assertEquals(0, store.listCalls);
+  }
+
+  @Test
   void unavailablePremiumEvidenceDefersAReplyUntilTheSameCorrelationCanBeRetried() {
     service.save(CUSTOMER, EVENT);
     UUID correlation = store.dispatchSuggestion(CUSTOMER, EVENT);

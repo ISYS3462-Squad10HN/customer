@@ -113,10 +113,10 @@ public final class EventFavouriteService {
 
   public Page list(UUID customerId, String cursor, int limit) {
     requireCustomer(customerId);
-    requirePremium(customerId, clock.instant());
     if (limit < 1 || limit > 50) {
       throw new IllegalArgumentException("Page size must be between 1 and 50");
     }
+    requirePremium(customerId, clock.instant());
     return store.list(customerId, cursor, limit);
   }
 
