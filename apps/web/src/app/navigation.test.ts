@@ -3,6 +3,7 @@ import {
   browserHref,
   followPortalLink,
   navigate,
+  skipToContent,
   subscribeToNavigation,
 } from './navigation';
 
@@ -58,6 +59,29 @@ function linkEvent() {
   };
 }
 
+test('skipping to main preserves activation data and the history entry', () => {
+  const main = { focus: vi.fn(), scrollIntoView: vi.fn() };
+  const getElementById = vi.fn(() => main);
+  vi.stubGlobal('document', { getElementById });
+  Object.assign(location, { pathname: '/activate', hash: '#token=fixture' });
+  const event = linkEvent();
+  skipToContent(event);
+  expect(getElementById).toHaveBeenCalledWith('portal-content');
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(main.focus).toHaveBeenCalledOnce();
+  expect(main.scrollIntoView).toHaveBeenCalledOnce();
+  expect(browserHref()).toBe('/activate#token=fixture');
+  expect(pushState).not.toHaveBeenCalled();
+  expect(replaceState).not.toHaveBeenCalled();
+});
+
+test('keeps the native anchor fallback when main is missing', () => {
+  vi.stubGlobal('document', { getElementById: () => null });
+  const event = linkEvent();
+  skipToContent(event);
+  expect(event.preventDefault).not.toHaveBeenCalled();
+});
+
 test('handles ordinary anchor activation as in-app navigation', () => {
   const event = linkEvent();
   followPortalLink(event, '/search');
@@ -74,6 +98,7 @@ test.each([
   { shiftKey: true },
 ])('preserves native link behavior for %o', (modifiers) => {
   const event = { ...linkEvent(), ...modifiers };
+  skipToContent(event);
   followPortalLink(event, '/trips');
   expect(event.preventDefault).not.toHaveBeenCalled();
   expect(pushState).not.toHaveBeenCalled();
