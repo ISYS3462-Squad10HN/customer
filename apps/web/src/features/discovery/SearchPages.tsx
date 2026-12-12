@@ -11,19 +11,17 @@ import {
 } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
 import { AppliedFilters, SearchFilters } from './SearchFilters';
-import { staySummary } from './filterCriteria';
+import { clearFilters, staySummary } from './filterCriteria';
 import './searchPages.css';
 import './discoveryHome.css';
 
 function StayForm({
   cityRef,
-  arrivalRef,
   initial,
   onSearch,
   onCancel,
 }: {
   cityRef?: Ref<HTMLSelectElement>;
-  arrivalRef?: Ref<HTMLInputElement>;
   initial?: SearchCriteria;
   onSearch: (href: string) => void;
   onCancel?: () => void;
@@ -70,9 +68,8 @@ function StayForm({
           </select>
         </label>
         <label>
-          Check-in
+          Check-in (optional)
           <input
-            ref={arrivalRef}
             className="rs-field"
             name="checkInDate"
             type="date"
@@ -82,7 +79,7 @@ function StayForm({
           />
         </label>
         <label>
-          Check-out
+          Check-out (optional)
           <input
             className="rs-field"
             name="checkOutDate"
@@ -162,11 +159,12 @@ export function openHomeSearch(
 export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
   const citySelect = useRef<HTMLSelectElement>(null);
-  const arrival = useRef<HTMLInputElement>(null);
 
   function chooseCity(cityCode: string) {
-    if (citySelect.current) citySelect.current.value = cityCode;
-    arrival.current?.focus();
+    const select = citySelect.current;
+    if (!select) return;
+    select.value = cityCode;
+    select.form?.requestSubmit();
   }
 
   return (
@@ -176,12 +174,15 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
           <h1>
             Find a stay in <em>Tokyo or Seoul</em>
           </h1>
-          <p>Choose your dates and guests to compare rooms for your stay.</p>
+          <p>Browse all stays in a city or add dates to check availability.</p>
           <StayForm
             cityRef={citySelect}
-            arrivalRef={arrival}
             key={href}
-            initial={parsed.kind === 'valid' ? parsed.criteria : undefined}
+            initial={
+              parsed.kind === 'valid'
+                ? clearFilters(parsed.criteria)
+                : undefined
+            }
             onSearch={(destination) => openHomeSearch(destination, navigate)}
           />
         </div>
@@ -202,7 +203,7 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
           />
         </picture>
       </div>
-      <h2>Choose a city</h2>
+      <h2>Explore by city</h2>
       <div className="discovery-cities">
         {localCities.map(({ city, cityCode, country }) => {
           const photo = '/discovery/destinations/' + city.toLowerCase();
@@ -210,6 +211,7 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
             <button
               type="button"
               key={cityCode}
+              aria-label={'Browse stays in ' + city}
               onClick={() => chooseCity(cityCode)}
             >
               <img

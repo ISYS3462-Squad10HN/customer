@@ -21,7 +21,7 @@ test('Home renders the submitted values from its history entry', () => {
   );
   expect(markup).toContain('<h1>Find a stay in <em>Tokyo or Seoul</em></h1>');
   expect(markup).toContain('Search stays');
-  expect(markup).toContain('Choose a city</h2>');
+  expect(markup).toContain('Explore by city</h2>');
   expect(markup).toContain('value="JP-TYO" selected="">Tokyo');
   expect(markup).toContain('name="checkInDate" value="2027-01-12"');
   expect(markup).toContain('name="roomQuantity" value="2"');
