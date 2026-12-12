@@ -206,12 +206,19 @@ export function readStayForm(
     if (typeof value === 'string' && value) params.set(key, value);
     else params.delete(key);
   }
-  if (form.has('q')) {
-    params.set('q', String(form.get('q')));
-    for (const key of ['roomTypes', 'categories', 'amenities']) {
-      params.delete(key);
-      for (const value of form.getAll(key)) params.append(key, String(value));
-    }
+  if (form.has('q')) return replaceFilters(params, form);
+  return parseSearchCriteria(params);
+}
+
+export function readFilterForm(form: FormData, criteria: SearchCriteria) {
+  return replaceFilters(searchParams(criteria), form);
+}
+
+function replaceFilters(params: URLSearchParams, form: FormData) {
+  params.set('q', String(form.get('q') ?? ''));
+  for (const key of ['roomTypes', 'categories', 'amenities']) {
+    params.delete(key);
+    for (const value of form.getAll(key)) params.append(key, String(value));
   }
   return parseSearchCriteria(params);
 }

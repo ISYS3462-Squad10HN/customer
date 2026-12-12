@@ -1,18 +1,17 @@
-import { Fragment, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent, Ref } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { ProviderResults } from './ProviderResults';
 import {
-  amenities,
-  categories,
   localCities,
   parseLocalSearchHref,
   readStayForm,
-  roomTypes,
   searchHref,
   searchParams,
 } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
+import { AppliedFilters, SearchFilters } from './SearchFilters';
+import { staySummary } from './filterCriteria';
 import './searchPages.css';
 import './discoveryHome.css';
 
@@ -21,13 +20,13 @@ function StayForm({
   arrivalRef,
   initial,
   onSearch,
-  withFilters = false,
+  onCancel,
 }: {
   cityRef?: Ref<HTMLSelectElement>;
   arrivalRef?: Ref<HTMLInputElement>;
   initial?: SearchCriteria;
   onSearch: (href: string) => void;
-  withFilters?: boolean;
+  onCancel?: () => void;
 }) {
   const [dateError, setDateError] = useState(false);
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -37,6 +36,10 @@ function StayForm({
       parsed.kind === 'invalid' &&
         (parsed.field === 'checkInDate' || parsed.field === 'checkOutDate'),
     );
+    if (parsed.kind === 'invalid') {
+      const field = event.currentTarget.elements.namedItem(parsed.field);
+      if (field instanceof HTMLInputElement) field.focus();
+    }
     if (parsed.kind === 'valid') onSearch(searchHref(parsed.criteria));
   }
 
@@ -126,7 +129,6 @@ function StayForm({
           />
         </label>
       </div>
-      {withFilters && <SearchFilters initial={initial} />}
       {dateError && (
         <p
           id="discovery-date-error"
@@ -137,71 +139,14 @@ function StayForm({
         </p>
       )}
       <button className="rs-button rs-button--primary" type="submit">
-        {withFilters ? 'Search' : 'Search stays'}
+        {initial && onCancel ? 'Update search' : 'Search stays'}
       </button>
+      {onCancel && (
+        <button type="button" className="rs-button" onClick={onCancel}>
+          Cancel
+        </button>
+      )}
     </form>
-  );
-}
-
-const filterGroups = [
-  { name: 'roomTypes', label: 'Room type', options: roomTypes },
-  { name: 'categories', label: 'Provider category', options: categories },
-  { name: 'amenities', label: 'Amenities', options: amenities },
-] as const;
-
-const filterLabels: Record<string, string> = {
-  BUNK_BED: 'Bunk bed',
-  SINGLE_TWIN_BED: 'Single or twin bed',
-  DOUBLE_BED: 'Double bed',
-  RESORT: 'Resort',
-  HOTEL: 'Hotel',
-  MOTEL_HOSTEL: 'Motel or hostel',
-  HOMESTAY: 'Homestay',
-  FREE_WIFI: 'Wi-Fi',
-  KITCHEN: 'Kitchen',
-  WASHING_MACHINE: 'Washing machine',
-  PETS_ALLOWED: 'Pets allowed',
-};
-
-function SearchFilters({ initial }: { initial?: SearchCriteria }) {
-  const hasFilters = Boolean(
-    initial &&
-    (initial.q || filterGroups.some(({ name }) => initial[name].length > 0)),
-  );
-  return (
-    <details className="discovery-filters" open={hasFilters || undefined}>
-      <summary>Search filters</summary>
-      <label className="discovery-filters__name">
-        Provider name
-        <input
-          className="rs-field"
-          name="q"
-          type="search"
-          maxLength={100}
-          defaultValue={initial?.q}
-        />
-      </label>
-      <div className="discovery-filters__choices">
-        {filterGroups.map(({ name, label, options }) => (
-          <fieldset key={name}>
-            <legend>{label}</legend>
-            {options.map((value) => (
-              <label className="rs-choice" key={value}>
-                <input
-                  type="checkbox"
-                  name={name}
-                  value={value}
-                  defaultChecked={initial?.[name].some(
-                    (selected) => selected === value,
-                  )}
-                />
-                {filterLabels[value]}
-              </label>
-            ))}
-          </fieldset>
-        ))}
-      </div>
-    </details>
   );
 }
 
@@ -289,10 +234,69 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   );
 }
 
+function SearchResults({
+  criteria,
+  navigate,
+}: {
+  criteria: SearchCriteria;
+  navigate: PortalPageProps['navigate'];
+}) {
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const query = searchParams(criteria).toString();
+
+  function cancel() {
+    setEditing(false);
+    editButton.current?.focus();
+  }
+  function apply(destination: string) {
+    setEditing(false);
+    navigate(destination);
+    heading.current?.focus();
+  }
+  return (
+    <section className="discovery-search">
+      <header className="discovery-search-header">
+        <h1 ref={heading} tabIndex={-1}>
+          Stays in <em>{criteria.city}</em>
+        </h1>
+        <p>{staySummary(criteria)}</p>
+        <button
+          type="button"
+          ref={editButton}
+          className="rs-button"
+          aria-expanded={editing}
+          onClick={() => setEditing(!editing)}
+        >
+          Edit search
+        </button>
+      </header>
+      {editing && (
+        <StayForm
+          key={query}
+          initial={criteria}
+          onSearch={apply}
+          onCancel={cancel}
+        />
+      )}
+      <div className="discovery-search-layout">
+        <SearchFilters key={query} criteria={criteria} onSearch={apply} />
+        <div className="discovery-matches">
+          <AppliedFilters criteria={criteria} onSearch={apply} />
+          <ProviderResults key={query} query={query} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
+  if (parsed.kind === 'valid')
+    return <SearchResults criteria={parsed.criteria} navigate={navigate} />;
   return (
-    <section className="portal-page">
+    <section className="portal-page discovery-search">
       <h1>Search</h1>
       {parsed.kind === 'invalid' && (
         <p className="rs-status rs-status--error" role="alert">
@@ -300,16 +304,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
           search again.
         </p>
       )}
-      <Fragment key={href}>
-        <StayForm
-          initial={parsed.kind === 'valid' ? parsed.criteria : undefined}
-          onSearch={navigate}
-          withFilters
-        />
-        {parsed.kind === 'valid' && (
-          <ProviderResults query={searchParams(parsed.criteria).toString()} />
-        )}
-      </Fragment>
+      <StayForm key={href} onSearch={navigate} />
     </section>
   );
 }

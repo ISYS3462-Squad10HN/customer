@@ -56,7 +56,10 @@ export function ProviderSearchFeedback({
       </div>
     );
   }
-  if (state.providers.length === 0) return <p role="status">No rooms found.</p>;
+  if (state.providers.length === 0)
+    return (
+      <p role="status">No rooms found. Try different dates or fewer filters.</p>
+    );
   return (
     <section aria-label="Provider results">
       <p role="status" ref={resultsStatus} tabIndex={-1}>
@@ -82,7 +85,9 @@ export function ProviderSearchFeedback({
             </div>
             <div>
               <p>
-                From {prices.format(provider.startingPricePerNight)} per night
+                From{' '}
+                <strong>{prices.format(provider.startingPricePerNight)}</strong>{' '}
+                per night
               </p>
               <p>
                 {provider.totalAvailableRooms}{' '}
