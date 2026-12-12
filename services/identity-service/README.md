@@ -7,3 +7,15 @@ Customer identity and accounts bounded context: registration, authentication, se
 - **Sessions:** application JWE for local and SSO sessions containing provider-derived identity, application user ID and role (CP-LOGIN-U01); short-lived access tokens and longer-lived refresh tokens (CP-LOGIN-U02); lockout after five combined email/phone failures within 60 s (CP-LOGIN-M02); Redis-backed revocation checked during validation (CP-LOGIN-M03/M04).
 - **Resilience:** circuit breaker on login destinations with controlled unavailability, distinguishing invalid credentials from service unavailability (CP-LOGIN-U06).
 - **Data stores:** account shards (per-shard connection strings), Redis routing map (email/phone → shard) and revocation keys, avatar storage (CP-PROFILE-M01).
+
+## Local registration (#18)
+
+`POST /auth/registrations` and `POST /auth/activations` follow the pinned browser contract. They are off unless `roomscanner.identity.registration.enabled=true`. When enabled, supply from the deployment environment:
+
+- `roomscanner.identity.directory.{url,username,password}`
+- `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
+- `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
+
+Apply `db/directory` to the directory database and `db/shard` to both shards before enabling it. The entities follow the M1 report's Identity and Profile model. `registration_reservation` is an added supporting table: the directory and shards are separate databases, so it marks a route whose account is not confirmed yet.
+
+Activation messages stay in the shard `outbox` until a delivery adapter exists. Notification owns delivery, and that contract is still to be agreed.
