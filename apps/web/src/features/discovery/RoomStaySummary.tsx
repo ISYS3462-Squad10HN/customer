@@ -1,4 +1,5 @@
 import type { SearchCriteria } from './searchCriteria';
+import { countryName, destinationLabel, marketFor } from './destinations';
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium',
@@ -16,6 +17,7 @@ export const roomTypeLabels = {
 };
 
 export function StaySummary({ stay }: { stay: SearchCriteria }) {
+  const market = marketFor(stay.cityCode);
   const guests = [
     stay.adults === undefined
       ? null
@@ -31,7 +33,8 @@ export function StaySummary({ stay }: { stay: SearchCriteria }) {
   return (
     <>
       <p>
-        {stay.city}, {stay.country}
+        {market ? destinationLabel(market) : stay.city},{' '}
+        {countryName(stay.country)}
       </p>
       {stay.checkInDate && stay.checkOutDate && (
         <p>

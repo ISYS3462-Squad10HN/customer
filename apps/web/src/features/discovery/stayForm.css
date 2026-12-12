@@ -18,7 +18,7 @@
   grid-template-columns: 1.1fr 1fr 1fr 1.1fr;
   min-width: 0;
 }
-.discovery-stay-form__fields > label,
+.discovery-stay-form__fields > :is(label, .destination-field),
 .party-trigger {
   display: grid;
   align-content: center;
@@ -33,7 +33,7 @@
   box-sizing: border-box;
   cursor: pointer;
 }
-.discovery-stay-form__fields > label {
+.discovery-stay-form__fields > :is(label, .destination-field) {
   border-right: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
@@ -44,7 +44,7 @@
   background: transparent;
   line-height: inherit;
 }
-.discovery-stay-form__fields > label::before,
+.discovery-stay-form__fields > :is(label, .destination-field)::before,
 .party-trigger::before,
 .discovery-stay-form button[type='submit']::before,
 .discovery-filter-trigger::before {
@@ -54,7 +54,7 @@
   background: currentColor;
   mask: var(--symbol) center/contain no-repeat;
 }
-.discovery-stay-form__fields > label::before,
+.discovery-stay-form__fields > :is(label, .destination-field)::before,
 .party-trigger::before {
   --symbol: url('./icons/calendar-days.svg');
   position: absolute;
@@ -62,7 +62,7 @@
   left: 1rem;
   color: var(--rs-color-brand);
 }
-.discovery-stay-form__fields > label:first-child::before {
+.discovery-stay-form__fields > .destination-field::before {
   --symbol: url('./icons/map-pin.svg');
 }
 .discovery-stay-form__fields .party-trigger::before {
@@ -79,12 +79,6 @@
   font: 650 1rem/1.75 var(--rs-font);
   background: transparent;
   cursor: pointer;
-}
-.discovery-stay-form__fields select.rs-field {
-  appearance: none;
-  background: url('./icons/chevron-down.svg') right center / 1rem no-repeat;
-  padding-right: 1rem;
-  text-overflow: ellipsis;
 }
 .discovery-stay-form__fields
   input[type='date']::-webkit-calendar-picker-indicator {
@@ -193,7 +187,7 @@
   .discovery-stay-form__fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .discovery-stay-form__fields > label:first-child,
+  .discovery-stay-form__fields > .destination-field,
   .party-field {
     grid-column: 1/-1;
     border-right: none;
@@ -213,12 +207,12 @@
   .discovery-stay-form {
     padding: 0.75rem;
   }
-  .discovery-stay-form__fields > label,
+  .discovery-stay-form__fields > :is(label, .destination-field),
   .party-trigger {
     padding-left: 2.6rem;
     min-height: 4rem;
   }
-  .discovery-stay-form__fields > label:first-child,
+  .discovery-stay-form__fields > .destination-field,
   .party-field {
     grid-column: 1/-1;
     border-right: none;
@@ -236,7 +230,7 @@
   .discovery-stay-form__fields > label:has(input[type='date'])::before {
     display: none;
   }
-  .discovery-stay-form__fields > label::before,
+  .discovery-stay-form__fields > :is(label, .destination-field)::before,
   .party-trigger::before {
     left: 0.65rem;
   }
@@ -267,7 +261,7 @@
     min-height: 44px;
   }
   .party-trigger,
-  .discovery-stay-form__fields > label {
+  .discovery-stay-form__fields > :is(label, .destination-field) {
     padding-inline: 0.25rem;
   }
   .party-trigger::before,

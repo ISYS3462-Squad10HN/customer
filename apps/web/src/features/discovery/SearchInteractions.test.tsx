@@ -43,6 +43,61 @@ afterEach(() => {
   navigate.mockClear();
 });
 
+test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
+  await act(() =>
+    root.render(
+      <DiscoveryHome
+        href={stay.replace('/search?', '/?')}
+        navigate={navigate}
+      />,
+    ),
+  );
+  const field = host.querySelector<HTMLInputElement>('[role=combobox]')!;
+  async function type(text: string) {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(field, text);
+    await act(() => {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  async function key(key: string) {
+    await act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+  }
+  await act(() => field.focus());
+  await click('[role=combobox]');
+  await type('Goseong-gun');
+  expect(field.checkValidity()).toBe(false);
+  expect(input('cityCode').value).toBe('');
+  await click('button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+  await key('ArrowDown');
+  await key('ArrowDown');
+  await key('ArrowUp');
+  await key('Enter');
+  expect(field.value).toBe('Goseong-gun, Gangwon-do');
+  await type('not-a-city');
+  expect(host.textContent).toContain('No matches');
+  await key('Escape');
+  expect(field.getAttribute('aria-expanded')).toBe('false');
+  await type('Japan');
+  await act(() => {
+    host.querySelector('[role=listbox]')!.dispatchEvent(new Event('scroll'));
+  });
+  expect(host.querySelectorAll('[role=option]').length).toBeGreaterThan(25);
+  await type('Kyoto');
+  await act(() => field.blur());
+  await click('button[type=submit]');
+  expect(navigate).toHaveBeenLastCalledWith(
+    expect.stringContaining(
+      'city=Kyoto&country=JP&cityCode=JP-KYO&checkInDate=2027-01-12',
+    ),
+  );
+});
+
 test('Home shortcuts browse the city immediately and preserve entered stay details', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
   await click('[aria-label="Increase adults"]');
@@ -67,10 +122,10 @@ test('Home shortcuts browse the city immediately and preserve entered stay detai
 
 test('choosing Seoul updates the scene and party controls respect the minimums', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
-  input('cityCode').value = 'KR-SEL';
-  await act(() => {
-    input('cityCode').dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await act(() =>
+    host.querySelector<HTMLInputElement>('[role=combobox]')!.focus(),
+  );
+  await click('[role=option]:nth-child(2)');
   expect(host.querySelector('picture img')?.getAttribute('src')).toContain(
     'seoul',
   );

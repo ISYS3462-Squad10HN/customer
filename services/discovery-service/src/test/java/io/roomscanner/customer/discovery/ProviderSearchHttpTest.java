@@ -174,6 +174,24 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void resolvesNewMarketsAndScopesRoomLinksToTheOriginalCity() throws Exception {
+    var match =
+        json.readTree(get("?city=Kyoto&country=JP&cityCode=JP-KYO").body()).path("items").get(0);
+    assertThat(match.path("cityCode").asText()).isEqualTo("JP-KYO");
+    var id = match.path("providerId").asText();
+    var list = rooms(id, "?cityCode=JP-KYO");
+    var room = json.readTree(list.body()).path("rooms").get(0).path("roomId").asText();
+    assertThat(rooms(id, "/" + room + "?cityCode=JP-KYO").statusCode()).isEqualTo(200);
+    assertThat(rooms(id, "/" + room + "?cityCode=JP-OSA").statusCode()).isEqualTo(404);
+    assertThat(get("?city=Busan&country=KR").body()).contains("KR-PUS");
+    var empty = get("?city=Abashiri&country=JP&cityCode=JP-AAA");
+    assertThat(empty.statusCode()).isEqualTo(200);
+    assertThat(empty.body()).contains("\"items\":[]");
+    assertError(get("?city=Goseong-gun&country=KR"), 400, "VALIDATION_FAILED");
+    assertError(get("?city=Busan&country=KR&cityCode=KR-SEL"), 400, "VALIDATION_FAILED");
+  }
+
+  @Test
   void deadlineMapsToUnavailable() throws Exception {
     var response = get("?city=Seoul&country=KR&cityCode=KR-SEL" + STAY);
     assertError(response, 503, "SEARCH_UNAVAILABLE");

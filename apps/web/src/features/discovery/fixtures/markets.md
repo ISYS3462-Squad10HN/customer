@@ -1,0 +1,31 @@
+# Discovery preview markets
+
+The browser and the Spring Boot test application use the same UTF-8 tab-separated snapshot. Its columns are the RoomScanner preview code, display name, region, local name, source area ID and local region. Preserve assigned codes when updating the snapshot so saved links continue to resolve. Use the country and source area ID to reconcile names. Codes other than JP-TYO and KR-SEL are provisional and stay in the preview until partner registration.
+
+Japan uses the municipal and prefectural names from [Japan administrative divisions](https://github.com/OtterSou/japan-municipalities/tree/a7852b8670c0a99e93710f3d550509f1b69f7f00), plus the Tokyo search market. Municipalities sharing a name within a prefecture use the full English form. Esashi and Tomari also include a district qualifier.
+
+South Korea uses [tidycensuskr district data](https://github.com/cran/tidycensuskr/blob/00e0958c25a2ac9d482502f593a7c996ce8ba3b8/inst/extdata/lookup_district_code.csv). The snapshot uses the 2020-base rows, folds city subdivisions into their parent city, retains metropolitan districts and adds citywide markets. Gunwi appears under Daegu once. A catalogue entry identifies a place. Each provider still determines inventory.
+
+The generated hotel pictures and sample listings are local demo data. Seoul simulates a provider timeout. Unseeded markets return an empty result.
+
+## MIT licence for tidycensuskr
+
+Copyright (c) 2026 tidycensuskr authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

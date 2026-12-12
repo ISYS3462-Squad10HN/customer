@@ -1,3 +1,4 @@
+import { marketFor } from './destinations';
 export const roomTypes = ['BUNK_BED', 'SINGLE_TWIN_BED', 'DOUBLE_BED'] as const;
 export const categories = [
   'RESORT',
@@ -15,11 +16,6 @@ export const amenities = [
 type RoomType = (typeof roomTypes)[number];
 type Category = (typeof categories)[number];
 type Amenity = (typeof amenities)[number];
-
-export const localCities = [
-  { city: 'Tokyo', country: 'JP', cityCode: 'JP-TYO' },
-  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL' },
-];
 
 export type SearchCriteria = {
   city: string;
@@ -189,7 +185,7 @@ export function parseLocalSearchHref(href: string): SearchCriteriaResult {
   );
   if (parsed.kind !== 'valid') return parsed;
   const { city, cityCode, country } = parsed.criteria;
-  const market = localCities.find((option) => option.cityCode === cityCode);
+  const market = marketFor(cityCode);
   return market?.city === city && market.country === country
     ? parsed
     : { kind: 'invalid', field: 'cityCode' };
@@ -199,9 +195,7 @@ export function readStayForm(
   form: FormData,
   initial?: SearchCriteria,
 ): SearchCriteriaResult {
-  const city = localCities.find(
-    (item) => item.cityCode === form.get('cityCode'),
-  );
+  const city = marketFor(String(form.get('cityCode') ?? ''));
   if (!city) return { kind: 'invalid', field: 'cityCode' };
 
   const params = initial ? searchParams(initial) : new URLSearchParams();

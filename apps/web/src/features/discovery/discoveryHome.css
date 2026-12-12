@@ -97,7 +97,7 @@ body:has(.portal-main > .discovery-home) {
 .discovery-home h2 {
   margin: 0;
   overflow-wrap: anywhere;
-  font: 400 clamp(4.8rem, 7.7vw, 7.6rem)/0.95 var(--display);
+  font: 400 clamp(4rem, 6.8vw, 6.7rem)/0.95 var(--display);
   letter-spacing: -0.016em;
 }
 .discovery-home em {
@@ -120,7 +120,7 @@ body:has(.portal-main > .discovery-home) {
 }
 .discovery-cities {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.5rem;
   padding-bottom: 2rem;
 }
@@ -138,7 +138,7 @@ body:has(.portal-main > .discovery-home) {
   text-align: left;
   cursor: pointer;
   min-height: 14rem;
-  aspect-ratio: 1.65;
+  aspect-ratio: 1.4;
   width: 100%;
   padding: clamp(1.2rem, 2.3vw, 2rem);
   font: 400 clamp(3rem, 4.5vw, 4.25rem)/1 var(--display);
@@ -272,6 +272,9 @@ body:has(.portal-main > .discovery-home) {
   }
 }
 @media (max-width: 62rem) {
+  .discovery-cities {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .discovery-hero__content {
     padding-top: 4rem;
   }
@@ -299,7 +302,7 @@ body:has(.portal-main > .discovery-home) {
     background: linear-gradient(0deg, #061e30de, #081f3670 65%, #0c223015);
   }
   .discovery-home h1 {
-    font-size: clamp(2rem, calc(1rem + 11vw), 5rem);
+    font-size: clamp(2rem, 11.5vw, 4.5rem);
   }
   .discovery-hero__content > p {
     margin-top: 1rem;

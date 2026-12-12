@@ -1,6 +1,6 @@
+import { marketFor } from './destinations';
 import {
   amenities,
-  localCities,
   parseSearchCriteria,
   roomTypes,
   stayKeys,
@@ -63,9 +63,13 @@ export function parseRoomDetailHref(href: string) {
 
 function parseRoomStay(search: URLSearchParams) {
   const cityCode = search.get('cityCode');
-  const market = localCities.find((city) => city.cityCode === cityCode);
+  const market = marketFor(cityCode ?? '');
   if (!market || search.getAll('cityCode').length !== 1) return;
-  const params = new URLSearchParams({ ...market });
+  const params = new URLSearchParams({
+    city: market.city,
+    country: market.country,
+    cityCode: market.cityCode,
+  });
   for (const key of stayKeys) {
     for (const value of search.getAll(key)) params.append(key, value);
   }

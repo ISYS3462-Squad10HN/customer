@@ -43,8 +43,8 @@ final class FixtureRoomList {
         || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
     String id = request.pathVariable("providerId");
     String cityCode = params.getFirst("cityCode");
-    if (!id.matches(RESOURCE_ID) || (!"JP-TYO".equals(cityCode) && !"KR-SEL".equals(cityCode)))
-      return invalid();
+    var market = FixtureMarkets.get(cityCode);
+    if (!id.matches(RESOURCE_ID) || market == null) return invalid();
 
     try {
       String arrival = params.getFirst("checkInDate");
@@ -62,7 +62,11 @@ final class FixtureRoomList {
             ? error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.")
             : missing();
       }
-      var provider = FixtureDiscoveryApplication.tokyoProvider(id).orElse(null);
+      var provider =
+          FixtureDiscoveryApplication.providers(market).stream()
+              .filter(candidate -> candidate.id().equalsIgnoreCase(id))
+              .findFirst()
+              .orElse(null);
       if (provider == null) return missing();
       boolean withinStay = FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut);
       boolean hasDates = checkIn != null;
