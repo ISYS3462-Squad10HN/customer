@@ -1,0 +1,157 @@
+package io.roomscanner.customer.identity.domain;
+
+import java.io.Serial;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Local registration rules from the pinned browser contract (CP-REG-S01–S04, M01–M04). The web app
+ * applies the same rules, but this check is authoritative because direct API requests skip the UI.
+ */
+public final class RegistrationPolicy {
+  // Contract Email: exactly one @, a dot in the domain, and only letters, digits, - and _
+  // elsewhere.
+  private static final Pattern EMAIL =
+      Pattern.compile("^[A-Za-z0-9_-]+@[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$");
+  // Contract Phone: international dialing code and fewer than 13 digits.
+  private static final Pattern DIAL_CODE = Pattern.compile("^\\+[1-9][0-9]{0,3}$");
+  private static final Pattern PHONE_NUMBER = Pattern.compile("^[0-9]{1,12}$");
+  private static final Pattern COUNTRY = Pattern.compile("^[A-Z]{2}$");
+  private static final Pattern ISO_DATE = Pattern.compile("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+  // Contract Password: at least 8 characters with an uppercase letter, a number and a special one.
+  // As in the contract's ECMAScript pattern, '.' does not match a line break.
+  private static final Pattern PASSWORD =
+      Pattern.compile("^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$");
+  private static final int EMAIL_MAX = 254;
+  private static final int PASSWORD_MAX = 128;
+  private static final int PASSPORT_MAX = 64;
+  private static final Set<String> COUNTRIES = Set.of(Locale.getISOCountries());
+
+  /** A registration that passed every rule, with its identifiers normalised for uniqueness. */
+  public record ValidRegistration(
+      String email,
+      String emailKey,
+      String dialCode,
+      String phoneNumber,
+      String phoneKey,
+      String countryOfResidence,
+      LocalDate birthday,
+      String passportNumber,
+      String password) {
+
+    public ShardId shard() {
+      return ShardId.forResidence(countryOfResidence);
+    }
+
+    @Override
+    public String toString() {
+      return "ValidRegistration[emailKey=" + emailKey + ", country=" + countryOfResidence + "]";
+    }
+  }
+
+  public static final class Invalid extends RuntimeException {
+    @Serial private static final long serialVersionUID = 1L;
+
+    private final transient List<FieldIssue> issues;
+
+    public Invalid(List<FieldIssue> issues) {
+      super("Invalid registration");
+      this.issues = List.copyOf(issues);
+    }
+
+    public List<FieldIssue> issues() {
+      return issues;
+    }
+  }
+
+  private RegistrationPolicy() {}
+
+  /**
+   * Validates every field and reports all problems together. Birthday age limits are not part of
+   * the requirement; only a real calendar date that is not in the future is required.
+   *
+   * @param latestToday the latest current date anywhere, so no customer's real birthday is refused
+   */
+  public static ValidRegistration check(RegistrationForm form, LocalDate latestToday) {
+    List<FieldIssue> issues = new ArrayList<>();
+    String email = form.email();
+    if (email == null || email.length() > EMAIL_MAX || !EMAIL.matcher(email).matches()) {
+      issues.add(
+          new FieldIssue(
+              "email",
+              "Use one @, a dot in the domain, and only letters, digits, hyphens and"
+                  + " underscores"));
+    }
+    if (form.dialCode() == null || !DIAL_CODE.matcher(form.dialCode()).matches()) {
+      issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
+    }
+    if (form.phoneNumber() == null || !PHONE_NUMBER.matcher(form.phoneNumber()).matches()) {
+      issues.add(new FieldIssue("phone.number", "Use 1 to 12 digits after the dialing code"));
+    }
+    String country = form.countryOfResidence();
+    if (country == null || !COUNTRY.matcher(country).matches() || !COUNTRIES.contains(country)) {
+      issues.add(new FieldIssue("countryOfResidence", "Select a country from the list"));
+    }
+    LocalDate birthday = birthday(form.birthday(), latestToday, issues);
+    String passport = form.passportNumber();
+    if (passport != null
+        && (passport.isBlank() || passport.codePointCount(0, passport.length()) > PASSPORT_MAX)) {
+      issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
+    }
+    String password = form.password();
+    if (password == null
+        || password.length() > PASSWORD_MAX
+        || !PASSWORD.matcher(password).matches()) {
+      issues.add(
+          new FieldIssue(
+              "password",
+              "Use 8 to 128 characters with an uppercase letter, a number and a special"
+                  + " character"));
+    }
+    if (form.repeatPassword() == null || !form.repeatPassword().equals(password)) {
+      issues.add(new FieldIssue("repeatPassword", "Must match the password"));
+    }
+    if (!issues.isEmpty()) {
+      throw new Invalid(issues);
+    }
+    return new ValidRegistration(
+        email,
+        normalizeEmail(email),
+        form.dialCode(),
+        form.phoneNumber(),
+        phoneKey(form.dialCode(), form.phoneNumber()),
+        country,
+        birthday,
+        passport,
+        password);
+  }
+
+  /** Email uniqueness ignores letter case (Customer-Data-Model.md, LOGIN_IDENTIFIER). */
+  public static String normalizeEmail(String email) {
+    return email.toLowerCase(Locale.ROOT);
+  }
+
+  public static String phoneKey(String dialCode, String number) {
+    return dialCode + number;
+  }
+
+  private static LocalDate birthday(String value, LocalDate latestToday, List<FieldIssue> issues) {
+    if (value != null && ISO_DATE.matcher(value).matches()) {
+      try {
+        LocalDate date = LocalDate.parse(value);
+        if (!date.isAfter(latestToday)) {
+          return date;
+        }
+      } catch (DateTimeParseException ignored) {
+        // Reported below as an invalid date.
+      }
+    }
+    issues.add(new FieldIssue("birthday", "Enter a real date that is not in the future"));
+    return null;
+  }
+}

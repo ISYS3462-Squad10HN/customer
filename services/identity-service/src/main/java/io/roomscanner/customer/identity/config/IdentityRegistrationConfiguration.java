@@ -1,0 +1,142 @@
+package io.roomscanner.customer.identity.config;
+
+import com.zaxxer.hikari.HikariDataSource;
+import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
+import io.roomscanner.customer.identity.adapters.out.crypto.Argon2PasswordHasher;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountShard;
+import io.roomscanner.customer.identity.adapters.out.mail.UnconfiguredActivationMail;
+import io.roomscanner.customer.identity.application.ActivationTokens;
+import io.roomscanner.customer.identity.application.LocalRegistrationService;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
+import io.roomscanner.customer.identity.config.IdentityRegistrationProperties.Database;
+import io.roomscanner.customer.identity.domain.ShardId;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Opt-in wiring for local registration. Off by default so the service keeps starting without its
+ * databases (CONTEXT.md: health stays independent of undeployed dependencies). The data sources are
+ * not exposed as beans, so Spring Boot's single-DataSource auto-configuration is unaffected.
+ */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "roomscanner.identity.registration.enabled", havingValue = "true")
+@EnableConfigurationProperties(IdentityRegistrationProperties.class)
+@EnableScheduling
+class IdentityRegistrationConfiguration {
+
+  /** Owns the connection pools and closes them on shutdown. */
+  static final class IdentityDatabases implements AutoCloseable {
+    private final List<HikariDataSource> pools = new ArrayList<>();
+    final DataSource directory;
+    final Map<ShardId, DataSource> shards = new EnumMap<>(ShardId.class);
+
+    IdentityDatabases(IdentityRegistrationProperties properties) {
+      directory = pool("identity-directory", required(properties.directory(), "directory"));
+      for (ShardId shard : ShardId.values()) {
+        Database database = properties.shards().get(shard.name().toLowerCase(Locale.ROOT));
+        shards.put(shard, pool("identity-shard-" + shard, required(database, "shards." + shard)));
+      }
+    }
+
+    private HikariDataSource pool(String name, Database database) {
+      var pool = new HikariDataSource();
+      pool.setPoolName(name);
+      pool.setJdbcUrl(database.url());
+      pool.setUsername(database.username());
+      pool.setPassword(database.password());
+      pools.add(pool);
+      return pool;
+    }
+
+    private static Database required(Database database, String name) {
+      if (database == null || database.url() == null || database.url().isBlank()) {
+        throw new IllegalStateException("roomscanner.identity." + name + ".url is required");
+      }
+      return database;
+    }
+
+    @Override
+    public void close() {
+      pools.forEach(HikariDataSource::close);
+    }
+  }
+
+  @Bean
+  IdentityDatabases identityDatabases(IdentityRegistrationProperties properties) {
+    return new IdentityDatabases(properties);
+  }
+
+  @Bean
+  LocalRegistrationService localRegistrationService(
+      IdentityDatabases databases, IdentityRegistrationProperties properties) {
+    return create(databases.directory, databases.shards, properties);
+  }
+
+  static LocalRegistrationService create(
+      DataSource directory,
+      Map<ShardId, DataSource> shardSources,
+      IdentityRegistrationProperties properties) {
+    if (properties.sealingKey() == null || properties.sealingKey().isBlank()) {
+      throw new IllegalStateException("roomscanner.identity.sealing-key is required");
+    }
+    var random = new SecureRandom();
+    Map<ShardId, AccountShard> shards = new EnumMap<>(ShardId.class);
+    shardSources.forEach((id, source) -> shards.put(id, shard(source)));
+    return new LocalRegistrationService(
+        new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
+        shards::get,
+        new Argon2PasswordHasher(),
+        new AesGcmSecretSealer(Base64.getDecoder().decode(properties.sealingKey()), random),
+        new UnconfiguredActivationMail(),
+        new ActivationTokens(random),
+        UUID::randomUUID,
+        Clock.systemUTC(),
+        new LocalRegistrationService.Settings(
+            properties.activationTtl(), properties.staleReservation()));
+  }
+
+  private static JdbcAccountShard shard(DataSource source) {
+    return new JdbcAccountShard(JdbcClient.create(source), transactions(source));
+  }
+
+  private static TransactionTemplate transactions(DataSource source) {
+    return new TransactionTemplate(new DataSourceTransactionManager(source));
+  }
+
+  @Bean
+  ActivationMailRelay activationMailRelay(LocalRegistrationService registration) {
+    return new ActivationMailRelay(registration);
+  }
+
+  /** Resends activation mail left pending by a mail outage. */
+  static final class ActivationMailRelay {
+    private final LocalRegistrationService registration;
+
+    ActivationMailRelay(LocalRegistrationService registration) {
+      this.registration = registration;
+    }
+
+    @Scheduled(fixedDelayString = "${roomscanner.identity.mail-retry-interval:PT1M}")
+    void retry() {
+      registration.retryPendingMail(50);
+    }
+  }
+}

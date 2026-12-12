@@ -1,0 +1,119 @@
+package io.roomscanner.customer.identity.application;
+
+import io.roomscanner.customer.identity.domain.ShardId;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/** Storage and delivery ports used by local registration and activation. */
+public final class RegistrationPorts {
+  private RegistrationPorts() {}
+
+  public enum Identifier {
+    EMAIL,
+    PHONE
+  }
+
+  /** Another route already holds one of the requested identifiers. */
+  public record Conflict(
+      Identifier identifier,
+      UUID ownerId,
+      ShardId ownerShard,
+      boolean committed,
+      Instant reservedAt) {}
+
+  /** The directory that maps login identifiers to account shards. Never stores personal data. */
+  public interface AccountDirectory {
+    /**
+     * Atomically creates a reserved route and claims both identifiers. Returns the first conflict
+     * instead when either identifier is already claimed, leaving nothing behind.
+     */
+    Optional<Conflict> reserve(
+        UUID customerId, ShardId shard, String emailKey, String phoneKey, Instant now);
+
+    /** Removes the reservation once the account exists in the shard. Idempotent. */
+    void commit(UUID customerId);
+
+    /** Deletes the route and its identifiers only while it is still reserved. */
+    boolean release(UUID customerId);
+  }
+
+  public record NewAccount(
+      UUID customerId,
+      String email,
+      String dialCode,
+      String phoneNumber,
+      String countryOfResidence,
+      LocalDate birthday,
+      byte[] passportNumberSealed,
+      String passwordHash,
+      Instant createdAt) {
+
+    @Override
+    public String toString() {
+      return "NewAccount[customerId=" + customerId + "]";
+    }
+  }
+
+  public record ActivationToken(String hash, Instant expiresAt) {}
+
+  public record OutboxMail(UUID messageId, String recipient, byte[] sealedToken) {}
+
+  public record PendingMail(UUID messageId, String recipient, byte[] sealedToken, int attempts) {}
+
+  public enum ActivationOutcome {
+    ACTIVATED,
+    GONE
+  }
+
+  /** One account shard. Each method is a single local transaction. */
+  public interface AccountShard {
+    /** Inserts the pending account, its activation token and its outbox mail together. */
+    void createPending(NewAccount account, ActivationToken token, OutboxMail mail);
+
+    boolean exists(UUID customerId);
+
+    /**
+     * Consumes an unused, unexpired activation token and activates its account in one transaction.
+     * A used, expired or unknown token is GONE and changes nothing.
+     */
+    ActivationOutcome consumeActivation(String tokenHash, Instant now);
+
+    List<PendingMail> pendingMail(int limit);
+
+    /** Clears the sealed token so the raw activation token is no longer stored. */
+    void markSent(UUID messageId, Instant now);
+
+    void recordFailedAttempt(UUID messageId);
+  }
+
+  @FunctionalInterface
+  public interface AccountShards {
+    AccountShard shard(ShardId id);
+  }
+
+  @FunctionalInterface
+  public interface PasswordHasher {
+    String hash(String rawPassword);
+  }
+
+  /** Authenticated encryption for values stored at rest, such as passport numbers. */
+  public interface SecretSealer {
+    byte[] seal(String plain);
+
+    String open(byte[] sealed);
+  }
+
+  @FunctionalInterface
+  public interface ActivationMail {
+    /**
+     * Hands the activation delivery intent to the delivery channel. Notification owns templates and
+     * channel adapters (architecture/notification-boundary.md). Returns true once accepted.
+     *
+     * @return false, or throw, to leave the mail pending for a later retry
+     */
+    boolean send(String recipient, String activationToken);
+  }
+}
