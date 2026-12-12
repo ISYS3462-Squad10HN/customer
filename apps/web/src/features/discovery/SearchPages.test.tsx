@@ -55,6 +55,7 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   };
   const completed = {
     kind: 'results',
+    pages: 1,
     nextCursor: null,
     continuation: 'ready',
     focusAfterAppend: null,

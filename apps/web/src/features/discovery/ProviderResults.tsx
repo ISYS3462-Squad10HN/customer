@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
@@ -39,11 +39,15 @@ const gardenHotels = new Set([
 function ProviderPhoto({
   provider,
   cityCode,
+  eager,
 }: {
   provider: ProviderResult;
   cityCode: string;
+  eager: boolean;
 }) {
-  if (!import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES) return null;
+  const [failed, setFailed] = useState(false);
+  if (failed || !import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES)
+    return null;
   // Keep fixture art attached to the same provider across filtering and paging.
   const ids = [
     '01a1f640-bc00-7cf6-bcad-121d5cd73071',
@@ -52,13 +56,20 @@ function ProviderPhoto({
   const index = provider.providerId.startsWith('00000000-0000-0000-0000-')
     ? Number.parseInt(provider.providerId.slice(-12), 16) + 2
     : ids.indexOf(provider.providerId) + 1;
-  const garden = gardenHotels.has(cityCode);
-  if (!garden && (!index || index > 12)) return null;
-  const file = garden ? cityCode : 'stay-' + index;
+  const samples = {
+    HOTEL: gardenHotels.has(cityCode) ? cityCode : 'stay-6',
+    HOMESTAY: 'stay-7',
+    MOTEL_HOSTEL: 'stay-12',
+    RESORT: 'stay-4',
+  };
+  const file =
+    cityCode === 'JP-TYO' ? 'stay-' + index : samples[provider.category];
+  if (cityCode === 'JP-TYO' && (!index || index > 12)) return null;
   return (
     <div className="property-photo">
       <img
-        loading="lazy"
+        onError={() => setFailed(true)}
+        loading={eager ? 'eager' : 'lazy'}
         alt=""
         width="352"
         height="344"
@@ -67,6 +78,23 @@ function ProviderPhoto({
       <small>Demo image</small>
     </div>
   );
+}
+
+// Store only a position in this history entry. Rebuild pages using fresh cursors on Back.
+type SearchPosition = { id: string; pages: number; top: number };
+
+function savedPosition(): SearchPosition | undefined {
+  if (typeof window === 'undefined') return;
+  const saved = window.history.state?.discoveryPosition;
+  if (
+    saved?.href === window.location.href &&
+    Number.isSafeInteger(saved.pages) &&
+    saved.pages > 0 &&
+    Number.isFinite(saved.top) &&
+    typeof saved.id === 'string'
+  )
+    return saved;
+  return undefined;
 }
 
 export function ProviderSearchFeedback({
@@ -84,11 +112,41 @@ export function ProviderSearchFeedback({
 }) {
   const firstNewHeading = useRef<HTMLHeadingElement>(null);
   const resultsStatus = useRef<HTMLParagraphElement>(null);
+  const [position] = useState(savedPosition);
+  const selected = useRef<HTMLLIElement>(null);
+  const restoring = useRef(Boolean(position));
   const focusTarget = state.kind === 'results' ? state.focusAfterAppend : null;
   useEffect(() => {
-    if (focusTarget !== null)
+    if (!restoring.current && focusTarget !== null)
       (firstNewHeading.current ?? resultsStatus.current)?.focus();
   }, [focusTarget]);
+  useEffect(() => {
+    if (
+      !restoring.current ||
+      !position ||
+      state.kind === 'loading' ||
+      loadingMore
+    )
+      return;
+    if (
+      state.kind === 'results' &&
+      state.pages < position.pages &&
+      state.continuation === 'ready' &&
+      state.nextCursor
+    ) {
+      loadMore();
+      return;
+    }
+    const card = selected.current;
+    if (card) {
+      card.querySelector('a')?.focus({ preventScroll: true });
+      window.scrollBy({
+        top: card.getBoundingClientRect().top - position.top,
+        behavior: 'instant',
+      });
+    } else resultsStatus.current?.focus();
+    restoring.current = false;
+  }, [position, state, loadingMore, loadMore]);
 
   if (state.kind === 'loading')
     return (
@@ -129,9 +187,35 @@ export function ProviderSearchFeedback({
         {state.nextCursor ? 'shown' : 'found'}
       </p>
       <ul className="discovery-provider-list">
-        {state.providers.map((provider) => (
-          <li className="discovery-provider" key={provider.providerId}>
-            <ProviderPhoto provider={provider} cityCode={stay.cityCode} />
+        {state.providers.map((provider, index) => (
+          <li
+            className="discovery-provider"
+            key={provider.providerId}
+            data-returning={position?.id === provider.providerId || undefined}
+            ref={position?.id === provider.providerId ? selected : undefined}
+            onClickCapture={(event) => {
+              if (
+                !(event.target instanceof Element) ||
+                !event.target.closest('a,button[aria-haspopup="dialog"]')
+              )
+                return;
+              const discoveryPosition = {
+                id: provider.providerId,
+                pages: state.pages,
+                href: window.location.href,
+                top: event.currentTarget.getBoundingClientRect().top,
+              };
+              window.history.replaceState(
+                { ...window.history.state, discoveryPosition },
+                '',
+              );
+            }}
+          >
+            <ProviderPhoto
+              provider={provider}
+              cityCode={stay.cityCode}
+              eager={index === 0 || provider.providerId === position?.id}
+            />
             <div className="property-info">
               <p className="property-place">
                 {providerCategories[provider.category]}

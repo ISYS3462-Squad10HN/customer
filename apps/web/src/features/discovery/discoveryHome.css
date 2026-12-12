@@ -232,7 +232,7 @@ body:has(.portal-main > .discovery-home) {
       dialog[open],
       :popover-open,
       .room-detail,
-      .discovery-provider,
+      .discovery-provider:not([data-returning]),
       .room-option,
       .discovery-search .discovery-stay-form
     ) {

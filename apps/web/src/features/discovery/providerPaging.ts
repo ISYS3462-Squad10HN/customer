@@ -8,6 +8,7 @@ export type SearchView =
   | Failure
   | { kind: 'loading' }
   | (PageOutcome & {
+      pages: number;
       continuation: 'ready' | 'failed' | 'expired';
       focusAfterAppend: string | null;
     });
@@ -72,6 +73,7 @@ export function providerPaging(
     request: null,
     view: {
       ...outcome,
+      pages: (previous?.pages ?? 0) + 1,
       providers,
       continuation: expired ? 'expired' : 'ready',
       focusAfterAppend: previous
