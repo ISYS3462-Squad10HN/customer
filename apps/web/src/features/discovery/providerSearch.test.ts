@@ -7,6 +7,9 @@ const match = {
   providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
   providerName: 'Tokyo B Hotel',
   category: 'HOTEL',
+  city: 'Tokyo',
+  amenities: ['FREE_WIFI', 'KITCHEN'],
+  offeredRoomTypes: ['DOUBLE_BED'],
   stockBasis: 'STAY_AVAILABILITY',
   totalAvailableRooms: 4,
   startingPricePerNight: 58,
@@ -33,6 +36,15 @@ test('uses the pinned HTTP path and keeps repeated filters and the cancellation 
 });
 
 test.each([
+  [
+    200,
+    {
+      items: [{ ...match, amenities: ['UNKNOWN'] }],
+      nextCursor: null,
+      hasMore: false,
+    },
+    { kind: 'unavailable' },
+  ],
   [
     200,
     { items: [], nextCursor: null, hasMore: false },
