@@ -43,6 +43,20 @@ afterEach(() => {
   navigate.mockClear();
 });
 
+test('an unseeded city offers same-country alternatives with the stay and filters intact', async () => {
+  await render(
+    stay.replace('Tokyo', 'Abashiri').replace('JP-TYO', 'JP-AAA') +
+      '&amenities=FREE_WIFI',
+  );
+  const links = host.querySelectorAll<HTMLAnchorElement>(
+    '.discovery-alternatives a',
+  );
+  expect(links.length).toBe(3);
+  expect(links[0]?.getAttribute('href')).toBe(stay + '&amenities=FREE_WIFI');
+  await render(stay);
+  expect(host.querySelector('.discovery-alternatives')).toBeNull();
+});
+
 test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
   await act(() =>
     root.render(

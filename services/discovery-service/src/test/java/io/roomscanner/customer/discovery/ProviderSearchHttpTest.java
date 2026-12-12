@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = FixtureDiscoveryApplication.NO_DATABASE)
+    properties = {FixtureDiscoveryApplication.NO_DATABASE, "fixture.outage-market=JP-AAB"})
 @Import(FixtureDiscoveryApplication.class)
 class ProviderSearchHttpTest {
   private static final String TOKYO = "?city=Tokyo&country=JP&cityCode=JP-TYO";
@@ -51,8 +51,29 @@ class ProviderSearchHttpTest {
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body())
         .contains("\"items\":[]", "\"nextCursor\":null", "\"hasMore\":false");
-    assertThat(get(TOKYO + "&checkInDate=2027-02-15&checkOutDate=2027-02-16").body())
+    assertThat(get(TOKYO + "&checkInDate=2099-02-15&checkOutDate=2099-02-16").body())
         .contains("\"items\":[]");
+  }
+
+  @Test
+  void seoulSearchListAndDetailAgreeOnTheSuggestedStay() throws Exception {
+    var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+    String dates = "&checkInDate=" + today.plusDays(1) + "&checkOutDate=" + today.plusDays(2);
+    var results =
+        json.readTree(get("?city=Seoul&country=KR&cityCode=KR-SEL" + dates).body()).path("items");
+    assertThat(results.size()).isEqualTo(4);
+    for (var result : results) {
+      String id = result.path("providerId").asText();
+      String market = "?cityCode=KR-SEL" + dates;
+      var list = json.readTree(rooms(id, market).body());
+      assertThat(list.path("providerName")).isEqualTo(result.path("providerName"));
+      assertThat(list.path("category")).isEqualTo(result.path("category"));
+      var room = list.path("rooms").get(0);
+      assertThat(room.path("availableQuantity").asInt()).isPositive();
+      assertThat(json.readTree(rooms(id, "/" + room.path("roomId").asText() + market).body()))
+          .isEqualTo(room);
+      assertError(rooms(id, "?cityCode=KR-PUS" + dates), 404, "NOT_FOUND");
+    }
   }
 
   @Test
@@ -64,7 +85,7 @@ class ProviderSearchHttpTest {
     assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
     var body = json.readTree(response.body());
     assertThat(body.path("providerId").asText()).isEqualTo(FixtureDiscoveryApplication.SPLIT_ID);
-    assertThat(body.path("providerName").asText()).isEqualTo("Tokyo A Hotel");
+    assertThat(body.path("providerName").asText()).isEqualTo("Tokyo Akasaka Hotel");
     assertThat(body.path("rooms").size()).isEqualTo(1);
     var room = body.path("rooms").get(0);
     assertThat(room.path("roomName").asText()).isEqualTo("Twin Room");
@@ -89,7 +110,7 @@ class ProviderSearchHttpTest {
     assertThat(rooms(provider, "?cityCode=KR-SEL").statusCode()).isEqualTo(404);
     assertThat(rooms("01a1f640-bc00-7cf6-bcad-121d5cd73111", "?cityCode=JP-TYO").statusCode())
         .isEqualTo(404);
-    var empty = rooms(provider, "?cityCode=JP-TYO&checkInDate=2027-02-02&checkOutDate=2027-02-04");
+    var empty = rooms(provider, "?cityCode=JP-TYO&checkInDate=2099-02-02&checkOutDate=2099-02-04");
     assertThat(empty.statusCode()).isEqualTo(200);
     assertThat(json.readTree(empty.body()).path("rooms").isEmpty()).isTrue();
     assertThat(rooms("01a1f640-bc00-7cf6-bcad-121d5cd73072", "?cityCode=KR-SEL").statusCode())
@@ -129,7 +150,7 @@ class ProviderSearchHttpTest {
     assertThat(catalogue.statusCode()).isEqualTo(200);
     assertThat(json.readTree(catalogue.body())).isEqualTo(selected);
     var changedStay =
-        rooms(provider, roomPath + market + "&checkInDate=2027-02-02&checkOutDate=2027-02-04");
+        rooms(provider, roomPath + market + "&checkInDate=2099-02-02&checkOutDate=2099-02-04");
     assertThat(changedStay.statusCode()).isEqualTo(200);
     var stale = json.readTree(changedStay.body());
     assertThat(stale.path("roomId").asText()).isEqualTo(selected.path("roomId").asText());
@@ -192,8 +213,28 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void suggestedNightHasDistinctSeoulStaysAndBookableRoomTypes() throws Exception {
+    var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+    String stay =
+        "?city=Seoul&country=KR&cityCode=KR-SEL&checkInDate="
+            + today.plusDays(1)
+            + "&checkOutDate="
+            + today.plusDays(2);
+    var items = json.readTree(get(stay).body()).path("items");
+    assertThat(items.size()).isEqualTo(4);
+    assertThat(get(stay + "&categories=HOMESTAY&amenities=PETS_ALLOWED").body())
+        .contains("Seoul Maple House")
+        .doesNotContain("Seoul Garden Hotel");
+    var three =
+        json.readTree(get(stay + "&roomQuantity=3&categories=HOTEL").body()).path("items").get(0);
+    assertThat(three.path("startingPricePerNight").asInt()).isEqualTo(74);
+    assertThat(three.path("totalAvailableRooms").asInt()).isEqualTo(3);
+    assertThat(get(stay + "&roomQuantity=4&categories=HOTEL").body()).contains("\"items\":[]");
+  }
+
+  @Test
   void deadlineMapsToUnavailable() throws Exception {
-    var response = get("?city=Seoul&country=KR&cityCode=KR-SEL" + STAY);
+    var response = get("?city=Abiko&country=JP&cityCode=JP-AAB" + STAY);
     assertError(response, 503, "SEARCH_UNAVAILABLE");
     assertThat(response.body()).doesNotContain("Synthetic", "\"items\"");
   }

@@ -4,7 +4,8 @@ import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
 import { filterLabels } from './filterCriteria';
 import { providerRoomsHref } from './roomList';
-import { searchParams } from './searchCriteria';
+import { featuredCities, marketFor } from './destinations';
+import { searchHref, searchParams } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
 import { watchProviderSearch } from './providerSearch';
 import type { ProviderResult } from './providerSearch';
@@ -253,6 +254,37 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
     );
   }, [query, request]);
 
+  if (
+    view.kind === 'results' &&
+    view.providers.length === 0 &&
+    marketFor(criteria.cityCode)?.hasSampleStays === false
+  ) {
+    return (
+      <div className="discovery-search-error">
+        <p role="status">
+          No rooms found. This preview has no listings in {criteria.city}. Try
+          another city with the same dates and filters.
+        </p>
+        <div className="discovery-alternatives">
+          {featuredCities
+            .filter((city) => city.country === criteria.country)
+            .map((city) => {
+              const href = searchHref({ ...criteria, ...city });
+              return (
+                <a
+                  className="rs-button"
+                  href={href}
+                  key={city.cityCode}
+                  onClick={(event) => followPortalLink(event, href)}
+                >
+                  Search {city.city}
+                </a>
+              );
+            })}
+        </div>
+      </div>
+    );
+  }
   return (
     <ProviderSearchFeedback
       state={view}

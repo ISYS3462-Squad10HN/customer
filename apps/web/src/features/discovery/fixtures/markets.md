@@ -6,7 +6,9 @@ Japan uses the municipal and prefectural names from [Japan administrative divisi
 
 South Korea uses [tidycensuskr district data](https://github.com/cran/tidycensuskr/blob/00e0958c25a2ac9d482502f593a7c996ce8ba3b8/inst/extdata/lookup_district_code.csv). The snapshot uses the 2020-base rows, folds city subdivisions into their parent city, retains metropolitan districts and adds citywide markets. Gunwi appears under Daegu once. A catalogue entry identifies a place. Each provider still determines inventory.
 
-The generated hotel pictures and sample listings are local demo data. Seoul simulates a provider timeout. Unseeded markets return an empty result.
+The generated hotel pictures and sample listings are local demo data. The optional seventh column marks cities with sample inventory and supplies the base nightly USD rate for generated stays. Tokyo has its own fixed paging examples. Other markets return an empty result with links to sample cities in the same country.
+
+Search and room availability cover stays from today through one year ahead in Japan and South Korea. January 2027 remains available for the pinned examples. To exercise a search timeout, pass `--fixture.outage-market=KR-SEL` to the fixture application. Omit the flag for normal Seoul results.
 
 ## MIT licence for tidycensuskr
 

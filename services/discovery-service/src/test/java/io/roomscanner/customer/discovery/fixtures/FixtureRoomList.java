@@ -2,7 +2,6 @@ package io.roomscanner.customer.discovery.fixtures;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
-import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -57,10 +56,8 @@ final class FixtureRoomList {
       int quantity = count == null ? 1 : Integer.parseInt(count);
       if (quantity < 1) return invalid();
 
-      if ("KR-SEL".equals(cityCode)) {
-        return SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id)
-            ? error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.")
-            : missing();
+      if ("KR-SEL".equals(cityCode) && SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id)) {
+        return error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.");
       }
       var provider =
           FixtureDiscoveryApplication.providers(market).stream()
@@ -93,7 +90,7 @@ final class FixtureRoomList {
                   "providerName",
                   provider.name(),
                   "category",
-                  Category.HOTEL,
+                  provider.category(),
                   "rooms",
                   rooms));
     } catch (DateTimeException | NumberFormatException invalidValue) {
