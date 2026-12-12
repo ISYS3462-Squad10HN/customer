@@ -6,7 +6,10 @@ import {
   changedEventFields,
   readEventForm,
 } from '../../src/features/regional-events/eventWrite';
-import type { EventWrite } from '../../src/features/regional-events/eventWrite';
+import type {
+  EventFormError,
+  EventWrite,
+} from '../../src/features/regional-events/eventWrite';
 import '../../src/app/styles.css';
 
 const markets = [
@@ -28,14 +31,14 @@ function AdminFixture() {
   const [events, setEvents] = useState([initial]);
   const [event, setEvent] = useState<SavedEvent>();
   const [conflict, setConflict] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<EventFormError>();
   const [status, setStatus] = useState('');
   const latest = events.find((item) => item.eventId === event?.eventId);
 
   function select(selected?: SavedEvent) {
     setEvent(selected);
     setConflict(false);
-    setError('');
+    setError(undefined);
     setStatus('');
   }
 
@@ -44,7 +47,7 @@ function AdminFixture() {
       return false;
     }
     setConflict(true);
-    setError('');
+    setError(undefined);
     setStatus('');
     return true;
   }
@@ -74,11 +77,11 @@ function AdminFixture() {
     }
     const result = readEventForm(new FormData(submit.currentTarget), markets);
     if ('error' in result) {
-      setError(result.error);
+      setError(result);
       setStatus('');
       return;
     }
-    setError('');
+    setError(undefined);
     if (event) {
       const changes = changedEventFields(event, result.event);
       if (Object.keys(changes).length === 0) {
@@ -122,7 +125,7 @@ function AdminFixture() {
   }
 
   return (
-    <main className="portal">
+    <main className="portal-main">
       <p className="portal__brand">RoomScanner</p>
       <h1>Regional events</h1>
       <p>Local administration fixture.</p>

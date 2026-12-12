@@ -48,18 +48,39 @@ test.each([
   [{ name: 'X'.repeat(201) }, 'Enter an event name'],
   [{ description: 'x'.repeat(4001) }, 'Use at most 4,000 characters'],
   [{ cityCode: 'KR-UNK' }, 'Select a market'],
-  [{ startDate: '2027-4-12' }, 'Enter valid start and end dates'],
-  [{ endDate: '2027-02-30' }, 'Enter valid start and end dates'],
-  [{ endDate: '2027-99-01' }, 'Enter valid start and end dates'],
+  [{ startDate: '2027-4-12' }, 'Enter a valid start date'],
+  [{ endDate: '2027-02-30' }, 'Enter a valid end date'],
+  [{ endDate: '2027-99-01' }, 'Enter a valid end date'],
   [
     { endDate: '2027-04-11' },
     'The end date must be on or after the start date',
   ],
 ] as const)('rejects an invalid edit (%o)', (fields, message) => {
   expect(readEventForm(data(fields), markets)).toEqual({
+    field: Object.keys(fields)[0],
     error: expect.stringContaining(message),
   });
 });
+
+test.each(['name', 'description', 'cityCode', 'startDate', 'endDate'] as const)(
+  'associates the error only with the invalid %s control',
+  (field) => {
+    const markup = renderToStaticMarkup(
+      <EventAdminForm
+        markets={markets}
+        onSubmit={vi.fn()}
+        error={{ field, error: 'Check this value.' }}
+      />,
+    );
+    const control = markup
+      .split('<')
+      .find((tag) => tag.includes(`name="${field}"`));
+    expect(control).toContain('aria-invalid="true"');
+    expect(markup.match(/aria-invalid="true"/g)).toHaveLength(1);
+    const help = control?.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(markup).toContain(`id="${help}" role="alert">Check this value.`);
+  },
+);
 
 test('supports an omitted optional description and Unicode event names within the server limit', () => {
   const name = '🎆'.repeat(200);
