@@ -22,7 +22,7 @@ export function StaySummary({ stay }: { stay: SearchCriteria }) {
     stay.adults === undefined
       ? null
       : `${stay.adults} ${stay.adults === 1 ? 'adult' : 'adults'}`,
-    stay.children === undefined
+    !stay.children
       ? null
       : `${stay.children} ${stay.children === 1 ? 'child' : 'children'}`,
     stay.roomQuantity === undefined
@@ -31,13 +31,13 @@ export function StaySummary({ stay }: { stay: SearchCriteria }) {
   ].filter(Boolean);
 
   return (
-    <>
-      <p>
+    <div className="stay-summary">
+      <p className="stay-place">
         {market ? destinationLabel(market) : stay.city},{' '}
         {countryName(stay.country)}
       </p>
       {stay.checkInDate && stay.checkOutDate && (
-        <p>
+        <p className="stay-period">
           <time dateTime={stay.checkInDate}>
             {dateFormat.format(new Date(stay.checkInDate))}
           </time>
@@ -47,7 +47,7 @@ export function StaySummary({ stay }: { stay: SearchCriteria }) {
           </time>
         </p>
       )}
-      {guests.length > 0 && <p>{guests.join(' · ')}</p>}
-    </>
+      {guests.length > 0 && <p className="stay-party">{guests.join(' · ')}</p>}
+    </div>
   );
 }

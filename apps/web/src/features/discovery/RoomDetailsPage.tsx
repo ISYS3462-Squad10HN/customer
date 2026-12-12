@@ -145,10 +145,10 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
       </a>
       <header className="room-heading">
         <div>
+          {providerName && <p className="room-provider">{providerName}</p>}
           <h1>
             {state.kind === 'detail' ? state.room.roomName : 'Room details'}
           </h1>
-          {providerName && <p>{providerName}</p>}
           <StaySummary stay={criteria} />
         </div>
       </header>

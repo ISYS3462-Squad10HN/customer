@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { useState } from 'react';
+import { useDialog } from '../../shared/headless/useDialog';
 import type { Room } from './roomList';
 
 const demoPhotos = {
@@ -32,11 +33,15 @@ export function RoomGallery({
   room: Room;
   thumbnail?: boolean;
 }) {
+  const { dialogProps, titleId, openDialog, closeDialog } = useDialog();
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
   const photos = roomPhotos(room).filter((url) => !failed.includes(url));
   const active = index % Math.max(photos.length, 1);
   const src = photos[active];
+  function move(step: number) {
+    setIndex((active + step + photos.length) % photos.length);
+  }
   return (
     <div className="room-gallery">
       <div className="room-photo">
@@ -59,9 +64,7 @@ export function RoomGallery({
             aria-label="Previous photo"
             className="rs-button previous-photo"
             type="button"
-            onClick={() =>
-              setIndex((active + photos.length - 1) % photos.length)
-            }
+            onClick={() => move(-1)}
           >
             <span aria-hidden="true" />
           </button>
@@ -72,11 +75,73 @@ export function RoomGallery({
             aria-label="Next photo"
             className="rs-button next-photo"
             type="button"
-            onClick={() => setIndex((active + 1) % photos.length)}
+            onClick={() => move(1)}
           >
             <span aria-hidden="true" />
           </button>
         </div>
+      )}
+      {!thumbnail && src && (
+        <>
+          <button
+            type="button"
+            className="room-expand"
+            aria-label="Enlarge photo"
+            aria-haspopup="dialog"
+            onClick={(event) => openDialog(event.currentTarget)}
+          >
+            <svg
+              width="19"
+              height="19"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
+            </svg>
+          </button>
+          <dialog
+            {...dialogProps}
+            className="room-viewer"
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') move(-1);
+              if (event.key === 'ArrowRight') move(1);
+            }}
+          >
+            <div className="viewer-header">
+              <strong id={titleId}>{room.roomName}</strong>
+              <button type="button" className="rs-button" onClick={closeDialog}>
+                Close
+              </button>
+            </div>
+            <img src={src} alt={room.roomName} />
+            <div className="viewer-footer">
+              {photos.length > 1 && (
+                <button
+                  type="button"
+                  className="rs-button"
+                  onClick={() => move(-1)}
+                >
+                  Previous
+                </button>
+              )}
+              <span role="status">
+                {active + 1} / {photos.length}
+              </span>
+              {photos.length > 1 && (
+                <button
+                  type="button"
+                  className="rs-button"
+                  onClick={() => move(1)}
+                >
+                  Next
+                </button>
+              )}
+            </div>
+          </dialog>
+        </>
       )}
     </div>
   );

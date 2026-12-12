@@ -47,7 +47,8 @@ test('a fresh room-list link restores the original provider and all stay details
   );
   expect(markup).toContain('12 Jan 2027');
   expect(markup).toContain('15 Jan 2027');
-  expect(markup).toContain('3 adults · 0 children · 2 rooms');
+  expect(markup).toContain('3 adults · 2 rooms');
+  expect(markup).not.toContain('0 children');
   expect(markup).toContain('Loading rooms');
 });
 

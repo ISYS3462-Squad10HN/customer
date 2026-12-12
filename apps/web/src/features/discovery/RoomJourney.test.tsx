@@ -128,6 +128,43 @@ test('gallery uses approved room photos, wraps and recovers from missing files',
   expect(host.textContent).toContain('Photo unavailable');
 });
 
+test('the enlarged viewer shares its selected photo with the room gallery', async () => {
+  const images = [
+    'https://cdn.roomscanner.local/rooms/a.webp',
+    'https://cdn.roomscanner.local/rooms/b.webp',
+  ];
+  await act(() => root.render(<RoomGallery room={{ ...room, images }} />));
+  const viewer = host.querySelector('dialog')!;
+  viewer.showModal = () => {
+    viewer.open = true;
+  };
+  viewer.close = () => {
+    viewer.open = false;
+  };
+  await act(() =>
+    host.querySelector<HTMLButtonElement>('.room-expand')!.click(),
+  );
+  expect(viewer.open).toBe(true);
+  for (const key of ['ArrowRight', 'ArrowLeft']) {
+    await act(() => {
+      viewer.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true }),
+      );
+    });
+    expect(viewer.querySelector('img')?.src).toBe(
+      images[key === 'ArrowRight' ? 1 : 0],
+    );
+  }
+  await act(() => viewer.querySelectorAll('button')[1]!.click());
+  expect(viewer.querySelector('img')?.src).toBe(images[1]);
+  await act(() => viewer.querySelectorAll('button')[2]!.click());
+  expect(host.querySelector('.room-photo img')?.getAttribute('src')).toBe(
+    images[0],
+  );
+  await act(() => viewer.querySelector('button')!.click());
+  expect(viewer.open).toBe(false);
+});
+
 test('catalogue browsing preserves the room and never exposes checkout without dates', async () => {
   const list = { providerId, providerName: 'Tokyo A Hotel', rooms: [room] };
   vi.stubGlobal(
