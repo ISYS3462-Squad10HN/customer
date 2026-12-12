@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { FormEvent, Ref } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { ProviderResults } from './ProviderResults';
@@ -14,14 +14,85 @@ import { AppliedFilters, SearchFilters } from './SearchFilters';
 import { clearFilters, staySummary } from './filterCriteria';
 import './searchPages.css';
 import './discoveryHome.css';
+import './stayForm.css';
+
+const partyFields = [
+  { name: 'adults', label: 'Adults', min: 1, max: 30 },
+  { name: 'children', label: 'Children', min: 0, max: 30 },
+  { name: 'roomQuantity', label: 'Rooms', min: 1, max: 20 },
+] as const;
+
+function Guests({ initial }: { initial?: SearchCriteria }) {
+  const id = useId();
+  const [party, setParty] = useState({
+    adults: initial?.adults ?? 2,
+    children: initial?.children ?? 0,
+    roomQuantity: initial?.roomQuantity ?? 1,
+  });
+  const guests = party.adults + party.children;
+  return (
+    <div className="party-field">
+      <button type="button" className="party-trigger" popoverTarget={id}>
+        <span>Guests &amp; rooms</span>
+        <span aria-live="polite">
+          {guests} {guests === 1 ? 'guest' : 'guests'} · {party.roomQuantity}{' '}
+          {party.roomQuantity === 1 ? 'room' : 'rooms'}
+        </span>
+      </button>
+      <div popover="auto" id={id} className="party-picker">
+        {partyFields.map(({ name, label, min, max }) => {
+          const count = party[name];
+          return (
+            <div key={name} className="party-stepper">
+              <label htmlFor={id + name}>{label}</label>
+              <button
+                type="button"
+                aria-label={'Decrease ' + label.toLowerCase()}
+                disabled={count <= min}
+                onClick={() => setParty({ ...party, [name]: count - 1 })}
+              >
+                −
+              </button>
+              <input
+                id={id + name}
+                name={name}
+                value={count}
+                readOnly
+                tabIndex={-1}
+              />
+              <button
+                type="button"
+                aria-label={'Increase ' + label.toLowerCase()}
+                disabled={count >= max}
+                onClick={() => setParty({ ...party, [name]: count + 1 })}
+              >
+                +
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className="rs-button rs-button--primary"
+          popoverTarget={id}
+          popoverTargetAction="hide"
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function StayForm({
   cityRef,
+  onCityChange,
   initial,
   onSearch,
   onCancel,
 }: {
   cityRef?: Ref<HTMLSelectElement>;
+  onCityChange?: (code: string) => void;
   initial?: SearchCriteria;
   onSearch: (href: string) => void;
   onCancel?: () => void;
@@ -49,9 +120,10 @@ function StayForm({
     >
       <div className="discovery-stay-form__fields">
         <label>
-          City
+          Destination
           <select
             ref={cityRef}
+            onChange={(event) => onCityChange?.(event.target.value)}
             className="rs-field"
             name="cityCode"
             defaultValue={initial?.cityCode ?? ''}
@@ -68,7 +140,7 @@ function StayForm({
           </select>
         </label>
         <label>
-          Check-in (optional)
+          Check-in
           <input
             className="rs-field"
             name="checkInDate"
@@ -79,7 +151,7 @@ function StayForm({
           />
         </label>
         <label>
-          Check-out (optional)
+          Check-out
           <input
             className="rs-field"
             name="checkOutDate"
@@ -89,42 +161,7 @@ function StayForm({
             aria-describedby={dateError ? 'discovery-date-error' : undefined}
           />
         </label>
-        <label>
-          Adults
-          <input
-            className="rs-field"
-            name="adults"
-            type="number"
-            min="1"
-            max="30"
-            defaultValue={initial?.adults ?? 2}
-            required
-          />
-        </label>
-        <label>
-          Children
-          <input
-            className="rs-field"
-            name="children"
-            type="number"
-            min="0"
-            max="30"
-            defaultValue={initial?.children ?? 0}
-            required
-          />
-        </label>
-        <label>
-          Rooms
-          <input
-            className="rs-field"
-            name="roomQuantity"
-            type="number"
-            min="1"
-            max="20"
-            defaultValue={initial?.roomQuantity ?? 1}
-            required
-          />
-        </label>
+        <Guests initial={initial} />
       </div>
       {dateError && (
         <p
@@ -139,7 +176,11 @@ function StayForm({
         {initial && onCancel ? 'Update search' : 'Search stays'}
       </button>
       {onCancel && (
-        <button type="button" className="rs-button" onClick={onCancel}>
+        <button
+          type="button"
+          className="rs-button cancel-stay"
+          onClick={onCancel}
+        >
           Cancel
         </button>
       )}
@@ -160,9 +201,14 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
   const citySelect = useRef<HTMLSelectElement>(null);
 
+  const [selected, setSelected] = useState(
+    parsed.kind === 'valid' ? parsed.criteria.cityCode : '',
+  );
+  const scene = selected === 'KR-SEL' ? 'seoul' : 'fuji';
   function chooseCity(cityCode: string) {
     const select = citySelect.current;
     if (!select) return;
+    setSelected(cityCode);
     select.value = cityCode;
     select.form?.requestSubmit();
   }
@@ -174,30 +220,43 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
           <h1>
             Find a stay in <em>Tokyo or Seoul</em>
           </h1>
-          <p>Browse all stays in a city or add dates to check availability.</p>
+          <p>Browse stays now and choose your dates later.</p>
           <StayForm
             cityRef={citySelect}
+            onCityChange={setSelected}
             key={href}
             initial={
               parsed.kind === 'valid'
                 ? clearFilters(parsed.criteria)
                 : undefined
             }
-            onSearch={(destination) => openHomeSearch(destination, navigate)}
+            onSearch={(destination) => {
+              openHomeSearch(destination, navigate);
+              // City shortcuts can be a full screen below the form.
+              document.scrollingElement?.scrollTo({
+                top: 0,
+                behavior: 'instant',
+              });
+            }}
           />
         </div>
-        <picture className="discovery-hero__photo">
+        <picture key={scene} className="discovery-hero__photo">
           <source
-            media="(max-width: 47.99rem)"
-            srcSet="/discovery/home/arrival-wide-480.webp 480w, /discovery/home/arrival-wide-960.webp 960w"
-            sizes="92vw"
+            media="(max-width: 40rem)"
+            srcSet={'/discovery/home/' + scene + '-mobile.webp'}
           />
           <img
-            src="/discovery/home/arrival-768.webp"
-            srcSet="/discovery/home/arrival-768.webp 768w, /discovery/home/arrival-1120.webp 1120w"
-            sizes="(min-width: 72rem) 560px, 46vw"
-            width="1120"
-            height="1400"
+            src={'/discovery/home/' + scene + '-1280.webp'}
+            srcSet={
+              '/discovery/home/' +
+              scene +
+              '-1280.webp 1280w, /discovery/home/' +
+              scene +
+              '-1920.webp 1920w'
+            }
+            sizes="100vw"
+            width="1920"
+            height="740"
             alt=""
             fetchPriority="high"
           />
@@ -227,7 +286,7 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
                 {city}
                 <small>{country === 'JP' ? 'Japan' : 'South Korea'}</small>
               </span>
-              <span aria-hidden="true">↗</span>
+              <span className="city-arrow" aria-hidden="true" />
             </button>
           );
         })}
@@ -298,7 +357,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   if (parsed.kind === 'valid')
     return <SearchResults criteria={parsed.criteria} navigate={navigate} />;
   return (
-    <section className="portal-page discovery-search">
+    <section className="discovery-search">
       <h1>Search</h1>
       {parsed.kind === 'invalid' && (
         <p className="rs-status rs-status--error" role="alert">

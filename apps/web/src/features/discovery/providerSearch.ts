@@ -1,8 +1,11 @@
-import { categories } from './searchCriteria';
+import { amenities, categories, roomTypes } from './searchCriteria';
 
 export type ProviderResult = {
   providerId: string;
   providerName: string;
+  amenities?: (typeof amenities)[number][];
+  offeredRoomTypes?: (typeof roomTypes)[number][];
+  city?: string;
   category: (typeof categories)[number];
   totalAvailableRooms: number;
   startingPricePerNight: number;
@@ -21,6 +24,13 @@ function isProvider(value: unknown): value is ProviderResult {
     typeof item.providerId === 'string' &&
     item.providerId.length > 0 &&
     typeof item.providerName === 'string' &&
+    (item.city === undefined || typeof item.city === 'string') &&
+    (item.amenities === undefined ||
+      (Array.isArray(item.amenities) &&
+        item.amenities.every((value) => amenities.includes(value)))) &&
+    (item.offeredRoomTypes === undefined ||
+      (Array.isArray(item.offeredRoomTypes) &&
+        item.offeredRoomTypes.every((value) => roomTypes.includes(value)))) &&
     categories.some((category) => category === item.category) &&
     typeof item.totalAvailableRooms === 'number' &&
     Number.isInteger(item.totalAvailableRooms) &&

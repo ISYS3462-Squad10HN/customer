@@ -45,7 +45,8 @@ afterEach(() => {
 
 test('Home shortcuts browse the city immediately and preserve entered stay details', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
-  input('adults').value = '4';
+  await click('[aria-label="Increase adults"]');
+  await click('[aria-label="Increase adults"]');
   await click('.discovery-cities button');
   expect(navigate).toHaveBeenLastCalledWith(
     '/search?city=Tokyo&country=JP&cityCode=JP-TYO&roomQuantity=1&adults=4&children=0',
@@ -64,17 +65,46 @@ test('Home shortcuts browse the city immediately and preserve entered stay detai
   );
 });
 
+test('choosing Seoul updates the scene and party controls respect the minimums', async () => {
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+  input('cityCode').value = 'KR-SEL';
+  await act(() => {
+    input('cityCode').dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.querySelector('picture img')?.getAttribute('src')).toContain(
+    'seoul',
+  );
+  await click('[aria-label="Decrease adults"]');
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="Decrease adults"]')
+      ?.disabled,
+  ).toBe(true);
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="Decrease children"]')
+      ?.disabled,
+  ).toBe(true);
+  await click('[aria-label="Increase children"]');
+  await click('[aria-label="Increase rooms"]');
+  expect(host.querySelector('.party-trigger')?.textContent).toContain(
+    '2 guests · 2 rooms',
+  );
+  await click('button[type=submit]');
+  expect(navigate).toHaveBeenLastCalledWith(
+    '/search?city=Seoul&country=KR&cityCode=KR-SEL&roomQuantity=2&adults=1&children=1',
+  );
+});
+
 test('results lead with the stay, cancel restores it, editing preserves filters', async () => {
   await render(stay + '&amenities=KITCHEN');
   expect(host.textContent).toContain('4 guests · 2 rooms');
   expect(input('adults')).toBeNull();
   await click('[aria-expanded]');
-  input('adults').value = '1';
-  await click('.discovery-stay-form button[type=button]');
+  await click('[aria-label="Decrease adults"]');
+  await click('.cancel-stay');
   expect(navigate).not.toHaveBeenCalled();
   await click('[aria-expanded]');
   expect(input('adults').value).toBe('3');
-  input('adults').value = '2';
+  await click('[aria-label="Decrease adults"]');
   await click('.discovery-stay-form button[type=submit]');
   expect(navigate).toHaveBeenCalledWith(
     stay.replace('adults=3', 'adults=2') + '&amenities=KITCHEN',
