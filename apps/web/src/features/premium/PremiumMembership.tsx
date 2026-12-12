@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import { membershipView } from './membership';
 import type { Membership } from './membership';
+import type { CheckoutState } from './premiumCheckout';
 import './premium.css';
 
 type MembershipState =
   | { status: 'loading' | 'unavailable' }
   | { status: 'ready'; membership: Membership };
 
-type CheckoutState =
-  'idle' | 'starting' | 'pending' | 'declined' | 'cancelled' | 'unavailable';
-
 type PremiumMembershipProps = {
   account: MembershipState;
   checkout: CheckoutState;
   now?: number;
   onStartCheckout: () => void;
+  onRecoverCheckout?: () => void;
   onRefreshMembership: () => void;
 };
 
@@ -27,6 +26,8 @@ const paymentMessages: Record<CheckoutState, string> = {
   cancelled: 'Checkout was cancelled. You can start again when you’re ready.',
   unavailable:
     'We couldn’t verify checkout. Check your membership status before paying again.',
+  'storage-error':
+    'Checkout is paused. Allow browser storage, reload and check your membership status.',
 };
 
 const dateTime = new Intl.DateTimeFormat('en', {
@@ -83,6 +84,7 @@ export function PremiumMembership({
   checkout,
   now,
   onStartCheckout,
+  onRecoverCheckout,
   onRefreshMembership,
 }: PremiumMembershipProps) {
   const observedTime = useMembershipTime(account, now);
@@ -95,7 +97,8 @@ export function PremiumMembership({
     membership?.tier === 'Standard' &&
     !busy &&
     checkout !== 'pending' &&
-    checkout !== 'unavailable';
+    checkout !== 'unavailable' &&
+    checkout !== 'storage-error';
   const paymentMessage = membership?.allowsEvents
     ? ''
     : paymentMessages[checkout];
@@ -152,6 +155,17 @@ export function PremiumMembership({
             Buy Premium
           </button>
         )}
+        {checkout === 'unavailable' &&
+          membership?.tier === 'Standard' &&
+          onRecoverCheckout && (
+            <button
+              className="rs-button"
+              type="button"
+              onClick={onRecoverCheckout}
+            >
+              Recover original checkout
+            </button>
+          )}
         <button
           className="rs-button"
           type="button"

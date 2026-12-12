@@ -33,6 +33,16 @@ function renderMembership(
   );
 }
 
+test('offers same-attempt recovery only for an unverified Standard checkout', () => {
+  const onRecoverCheckout = vi.fn();
+  expect(
+    renderMembership({ checkout: 'unavailable', onRecoverCheckout }),
+  ).toContain('Recover original checkout');
+  expect(
+    renderMembership({ checkout: 'pending', onRecoverCheckout }),
+  ).not.toContain('Recover original checkout');
+});
+
 test('offers the annual price to a Standard account with events locked', () => {
   const markup = renderMembership();
 
@@ -46,6 +56,7 @@ test.each([
   ['starting', 'Opening secure checkout'],
   ['pending', 'Waiting for payment confirmation'],
   ['unavailable', 'We couldn’t verify checkout'],
+  ['storage-error', 'Checkout is paused.'],
 ] as const)(
   'prevents a second checkout while the outcome is %s',
   (checkout, message) => {
