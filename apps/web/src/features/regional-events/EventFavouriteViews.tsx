@@ -1,4 +1,8 @@
 import type { MouseEvent, ReactNode } from 'react';
+import type { FavouriteWrite } from './favouriteUpdates';
+import './event-favourites.css';
+
+export type { FavouriteWrite } from './favouriteUpdates';
 
 export type RegionalEventView = {
   eventId: string;
@@ -39,7 +43,7 @@ export function EventListView({
   retry: () => void;
 }) {
   return (
-    <section className="portal-page">
+    <section className="portal-page event-favourites">
       <h1>{favourites ? 'Favourites' : 'Regional events'}</h1>
       <EventLink
         links={links}
@@ -78,9 +82,6 @@ export function EventListView({
   );
 }
 
-export type FavouriteWrite =
-  'idle' | 'pending' | 'saved' | 'removed' | 'failed';
-
 export function EventDetailView({
   state,
   links,
@@ -108,7 +109,7 @@ export function EventDetailView({
 
   const { event, isFavorite } = state.value;
   return (
-    <section className="portal-page">
+    <section className="portal-page event-favourites">
       <h1>{event.name}</h1>
       <EventLink links={links} href={links.events}>
         All events

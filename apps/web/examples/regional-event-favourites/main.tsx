@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   browserHref,
@@ -12,9 +12,9 @@ import {
 import type {
   EventListEntry,
   EventRead,
-  FavouriteWrite,
   RegionalEventView,
 } from '../../src/features/regional-events/EventFavouriteViews';
+import { createFavouriteUpdates } from '../../src/features/regional-events/favouriteUpdates';
 import '../../src/app/styles.css';
 
 const events: readonly RegionalEventView[] = [
@@ -63,38 +63,28 @@ function FavouriteFixture() {
     'ready',
   );
   const [failWrite, setFailWrite] = useState(false);
-  const [write, setWrite] = useState<{ id: string; status: FavouriteWrite }>();
-  const pending = useRef(false);
-  const membershipChanged = useRef(0);
+  const [updates] = useState(createFavouriteUpdates);
+  const writes = useSyncExternalStore(updates.subscribe, updates.getSnapshot);
 
   function togglePremium() {
-    membershipChanged.current += 1;
+    updates.reset();
     setPremium((current) => !current);
   }
 
   async function changeFavourite(id: string, save: boolean) {
-    if (pending.current || !premium) return;
-    pending.current = true;
-    const membershipAtStart = membershipChanged.current;
-    setWrite({ id, status: 'pending' });
-    setFailWrite(false);
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
-    pending.current = false;
-    if (membershipChanged.current !== membershipAtStart) {
-      setWrite(undefined);
-      return;
-    }
-    if (failWrite) {
-      setWrite({ id, status: 'failed' });
-      return;
-    }
+    if (!premium) return;
+    const confirmed = await updates.change(id, save, async () => {
+      setFailWrite(false);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
+      if (failWrite) throw new Error('Simulated favourite update failure');
+    });
+    if (!confirmed) return;
     setFavourites((current) => {
       const updated = new Set(current);
       if (save) updated.add(id);
       else updated.delete(id);
       return updated;
     });
-    setWrite({ id, status: save ? 'saved' : 'removed' });
   }
 
   const event = events.find((candidate) => candidate.eventId === eventId);
@@ -143,27 +133,35 @@ function FavouriteFixture() {
           />
           Fail the next favourite update
         </label>
-        <button
-          type="button"
-          className="rs-button"
-          onClick={() => setRead('loading')}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 'var(--rs-space-3)',
+          }}
         >
-          Show loading
-        </button>{' '}
-        <button
-          type="button"
-          className="rs-button"
-          onClick={() => setRead('unavailable')}
-        >
-          Simulate an outage
-        </button>{' '}
-        <button
-          type="button"
-          className="rs-button"
-          onClick={() => setRead('ready')}
-        >
-          Restore results
-        </button>
+          <button
+            type="button"
+            className="rs-button"
+            onClick={() => setRead('loading')}
+          >
+            Show loading
+          </button>
+          <button
+            type="button"
+            className="rs-button"
+            onClick={() => setRead('unavailable')}
+          >
+            Simulate an outage
+          </button>
+          <button
+            type="button"
+            className="rs-button"
+            onClick={() => setRead('ready')}
+          >
+            Restore results
+          </button>
+        </div>
       </fieldset>
       {eventId === null ? (
         <EventListView
@@ -176,7 +174,7 @@ function FavouriteFixture() {
         <EventDetailView
           state={detailState()}
           links={links}
-          write={write?.id === eventId ? write.status : 'idle'}
+          write={writes.get(eventId) ?? 'idle'}
           retry={() => setRead('ready')}
           onChangeFavourite={changeFavourite}
         />

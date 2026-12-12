@@ -1,0 +1,7 @@
+.event-favourites {
+  overflow-wrap: anywhere;
+}
+
+.event-favourites .portal-account-links a {
+  max-inline-size: 100%;
+}
