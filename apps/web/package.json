@@ -22,15 +22,15 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/node": "24.19.3",
+    "@types/node": "24.19.5",
     "@types/react": "19.3.3",
-    "@types/react-dom": "19.2.2",
+    "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "@vitest/coverage-v8": "5.1.1",
-    "oxlint": "1.95.0",
-    "prettier": "3.10.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "oxlint": "1.97.0",
+    "prettier": "3.10.2",
     "typescript": "5.9.3",
-    "vite": "8.3.8",
-    "vitest": "5.1.1"
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   }
 }

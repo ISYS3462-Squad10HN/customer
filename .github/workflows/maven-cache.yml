@@ -1,0 +1,57 @@
+name: Warm Maven dependency cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pom.xml'
+      - 'services/**/pom.xml'
+      - 'infra/**/pom.xml'
+      - '.mvn/**'
+      - 'mvnw'
+      - 'mvnw.cmd'
+      - '.github/workflows/maven-cache.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: customer-maven-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  seed:
+    # Only trusted main creates the seed shared between different PRs.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Read Maven's Java baseline
+        id: java
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          import xml.etree.ElementTree as ET
+          version = ET.parse("pom.xml").findtext(".//{*}properties/{*}java.version", default="")
+          if not re.fullmatch(r"[0-9]+", version):
+              raise SystemExit("Expected a numeric java.version in the root pom.xml")
+          print(f"version={version}")
+          PY
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.java.outputs.version }}
+      - name: Restore the main dependency seed
+        id: seed
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+          restore-keys: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
+      - name: Prefetch dependencies and build plugins without running tests
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mvn --batch-mode --no-transfer-progress -Pengineering-format org.apache.maven.plugins:maven-dependency-plugin:go-offline

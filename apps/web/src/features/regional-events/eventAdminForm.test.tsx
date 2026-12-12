@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { EventAdminForm } from './EventAdminForm';
 import { changedEventFields, readEventForm } from './eventWrite';
+import { useEventAdminActions } from './useEventAdminActions';
 
 const seoul = {
   city: 'Seoul',
@@ -103,4 +104,88 @@ test('shows the current edit and preserves error feedback while disabling a pend
   expect(markup).toContain('Spring Festival');
   expect(markup).toContain('<fieldset disabled=""');
   expect(markup).toContain('role="alert">Try again.');
+});
+
+test('offers named removal confirmation only for an existing event', () => {
+  const props = { markets, onSubmit: vi.fn(), onRemove: vi.fn() };
+  expect(renderToStaticMarkup(<EventAdminForm {...props} />)).not.toContain(
+    '<dialog',
+  );
+
+  const markup = renderToStaticMarkup(
+    <EventAdminForm {...props} event={event} />,
+  );
+  expect(markup).toContain('Remove Spring Festival?');
+  expect(markup).toContain('aria-labelledby=');
+  expect(markup).toContain('Keep event');
+  expect(markup).toContain('Confirm removal');
+});
+
+test('requires an explicit reload instead of resubmitting a stale event', () => {
+  const markup = renderToStaticMarkup(
+    <EventAdminForm
+      event={event}
+      markets={markets}
+      onSubmit={vi.fn()}
+      conflict={{ reloadLatest: vi.fn() }}
+    />,
+  );
+  expect(markup).toContain('Reload latest event');
+  expect(markup).toContain('type="submit" disabled="">Save event');
+  expect(markup).toContain('value="Spring Festival"');
+});
+
+test('prevents stale submission and invokes removal only from an open confirmation', () => {
+  const submit = vi.fn();
+  const remove = vi.fn();
+  const collect =
+    vi.fn<(actions: ReturnType<typeof useEventAdminActions>) => void>();
+  function Probe({ blocked }: { blocked: boolean }) {
+    collect(
+      useEventAdminActions({ blocked, onSubmit: submit, onRemove: remove }),
+    );
+    return null;
+  }
+  renderToStaticMarkup(<Probe blocked />);
+  renderToStaticMarkup(<Probe blocked={false} />);
+  const blocked = collect.mock.calls[0]?.[0];
+  const ready = collect.mock.calls[1]?.[0];
+  if (!blocked || !ready) throw new Error('Admin actions did not render');
+  const submission = { preventDefault: vi.fn() } as unknown as Parameters<
+    typeof blocked.submit
+  >[0];
+  blocked.submit(submission);
+  expect(submission.preventDefault).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+  ready.submit(submission);
+  expect(submit).toHaveBeenCalledWith(submission);
+
+  const focus = vi.fn();
+  const click = { currentTarget: { focus } } as unknown as Parameters<
+    typeof ready.askToRemove
+  >[0];
+  const modal = {
+    open: false,
+    showModal() {
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+    },
+  };
+  ready.dialogProps.ref.current = modal as HTMLDialogElement;
+  blocked.dialogProps.ref.current = modal as HTMLDialogElement;
+  blocked.askToRemove(click);
+  ready.confirmRemoval();
+  expect(focus).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+
+  ready.askToRemove(click);
+  expect(focus).toHaveBeenCalledOnce();
+  blocked.confirmRemoval();
+  expect(remove).not.toHaveBeenCalled();
+  ready.confirmRemoval();
+  ready.confirmRemoval();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(modal.open).toBe(false);
 });
