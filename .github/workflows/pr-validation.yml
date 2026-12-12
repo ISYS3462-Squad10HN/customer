@@ -41,7 +41,7 @@ jobs:
       run: ${{ steps.pr.outputs.run }}
       images: ${{ steps.pr.outputs.images }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Match the open PR to its successful component CI
@@ -63,7 +63,7 @@ jobs:
       ROOMSCANNER_TLS_DIR: ./.ci-tls
       ROOMSCANNER_IMAGE_TAG: ci-${{ needs.resolve.outputs.merge }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.merge }}
           persist-credentials: false
