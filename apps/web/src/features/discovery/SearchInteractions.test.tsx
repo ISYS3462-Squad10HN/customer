@@ -116,6 +116,9 @@ test('Home shortcuts browse the city immediately and preserve entered stay detai
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
   await click('[aria-label="Increase adults"]');
   await click('[aria-label="Increase adults"]');
+  for (const card of host.querySelectorAll('.discovery-cities button')) {
+    expect(card.getAttribute('aria-label')).toContain(card.textContent);
+  }
   await click('.discovery-cities button');
   expect(navigate).toHaveBeenLastCalledWith(
     '/search?city=Tokyo&country=JP&cityCode=JP-TYO&roomQuantity=1&adults=4&children=0',

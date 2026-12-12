@@ -257,7 +257,9 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
             <button
               type="button"
               key={cityCode}
-              aria-label={'Browse stays in ' + city}
+              aria-label={
+                'Browse stays in ' + city + ' ' + countryName(country)
+              }
               onClick={() => citySelect.current?.browse(market)}
             >
               <img
@@ -272,8 +274,7 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
                 alt=""
               />
               <span>
-                {city}
-                <small>{countryName(country)}</small>
+                {city} <small>{countryName(country)}</small>
               </span>
               <span className="city-arrow" aria-hidden="true" />
             </button>
