@@ -10,6 +10,7 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>api-gateway</artifactId>
+    <!-- Temporary Maven input change for the #180 cache restore-order rehearsal. -->
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
