@@ -23,7 +23,25 @@ const providerCategories: Record<ProviderResult['category'], string> = {
   MOTEL_HOSTEL: 'Motel or hostel',
 };
 
-function ProviderPhoto({ provider }: { provider: ProviderResult }) {
+const gardenHotels = new Set([
+  'JP-KYO',
+  'JP-OSA',
+  'JP-SPK',
+  'JP-FUK',
+  'JP-NRA',
+  'KR-PUS',
+  'KR-ICN',
+  'KR-TAE',
+  'KR-CJU',
+]);
+
+function ProviderPhoto({
+  provider,
+  cityCode,
+}: {
+  provider: ProviderResult;
+  cityCode: string;
+}) {
   if (!import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES) return null;
   // Keep fixture art attached to the same provider across filtering and paging.
   const ids = [
@@ -33,7 +51,9 @@ function ProviderPhoto({ provider }: { provider: ProviderResult }) {
   const index = provider.providerId.startsWith('00000000-0000-0000-0000-')
     ? Number.parseInt(provider.providerId.slice(-12), 16) + 2
     : ids.indexOf(provider.providerId) + 1;
-  if (!index || index > 12) return null;
+  const garden = gardenHotels.has(cityCode);
+  if (!garden && (!index || index > 12)) return null;
+  const file = garden ? cityCode : 'stay-' + index;
   return (
     <div className="property-photo">
       <img
@@ -41,7 +61,7 @@ function ProviderPhoto({ provider }: { provider: ProviderResult }) {
         alt=""
         width="352"
         height="344"
-        src={'/src/features/discovery/fixtures/stay-' + index + '.webp'}
+        src={'/src/features/discovery/fixtures/' + file + '.webp'}
       />
       <small>Demo image</small>
     </div>
@@ -110,7 +130,7 @@ export function ProviderSearchFeedback({
       <ul className="discovery-provider-list">
         {state.providers.map((provider) => (
           <li className="discovery-provider" key={provider.providerId}>
-            <ProviderPhoto provider={provider} />
+            <ProviderPhoto provider={provider} cityCode={stay.cityCode} />
             <div className="property-info">
               <p className="property-place">
                 {providerCategories[provider.category]}
