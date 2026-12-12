@@ -42,6 +42,7 @@ export function RoomGallery({
       <div className="room-photo">
         {src ? (
           <img
+            key={src}
             src={src}
             loading={thumbnail ? 'lazy' : 'eager'}
             alt={room.roomName + ' · ' + (active + 1) + ' of ' + photos.length}
@@ -55,23 +56,25 @@ export function RoomGallery({
       {!thumbnail && photos.length > 1 && (
         <div className="room-photo-controls">
           <button
-            className="rs-button"
+            aria-label="Previous photo"
+            className="rs-button previous-photo"
             type="button"
             onClick={() =>
               setIndex((active + photos.length - 1) % photos.length)
             }
           >
-            Previous photo
+            <span aria-hidden="true" />
           </button>
           <span role="status">
             {active + 1} / {photos.length}
           </span>
           <button
-            className="rs-button"
+            aria-label="Next photo"
+            className="rs-button next-photo"
             type="button"
             onClick={() => setIndex((active + 1) % photos.length)}
           >
-            Next photo
+            <span aria-hidden="true" />
           </button>
         </div>
       )}

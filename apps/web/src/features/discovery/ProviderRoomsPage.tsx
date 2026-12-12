@@ -1,6 +1,6 @@
 import { RoomGallery } from './RoomGallery';
 import { StayDates } from './StayDates';
-import { filterLabels } from './filterCriteria';
+import { Amenities } from './Amenities';
 import { useEffect, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
@@ -90,13 +90,7 @@ export function RoomListFeedback({
                   <h2>{room.roomName}</h2>
                   <p>{roomTypeLabels[room.roomType]}</p>
                   {room.branchAddress && <p>{room.branchAddress}</p>}
-                  {room.amenities.length > 0 && (
-                    <p className="room-amenities">
-                      {room.amenities
-                        .map((value) => filterLabels[value])
-                        .join(' · ')}
-                    </p>
-                  )}
+                  <Amenities items={room.amenities} />
                 </div>
                 <div className="room-rate">
                   <p>
@@ -148,7 +142,7 @@ function RoomList({
   return (
     <section className="room-page">
       <a href={search} onClick={(event) => followPortalLink(event, search)}>
-        ← Search in {criteria.city}
+        Search in {criteria.city}
       </a>
       <header className="room-heading">
         <div>

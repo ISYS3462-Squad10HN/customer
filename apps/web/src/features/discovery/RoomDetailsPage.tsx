@@ -1,6 +1,6 @@
 import { RoomGallery } from './RoomGallery';
 import { StayDates } from './StayDates';
-import { filterLabels } from './filterCriteria';
+import { Amenities } from './Amenities';
 import { useEffect, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
@@ -85,13 +85,7 @@ export function RoomDetailFeedback({
           <div className="room-booking">
             <h2>{roomTypeLabels[room.roomType]}</h2>
             {room.branchAddress && <p>{room.branchAddress}</p>}
-            {room.amenities.length > 0 && (
-              <p>
-                {room.amenities
-                  .map((amenity) => filterLabels[amenity])
-                  .join(' · ')}
-              </p>
-            )}
+            <Amenities items={room.amenities} />
             <p className="room-price">
               <strong>{roomCurrency.format(room.pricePerNight)}</strong> per
               night
@@ -147,7 +141,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
   return (
     <section className="room-page">
       <a href={list} onClick={(event) => followPortalLink(event, list)}>
-        ← Back to provider rooms
+        Back to provider rooms
       </a>
       <header className="room-heading">
         <div>

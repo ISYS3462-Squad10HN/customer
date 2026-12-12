@@ -1,6 +1,8 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
+import { Amenities } from './Amenities';
+import { filterLabels } from './filterCriteria';
 import { providerRoomsHref } from './roomList';
 import { searchParams } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
@@ -20,6 +22,31 @@ const providerCategories: Record<ProviderResult['category'], string> = {
   RESORT: 'Resort',
   MOTEL_HOSTEL: 'Motel or hostel',
 };
+
+function ProviderPhoto({ provider }: { provider: ProviderResult }) {
+  if (!import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES) return null;
+  // Keep fixture art attached to the same provider across filtering and paging.
+  const ids = [
+    '01a1f640-bc00-7cf6-bcad-121d5cd73071',
+    '01a1f640-bc00-7cf6-bcad-121d5cd73070',
+  ];
+  const index = provider.providerId.startsWith('00000000-0000-0000-0000-')
+    ? Number.parseInt(provider.providerId.slice(-12), 16) + 2
+    : ids.indexOf(provider.providerId) + 1;
+  if (!index || index > 12) return null;
+  return (
+    <div className="property-photo">
+      <img
+        loading="lazy"
+        alt=""
+        width="352"
+        height="344"
+        src={'/src/features/discovery/fixtures/stay-' + index + '.webp'}
+      />
+      <small>Demo image</small>
+    </div>
+  );
+}
 
 export function ProviderSearchFeedback({
   state,
@@ -43,7 +70,13 @@ export function ProviderSearchFeedback({
   }, [focusTarget]);
 
   if (state.kind === 'loading')
-    return <p role="status">Searching for rooms…</p>;
+    return (
+      <div className="search-loading">
+        <p role="status">Searching for rooms…</p>
+        <div aria-hidden="true" />
+        <div aria-hidden="true" />
+      </div>
+    );
   if (state.kind === 'invalid') {
     return (
       <p className="rs-status rs-status--error" role="alert">
@@ -77,7 +110,12 @@ export function ProviderSearchFeedback({
       <ul className="discovery-provider-list">
         {state.providers.map((provider) => (
           <li className="discovery-provider" key={provider.providerId}>
-            <div>
+            <ProviderPhoto provider={provider} />
+            <div className="property-info">
+              <p className="property-place">
+                {providerCategories[provider.category]}
+                {provider.city && ' · ' + provider.city}
+              </p>
               <h2
                 ref={
                   provider.providerId === focusTarget
@@ -88,7 +126,14 @@ export function ProviderSearchFeedback({
               >
                 {provider.providerName}
               </h2>
-              <p>{providerCategories[provider.category]}</p>
+              {provider.offeredRoomTypes?.length ? (
+                <p className="property-types">
+                  {provider.offeredRoomTypes
+                    .map((type) => filterLabels[type])
+                    .join(' · ')}
+                </p>
+              ) : null}
+              <Amenities items={provider.amenities} />
             </div>
             <div className="discovery-provider__summary">
               <p>
