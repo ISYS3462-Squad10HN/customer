@@ -1,0 +1,389 @@
+import { bands, categories, commentSize, isId, isScore } from './model';
+import type {
+  Feedback,
+  FeedbackOptions,
+  Review,
+  ReviewPatch,
+  ReviewWrite,
+  Scores,
+} from './model';
+
+export type FailureKind =
+  | 'unauthorized'
+  | 'not-found'
+  | 'validation'
+  | 'conflict'
+  | 'unavailable'
+  | 'invalid'
+  | 'uncertain';
+export class ReviewFailure extends Error {
+  constructor(public readonly kind: FailureKind) {
+    super(kind);
+  }
+}
+export type ReviewPage = { items: Review[]; nextCursor: string | null };
+export type ReviewService = {
+  list: (cursor: string | null, signal: AbortSignal) => Promise<ReviewPage>;
+  get: (id: string, signal: AbortSignal) => Promise<Review>;
+  options: (signal: AbortSignal) => Promise<FeedbackOptions>;
+  create: (value: ReviewWrite, signal: AbortSignal) => Promise<Review>;
+  update: (
+    id: string,
+    patch: ReviewPatch,
+    signal: AbortSignal,
+  ) => Promise<Review>;
+  archive: (id: string, signal: AbortSignal) => Promise<void>;
+};
+// SCAFFOLD [Phong / Hùng]: same-origin authenticated transport; honor signal/cache/redirect.
+export type ReviewTransport = (
+  path: string,
+  init: RequestInit & { signal: AbortSignal },
+) => Promise<Response>;
+// SCAFFOLD [Vinh / Hùng, #100]: trusted evidence, not a new browser HTTP operation.
+export type EligibilitySource = (
+  bookingId: string,
+  signal: AbortSignal,
+) => Promise<'eligible' | 'ineligible'>;
+export const failureKind = (error: unknown): FailureKind =>
+  error instanceof ReviewFailure ? error.kind : 'unavailable';
+export function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new ReviewFailure('invalid');
+  return value as Record<string, unknown>;
+}
+function content(value: unknown) {
+  const v = object(value);
+  if (!isScore(v.overall)) throw new ReviewFailure('invalid');
+  const scores = v.subratings === undefined ? {} : object(v.subratings);
+  const feedback = v.feedback === undefined ? {} : object(v.feedback);
+  const subratings: Scores = {};
+  const codes: Feedback = {};
+  for (const c of categories) {
+    if (scores[c] !== undefined) {
+      if (!isScore(scores[c])) throw new ReviewFailure('invalid');
+      subratings[c] = scores[c];
+    }
+    if (feedback[c] !== undefined) {
+      const list = feedback[c];
+      if (
+        !Array.isArray(list) ||
+        list.length > 2 ||
+        new Set(list).size !== list.length ||
+        list.some((code) => typeof code !== 'string' || !code) ||
+        (list.length > 0 && subratings[c] === undefined)
+      )
+        throw new ReviewFailure('invalid');
+      codes[c] = [...list] as string[];
+    }
+  }
+  if (
+    v.comment !== undefined &&
+    v.comment !== null &&
+    typeof v.comment !== 'string'
+  )
+    throw new ReviewFailure('invalid');
+  if (typeof v.comment === 'string') {
+    const size = commentSize(v.comment);
+    if (size.characters > 10000 || size.words > 1000)
+      throw new ReviewFailure('validation');
+  }
+  return {
+    overall: v.overall,
+    subratings,
+    feedback: codes,
+    comment: typeof v.comment === 'string' ? v.comment : null,
+  };
+}
+export function decodeReview(value: unknown): Review {
+  const v = object(value);
+  const timestamp = (x: unknown): x is string =>
+    typeof x === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      x,
+    ) &&
+    Number.isFinite(Date.parse(x)) &&
+    new Date(x.slice(0, 10) + 'T00:00:00Z').toISOString().slice(0, 10) ===
+      x.slice(0, 10);
+  if (
+    !isId(v.reviewId) ||
+    !isId(v.bookingId) ||
+    !isId(v.providerId) ||
+    !timestamp(v.createdAt) ||
+    !timestamp(v.updatedAt) ||
+    Date.parse(v.updatedAt) < Date.parse(v.createdAt)
+  )
+    throw new ReviewFailure('invalid');
+  return {
+    reviewId: v.reviewId,
+    bookingId: v.bookingId,
+    providerId: v.providerId,
+    ...content(v),
+    createdAt: v.createdAt,
+    updatedAt: v.updatedAt,
+  };
+}
+export function decodeOptions(value: unknown): FeedbackOptions {
+  const v = object(value);
+  const result = {} as FeedbackOptions;
+  const codes = new Set<string>();
+  for (const c of categories) {
+    const groups = object(v[c.toUpperCase()]);
+    result[c] = {} as FeedbackOptions[typeof c];
+    for (const b of bands) {
+      const options = groups[b];
+      if (!Array.isArray(options) || options.length !== 2)
+        throw new ReviewFailure('invalid');
+      result[c][b] = options.map((value) => {
+        const option = object(value);
+        if (
+          typeof option.optionCode !== 'string' ||
+          !option.optionCode ||
+          codes.has(option.optionCode) ||
+          typeof option.label !== 'string' ||
+          !option.label.trim()
+        )
+          throw new ReviewFailure('invalid');
+        codes.add(option.optionCode);
+        return { optionCode: option.optionCode, label: option.label };
+      });
+    }
+  }
+  return result;
+}
+export function mergeReviews(
+  previous: Review[],
+  page: ReviewPage,
+  cursor: string | null,
+  seen: readonly string[],
+) {
+  const ids = new Set(previous.map((r) => r.reviewId));
+  const added = page.items.filter((r) => {
+    if (ids.has(r.reviewId)) return false;
+    ids.add(r.reviewId);
+    return true;
+  });
+  if (
+    page.nextCursor !== null &&
+    (page.nextCursor === cursor ||
+      seen.includes(page.nextCursor) ||
+      added.length === 0)
+  )
+    throw new ReviewFailure('invalid');
+  return [...previous, ...added];
+}
+
+export function createReviewService(transport: ReviewTransport): ReviewService {
+  async function request<T>(
+    path: string,
+    method: string,
+    signal: AbortSignal,
+    expected: number,
+    decode: (v: unknown) => T,
+    body?: unknown,
+  ): Promise<T> {
+    const write = method !== 'GET';
+    if (signal.aborted) throw new ReviewFailure('unavailable');
+    const controller = new AbortController();
+    let rejectAbort: (reason: ReviewFailure) => void = () => undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = reject;
+    });
+    const abort = () => {
+      controller.abort();
+      rejectAbort(new ReviewFailure(write ? 'uncertain' : 'unavailable'));
+    };
+    const timer = setTimeout(abort, 10000);
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      return await Promise.race([
+        aborted,
+        (async () => {
+          const response = await transport(path, {
+            method,
+            signal: controller.signal,
+            cache: 'no-store',
+            redirect: 'error',
+            headers: {
+              Accept: 'application/json',
+              ...(body === undefined
+                ? {}
+                : {
+                    'Content-Type':
+                      method === 'PATCH'
+                        ? 'application/merge-patch+json'
+                        : 'application/json',
+                  }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          if (controller.signal.aborted)
+            throw new ReviewFailure(write ? 'uncertain' : 'unavailable');
+          if (response.redirected)
+            throw new ReviewFailure(write ? 'uncertain' : 'invalid');
+          const error = (
+            {
+              401: 'unauthorized',
+              403:
+                method === 'GET' && path.includes('/reviews/')
+                  ? 'not-found'
+                  : 'unauthorized',
+              404: 'not-found',
+              400: 'validation',
+              409: 'conflict',
+              422: 'validation',
+            } as Record<number, FailureKind>
+          )[response.status];
+          if (error) throw new ReviewFailure(error);
+          if (response.status !== expected)
+            throw new ReviewFailure(
+              write
+                ? 'uncertain'
+                : response.status >= 500 || response.status === 429
+                  ? 'unavailable'
+                  : 'invalid',
+            );
+          if (expected === 204) return decode(undefined);
+          if (
+            response.headers
+              .get('content-type')
+              ?.split(';')[0]
+              ?.trim()
+              .toLowerCase() !== 'application/json'
+          )
+            throw new ReviewFailure(write ? 'uncertain' : 'invalid');
+          let value: unknown;
+          try {
+            value = await response.json();
+          } catch {
+            throw new ReviewFailure(write ? 'uncertain' : 'invalid');
+          }
+          if (controller.signal.aborted)
+            throw new ReviewFailure(write ? 'uncertain' : 'unavailable');
+          try {
+            return decode(value);
+          } catch {
+            throw new ReviewFailure(write ? 'uncertain' : 'invalid');
+          }
+        })(),
+      ]);
+    } catch (error) {
+      throw error instanceof ReviewFailure
+        ? error
+        : new ReviewFailure(write ? 'uncertain' : 'unavailable');
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+    }
+  }
+  function path(id: string) {
+    if (!isId(id)) throw new ReviewFailure('invalid');
+    return `/api/reviews/${encodeURIComponent(id)}`;
+  }
+  return {
+    options: (signal) =>
+      request(
+        '/api/reviews/feedback-options',
+        'GET',
+        signal,
+        200,
+        decodeOptions,
+      ),
+    list: (cursor, signal) => {
+      if (cursor !== null && !cursor) throw new ReviewFailure('invalid');
+      const query = new URLSearchParams({ limit: '20' });
+      if (cursor !== null) query.set('cursor', cursor);
+      return request(`/api/reviews?${query}`, 'GET', signal, 200, (value) => {
+        const v = object(value);
+        if (
+          !Array.isArray(v.items) ||
+          v.items.length > 20 ||
+          !(
+            v.nextCursor === null ||
+            (typeof v.nextCursor === 'string' && v.nextCursor.length > 0)
+          )
+        )
+          throw new ReviewFailure('invalid');
+        return { items: v.items.map(decodeReview), nextCursor: v.nextCursor };
+      });
+    },
+    get: (id, signal) =>
+      request(path(id), 'GET', signal, 200, (value) => {
+        const review = decodeReview(value);
+        if (review.reviewId !== id) throw new ReviewFailure('invalid');
+        return review;
+      }),
+    create: (value, signal) => {
+      if (!isId(value.bookingId)) throw new ReviewFailure('invalid');
+      const body = { bookingId: value.bookingId, ...content(value) };
+      return request(
+        '/api/reviews',
+        'POST',
+        signal,
+        201,
+        (response) => {
+          const review = decodeReview(response);
+          if (review.bookingId !== value.bookingId)
+            throw new ReviewFailure('invalid');
+          return review;
+        },
+        body,
+      );
+    },
+    update: (id, patch, signal) => {
+      const allowed: ReviewPatch = {};
+      if (Object.hasOwn(patch, 'overall')) {
+        if (!isScore(patch.overall)) throw new ReviewFailure('validation');
+        allowed.overall = patch.overall;
+      }
+      if (Object.hasOwn(patch, 'subratings')) {
+        const scores = object(patch.subratings);
+        allowed.subratings = {};
+        for (const c of categories)
+          if (Object.hasOwn(scores, c)) {
+            if (!isScore(scores[c])) throw new ReviewFailure('validation');
+            allowed.subratings[c] = scores[c];
+          }
+      }
+      if (Object.hasOwn(patch, 'feedback')) {
+        const feedback = object(patch.feedback);
+        allowed.feedback = {};
+        for (const c of categories)
+          if (Object.hasOwn(feedback, c)) {
+            const codes = feedback[c];
+            if (
+              !Array.isArray(codes) ||
+              codes.length > 2 ||
+              new Set(codes).size !== codes.length ||
+              codes.some((code) => typeof code !== 'string' || !code)
+            )
+              throw new ReviewFailure('validation');
+            allowed.feedback[c] = [...codes] as string[];
+          }
+      }
+      if (Object.hasOwn(patch, 'comment')) {
+        if (patch.comment !== null && typeof patch.comment !== 'string')
+          throw new ReviewFailure('validation');
+        const size = commentSize(patch.comment ?? '');
+        if (size.words > 1000 || size.characters > 10000)
+          throw new ReviewFailure('validation');
+        allowed.comment = patch.comment;
+      }
+      if (Object.keys(allowed).length === 0)
+        throw new ReviewFailure('validation');
+      return request(
+        path(id),
+        'PATCH',
+        signal,
+        200,
+        (response) => {
+          const review = decodeReview(response);
+          if (review.reviewId !== id) throw new ReviewFailure('invalid');
+          return review;
+        },
+        allowed,
+      );
+    },
+    archive: (id, signal) =>
+      request(path(id), 'DELETE', signal, 204, () => undefined),
+  };
+}
