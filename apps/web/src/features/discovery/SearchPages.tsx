@@ -295,6 +295,9 @@ function SearchResults({
   const editButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const query = searchParams(criteria).toString();
+  const scene = featuredCities.find(
+    (city) => city.cityCode === criteria.cityCode,
+  );
 
   function cancel() {
     setEditing(false);
@@ -308,6 +311,19 @@ function SearchResults({
   return (
     <section className="discovery-search">
       <header className="discovery-search-header">
+        {scene && (
+          <img
+            className="search-scene"
+            src={
+              '/discovery/destinations/' +
+              scene.city.toLowerCase() +
+              '-640.webp'
+            }
+            width="640"
+            height="424"
+            alt=""
+          />
+        )}
         <h1 ref={heading} tabIndex={-1}>
           Stays in <em>{destinationLabel(marketFor(criteria.cityCode)!)}</em>
         </h1>

@@ -11,6 +11,69 @@
   gap: 0.75rem;
 }
 
+.search-scene {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: -1;
+  height: 100%;
+  width: min(60%, 40rem);
+  object-fit: cover;
+  mask-image: linear-gradient(to right, transparent 6%, black 80%);
+}
+.discovery-search-header:has(.search-scene) {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(1rem, 2.5vw, 2rem);
+  border-radius: 1.25rem;
+  background: #eef2ea;
+  overflow: hidden;
+  border-bottom: none;
+}
+@media (min-width: 40.01rem) {
+  .discovery-search-header:has(.search-scene) p {
+    max-width: min(100%, 23rem);
+  }
+}
+.discovery-search-header:has(.search-scene) button {
+  background: white;
+  border-color: transparent;
+  box-shadow: 0 3px 15px #1637311c;
+}
+.discovery-search-header:has(.search-scene) button:hover {
+  color: var(--rs-color-brand);
+  text-decoration: underline;
+}
+@media (max-width: 50rem) {
+  .search-scene {
+    width: 42%;
+    mask-image: linear-gradient(to right, transparent, black 95%);
+  }
+  .discovery-search-header:has(.search-scene) h1 {
+    font-size: clamp(2rem, 6.8vw, 3rem);
+  }
+  .discovery-search-header:has(.search-scene) button {
+    padding-inline: 0.85rem;
+  }
+}
+@media (max-width: 40rem) {
+  .search-scene {
+    display: none;
+  }
+  .discovery-search-header:has(.search-scene) {
+    background: none;
+    padding: 0 0 1rem;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    overflow: visible;
+  }
+  .discovery-search-header:has(.search-scene) button {
+    border-color: var(--line);
+    box-shadow: none;
+  }
+  .discovery-search-header:has(.search-scene) h1 {
+    font-size: clamp(2.2rem, 10vw, 3rem);
+  }
+}
 .discovery-search-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -347,6 +410,18 @@
   mask: var(--direction, url('./icons/arrow-right.svg')) center/contain
     no-repeat;
   background: currentColor;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .discovery-provider,
+  .room-option {
+    transition:
+      box-shadow 0.22s var(--ease),
+      border-color 0.22s var(--ease);
+  }
+  :is(.discovery-provider, .room-option):is(:hover, :focus-within) {
+    border-color: #a6c5ba;
+    box-shadow: 0 9px 25px #1039310d;
+  }
 }
 .discovery-provider a:hover {
   text-decoration: underline;
