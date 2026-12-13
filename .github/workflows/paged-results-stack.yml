@@ -1,0 +1,19 @@
+name: Shared paging stack CI
+
+on:
+  pull_request:
+    branches: [feature/99-trips-frontend]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Shared paging
+    # Standard component CI takes over when the PR is retargeted to main.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'feature/116-shared-paged-results'
+    uses: ./.github/workflows/ci.yml
+    with:
+      component: web
