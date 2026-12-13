@@ -1,0 +1,76 @@
+@font-face {
+  font-family: 'DM Sans';
+  src: url('./fonts/dm-sans.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('./fonts/instrument-serif.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('./fonts/instrument-serif-italic.woff2') format('woff2');
+  font-style: italic;
+  font-display: swap;
+}
+
+.rs-stay {
+  --rs-display: 'Instrument Serif', Georgia, serif;
+  --rs-font: 'DM Sans', system-ui, sans-serif;
+  --rs-color-brand: #09564f;
+  --rs-color-ink: #132f32;
+  --rs-color-muted: #516669;
+  --rs-line: #d9e1dc;
+  --rs-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --rs-page: #fafaf6;
+  --rs-radius-control: 0.75rem;
+  --rs-radius-card: 1rem;
+  --rs-motion-quick: 180ms;
+  --rs-motion-enter: 280ms;
+  --rs-motion-scene: 520ms;
+  font-family: var(--rs-font);
+  color: var(--rs-color-ink);
+  background: var(--rs-page);
+}
+.rs-stay .rs-button {
+  border-radius: var(--rs-radius-control);
+  font-weight: 650;
+  font-size: 0.9375rem;
+  padding-inline: 1.1rem;
+  text-decoration: none;
+}
+
+.rs-stay .rs-button--primary:hover {
+  background: #073e39;
+}
+.rs-stay :focus-visible {
+  outline: var(--rs-focus-ring);
+  outline-offset: 3px;
+}
+
+.rs-stay .rs-field {
+  border-radius: var(--rs-radius-control);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rs-stay .rs-button {
+    transition:
+      transform var(--rs-motion-quick) var(--rs-ease),
+      background-color var(--rs-motion-quick),
+      color var(--rs-motion-quick);
+  }
+  .rs-stay .rs-button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .rs-stay .rs-button:disabled {
+    cursor: default;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rs-stay {
+    --rs-motion-quick: 0ms;
+    --rs-motion-enter: 0ms;
+    --rs-motion-scene: 0ms;
+  }
+}

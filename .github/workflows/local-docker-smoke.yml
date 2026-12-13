@@ -1,0 +1,66 @@
+name: Local Dockerfile smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/local-docker-smoke.yml
+      - infra/docker/service.local.Dockerfile
+      - infra/docker/web.local.Dockerfile
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-docker-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and smoke changed local images
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'PR head: %s\nTested merge: %s\n' "$PR_HEAD" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          cleanup() { docker rm -f local-smoke-web local-smoke-registry >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          wait_http() {
+            local url=$1 name=$2
+            for attempt in {1..30}; do
+              if curl --fail --silent --max-time 3 "$url"; then return 0; fi
+              sleep 2
+            done
+            docker logs "$name" >&2 || true
+            return 1
+          }
+          if ! git diff --quiet "$BASE_SHA" HEAD -- infra/docker/web.local.Dockerfile; then
+            docker build --file infra/docker/web.local.Dockerfile --target dependencies --tag local-smoke-node .
+            docker run --rm local-smoke-node node --version | grep -E '^v24\.'
+            docker build --file infra/docker/web.local.Dockerfile --tag local-smoke-web .
+            docker run --detach --name local-smoke-web -p 127.0.0.1:18080:8080 \
+              -e ROOMSCANNER_GATEWAY_ENDPOINT=127.0.0.1:18081 local-smoke-web
+            wait_http http://127.0.0.1:18080/healthz local-smoke-web
+            curl --fail --silent --show-error http://127.0.0.1:18080/ | grep -q 'id="root"'
+            echo 'Local web Dockerfile: Node 24, nginx health and built HTML passed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if ! git diff --quiet "$BASE_SHA" HEAD -- infra/docker/service.local.Dockerfile; then
+            docker build --file infra/docker/service.local.Dockerfile --target build --tag local-smoke-maven \
+              --build-arg MODULE_PATH=infra/service-registry --build-arg ARTIFACT=service-registry .
+            docker run --rm local-smoke-maven mvn --version | grep -E 'Java version: 25\.'
+            docker build --file infra/docker/service.local.Dockerfile --tag local-smoke-registry \
+              --build-arg MODULE_PATH=infra/service-registry --build-arg ARTIFACT=service-registry .
+            docker run --detach --name local-smoke-registry -p 127.0.0.1:18761:8761 \
+              -e REGISTRY_PASSWORD="$(openssl rand -hex 24)" local-smoke-registry
+            wait_http http://127.0.0.1:18761/actuator/health local-smoke-registry | grep -q '"status":"UP"'
+            echo 'Local service Dockerfile: Java 25 Maven build and registry health passed.' >> "$GITHUB_STEP_SUMMARY"
+          fi

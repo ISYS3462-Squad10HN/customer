@@ -1,0 +1,71 @@
+.stay-preview {
+  min-block-size: 100vh;
+}
+
+.stay-preview__bar {
+  background: var(--rs-color-surface);
+  border-bottom: 1px solid var(--rs-line);
+}
+
+.stay-preview__bar div,
+.stay-preview > main {
+  box-sizing: border-box;
+  inline-size: min(100%, 72rem);
+  padding-inline: clamp(0.75rem, 4vw, 2rem);
+  margin-inline: auto;
+}
+
+.stay-preview__bar div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-1) var(--rs-space-4);
+  min-block-size: 3.75rem;
+  padding-block: var(--rs-space-2);
+  color: var(--rs-color-muted);
+  font-size: var(--rs-text-small);
+}
+
+.stay-preview__bar strong {
+  color: var(--rs-color-brand);
+  font-size: 1.125rem;
+}
+
+.stay-preview > main {
+  padding-block: clamp(1.5rem, 5vw, 3rem);
+}
+
+.stay-preview__controls {
+  margin: 2rem 0 0;
+  padding: var(--rs-space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--rs-line);
+  min-inline-size: 0;
+  color: var(--rs-color-muted);
+  font-size: var(--rs-text-small);
+}
+
+.stay-preview__controls legend {
+  padding: 0 var(--rs-space-3) 0 0;
+  font-weight: 650;
+}
+
+.stay-preview__controls summary {
+  cursor: pointer;
+  min-block-size: 2.75rem;
+}
+
+.stay-preview__controls .rs-choice input {
+  margin: 0;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.stay-preview__controls .rs-field {
+  inline-size: min(100%, 16rem);
+}
+
+.stay-preview__controls .rs-stay-actions {
+  margin-block: var(--rs-space-2);
+}
