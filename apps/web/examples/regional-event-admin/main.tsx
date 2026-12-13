@@ -18,7 +18,7 @@ import type {
   EventFormError,
   EventWrite,
 } from '../../src/features/regional-events/eventWrite';
-import '../../src/app/styles.css';
+import { StayPreview } from '../StayPreview';
 
 const markets = [
   { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL', timeZone: 'Asia/Seoul' },
@@ -71,20 +71,30 @@ function AdminFixture() {
     }
   }
   return (
-    <main className="portal-main">
-      <p>RoomScanner · Local administration fixture</p>
-      <h1 ref={title} tabIndex={-1}>
-        {!editor
-          ? 'Manage regional events'
-          : edit === null
-            ? 'Create event'
-            : 'Edit event'}
-      </h1>
-      {editor ? (
-        <>
-          <a href={path} onClick={(e) => followPortalLink(e, path)}>
+    <StayPreview label="Local administration fixture">
+      <header
+        className="rs-stay-heading"
+        data-scene={editor ? undefined : 'seoul'}
+      >
+        <h1 ref={title} tabIndex={-1}>
+          {!editor
+            ? 'Manage regional events'
+            : edit === null
+              ? 'Create event'
+              : 'Edit event'}
+        </h1>
+        {editor && (
+          <a
+            className="rs-button"
+            href={path}
+            onClick={(e) => followPortalLink(e, path)}
+          >
             All events
           </a>
+        )}
+      </header>
+      {editor ? (
+        <>
           {edit !== null && !selected ? (
             <p role="alert">This event is no longer available.</p>
           ) : (
@@ -107,22 +117,24 @@ function AdminFixture() {
             links={links}
             retry={() => navigate(path, true)}
           />
-          <details>
+          <details className="stay-preview__controls">
             <summary>Preview list states</summary>
-            {['loading', 'unavailable', 'forbidden', 'ready'].map((state) => (
-              <button
-                key={state}
-                className="rs-button"
-                type="button"
-                onClick={() => navigate(path + '?list=' + state)}
-              >
-                {state}
-              </button>
-            ))}
+            <div className="rs-stay-actions">
+              {['loading', 'unavailable', 'forbidden', 'ready'].map((state) => (
+                <button
+                  key={state}
+                  className="rs-button"
+                  type="button"
+                  onClick={() => navigate(path + '?list=' + state)}
+                >
+                  {state}
+                </button>
+              ))}
+            </div>
           </details>
         </>
       )}
-    </main>
+    </StayPreview>
   );
 }
 
@@ -240,14 +252,16 @@ function Editor({
         conflict={conflict ? { reloadLatest } : undefined}
       />
       {event && (
-        <button
-          className="rs-button"
-          type="button"
-          onClick={simulateConcurrentEdit}
-          disabled={conflict}
-        >
-          Simulate a concurrent edit
-        </button>
+        <div className="stay-preview__controls">
+          <button
+            className="rs-button"
+            type="button"
+            onClick={simulateConcurrentEdit}
+            disabled={conflict}
+          >
+            Simulate a concurrent edit
+          </button>
+        </div>
       )}
       <p role="status">{status}</p>
     </>

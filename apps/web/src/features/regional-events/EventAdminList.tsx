@@ -28,14 +28,14 @@ export function EventAdminList({ state, retry, links = adminLinks }: Props) {
   if (state.status === 'loading') return <p role="status">Loading events…</p>;
   if (state.status === 'unavailable') {
     return (
-      <>
+      <div className="rs-stay rs-stay-content event-admin-feedback">
         <p className="rs-status rs-status--error" role="alert">
           Could not load regional events.
         </p>
         <button type="button" className="rs-button" onClick={retry}>
           Retry
         </button>
-      </>
+      </div>
     );
   }
   // A locked entry is a customer response. Do not offer management actions
@@ -50,7 +50,10 @@ export function EventAdminList({ state, retry, links = adminLinks }: Props) {
   }
 
   return (
-    <section aria-label="Event management" className="event-admin-list">
+    <section
+      aria-label="Event management"
+      className="rs-stay rs-stay-content event-admin-list"
+    >
       <a
         className="rs-button rs-button--primary"
         href={links.create}
@@ -65,9 +68,9 @@ export function EventAdminList({ state, retry, links = adminLinks }: Props) {
           {state.items.map((item) => {
             const href = links.edit(item.eventId);
             return (
-              <li key={item.eventId}>
+              <li className="rs-stay-panel" key={item.eventId}>
                 <div>
-                  <strong>{item.name}</strong>
+                  <strong className="rs-stay-title">{item.name}</strong>
                   <div id={'market-' + item.eventId}>
                     {item.city}, {item.country} ·{' '}
                     <time dateTime={item.startDate}>{item.startDate}</time>

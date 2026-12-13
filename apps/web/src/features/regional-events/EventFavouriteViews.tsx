@@ -43,14 +43,17 @@ export function EventListView({
   retry: () => void;
 }) {
   return (
-    <section className="portal-page event-favourites">
-      <h1>{favourites ? 'Favourites' : 'Regional events'}</h1>
-      <EventLink
-        links={links}
-        href={favourites ? links.events : links.favourites}
-      >
-        {favourites ? 'All events' : 'View favourites'}
-      </EventLink>
+    <section className="rs-stay rs-stay-content event-favourites">
+      <header className="rs-stay-heading" data-scene="seoul">
+        <h1>{favourites ? 'Favourites' : 'Regional events'}</h1>
+        <EventLink
+          className="rs-button"
+          links={links}
+          href={favourites ? links.events : links.favourites}
+        >
+          {favourites ? 'All events' : 'View favourites'}
+        </EventLink>
+      </header>
       {state.status !== 'ready' ? (
         <EventReadNotice status={state.status} retry={retry} />
       ) : state.value.length === 0 ? (
@@ -58,20 +61,28 @@ export function EventListView({
           {favourites ? 'No events saved yet.' : 'No regional events found.'}
         </p>
       ) : (
-        <ul className="portal-account-links">
+        <ul className="event-favourites__list">
           {state.value.map((event) => (
-            <li key={event.eventId}>
+            <li key={event.eventId} className="rs-stay-panel">
               {event.isLocked ? (
                 <p className="rs-status">
                   Event details require active Premium.
                 </p>
               ) : (
                 <>
-                  <EventLink links={links} href={links.event(event.eventId)}>
+                  <EventLink
+                    className="rs-stay-title"
+                    links={links}
+                    href={links.event(event.eventId)}
+                  >
                     {event.name}
                   </EventLink>
                   <EventLocation event={event} />
-                  {event.isFavorite ? <p>Saved to favourites</p> : null}
+                  {event.isFavorite ? (
+                    <p className="event-favourites__saved">
+                      Saved to favourites
+                    </p>
+                  ) : null}
                 </>
               )}
             </li>
@@ -103,11 +114,13 @@ export function EventDetailView({
       : state;
   if (detail.status !== 'ready') {
     return (
-      <section className="portal-page">
-        <h1>Regional event</h1>
-        <EventLink links={links} href={links.events}>
-          All events
-        </EventLink>
+      <section className="rs-stay rs-stay-content event-favourites">
+        <header className="rs-stay-heading">
+          <h1>Regional event</h1>
+          <EventLink className="rs-button" links={links} href={links.events}>
+            All events
+          </EventLink>
+        </header>
         <EventReadNotice status={detail.status} retry={retry} />
       </section>
     );
@@ -116,17 +129,30 @@ export function EventDetailView({
   const { event, isFavorite } = detail.value;
   const canUpdate = typeof isFavorite === 'boolean';
   return (
-    <section className="portal-page event-favourites">
-      <h1>{event.name}</h1>
-      <EventLink links={links} href={links.events}>
-        All events
-      </EventLink>
-      <EventLocation event={event} />
-      <p>{event.description}</p>
+    <section className="rs-stay rs-stay-content event-favourites">
+      <header
+        className="rs-stay-heading"
+        data-scene={
+          event.cityCode === 'KR-SEL'
+            ? 'seoul'
+            : event.cityCode === 'JP-TYO'
+              ? 'tokyo'
+              : undefined
+        }
+      >
+        <h1>{event.name}</h1>
+        <EventLink className="rs-button" links={links} href={links.events}>
+          All events
+        </EventLink>
+      </header>
+      <div className="rs-stay-panel event-favourites__details">
+        <EventLocation event={event} />
+        <p>{event.description}</p>
+      </div>
       {canUpdate && (
         <button
           type="button"
-          className="rs-button"
+          className={isFavorite ? 'rs-button' : 'rs-button rs-button--primary'}
           aria-disabled={write === 'pending'}
           onClick={() => {
             if (write !== 'pending')
@@ -193,7 +219,7 @@ function EventReadNotice({
 
 function EventLocation({ event }: { event: RegionalEventView }) {
   return (
-    <>
+    <div className="event-favourites__location">
       <p>
         {event.city}, {event.country} · {event.timeZone}
       </p>
@@ -201,21 +227,27 @@ function EventLocation({ event }: { event: RegionalEventView }) {
         <time dateTime={event.startDate}>{event.startDate}</time> to{' '}
         <time dateTime={event.endDate}>{event.endDate}</time>
       </p>
-    </>
+    </div>
   );
 }
 
 function EventLink({
+  className,
   links,
   href,
   children,
 }: {
+  className: string;
   links: Links;
   href: string;
   children: ReactNode;
 }) {
   return (
-    <a href={href} onClick={(event) => links.follow?.(event, href)}>
+    <a
+      className={className}
+      href={href}
+      onClick={(event) => links.follow?.(event, href)}
+    >
       {children}
     </a>
   );

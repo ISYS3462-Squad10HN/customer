@@ -16,7 +16,7 @@ import type {
 } from '../../src/features/regional-events/EventFavouriteViews';
 import { createFavouriteUpdates } from '../../src/features/regional-events/favouriteUpdates';
 import { requestFavourite } from '../../src/features/regional-events/favouriteRequest';
-import '../../src/app/styles.css';
+import { StayPreview } from '../StayPreview';
 
 const events: readonly RegionalEventView[] = [
   {
@@ -145,8 +145,24 @@ function FavouriteFixture() {
   }
 
   return (
-    <main className="portal-main">
-      <fieldset>
+    <StayPreview label="Local events preview">
+      {eventId === null ? (
+        <EventListView
+          favourites={onlyFavourites}
+          state={listState()}
+          links={links}
+          retry={() => setRead('ready')}
+        />
+      ) : (
+        <EventDetailView
+          state={detailState()}
+          links={links}
+          write={writes.get(eventId) ?? 'idle'}
+          retry={() => setRead('ready')}
+          onChangeFavourite={changeFavourite}
+        />
+      )}
+      <fieldset className="stay-preview__controls">
         <legend>Local fixture controls</legend>
         <label className="rs-choice">
           <input type="checkbox" checked={premium} onChange={togglePremium} />
@@ -176,13 +192,7 @@ function FavouriteFixture() {
           />
           Premium expires on the next save
         </label>
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 'var(--rs-space-3)',
-          }}
-        >
+        <div className="rs-stay-actions">
           <button
             type="button"
             className="rs-button"
@@ -206,23 +216,7 @@ function FavouriteFixture() {
           </button>
         </div>
       </fieldset>
-      {eventId === null ? (
-        <EventListView
-          favourites={onlyFavourites}
-          state={listState()}
-          links={links}
-          retry={() => setRead('ready')}
-        />
-      ) : (
-        <EventDetailView
-          state={detailState()}
-          links={links}
-          write={writes.get(eventId) ?? 'idle'}
-          retry={() => setRead('ready')}
-          onChangeFavourite={changeFavourite}
-        />
-      )}
-    </main>
+    </StayPreview>
   );
 }
 

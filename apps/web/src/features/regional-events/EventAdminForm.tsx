@@ -55,8 +55,12 @@ export function EventAdminForm({
 
   return (
     <>
-      <form ref={form} className="event-admin-form" onSubmit={submit}>
-        <fieldset disabled={busy}>
+      <form
+        ref={form}
+        className="rs-stay rs-stay-content event-admin-form"
+        onSubmit={submit}
+      >
+        <fieldset disabled={busy} className="rs-stay-panel">
           <legend>
             {event ? 'Edit regional event' : 'Create regional event'}
           </legend>
@@ -153,7 +157,7 @@ export function EventAdminForm({
               </button>
             </div>
           )}
-          <div className="event-admin-form__actions">
+          <div className="rs-stay-actions">
             <button
               className="rs-button rs-button--primary"
               type="submit"
@@ -175,10 +179,15 @@ export function EventAdminForm({
         </fieldset>
       </form>
       {event && onRemove && (
-        <dialog {...dialogProps} className="event-admin-dialog">
-          <h2 id={titleId}>Remove {event.name}?</h2>
+        <dialog
+          {...dialogProps}
+          className="rs-stay rs-stay-content rs-stay-panel event-admin-dialog"
+        >
+          <h2 className="rs-stay-title" id={titleId}>
+            Remove {event.name}?
+          </h2>
           <p>This event will no longer be available to customers.</p>
-          <div className="event-admin-form__actions">
+          <div className="rs-stay-actions">
             <button className="rs-button" type="button" onClick={closeDialog}>
               Keep event
             </button>
