@@ -140,7 +140,7 @@ function RoomList({
 
   const search = searchHref(criteria);
   return (
-    <section className="room-page">
+    <section className="room-page rs-stay">
       <a href={search} onClick={(event) => followPortalLink(event, search)}>
         Search in {criteria.city}
       </a>

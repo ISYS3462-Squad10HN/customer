@@ -57,6 +57,26 @@ test('an unseeded city offers same-country alternatives with the stay and filter
   expect(host.querySelector('.discovery-alternatives')).toBeNull();
 });
 
+test('an old link keeps the city editable and makes no search request', async () => {
+  await render(stay.replaceAll('2027-', '2020-'));
+  expect(fetch).not.toHaveBeenCalled();
+  expect(input('cityCode').value).toBe('JP-TYO');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('today');
+  await click('button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('retry focuses the new error and then the recovered search status', async () => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await render(stay);
+  await click('.discovery-search-error button');
+  expect(document.activeElement?.getAttribute('role')).toBe('alert');
+  await click('.discovery-search-error button');
+  expect(document.activeElement?.textContent).toContain('No rooms found');
+});
+
 test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
   await act(() =>
     root.render(

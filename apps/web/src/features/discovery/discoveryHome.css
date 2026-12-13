@@ -1,33 +1,5 @@
-@font-face {
-  font-family: 'Discovery Sans';
-  src: url('./fonts/dm-sans.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Discovery Serif';
-  src: url('./fonts/instrument-serif.woff2') format('woff2');
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Discovery Serif';
-  src: url('./fonts/instrument-serif-italic.woff2') format('woff2');
-  font-style: italic;
-  font-display: swap;
-}
+@import '../../shared/ui/stay.css';
 
-:is(.discovery-home, .discovery-search, .room-page) {
-  --display: 'Discovery Serif', Georgia, serif;
-  --rs-font: 'Discovery Sans', system-ui, sans-serif;
-  --rs-color-brand: #09564f;
-  --rs-color-ink: #132f32;
-  --rs-color-muted: #516669;
-  --line: #d9e1dc;
-  --ease: cubic-bezier(0.2, 0.75, 0.25, 1);
-  font-family: var(--rs-font);
-  color: var(--rs-color-ink);
-  background: #fafaf6;
-}
 html:has(.portal-main > :is(.discovery-home, .discovery-search, .room-page)) {
   background: #fafaf6;
 }
@@ -35,20 +7,10 @@ body:has(.portal-main > .discovery-home) {
   container-type: inline-size;
 }
 
-:is(.discovery-home, .discovery-search, .room-page) .rs-button {
-  border-radius: 0.75rem;
-  font-weight: 650;
-  font-size: 0.9375rem;
-  padding-inline: 1.1rem;
-  text-decoration: none;
-}
-
-:is(.discovery-home, .discovery-search, .room-page) .rs-button--primary:hover {
-  background: #073e39;
-}
-:is(.discovery-home, .discovery-search, .room-page) :focus-visible {
-  outline: var(--rs-focus-ring);
-  outline-offset: 3px;
+.rs-stay {
+  --display: var(--rs-display);
+  --ease: var(--rs-ease);
+  --line: var(--rs-line);
 }
 .discovery-home {
   --gutter: clamp(0.75rem, 4vw, 2rem);
@@ -211,8 +173,7 @@ body:has(.portal-main > .discovery-home) {
     transition: transform 0.65s var(--ease);
   }
   .city-arrow,
-  .discovery-cities button,
-  :is(.discovery-home, .discovery-search, .room-page) .rs-button {
+  .discovery-cities button {
     transition:
       transform 0.22s var(--ease),
       color 0.2s,
@@ -232,9 +193,6 @@ body:has(.portal-main > .discovery-home) {
   .discovery-provider:hover .property-photo img {
     transform: scale(1.04);
   }
-  :is(.discovery-home, .discovery-search, .room-page) .rs-button:active {
-    transform: scale(0.97);
-  }
   :is(.discovery-home, .discovery-search, .room-page)
     :is(
       dialog[open],
@@ -244,7 +202,7 @@ body:has(.portal-main > .discovery-home) {
       .room-option,
       .discovery-search .discovery-stay-form
     ) {
-    animation: unfold 0.24s var(--ease) both;
+    animation: unfold var(--rs-motion-enter) var(--ease) both;
   }
   .discovery-provider:nth-child(2),
   .room-option:nth-child(2) {
@@ -325,5 +283,66 @@ body:has(.portal-main > .discovery-home) {
   .discovery-cities {
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
+  }
+}
+
+/* The clicked skyline travels into the results banner. The mobile layout uses a title reveal. */
+@media (prefers-reduced-motion: no-preference) {
+  .discovery-search-header h1 em {
+    display: inline-block;
+    animation: rs-city-title var(--rs-motion-scene) var(--rs-ease) both;
+  }
+  .discovery-filter-actions .rs-button--primary:hover {
+    box-shadow: 0 4px 14px #09564f30;
+  }
+  .rs-stay dialog[open]::backdrop {
+    animation: rs-dim var(--rs-motion-enter) ease-out both;
+  }
+  .discovery-cities button:is(:hover, :focus-visible) .city-arrow::before {
+    animation: rs-depart 0.42s var(--rs-ease);
+  }
+  @media (min-width: 641px) {
+    .search-scene {
+      view-transition-name: rs-city;
+    }
+    ::view-transition-group(rs-city) {
+      animation-duration: 520ms;
+      animation-timing-function: cubic-bezier(0.2, 0.75, 0.25, 1);
+    }
+    ::view-transition-image-pair(rs-city) {
+      overflow: clip;
+      border-radius: 1.25rem;
+    }
+    ::view-transition-old(rs-city),
+    ::view-transition-new(rs-city) {
+      height: 100%;
+      width: 100%;
+      object-fit: cover;
+    }
+  }
+}
+@keyframes rs-dim {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rs-city-title {
+  from {
+    opacity: 0;
+    translate: 0 0.16em;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(-10%);
+  }
+}
+@keyframes rs-depart {
+  45% {
+    opacity: 0;
+    translate: 50% -50%;
+  }
+  46% {
+    opacity: 0;
+    translate: -50% 50%;
   }
 }

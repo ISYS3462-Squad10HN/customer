@@ -139,7 +139,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
 
   const list = providerRoomsHref(providerId, criteria) ?? '/search';
   return (
-    <section className="room-page">
+    <section className="room-page rs-stay">
       <a href={list} onClick={(event) => followPortalLink(event, list)}>
         Back to provider rooms
       </a>

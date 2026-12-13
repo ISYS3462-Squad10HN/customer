@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { FormEvent, Ref } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { ProviderResults } from './ProviderResults';
@@ -24,6 +25,14 @@ import {
   destinationLabel,
   marketFor,
 } from './destinations';
+
+// Both local markets use UTC+9. Compare calendar dates, independent of the browser zone.
+function localToday() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(
+    new Date(),
+  );
+}
+const pastStay = 'Choose a check-in date of today or later.';
 
 const partyFields = [
   { name: 'adults', label: 'Adults', min: 1, max: 30 },
@@ -106,13 +115,27 @@ function StayForm({
   onSearch: (href: string) => void;
   onCancel?: () => void;
 }) {
-  const [dateError, setDateError] = useState(false);
+  const [dateError, setDateError] = useState('');
+  const today = localToday();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = readStayForm(new FormData(event.currentTarget), initial);
+    if (
+      parsed.kind === 'valid' &&
+      parsed.criteria.checkInDate &&
+      parsed.criteria.checkInDate < localToday()
+    ) {
+      setDateError(pastStay);
+      event.currentTarget
+        .querySelector<HTMLInputElement>('[name=checkInDate]')
+        ?.focus();
+      return;
+    }
     setDateError(
       parsed.kind === 'invalid' &&
-        (parsed.field === 'checkInDate' || parsed.field === 'checkOutDate'),
+        (parsed.field === 'checkInDate' || parsed.field === 'checkOutDate')
+        ? 'Choose both dates and make check-out later than check-in.'
+        : '',
     );
     if (parsed.kind === 'invalid') {
       const field = event.currentTarget.elements.namedItem(parsed.field);
@@ -125,7 +148,7 @@ function StayForm({
     <form
       className="discovery-stay-form"
       onSubmit={submit}
-      onChange={() => setDateError(false)}
+      onChange={() => setDateError('')}
     >
       <div className="discovery-stay-form__fields">
         <DestinationPicker
@@ -139,8 +162,13 @@ function StayForm({
             className="rs-field"
             name="checkInDate"
             type="date"
+            min={today}
+            onInvalid={(event) => {
+              if (event.currentTarget.validity.rangeUnderflow)
+                setDateError(pastStay);
+            }}
             defaultValue={initial?.checkInDate}
-            aria-invalid={dateError || undefined}
+            aria-invalid={!!dateError || undefined}
             aria-describedby={dateError ? 'discovery-date-error' : undefined}
           />
         </label>
@@ -150,8 +178,13 @@ function StayForm({
             className="rs-field"
             name="checkOutDate"
             type="date"
+            min={today}
+            onInvalid={(event) => {
+              if (event.currentTarget.validity.rangeUnderflow)
+                setDateError(pastStay);
+            }}
             defaultValue={initial?.checkOutDate}
-            aria-invalid={dateError || undefined}
+            aria-invalid={!!dateError || undefined}
             aria-describedby={dateError ? 'discovery-date-error' : undefined}
           />
         </label>
@@ -163,7 +196,7 @@ function StayForm({
           className="rs-status rs-status--error"
           role="alert"
         >
-          Choose both dates and make check-out later than check-in.
+          {dateError}
         </p>
       )}
       <button className="rs-button rs-button--primary" type="submit">
@@ -193,6 +226,7 @@ export function openHomeSearch(
 
 export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
+  const shortcutPhoto = useRef<HTMLImageElement | null>(null);
   const citySelect = useRef<DestinationShortcut>(null);
 
   const [selected, setSelected] = useState(
@@ -200,7 +234,7 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   );
   const scene = selected.startsWith('KR-') ? 'seoul' : 'fuji';
   return (
-    <section className="discovery-home">
+    <section className="discovery-home rs-stay">
       <div className="discovery-hero">
         <div className="discovery-hero__content">
           <h1>
@@ -217,11 +251,28 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
                 : undefined
             }
             onSearch={(destination) => {
-              openHomeSearch(destination, navigate);
-              // City shortcuts can be a full screen below the form.
-              document.scrollingElement?.scrollTo({
-                top: 0,
-                behavior: 'instant',
+              const showResults = () => {
+                flushSync(() => openHomeSearch(destination, navigate));
+                document.scrollingElement?.scrollTo({
+                  top: 0,
+                  behavior: 'instant',
+                });
+              };
+              const photo = shortcutPhoto.current;
+              if (
+                !photo ||
+                !document.startViewTransition ||
+                !matchMedia(
+                  '(min-width: 641px) and (prefers-reduced-motion: no-preference)',
+                ).matches
+              ) {
+                showResults();
+                return;
+              }
+              photo.style.viewTransitionName = 'rs-city';
+              document.startViewTransition(() => {
+                photo.style.viewTransitionName = '';
+                showResults();
               });
             }}
           />
@@ -260,7 +311,12 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
               aria-label={
                 'Browse stays in ' + city + ' ' + countryName(country)
               }
-              onClick={() => citySelect.current?.browse(market)}
+              onClick={(event) => {
+                shortcutPhoto.current =
+                  event.currentTarget.querySelector('img');
+                citySelect.current?.browse(market);
+                shortcutPhoto.current = null;
+              }}
             >
               <img
                 src={photo + '-640.webp'}
@@ -310,7 +366,7 @@ function SearchResults({
     heading.current?.focus();
   }
   return (
-    <section className="discovery-search">
+    <section className="discovery-search rs-stay">
       <header className="discovery-search-header">
         {scene && (
           <img
@@ -360,10 +416,25 @@ function SearchResults({
 
 export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
+  if (
+    parsed.kind === 'valid' &&
+    parsed.criteria.checkInDate &&
+    parsed.criteria.checkInDate < localToday()
+  ) {
+    return (
+      <section className="discovery-search rs-stay">
+        <h1>Update your stay</h1>
+        <p role="alert" className="rs-status rs-status--error">
+          {pastStay}
+        </p>
+        <StayForm key={href} initial={parsed.criteria} onSearch={navigate} />
+      </section>
+    );
+  }
   if (parsed.kind === 'valid')
     return <SearchResults criteria={parsed.criteria} navigate={navigate} />;
   return (
-    <section className="discovery-search">
+    <section className="discovery-search rs-stay">
       <h1>Search</h1>
       {parsed.kind === 'invalid' && (
         <p className="rs-status rs-status--error" role="alert">

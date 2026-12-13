@@ -65,6 +65,9 @@ export function select(paths, mode = 'diff') {
     if (composeInputs.has(file) || file.endsWith('.local.Dockerfile') || /^(infra\/(?:data|e2e|nginx)\/|performance\/)/.test(file)) {
       continue;
     }
+    if (file === 'apps/web/src/features/discovery/fixtures/markets.tsv') {
+      selectJava(javaModules.find(unit => unit.name === 'discovery-service'), true);
+    }
     if (file.startsWith('apps/web/')) {
       web = true;
       webTests = true;

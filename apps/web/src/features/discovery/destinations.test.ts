@@ -64,5 +64,6 @@ test('searches country, region, native name and romanization, with exact city fi
     'Goseong-gun, Gangwon-do',
     'Goseong-gun, Gyeongsangnam-do',
   ]);
-  expect(suggestions('Tomari Village').map(destinationLabel)).toHaveLength(2);
+  expect(resolveName('Tomari Village')?.cityCode).toBe('JP-CNU');
+  expect(marketFor('JP-CNV')).toBeUndefined();
 });

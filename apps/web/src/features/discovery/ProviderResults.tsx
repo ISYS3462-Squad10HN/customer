@@ -110,11 +110,21 @@ export function ProviderSearchFeedback({
   stay: StayCriteria;
   loadingMore?: boolean;
 }) {
+  const retrying = useRef(false);
   const firstNewHeading = useRef<HTMLHeadingElement>(null);
   const resultsStatus = useRef<HTMLParagraphElement>(null);
   const [position] = useState(savedPosition);
   const selected = useRef<HTMLLIElement>(null);
   const restoring = useRef(Boolean(position));
+  function restart() {
+    retrying.current = true;
+    retry();
+  }
+  useEffect(() => {
+    if (!retrying.current) return;
+    resultsStatus.current?.focus();
+    if (state.kind !== 'loading') retrying.current = false;
+  }, [state]);
   const focusTarget = state.kind === 'results' ? state.focusAfterAppend : null;
   useEffect(() => {
     if (!restoring.current && focusTarget !== null)
@@ -151,14 +161,19 @@ export function ProviderSearchFeedback({
   if (state.kind === 'loading')
     return (
       <div className="search-loading">
-        <p role="status">Searching for rooms…</p>
+        <p role="status" tabIndex={-1} ref={resultsStatus}>Searching for rooms…</p>
         <div aria-hidden="true" />
         <div aria-hidden="true" />
       </div>
     );
   if (state.kind === 'invalid') {
     return (
-      <p className="rs-status rs-status--error" role="alert">
+      <p
+        ref={resultsStatus}
+        tabIndex={-1}
+        className="rs-status rs-status--error"
+        role="alert"
+      >
         Check your search criteria and try again.
       </p>
     );
@@ -166,10 +181,15 @@ export function ProviderSearchFeedback({
   if (state.kind === 'unavailable') {
     return (
       <div className="discovery-search-error">
-        <p className="rs-status rs-status--error" role="alert">
+        <p
+          ref={resultsStatus}
+          tabIndex={-1}
+          className="rs-status rs-status--error"
+          role="alert"
+        >
           Could not load rooms right now.
         </p>
-        <button className="rs-button" type="button" onClick={retry}>
+        <button className="rs-button" type="button" onClick={restart}>
           Retry search
         </button>
       </div>
@@ -177,7 +197,9 @@ export function ProviderSearchFeedback({
   }
   if (state.providers.length === 0)
     return (
-      <p role="status">No rooms found. Try different dates or fewer filters.</p>
+      <p role="status" tabIndex={-1} ref={resultsStatus}>
+        No rooms found. Try different dates or fewer filters.
+      </p>
     );
   return (
     <section aria-label="Provider results">
@@ -272,7 +294,7 @@ export function ProviderSearchFeedback({
           <p className="rs-status rs-status--error" role="alert">
             These results can no longer be continued.
           </p>
-          <button className="rs-button" type="button" onClick={retry}>
+          <button className="rs-button" type="button" onClick={restart}>
             Start search again
           </button>
         </div>
