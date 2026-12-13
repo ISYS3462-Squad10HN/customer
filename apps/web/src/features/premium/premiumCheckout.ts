@@ -34,7 +34,22 @@ export function createPremiumCheckout({
     for (const listener of listeners) listener();
   }
 
+  // A restored page can outlive the attempt it originally read. Never replace,
+  // replay or clear a different attempt in the same login's storage.
+  function matchesStoredAttempt() {
+    try {
+      const stored = readKey();
+      if (stored === key) return true;
+      key = stored;
+    } catch {
+      key = null;
+    }
+    update(key ? 'unavailable' : 'storage-error');
+    return false;
+  }
+
   function finish(next: 'declined' | 'cancelled' | 'idle') {
+    if (!matchesStoredAttempt()) return;
     key = null;
     try {
       saveKey(null);
@@ -56,7 +71,7 @@ export function createPremiumCheckout({
     if (key !== attempt) return;
     if (outcome === 'declined' || outcome === 'cancelled') {
       finish(outcome);
-    } else {
+    } else if (matchesStoredAttempt()) {
       update(outcome);
     }
   }
@@ -68,7 +83,7 @@ export function createPremiumCheckout({
       return () => listeners.delete(listener);
     },
     start() {
-      if (key || state === 'storage-error') return;
+      if (key || state === 'storage-error' || !matchesStoredAttempt()) return;
       try {
         const attempt = crypto.randomUUID();
         saveKey(attempt);
@@ -80,7 +95,7 @@ export function createPremiumCheckout({
       return submit(key);
     },
     recover() {
-      if (!key || state !== 'unavailable') return;
+      if (!key || state !== 'unavailable' || !matchesStoredAttempt()) return;
       return submit(key);
     },
     paymentFailed(attempt: string, result: 'declined' | 'cancelled') {

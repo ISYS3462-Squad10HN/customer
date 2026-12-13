@@ -111,3 +111,63 @@ test('ignores an earlier response once Commerce has confirmed active membership'
   await pending;
   expect(flow.getSnapshot()).toBe('idle');
 });
+
+test('an already mounted page finds the saved attempt before starting another', async () => {
+  const { load, request, readKey } = fixture();
+  const first = load();
+  const stale = load();
+  await first.start();
+  const original = readKey();
+  await stale.start();
+  expect(request.mock.calls).toEqual([[original]]);
+  expect(stale.getSnapshot()).toBe('unavailable');
+  expect(readKey()).toBe(original);
+  await stale.recover();
+  expect(request.mock.calls).toEqual([[original], [original]]);
+});
+
+test('a late decline cannot clear a newer attempt from the same session', async () => {
+  const { load, readKey, request } = fixture();
+  const first = load();
+  await first.start();
+  const old = readKey()!;
+  const current = load();
+  current.paymentFailed(old, 'cancelled');
+  await current.start();
+  const latest = readKey();
+  expect(latest).not.toBe(old);
+  first.paymentFailed(old, 'declined');
+  expect(readKey()).toBe(latest);
+  expect(first.getSnapshot()).toBe('unavailable');
+  await first.start();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('does not replay a checkout cleared by a different page', async () => {
+  const { load, request, readKey } = fixture();
+  const active = load();
+  await active.start();
+  const stale = load();
+  active.membershipChecked(confirmed, now);
+  await stale.recover();
+  await stale.start();
+  expect(readKey()).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+  expect(stale.getSnapshot()).toBe('storage-error');
+});
+
+test('blocks checkout when storage becomes unreadable after mounting', () => {
+  const readKey = vi
+    .fn<() => string | null>()
+    .mockReturnValueOnce(null)
+    .mockImplementation(() => {
+      throw new Error('Storage unavailable');
+    });
+  const request = vi.fn();
+  const saveKey = vi.fn();
+  const flow = createPremiumCheckout({ readKey, request, saveKey });
+  flow.start();
+  expect(flow.getSnapshot()).toBe('storage-error');
+  expect(request).not.toHaveBeenCalled();
+  expect(saveKey).not.toHaveBeenCalled();
+});
