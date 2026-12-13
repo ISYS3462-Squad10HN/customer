@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 
 // Explicitly selected development fixture. Production routing is unchanged.
 export default defineConfig({
+  define: { 'import.meta.env.DISCOVERY_FIXTURES': 'false' },
   plugins: [
     react(),
     {
@@ -12,6 +13,7 @@ export default defineConfig({
           const url = new URL(request.url ?? '/', 'http://fixture.invalid');
           if (
             url.pathname === '/' ||
+            url.pathname === '/search' ||
             url.pathname === '/trips' ||
             url.pathname.startsWith('/trips/') ||
             url.pathname === '/sign-in' ||

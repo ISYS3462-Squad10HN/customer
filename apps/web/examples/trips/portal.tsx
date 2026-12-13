@@ -8,6 +8,11 @@ import {
   TripsOrderRoute,
 } from '../../src/features/trips/pages/TripsRoutes';
 import type { BookingService } from '../../src/features/trips/services/bookingService';
+import { TripsProvider } from '../../src/features/trips/pages/TripsProvider';
+import {
+  DiscoveryHome,
+  DiscoverySearch,
+} from '../../src/features/discovery/SearchPages';
 import { fixtureService } from './fixtures';
 import type { Scenario } from './fixtures';
 import '../../src/app/styles.css';
@@ -29,7 +34,12 @@ function List(props: PortalPageProps) {
 function Order(props: PortalPageProps) {
   return <TripsOrderRoute {...props} {...useFixture()} />;
 }
-const pages: PortalPages = { trips: List, order: Order };
+const pages: PortalPages = {
+  home: DiscoveryHome,
+  search: DiscoverySearch,
+  trips: List,
+  order: Order,
+};
 
 function PortalFixture() {
   const [scenario, setScenario] = useState<Scenario>('normal');
@@ -104,17 +114,22 @@ function PortalFixture() {
         </div>
         <p>
           Refresh the same order after confirmation: its reservation changes,
-          payment remains captured. Other feature pages are shell placeholders.
+          payment remains captured. Home and Search use the merged discovery UI.
         </p>
       </aside>
-      <App
-        pages={pages}
-        session={
-          signedIn
-            ? { status: 'signed-in', admin: false, premium: false }
-            : { status: 'signed-out' }
-        }
-      />
+      <TripsProvider
+        service={service}
+        sessionKey={signedIn ? `synthetic-login-${login}` : 'signed-out'}
+      >
+        <App
+          pages={pages}
+          session={
+            signedIn
+              ? { status: 'signed-in', admin: false, premium: false }
+              : { status: 'signed-out' }
+          }
+        />
+      </TripsProvider>
     </fixture.Provider>
   );
 }

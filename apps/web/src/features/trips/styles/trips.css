@@ -11,6 +11,19 @@
   max-inline-size: none;
   padding: 0;
 }
+.trips-page.rs-stay h1 {
+  font-family: var(--rs-display);
+  font-weight: 400;
+  font-size: clamp(2.5rem, 5vw, 3.75rem);
+  line-height: 1.05;
+}
+.trips-page.rs-stay .trips-panel {
+  border-color: var(--rs-line);
+  border-radius: var(--rs-radius-card);
+}
+.trips-page.rs-stay .trips-card {
+  border-color: var(--rs-line);
+}
 .trips-page h1,
 .trips-page h2,
 .trips-page h3,

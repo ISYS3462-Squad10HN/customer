@@ -1,6 +1,6 @@
 # Trips local fixture (#99)
 
-This example uses synthetic data only. It does not sign in, capture a payment, cancel a reservation or contact Commerce, Reviews or PP. The main application and shared style files are unchanged.
+This example uses synthetic data only. It does not sign in, capture a payment, cancel a reservation or contact Commerce, Reviews or PP. The production entry and shared style files are unchanged.
 
 ## Run
 
@@ -21,9 +21,12 @@ The second entry mounts Trips in Khôi's merged `App` and `PortalPages` interfac
 npm run dev -- --config examples/trips/vite.portal.config.ts --host 127.0.0.1 --port 5174 --strictPort
 ```
 
-Open `/trips`. The explicitly selected development config serves the synthetic portal entry for Trips deep links, sign-in and Account, so an order URL also survives reload. It does not change the production entry, proxy or server routing. The fixture banner and session controls stay outside the product layout. Other feature content remains a shell placeholder. No real session, API request, charge or partner exchange occurs.
+Open `/trips`. The explicitly selected development config serves the synthetic portal entry for Home, Search, Trips deep links, sign-in and Account, so an order URL also survives reload. It does not change the production entry, proxy or server routing. The fixture banner and session controls stay outside the product layout. Home and Search use Nam's merged #195 views; Search requires a separately controlled Discovery response or displays its normal unavailable state. Trips makes no real Commerce or partner request. Other feature content remains a shell placeholder.
 
 - Register `TripsListRoute` in `PortalPages.trips` and `TripsOrderRoute` in `PortalPages.order`. Each accepts the shell's `href`/`navigate`, a stable `BookingService` and a non-secret per-login `sessionKey`. The fixture's [portal.tsx](portal.tsx) demonstrates stable page components receiving the binding through context. Phong supplies the real context and authenticated GET; keep the service stable for that login and enforce ownership on the server.
+- Mount `TripsProvider` above `App` for the signed-in login, with the same service and session key as the routes. Completed grouped pages, consumed cursors, selected group and opener remain in memory during list/order navigation. Close and Back return to the opener without refetching page one; the optional page `requestFocus` callback lets the shell honour that destination. Refresh bookings discards that group's snapshot and starts a fresh server traversal. Retained rows are a previous read; open details and Refresh check the current server state. No local/session storage or global customer cache is used.
+- Remove the provider when signing out or replace its session key when checking/replacing the login. Service/key changes create empty memory; a 401 clears every retained group and refuses restoration until a new login. Keep the existing in-place order guard so an account change never automatically reads the old order under the next identity. Do not key the whole App on identity just to retain list pages.
+- The routed pages opt into the merged `rs-stay` theme: shared DM Sans/Instrument Serif fonts, brand colour, controls and panel radii. The separate `/examples/trips/` palette stays an isolated design option. No shared header/footer or pending #197 styles are copied into Trips.
 - Opening a list row navigates to `/trips/<CP bookingId>`. Vinh's checkout and Khôi's inbox can use the same destination for a known CP order; never substitute a provider booking ID, payment ID or PMS reference. The order route performs only the owned detail read, so unrelated list/recovery failures do not prevent viewing that order. It adds no recovery endpoint or payment action.
 - Close details and Back to Trips use the shared router. Browser Back/Forward and reload reopen the current order. The shell retains an allowed protected URL, query and fragment through sign-in. Machine 3 still needs the production deep-link smoke under #117.
 - An in-place identity or service replacement removes order content and requires returning to Trips before selecting an order again. A 401 clears the details and focuses My Trips. Invalid links perform no order read; a missing or foreign order uses the same safe message. These browser checks do not establish server authorization.
@@ -67,6 +70,14 @@ For the future integration, test customer isolation and absence of payment crede
 ## Verification
 
 Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm run coverage` with Node 24. Record the exact tested commit, browser widths and keyboard results. Fixture, static-render, focus-callback and mocked hook tests are not evidence of live Commerce or PP or browser focus. Run the keyboard checklist in a real browser and verify the integrated authenticated route; do not mark #99 Done until the linked acceptance and deployment evidence is complete.
+
+### Home/Search integration and navigation regression, 13 December 2026
+
+- Merged `main` at `2b5be5bedf64b48ad4bc41c861831c6a9b710ce0`, including #195's Home/Search UI and #194's fragment-safe skip link. Pending #197 retains the same shared `stay.css` tokens; its additional page styles remain outside this PR.
+- Added real React DOM regressions under Strict Mode for later-page close, repeated route returns, group retention, session replacement, authorization refusal and mismatched provider bindings. Hook tests cover resumed cursors, replay rejection and late replies after unmount. Node 24 checks pass with 189 tests and 97.61% overall line coverage; verify hosted CI on the final published head.
+- Microsoft Edge 159.0.4402.55 through the existing external Playwright installation passed the later-page Kyoto round trip with keyboard activation, Close, Back/Forward, opener focus and visible focus destinations at 1280px, 360px and 320px. Group changes, session replacement, 44px controls, reduced motion and viewport width checks passed. Desktop/mobile screenshots were visually inspected. The Browser plugin was unavailable; no browser-test dependency was added to the repo.
+- The shared fixture exercised Home to Search to Trips with the actual merged Discovery views and a synthetic empty Discovery response. Existing component and shared-shell browser checks also passed, including held detail cancellation on identity replacement, late-reply suppression, long names, paging retry, invalid/missing IDs and session refusal. No framework overlay or relevant console error occurred.
+- API Contract remains at `cb5fcd8`, with the pinned wire definitions at `c00d75c`. PMS #12 at `d1b35fe` remains proposed, including Squad 4 participation and unknown outcomes without automatic refunds. This update changes no partner contract or payment action. Shared paging #116, production session/GET binding, Commerce grouping/recovery and live/deployed evidence remain owner follow-ups; #99 stays open.
 
 ### Local verification on 10 December 2026
 

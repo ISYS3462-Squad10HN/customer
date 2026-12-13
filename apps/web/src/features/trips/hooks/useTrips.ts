@@ -7,6 +7,7 @@ import type {
 import type { BookingService } from '../services/bookingService';
 import { BookingReadError } from '../services/bookingService';
 import { mergeBookingPage } from './paging';
+import type { TripsMemory } from '../model/tripsMemory';
 
 type Request = {
   service: BookingService;
@@ -15,6 +16,7 @@ type Request = {
   attempt: number;
   previous: Booking[];
   seen: string[];
+  saved?: BookingPage;
 };
 type Result = {
   request: Request;
@@ -32,8 +34,18 @@ function firstPage(service: BookingService, group: BookingGroup): Request {
  * This feature-local coordinator uses the same group/cursor/signal loader boundary.
  * Mount once per authenticated session; never retain customer pages globally.
  */
-export function useTrips(service: BookingService, group: BookingGroup) {
-  const [stored, setRequest] = useState<Request>(firstPage(service, group));
+export function useTrips(
+  service: BookingService,
+  group: BookingGroup,
+  memory?: TripsMemory,
+) {
+  const [stored, setRequest] = useState<Request>(() => {
+    const saved = memory?.read(group);
+    return {
+      ...firstPage(service, group),
+      ...(saved ? { saved: saved.page, seen: saved.seen } : {}),
+    };
+  });
   const [result, setResult] = useState<Result | null>(null);
   // Reset before rendering when the source changes, even without a keyed remount.
   const request =
@@ -43,6 +55,7 @@ export function useTrips(service: BookingService, group: BookingGroup) {
   if (request !== stored) setRequest(request);
 
   useEffect(() => {
+    if (request.saved) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -58,17 +71,29 @@ export function useTrips(service: BookingService, group: BookingGroup) {
           request.cursor,
           request.seen,
         );
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          memory?.write(
+            group,
+            { items, nextCursor: page.nextCursor },
+            request.cursor === null
+              ? request.seen
+              : [...request.seen, request.cursor],
+          );
           setResult({ request, page: { items, nextCursor: page.nextCursor } });
+        }
       } catch (error) {
         if (!controller.signal.aborted)
           setResult({ request, error: errorKind(error) });
       }
     })();
     return () => controller.abort();
-  }, [request]);
+  }, [request, memory, group]);
 
-  const current = result?.request === request ? result : null;
+  const current = request.saved
+    ? { request, page: request.saved, error: undefined }
+    : result?.request === request
+      ? result
+      : null;
   const error = current?.error;
   const denied = error === 'unauthorized' || error === 'not-found';
   const items = denied ? [] : (current?.page?.items ?? request.previous);
@@ -85,14 +110,17 @@ export function useTrips(service: BookingService, group: BookingGroup) {
           old === request ? { ...old, attempt: old.attempt + 1 } : old,
         );
     },
-    refresh: () =>
-      setRequest((old) => (old === request ? firstPage(service, group) : old)),
+    refresh: () => {
+      memory?.forget(group);
+      setRequest((old) => (old === request ? firstPage(service, group) : old));
+    },
     loadMore: () => {
       if (nextCursor !== null && current?.page)
         setRequest((old) =>
           old === request
             ? {
                 ...request,
+                saved: undefined,
                 cursor: nextCursor,
                 attempt: old.attempt + 1,
                 previous: items,

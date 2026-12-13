@@ -40,7 +40,8 @@ test('shows a rejected booking and pending refund independently', () => {
   expect(markup).toContain(
     `aria-label="View order status ${order.bookingId.slice(-8)}"`,
   );
-  expect(markup).not.toContain(order.bookingId);
+  // The full ID identifies the focus destination in the DOM, not visible text.
+  expect(markup.replace(/<[^>]+>/g, '')).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
 });
 test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)(

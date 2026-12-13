@@ -6,6 +6,7 @@ import type { BookingService } from '../services/bookingService';
 import { TripDetails } from '../components/TripDetails';
 import { ReadStatus } from '../components/ReadStatus';
 import { nextTripsScope, TripsPage } from './TripsPage';
+import { useTripsMemory } from './TripsProvider';
 
 type TripsRouteProps = PortalPageProps & {
   service: BookingService;
@@ -20,11 +21,14 @@ export function TripsListRoute({
   navigate,
   service,
   sessionKey,
+  requestFocus,
 }: TripsRouteProps) {
   return (
     <TripsPage
       service={service}
       sessionKey={sessionKey}
+      requestFocus={requestFocus}
+      stayTheme
       onBookingOpen={(id) => navigate(`/trips/${encodeURIComponent(id)}`)}
     />
   );
@@ -57,13 +61,15 @@ function OwnedOrderRoute({
   const scope = nextTripsScope(previous, service, sessionKey);
   if (scope !== previous) setScope(scope);
   const [unauthorized, setUnauthorized] = useState(false);
+  const memory = useTripsMemory(service, sessionKey);
   const heading = useRef<HTMLHeadingElement>(null);
   const onUnauthorized = useCallback(() => {
+    memory?.refuse();
     heading.current?.focus();
     setUnauthorized(true);
-  }, []);
+  }, [memory]);
   return (
-    <div className="trips-page">
+    <div className="trips-page rs-stay">
       <h1 ref={heading} tabIndex={-1}>
         My Trips
       </h1>
@@ -71,7 +77,7 @@ function OwnedOrderRoute({
         <p role="status">
           Your session changed. Return to Trips to load your orders.
         </p>
-      ) : unauthorized ? (
+      ) : unauthorized || memory?.refused ? (
         <ReadStatus error="unauthorized" retry={() => undefined} />
       ) : id ? (
         <TripDetails

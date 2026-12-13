@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { useTrips } from './useTrips';
+import { TripsMemory } from '../model/tripsMemory';
 import { useBookingRead, useRecentOrders } from './useBookingRead';
 import { BookingReadError } from '../services/bookingService';
 import type { BookingService } from '../services/bookingService';
@@ -27,7 +28,8 @@ function harness<T>(hook: () => T) {
     const pending: Array<() => void> = [];
     state.mockImplementation((initial: unknown) => {
       const slot = index++;
-      if (!(slot in slots)) slots[slot] = initial;
+      if (!(slot in slots))
+        slots[slot] = typeof initial === 'function' ? initial() : initial;
       return [
         slots[slot],
         (next: unknown) => {
@@ -89,6 +91,80 @@ const next = { ...order, bookingId: '019af234-5100-7000-8d00-000000000003' };
 const page = (items: Booking[], nextCursor: string | null): BookingPage => ({
   items,
   nextCursor,
+});
+
+test('retains completed pages across unmount, continues from the cursor and rejects a cursor replay', async () => {
+  const list = vi
+    .fn<BookingService['list']>()
+    .mockResolvedValueOnce(page([order], 'a'))
+    .mockResolvedValueOnce(page([next], 'b'))
+    .mockResolvedValueOnce(page([{ ...order, bookingId: 'third' }], 'a'));
+  const service = { list, detail: vi.fn<BookingService['detail']>() };
+  const memory = new TripsMemory(service, 'login');
+  let driver = harness(() => useTrips(service, 'PAST', memory));
+  driver.render();
+  await settle();
+  driver.render().loadMore();
+  driver.render();
+  await settle();
+  expect(driver.render().items).toEqual([order, next]);
+  driver.unmount();
+  driver = harness(() => useTrips(service, 'PAST', memory));
+  expect(driver.render()).toMatchObject({
+    items: [order, next],
+    loading: false,
+    hasMore: true,
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+  driver.render().loadMore();
+  driver.render();
+  await settle();
+  expect(list.mock.calls.at(-1)?.[0].cursor).toBe('b');
+  expect(driver.render()).toMatchObject({
+    error: 'invalid',
+    items: [order, next],
+  });
+  driver.unmount();
+});
+
+test('an aborted page cannot overwrite retained data after the list unmounts', async () => {
+  const held = deferred<BookingPage>();
+  const list = vi.fn<BookingService['list']>().mockReturnValue(held.promise);
+  const service = { list, detail: vi.fn<BookingService['detail']>() };
+  const memory = new TripsMemory(service, 'login');
+  const driver = harness(() => useTrips(service, 'PAST', memory));
+  driver.render();
+  driver.unmount();
+  held.resolve(page([order], null));
+  await settle();
+  expect(memory.read('PAST')).toBeUndefined();
+});
+
+test('memory copies traversal arrays, forgets refreshed groups and discards all pages on refusal', () => {
+  const service = { list: vi.fn(), detail: vi.fn() };
+  const memory = new TripsMemory(service, 'login');
+  const items = [order];
+  const seen = ['a'];
+  memory.write('PAST', page(items, 'b'), seen);
+  items.length = 0;
+  seen.length = 0;
+  const saved = memory.read('PAST')!;
+  expect(saved.page.items).toEqual([order]);
+  expect(saved.seen).toEqual(['a']);
+  saved.page.items.length = 0;
+  saved.seen.length = 0;
+  expect(memory.read('PAST')?.page.items).toEqual([order]);
+  memory.forget('PAST');
+  expect(memory.read('PAST')).toBeUndefined();
+  memory.write('PAST', page([order], null), []);
+  memory.group = 'PAST';
+  memory.returnTo = order.bookingId;
+  memory.refuse();
+  memory.write('PAST', page([order], null), []);
+  expect(memory.read('PAST')).toBeUndefined();
+  expect(memory.group).toBe('PENDING_AND_ACTIVE');
+  expect(memory.returnTo).toBeNull();
+  expect(memory.refused).toBe(true);
 });
 
 test('loads server group, retries the same cursor, deduplicates and clears rows on refresh', async () => {

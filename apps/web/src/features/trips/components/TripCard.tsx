@@ -45,7 +45,7 @@ export function TripCard({
           <button
             type="button"
             className="rs-button"
-            data-trip-open=""
+            data-trip-open={booking.bookingId}
             aria-label={`View order status ${booking.bookingId.slice(-8)}`}
             onClick={() => onOpen(booking.bookingId)}
           >

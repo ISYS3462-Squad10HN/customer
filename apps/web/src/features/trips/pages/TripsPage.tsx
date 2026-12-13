@@ -9,6 +9,9 @@ import { focusBeforeRefresh, TripDetails } from '../components/TripDetails';
 import { RecentOrderUpdates } from '../components/RecentOrderUpdates';
 import { ReadStatus } from '../components/ReadStatus';
 import '../styles/trips.css';
+import '../../../shared/ui/stay.css';
+import { useTripsMemory } from './TripsProvider';
+import type { TripsMemory } from '../model/tripsMemory';
 
 // Only transfer focus if the user is still on the paging control.
 export function finishPageFocus(
@@ -29,11 +32,13 @@ function GroupBookings({
   service,
   onOpen,
   onUnauthorized,
+  memory,
 }: {
   group: BookingGroup;
   service: BookingService;
   onOpen: (id: string) => void;
   onUnauthorized: () => void;
+  memory?: TripsMemory;
 }) {
   const {
     items,
@@ -44,7 +49,7 @@ function GroupBookings({
     loadMore,
     retry,
     refresh,
-  } = useTrips(service, group);
+  } = useTrips(service, group, memory);
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useRef<HTMLElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -158,6 +163,8 @@ type TripsPageProps = {
   service: BookingService;
   initialBookingId?: string;
   onBookingOpen?: (id: string) => void;
+  requestFocus?: (target: HTMLElement) => void;
+  stayTheme?: boolean;
   // A non-secret per-login identity, never a JWE or refresh token.
   sessionKey?: string;
 };
@@ -170,6 +177,8 @@ export function TripsPage({
   initialBookingId,
   sessionKey,
   onBookingOpen,
+  requestFocus,
+  stayTheme,
 }: TripsPageProps) {
   const [previous, setScope] = useState<TripsScope>({
     service,
@@ -186,6 +195,9 @@ export function TripsPage({
       service={service}
       initialBookingId={scope.generation === 0 ? initialBookingId : undefined}
       onBookingOpen={onBookingOpen}
+      requestFocus={requestFocus}
+      sessionKey={sessionKey}
+      stayTheme={stayTheme}
     />
   );
 }
@@ -194,22 +206,43 @@ function TripsSession({
   service,
   initialBookingId,
   onBookingOpen,
+  requestFocus,
+  sessionKey,
+  stayTheme,
 }: TripsPageProps) {
-  const [group, setGroup] = useState<BookingGroup>('PENDING_AND_ACTIVE');
+  const memory = useTripsMemory(service, sessionKey);
+  const [group, setGroup] = useState<BookingGroup>(
+    memory?.group ?? 'PENDING_AND_ACTIVE',
+  );
   const [selected, setSelected] = useState<string | null>(
     initialBookingId ?? null,
   );
-  const [unauthorized, setUnauthorized] = useState(false);
+  const [unauthorized, setUnauthorized] = useState(memory?.refused ?? false);
+  const page = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const onUnauthorized = useCallback(() => {
+    memory?.refuse();
     opener.current = null;
     setSelected(null);
     title.current?.focus();
     setUnauthorized(true);
-  }, []);
+  }, [memory]);
+  useLayoutEffect(() => {
+    const id = memory?.returnTo;
+    if (!id || !page.current) return;
+    const target =
+      [
+        ...page.current.querySelectorAll<HTMLButtonElement>('[data-trip-open]'),
+      ].find((control) => control.dataset.tripOpen === id) ?? title.current;
+    if (target) {
+      target.focus();
+      requestFocus?.(target);
+    }
+  }, [memory, requestFocus]);
   function open(id: string) {
     if (onBookingOpen) {
+      memory?.rememberOpener(id);
       onBookingOpen(id);
       return;
     }
@@ -225,7 +258,7 @@ function TripsSession({
     else title.current?.focus();
   }
   return (
-    <div className="trips-page">
+    <div className={stayTheme ? 'trips-page rs-stay' : 'trips-page'} ref={page}>
       <header>
         <p className="trips-eyebrow">Booking history</p>
         <h1 ref={title} tabIndex={-1}>
@@ -241,6 +274,7 @@ function TripsSession({
             group={group}
             onChange={(value) => {
               setGroup(value);
+              memory?.selectGroup(value);
               setSelected(null);
             }}
           />
@@ -259,6 +293,7 @@ function TripsSession({
             service={service}
             onOpen={open}
             onUnauthorized={onUnauthorized}
+            memory={memory}
           />
           <RecentOrderUpdates
             service={service}

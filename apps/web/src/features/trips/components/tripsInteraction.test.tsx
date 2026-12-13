@@ -21,6 +21,7 @@ vi.mock('react', async (importOriginal) => ({
   useRef: vi.fn(),
   useCallback: vi.fn(),
   useLayoutEffect: vi.fn(),
+  useContext: vi.fn(),
 }));
 vi.mock('../hooks/useTrips', () => ({ useTrips: vi.fn() }));
 
