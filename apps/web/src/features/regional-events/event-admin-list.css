@@ -1,0 +1,33 @@
+.event-admin-list {
+  max-inline-size: 48rem;
+  overflow-wrap: anywhere;
+}
+
+.event-admin-list ul {
+  margin-block: var(--rs-space-4);
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--rs-color-border);
+}
+
+.event-admin-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--rs-space-3);
+  padding-block: var(--rs-space-4);
+  border-block-end: 1px solid var(--rs-color-border);
+  color: var(--rs-color-muted);
+}
+
+.event-admin-list strong {
+  color: var(--rs-color-ink);
+  font-size: 1.125rem;
+}
+
+.event-admin-list a.rs-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}

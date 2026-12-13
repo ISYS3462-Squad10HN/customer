@@ -1,6 +1,14 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { createRoot } from 'react-dom/client';
+import {
+  browserHref,
+  followPortalLink,
+  navigate,
+  subscribeToNavigation,
+} from '../../src/app/navigation';
+import { EventAdminList } from '../../src/features/regional-events/EventAdminList';
+import type { AdminListState } from '../../src/features/regional-events/EventAdminList';
 import { EventAdminForm } from '../../src/features/regional-events/EventAdminForm';
 import {
   changedEventFields,
@@ -27,9 +35,107 @@ const initial: SavedEvent = {
   endDate: '2027-04-18',
 };
 
+const path = window.location.pathname;
+const links = {
+  create: path + '?new=1',
+  edit: (id: string) => path + '?edit=' + encodeURIComponent(id),
+};
+
 function AdminFixture() {
   const [events, setEvents] = useState([initial]);
-  const [event, setEvent] = useState<SavedEvent>();
+  const href = useSyncExternalStore(subscribeToNavigation, browserHref);
+  const query = new URL(href, window.location.origin).searchParams;
+  const edit = query.get('edit');
+  const selected = events.find((item) => item.eventId === edit);
+  const editor = edit !== null || query.has('new');
+  const title = useRef<HTMLHeadingElement>(null);
+  const previousHref = useRef(href);
+  useEffect(() => {
+    if (previousHref.current !== href) title.current?.focus();
+    previousHref.current = href;
+  }, [href]);
+
+  function list(): AdminListState {
+    switch (query.get('list')) {
+      case 'loading':
+        return { status: 'loading' };
+      case 'unavailable':
+        return { status: 'unavailable' };
+      case 'forbidden':
+        return { status: 'forbidden' };
+      default:
+        return {
+          status: 'ready',
+          items: events.map((event) => ({ ...event, isLocked: false })),
+        };
+    }
+  }
+  return (
+    <main className="portal-main">
+      <p>RoomScanner · Local administration fixture</p>
+      <h1 ref={title} tabIndex={-1}>
+        {!editor
+          ? 'Manage regional events'
+          : edit === null
+            ? 'Create event'
+            : 'Edit event'}
+      </h1>
+      {editor ? (
+        <>
+          <a href={path} onClick={(e) => followPortalLink(e, path)}>
+            All events
+          </a>
+          {edit !== null && !selected ? (
+            <p role="alert">This event is no longer available.</p>
+          ) : (
+            <Editor
+              key={edit ?? 'new'}
+              selected={selected}
+              events={events}
+              setEvents={setEvents}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {query.has('removed') &&
+            !events.some((item) => item.eventId === query.get('removed')) && (
+              <p role="status">Event removed.</p>
+            )}
+          <EventAdminList
+            state={list()}
+            links={links}
+            retry={() => navigate(path, true)}
+          />
+          <details>
+            <summary>Preview list states</summary>
+            {['loading', 'unavailable', 'forbidden', 'ready'].map((state) => (
+              <button
+                key={state}
+                className="rs-button"
+                type="button"
+                onClick={() => navigate(path + '?list=' + state)}
+              >
+                {state}
+              </button>
+            ))}
+          </details>
+        </>
+      )}
+    </main>
+  );
+}
+
+function Editor({
+  selected,
+  events,
+  setEvents,
+}: {
+  selected?: SavedEvent;
+  events: SavedEvent[];
+  setEvents: Dispatch<SetStateAction<SavedEvent[]>>;
+}) {
+  const [event, setEvent] = useState(selected);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<EventFormError>();
   const [status, setStatus] = useState('');
@@ -103,8 +209,7 @@ function AdminFixture() {
         revision: 1,
       };
       setEvents((current) => [...current, created]);
-      select(created);
-      setStatus('Event created.');
+      navigate(links.edit(created.eventId), true);
     }
   }
 
@@ -115,8 +220,7 @@ function AdminFixture() {
     setEvents((current) =>
       current.filter((item) => item.eventId !== event.eventId),
     );
-    select();
-    setStatus('Event removed.');
+    navigate(path + '?removed=' + event.eventId, true);
   }
 
   function reloadLatest() {
@@ -125,28 +229,7 @@ function AdminFixture() {
   }
 
   return (
-    <main className="portal-main">
-      <p className="portal__brand">RoomScanner</p>
-      <h1>Regional events</h1>
-      <p>Local administration fixture.</p>
-      <label>
-        Event to edit{' '}
-        <select
-          className="rs-field"
-          value={event?.eventId ?? ''}
-          onChange={(change) => {
-            const eventId = change.currentTarget.value;
-            select(events.find((item) => item.eventId === eventId));
-          }}
-        >
-          <option value="">Create a new event</option>
-          {events.map((item) => (
-            <option key={item.eventId} value={item.eventId}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </label>
+    <>
       <EventAdminForm
         key={event ? `${event.eventId}-${event.revision}` : 'new'}
         event={event}
@@ -167,7 +250,7 @@ function AdminFixture() {
         </button>
       )}
       <p role="status">{status}</p>
-    </main>
+    </>
   );
 }
 
