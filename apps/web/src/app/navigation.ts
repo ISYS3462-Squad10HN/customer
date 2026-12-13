@@ -65,6 +65,8 @@ export function skipToContent(event: LinkActivation) {
 
 export function followPortalLink(event: LinkActivation, href: string) {
   if (!isPlainActivation(event)) return;
+  // A footer link to the current page doesn't trigger a route change.
+  if (href === browserHref()) return skipToContent(event);
   event.preventDefault();
   navigate(href);
 }

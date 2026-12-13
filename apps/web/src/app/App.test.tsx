@@ -43,9 +43,46 @@ function renderPage(
   );
 }
 
-test.each(['/search', '/account'])(
-  'activating the shared logo from %s opens Home and moves focus to main',
-  async (href) => {
+test.each(['/', '/account', '/missing'])(
+  'renders one footer with the agreed portal links after the content at %s',
+  (href) => {
+    const markup = renderPage(href, {
+      href,
+      session: href === '/account' ? customer : undefined,
+    });
+    const page = new DOMParser().parseFromString(markup, 'text/html');
+    expect(page.querySelectorAll('footer')).toHaveLength(1);
+    const footer = page.querySelector('main + footer')!;
+    expect(footer.querySelector('nav')?.getAttribute('aria-label')).toBe(
+      'Footer',
+    );
+    const links = [...footer.querySelectorAll('a')];
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/',
+      '/search',
+      '/trips',
+      '/events',
+      '/inbox',
+      '/account',
+    ]);
+    expect(links.slice(1).map((link) => link.textContent)).toEqual(
+      primaryNavigation.map((item) => item.label),
+    );
+    if (href === '/account') {
+      expect(footer.querySelector('[aria-current="page"]')?.textContent).toBe(
+        'Account',
+      );
+    }
+  },
+);
+
+test.each([
+  ['header', '/search'],
+  ['header', '/account'],
+  ['footer', '/account'],
+])(
+  'activating the %s logo from %s opens Home and moves focus to main',
+  async (landmark, href) => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -55,8 +92,9 @@ test.each(['/search', '/account'])(
       history.replaceState(null, '', href);
       const session = href === '/account' ? customer : undefined;
       await act(() => root.render(<App session={session} />));
-      const brand =
-        host.querySelector<HTMLAnchorElement>('header a[href="/"]')!;
+      const brand = host.querySelector<HTMLAnchorElement>(
+        `${landmark} a[href="/"]`,
+      )!;
       expect(brand.getAttribute('aria-label')).toBe('RoomScanner home');
       expect(brand.textContent).toBe('RoomScanner');
       const logo = brand.querySelector('img')!;
@@ -69,6 +107,16 @@ test.each(['/search', '/account'])(
       await act(() => logo.click());
       expect(location.pathname).toBe('/');
       expect(document.activeElement).toBe(host.querySelector('main'));
+
+      const trips = host.querySelector<HTMLAnchorElement>(
+        'footer a[href="/trips"]',
+      )!;
+      await act(() => trips.click());
+      expect(location.pathname).toBe('/trips');
+      expect(trips.getAttribute('aria-current')).toBe('page');
+      expect(host.querySelector('main a[href^="/sign-in"]') !== null).toBe(
+        !session,
+      );
     } finally {
       act(() => root.unmount());
       host.remove();

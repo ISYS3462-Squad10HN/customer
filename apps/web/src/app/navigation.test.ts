@@ -89,6 +89,18 @@ test('handles ordinary anchor activation as in-app navigation', () => {
   expect(pushState).toHaveBeenCalledWith(null, '', '/search');
 });
 
+test('a current-page footer link returns focus to content without adding history', () => {
+  const main = { focus: vi.fn(), scrollIntoView: vi.fn() };
+  vi.stubGlobal('document', { getElementById: () => main });
+  const event = linkEvent();
+  followPortalLink(event, '/');
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(main.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(main.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+  expect(pushState).not.toHaveBeenCalled();
+  expect(replaceState).not.toHaveBeenCalled();
+});
+
 test.each([
   { defaultPrevented: true },
   { button: 1 },

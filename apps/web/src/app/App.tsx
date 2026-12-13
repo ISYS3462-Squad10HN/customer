@@ -50,6 +50,24 @@ function PortalLink({
   );
 }
 
+function PortalBrand() {
+  return (
+    <div className="portal-brand">
+      <PortalLink href="/" label="RoomScanner home">
+        <span className="portal-brand__mark">
+          <img
+            src="/roomscanner-logo-transparent.png"
+            width="76"
+            height="76"
+            alt=""
+          />
+        </span>
+        RoomScanner
+      </PortalLink>
+    </div>
+  );
+}
+
 function AccountLinks({ admin }: { admin: boolean }) {
   return (
     <section className="portal-page">
@@ -192,8 +210,32 @@ export function PortalLayout({
   mainRef?: Ref<HTMLElement>;
 }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
+  const destinations = (
+    <ul className="portal-nav">
+      {primaryNavigation.map((item) => {
+        const current = route?.section === item.id;
+        return (
+          <li key={item.id}>
+            <a
+              href={item.href}
+              aria-current={
+                current
+                  ? pathname === item.href
+                    ? 'page'
+                    : 'location'
+                  : undefined
+              }
+              onClick={(event) => followPortalLink(event, item.href)}
+            >
+              {item.label}
+            </a>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
-    <>
+    <div className="portal-shell">
       <a
         className="portal-skip-link"
         href="#portal-content"
@@ -202,44 +244,9 @@ export function PortalLayout({
         Skip to main content
       </a>
       <header className="portal-header">
-        <div className="portal-header__inner">
-          <div className="portal-brand">
-            <PortalLink href="/" label="RoomScanner home">
-              <span className="portal-brand__mark">
-                <img
-                  src="/roomscanner-logo-transparent.png"
-                  width="76"
-                  height="76"
-                  alt=""
-                />
-              </span>
-              RoomScanner
-            </PortalLink>
-          </div>
-          <nav className="portal-nav" aria-label="Primary">
-            <ul>
-              {primaryNavigation.map((item) => {
-                const current = route?.section === item.id;
-                return (
-                  <li key={item.id}>
-                    <a
-                      href={item.href}
-                      aria-current={
-                        current
-                          ? pathname === item.href
-                            ? 'page'
-                            : 'location'
-                          : undefined
-                      }
-                      onClick={(event) => followPortalLink(event, item.href)}
-                    >
-                      {item.label}
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
+        <div className="portal-bar">
+          <PortalBrand />
+          <nav aria-label="Primary">{destinations}</nav>
         </div>
       </header>
       <main
@@ -256,7 +263,13 @@ export function PortalLayout({
           retrySession={retrySession}
         />
       </main>
-    </>
+      <footer className="portal-footer">
+        <nav className="portal-bar" aria-label="Footer">
+          <PortalBrand />
+          {destinations}
+        </nav>
+      </footer>
+    </div>
   );
 }
 
