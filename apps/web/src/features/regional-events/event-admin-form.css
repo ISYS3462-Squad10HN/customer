@@ -1,20 +1,20 @@
+@import '../../shared/ui/stay-page.css';
+
 .event-admin-form {
-  max-inline-size: 37rem;
+  max-inline-size: 46rem;
+  margin-inline: auto;
 }
 
 .event-admin-form fieldset {
   display: grid;
   gap: var(--rs-space-4);
-  min-inline-size: 0;
-  padding: clamp(0.875rem, 3vw, 1.5rem);
-  border: 1px solid var(--rs-color-border);
-  border-radius: var(--rs-radius);
-  background: var(--rs-color-surface);
+  margin: 0;
 }
 
 .event-admin-form legend {
-  padding-inline: 0.4rem;
-  font-weight: 700;
+  float: left;
+  padding: 0;
+  font: 400 2rem / 1.15 var(--rs-display);
 }
 
 .event-admin-form__field {
@@ -37,29 +37,41 @@
   min-inline-size: 0;
 }
 
+.event-admin-form textarea {
+  resize: vertical;
+}
+
 .event-admin-form__conflict {
   display: grid;
   justify-items: start;
   gap: var(--rs-space-2);
 }
 
-.event-admin-form__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--rs-space-3);
+.event-admin-form .rs-stay-actions {
+  padding-block-start: var(--rs-space-4);
+  border-block-start: 1px solid var(--rs-line);
+  justify-content: space-between;
 }
 
-.event-admin-dialog {
-  box-sizing: border-box;
-  max-inline-size: min(32rem, calc(100% - 2rem));
-  padding: var(--rs-space-6);
-  border: 1px solid var(--rs-color-border);
-  border-radius: var(--rs-radius);
-  color: var(--rs-color-ink);
+.event-admin-form .rs-button--danger {
+  color: var(--rs-color-error);
   background: var(--rs-color-surface);
 }
 
-.event-admin-dialog h2 {
-  margin-block-start: 0;
-  overflow-wrap: anywhere;
+.event-admin-dialog {
+  max-inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: 90dvh;
+  overflow-y: auto;
+}
+
+.event-admin-dialog::backdrop {
+  background: #10283980;
+}
+
+.event-admin-dialog p {
+  color: var(--rs-color-muted);
+}
+
+.event-admin-dialog .rs-stay-actions {
+  justify-content: flex-end;
 }
