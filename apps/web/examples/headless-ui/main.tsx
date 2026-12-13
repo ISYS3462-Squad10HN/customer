@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { useDialog } from '../../src/shared/headless/useDialog';
 import { useMultiSelect } from '../../src/shared/headless/useMultiSelect';
 import '../../src/shared/ui/styles.css';
+import '../../src/shared/ui/stay-page.css';
 import './styles.css';
 
 const amenities = ['Wi-Fi', 'Kitchen', 'Parking'];
@@ -133,8 +134,8 @@ function ReviewFeedbackExample() {
 
 function HeadlessUiExamples() {
   return (
-    <main className="ui-examples">
-      <header>
+    <main className="rs-stay ui-examples">
+      <header className="rs-stay-heading">
         <h1>RoomScanner UI examples</h1>
         <p>Local examples with sample data.</p>
       </header>
