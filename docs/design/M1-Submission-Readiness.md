@@ -12,13 +12,28 @@ Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [C
 
 ## GitHub contribution evidence
 
-| Account | Recorded work |
+This index lists GitHub evidence from 20 November to 4 December 2026 at 18:00 ICT. Counts cover each member’s authored PRs merged into `main`, checked against GitHub. Reviews, issues and cross-squad contributions are separate evidence. The `mpe1903` Customer count includes the M1 design revert and re-land.
+
+| GitHub | Customer PRs | API Contract PRs | Authored example | Peer review example |
+|---|---:|---:|---|---|
+| `ncpz` | 5 | 1 | [Aligned the shared data model with the PMS proposal](https://github.com/ISYS3462-Squad10HN/customer/pull/73) | [Checked data ownership and checkout/refund flows](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6068922117) |
+| `Vinhle1710` | 10 | 6 | [Defined checkout quotes, price acceptance and booking recovery](https://github.com/ISYS3462-Squad10HN/api-contract/pull/10) | [Checked late outcome replay and local booking states](https://github.com/ISYS3462-Squad10HN/customer/pull/67#pullrequestreview-6133803548) |
+| `mpe1903` | 7 | 0 | [Mapped 40 REST operations and 10 Kafka exchanges to five services](https://github.com/ISYS3462-Squad10HN/customer/pull/37) | [Flagged the missing checkout quote currency](https://github.com/ISYS3462-Squad10HN/customer/pull/47#discussion_r4716513774) |
+| `khoile4058565` | 4 | 0 | [Linked feature flows to data records and wrote the walkthrough](https://github.com/ISYS3462-Squad10HN/customer/pull/52) | [Flagged missing Provider Portal links in two C4 diagrams](https://github.com/ISYS3462-Squad10HN/customer/pull/60#pullrequestreview-6133703559) |
+| `s4045608` | 3 | 0 | [Updated C4 diagrams for local Kafka and proposed PMS routes](https://github.com/ISYS3462-Squad10HN/customer/pull/69) | [Checked Hanoi booking recovery and outcome replay](https://github.com/ISYS3462-Squad10HN/customer/pull/67#pullrequestreview-6133833480) |
+
+This index is not the contribution declaration. The submitted declaration went through the private Canvas handoff and is not included in this change. [Customer #12](https://github.com/ISYS3462-Squad10HN/customer/issues/12) tracks verification of the exact copy in the final ZIP.
+
+### `mpe1903` substantive reviews
+
+| Area | Evidence |
 |---|---|
-| `ncpz` | [Repository setup](https://github.com/ISYS3462-Group10HN/customer/commit/7b091e2), [monorepo ADR](https://github.com/ISYS3462-Group10HN/customer/commit/2d8f4f2), [requirements review](https://github.com/ISYS3462-Group10HN/customer/commit/cabddff) |
-| `Vinhle1710` | [CP API and C4 baseline](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [M1 design alignment](https://github.com/ISYS3462-Group10HN/customer/pull/42) |
-| `mpe1903` | [Contract review and merge](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [API reference](https://github.com/ISYS3462-Group10HN/customer/pull/37) |
-| Lê Khôi (`khoile4058565`) | [Corrected his roster entry](https://github.com/ISYS3462-Group10HN/customer/commit/4a35442bc2550d425ff3605bd2fae16dac9ee400) and [added Trần Minh Phong's full name](https://github.com/ISYS3462-Group10HN/customer/commit/8a130409e426fd23f7f648f73a2690ea2f706330) in [the original design PR](https://github.com/ISYS3462-Group10HN/customer/pull/23). |
-| Trần Quốc Hùng (`s4045608`) | [Added his full name to the roster](https://github.com/ISYS3462-Group10HN/customer/commit/73858e4e4b1c45e422866f8e59463d7b156331ba) in [the original design PR](https://github.com/ISYS3462-Group10HN/customer/pull/23). |
+| Data stores | [Discovery stores and session Redis failure behaviour](https://github.com/ISYS3462-Squad10HN/customer/pull/42#pullrequestreview-6069015555) |
+| Architecture | [Commerce writes around Stripe and recovery after a lost reply](https://github.com/ISYS3462-Squad10HN/customer/pull/57#pullrequestreview-6133536474) |
+| Ratings | [Unavailable shard returns a retryable error instead of zero reviews](https://github.com/ISYS3462-Squad10HN/customer/pull/59#pullrequestreview-6133538027) |
+| Cancellation | [Cancel-before-create contract gap and corrected fixture](https://github.com/ISYS3462-Squad10HN/api-contract/pull/6#pullrequestreview-6133538786) |
+| Checkout | [Missing quote currency feedback](https://github.com/ISYS3462-Squad10HN/customer/pull/47#discussion_r4716513774) and [typed USD/KRW quotes](https://github.com/ISYS3462-Squad10HN/api-contract/pull/10) |
+| Technical report | [Independent review of the PMS route and pending outcomes](https://github.com/ISYS3462-Squad10HN/customer/pull/68#pullrequestreview-6148859872) |
 
 ## Board audit · 29 November 2026 snapshot
 
