@@ -108,6 +108,20 @@ test.each([
   },
 );
 
+test('a read-only detail does not assume an admin can favourite the event', () => {
+  const markup = renderToStaticMarkup(
+    <EventDetailView
+      state={{ status: 'ready', value: { event, isFavorite: null } }}
+      write="idle"
+      links={links}
+      retry={vi.fn()}
+      onChangeFavourite={vi.fn()}
+    />,
+  );
+  expect(markup).toContain(event.name);
+  expect(markup).not.toContain('<button');
+});
+
 test('sends the event ID for save and remove, and ignores activation while pending', () => {
   const onChangeFavourite = vi.fn();
   const activate = (write: FavouriteWrite, isFavorite: boolean) => {
@@ -134,4 +148,23 @@ test('sends the event ID for save and remove, and ignores activation while pendi
     [event.eventId, true],
     [event.eventId, false],
   ]);
+});
+
+test.each([
+  ['locked', 'View membership'],
+  ['missing', 'no longer available'],
+  ['signed-out', 'Sign in'],
+] as const)('hides stale detail after a %s response', (write, message) => {
+  const markup = renderToStaticMarkup(
+    <EventDetailView
+      state={{ status: 'ready', value: { event, isFavorite: false } }}
+      write={write}
+      links={links}
+      retry={vi.fn()}
+      onChangeFavourite={vi.fn()}
+    />,
+  );
+  expect(markup).toContain(message);
+  expect(markup).not.toContain(event.name);
+  expect(markup).not.toContain('Save to favourites');
 });

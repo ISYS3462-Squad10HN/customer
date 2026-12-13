@@ -15,6 +15,7 @@ import type {
   RegionalEventView,
 } from '../../src/features/regional-events/EventFavouriteViews';
 import { createFavouriteUpdates } from '../../src/features/regional-events/favouriteUpdates';
+import { requestFavourite } from '../../src/features/regional-events/favouriteRequest';
 import '../../src/app/styles.css';
 
 const events: readonly RegionalEventView[] = [
@@ -59,10 +60,12 @@ function FavouriteFixture() {
     () => new Set(),
   );
   const [premium, setPremium] = useState(true);
+  const [admin, setAdmin] = useState(false);
   const [read, setRead] = useState<'ready' | 'loading' | 'unavailable'>(
     'ready',
   );
   const [failWrite, setFailWrite] = useState(false);
+  const [expireOnSave, setExpireOnSave] = useState(false);
   const [updates] = useState(createFavouriteUpdates);
   const writes = useSyncExternalStore(updates.subscribe, updates.getSnapshot);
 
@@ -73,11 +76,32 @@ function FavouriteFixture() {
 
   async function changeFavourite(id: string, save: boolean) {
     if (!premium) return;
-    const confirmed = await updates.change(id, save, async () => {
-      setFailWrite(false);
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
-      if (failWrite) throw new Error('Simulated favourite update failure');
-    });
+    const confirmed = await updates.change(id, save, (signal) =>
+      requestFavourite(
+        async () => {
+          setFailWrite(false);
+          if (save) setExpireOnSave(false);
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
+          if (failWrite) return new Response(null, { status: 503 });
+          if (save && expireOnSave) return new Response(null, { status: 403 });
+          if (!save) return new Response(null, { status: 204 });
+          return Response.json({
+            favoriteId: crypto.randomUUID(),
+            eventId: id,
+            notificationStatus: 'SCHEDULED',
+            notifyAt: null,
+          });
+        },
+        id,
+        save,
+        signal,
+      ),
+    );
+    if (updates.getSnapshot().get(id) === 'locked') {
+      updates.reset();
+      setPremium(false);
+      return;
+    }
     if (!confirmed) return;
     setFavourites((current) => {
       const updated = new Set(current);
@@ -91,11 +115,11 @@ function FavouriteFixture() {
   const entries: EventListEntry[] = events
     .filter((candidate) => !onlyFavourites || favourites.has(candidate.eventId))
     .map((candidate) =>
-      premium
+      premium || admin
         ? {
             ...candidate,
             isLocked: false,
-            isFavorite: favourites.has(candidate.eventId),
+            isFavorite: premium && favourites.has(candidate.eventId),
           }
         : { eventId: candidate.eventId, isLocked: true },
     );
@@ -106,14 +130,17 @@ function FavouriteFixture() {
   }
   function detailState(): EventRead<{
     event: RegionalEventView;
-    isFavorite: boolean;
+    isFavorite: boolean | null;
   }> {
-    if (!premium) return { status: 'locked' };
+    if (!premium && !admin) return { status: 'locked' };
     if (read !== 'ready') return { status: read };
     if (!event) return { status: 'missing' };
     return {
       status: 'ready',
-      value: { event, isFavorite: favourites.has(event.eventId) },
+      value: {
+        event,
+        isFavorite: premium ? favourites.has(event.eventId) : null,
+      },
     };
   }
 
@@ -128,10 +155,26 @@ function FavouriteFixture() {
         <label className="rs-choice">
           <input
             type="checkbox"
+            checked={admin}
+            onChange={(e) => setAdmin(e.currentTarget.checked)}
+          />
+          Administrator access
+        </label>
+        <label className="rs-choice">
+          <input
+            type="checkbox"
             checked={failWrite}
             onChange={(e) => setFailWrite(e.currentTarget.checked)}
           />
           Fail the next favourite update
+        </label>
+        <label className="rs-choice">
+          <input
+            type="checkbox"
+            checked={expireOnSave}
+            onChange={(e) => setExpireOnSave(e.currentTarget.checked)}
+          />
+          Premium expires on the next save
         </label>
         <div
           style={{

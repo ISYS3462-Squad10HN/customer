@@ -21,7 +21,7 @@ export type EventListEntry =
   | (RegionalEventView & { isLocked: false; isFavorite: boolean });
 
 export type EventRead<T> =
-  | { status: 'loading' | 'unavailable' | 'locked' | 'missing' }
+  | { status: 'loading' | 'unavailable' | 'locked' | 'missing' | 'signed-out' }
   | { status: 'ready'; value: T };
 
 type Links = {
@@ -89,25 +89,32 @@ export function EventDetailView({
   retry,
   onChangeFavourite,
 }: {
-  state: EventRead<{ event: RegionalEventView; isFavorite: boolean }>;
+  // GET /events/{id} omits favourite state. Only expose a write after the
+  // signed-in Premium customer's saved state has also been established.
+  state: EventRead<{ event: RegionalEventView; isFavorite: boolean | null }>;
   links: Links;
   write: FavouriteWrite;
   retry: () => void;
   onChangeFavourite: (eventId: string, save: boolean) => void;
 }) {
-  if (state.status !== 'ready') {
+  const detail =
+    write === 'locked' || write === 'missing' || write === 'signed-out'
+      ? ({ status: write } as const)
+      : state;
+  if (detail.status !== 'ready') {
     return (
       <section className="portal-page">
         <h1>Regional event</h1>
         <EventLink links={links} href={links.events}>
           All events
         </EventLink>
-        <EventReadNotice status={state.status} retry={retry} />
+        <EventReadNotice status={detail.status} retry={retry} />
       </section>
     );
   }
 
-  const { event, isFavorite } = state.value;
+  const { event, isFavorite } = detail.value;
+  const canUpdate = typeof isFavorite === 'boolean';
   return (
     <section className="portal-page event-favourites">
       <h1>{event.name}</h1>
@@ -116,23 +123,27 @@ export function EventDetailView({
       </EventLink>
       <EventLocation event={event} />
       <p>{event.description}</p>
-      <button
-        type="button"
-        className="rs-button"
-        aria-disabled={write === 'pending'}
-        onClick={() => {
-          if (write !== 'pending')
-            onChangeFavourite(event.eventId, !isFavorite);
-        }}
-      >
-        {isFavorite ? 'Remove from favourites' : 'Save to favourites'}
-      </button>
-      <p role="status">
-        {write === 'pending' ? 'Updating favourite…' : null}
-        {write === 'saved' ? 'Event saved to favourites.' : null}
-        {write === 'removed' ? 'Event removed from favourites.' : null}
-      </p>
-      {write === 'failed' ? (
+      {canUpdate && (
+        <button
+          type="button"
+          className="rs-button"
+          aria-disabled={write === 'pending'}
+          onClick={() => {
+            if (write !== 'pending')
+              onChangeFavourite(event.eventId, !isFavorite);
+          }}
+        >
+          {isFavorite ? 'Remove from favourites' : 'Save to favourites'}
+        </button>
+      )}
+      {canUpdate && (
+        <p role="status">
+          {write === 'pending' ? 'Updating favourite…' : null}
+          {write === 'saved' ? 'Event saved to favourites.' : null}
+          {write === 'removed' ? 'Event removed from favourites.' : null}
+        </p>
+      )}
+      {canUpdate && write === 'failed' ? (
         <p className="rs-status rs-status--error" role="alert">
           The favourite could not be updated. Try again.
         </p>
@@ -149,6 +160,12 @@ function EventReadNotice({
   retry: () => void;
 }) {
   switch (status) {
+    case 'signed-out':
+      return (
+        <p role="alert">
+          Your session has ended. <a href="/sign-in">Sign in</a> to continue.
+        </p>
+      );
     case 'loading':
       return <p role="status">Loading regional events…</p>;
     case 'unavailable':

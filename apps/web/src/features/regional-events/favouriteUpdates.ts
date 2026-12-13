@@ -1,5 +1,7 @@
+import type { FavouriteRefusal } from './favouriteRequest';
+
 export type FavouriteWrite =
-  'idle' | 'pending' | 'saved' | 'removed' | 'failed';
+  'idle' | 'pending' | 'saved' | 'removed' | 'failed' | FavouriteRefusal;
 
 // One instance per signed-in session. Different events can update independently.
 export function createFavouriteUpdates() {
@@ -26,7 +28,7 @@ export function createFavouriteUpdates() {
     async change(
       eventId: string,
       save: boolean,
-      send: (signal: AbortSignal) => Promise<void>,
+      send: (signal: AbortSignal) => Promise<void | FavouriteRefusal>,
     ) {
       if (pending.has(eventId)) return false;
       const controller = new AbortController();
@@ -34,7 +36,8 @@ export function createFavouriteUpdates() {
       publish(new Map(writes).set(eventId, 'pending'));
       let result: FavouriteWrite = save ? 'saved' : 'removed';
       try {
-        await send(controller.signal);
+        const refusal = await send(controller.signal);
+        if (refusal) result = refusal;
       } catch {
         result = 'failed';
       }
@@ -42,7 +45,7 @@ export function createFavouriteUpdates() {
       if (controller.signal.aborted) return false;
       pending.delete(eventId);
       publish(new Map(writes).set(eventId, result));
-      return result !== 'failed';
+      return result === 'saved' || result === 'removed';
     },
   };
 }
