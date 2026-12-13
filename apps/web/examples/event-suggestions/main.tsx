@@ -36,9 +36,12 @@ const fixture: InboxNotification = {
 
 function EventSuggestionFixture() {
   const [result, setResult] = useState('2');
+  const { topProviders, ...event } = fixture;
   const notification = {
-    ...fixture,
-    topProviders: fixture.topProviders?.slice(0, Number(result)),
+    ...event,
+    ...(result === 'omitted'
+      ? {}
+      : { topProviders: topProviders?.slice(0, Number(result)) }),
   };
   const snapshot = result === 'empty' ? [] : [notification, notification];
 
@@ -59,6 +62,7 @@ function EventSuggestionFixture() {
             <option value="2">Two providers</option>
             <option value="1">One provider</option>
             <option value="0">No available providers</option>
+            <option value="omitted">Recommendations omitted</option>
             <option value="empty">Empty inbox</option>
           </select>
         </label>

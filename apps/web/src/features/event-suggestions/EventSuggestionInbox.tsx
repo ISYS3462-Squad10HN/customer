@@ -36,7 +36,7 @@ type EventSuggestion = {
   location: string;
   startDate?: string;
   searchHref: string;
-  providers: readonly SuggestedProvider[];
+  providers: InboxNotification['topProviders'];
 };
 
 const usd = new Intl.NumberFormat('en-US', {
@@ -83,7 +83,7 @@ export function EventSuggestionInbox({
       location: event.city + ', ' + event.country,
       startDate: event.startDate,
       searchHref: '/search?' + query,
-      providers: topProviders ?? [],
+      providers: topProviders,
     });
   }
 
@@ -108,9 +108,11 @@ export function EventSuggestionInbox({
                     <time dateTime={item.startDate}>{item.startDate}</time>
                   </p>
                 )}
-                {item.providers.length === 0 ? (
+                {!item.providers?.length ? (
                   <p className="event-suggestions__empty">
-                    No providers were available for these event dates.
+                    {item.providers === undefined
+                      ? 'This notification did not include recommendations.'
+                      : 'No providers were available for these event dates.'}
                   </p>
                 ) : (
                   <ul className="event-suggestions__providers">

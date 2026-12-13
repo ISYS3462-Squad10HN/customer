@@ -71,12 +71,27 @@ test('preserves provider order and omits absent ratings and logos', () => {
   expect(markup.match(/<img/g)).toHaveLength(1);
 });
 
+test('keeps the market link without assuming availability when the list is omitted', () => {
+  const { notificationId, type } = suggestion;
+  const markup = render([{ notificationId, type, event }]);
+  expect(markup).toContain(
+    'This notification did not include recommendations.',
+  );
+  expect(markup).not.toContain('No providers were available');
+  expect(markup).not.toContain('<h4>');
+  expect(markup).toContain(
+    'href="/search?city=Seoul&amp;country=KR&amp;cityCode=KR-SEL"',
+  );
+});
+
 test('keeps the city link when no providers were available', () => {
   const markup = render([{ ...suggestion, topProviders: [] }]);
   expect(markup).toContain(
     'No providers were available for these event dates.',
   );
   expect(markup).toContain('Search all accommodation in Seoul, KR');
+  expect(markup).not.toContain('did not include recommendations');
+  expect(markup).toContain('cityCode=KR-SEL');
   expect(markup).not.toContain('<h4>');
 });
 
