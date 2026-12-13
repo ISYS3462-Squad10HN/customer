@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { FormEvent, Ref } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { ProviderResults } from './ProviderResults';
@@ -225,6 +226,7 @@ export function openHomeSearch(
 
 export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
+  const shortcutPhoto = useRef<HTMLImageElement | null>(null);
   const citySelect = useRef<DestinationShortcut>(null);
 
   const [selected, setSelected] = useState(
@@ -232,7 +234,7 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   );
   const scene = selected.startsWith('KR-') ? 'seoul' : 'fuji';
   return (
-    <section className="discovery-home">
+    <section className="discovery-home rs-stay">
       <div className="discovery-hero">
         <div className="discovery-hero__content">
           <h1>
@@ -249,11 +251,28 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
                 : undefined
             }
             onSearch={(destination) => {
-              openHomeSearch(destination, navigate);
-              // City shortcuts can be a full screen below the form.
-              document.scrollingElement?.scrollTo({
-                top: 0,
-                behavior: 'instant',
+              const showResults = () => {
+                flushSync(() => openHomeSearch(destination, navigate));
+                document.scrollingElement?.scrollTo({
+                  top: 0,
+                  behavior: 'instant',
+                });
+              };
+              const photo = shortcutPhoto.current;
+              if (
+                !photo ||
+                !document.startViewTransition ||
+                !matchMedia(
+                  '(min-width: 641px) and (prefers-reduced-motion: no-preference)',
+                ).matches
+              ) {
+                showResults();
+                return;
+              }
+              photo.style.viewTransitionName = 'rs-city';
+              document.startViewTransition(() => {
+                photo.style.viewTransitionName = '';
+                showResults();
               });
             }}
           />
@@ -292,7 +311,12 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
               aria-label={
                 'Browse stays in ' + city + ' ' + countryName(country)
               }
-              onClick={() => citySelect.current?.browse(market)}
+              onClick={(event) => {
+                shortcutPhoto.current =
+                  event.currentTarget.querySelector('img');
+                citySelect.current?.browse(market);
+                shortcutPhoto.current = null;
+              }}
             >
               <img
                 src={photo + '-640.webp'}
@@ -342,7 +366,7 @@ function SearchResults({
     heading.current?.focus();
   }
   return (
-    <section className="discovery-search">
+    <section className="discovery-search rs-stay">
       <header className="discovery-search-header">
         {scene && (
           <img
@@ -398,7 +422,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
     parsed.criteria.checkInDate < localToday()
   ) {
     return (
-      <section className="discovery-search">
+      <section className="discovery-search rs-stay">
         <h1>Update your stay</h1>
         <p role="alert" className="rs-status rs-status--error">
           {pastStay}
@@ -410,7 +434,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   if (parsed.kind === 'valid')
     return <SearchResults criteria={parsed.criteria} navigate={navigate} />;
   return (
-    <section className="discovery-search">
+    <section className="discovery-search rs-stay">
       <h1>Search</h1>
       {parsed.kind === 'invalid' && (
         <p className="rs-status rs-status--error" role="alert">
