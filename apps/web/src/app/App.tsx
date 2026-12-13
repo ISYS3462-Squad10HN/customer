@@ -4,6 +4,7 @@ import {
   browserHref,
   followPortalLink,
   navigate,
+  skipToContent,
   subscribeToNavigation,
 } from './navigation';
 import {
@@ -181,7 +182,11 @@ export function PortalLayout({
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
   return (
     <>
-      <a className="portal-skip-link" href="#portal-content">
+      <a
+        className="portal-skip-link"
+        href="#portal-content"
+        onClick={skipToContent}
+      >
         Skip to main content
       </a>
       <header className="portal-header">
