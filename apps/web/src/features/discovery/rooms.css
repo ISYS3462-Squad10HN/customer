@@ -329,7 +329,7 @@
 .room-option,
 .room-booking,
 .room-photo {
-  border-radius: 1rem;
+  border-radius: var(--rs-radius-card);
 }
 .room-option {
   grid-template-columns: minmax(0, 18rem) minmax(0, 1fr) auto;
@@ -462,5 +462,55 @@
   }
   .room-heading button {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .room-gallery {
+    --photo-offset: 6%;
+  }
+  .room-gallery[data-direction='previous'] {
+    --photo-offset: -6%;
+  }
+  .room-detail .room-gallery .room-photo img,
+  .room-viewer[open] img {
+    animation: rs-slide-photo 0.38s var(--rs-ease) both;
+  }
+  .room-page .room-detail dialog.room-viewer[open] {
+    animation: rs-expand-photo var(--rs-motion-enter) var(--rs-ease) both;
+  }
+  .room-photo-controls button span {
+    transition: translate var(--rs-motion-quick) var(--rs-ease);
+  }
+  .previous-photo:is(:hover, :focus-visible) span {
+    translate: -3px;
+  }
+  .next-photo:is(:hover, :focus-visible) span {
+    translate: 3px;
+  }
+  .room-heading .stay-summary {
+    animation: unfold var(--rs-motion-enter) var(--rs-ease) both;
+  }
+}
+@keyframes rs-slide-photo {
+  from {
+    opacity: 0.5;
+    transform: translateX(var(--photo-offset)) scale(1.13);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes rs-expand-photo {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+    clip-path: inset(8% round 1rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 round 1rem);
   }
 }

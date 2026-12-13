@@ -39,11 +39,13 @@ export function RoomGallery({
   const photos = roomPhotos(room).filter((url) => !failed.includes(url));
   const active = index % Math.max(photos.length, 1);
   const src = photos[active];
+  const [direction, setDirection] = useState('next');
   function move(step: number) {
+    setDirection(step < 0 ? 'previous' : 'next');
     setIndex((active + step + photos.length) % photos.length);
   }
   return (
-    <div className="room-gallery">
+    <div className="room-gallery" data-direction={direction}>
       <div className="room-photo">
         {src ? (
           <img
@@ -116,7 +118,7 @@ export function RoomGallery({
                 Close
               </button>
             </div>
-            <img src={src} alt={room.roomName} />
+            <img key={src} src={src} alt={room.roomName} />
             <div className="viewer-footer">
               {photos.length > 1 && (
                 <button

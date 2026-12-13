@@ -161,7 +161,9 @@ export function ProviderSearchFeedback({
   if (state.kind === 'loading')
     return (
       <div className="search-loading">
-        <p role="status" tabIndex={-1} ref={resultsStatus}>Searching for rooms…</p>
+        <p role="status" tabIndex={-1} ref={resultsStatus}>
+          Searching for rooms…
+        </p>
         <div aria-hidden="true" />
         <div aria-hidden="true" />
       </div>
