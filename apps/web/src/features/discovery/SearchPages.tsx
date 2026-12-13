@@ -25,6 +25,14 @@ import {
   marketFor,
 } from './destinations';
 
+// Both local markets use UTC+9. Compare calendar dates, independent of the browser zone.
+function localToday() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(
+    new Date(),
+  );
+}
+const pastStay = 'Choose a check-in date of today or later.';
+
 const partyFields = [
   { name: 'adults', label: 'Adults', min: 1, max: 30 },
   { name: 'children', label: 'Children', min: 0, max: 30 },
@@ -106,13 +114,27 @@ function StayForm({
   onSearch: (href: string) => void;
   onCancel?: () => void;
 }) {
-  const [dateError, setDateError] = useState(false);
+  const [dateError, setDateError] = useState('');
+  const today = localToday();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = readStayForm(new FormData(event.currentTarget), initial);
+    if (
+      parsed.kind === 'valid' &&
+      parsed.criteria.checkInDate &&
+      parsed.criteria.checkInDate < localToday()
+    ) {
+      setDateError(pastStay);
+      event.currentTarget
+        .querySelector<HTMLInputElement>('[name=checkInDate]')
+        ?.focus();
+      return;
+    }
     setDateError(
       parsed.kind === 'invalid' &&
-        (parsed.field === 'checkInDate' || parsed.field === 'checkOutDate'),
+        (parsed.field === 'checkInDate' || parsed.field === 'checkOutDate')
+        ? 'Choose both dates and make check-out later than check-in.'
+        : '',
     );
     if (parsed.kind === 'invalid') {
       const field = event.currentTarget.elements.namedItem(parsed.field);
@@ -125,7 +147,7 @@ function StayForm({
     <form
       className="discovery-stay-form"
       onSubmit={submit}
-      onChange={() => setDateError(false)}
+      onChange={() => setDateError('')}
     >
       <div className="discovery-stay-form__fields">
         <DestinationPicker
@@ -139,8 +161,13 @@ function StayForm({
             className="rs-field"
             name="checkInDate"
             type="date"
+            min={today}
+            onInvalid={(event) => {
+              if (event.currentTarget.validity.rangeUnderflow)
+                setDateError(pastStay);
+            }}
             defaultValue={initial?.checkInDate}
-            aria-invalid={dateError || undefined}
+            aria-invalid={!!dateError || undefined}
             aria-describedby={dateError ? 'discovery-date-error' : undefined}
           />
         </label>
@@ -150,8 +177,13 @@ function StayForm({
             className="rs-field"
             name="checkOutDate"
             type="date"
+            min={today}
+            onInvalid={(event) => {
+              if (event.currentTarget.validity.rangeUnderflow)
+                setDateError(pastStay);
+            }}
             defaultValue={initial?.checkOutDate}
-            aria-invalid={dateError || undefined}
+            aria-invalid={!!dateError || undefined}
             aria-describedby={dateError ? 'discovery-date-error' : undefined}
           />
         </label>
@@ -163,7 +195,7 @@ function StayForm({
           className="rs-status rs-status--error"
           role="alert"
         >
-          Choose both dates and make check-out later than check-in.
+          {dateError}
         </p>
       )}
       <button className="rs-button rs-button--primary" type="submit">
@@ -360,6 +392,21 @@ function SearchResults({
 
 export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
+  if (
+    parsed.kind === 'valid' &&
+    parsed.criteria.checkInDate &&
+    parsed.criteria.checkInDate < localToday()
+  ) {
+    return (
+      <section className="discovery-search">
+        <h1>Update your stay</h1>
+        <p role="alert" className="rs-status rs-status--error">
+          {pastStay}
+        </p>
+        <StayForm key={href} initial={parsed.criteria} onSearch={navigate} />
+      </section>
+    );
+  }
   if (parsed.kind === 'valid')
     return <SearchResults criteria={parsed.criteria} navigate={navigate} />;
   return (
