@@ -21,6 +21,7 @@ See [Canvas Milestone 2](https://rmit.instructure.com/courses/181252/assignments
 | [Requirements coverage](Requirements-Coverage.md) | Requirement IDs and acceptance scenarios |
 | [Reviewed M1 C4 views](C4-Views.md) | Two container views and four component views submitted for M1 |
 | [M2 C4 views](M2-C4-Views.md) | Current architecture and Notification Service scaffold; no deployment evidence |
+| [M2 frontend page inventory](M2-Frontend-Page-Inventory.md) | Proposed page ownership, responsive handoffs and UX assessment evidence |
 | [Customer Portal data model](Customer-Data-Model.md) | Service-owned data, sharding, consistency and lifecycle |
 | [Squad integration model](Squad-Data-Model.md) | Logical records and references across the two portals |
 | [CP–PP integration decisions](CP-PP-Integration-Decisions.md) | Partner responsibilities, Kafka and service behaviour |

@@ -1,0 +1,348 @@
+@import '../../shared/ui/stay.css';
+
+html:has(.portal-main > :is(.discovery-home, .discovery-search, .room-page)) {
+  background: #fafaf6;
+}
+body:has(.portal-main > .discovery-home) {
+  container-type: inline-size;
+}
+
+.rs-stay {
+  --display: var(--rs-display);
+  --ease: var(--rs-ease);
+  --line: var(--rs-line);
+}
+.discovery-home {
+  --gutter: clamp(0.75rem, 4vw, 2rem);
+}
+.discovery-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: end;
+  margin-top: calc(-1 * clamp(1.5rem, 5vw, 3rem));
+  min-height: clamp(31rem, 63svh, 42rem);
+  color: white;
+}
+.discovery-hero__photo {
+  position: absolute;
+  inset: 0
+    min(calc((72rem - 100cqw) / 2 - var(--gutter)), calc(-1 * var(--gutter))) 0;
+  overflow: hidden;
+  z-index: -1;
+  background: #193d46;
+}
+.discovery-hero__photo img,
+.discovery-cities img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.discovery-hero__photo img {
+  object-position: 65% center;
+}
+.discovery-hero__photo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #071d30ae, #10243340 49%, transparent 78%),
+    linear-gradient(transparent 60%, #081e304d);
+}
+.discovery-hero__content {
+  min-width: 0;
+  padding-top: 3.5rem;
+}
+.discovery-home h1,
+.discovery-home h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 400 clamp(4rem, 6.8vw, 6.7rem)/0.95 var(--display);
+  letter-spacing: -0.016em;
+}
+.discovery-home em {
+  display: block;
+  color: #fff0d7;
+}
+.discovery-hero__content > p {
+  margin: 1.25rem 0 0;
+  font-size: clamp(1rem, 1.35vw, 1.1875rem);
+  text-wrap: balance;
+  max-width: 37rem;
+}
+.discovery-home .discovery-stay-form {
+  margin: clamp(2rem, 6vh, 4.5rem) 0 -3.25rem;
+}
+.discovery-home h2 {
+  margin: 7rem 0 1.6rem;
+  font-size: clamp(2.8rem, 4vw, 3.75rem);
+  letter-spacing: -0.025em;
+}
+.discovery-cities {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  padding-bottom: 2rem;
+}
+.discovery-cities button:focus-visible {
+  outline: 3px solid var(--rs-color-brand);
+  outline-offset: 0.25rem;
+}
+.discovery-cities button:focus-visible .city-arrow {
+  background: white;
+  color: var(--rs-color-brand);
+}
+.discovery-cities button {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 0;
+  border-radius: 1.25rem;
+  background: #183333;
+  color: white;
+  text-align: left;
+  cursor: pointer;
+  min-height: 14rem;
+  aspect-ratio: 1.4;
+  width: 100%;
+  padding: clamp(1.2rem, 2.3vw, 2rem);
+  font: 400 clamp(3rem, 4.5vw, 4.25rem)/1 var(--display);
+}
+.discovery-cities img {
+  z-index: -2;
+  object-position: center top;
+}
+.discovery-cities button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg, #001c29d9, transparent 65%);
+}
+.discovery-cities small {
+  display: block;
+  font: 500 1rem/1.6 var(--rs-font);
+  margin-top: 0.25rem;
+}
+.city-arrow {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  border: 1px solid #fffc;
+}
+.city-arrow::before {
+  content: '';
+  width: 1.4rem;
+  height: 1.4rem;
+  background: currentColor;
+  mask: url('./icons/arrow-up-right.svg') center/contain no-repeat;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .discovery-cities img {
+      animation: reveal-city linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+  }
+  .discovery-hero__photo img {
+    animation: arrival 1.6s var(--ease) both;
+  }
+  .discovery-hero h1,
+  .discovery-hero h1 em,
+  .discovery-hero__content > p {
+    animation: unfold 0.72s var(--ease) both;
+  }
+  .discovery-hero h1 em {
+    animation-delay: 0.09s;
+  }
+  .discovery-hero__content > p {
+    animation-delay: 0.16s;
+  }
+  .discovery-cities img,
+  .room-photo img,
+  .property-photo img {
+    transition: transform 0.65s var(--ease);
+  }
+  .city-arrow,
+  .discovery-cities button {
+    transition:
+      transform 0.22s var(--ease),
+      color 0.2s,
+      background-color 0.2s,
+      box-shadow 0.2s;
+  }
+  .discovery-cities button:is(:hover, :focus-visible) {
+    transform: translateY(-3px);
+  }
+  .discovery-cities button:is(:hover, :focus-visible) .city-arrow {
+    background: white;
+    color: #143837;
+    transform: rotate(45deg);
+  }
+  .discovery-cities button:is(:hover, :focus-visible) img,
+  .room-option:hover img,
+  .discovery-provider:hover .property-photo img {
+    transform: scale(1.04);
+  }
+  :is(.discovery-home, .discovery-search, .room-page)
+    :is(
+      dialog[open],
+      :popover-open,
+      .room-detail,
+      .discovery-provider,
+      .room-option,
+      .discovery-search .discovery-stay-form
+    ) {
+    animation: unfold var(--rs-motion-enter) var(--ease) both;
+  }
+  .discovery-provider:nth-child(2),
+  .room-option:nth-child(2) {
+    animation-delay: 0.05s;
+  }
+  .discovery-provider:nth-child(3) {
+    animation-delay: 0.1s;
+  }
+  .room-detail .room-photo img {
+    animation: arrival 0.55s var(--ease);
+  }
+}
+@keyframes reveal-city {
+  from {
+    scale: 1.1;
+    translate: 0 3%;
+  }
+  to {
+    scale: 1;
+    translate: 0 0;
+  }
+}
+@keyframes unfold {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+@keyframes arrival {
+  from {
+    transform: scale(1.055);
+    opacity: 0.55;
+  }
+}
+@media (max-width: 62rem) {
+  .discovery-cities {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .discovery-hero__content {
+    padding-top: 4rem;
+  }
+  .discovery-home .discovery-stay-form {
+    margin-bottom: -6rem;
+  }
+  .discovery-home h2 {
+    margin-top: 9rem;
+  }
+  .discovery-hero__photo img {
+    object-position: 75% center;
+  }
+}
+@media (max-width: 40rem) {
+  .discovery-hero {
+    min-height: 0;
+  }
+  .discovery-hero__content {
+    padding-top: 7.25rem;
+  }
+  .discovery-hero__photo {
+    bottom: 13rem;
+  }
+  .discovery-hero__photo::after {
+    background: linear-gradient(0deg, #061e30de, #081f3670 65%, #0c223015);
+  }
+  .discovery-home h1 {
+    font-size: clamp(2rem, 11.5vw, 4.5rem);
+  }
+  .discovery-hero__content > p {
+    margin-top: 1rem;
+    max-width: 24rem;
+  }
+  .discovery-home .discovery-stay-form {
+    margin: 1.75rem 0 0;
+  }
+  .discovery-home h2 {
+    margin-top: 2.75rem;
+  }
+  .discovery-cities {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+}
+
+/* The clicked skyline travels into the results banner. The mobile layout uses a title reveal. */
+@media (prefers-reduced-motion: no-preference) {
+  .discovery-search-header h1 em {
+    display: inline-block;
+    animation: rs-city-title var(--rs-motion-scene) var(--rs-ease) both;
+  }
+  .discovery-filter-actions .rs-button--primary:hover {
+    box-shadow: 0 4px 14px #09564f30;
+  }
+  .rs-stay dialog[open]::backdrop {
+    animation: rs-dim var(--rs-motion-enter) ease-out both;
+  }
+  .discovery-cities button:is(:hover, :focus-visible) .city-arrow::before {
+    animation: rs-depart 0.42s var(--rs-ease);
+  }
+  @media (min-width: 641px) {
+    .search-scene {
+      view-transition-name: rs-city;
+    }
+    ::view-transition-group(rs-city) {
+      animation-duration: 520ms;
+      animation-timing-function: cubic-bezier(0.2, 0.75, 0.25, 1);
+    }
+    ::view-transition-image-pair(rs-city) {
+      overflow: clip;
+      border-radius: 1.25rem;
+    }
+    ::view-transition-old(rs-city),
+    ::view-transition-new(rs-city) {
+      height: 100%;
+      width: 100%;
+      object-fit: cover;
+    }
+  }
+}
+@keyframes rs-dim {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rs-city-title {
+  from {
+    opacity: 0;
+    translate: 0 0.16em;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(-10%);
+  }
+}
+@keyframes rs-depart {
+  45% {
+    opacity: 0;
+    translate: 50% -50%;
+  }
+  46% {
+    opacity: 0;
+    translate: -50% 50%;
+  }
+}

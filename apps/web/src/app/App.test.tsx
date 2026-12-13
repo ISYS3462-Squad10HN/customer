@@ -1,6 +1,9 @@
+import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { App } from './App';
+import { App, PortalLayout } from './App';
+import { matchPortalRoute, primaryNavigation } from './routes';
+import type { PortalSession } from './routes';
 
 test('renders the portal landmark and title', () => {
   const markup = renderToStaticMarkup(<App />);
@@ -8,4 +11,107 @@ test('renders the portal landmark and title', () => {
   expect(markup).toContain('<main');
   expect(markup).toContain('<h1>Customer Portal</h1>');
   expect(markup).toContain('Japan and South Korea');
+});
+
+test('renders a keyboard skip link and the five shared navigation destinations', () => {
+  const markup = renderToStaticMarkup(<App />);
+  expect(markup).toContain('href="#portal-content"');
+  expect(markup).toContain(
+    '<main class="portal-main" id="portal-content" tabindex="-1">',
+  );
+  expect(markup).toContain('aria-label="Primary"');
+  for (const link of primaryNavigation)
+    expect(markup).toContain(`href="${link.href}"`);
+});
+
+const customer: PortalSession = {
+  status: 'signed-in',
+  admin: false,
+  premium: false,
+};
+const admin: PortalSession = { ...customer, admin: true };
+
+function renderPage(
+  href: string,
+  props: ComponentProps<typeof PortalLayout> = { href },
+) {
+  const path = href.split('?')[0] ?? '/';
+  return renderToStaticMarkup(
+    <PortalLayout {...props} href={href} route={matchPortalRoute(path)} />,
+  );
+}
+
+test('mounts the registered Discovery view with the original filter URL', () => {
+  const href = '/search?cityCode=KR-SEL&rooms=2';
+  const markup = renderPage(href, {
+    href,
+    pages: { search: ({ href }) => <h1>{href}</h1> },
+  });
+  expect(markup).toContain('href="/search" aria-current="page"');
+  expect(markup).toContain('<h1>/search?cityCode=KR-SEL&amp;rooms=2</h1>');
+});
+
+test('marks the parent navigation destination for a detail route', () => {
+  const markup = renderPage('/providers/p/rooms/r?cityCode=KR-SEL');
+  expect(markup).toContain('href="/search" aria-current="location"');
+  expect(markup).toContain('<h1>Room details</h1>');
+});
+
+test('renders a friendly missing-page state', () => {
+  expect(renderPage('/not-a-route')).toContain('<h1>Page not found</h1>');
+});
+
+test('offers an encoded sign-in return to a protected order', () => {
+  const markup = renderPage('/trips/order-2?source=inbox');
+  expect(markup).toContain(
+    'href="/sign-in?returnTo=%2Ftrips%2Forder-2%3Fsource%3Dinbox"',
+  );
+});
+
+test('renders session loading and a retry action for an unavailable session', () => {
+  const href = '/trips';
+  expect(renderPage(href, { href, session: { status: 'checking' } })).toContain(
+    'role="status">Checking your session',
+  );
+  expect(
+    renderPage(href, {
+      href,
+      session: { status: 'unavailable' },
+      retrySession: () => undefined,
+    }),
+  ).toContain('>Retry session check</button>');
+});
+
+test('shows admin destinations and content only to authorized accounts', () => {
+  const href = '/admin/events';
+  const pages = { adminEvents: () => <h1>Admin events view</h1> };
+  expect(renderPage(href, { href, session: customer, pages })).toContain(
+    'Access denied',
+  );
+  expect(renderPage(href, { href, session: customer, pages })).not.toContain(
+    'Admin events view',
+  );
+  expect(renderPage(href, { href, session: admin, pages })).toContain(
+    'Admin events view',
+  );
+  expect(
+    renderPage('/account', { href: '/account', session: customer }),
+  ).not.toContain('href="/admin/events"');
+  expect(
+    renderPage('/account', { href: '/account', session: admin }),
+  ).toContain('href="/admin/events"');
+});
+
+test('links from a locked event page to membership without blocking regular Inbox access', () => {
+  const href = '/events/event-2';
+  expect(renderPage(href, { href, session: customer })).toContain(
+    'href="/account/premium"',
+  );
+  expect(
+    renderPage('/inbox', {
+      href: '/inbox',
+      session: customer,
+      pages: { inbox: () => <h1>Booking updates</h1> },
+    }),
+  ).toContain('Booking updates');
 });
