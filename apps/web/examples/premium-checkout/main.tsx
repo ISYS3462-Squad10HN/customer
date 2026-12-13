@@ -4,7 +4,7 @@ import { PremiumMembership } from '../../src/features/premium/PremiumMembership'
 import { createPremiumCheckout } from '../../src/features/premium/premiumCheckout';
 import type { ComponentProps } from 'react';
 import type { Membership } from '../../src/features/premium/membership';
-import '../../src/app/styles.css';
+import { StayPreview } from '../StayPreview';
 
 const standard: Membership = {
   tier: 'STANDARD',
@@ -56,10 +56,10 @@ function CheckoutFixture() {
   }
 
   return (
-    <main className="portal-main">
-      <p className="portal__brand">RoomScanner</p>
-      <h1>Membership</h1>
-      <p>Local fixture with simulated payment outcomes.</p>
+    <StayPreview label="Local fixture with simulated payment outcomes.">
+      <header className="rs-stay-heading" data-scene="tokyo">
+        <h1>Membership</h1>
+      </header>
 
       <PremiumMembership
         account={account}
@@ -74,9 +74,9 @@ function CheckoutFixture() {
         }}
       />
 
-      <fieldset>
+      <fieldset className="stay-preview__controls">
         <legend>Fixture controls</legend>
-        <div className="premium-membership__actions">
+        <div className="rs-stay-actions">
           <button
             className="rs-button"
             type="button"
@@ -117,7 +117,7 @@ function CheckoutFixture() {
           Advance to exact expiry
         </label>
       </fieldset>
-    </main>
+    </StayPreview>
   );
 }
 

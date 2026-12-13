@@ -1,0 +1,140 @@
+@import './stay.css';
+
+/* Page patterns for features that opt in to the Home theme. */
+.rs-stay-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-4);
+  margin-block-end: var(--rs-space-6);
+  padding-block-end: var(--rs-space-4);
+  border-block-end: 1px solid var(--rs-line);
+  overflow-wrap: anywhere;
+}
+
+.rs-stay .rs-stay-heading h1 {
+  margin: 0;
+  font: 400 clamp(2.2rem, 10vw, 3rem) / 1.05 var(--rs-display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.rs-stay-heading h1 em {
+  color: var(--rs-color-brand);
+}
+
+.rs-stay .rs-stay-heading .rs-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rs-color-surface);
+  border-color: var(--rs-line);
+  color: var(--rs-color-ink);
+}
+
+.rs-stay-heading .rs-button:hover {
+  color: var(--rs-color-brand);
+  text-decoration: underline;
+}
+
+@media (min-width: 40.01rem) {
+  .rs-stay-heading {
+    position: relative;
+    isolation: isolate;
+    min-block-size: 6rem;
+    padding: clamp(1rem, 2.5vw, 2rem);
+    border: 0;
+    border-radius: 1.25rem;
+    background: #eef2ea;
+  }
+
+  .rs-stay-heading::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 0 auto;
+    inline-size: min(55%, 40rem);
+    background: var(--scene, none) center / cover;
+    border-radius: inherit;
+    mask-image: linear-gradient(to right, transparent 6%, black 84%);
+  }
+
+  .rs-stay-heading[data-scene='seoul'] {
+    --scene: url('/discovery/destinations/seoul-640.webp');
+  }
+
+  .rs-stay-heading[data-scene='tokyo'] {
+    --scene: url('/discovery/destinations/tokyo-640.webp');
+  }
+
+  .rs-stay .rs-stay-heading h1 {
+    max-inline-size: 56%;
+    font-size: clamp(2.8rem, 5vw, 4.5rem);
+  }
+
+  .rs-stay-heading .rs-button {
+    box-shadow: 0 3px 15px #1637311c;
+  }
+}
+
+.rs-stay-panel {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  background: var(--rs-color-surface);
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-card);
+  overflow-wrap: anywhere;
+}
+
+.rs-stay .rs-stay-title {
+  margin: 0;
+  font: 400 clamp(1.8rem, 3vw, 2.25rem) / 1.15 var(--rs-display);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.rs-stay-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rs-space-3);
+}
+
+.rs-stay-content :is(.rs-button, .rs-field) {
+  max-inline-size: 100%;
+  min-block-size: 2.75rem;
+  overflow-wrap: anywhere;
+}
+
+.rs-stay-content .rs-button:is(:disabled, [aria-disabled='true']) {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.rs-stay-content .rs-field {
+  border-color: #778d8b;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.rs-stay-content .rs-field[aria-invalid='true'] {
+  border-color: var(--rs-color-error);
+}
+
+.rs-stay-content .rs-status {
+  border-radius: var(--rs-radius-control);
+}
+
+.rs-stay-content :is(.rs-button, .rs-field):focus-visible {
+  outline: var(--rs-focus-ring);
+  outline-offset: 3px;
+}
+
+@media (max-width: 26rem) {
+  .rs-stay-actions .rs-button {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}

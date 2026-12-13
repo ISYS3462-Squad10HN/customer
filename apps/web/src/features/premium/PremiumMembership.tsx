@@ -104,9 +104,12 @@ export function PremiumMembership({
     : paymentMessages[checkout];
 
   return (
-    <section className="premium-membership" aria-label="Premium membership">
+    <section
+      className="rs-stay rs-stay-content rs-stay-panel premium-membership"
+      aria-label="Premium membership"
+    >
       <header>
-        <h2>Premium membership</h2>
+        <h2 className="rs-stay-title">Premium membership</h2>
         <p>USD 100 for one year. No automatic renewal.</p>
       </header>
 
@@ -144,7 +147,7 @@ export function PremiumMembership({
         )}
       </div>
 
-      <div className="premium-membership__actions">
+      <div className="rs-stay-actions">
         {membership?.tier !== 'Premium' && (
           <button
             className="rs-button rs-button--primary"
