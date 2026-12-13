@@ -22,7 +22,7 @@ function Result({ title, children }: { title: string; children: ReactNode }) {
     heading.current?.focus();
   }, []);
   return (
-    <section className="portal-page registration-result">
+    <section className="portal-page rs-stay registration-result">
       <h1 ref={heading} tabIndex={-1}>
         {title}
       </h1>
@@ -69,7 +69,7 @@ export function ActivationView({ flow }: { flow: ActivationFlow }) {
   const activating = state.status === 'activating';
   const message = state.status === 'ready' ? state.message : undefined;
   return (
-    <section className="portal-page registration-result">
+    <section className="portal-page rs-stay registration-result">
       <h1>Activate account</h1>
       <p>Activate your account to start signing in.</p>
       {message && (

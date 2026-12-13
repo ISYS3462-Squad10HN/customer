@@ -1,3 +1,24 @@
+@import '../../shared/ui/stay.css';
+
+.rs-stay.portal-page h1 {
+  font-family: var(--rs-display);
+  font-size: clamp(2.4rem, 4.5vw, 3.4rem);
+  line-height: 1.05;
+  letter-spacing: -0.016em;
+  margin-block: var(--rs-space-6) var(--rs-space-4);
+}
+
+.rs-stay .registration {
+  display: grid;
+  gap: var(--rs-space-4);
+  max-inline-size: 34rem;
+  margin-block-start: var(--rs-space-6);
+  padding: clamp(1.25rem, 3vw, 2rem);
+  background: var(--rs-color-surface);
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-card);
+}
+
 .registration {
   display: grid;
   gap: var(--rs-space-4);

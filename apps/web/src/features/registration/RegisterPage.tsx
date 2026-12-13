@@ -143,7 +143,7 @@ export function RegistrationForm({
   }, [state]);
 
   return (
-    <section className="portal-page">
+    <section className="portal-page rs-stay">
       <h1>Create account</h1>
       <p>
         Already registered? <SignInLink>Sign in</SignInLink>
@@ -257,7 +257,7 @@ export function RegistrationCreated({
     heading.current?.focus();
   }, []);
   return (
-    <section className="portal-page registration-result">
+    <section className="portal-page rs-stay registration-result">
       <h1 ref={heading} tabIndex={-1}>
         {emailSent ? 'Check your email' : 'Account created'}
       </h1>
