@@ -12,7 +12,11 @@ export type EventWrite = EventMarket & {
   endDate: string;
 };
 
-type ParsedEvent = { event: EventWrite } | { error: string };
+export type EventFormError = {
+  field: 'name' | 'description' | 'cityCode' | 'startDate' | 'endDate';
+  error: string;
+};
+type ParsedEvent = { event: EventWrite } | EventFormError;
 
 function readText(fields: FormData, name: string) {
   const value = fields.get(name);
@@ -39,14 +43,29 @@ export function readEventForm(
   const endDate = readText(fields, 'endDate');
 
   if (!name || [...name].length > 200)
-    return { error: 'Enter an event name of up to 200 characters.' };
+    return {
+      field: 'name',
+      error: 'Enter an event name of up to 200 characters.',
+    };
   if ([...description].length > 4000)
-    return { error: 'Use at most 4,000 characters for the description.' };
-  if (!market) return { error: 'Select a market from the event catalogue.' };
-  if (!validDate(startDate) || !validDate(endDate))
-    return { error: 'Enter valid start and end dates.' };
+    return {
+      field: 'description',
+      error: 'Use at most 4,000 characters for the description.',
+    };
+  if (!market)
+    return {
+      field: 'cityCode',
+      error: 'Select a market from the event catalogue.',
+    };
+  if (!validDate(startDate))
+    return { field: 'startDate', error: 'Enter a valid start date.' };
+  if (!validDate(endDate))
+    return { field: 'endDate', error: 'Enter a valid end date.' };
   if (startDate > endDate)
-    return { error: 'The end date must be on or after the start date.' };
+    return {
+      field: 'endDate',
+      error: 'The end date must be on or after the start date.',
+    };
 
   const { city, country, timeZone } = market;
   return {
