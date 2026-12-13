@@ -29,7 +29,7 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.25rem 1.5rem;
+  gap: var(--rs-space-2) 1.5rem;
   padding-block: 0.5rem;
 }
 
@@ -46,9 +46,26 @@ body {
 }
 
 .portal-brand a {
+  flex-wrap: wrap;
+  gap: var(--rs-space-2);
   color: var(--rs-color-brand);
   font-weight: 750;
   font-size: 1.125rem;
+}
+
+/* Show the symbol above the PNG's wordmark and keep the name as live text. */
+.portal-brand__mark {
+  flex: none;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  overflow: hidden;
+}
+
+.portal-brand__mark img {
+  display: block;
+  inline-size: 190%;
+  block-size: auto;
+  transform: translate(-26%, -14%);
 }
 
 .portal-nav ul {
@@ -134,18 +151,13 @@ body {
 }
 
 @media (max-width: 38.75rem) {
-  .portal-header__inner {
-    display: block;
+  .portal-nav {
+    inline-size: 100%;
   }
 
-  .portal-brand a {
-    inline-size: max-content;
-    max-inline-size: 100%;
-  }
-
-  .portal-nav ul {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.25rem), 1fr));
+  .portal-nav li {
+    flex: 1 0 auto;
+    min-inline-size: 2.75rem;
   }
 
   .portal-nav a {

@@ -1,6 +1,8 @@
-import type { ComponentProps } from 'react';
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { App, PortalLayout } from './App';
 import { matchPortalRoute, primaryNavigation } from './routes';
 import type { PortalSession } from './routes';
@@ -40,6 +42,42 @@ function renderPage(
     <PortalLayout {...props} href={href} route={matchPortalRoute(path)} />,
   );
 }
+
+test.each(['/search', '/account'])(
+  'activating the shared logo from %s opens Home and moves focus to main',
+  async (href) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const originalTitle = document.title;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      history.replaceState(null, '', href);
+      const session = href === '/account' ? customer : undefined;
+      await act(() => root.render(<App session={session} />));
+      const brand =
+        host.querySelector<HTMLAnchorElement>('header a[href="/"]')!;
+      expect(brand.getAttribute('aria-label')).toBe('RoomScanner home');
+      expect(brand.textContent).toBe('RoomScanner');
+      const logo = brand.querySelector('img')!;
+      expect(logo.getAttribute('src')).toBe(
+        '/roomscanner-logo-transparent.png',
+      );
+      expect(logo.alt).toBe('');
+
+      brand.focus();
+      await act(() => logo.click());
+      expect(location.pathname).toBe('/');
+      expect(document.activeElement).toBe(host.querySelector('main'));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      history.replaceState(null, '', '/');
+      document.title = originalTitle;
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test('mounts the registered Discovery view with the original filter URL', () => {
   const href = '/search?cityCode=KR-SEL&rooms=2';

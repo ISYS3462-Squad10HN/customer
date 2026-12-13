@@ -30,9 +30,21 @@ type AppProps = {
   retrySession?: () => void;
 };
 
-function PortalLink({ href, children }: { href: string; children: ReactNode }) {
+function PortalLink({
+  href,
+  label,
+  children,
+}: {
+  href: string;
+  label?: string;
+  children: ReactNode;
+}) {
   return (
-    <a href={href} onClick={(event) => followPortalLink(event, href)}>
+    <a
+      href={href}
+      aria-label={label}
+      onClick={(event) => followPortalLink(event, href)}
+    >
       {children}
     </a>
   );
@@ -192,7 +204,17 @@ export function PortalLayout({
       <header className="portal-header">
         <div className="portal-header__inner">
           <div className="portal-brand">
-            <PortalLink href="/">RoomScanner</PortalLink>
+            <PortalLink href="/" label="RoomScanner home">
+              <span className="portal-brand__mark">
+                <img
+                  src="/roomscanner-logo-transparent.png"
+                  width="76"
+                  height="76"
+                  alt=""
+                />
+              </span>
+              RoomScanner
+            </PortalLink>
           </div>
           <nav className="portal-nav" aria-label="Primary">
             <ul>
