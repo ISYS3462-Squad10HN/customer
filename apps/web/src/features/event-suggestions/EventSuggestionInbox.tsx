@@ -88,16 +88,19 @@ export function EventSuggestionInbox({
   }
 
   return (
-    <section className="event-suggestions" aria-label="Event suggestions">
-      <h2>Event suggestions</h2>
+    <section
+      className="rs-stay rs-stay-content event-suggestions"
+      aria-label="Event suggestions"
+    >
+      <h2 className="rs-stay-title">Event suggestions</h2>
       {suggestions.size === 0 ? (
-        <p>No event suggestions yet.</p>
+        <p className="rs-status">No event suggestions yet.</p>
       ) : (
         <ul className="event-suggestions__list">
           {[...suggestions].map(([id, item]) => (
             <li key={id}>
-              <article className="event-suggestions__item">
-                <h3>{item.eventName}</h3>
+              <article className="rs-stay-panel event-suggestions__item">
+                <h3 className="rs-stay-title">{item.eventName}</h3>
                 <p>{item.location}</p>
                 {item.startDate && (
                   <p>
@@ -130,7 +133,9 @@ export function EventSuggestionInbox({
                             {provider.accommodationProviderName} ·{' '}
                             {providerTypes[provider.type]}
                           </p>
-                          <p>{usd.format(provider.pricePerNight)} per night</p>
+                          <p className="event-suggestions__price">
+                            {usd.format(provider.pricePerNight)} per night
+                          </p>
                           {provider.overallRating !== null && (
                             <p>
                               Overall rating {provider.overallRating} out of 5
@@ -141,7 +146,10 @@ export function EventSuggestionInbox({
                     })}
                   </ul>
                 )}
-                <a className="event-suggestions__search" href={item.searchHref}>
+                <a
+                  className="rs-button rs-button--primary event-suggestions__search"
+                  href={item.searchHref}
+                >
                   Search all accommodation in {item.location}
                 </a>
               </article>

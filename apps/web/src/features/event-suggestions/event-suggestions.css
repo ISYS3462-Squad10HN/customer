@@ -1,60 +1,72 @@
-.event-suggestions {
-  max-inline-size: 48rem;
+@import '../../shared/ui/stay-page.css';
+
+.event-suggestions .rs-stay-title {
+  margin-block-end: var(--rs-space-3);
 }
 
-.event-suggestions h2,
-.event-suggestions h3,
 .event-suggestions h4,
 .event-suggestions p {
-  margin-block: 0;
+  margin: 0;
 }
 
 .event-suggestions__list,
 .event-suggestions__providers {
   display: grid;
-  gap: 0.875rem;
+  gap: var(--rs-space-4);
   padding: 0;
   list-style: none;
 }
 
-.event-suggestions__item {
-  padding: clamp(1rem, 4vw, 1.75rem);
-  border: 1px solid #b9cec8;
-  border-radius: 0.75rem;
-  background: #fff;
-  overflow-wrap: anywhere;
+.event-suggestions__item > p {
+  color: var(--rs-color-muted);
+}
+
+.event-suggestions__item h3 {
+  color: var(--rs-color-brand);
 }
 
 .event-suggestions__providers {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  margin-block: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  margin-block: var(--rs-space-6);
 }
 
 .event-suggestions__providers li {
-  padding: 0.875rem;
-  border-radius: 0.5rem;
-  background: #eff5f4;
+  padding: var(--rs-space-4);
+  border-radius: var(--rs-radius-control);
+  background: var(--rs-page);
 }
 
 .event-suggestions__providers img {
   display: block;
-  margin-block-end: 0.5rem;
+  margin-block-end: var(--rs-space-2);
   object-fit: contain;
 }
 
+.event-suggestions h4 {
+  font: 400 1.75rem / 1.15 var(--rs-display);
+}
+
+.event-suggestions__providers p {
+  margin-block-start: var(--rs-space-1);
+  color: var(--rs-color-muted);
+  font-size: var(--rs-text-small);
+}
+
+.event-suggestions__providers .event-suggestions__price {
+  margin-block-start: var(--rs-space-4);
+  font-size: 1.125rem;
+  font-weight: 650;
+  color: var(--rs-color-ink);
+}
+
 .event-suggestions__empty {
-  padding-block: 0.875rem;
+  padding-block: var(--rs-space-4);
 }
 
 .event-suggestions__search {
-  display: inline-block;
-  padding-block: 0.35rem;
-  color: #23584e;
-  font-weight: 700;
-  text-underline-offset: 0.2em;
-}
-
-.event-suggestions__search:focus-visible {
-  outline: 2px solid #15283c;
-  outline-offset: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.4;
 }

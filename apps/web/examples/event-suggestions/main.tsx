@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EventSuggestionInbox } from '../../src/features/event-suggestions/EventSuggestionInbox';
 import type { InboxNotification } from '../../src/features/event-suggestions/EventSuggestionInbox';
-import '../../src/app/styles.css';
+import { StayPreview } from '../StayPreview';
 
 const fixture: InboxNotification = {
   notificationId: '0194e08c-8a21-7bd0-8c15-1e33cb4d2001',
@@ -36,24 +36,34 @@ const fixture: InboxNotification = {
 
 function EventSuggestionFixture() {
   const [result, setResult] = useState('2');
-  const notification = { ...fixture, topProviders: fixture.topProviders?.slice(0, Number(result)) };
+  const notification = {
+    ...fixture,
+    topProviders: fixture.topProviders?.slice(0, Number(result)),
+  };
   const snapshot = result === 'empty' ? [] : [notification, notification];
 
   return (
-    <main className="portal">
-      <p className="portal__brand">RoomScanner</p>
-      <h1>Inbox</h1>
-      <label>
-        Fixture results{' '}
-        <select value={result} onChange={(event) => setResult(event.currentTarget.value)}>
-          <option value="2">Two providers</option>
-          <option value="1">One provider</option>
-          <option value="0">No available providers</option>
-          <option value="empty">Empty inbox</option>
-        </select>
-      </label>
+    <StayPreview label="Local inbox preview">
+      <header className="rs-stay-heading" data-scene="seoul">
+        <h1>Inbox</h1>
+      </header>
       <EventSuggestionInbox notifications={snapshot} />
-    </main>
+      <div className="stay-preview__controls">
+        <label className="rs-stay-actions">
+          Fixture results{' '}
+          <select
+            className="rs-field"
+            value={result}
+            onChange={(event) => setResult(event.currentTarget.value)}
+          >
+            <option value="2">Two providers</option>
+            <option value="1">One provider</option>
+            <option value="0">No available providers</option>
+            <option value="empty">Empty inbox</option>
+          </select>
+        </label>
+      </div>
+    </StayPreview>
   );
 }
 
