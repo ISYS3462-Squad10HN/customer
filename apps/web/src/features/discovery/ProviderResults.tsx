@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { featuredCities, marketFor } from './destinations';
 import { followPortalLink } from '../../app/navigation';
 import {
@@ -6,9 +6,8 @@ import {
   searchParams,
   type SearchCriteria,
 } from './searchCriteria';
-import { watchProviderSearch } from './providerSearch';
 import type { ProviderResult } from './providerSearch';
-import { providerPaging, startProviderPaging } from './providerPaging';
+import { useProviderPaging } from './providerPaging';
 import type { SearchView } from './providerPaging';
 
 const prices = new Intl.NumberFormat('en-US', {
@@ -168,19 +167,7 @@ export function ProviderSearchFeedback({
 
 export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
   const query = searchParams(criteria).toString();
-  const [{ view, request }, dispatch] = useReducer(
-    providerPaging,
-    undefined,
-    startProviderPaging,
-  );
-  useEffect(() => {
-    if (!request) return;
-    return watchProviderSearch(
-      query,
-      (outcome) => dispatch({ type: 'reply', request, outcome }),
-      request.cursor,
-    );
-  }, [query, request]);
+  const { view, retry, loadMore, loadingMore } = useProviderPaging(query);
 
   if (
     view.kind === 'results' &&
@@ -216,9 +203,9 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
   return (
     <ProviderSearchFeedback
       state={view}
-      retry={() => dispatch({ type: 'restart' })}
-      loadMore={() => dispatch({ type: 'more' })}
-      loadingMore={request?.cursor != null}
+      retry={retry}
+      loadMore={loadMore}
+      loadingMore={loadingMore}
     />
   );
 }
