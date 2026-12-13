@@ -49,6 +49,103 @@ final class PostgresReviewPersistenceChecks {
           List.of(FeedbackOption.SERVICE_CONVENIENT),
           "Synthetic review");
 
+  static void conflictRevisionSurvivesRestartAndDelayedSnapshots() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
+      var conflict = db.projection.apply(evidence(order, 10, ReservationStatus.CONFIRMED));
+      check(conflict.highestObservedRevision() == 10);
+      var restarted =
+          new ReviewEligibilityProjectionService(new JdbcReviewShardRepository(db.shardSource));
+      check(
+          restarted
+              .apply(evidence(order, 9, ReservationStatus.CANCELLED_BY_PROVIDER))
+              .equals(conflict));
+      check(
+          restarted
+              .apply(evidence(order, 10, ReservationStatus.CANCELLED_BY_PROVIDER))
+              .equals(conflict));
+      fail(Kind.UNAVAILABLE, () -> service(db.shard).create(OWNER, order, CONTENT));
+      var laterConflict = restarted.apply(evidence(order, 11, ReservationStatus.UNKNOWN));
+      check(laterConflict.highestObservedRevision() == 11);
+      check(laterConflict.evidence().appliedRevision() == 3);
+      check(
+          restarted
+              .apply(evidence(order, 10, ReservationStatus.CANCELLED_BY_PROVIDER))
+              .equals(laterConflict));
+      var resolved = restarted.apply(evidence(order, 12, ReservationStatus.CANCELLED_BY_PROVIDER));
+      check(!resolved.conflictingRevision() && resolved.highestObservedRevision() == 12);
+      fail(Kind.INELIGIBLE, () -> service(db.shard).create(OWNER, order, CONTENT));
+      check(db.count("review") == 0);
+    }
+  }
+
+  static void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
+    for (boolean conflict : new boolean[] {false, true}) {
+      try (var db = new Fixture(false)) {
+        UUID order = UUID.randomUUID();
+        try (var connection = db.shardSource.getConnection();
+            var statement =
+                connection.prepareStatement(
+                    """
+                INSERT INTO review_eligibility (order_id, customer_id, provider_id,
+                    reservation_revision, reservation_status, conflicting_revision)
+                VALUES (?, ?, ?, 3, 'CANCELLED_BY_PROVIDER', ?)
+                """)) {
+          statement.setObject(1, order);
+          statement.setObject(2, OWNER);
+          statement.setString(3, PROVIDER);
+          statement.setBoolean(4, conflict);
+          statement.executeUpdate();
+        }
+        if (conflict) {
+          try {
+            db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+            throw new AssertionError("Migration guessed a missing conflict revision");
+          } catch (SQLException expected) {
+            check("23514".equals(expected.getSQLState()));
+          }
+          // Failed DDL and backfill roll back together; the original evidence remains.
+          check(db.count("review_eligibility") == 1);
+          check(
+              db.scalar(
+                      "SELECT count(*) FROM review_eligibility WHERE conflicting_revision AND reservation_revision = 3")
+                  == 1);
+          check(
+              db.scalar(
+                      "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'review_eligibility' AND column_name = 'highest_observed_revision'")
+                  == 0);
+        } else {
+          db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+          var restored = db.shard.transaction(tx -> tx.eligibility(order, false)).orElseThrow();
+          check(restored.highestObservedRevision() == 3);
+          check(restored.evidence().customerId().equals(OWNER));
+          check(restored.evidence().reservationStatus() == ReservationStatus.CANCELLED_BY_PROVIDER);
+          check(!restored.conflictingRevision());
+          for (String update :
+              List.of(
+                  "UPDATE review_eligibility SET highest_observed_revision = 2",
+                  "UPDATE review_eligibility SET reservation_revision = 4")) {
+            try (var connection = db.shardSource.getConnection();
+                var statement = connection.createStatement()) {
+              try {
+                statement.executeUpdate(update);
+                throw new AssertionError("Invalid revision metadata committed");
+              } catch (SQLException expected) {
+                check("23514".equals(expected.getSQLState()));
+              }
+            }
+          }
+          check(
+              db.shard
+                  .transaction(tx -> tx.eligibility(order, false))
+                  .orElseThrow()
+                  .equals(restored));
+        }
+      }
+    }
+  }
+
   static void cancellationAndDuplicateRace() throws Exception {
     try (var db = new Fixture()) {
       UUID order = UUID.randomUUID();
@@ -567,11 +664,16 @@ final class PostgresReviewPersistenceChecks {
     private final ReviewEligibilityProjectionService projection;
 
     Fixture() throws Exception {
+      this(true);
+    }
+
+    Fixture(boolean upgrade) throws Exception {
       String suffix = UUID.randomUUID().toString().replace("-", "");
       shardSource = new TestSource("rv_shard_" + suffix);
       indexSource = new TestSource("rv_index_" + suffix);
       try {
         shardSource.create("/db/migration/V1__review_shard.sql");
+        if (upgrade) shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
         indexSource.create("/db/index/V1__customer_review_index.sql");
       } catch (Exception failure) {
         try {
@@ -638,6 +740,10 @@ final class PostgresReviewPersistenceChecks {
           var statement = connection.createStatement()) {
         statement.execute("CREATE SCHEMA " + schema);
       }
+      migrate(resource);
+    }
+
+    void migrate(String resource) throws Exception {
       try (var input = PostgresReviewPersistenceChecks.class.getResourceAsStream(resource);
           var connection = getConnection();
           var statement = connection.createStatement()) {

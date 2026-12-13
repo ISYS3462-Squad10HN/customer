@@ -139,6 +139,28 @@ class ReviewEligibilityFoundationTest {
         () -> new BookingEligibilityEvidence(ORDER, CUSTOMER, " ", 2, CONFIRMED, FIRST_DAY, TOKYO));
   }
 
+  @Test
+  void delayedTerminalEvidenceCannotClearANewerQuarantinedRevision() {
+    var terminal = ReviewEligibility.initial(evidence(3, CANCELLED_BY_PROVIDER, null, null));
+    var conflict = terminal.apply(evidence(10, CONFIRMED, FIRST_DAY, TOKYO));
+    assertEquals(10L, conflict.highestObservedRevision());
+    assertEquals(UNAVAILABLE, evaluate(conflict, MIDNIGHT));
+    // Revisions 4-9 are newer than the retained cancellation, but older than
+    // the contradiction already observed at revision 10.
+    assertSame(conflict, conflict.apply(evidence(9, CANCELLED_BY_PROVIDER, null, null)));
+    assertSame(conflict, conflict.apply(evidence(10, CANCELLED_BY_PROVIDER, null, null)));
+    assertEquals(
+        REVOKED,
+        evaluate(conflict.apply(evidence(11, CANCELLED_BY_PROVIDER, null, null)), MIDNIGHT));
+  }
+
+  @Test
+  void rejectsImpossibleObservedRevisionMetadata() {
+    var snapshot = evidence(3, CONFIRMED, FIRST_DAY, TOKYO);
+    assertThrows(IllegalArgumentException.class, () -> new ReviewEligibility(snapshot, true, 2));
+    assertThrows(IllegalArgumentException.class, () -> new ReviewEligibility(snapshot, false, 4));
+  }
+
   private static BookingEligibilityEvidence evidence(
       long revision,
       BookingEligibilityEvidence.ReservationStatus status,

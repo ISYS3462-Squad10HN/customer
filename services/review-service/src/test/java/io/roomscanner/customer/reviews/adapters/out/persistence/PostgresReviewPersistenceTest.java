@@ -6,6 +6,17 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 @EnabledIfEnvironmentVariable(named = "REVIEW_TEST_JDBC_URL", matches = ".+")
 class PostgresReviewPersistenceTest {
   @Test
+  void conflictRevisionSurvivesRestartAndDelayedSnapshots() throws Exception {
+    PostgresReviewPersistenceChecks.conflictRevisionSurvivesRestartAndDelayedSnapshots();
+  }
+
+  @Test
+  void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
+    PostgresReviewPersistenceChecks
+        .observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts();
+  }
+
+  @Test
   void restartAfterIndexCommitAndAcknowledgementRollback() throws Exception {
     PostgresReviewPersistenceChecks.restartAfterIndexCommitAndAcknowledgementRollback();
   }

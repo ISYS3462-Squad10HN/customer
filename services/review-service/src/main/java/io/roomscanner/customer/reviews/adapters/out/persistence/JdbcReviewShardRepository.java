@@ -97,7 +97,8 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
             ReservationStatus.valueOf(result.getString("reservation_status")),
             result.getObject("eligible_from", LocalDate.class),
             zone == null ? null : ZoneId.of(zone)),
-        result.getBoolean("conflicting_revision"));
+        result.getBoolean("conflicting_revision"),
+        result.getLong("highest_observed_revision"));
   }
 
   private static Review review(ResultSet result) throws SQLException {
@@ -193,8 +194,8 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
       execute(
           """
           INSERT INTO review_eligibility (order_id, customer_id, provider_id, reservation_revision,
-              reservation_status, eligible_from, property_time_zone)
-          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING
+              reservation_status, eligible_from, property_time_zone, highest_observed_revision)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING
           """,
           evidence.orderId(),
           evidence.customerId(),
@@ -202,7 +203,8 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
           evidence.appliedRevision(),
           evidence.reservationStatus().name(),
           evidence.eligibleFrom(),
-          zone(evidence));
+          zone(evidence),
+          evidence.appliedRevision());
       return eligibility(evidence.orderId(), true)
           .orElseThrow(() -> new ReviewFailure(Kind.UNAVAILABLE));
     }
@@ -218,7 +220,7 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
           execute(
               """
           UPDATE review_eligibility SET reservation_revision = ?, reservation_status = ?,
-              eligible_from = ?, property_time_zone = ?, conflicting_revision = ?
+              eligible_from = ?, property_time_zone = ?, conflicting_revision = ?, highest_observed_revision = ?
           WHERE order_id = ? AND customer_id = ? AND provider_id = ?
           """,
               evidence.appliedRevision(),
@@ -226,6 +228,7 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
               evidence.eligibleFrom(),
               zone(evidence),
               projection.conflictingRevision(),
+              projection.highestObservedRevision(),
               evidence.orderId(),
               evidence.customerId(),
               evidence.providerId()));
