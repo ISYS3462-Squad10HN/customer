@@ -1,0 +1,97 @@
+.destination-field {
+  position: relative;
+  min-width: 0;
+}
+.discovery-stay-form:has(.destination-field:focus-within) {
+  z-index: 5;
+}
+.discovery-hero:has(.destination-field:focus-within) {
+  z-index: 5;
+}
+.discovery-stay-form__fields .destination-field input.rs-field {
+  cursor: text;
+  text-overflow: ellipsis;
+}
+.destination-field:focus-within {
+  outline: var(--rs-focus-ring);
+  outline-offset: -2px;
+  border-radius: 0.65rem;
+}
+.discovery-stay-form .destination-field input.rs-field:focus-visible {
+  outline: none;
+}
+.destination-menu[data-above='true'] {
+  top: auto;
+  bottom: calc(100% + 0.75rem);
+}
+.destination-field input::placeholder {
+  color: var(--rs-color-ink);
+  opacity: 1;
+}
+.destination-field label {
+  cursor: text;
+}
+.destination-field:focus-within {
+  background: #f5f9f6;
+}
+.destination-menu {
+  position: absolute;
+  top: calc(100% + 0.75rem);
+  left: 0;
+  z-index: 4;
+  width: min(24rem, 80vw);
+  background: white;
+  color: var(--rs-color-ink);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  box-shadow: 0 12px 36px #132f3233;
+  padding: 0.5rem;
+  box-sizing: border-box;
+  text-align: left;
+}
+.destination-menu p {
+  margin: 0.5rem 0.75rem;
+  color: var(--rs-color-muted);
+  font-size: 0.87rem;
+}
+.destination-menu ul {
+  max-height: min(19rem, 40dvh);
+  overscroll-behavior: contain;
+  overflow: auto;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.destination-menu li {
+  padding: 0.65rem 0.8rem;
+  display: grid;
+  cursor: pointer;
+  border-radius: 0.6rem;
+}
+.destination-menu li:hover,
+.destination-menu li.highlighted {
+  background: #e4f2ef;
+}
+.destination-menu li strong {
+  font-size: 1rem;
+  font-weight: 650;
+}
+.destination-menu li span {
+  font-size: 0.875rem;
+  color: var(--rs-color-muted);
+  font-weight: 450;
+}
+.destination-menu li[aria-selected='true'] {
+  color: var(--rs-color-brand);
+  background: #edf6f3;
+}
+@media (max-width: 62rem) {
+  .destination-menu {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .destination-menu:not([hidden]) {
+    animation: unfold 0.18s var(--ease);
+  }
+}
