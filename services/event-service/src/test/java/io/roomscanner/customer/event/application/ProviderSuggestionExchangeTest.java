@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.roomscanner.customer.event.application.EventFavouriteService.EntitlementUnavailable;
 import io.roomscanner.customer.event.application.EventFavouriteService.Favourite;
 import io.roomscanner.customer.event.application.EventFavouriteService.Page;
 import io.roomscanner.customer.event.application.EventFavouriteService.PremiumPeriod;
@@ -53,7 +54,12 @@ class ProviderSuggestionExchangeTest {
   private final EventFavouriteService favourites =
       new EventFavouriteService(
           fixtures,
-          id -> Optional.of(new PremiumPeriod(SENT.minusSeconds(1), fixtures.validUntil)),
+          id -> {
+            if (fixtures.entitlementUnavailable) {
+              throw new EntitlementUnavailable();
+            }
+            return Optional.of(new PremiumPeriod(SENT.minusSeconds(1), fixtures.validUntil));
+          },
           UUID::randomUUID,
           Clock.fixed(SENT, ZoneOffset.UTC));
   private final ProviderSuggestionExchange exchange =
@@ -92,6 +98,36 @@ class ProviderSuggestionExchangeTest {
     assertNull(fixtures.saved.topProviders().getFirst().logoUrl());
     assertFalse(exchange.accept(CORRELATION, reply));
     assertEquals(1, fixtures.completions);
+  }
+
+  @Test
+  void retriesTheSameReplyAfterAnEntitlementOutageAndCompletesOnlyOnce() {
+    ReplyPayload reply = reply(Status.SUCCESS, List.of(PROVIDER));
+    fixtures.entitlementUnavailable = true;
+
+    assertThrows(EntitlementUnavailable.class, () -> exchange.accept(CORRELATION, reply));
+    assertTrue(fixtures.awaitingReply(CORRELATION).isPresent());
+    assertNull(fixtures.saved);
+    assertEquals(0, fixtures.completions);
+
+    fixtures.entitlementUnavailable = false;
+    assertTrue(exchange.accept(CORRELATION, reply));
+    assertEquals(reply, fixtures.saved);
+    assertFalse(exchange.accept(CORRELATION, reply));
+    assertEquals(1, fixtures.completions);
+  }
+
+  @Test
+  void rechecksTheFavouriteWhenRetryingAfterAnOutage() {
+    ReplyPayload reply = reply(Status.SUCCESS, List.of(PROVIDER));
+    fixtures.entitlementUnavailable = true;
+    assertThrows(EntitlementUnavailable.class, () -> exchange.accept(CORRELATION, reply));
+
+    fixtures.favourited = false;
+    fixtures.entitlementUnavailable = false;
+    assertFalse(exchange.accept(CORRELATION, reply));
+    assertNull(fixtures.saved);
+    assertEquals(0, fixtures.completions);
   }
 
   @Test
@@ -233,6 +269,7 @@ class ProviderSuggestionExchangeTest {
     private Instant validUntil = SENT.plusSeconds(30);
     private boolean awaiting = true;
     private boolean favourited = true;
+    private boolean entitlementUnavailable;
     private ReplyPayload saved;
     private int completions;
 

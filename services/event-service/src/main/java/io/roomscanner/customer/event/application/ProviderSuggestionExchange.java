@@ -1,5 +1,6 @@
 package io.roomscanner.customer.event.application;
 
+import io.roomscanner.customer.event.application.EventFavouriteService.EntitlementUnavailable;
 import io.roomscanner.customer.event.domain.RegionalEvent;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -152,7 +153,13 @@ public final class ProviderSuggestionExchange {
         correlationId, "event-suggestion-" + correlationId, REPLY_TOPIC, sentAt, payload);
   }
 
-  public boolean accept(UUID correlationId, ReplyPayload reply) {
+  /**
+   * Returns false for a stale, mismatched or ineligible reply.
+   *
+   * @throws EntitlementUnavailable when Premium cannot be verified. Leave the job awaiting its
+   *     reply and retry the same record with the original correlation instead of acknowledging it.
+   */
+  public boolean accept(UUID correlationId, ReplyPayload reply) throws EntitlementUnavailable {
     Objects.requireNonNull(correlationId, "correlationId");
     Objects.requireNonNull(reply, "reply");
     return jobs.awaitingReply(correlationId)
