@@ -36,11 +36,41 @@ type AppProps = {
 };
 type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 
-function PortalLink({ href, children }: { href: string; children: ReactNode }) {
+function PortalLink({
+  href,
+  label,
+  children,
+}: {
+  href: string;
+  label?: string;
+  children: ReactNode;
+}) {
   return (
-    <a href={href} onClick={(event) => followPortalLink(event, href)}>
+    <a
+      href={href}
+      aria-label={label}
+      onClick={(event) => followPortalLink(event, href)}
+    >
       {children}
     </a>
+  );
+}
+
+function PortalBrand() {
+  return (
+    <div className="portal-brand">
+      <PortalLink href="/" label="RoomScanner home">
+        <span className="portal-brand__mark">
+          <img
+            src="/roomscanner-logo-transparent.png"
+            width="76"
+            height="76"
+            alt=""
+          />
+        </span>
+        RoomScanner
+      </PortalLink>
+    </div>
   );
 }
 
@@ -191,8 +221,32 @@ export function PortalLayout({
     mainRef?: Ref<HTMLElement>;
   }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
+  const destinations = (
+    <ul className="portal-nav">
+      {primaryNavigation.map((item) => {
+        const current = route?.section === item.id;
+        return (
+          <li key={item.id}>
+            <a
+              href={item.href}
+              aria-current={
+                current
+                  ? pathname === item.href
+                    ? 'page'
+                    : 'location'
+                  : undefined
+              }
+              onClick={(event) => followPortalLink(event, item.href)}
+            >
+              {item.label}
+            </a>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
-    <>
+    <div className="portal-shell">
       <a
         className="portal-skip-link"
         href="#portal-content"
@@ -201,34 +255,9 @@ export function PortalLayout({
         Skip to main content
       </a>
       <header className="portal-header">
-        <div className="portal-header__inner">
-          <div className="portal-brand">
-            <PortalLink href="/">RoomScanner</PortalLink>
-          </div>
-          <nav className="portal-nav" aria-label="Primary">
-            <ul>
-              {primaryNavigation.map((item) => {
-                const current = route?.section === item.id;
-                return (
-                  <li key={item.id}>
-                    <a
-                      href={item.href}
-                      aria-current={
-                        current
-                          ? pathname === item.href
-                            ? 'page'
-                            : 'location'
-                          : undefined
-                      }
-                      onClick={(event) => followPortalLink(event, item.href)}
-                    >
-                      {item.label}
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
+        <div className="portal-bar">
+          <PortalBrand />
+          <nav aria-label="Primary">{destinations}</nav>
         </div>
       </header>
       <main
@@ -246,7 +275,13 @@ export function PortalLayout({
           requestFocus={requestFocus}
         />
       </main>
-    </>
+      <footer className="portal-footer">
+        <nav className="portal-bar" aria-label="Footer">
+          <PortalBrand />
+          {destinations}
+        </nav>
+      </footer>
+    </div>
   );
 }
 
