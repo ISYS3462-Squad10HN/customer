@@ -9,6 +9,10 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 import { isId } from './model';
+import type { Review } from './model';
+import { ReviewChanges } from './reviewChanges';
+import type { ReviewChange } from './reviewChanges';
+export type { ReviewChange } from './reviewChanges';
 import { failureKind, ReviewFailure } from './service';
 import type { EligibilitySource, FailureKind, ReviewService } from './service';
 
@@ -85,11 +89,6 @@ export class ReviewMutations {
   }
 }
 
-export type ReviewChange = {
-  action: 'created' | 'updated' | 'archived';
-  bookingId: string;
-  reviewId: string;
-};
 type Binding = {
   service: ReviewService;
   eligibility: EligibilitySource;
@@ -100,6 +99,11 @@ type Binding = {
 };
 type Runtime = Binding & {
   mutations: ReviewMutations;
+  changes: ReviewChanges;
+  publishChange: (
+    change: ReviewChange,
+    review?: Review,
+  ) => void | Promise<void>;
   refused: boolean;
   refuse: () => void;
   notice: string;
@@ -129,10 +133,23 @@ function ReviewSession({
   children,
   ...binding
 }: Binding & { children: ReactNode }) {
-  const { onUnauthorized } = binding;
+  const { onUnauthorized, onReviewChanged } = binding;
   const [refused, setRefused] = useState(false);
   const [notice, announce] = useState('');
   const [mutations] = useState(() => new ReviewMutations());
+  const [changes] = useState(() => new ReviewChanges());
+  const publishChange = useCallback(
+    (change: ReviewChange, review?: Review) => {
+      const metadata = {
+        action: change.action,
+        bookingId: change.bookingId,
+        reviewId: change.reviewId,
+      };
+      changes.publish({ ...metadata, review });
+      return onReviewChanged?.(metadata);
+    },
+    [changes, onReviewChanged],
+  );
   const refuse = useCallback(() => {
     setRefused(true);
     onUnauthorized?.();
@@ -143,7 +160,16 @@ function ReviewSession({
   }, [mutations]);
   return (
     <context.Provider
-      value={{ ...binding, mutations, refused, refuse, notice, announce }}
+      value={{
+        ...binding,
+        mutations,
+        changes,
+        publishChange,
+        refused,
+        refuse,
+        notice,
+        announce,
+      }}
     >
       {children}
     </context.Provider>

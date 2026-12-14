@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 import type { PortalPageProps, PortalPages } from '../../app/App';
 import { readPortalUrl, signInHref } from '../../app/routes';
@@ -9,10 +15,12 @@ import {
   ReviewForm,
   ReviewLink,
 } from './components';
-import { isId } from './model';
+import { isId, sameUuid } from './model';
 import type { Review } from './model';
 import { ReviewFailure, mergeReviews } from './service';
 import { useReviewRead, useReviews } from './runtime';
+import { reconcileReviews } from './reviewChanges';
+import type { ReviewReceipt } from './reviewChanges';
 import '../../shared/ui/stay.css';
 import './reviews.css';
 
@@ -82,7 +90,10 @@ export const reviewPages: PortalPages = {
 };
 
 export function ReviewsList() {
-  const { service, notice } = useReviews();
+  const { service, notice, changes } = useReviews();
+  const [receipts, setReceipts] = useState(
+    () => new Map<string, ReviewReceipt>(),
+  );
   const [request, setRequest] = useState<{
     cursor: string | null;
     previous: Review[];
@@ -104,19 +115,45 @@ export function ReviewsList() {
     [service, request],
   );
   const result = useReviewRead(load);
-  const items = result.value?.items ?? request.previous;
+  const rows = result.value?.items ?? request.previous;
+  const items = reconcileReviews(rows, receipts);
   const cursor = result.value?.nextCursor ?? null;
   const heading = useRef<HTMLHeadingElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const pendingFrom = useRef<number | null>(null);
+  const pendingFrom = useRef<Set<string> | null>(null);
+  useEffect(
+    () =>
+      changes.subscribe((receipt) => {
+        pendingFrom.current = null;
+        const active = document.activeElement;
+        if (
+          receipt.action === 'archived' &&
+          active instanceof HTMLAnchorElement &&
+          sameUuid(
+            reviewRoute(active.getAttribute('href') ?? '')?.id,
+            receipt.reviewId,
+          )
+        )
+          heading.current?.focus();
+        setReceipts((previous) =>
+          new Map(previous).set(receipt.reviewId.toLowerCase(), receipt),
+        );
+      }),
+    [changes],
+  );
   useLayoutEffect(() => {
     if (result.loading || pendingFrom.current === null) return;
     if (!result.error && document.activeElement === more.current) {
-      const first =
-        list.current?.querySelectorAll<HTMLAnchorElement>('[data-review-open]')[
-          pendingFrom.current
-        ];
+      const previous = pendingFrom.current;
+      const first = [
+        ...(list.current?.querySelectorAll<HTMLAnchorElement>(
+          '[data-review-open]',
+        ) ?? []),
+      ].find((link) => {
+        const id = reviewRoute(link.getAttribute('href') ?? '')?.id;
+        return id && !previous.has(id.toLowerCase());
+      });
       (first ?? heading.current)?.focus();
     }
     pendingFrom.current = null;
@@ -133,6 +170,7 @@ export function ReviewsList() {
           onClick={() => {
             heading.current?.focus();
             pendingFrom.current = null;
+            setReceipts(new Map());
             setRequest({ cursor: null, previous: [], seen: [] });
           }}
         >
@@ -151,15 +189,26 @@ export function ReviewsList() {
         />
       )}
       {result.loading && <p role="status">Loading reviews…</p>}
-      {!result.loading && !result.error && items.length === 0 && (
-        <p role="status">
-          You have no active reviews. Open an eligible stay in Trips to write
-          one.
-        </p>
-      )}
+      {!result.loading &&
+        !result.error &&
+        items.length === 0 &&
+        cursor === null && (
+          <p role="status">
+            You have no active reviews. Open an eligible stay in Trips to write
+            one.
+          </p>
+        )}
+      {!result.loading &&
+        !result.error &&
+        items.length === 0 &&
+        cursor !== null && (
+          <p role="status">
+            Loaded reviews have changed. Load more or refresh reviews.
+          </p>
+        )}
       <ul className="review-list" ref={list}>
         {items.map((review) => (
-          <li className="review-panel" key={review.reviewId}>
+          <li className="review-panel" key={review.reviewId.toLowerCase()}>
             <h2>
               <ReviewLink open href={`/account/reviews/${review.reviewId}`}>
                 Review for stay {review.bookingId.slice(-8)}
@@ -175,7 +224,7 @@ export function ReviewsList() {
           </li>
         ))}
       </ul>
-      {items.length > 0 && (
+      {(rows.length > 0 || items.length > 0 || cursor !== null) && (
         <button
           className="rs-button"
           ref={more}
@@ -183,10 +232,12 @@ export function ReviewsList() {
           aria-disabled={result.loading || cursor === null}
           onClick={() => {
             if (!cursor || result.loading) return;
-            pendingFrom.current = items.length;
+            pendingFrom.current = new Set(
+              items.map((row) => row.reviewId.toLowerCase()),
+            );
             setRequest({
               cursor,
-              previous: items,
+              previous: rows,
               seen:
                 request.cursor === null
                   ? request.seen

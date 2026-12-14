@@ -26,6 +26,7 @@ import {
   useReviews,
 } from './runtime';
 import type { FailureKind } from './service';
+import { ReviewChanges } from './reviewChanges';
 
 vi.mock('./runtime', async (original) => ({
   ...(await original<typeof import('./runtime')>()),
@@ -41,6 +42,8 @@ const runtime = {
   eligibility: f.eligibility,
   sessionKey: 'synthetic-login',
   mutations: new ReviewMutations(),
+  changes: new ReviewChanges(),
+  publishChange: vi.fn(),
   refused: false,
   refuse: vi.fn(),
   notice: '',

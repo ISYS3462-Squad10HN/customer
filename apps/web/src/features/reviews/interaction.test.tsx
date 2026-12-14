@@ -30,6 +30,7 @@ import {
   useReviews,
 } from './runtime';
 import { useReviewAction } from './useReviewAction';
+import { ReviewChanges } from './reviewChanges';
 import { ReviewFailure } from './service';
 
 vi.mock('react', async (original) => ({
@@ -54,6 +55,8 @@ const fake = () => ({
   eligibility: vi.fn(async () => 'eligible' as const),
   sessionKey: 'login-a',
   mutations: new ReviewMutations(),
+  changes: new ReviewChanges(),
+  publishChange: vi.fn(),
   refused: false,
   refuse: vi.fn(),
   notice: '',
@@ -616,7 +619,12 @@ test('list callbacks preserve paging context, focus the new row, retry a read an
   };
   view = app.render() as ReactNode;
   const newRow = { focus: vi.fn() };
-  bind(named(view, 'ul'), { querySelectorAll: () => [{}, newRow] });
+  bind(named(view, 'ul'), {
+    querySelectorAll: () => [
+      { getAttribute: () => `/account/reviews/${sampleReview.reviewId}` },
+      { ...newRow, getAttribute: () => `/account/reviews/${bookingId}` },
+    ],
+  });
   app.flush();
   expect(newRow.focus).toHaveBeenCalledOnce();
   expect(runtime.service.list).toHaveBeenCalledWith(

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, StrictMode } from 'react';
+import { act, StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from '../../app/App';
+import type { PortalPageProps } from '../../app/App';
 import { navigate } from '../../app/navigation';
 import {
   createFixture,
@@ -11,11 +12,12 @@ import {
   reviewId,
   sampleReview,
 } from '../../../examples/reviews/fixtures';
-import { reviewPages } from './pages';
-import { ReviewsProvider } from './runtime';
+import { reviewPages, ReviewsRoute } from './pages';
+import { ReviewsProvider, useReviews } from './runtime';
 import type { ReviewChange } from './runtime';
 import { ReviewFailure } from './service';
 import type { Review } from './model';
+import type { ReviewPage } from './service';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -24,6 +26,15 @@ let sessionKey: string;
 let onUnauthorized: () => void;
 let onReviewChanged:
   ((change: ReviewChange) => void | Promise<void>) | undefined;
+let binding: ReturnType<typeof useReviews>;
+function ObservedList(props: PortalPageProps) {
+  const runtime = useReviews();
+  useEffect(() => {
+    binding = runtime;
+  }, [runtime]);
+  return <ReviewsRoute {...props} />;
+}
+const pages = { ...reviewPages, reviews: ObservedList };
 async function render() {
   await act(async () =>
     root.render(
@@ -36,7 +47,7 @@ async function render() {
           onReviewChanged={onReviewChanged}
         >
           <App
-            pages={reviewPages}
+            pages={pages}
             session={{ status: 'signed-in', admin: false, premium: false }}
           />
         </ReviewsProvider>
@@ -214,6 +225,165 @@ test('acknowledged edits notify related views with only the owned CP identifiers
     reviewId,
   });
   expect(location.pathname).toBe(`/account/reviews/${reviewId}`);
+});
+
+test('a save finishing on My reviews reconciles its card without changing route, focus or issuing another write', async () => {
+  let finish!: (review: Review) => void;
+  fixture.service.update = vi.fn(
+    () =>
+      new Promise<Review>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await startEdit();
+  await act(async () => navigate('/account/reviews'));
+  const link = host.querySelector<HTMLAnchorElement>(
+    `a[href="/account/reviews/${reviewId}"]`,
+  )!;
+  link.focus();
+  await act(async () =>
+    finish({
+      ...sampleReview,
+      overall: 2,
+      comment: 'Acknowledged new comment',
+      reviewId: reviewId.toUpperCase(),
+    }),
+  );
+  expect(link.closest('li')?.textContent).toContain('Overall: 2/5');
+  expect(link.closest('li')?.textContent).toContain('Acknowledged new comment');
+  expect(location.pathname).toBe('/account/reviews');
+  expect(document.activeElement).toBe(link);
+  expect(fixture.service.update).toHaveBeenCalledOnce();
+  fixture.account('b');
+  sessionKey = 'synthetic-login-b';
+  await render();
+  expect(host.textContent).not.toContain('Acknowledged new comment');
+});
+
+test('an acknowledged create appears on an already-loaded empty list without a second write or focus change', async () => {
+  let finish!: (review: Review) => void;
+  fixture.service.create = vi.fn(
+    () =>
+      new Promise<Review>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  window.history.replaceState(null, '', `/trips/${eligibleBooking}/review`);
+  await render();
+  const score = host.querySelector<HTMLSelectElement>('.review-form select')!;
+  await act(async () => {
+    score.value = '5';
+    score.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('Publish review');
+  fixture.scenario('empty');
+  await act(async () => navigate('/account/reviews'));
+  const refresh = host.querySelector<HTMLButtonElement>('button')!;
+  refresh.focus();
+  await act(async () =>
+    finish({
+      ...sampleReview,
+      bookingId: eligibleBooking,
+      comment: 'Late create receipt',
+    }),
+  );
+  expect(host.textContent).toContain('Late create receipt');
+  expect(host.textContent).not.toContain('You have no active reviews');
+  expect(document.activeElement).toBe(refresh);
+  expect(location.pathname).toBe('/account/reviews');
+  expect(fixture.service.create).toHaveBeenCalledOnce();
+});
+
+test('archiving the last loaded row preserves access to a continuation page and safe focus', async () => {
+  const next = { ...sampleReview, reviewId: eligibleBooking };
+  fixture.service.list = vi.fn(async (cursor) =>
+    cursor === null
+      ? { items: [sampleReview], nextCursor: 'two' }
+      : { items: [next], nextCursor: null },
+  );
+  await render();
+  host.querySelector<HTMLAnchorElement>('[data-review-open]')!.focus();
+  await act(async () =>
+    binding.publishChange({
+      action: 'archived',
+      bookingId: sampleReview.bookingId,
+      reviewId,
+    }),
+  );
+  expect(host.textContent).not.toContain('You have no active reviews');
+  expect(document.activeElement).toBe(host.querySelector('h1'));
+  await click('Load more reviews');
+  expect(host.querySelectorAll('[data-review-open]')).toHaveLength(1);
+  expect(document.activeElement?.getAttribute('href')).toBe(
+    `/account/reviews/${eligibleBooking}`,
+  );
+  expect(fixture.service.list).toHaveBeenLastCalledWith(
+    'two',
+    expect.any(AbortSignal),
+  );
+});
+
+test('a list reply started before an acknowledged edit cannot restore the old score and comment', async () => {
+  let finish!: (review: Review) => void;
+  let finishList!: (page: ReviewPage) => void;
+  fixture.service.update = vi.fn(
+    () =>
+      new Promise<Review>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await startEdit();
+  fixture.service.list = vi.fn(
+    () =>
+      new Promise<ReviewPage>((resolve) => {
+        finishList = resolve;
+      }),
+  );
+  await act(async () => navigate('/account/reviews'));
+  const refresh = host.querySelector<HTMLButtonElement>('button')!;
+  refresh.focus();
+  await act(async () =>
+    finish({
+      ...sampleReview,
+      overall: 2,
+      comment: 'Receipt beats older read',
+    }),
+  );
+  await act(async () =>
+    finishList({ items: [sampleReview], nextCursor: null }),
+  );
+  expect(host.querySelector('.review-list')?.textContent).toContain(
+    'Overall: 2/5',
+  );
+  expect(host.querySelector('.review-list')?.textContent).toContain(
+    'Receipt beats older read',
+  );
+  expect(document.activeElement).toBe(refresh);
+  expect(fixture.service.update).toHaveBeenCalledOnce();
+});
+
+test('an explicit refresh can replace the local receipt with a later authoritative edit', async () => {
+  let finish!: (review: Review) => void;
+  fixture.service.update = vi.fn(
+    () =>
+      new Promise<Review>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await startEdit();
+  await act(async () => navigate('/account/reviews'));
+  await act(async () =>
+    finish({ ...sampleReview, overall: 2, comment: 'Local receipt' }),
+  );
+  expect(host.textContent).toContain('Local receipt');
+  fixture.rows.set(reviewId, {
+    ...sampleReview,
+    overall: 3,
+    comment: 'Later server edit',
+  });
+  await click('Refresh reviews');
+  expect(host.textContent).toContain('Later server edit');
+  expect(host.textContent).not.toContain('Local receipt');
 });
 
 test('a committed save after leaving the editor invalidates related views without late navigation', async () => {

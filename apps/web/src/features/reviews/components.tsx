@@ -225,7 +225,7 @@ export function ReviewForm({
   retryEligibility: () => void;
   navigate: (href: string) => void;
 }) {
-  const { service, onReviewChanged } = useReviews();
+  const { service, publishChange } = useReviews();
   const [draft, setDraft] = useState<Draft>(() =>
     original ? draftFrom(original) : emptyDraft(),
   );
@@ -271,11 +271,14 @@ export function ReviewForm({
       original ? 'Review updated.' : 'Review published.',
       (review) => navigate(`/account/reviews/${review.reviewId}`),
       (review) =>
-        onReviewChanged?.({
-          action: original ? 'updated' : 'created',
-          bookingId: review.bookingId,
-          reviewId: review.reviewId,
-        }),
+        publishChange(
+          {
+            action: original ? 'updated' : 'created',
+            bookingId: review.bookingId,
+            reviewId: review.reviewId,
+          },
+          review,
+        ),
     );
   }
   return (
@@ -484,7 +487,7 @@ export function ArchiveReview({
   review: Review;
   navigate: (href: string) => void;
 }) {
-  const { service, onReviewChanged } = useReviews();
+  const { service, publishChange } = useReviews();
   const dialog = useDialog();
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -542,7 +545,7 @@ export function ArchiveReview({
                   navigate('/account/reviews');
                 },
                 () =>
-                  onReviewChanged?.({
+                  publishChange({
                     action: 'archived',
                     bookingId: review.bookingId,
                     reviewId: review.reviewId,
