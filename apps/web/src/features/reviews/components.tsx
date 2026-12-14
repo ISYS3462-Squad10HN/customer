@@ -233,6 +233,7 @@ export function ReviewForm({
   const [unchanged, setUnchanged] = useState(false);
   const errorSummary = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLParagraphElement>(null);
+  const eligibilityStatus = useRef<HTMLParagraphElement>(null);
   const prefix = useId();
   const action = useReviewAction(
     original ? `review:${original.reviewId}` : `booking:${bookingId}`,
@@ -277,28 +278,28 @@ export function ReviewForm({
         This reviews the provider for CP order {bookingId.slice(-8)}.{' '}
         <ReviewLink href={`/trips/${bookingId}`}>View stay</ReviewLink>
       </p>
-      {eligibility === 'checking' && (
-        <p role="status">Checking current booking eligibility…</p>
-      )}
-      {eligibility === 'ineligible' && (
-        <p role="status">
-          This stay is not eligible for a review. Your draft is kept while this
-          page remains open.
-        </p>
-      )}
+      <p ref={eligibilityStatus} tabIndex={-1} role="status">
+        {eligibility === 'checking'
+          ? 'Checking current booking eligibility…'
+          : eligibility === 'ineligible'
+            ? 'This stay is not eligible for a review. Your draft is kept while this page remains open.'
+            : eligibility === 'unavailable'
+              ? 'Booking eligibility is temporarily unavailable. Your draft is kept.'
+              : original
+                ? 'Ready to edit your review.'
+                : 'Ready to review this stay.'}
+      </p>
       {eligibility === 'unavailable' && (
-        <div className="rs-status" role="status">
-          <p>
-            Booking eligibility is temporarily unavailable. Your draft is kept.
-          </p>
-          <button
-            className="rs-button"
-            type="button"
-            onClick={retryEligibility}
-          >
-            Retry eligibility check
-          </button>
-        </div>
+        <button
+          className="rs-button"
+          type="button"
+          onClick={() => {
+            eligibilityStatus.current?.focus();
+            retryEligibility();
+          }}
+        >
+          Retry eligibility check
+        </button>
       )}
       {action.error && <ReviewError kind={action.error} />}
       {action.state === 'uncertain' && action.error !== 'uncertain' && (
@@ -321,7 +322,7 @@ export function ReviewForm({
           </ul>
         </div>
       )}
-      <fieldset disabled={blocked} className="review-fields">
+      <fieldset disabled={action.state === 'pending'} className="review-fields">
         <label htmlFor={`${prefix}-overall`}>
           Overall score <span>(required)</span>
         </label>

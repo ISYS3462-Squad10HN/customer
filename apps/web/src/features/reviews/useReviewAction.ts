@@ -26,11 +26,11 @@ export function useReviewAction(key: string) {
       announce(message);
       if (alive.current) success(value);
     } catch (failure) {
-      if (alive.current) {
-        const kind = failureKind(failure);
-        if (kind === 'unauthorized') refuse();
-        setError(kind);
-      }
+      const kind = failureKind(failure);
+      // A same-login refusal invalidates every private review view, even after navigation.
+      // Disposed login operations become uncertain in ReviewMutations, not unauthorized.
+      if (kind === 'unauthorized') refuse();
+      if (alive.current) setError(kind);
     }
   }
   return { state, error, run };

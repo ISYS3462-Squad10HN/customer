@@ -13,6 +13,7 @@ import { isId } from './model';
 import type { Review } from './model';
 import { ReviewFailure, mergeReviews } from './service';
 import { useReviewRead, useReviews } from './runtime';
+import '../../shared/ui/stay.css';
 import './reviews.css';
 
 export function reviewRoute(
@@ -35,7 +36,7 @@ function ReviewBoundary({
 }) {
   const { refused } = useReviews();
   return (
-    <section className="reviews-page">
+    <section className="reviews-page rs-stay">
       {refused ? (
         <>
           <h1>My reviews</h1>
@@ -139,7 +140,16 @@ export function ReviewsList() {
         </button>
       </div>
       {notice && <p role="status">{notice}</p>}
-      {result.error && <ReviewError kind={result.error} retry={result.retry} />}
+      {result.error && (
+        <ReviewError
+          kind={result.error}
+          retry={() => {
+            heading.current?.focus();
+            pendingFrom.current = null;
+            result.retry();
+          }}
+        />
+      )}
       {result.loading && <p role="status">Loading reviews…</p>}
       {!result.loading && !result.error && items.length === 0 && (
         <p role="status">
@@ -215,11 +225,22 @@ function OwnedReview({
     [service, id],
   );
   const result = useReviewRead(load);
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
-      <h1>My review</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        My review
+      </h1>
       {result.loading && <p role="status">Loading your review…</p>}
-      {result.error && <ReviewError kind={result.error} retry={result.retry} />}
+      {result.error && (
+        <ReviewError
+          kind={result.error}
+          retry={() => {
+            heading.current?.focus();
+            result.retry();
+          }}
+        />
+      )}
       {result.value && (
         <>
           <ReviewBody {...result.value} />
@@ -256,11 +277,22 @@ function ReviewEditor({
     [service, id, editing],
   );
   const result = useReviewRead(load);
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
-      <h1>{editing ? 'Edit your review' : 'Review your stay'}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {editing ? 'Edit your review' : 'Review your stay'}
+      </h1>
       {result.loading && <p role="status">Loading review editor…</p>}
-      {result.error && <ReviewError kind={result.error} retry={result.retry} />}
+      {result.error && (
+        <ReviewError
+          kind={result.error}
+          retry={() => {
+            heading.current?.focus();
+            result.retry();
+          }}
+        />
+      )}
       {result.value && (
         <EditorReady
           {...result.value}

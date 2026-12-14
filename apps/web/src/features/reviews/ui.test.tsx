@@ -297,7 +297,8 @@ test.each(['pending', 'uncertain'] as const)(
         navigate={navigate}
       />,
     );
-    expect(form).toContain('<fieldset disabled=""');
+    expect(form.includes('<fieldset disabled=""')).toBe(state === 'pending');
+    expect(form).toContain('type="submit" disabled=""');
     expect(form).toContain(
       state === 'pending' ? 'Saving…' : 'We could not confirm',
     );

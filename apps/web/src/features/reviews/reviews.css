@@ -13,6 +13,10 @@
   font-size: clamp(1.6rem, 5vw, 2.5rem);
   line-height: 1.2;
 }
+.reviews-page.rs-stay h1 {
+  font-family: var(--rs-display);
+  font-weight: 400;
+}
 .reviews-page h2 {
   font-size: 1.125rem;
 }
@@ -36,7 +40,7 @@
   padding: var(--rs-space-4);
   background: var(--rs-color-surface);
   border: 1px solid var(--rs-color-border);
-  border-radius: var(--rs-radius);
+  border-radius: var(--rs-radius-card, var(--rs-radius));
   min-inline-size: 0;
 }
 .review-panel,
