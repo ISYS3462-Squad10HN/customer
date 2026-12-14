@@ -6,6 +6,12 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 @EnabledIfEnvironmentVariable(named = "REVIEW_TEST_JDBC_URL", matches = ".+")
 class PostgresReviewPersistenceTest {
   @Test
+  void fullProviderReadIncludesOlderReviewsAndReflectsEditsAndArchives() throws Exception {
+    PostgresReviewPersistenceChecks
+        .fullProviderReadIncludesOlderReviewsAndReflectsEditsAndArchives();
+  }
+
+  @Test
   void conflictRevisionSurvivesRestartAndDelayedSnapshots() throws Exception {
     PostgresReviewPersistenceChecks.conflictRevisionSurvivesRestartAndDelayedSnapshots();
   }

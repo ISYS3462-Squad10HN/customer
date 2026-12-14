@@ -1,6 +1,9 @@
 package io.roomscanner.customer.reviews.adapters.out.persistence;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
+import io.roomscanner.customer.reviews.application.RatingCalculator;
 import io.roomscanner.customer.reviews.application.ReviewContent;
 import io.roomscanner.customer.reviews.application.ReviewEditPatch;
 import io.roomscanner.customer.reviews.application.ReviewEligibilityProjectionService;
@@ -11,8 +14,11 @@ import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence.ReservationStatus;
 import io.roomscanner.customer.reviews.domain.FeedbackOption;
+import io.roomscanner.customer.reviews.domain.RatingCategory;
+import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.ReviewScores;
 import java.io.PrintWriter;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -23,6 +29,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -48,6 +55,153 @@ final class PostgresReviewPersistenceChecks {
           new ReviewScores(5, 4, null, 3),
           List.of(FeedbackOption.SERVICE_CONVENIENT),
           "Synthetic review");
+
+  static void fullProviderReadIncludesOlderReviewsAndReflectsEditsAndArchives() throws Exception {
+    try (var db = new Fixture()) {
+      var rows = new ArrayList<Review>();
+      for (int i = 0; i < 105; i++) {
+        UUID order = UUID.randomUUID();
+        UUID owner = i == 104 ? OTHER : OWNER;
+        db.projection.apply(
+            new BookingEligibilityEvidence(
+                order,
+                owner,
+                PROVIDER,
+                1,
+                ReservationStatus.CONFIRMED,
+                LocalDate.of(2027, 1, 12),
+                ZoneId.of("Asia/Tokyo")));
+        var writer =
+            new CustomerReviewService(
+                db.shard,
+                Clock.fixed(CLOCK.instant().plusSeconds(i), ZoneOffset.UTC),
+                UUID::randomUUID);
+        var content =
+            new ReviewContent(
+                i < 5 ? new ReviewScores(1, 1, 1, 1) : new ReviewScores(5, 4, null, 3),
+                i < 5
+                    ? List.of(FeedbackOption.SERVICE_SLOW)
+                    : i < 55 ? List.of(FeedbackOption.SERVICE_CONVENIENT) : List.of(),
+                "Synthetic provider statistics fixture");
+        rows.add(writer.create(owner, order, content));
+      }
+      // Another provider on the same primary must never contribute to this read.
+      String otherProvider = "20b585c2-146d-4be1-aefb-bffe77ba0749";
+      UUID otherOrder = UUID.randomUUID();
+      db.projection.apply(
+          new BookingEligibilityEvidence(
+              otherOrder,
+              OWNER,
+              otherProvider,
+              1,
+              ReservationStatus.CONFIRMED,
+              LocalDate.of(2027, 1, 12),
+              ZoneId.of("Asia/Tokyo")));
+      var otherReview = service(db.shard).create(OWNER, otherOrder, CONTENT);
+      var calculator = new RatingCalculator();
+      var active = db.shard.transaction(tx -> tx.activeForProvider(PROVIDER));
+      assertEquals(105, active.size());
+      check(active.stream().anyMatch(review -> review.customerId().equals(OTHER)));
+      var full = calculator.calculate(PROVIDER, active);
+      assertEquals(new RatingCalculator.Score(105, new BigDecimal("4.8")), full.overall());
+      assertEquals(
+          new RatingCalculator.Score(105, new BigDecimal("3.9")),
+          full.subcategories().get(RatingCategory.SERVICE).score());
+      assertEquals(
+          new RatingCalculator.Score(5, new BigDecimal("1.0")),
+          full.subcategories().get(RatingCategory.FRIENDLINESS).score());
+      assertEquals(
+          new RatingCalculator.Score(105, new BigDecimal("2.9")),
+          full.subcategories().get(RatingCategory.ROOM).score());
+      assertEquals(
+          new RatingCalculator.Preset(FeedbackOption.SERVICE_SLOW, 5, 5, new BigDecimal("100.0")),
+          preset(full, FeedbackOption.SERVICE_SLOW));
+      assertEquals(
+          new RatingCalculator.Preset(
+              FeedbackOption.SERVICE_CONVENIENT, 50, 100, new BigDecimal("50.0")),
+          preset(full, FeedbackOption.SERVICE_CONVENIENT));
+      var capped = calculator.calculateRecentAverages(PROVIDER, active, 100);
+      assertEquals(new RatingCalculator.Score(100, new BigDecimal("5.0")), capped.overall());
+      assertEquals(
+          new RatingCalculator.Score(100, new BigDecimal("4.0")),
+          capped.subcategories().get(RatingCategory.SERVICE));
+      assertEquals(
+          new RatingCalculator.Score(0, null),
+          capped.subcategories().get(RatingCategory.FRIENDLINESS));
+      assertEquals(
+          new RatingCalculator.Score(100, new BigDecimal("3.0")),
+          capped.subcategories().get(RatingCategory.ROOM));
+
+      // Reconstruct adapters so no retained Java list can stand in for the new database read.
+      var restarted = new JdbcReviewShardRepository(db.shardSource);
+      var customer = service(restarted);
+      customer.edit(
+          OWNER,
+          rows.get(5).reviewId(),
+          ReviewEditPatch.from(
+              Map.of(
+                  "overall",
+                  1,
+                  "subratings",
+                  Map.of("service", 1),
+                  "feedback",
+                  Map.of("service", List.of("SERVICE_SLOW")))));
+      var edited =
+          calculator.calculate(
+              PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER)));
+      assertEquals(
+          new RatingCalculator.Preset(FeedbackOption.SERVICE_SLOW, 6, 6, new BigDecimal("100.0")),
+          preset(edited, FeedbackOption.SERVICE_SLOW));
+      assertEquals(
+          new RatingCalculator.Preset(
+              FeedbackOption.SERVICE_CONVENIENT, 49, 99, new BigDecimal("49.5")),
+          preset(edited, FeedbackOption.SERVICE_CONVENIENT));
+      customer.delete(OWNER, rows.getFirst().reviewId());
+      var afterArchive = restarted.transaction(tx -> tx.activeForProvider(PROVIDER));
+      assertEquals(104, afterArchive.size());
+      check(
+          afterArchive.stream()
+              .noneMatch(review -> review.reviewId().equals(rows.getFirst().reviewId())));
+      var archived = calculator.calculate(PROVIDER, afterArchive);
+      assertEquals(
+          new RatingCalculator.Score(4, new BigDecimal("1.0")),
+          archived.subcategories().get(RatingCategory.FRIENDLINESS).score());
+      assertEquals(
+          new RatingCalculator.Preset(FeedbackOption.SERVICE_SLOW, 5, 5, new BigDecimal("100.0")),
+          preset(archived, FeedbackOption.SERVICE_SLOW));
+      assertEquals(
+          new RatingCalculator.Preset(
+              FeedbackOption.SERVICE_CONVENIENT, 49, 99, new BigDecimal("49.5")),
+          preset(archived, FeedbackOption.SERVICE_CONVENIENT));
+      fail(Kind.NOT_FOUND, () -> customer.get(OWNER, rows.getFirst().reviewId()));
+      assertEquals(
+          List.of(otherReview), restarted.transaction(tx -> tx.activeForProvider(otherProvider)));
+      var empty =
+          calculator.calculate(
+              "unrated-provider",
+              restarted.transaction(tx -> tx.activeForProvider("unrated-provider")));
+      assertEquals(new RatingCalculator.Score(0, null), empty.overall());
+      check(empty.subcategories().isEmpty());
+      // A required relation becoming unavailable must propagate a failed read, not a zero rating.
+      try (var connection = db.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE review_feedback RENAME TO unavailable_feedback");
+      }
+      fail(
+          Kind.UNAVAILABLE,
+          () ->
+              calculator.calculate(
+                  PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER))));
+    }
+  }
+
+  private static RatingCalculator.Preset preset(
+      RatingCalculator.Statistics statistics, FeedbackOption option) {
+    return statistics.subcategories().get(option.category()).presets().stream()
+        .filter(value -> value.option() == option)
+        .findFirst()
+        .orElseThrow();
+  }
 
   static void conflictRevisionSurvivesRestartAndDelayedSnapshots() throws Exception {
     try (var db = new Fixture()) {
