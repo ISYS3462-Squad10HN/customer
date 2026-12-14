@@ -18,20 +18,31 @@ export function useReviewAction(key: string) {
     operation: (signal: AbortSignal) => Promise<T>,
     message: string,
     success: (value: T) => void,
+    committed?: (value: T) => void | Promise<void>,
   ) {
     if (mutations.state(key)) return;
     setError(undefined);
+    let value: T;
     try {
-      const value = await mutations.run(key, operation);
-      announce(message);
-      if (alive.current) success(value);
+      value = await mutations.run(key, operation);
     } catch (failure) {
       const kind = failureKind(failure);
       // A same-login refusal invalidates every private review view, even after navigation.
       // Disposed login operations become uncertain in ReviewMutations, not unauthorized.
       if (kind === 'unauthorized') refuse();
       if (alive.current) setError(kind);
+      return;
     }
+    announce(message);
+    const refreshFailed = () =>
+      announce(message + ' Refresh related views to see the latest status.');
+    try {
+      void Promise.resolve(committed?.(value)).catch(refreshFailed);
+    } catch {
+      // A consumer refresh failure cannot undo an acknowledged write or permit a retry.
+      refreshFailed();
+    }
+    if (alive.current) success(value);
   }
   return { state, error, run };
 }

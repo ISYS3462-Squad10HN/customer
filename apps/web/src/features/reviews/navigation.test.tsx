@@ -13,6 +13,7 @@ import {
 } from '../../../examples/reviews/fixtures';
 import { reviewPages } from './pages';
 import { ReviewsProvider } from './runtime';
+import type { ReviewChange } from './runtime';
 import { ReviewFailure } from './service';
 import type { Review } from './model';
 
@@ -21,6 +22,8 @@ let root: Root;
 let fixture: ReturnType<typeof createFixture>;
 let sessionKey: string;
 let onUnauthorized: () => void;
+let onReviewChanged:
+  ((change: ReviewChange) => void | Promise<void>) | undefined;
 async function render() {
   await act(async () =>
     root.render(
@@ -30,6 +33,7 @@ async function render() {
           eligibility={fixture.eligibility}
           sessionKey={sessionKey}
           onUnauthorized={onUnauthorized}
+          onReviewChanged={onReviewChanged}
         >
           <App
             pages={reviewPages}
@@ -65,6 +69,7 @@ beforeEach(() => {
   fixture = createFixture();
   sessionKey = 'synthetic-login-a';
   onUnauthorized = vi.fn();
+  onReviewChanged = undefined;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   window.history.replaceState(null, '', '/account/reviews');
 });
@@ -177,6 +182,7 @@ test('an old-login mutation refusal cannot sign out the replacement login', asyn
 });
 
 test('an uncertain save keeps the draft keyboard-accessible while blocking another write', async () => {
+  onReviewChanged = vi.fn();
   fixture.service.update = vi.fn(async () => {
     throw new ReviewFailure('uncertain');
   });
@@ -195,5 +201,73 @@ test('an uncertain save keeps the draft keyboard-accessible while blocking anoth
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
   );
   expect(fixture.service.update).toHaveBeenCalledOnce();
+  expect(onReviewChanged).not.toHaveBeenCalled();
   expect(host.textContent).toContain('no automatic retry');
 });
+
+test('acknowledged edits notify related views with only the owned CP identifiers', async () => {
+  onReviewChanged = vi.fn();
+  await startEdit();
+  expect(onReviewChanged).toHaveBeenCalledExactlyOnceWith({
+    action: 'updated',
+    bookingId: sampleReview.bookingId,
+    reviewId,
+  });
+  expect(location.pathname).toBe(`/account/reviews/${reviewId}`);
+});
+
+test('a committed save after leaving the editor invalidates related views without late navigation', async () => {
+  let finish!: (review: Review) => void;
+  onReviewChanged = vi.fn();
+  fixture.service.update = vi.fn(
+    () =>
+      new Promise<Review>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await startEdit();
+  await act(async () => navigate('/account'));
+  await act(async () => finish({ ...sampleReview, overall: 4 }));
+  expect(onReviewChanged).toHaveBeenCalledExactlyOnceWith({
+    action: 'updated',
+    bookingId: sampleReview.bookingId,
+    reviewId,
+  });
+  expect(location.pathname).toBe('/account');
+});
+
+test('old-login completion cannot notify the replacement login', async () => {
+  let finish!: (review: Review) => void;
+  onReviewChanged = vi.fn();
+  fixture.service.update = vi.fn(
+    () =>
+      new Promise<Review>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await startEdit();
+  fixture.account('b');
+  sessionKey = 'synthetic-login-b';
+  await render();
+  await act(async () => finish({ ...sampleReview, overall: 4 }));
+  expect(onReviewChanged).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain(sampleReview.comment);
+});
+
+test.each(['sync', 'async'])(
+  'a %s consumer refresh failure preserves a confirmed save and exposes safe recovery guidance',
+  async (mode) => {
+    onReviewChanged = vi.fn(() => {
+      if (mode === 'async')
+        return Promise.reject(new Error('PRIVATE consumer failure'));
+      throw new Error('PRIVATE consumer failure');
+    });
+    fixture.service.update = vi.fn(fixture.service.update);
+    await startEdit();
+    expect(location.pathname).toBe(`/account/reviews/${reviewId}`);
+    expect(fixture.service.update).toHaveBeenCalledOnce();
+    await act(async () => navigate('/account/reviews'));
+    expect(host.textContent).toContain('Review updated. Refresh related views');
+    expect(host.textContent).not.toContain('PRIVATE consumer failure');
+  },
+);

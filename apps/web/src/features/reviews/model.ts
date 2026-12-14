@@ -39,6 +39,9 @@ export type ReviewPatch = {
 export const isId = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+// CP order/review UUIDs have the same identity in either hex case. Preserve wire values.
+export const sameUuid = (left: unknown, right: unknown): boolean =>
+  isId(left) && isId(right) && left.toLowerCase() === right.toLowerCase();
 export const isScore = (value: unknown): value is number =>
   typeof value === 'number' &&
   Number.isInteger(value) &&

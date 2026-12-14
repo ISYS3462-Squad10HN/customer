@@ -2,6 +2,34 @@ import { expect, test, vi } from 'vitest';
 import { ReviewMutations } from './runtime';
 import { ReviewFailure } from './service';
 
+test.each(['review', 'booking'])(
+  'serializes %s writes across UUID case variants and retains uncertainty',
+  async (scope) => {
+    const gate = new ReviewMutations();
+    const id = 'e345d98b-b0ed-4a8f-bec0-2ac6e27d0004';
+    let reject!: (error: ReviewFailure) => void;
+    const first = gate.run(
+      `${scope}:${id.toUpperCase()}`,
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    const duplicate = vi.fn(async () => undefined);
+    expect(gate.state(`${scope}:${id}`)).toBe('pending');
+    await expect(gate.run(`${scope}:${id}`, duplicate)).rejects.toMatchObject({
+      kind: 'conflict',
+    });
+    reject(new ReviewFailure('uncertain'));
+    await expect(first).rejects.toMatchObject({ kind: 'uncertain' });
+    expect(gate.state(`${scope}:${id}`)).toBe('uncertain');
+    await expect(gate.run(`${scope}:${id}`, duplicate)).rejects.toMatchObject({
+      kind: 'uncertain',
+    });
+    expect(duplicate).not.toHaveBeenCalled();
+  },
+);
+
 test('serializes duplicate saves and edit/archive for one review without blocking unrelated reviews', async () => {
   const gate = new ReviewMutations();
   const changed = vi.fn();

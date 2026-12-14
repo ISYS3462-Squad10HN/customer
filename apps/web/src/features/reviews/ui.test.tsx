@@ -54,6 +54,33 @@ beforeEach(() => {
   vi.mocked(useMutationState).mockReturnValue(undefined);
 });
 
+test('review entry and return links use canonical CP UUIDs compatible with Trips owned reads', () => {
+  const upper = bookingId.toUpperCase();
+  expect(
+    render(<ReviewEntryLink bookingId={upper} eligibility="eligible" />),
+  ).toContain(`href="/trips/${bookingId}/review"`);
+  expect(
+    render(
+      <ReviewEntryLink
+        bookingId={upper}
+        reviewId={reviewId.toUpperCase()}
+        eligibility="ineligible"
+      />,
+    ),
+  ).toContain(`href="/account/reviews/${reviewId}"`);
+  expect(
+    render(
+      <ReviewForm
+        bookingId={upper}
+        options={feedbackOptions}
+        eligibility="eligible"
+        retryEligibility={retry}
+        navigate={navigate}
+      />,
+    ),
+  ).toContain(`href="/trips/${bookingId}"`);
+});
+
 test('shared shell mounts Account reviews and protects create/detail/edit behind the session boundary', () => {
   const href = '/account/reviews';
   const markup = render(

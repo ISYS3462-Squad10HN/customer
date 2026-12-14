@@ -1,4 +1,11 @@
-import { bands, categories, commentSize, isId, isScore } from './model';
+import {
+  bands,
+  categories,
+  commentSize,
+  isId,
+  isScore,
+  sameUuid,
+} from './model';
 import type {
   Feedback,
   FeedbackOptions,
@@ -156,10 +163,11 @@ export function mergeReviews(
   cursor: string | null,
   seen: readonly string[],
 ) {
-  const ids = new Set(previous.map((r) => r.reviewId));
+  const ids = new Set(previous.map((r) => r.reviewId.toLowerCase()));
   const added = page.items.filter((r) => {
-    if (ids.has(r.reviewId)) return false;
-    ids.add(r.reviewId);
+    const id = r.reviewId.toLowerCase();
+    if (ids.has(id)) return false;
+    ids.add(id);
     return true;
   });
   if (
@@ -309,7 +317,7 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
     get: (id, signal) =>
       request(path(id), 'GET', signal, 200, (value) => {
         const review = decodeReview(value);
-        if (review.reviewId !== id) throw new ReviewFailure('invalid');
+        if (!sameUuid(review.reviewId, id)) throw new ReviewFailure('invalid');
         return review;
       }),
     create: (value, signal) => {
@@ -322,7 +330,7 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
         201,
         (response) => {
           const review = decodeReview(response);
-          if (review.bookingId !== value.bookingId)
+          if (!sameUuid(review.bookingId, value.bookingId))
             throw new ReviewFailure('invalid');
           return review;
         },
@@ -377,7 +385,8 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
         200,
         (response) => {
           const review = decodeReview(response);
-          if (review.reviewId !== id) throw new ReviewFailure('invalid');
+          if (!sameUuid(review.reviewId, id))
+            throw new ReviewFailure('invalid');
           return review;
         },
         allowed,

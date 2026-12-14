@@ -84,13 +84,13 @@ export function ReviewEntryLink({
   if (!isId(bookingId)) return null;
   if (isId(reviewId))
     return (
-      <ReviewLink href={`/account/reviews/${reviewId}`}>
+      <ReviewLink href={`/account/reviews/${reviewId.toLowerCase()}`}>
         View your review
       </ReviewLink>
     );
   if (eligibility === 'eligible')
     return (
-      <ReviewLink href={`/trips/${bookingId}/review`}>
+      <ReviewLink href={`/trips/${bookingId.toLowerCase()}/review`}>
         Review your stay
       </ReviewLink>
     );
@@ -225,7 +225,7 @@ export function ReviewForm({
   retryEligibility: () => void;
   navigate: (href: string) => void;
 }) {
-  const { service } = useReviews();
+  const { service, onReviewChanged } = useReviews();
   const [draft, setDraft] = useState<Draft>(() =>
     original ? draftFrom(original) : emptyDraft(),
   );
@@ -270,13 +270,21 @@ export function ReviewForm({
           : service.create(writeFrom(bookingId, draft), signal),
       original ? 'Review updated.' : 'Review published.',
       (review) => navigate(`/account/reviews/${review.reviewId}`),
+      (review) =>
+        onReviewChanged?.({
+          action: original ? 'updated' : 'created',
+          bookingId: review.bookingId,
+          reviewId: review.reviewId,
+        }),
     );
   }
   return (
     <form className="review-form" noValidate onSubmit={submit}>
       <p>
         This reviews the provider for CP order {bookingId.slice(-8)}.{' '}
-        <ReviewLink href={`/trips/${bookingId}`}>View stay</ReviewLink>
+        <ReviewLink href={`/trips/${bookingId.toLowerCase()}`}>
+          View stay
+        </ReviewLink>
       </p>
       <p ref={eligibilityStatus} tabIndex={-1} role="status">
         {eligibility === 'checking'
@@ -476,7 +484,7 @@ export function ArchiveReview({
   review: Review;
   navigate: (href: string) => void;
 }) {
-  const { service } = useReviews();
+  const { service, onReviewChanged } = useReviews();
   const dialog = useDialog();
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -533,6 +541,12 @@ export function ArchiveReview({
                   dialog.closeDialog();
                   navigate('/account/reviews');
                 },
+                () =>
+                  onReviewChanged?.({
+                    action: 'archived',
+                    bookingId: review.bookingId,
+                    reviewId: review.reviewId,
+                  }),
               );
             }}
           >

@@ -8,8 +8,18 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { ReactNode } from 'react';
+import { isId } from './model';
 import { failureKind, ReviewFailure } from './service';
 import type { EligibilitySource, FailureKind, ReviewService } from './service';
+
+function mutationTarget(key: string) {
+  const colon = key.indexOf(':');
+  const scope = key.slice(0, colon);
+  const id = key.slice(colon + 1);
+  return (scope === 'review' || scope === 'booking') && isId(id)
+    ? `${scope}:${id.toLowerCase()}`
+    : key;
+}
 
 // Per-login in-memory lock: no write is retried automatically, including after navigation.
 export class ReviewMutations {
@@ -25,7 +35,7 @@ export class ReviewMutations {
     };
   };
   snapshot = () => this.revision;
-  state = (key: string) => this.states.get(key);
+  state = (key: string) => this.states.get(mutationTarget(key));
   private changed() {
     this.revision++;
     this.listeners.forEach((listener) => listener());
@@ -41,12 +51,13 @@ export class ReviewMutations {
     key: string,
     operation: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
+    const target = mutationTarget(key);
     if (this.disposed) throw new ReviewFailure('unauthorized');
-    if (this.states.has(key))
+    if (this.states.has(target))
       throw new ReviewFailure(
-        this.states.get(key) === 'pending' ? 'conflict' : 'uncertain',
+        this.states.get(target) === 'pending' ? 'conflict' : 'uncertain',
       );
-    this.states.set(key, 'pending');
+    this.states.set(target, 'pending');
     this.changed();
     const controller = new AbortController();
     this.controllers.add(controller);
@@ -54,7 +65,7 @@ export class ReviewMutations {
       const value = await operation(controller.signal);
       if (controller.signal.aborted || this.disposed)
         throw new ReviewFailure('uncertain');
-      this.states.delete(key);
+      this.states.delete(target);
       this.changed();
       return value;
     } catch (error) {
@@ -64,8 +75,8 @@ export class ReviewMutations {
         !(error instanceof ReviewFailure)
           ? 'uncertain'
           : error.kind;
-      if (kind === 'uncertain') this.states.set(key, 'uncertain');
-      else this.states.delete(key);
+      if (kind === 'uncertain') this.states.set(target, 'uncertain');
+      else this.states.delete(target);
       this.changed();
       throw new ReviewFailure(kind);
     } finally {
@@ -74,11 +85,18 @@ export class ReviewMutations {
   }
 }
 
+export type ReviewChange = {
+  action: 'created' | 'updated' | 'archived';
+  bookingId: string;
+  reviewId: string;
+};
 type Binding = {
   service: ReviewService;
   eligibility: EligibilitySource;
   sessionKey: string;
   onUnauthorized?: () => void;
+  // App composition can discard related snapshots after an acknowledged write.
+  onReviewChanged?: (change: ReviewChange) => void | Promise<void>;
 };
 type Runtime = Binding & {
   mutations: ReviewMutations;

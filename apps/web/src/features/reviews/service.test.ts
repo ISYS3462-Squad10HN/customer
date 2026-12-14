@@ -26,6 +26,68 @@ const json = (v: unknown, status = 200) =>
 const input = () => writeFrom(bookingId, draftFrom(sampleReview));
 afterEach(() => vi.useRealTimers());
 
+test('accepts Java UUID receipts for mixed-case CP order and review links without changing provider IDs', async () => {
+  const receipt = {
+    ...sampleReview,
+    providerId: sampleReview.providerId.toUpperCase(),
+  };
+  const transport = vi.fn<ReviewTransport>(async (_path, init) =>
+    json(receipt, init.method === 'POST' ? 201 : 200),
+  );
+  const service = createReviewService(transport);
+  await expect(
+    service.get(sampleReview.reviewId.toUpperCase(), signal()),
+  ).resolves.toEqual(receipt);
+  await expect(
+    service.update(
+      sampleReview.reviewId.toUpperCase(),
+      { comment: 'Edit' },
+      signal(),
+    ),
+  ).resolves.toEqual(receipt);
+  await expect(
+    service.create(
+      { ...input(), bookingId: bookingId.toUpperCase() },
+      signal(),
+    ),
+  ).resolves.toEqual(receipt);
+  expect(transport.mock.calls[0]?.[0]).toBe(
+    `/api/reviews/${sampleReview.reviewId.toUpperCase()}`,
+  );
+  expect(JSON.parse(transport.mock.calls[2]![1].body as string).bookingId).toBe(
+    bookingId.toUpperCase(),
+  );
+});
+
+test('owned paging suppresses the same review UUID across letter-case variants', () => {
+  expect(
+    mergeReviews(
+      [sampleReview],
+      {
+        items: [
+          { ...sampleReview, reviewId: sampleReview.reviewId.toUpperCase() },
+        ],
+        nextCursor: null,
+      },
+      'two',
+      [],
+    ),
+  ).toEqual([sampleReview]);
+});
+
+test('the fixture uses backend UUID identity for owned reads and duplicate booking writes', async () => {
+  const fixture = createFixture();
+  await expect(
+    fixture.service.get(sampleReview.reviewId.toUpperCase(), signal()),
+  ).resolves.toEqual(sampleReview);
+  await expect(
+    fixture.service.create(
+      { ...input(), bookingId: bookingId.toUpperCase() },
+      signal(),
+    ),
+  ).rejects.toMatchObject({ kind: 'conflict' });
+});
+
 test.each([null, [], 4, 'a', false])('rejects non-object %s', (v) =>
   expect(() => object(v)).toThrow(),
 );

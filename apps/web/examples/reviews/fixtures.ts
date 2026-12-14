@@ -141,7 +141,7 @@ export function createFixture() {
     if (path === '/api/reviews/feedback-options') return json(catalogue);
     if (scenario === 'unauthorized') return json({}, 401);
     if (scenario === 'unavailable') return json({}, 503);
-    const id = path.split('?')[0]!.split('/')[3];
+    const id = path.split('?')[0]!.split('/')[3]?.toLowerCase();
     const review = id && owners.get(id) === owner ? rows.get(id) : undefined;
     if (method !== 'GET' && hold) {
       hold = false;
@@ -171,7 +171,8 @@ export function createFixture() {
     if (method === 'GET')
       return review && scenario !== 'removed' ? json(review) : json({}, 404);
     if (method === 'POST') {
-      const input = body as ReviewWrite;
+      const posted = body as ReviewWrite;
+      const input = { ...posted, bookingId: posted.bookingId.toLowerCase() };
       if (scenario === 'ineligible') return json({}, 422);
       if (scenario === 'pp-unavailable') return json({}, 503);
       if (owner !== 'a') return json({}, 422);
