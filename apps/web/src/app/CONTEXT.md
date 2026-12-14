@@ -18,6 +18,8 @@ Run the web build and verify the rendered page and its accessible landmark.
 
 ## Shared portal routes (#173)
 
+`PortalLayout` renders the header, main landmark and one footer. Both bars share the RoomScanner Home link and the five destinations from `primaryNavigation`. Keep feature-specific links and role checks inside their routes. Pages should not add a second portal footer.
+
 The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/customer/pull/175) describe the screen owners and handoffs. `routes.ts` contains the browser path, selected navigation group and access rule for each page.
 
 | Browser access | Destinations |

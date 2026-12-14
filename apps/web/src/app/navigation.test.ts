@@ -89,6 +89,40 @@ test('handles ordinary anchor activation as in-app navigation', () => {
   expect(pushState).toHaveBeenCalledWith(null, '', '/search');
 });
 
+test('footer Search clears the query and returns focus without replacing the previous search', () => {
+  const main = { focus: vi.fn(), scrollIntoView: vi.fn() };
+  vi.stubGlobal('document', { getElementById: () => main });
+  Object.assign(location, { pathname: '/search', search: '?cityCode=KR-SEL' });
+  const event = linkEvent();
+  followPortalLink(event, '/search');
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(pushState).toHaveBeenCalledExactlyOnceWith(null, '', '/search');
+  expect(replaceState).not.toHaveBeenCalled();
+  expect(main.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(main.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+});
+
+test('search filters keep their own focus when only the query changes', () => {
+  Object.assign(location, { pathname: '/search', search: '?cityCode=KR-SEL' });
+  const getElementById = vi.fn();
+  vi.stubGlobal('document', { getElementById });
+  followPortalLink(linkEvent(), '/search?cityCode=JP-TYO');
+  expect(getElementById).not.toHaveBeenCalled();
+  expect(pushState).toHaveBeenCalledOnce();
+});
+
+test('a current-page footer link returns focus to content without adding history', () => {
+  const main = { focus: vi.fn(), scrollIntoView: vi.fn() };
+  vi.stubGlobal('document', { getElementById: () => main });
+  const event = linkEvent();
+  followPortalLink(event, '/');
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(main.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(main.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+  expect(pushState).not.toHaveBeenCalled();
+  expect(replaceState).not.toHaveBeenCalled();
+});
+
 test.each([
   { defaultPrevented: true },
   { button: 1 },
