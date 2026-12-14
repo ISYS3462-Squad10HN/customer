@@ -59,6 +59,10 @@ export function skipToContent(event: LinkActivation) {
   if (!main) return;
   // Native anchor navigation would replace a page's fragment, including an activation token.
   event.preventDefault();
+  focusContent(main);
+}
+
+function focusContent(main: HTMLElement) {
   main.focus({ preventScroll: true });
   main.scrollIntoView({ block: 'start' });
 }
@@ -67,6 +71,12 @@ export function followPortalLink(event: LinkActivation, href: string) {
   if (!isPlainActivation(event)) return;
   // A footer link to the current page doesn't trigger a route change.
   if (href === browserHref()) return skipToContent(event);
+  // Clearing the search query does not trigger the shell's pathname effect.
+  const resetsPage = href === window.location.pathname;
   event.preventDefault();
   navigate(href);
+  if (resetsPage) {
+    const main = document.getElementById('portal-content');
+    if (main) focusContent(main);
+  }
 }
