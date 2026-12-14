@@ -15,6 +15,7 @@ export type SearchView =
   | Failure
   | { kind: 'loading' }
   | (PageOutcome & {
+      pages: number;
       continuation: 'ready' | 'failed' | 'expired';
       focusAfterAppend: string | null;
     });
@@ -51,6 +52,7 @@ export function useProviderPaging(query: string) {
       ? { kind: page.error ?? 'loading' }
       : {
           kind: 'results',
+          pages: page.pageCount,
           providers: page.items,
           nextCursor:
             page.loadingMore || page.error

@@ -44,6 +44,7 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   const actions = { retry, loadMore: vi.fn() };
   const completed = {
     kind: 'results',
+    pages: 1,
     nextCursor: null,
     continuation: 'ready',
     focusAfterAppend: null,

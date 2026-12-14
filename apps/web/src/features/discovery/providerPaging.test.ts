@@ -91,6 +91,7 @@ test('preserves the visible results and retries the exact unavailable page', asy
   await act(() => current.loadMore());
   expect(current.view).toMatchObject({
     providers: [{ providerId: 'A' }],
+    pages: 1,
     continuation: 'failed',
     nextCursor: 'next',
   });
@@ -98,7 +99,27 @@ test('preserves the visible results and retries the exact unavailable page', asy
   expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[1]?.[0]);
   expect(current.view).toMatchObject({
     continuation: 'ready',
+    pages: 2,
     focusAfterAppend: 'B',
+  });
+});
+
+test('counts completed pages for Back navigation and resets depth for a new market', async () => {
+  load
+    .mockResolvedValueOnce(page(['A'], 'two'))
+    .mockResolvedValueOnce(page(['A', 'B'], 'three'))
+    .mockResolvedValueOnce(page(['C'], null))
+    .mockResolvedValueOnce(page(['D'], null));
+  await render();
+  expect(current.view).toMatchObject({ pages: 1 });
+  await act(() => current.loadMore());
+  expect(current.view).toMatchObject({ pages: 2 });
+  await act(() => current.loadMore());
+  expect(current.view).toMatchObject({ pages: 3, nextCursor: null });
+  await render('city=Seoul');
+  expect(current.view).toMatchObject({
+    pages: 1,
+    providers: [{ providerId: 'D' }],
   });
 });
 

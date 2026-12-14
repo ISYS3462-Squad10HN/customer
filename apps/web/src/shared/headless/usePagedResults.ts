@@ -115,6 +115,10 @@ export function usePagedResults<T, Q extends string, E extends string>(
   return {
     items,
     status,
+    // Each consumed cursor represents one completed continuation. A pending
+    // or failed request must not deepen the saved search position.
+    pageCount:
+      request.seen.length + Number(request.cursor !== null) + Number(!!page),
     error,
     loading,
     nextCursor,
