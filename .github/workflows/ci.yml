@@ -49,6 +49,8 @@ jobs:
           package-manager-cache: false
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
+      - name: Verify the VM deployment rejects untrusted releases
+        run: bash scripts/release/deploy.test.sh
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
@@ -213,6 +215,8 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > "ci-images/$MODULE.tar.gz"
           sha256sum "ci-images/$MODULE.tar.gz" > "ci-images/$MODULE.sha256"
+      - name: Block credentials before publishing the module image artifact
+        run: bash scripts/ci/check-image-secrets.sh "ci-images/$MODULE.tar.gz"
       - name: Upload this module image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -298,6 +302,9 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
           sha256sum ci-images/web.tar.gz > ci-images/web.sha256
+      - name: Block credentials before publishing the web image artifact
+        if: needs.plan.outputs.web == 'true'
+        run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz
       - name: Smoke the web image in isolation
         if: needs.plan.outputs.web == 'true'
         run: |
