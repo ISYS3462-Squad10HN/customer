@@ -16,6 +16,63 @@ import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 class ProviderRatingServiceTest {
+  @Test
+  void snapshotsTheRequestedBatchBeforeAnyStoreCanChangeIt() {
+    var ids = new ArrayList<>(List.of("A", "B"));
+    var first = mock(ReviewShardRepository.class);
+    when(first.transaction(any()))
+        .thenAnswer(
+            call -> {
+              ids.clear();
+              return List.of(row("A"));
+            });
+    var second = shard(List.of(row("B")));
+    var service = new ProviderRatingService(Map.of("A", List.of(first), "B", List.of(second)));
+    assertEquals(
+        List.of("A", "B"),
+        service.statistics(ids).stream().map(RatingCalculator.Statistics::providerId).toList());
+  }
+
+  @Test
+  void interruptionStopsReadsWithoutClearingTheShutdownSignal() {
+    var first = shard(List.of());
+    var second = shard(List.of());
+    var service = new ProviderRatingService(Map.of("A", List.of(first), "B", List.of(second)));
+    try {
+      Thread.currentThread().interrupt();
+      assertThrows(ReviewFailure.class, () -> service.statistics(List.of("A", "B")));
+      verify(first, never()).transaction(any());
+      assertTrue(Thread.interrupted());
+      doAnswer(
+              call -> {
+                Thread.currentThread().interrupt();
+                return List.of();
+              })
+          .when(first)
+          .transaction(any());
+      assertThrows(ReviewFailure.class, () -> service.statistics(List.of("A", "B")));
+      verify(second, never()).transaction(any());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void rejectsIncompleteConfigurationAndTreatsMissingRowsAsUnavailable() {
+    assertThrows(IllegalArgumentException.class, () -> new ProviderRatingService(null));
+    assertThrows(IllegalArgumentException.class, () -> new ProviderRatingService(Map.of()));
+    var routes = new java.util.HashMap<String, List<ReviewShardRepository>>();
+    routes.put("A", null);
+    assertThrows(IllegalArgumentException.class, () -> new ProviderRatingService(routes));
+    routes.put("A", Arrays.asList((ReviewShardRepository) null));
+    assertThrows(IllegalArgumentException.class, () -> new ProviderRatingService(routes));
+    var service = new ProviderRatingService(Map.of("A", List.of(shard(null))));
+    assertEquals(
+        ReviewFailure.Kind.UNAVAILABLE,
+        assertThrows(ReviewFailure.class, () -> service.statistics(List.of("A"))).kind());
+  }
+
   private ReviewShardRepository shard(List<Review> rows) {
     var repository = mock(ReviewShardRepository.class);
     var session = mock(ReviewShardRepository.Session.class);

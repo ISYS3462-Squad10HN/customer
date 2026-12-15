@@ -15,12 +15,16 @@ public final class ProviderRatingService {
   private final RatingCalculator calculator = new RatingCalculator();
 
   public ProviderRatingService(Map<String, List<ReviewShardRepository>> routes) {
+    if (routes == null || routes.isEmpty())
+      throw new IllegalArgumentException("Rating routes are required");
     var copy = new LinkedHashMap<String, List<ReviewShardRepository>>();
     routes.forEach(
         (provider, shards) -> {
           if (provider == null
               || provider.isBlank()
+              || shards == null
               || shards.isEmpty()
+              || shards.stream().anyMatch(java.util.Objects::isNull)
               || new HashSet<>(shards).size() != shards.size()) {
             throw new IllegalArgumentException("Invalid rating route");
           }
@@ -30,19 +34,23 @@ public final class ProviderRatingService {
   }
 
   public List<RatingCalculator.Statistics> statistics(List<String> providerIds) {
-    validate(providerIds);
+    var requested = providerIds == null ? null : new ArrayList<>(providerIds);
+    validate(requested);
+    requireActive();
     // Resolve the entire batch before touching any store. An unknown route is not an unrated
     // provider.
-    for (String provider : providerIds) {
+    for (String provider : requested) {
       if (!routes.containsKey(provider)) throw unavailable();
     }
     try {
       var results = new ArrayList<RatingCalculator.Statistics>();
       var identities = new HashSet<UUID>();
-      for (String provider : providerIds) {
+      for (String provider : requested) {
         var rows = new ArrayList<Review>();
         for (ReviewShardRepository shard : routes.get(provider)) {
+          requireActive();
           var active = shard.transaction(tx -> tx.activeForProvider(provider));
+          requireActive();
           for (Review row : active) {
             if (!provider.equals(row.providerId()) || !identities.add(row.reviewId())) {
               throw unavailable();
@@ -52,6 +60,7 @@ public final class ProviderRatingService {
         }
         results.add(calculator.calculate(provider, rows));
       }
+      requireActive();
       return List.copyOf(results);
     } catch (RuntimeException failure) {
       // No partial reply, fabricated zero, physical route or database exception escapes this
@@ -72,5 +81,9 @@ public final class ProviderRatingService {
 
   private static ReviewFailure unavailable() {
     return new ReviewFailure(ReviewFailure.Kind.UNAVAILABLE);
+  }
+
+  private static void requireActive() {
+    if (Thread.currentThread().isInterrupted()) throw unavailable();
   }
 }
