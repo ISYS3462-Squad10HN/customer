@@ -25,7 +25,9 @@ public final class RatingKafkaListener {
       groupId = "${reviews.ratings.kafka.group-id}",
       containerFactory = "ratingListenerFactory")
   public void receive(ConsumerRecord<String, byte[]> request) {
+    requireActive();
     var reply = adapter.reply(request);
+    requireActive();
     if (reply.isEmpty()) {
       rejected.incrementAndGet();
       return;
@@ -42,5 +44,10 @@ public final class RatingKafkaListener {
 
   public long rejectedRequests() {
     return rejected.get();
+  }
+
+  private static void requireActive() {
+    if (Thread.currentThread().isInterrupted())
+      throw new IllegalStateException("Rating request interrupted");
   }
 }

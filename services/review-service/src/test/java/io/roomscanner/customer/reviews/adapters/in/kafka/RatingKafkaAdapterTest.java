@@ -18,6 +18,53 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 class RatingKafkaAdapterTest {
+  @Test
+  void internalFailuresRemainRetryableAndDoNotBlameTheCaller() {
+    var service = mock(ProviderRatingService.class);
+    when(service.statistics(any()))
+        .thenThrow(new IllegalStateException("PRIVATE store failure"))
+        .thenReturn(
+            List.of(
+                new io.roomscanner.customer.reviews.application.RatingCalculator()
+                    .calculate("prv-A", List.of())));
+    var adapter = new RatingKafkaAdapter(service);
+    var request = request("{\"providerIds\":[\"prv-A\"]}");
+    var failure = json.readTree(adapter.reply(request).orElseThrow().value());
+    assertEquals(
+        "ERR_RATING_SHARD_UNAVAILABLE", failure.path("error").path("errorCode").asString());
+    assertEquals(0, failure.path("providers").size());
+    assertFalse(failure.toString().contains("PRIVATE"));
+    assertEquals(
+        "SUCCESS",
+        json.readTree(adapter.reply(request).orElseThrow().value()).path("status").asString());
+  }
+
+  @Test
+  void rejectsTrailingContentMalformedUtf8AndTombstonesWithoutReading() {
+    var service = mock(ProviderRatingService.class);
+    var adapter = new RatingKafkaAdapter(service);
+    for (byte[] bytes :
+        new byte[][] {
+          "{\"providerIds\":[\"prv-A\"]} {}".getBytes(StandardCharsets.UTF_8),
+          "{\"providerIds\":[\"prv-A\"]} junk".getBytes(StandardCharsets.UTF_8),
+          new byte[] {(byte) 0xff},
+          null
+        }) {
+      var original = request("{}");
+      var record =
+          new ConsumerRecord<String, byte[]>(original.topic(), 0, 0, original.key(), bytes);
+      for (var header : original.headers()) record.headers().add(header);
+      assertEquals(
+          "ERR_INVALID_REQUEST",
+          json.readTree(adapter.reply(record).orElseThrow().value())
+              .path("error")
+              .path("errorCode")
+              .asString());
+    }
+    assertTrue(adapter.reply(null).isEmpty());
+    verifyNoInteractions(service);
+  }
+
   static final String CORRELATION = "0194e08c-8a21-7bd0-8c15-1e33cb4d0007";
   final JsonMapper json = new JsonMapper();
 

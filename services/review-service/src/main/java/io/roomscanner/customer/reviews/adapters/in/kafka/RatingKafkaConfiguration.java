@@ -7,6 +7,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
@@ -26,10 +27,14 @@ import org.springframework.kafka.listener.ContainerProperties;
 public class RatingKafkaConfiguration {
   @Bean
   ConcurrentKafkaListenerContainerFactory<String, byte[]> ratingListenerFactory(
-      KafkaProperties properties) {
+      KafkaProperties properties, @Value("${reviews.ratings.kafka.group-id:}") String groupId) {
+    if (groupId == null || groupId.isBlank())
+      throw new IllegalStateException("Ratings consumer group is required");
     var consumer = KafkaConfigBuilder.of(properties).consumer().build();
     requireSecure(consumer);
     consumer.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    consumer.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
+    consumer.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
     consumer.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
     consumer.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
     consumer.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 1);
@@ -40,6 +45,7 @@ public class RatingKafkaConfiguration {
             consumer, new StringDeserializer(), new ByteArrayDeserializer()));
     factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
     factory.getContainerProperties().setSyncCommits(true);
+    factory.getContainerProperties().setMissingTopicsFatal(true);
     factory.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
     return factory;
   }
@@ -68,7 +74,10 @@ public class RatingKafkaConfiguration {
 
   private static void requireSecure(java.util.Map<String, Object> properties) {
     if (!"SASL_SSL".equals(properties.get("security.protocol"))
-        || "".equals(properties.get("ssl.endpoint.identification.algorithm"))) {
+        || !"https"
+            .equalsIgnoreCase(
+                String.valueOf(
+                    properties.getOrDefault("ssl.endpoint.identification.algorithm", "https")))) {
       throw new IllegalStateException(
           "Ratings requires authenticated TLS with hostname verification");
     }

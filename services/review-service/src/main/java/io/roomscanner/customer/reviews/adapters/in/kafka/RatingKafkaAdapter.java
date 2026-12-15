@@ -2,10 +2,10 @@ package io.roomscanner.customer.reviews.adapters.in.kafka;
 
 import io.roomscanner.customer.reviews.application.ProviderRatingService;
 import io.roomscanner.customer.reviews.application.RatingCalculator;
-import io.roomscanner.customer.reviews.application.ReviewFailure;
 import io.roomscanner.customer.reviews.domain.RatingCategory;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -17,6 +17,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Headers;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Local PP aggregate boundary. No review, customer, order or physical-shard DTO is serialized. */
@@ -25,7 +26,10 @@ public final class RatingKafkaAdapter {
   public static final String REPLY_TOPIC = "rs.cp.pp.rating-statistics.reply";
   private final ProviderRatingService ratings;
   private final JsonMapper json =
-      JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
+      JsonMapper.builder()
+          .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .build();
 
   public RatingKafkaAdapter(ProviderRatingService ratings) {
     this.ratings = java.util.Objects.requireNonNull(ratings);
@@ -52,7 +56,7 @@ public final class RatingKafkaAdapter {
   public record Reply(String status, List<Provider> providers, Error error) {}
 
   public Optional<ProducerRecord<String, byte[]>> reply(ConsumerRecord<String, byte[]> record) {
-    if (!REQUEST_TOPIC.equals(record.topic())) return Optional.empty();
+    if (record == null || !REQUEST_TOPIC.equals(record.topic())) return Optional.empty();
     String correlation;
     try {
       correlation = header(record.headers(), "correlationId");
@@ -67,26 +71,26 @@ public final class RatingKafkaAdapter {
     } catch (Exception invalidHeader) {
       return Optional.empty();
     }
+    List<String> ids;
+    try {
+      ids = providers(record);
+    } catch (RuntimeException | CharacterCodingException invalid) {
+      return response(
+          record,
+          correlation,
+          new Reply(
+              "FAILURE",
+              List.of(),
+              new Error("ERR_INVALID_REQUEST", "Invalid rating statistics request.")));
+    }
     Reply result;
     try {
-      if (record.value() == null || record.value().length > 65536)
-        throw new IllegalArgumentException();
-      var body = json.readTree(record.value());
-      if (!body.isObject() || !body.path("providerIds").isArray())
-        throw new IllegalArgumentException();
-      var ids = new ArrayList<String>();
-      for (var id : body.path("providerIds")) {
-        if (!id.isString()) throw new IllegalArgumentException();
-        ids.add(id.asString());
-      }
-      ProviderRatingService.validate(ids);
-      if (!ids.getFirst().equals(record.key())) throw new IllegalArgumentException();
       result =
           new Reply(
               "SUCCESS",
               ratings.statistics(ids).stream().map(RatingKafkaAdapter::provider).toList(),
               null);
-    } catch (ReviewFailure unavailable) {
+    } catch (RuntimeException unavailable) {
       result =
           new Reply(
               "FAILURE",
@@ -94,13 +98,35 @@ public final class RatingKafkaAdapter {
               new Error(
                   "ERR_RATING_SHARD_UNAVAILABLE",
                   "Could not read all requested ratings; retry the batch."));
-    } catch (RuntimeException invalid) {
-      result =
-          new Reply(
-              "FAILURE",
-              List.of(),
-              new Error("ERR_INVALID_REQUEST", "Invalid rating statistics request."));
     }
+    return response(record, correlation, result);
+  }
+
+  private List<String> providers(ConsumerRecord<String, byte[]> record)
+      throws CharacterCodingException {
+    if (record.value() == null || record.value().length > 65536)
+      throw new IllegalArgumentException();
+    String text =
+        StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(record.value()))
+            .toString();
+    var body = json.readTree(text);
+    if (!body.isObject() || !body.path("providerIds").isArray())
+      throw new IllegalArgumentException();
+    var ids = new ArrayList<String>();
+    for (var id : body.path("providerIds")) {
+      if (!id.isString()) throw new IllegalArgumentException();
+      ids.add(id.asString());
+    }
+    ProviderRatingService.validate(ids);
+    if (!ids.getFirst().equals(record.key())) throw new IllegalArgumentException();
+    return ids;
+  }
+
+  private Optional<ProducerRecord<String, byte[]>> response(
+      ConsumerRecord<String, byte[]> record, String correlation, Reply result) {
     var reply =
         new ProducerRecord<String, byte[]>(
             REPLY_TOPIC, record.key(), json.writeValueAsBytes(result));

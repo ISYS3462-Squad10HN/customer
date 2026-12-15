@@ -46,6 +46,95 @@ import javax.sql.DataSource;
 
 /** Explicit disposable PostgreSQL acceptance suite. Never target a deployed database. */
 final class PostgresReviewPersistenceChecks {
+  static void ownedUxPatchesAndArchiveReachTheRatingWire() throws Exception {
+    var json = new tools.jackson.databind.json.JsonMapper();
+    Map<?, ?> fixture;
+    try (var input =
+        PostgresReviewPersistenceChecks.class.getResourceAsStream(
+            "/compat/review-ux-patches.json")) {
+      if (input == null) throw new IllegalStateException("Missing UX compatibility fixture");
+      fixture = json.readValue(input, Map.class);
+    }
+    assertEquals("bbc6d18abbf305a4d035733ef4147a72803b1bfc", fixture.get("modelCommit"));
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var customer = service(db.shard);
+      var review = customer.create(OWNER, order, CONTENT);
+      var adapter =
+          new io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter(
+              new ProviderRatingService(Map.of(PROVIDER, List.of(db.shard))));
+      var request =
+          new org.apache.kafka.clients.consumer.ConsumerRecord<String, byte[]>(
+              io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter.REQUEST_TOPIC,
+              0,
+              0,
+              PROVIDER,
+              json.writeValueAsBytes(Map.of("providerIds", List.of(PROVIDER))));
+      String correlation = "0194e08c-8a21-7bd0-8c15-1e33cb4d0007";
+      request.headers().add("correlationId", correlation.getBytes(StandardCharsets.UTF_8));
+      request
+          .headers()
+          .add("idempotencyKey", "rating-compatibility-0001".getBytes(StandardCharsets.UTF_8));
+      request
+          .headers()
+          .add(
+              "replyTo",
+              io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter.REPLY_TOPIC
+                  .getBytes(StandardCharsets.UTF_8));
+      request.headers().add("sentAt", "2026-12-01T09:00:00Z".getBytes(StandardCharsets.UTF_8));
+      assertEquals(
+          5.0,
+          json.readTree(adapter.reply(request).orElseThrow().value())
+              .path("providers")
+              .get(0)
+              .path("overallRating")
+              .asDouble());
+      customer.edit(
+          OWNER, review.reviewId(), ReviewEditPatch.from((Map<?, ?>) fixture.get("edit")));
+      var response = adapter.reply(request).orElseThrow();
+      var provider = json.readTree(response.value()).path("providers").get(0);
+      assertEquals(2.0, provider.path("overallRating").asDouble());
+      assertEquals(1.0, provider.path("subcategories").get(0).path("averageScore").asDouble());
+      assertEquals(
+          100.0,
+          provider
+              .path("subcategories")
+              .get(0)
+              .path("presetOptions")
+              .get(0)
+              .path("percentage")
+              .asDouble());
+      var stored = customer.get(OWNER, review.reviewId());
+      assertEquals(null, stored.comment());
+      assertEquals(3, stored.scores().room());
+      customer.edit(
+          OWNER, review.reviewId(), ReviewEditPatch.from((Map<?, ?>) fixture.get("commentOnly")));
+      assertEquals(2, customer.get(OWNER, review.reviewId()).scores().overall());
+      check(
+          !new String(adapter.reply(request).orElseThrow().value(), StandardCharsets.UTF_8)
+              .contains("Follow-up comment"));
+      customer.delete(OWNER, review.reviewId());
+      var empty =
+          json.readTree(adapter.reply(request).orElseThrow().value()).path("providers").get(0);
+      check(empty.path("overallRating").isNull());
+      assertEquals(0, empty.path("overallRatingCount").asInt());
+      assertEquals(0, empty.path("subcategories").size());
+      try (var connection = db.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE review_feedback RENAME TO missing_feedback");
+      }
+      var failure = json.readTree(adapter.reply(request).orElseThrow().value());
+      assertEquals(
+          "ERR_RATING_SHARD_UNAVAILABLE", failure.path("error").path("errorCode").asString());
+      assertEquals(0, failure.path("providers").size());
+      assertEquals(
+          correlation,
+          new String(
+              response.headers().lastHeader("correlationId").value(), StandardCharsets.UTF_8));
+    }
+  }
+
   private static final UUID OWNER = UUID.fromString("019af234-5100-7000-8d00-000000000002");
   private static final UUID OTHER = UUID.fromString("019af234-5100-7000-8d00-000000000003");
   private static final String PROVIDER = "10b585c2-146d-4be1-aefb-bffe77ba0749";

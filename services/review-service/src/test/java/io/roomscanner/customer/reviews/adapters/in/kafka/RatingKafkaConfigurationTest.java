@@ -36,15 +36,18 @@ class RatingKafkaConfigurationTest {
     var properties = new KafkaProperties();
     properties.getProperties().put("security.protocol", "SASL_SSL");
     var config = new RatingKafkaConfiguration();
-    var factory = config.ratingListenerFactory(properties);
+    var factory = config.ratingListenerFactory(properties, "synthetic-ratings");
     var consumer =
         ((DefaultKafkaConsumerFactory<?, ?>) factory.getConsumerFactory())
             .getConfigurationProperties();
     assertEquals(false, consumer.get("enable.auto.commit"));
+    assertEquals(false, consumer.get("allow.auto.create.topics"));
+    assertEquals("synthetic-ratings", consumer.get("group.id"));
     assertEquals("read_committed", consumer.get("isolation.level"));
     assertEquals("SASL_SSL", consumer.get("security.protocol"));
     assertEquals(ContainerProperties.AckMode.RECORD, factory.getContainerProperties().getAckMode());
     assertTrue(factory.getContainerProperties().isSyncCommits());
+    assertTrue(factory.getContainerProperties().isMissingTopicsFatal());
     var producer = config.ratingProducerFactory(properties);
     try {
       assertEquals("all", producer.getConfigurationProperties().get("acks"));
@@ -60,10 +63,29 @@ class RatingKafkaConfigurationTest {
   void refusesPlaintextAndDisabledHostnameChecks() {
     var properties = new KafkaProperties();
     var config = new RatingKafkaConfiguration();
-    assertThrows(IllegalStateException.class, () -> config.ratingListenerFactory(properties));
+    assertThrows(
+        IllegalStateException.class,
+        () -> config.ratingListenerFactory(properties, "synthetic-ratings"));
     assertThrows(IllegalStateException.class, () -> config.ratingProducerFactory(properties));
     properties.getProperties().put("security.protocol", "SASL_SSL");
     properties.getProperties().put("ssl.endpoint.identification.algorithm", "");
-    assertThrows(IllegalStateException.class, () -> config.ratingListenerFactory(properties));
+    assertThrows(
+        IllegalStateException.class,
+        () -> config.ratingListenerFactory(properties, "synthetic-ratings"));
+  }
+
+  @Test
+  void refusesBlankConsumerGroupsAndInvalidHostnameAlgorithms() {
+    var properties = new KafkaProperties();
+    properties.getProperties().put("security.protocol", "SASL_SSL");
+    var config = new RatingKafkaConfiguration();
+    assertThrows(IllegalStateException.class, () -> config.ratingListenerFactory(properties, " "));
+    assertThrows(IllegalStateException.class, () -> config.ratingListenerFactory(properties, null));
+    properties.getProperties().put("ssl.endpoint.identification.algorithm", " ");
+    assertThrows(
+        IllegalStateException.class,
+        () -> config.ratingListenerFactory(properties, "synthetic-ratings"));
+    properties.getProperties().put("ssl.endpoint.identification.algorithm", null);
+    assertThrows(IllegalStateException.class, () -> config.ratingProducerFactory(properties));
   }
 }

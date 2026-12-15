@@ -15,6 +15,32 @@ import org.springframework.kafka.core.KafkaTemplate;
 
 class RatingKafkaListenerTest {
   @Test
+  void shutdownInterruptionCannotPublishOrAcknowledgeAnInFlightRead() {
+    var adapter = mock(RatingKafkaAdapter.class);
+    var template = mock(KafkaTemplate.class);
+    var listener = new RatingKafkaListener(adapter, template);
+    var request = RatingKafkaAdapterTest.request("{}");
+    try {
+      Thread.currentThread().interrupt();
+      assertThrows(IllegalStateException.class, () -> listener.receive(request));
+      verifyNoInteractions(adapter, template);
+      assertTrue(Thread.interrupted());
+      when(adapter.reply(any()))
+          .thenAnswer(
+              call -> {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+              });
+      assertThrows(IllegalStateException.class, () -> listener.receive(request));
+      assertEquals(0, listener.rejectedRequests());
+      verifyNoInteractions(template);
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
   void waitsForBrokerReceiptAndAllowsSafeRedeliveryAfterFailure() throws Exception {
     var service = mock(ProviderRatingService.class);
     when(service.statistics(any())).thenReturn(List.of());
