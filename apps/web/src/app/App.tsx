@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ComponentType, ReactNode, Ref } from 'react';
 import {
   browserHref,
@@ -19,7 +19,12 @@ import type { PortalRoute, PortalSession, RouteId } from './routes';
 
 const guest: PortalSession = { status: 'signed-out' };
 
-export type PortalPageProps = { href: string; navigate: typeof navigate };
+export type PortalPageProps = {
+  href: string;
+  navigate: typeof navigate;
+  // A page can restore a destination control; the shell otherwise focuses main.
+  requestFocus?: (target: HTMLElement) => void;
+};
 export type PortalPages = Partial<
   Record<RouteId, ComponentType<PortalPageProps>>
 >;
@@ -29,12 +34,43 @@ type AppProps = {
   session?: PortalSession;
   retrySession?: () => void;
 };
+type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 
-function PortalLink({ href, children }: { href: string; children: ReactNode }) {
+function PortalLink({
+  href,
+  label,
+  children,
+}: {
+  href: string;
+  label?: string;
+  children: ReactNode;
+}) {
   return (
-    <a href={href} onClick={(event) => followPortalLink(event, href)}>
+    <a
+      href={href}
+      aria-label={label}
+      onClick={(event) => followPortalLink(event, href)}
+    >
       {children}
     </a>
+  );
+}
+
+function PortalBrand() {
+  return (
+    <div className="portal-brand">
+      <PortalLink href="/" label="RoomScanner home">
+        <span className="portal-brand__mark">
+          <img
+            src="/roomscanner-logo-transparent.png"
+            width="76"
+            height="76"
+            alt=""
+          />
+        </span>
+        RoomScanner
+      </PortalLink>
+    </div>
   );
 }
 
@@ -83,7 +119,9 @@ function RouteContent({
   pages,
   session,
   retrySession,
-}: AppProps & { route?: PortalRoute; href: string; session: PortalSession }) {
+  requestFocus,
+}: AppProps &
+  PageFocus & { route?: PortalRoute; href: string; session: PortalSession }) {
   if (!route) {
     return (
       <PortalNotice title="Page not found">
@@ -149,7 +187,8 @@ function RouteContent({
   }
 
   const Page = pages?.[route.id];
-  if (Page) return <Page href={href} navigate={navigate} />;
+  if (Page)
+    return <Page href={href} navigate={navigate} requestFocus={requestFocus} />;
   if (route.id === 'account' && session.status === 'signed-in') {
     return <AccountLinks admin={session.admin} />;
   }
@@ -174,14 +213,40 @@ export function PortalLayout({
   session = guest,
   pages,
   retrySession,
-}: AppProps & {
-  href: string;
-  route?: PortalRoute;
-  mainRef?: Ref<HTMLElement>;
-}) {
+  requestFocus,
+}: AppProps &
+  PageFocus & {
+    href: string;
+    route?: PortalRoute;
+    mainRef?: Ref<HTMLElement>;
+  }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
+  const destinations = (
+    <ul className="portal-nav">
+      {primaryNavigation.map((item) => {
+        const current = route?.section === item.id;
+        return (
+          <li key={item.id}>
+            <a
+              href={item.href}
+              aria-current={
+                current
+                  ? pathname === item.href
+                    ? 'page'
+                    : 'location'
+                  : undefined
+              }
+              onClick={(event) => followPortalLink(event, item.href)}
+            >
+              {item.label}
+            </a>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
-    <>
+    <div className="portal-shell">
       <a
         className="portal-skip-link"
         href="#portal-content"
@@ -190,34 +255,9 @@ export function PortalLayout({
         Skip to main content
       </a>
       <header className="portal-header">
-        <div className="portal-header__inner">
-          <div className="portal-brand">
-            <PortalLink href="/">RoomScanner</PortalLink>
-          </div>
-          <nav className="portal-nav" aria-label="Primary">
-            <ul>
-              {primaryNavigation.map((item) => {
-                const current = route?.section === item.id;
-                return (
-                  <li key={item.id}>
-                    <a
-                      href={item.href}
-                      aria-current={
-                        current
-                          ? pathname === item.href
-                            ? 'page'
-                            : 'location'
-                          : undefined
-                      }
-                      onClick={(event) => followPortalLink(event, item.href)}
-                    >
-                      {item.label}
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
+        <div className="portal-bar">
+          <PortalBrand />
+          <nav aria-label="Primary">{destinations}</nav>
         </div>
       </header>
       <main
@@ -232,9 +272,16 @@ export function PortalLayout({
           pages={pages}
           session={session}
           retrySession={retrySession}
+          requestFocus={requestFocus}
         />
       </main>
-    </>
+      <footer className="portal-footer">
+        <nav className="portal-bar" aria-label="Footer">
+          <PortalBrand />
+          {destinations}
+        </nav>
+      </footer>
+    </div>
   );
 }
 
@@ -248,13 +295,24 @@ export function App({ pages, session = guest, retrySession }: AppProps = {}) {
   const route = matchPortalRoute(pathname);
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
+  const requestedFocus = useRef<HTMLElement | null>(null);
+  const requestFocus = useCallback((target: HTMLElement) => {
+    if (target.isConnected) {
+      requestedFocus.current = target;
+      target.focus();
+    }
+  }, []);
 
   useEffect(() => {
     document.title = (route?.title ?? 'Page not found') + ' · RoomScanner';
     if (pathname !== previousPath.current) {
-      main.current?.focus();
+      (requestedFocus.current?.isConnected
+        ? requestedFocus.current
+        : main.current
+      )?.focus();
       previousPath.current = pathname;
     }
+    requestedFocus.current = null;
   }, [pathname, route?.title]);
 
   useEffect(() => {
@@ -271,6 +329,7 @@ export function App({ pages, session = guest, retrySession }: AppProps = {}) {
       pages={pages}
       session={session}
       retrySession={retrySession}
+      requestFocus={requestFocus}
     />
   );
 }
