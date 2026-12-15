@@ -1,0 +1,25 @@
+name: Regional Engagement stack CI
+
+on:
+  pull_request:
+    branches:
+      - feature/25-admin-regional-events
+      - feature/105-event-favourites
+
+permissions:
+  contents: read
+
+jobs:
+  event-service:
+    name: Event Service
+    # Check the three Event Service PRs while their parent branches are open.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.base_ref == 'feature/25-admin-regional-events' &&
+        (github.head_ref == 'feature/105-event-favourites' ||
+         github.head_ref == 'feature/114-two-month-favourite-alert')) ||
+       (github.base_ref == 'feature/105-event-favourites' &&
+        github.head_ref == 'feature/109-event-suggestion-exchange'))
+    uses: ./.github/workflows/ci.yml
+    with:
+      component: event-service
