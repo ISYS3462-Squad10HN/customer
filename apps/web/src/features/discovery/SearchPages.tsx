@@ -102,6 +102,45 @@ function Guests({ initial }: { initial?: SearchCriteria }) {
   );
 }
 
+function StayDateField({
+  name,
+  initial,
+  today,
+  error,
+  onPastDate,
+}: {
+  name: 'checkInDate' | 'checkOutDate';
+  initial?: string;
+  today: string;
+  error: string;
+  onPastDate: () => void;
+}) {
+  const [date, setDate] = useState(initial ?? '');
+  return (
+    <label>
+      {name === 'checkInDate' ? 'Check-in' : 'Check-out'}
+      <span className="stay-date">
+        <input
+          className="rs-field"
+          name={name}
+          type="date"
+          min={today}
+          onInvalid={(event) => {
+            if (event.currentTarget.validity.rangeUnderflow) onPastDate();
+          }}
+          defaultValue={initial}
+          onChange={(event) => setDate(event.currentTarget.value)}
+          aria-invalid={!!error || undefined}
+          aria-describedby={error ? 'discovery-date-error' : undefined}
+        />
+        <span aria-hidden="true" className="rs-field">
+          {date ? date.split('-').reverse().join('/') : 'dd/mm/yyyy'}
+        </span>
+      </span>
+    </label>
+  );
+}
+
 function StayForm({
   cityRef,
   onCityChange,
@@ -156,38 +195,16 @@ function StayForm({
           initialCode={initial?.cityCode}
           onCityChange={onCityChange}
         />
-        <label>
-          Check-in
-          <input
-            className="rs-field"
-            name="checkInDate"
-            type="date"
-            min={today}
-            onInvalid={(event) => {
-              if (event.currentTarget.validity.rangeUnderflow)
-                setDateError(pastStay);
-            }}
-            defaultValue={initial?.checkInDate}
-            aria-invalid={!!dateError || undefined}
-            aria-describedby={dateError ? 'discovery-date-error' : undefined}
+        {(['checkInDate', 'checkOutDate'] as const).map((name) => (
+          <StayDateField
+            key={name}
+            name={name}
+            initial={initial?.[name]}
+            today={today}
+            error={dateError}
+            onPastDate={() => setDateError(pastStay)}
           />
-        </label>
-        <label>
-          Check-out
-          <input
-            className="rs-field"
-            name="checkOutDate"
-            type="date"
-            min={today}
-            onInvalid={(event) => {
-              if (event.currentTarget.validity.rangeUnderflow)
-                setDateError(pastStay);
-            }}
-            defaultValue={initial?.checkOutDate}
-            aria-invalid={!!dateError || undefined}
-            aria-describedby={dateError ? 'discovery-date-error' : undefined}
-          />
-        </label>
+        ))}
         <Guests initial={initial} />
       </div>
       {dateError && (
