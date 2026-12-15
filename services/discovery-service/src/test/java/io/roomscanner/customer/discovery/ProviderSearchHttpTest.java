@@ -324,6 +324,23 @@ class ProviderSearchHttpTest {
     assertThat(json.readTree(rooms(id, detail).body())).isEqualTo(room);
   }
 
+  @Test
+  void sameProviderUsesDistinctBranchesAndRejectsRoomsFromAnotherMarket() throws Exception {
+    String id = FixtureDiscoveryApplication.ELIGIBLE_ID;
+    var tokyo = json.readTree(rooms(id, "?cityCode=JP-TYO").body()).path("rooms");
+    var yokohama = json.readTree(rooms(id, "?cityCode=JP-CVZ").body()).path("rooms").get(0);
+    assertThat(tokyo.get(0).path("branchId")).isNotEqualTo(tokyo.get(1).path("branchId"));
+    assertThat(yokohama.path("branchAddress").asText()).contains("Yokohama");
+    assertThat(yokohama.path("branchId")).isNotEqualTo(tokyo.get(0).path("branchId"));
+    String detail = "/" + yokohama.path("roomId").asText();
+    assertError(rooms(id, detail + "?cityCode=JP-TYO"), 404, "NOT_FOUND");
+    assertThat(json.readTree(rooms(id, detail + "?cityCode=JP-CVZ").body())).isEqualTo(yokohama);
+    assertError(
+        rooms(id, "?cityCode=JP-TYO&branchId=" + yokohama.path("branchId").asText()),
+        400,
+        "VALIDATION_FAILED");
+  }
+
   private void assertError(HttpResponse<String> response, int status, String code)
       throws Exception {
     assertThat(response.statusCode()).isEqualTo(status);

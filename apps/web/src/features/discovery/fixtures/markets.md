@@ -8,9 +8,20 @@ South Korea uses [tidycensuskr district data](https://github.com/cran/tidycensus
 
 ## Discovery demo for #91 and #89
 
-The seventh column sets a base nightly rate in USD. The 29 rows with a rate provide 356 synthetic providers and 618 room listings without dates. Tokyo has 20 providers and the other 28 cities have 12 each. The preview reuses sample images. A city without a rate normally returns an empty result with links to sample markets in the same country.
+The seventh column sets a base nightly rate in USD. The 29 rows with a rate provide 356 synthetic providers, 445 branches and 619 room listings without dates. Tokyo has 20 providers, Yokohama in Kanagawa has 13 and the other 27 cities have 12 each. The preview reuses sample images. A city without a rate normally returns an empty result with links to sample markets in the same country.
 
 Availability covers stays from today through one year ahead in Japan and South Korea. January 2027 remains available for the pinned API tests. A Friday or Saturday night reduces stock at the eight additional properties in each city. Checkout does not count as a night. Prices are estimates until Checkout obtains a quote.
+
+### Branches and maps for #89
+
+The test-only `branches.tsv` contains tab-separated market code, provider UUID, comma-separated room types, branch UUID, public address, latitude and longitude. The room types identify the current fixtures within a provider and market. The wire response identifies rooms by their own IDs. The address and pin are synthetic and may point near real buildings. A dash means no published address or pin.
+
+The fixture returns the optional `branchId` and `branchAddress` fields from the shared Room schema. Sample coordinates stay out of API responses and production builds. The preview requests visible map tiles from [OpenStreetMap](https://www.openstreetmap.org/copyright). Google Maps opens only on user action. Outside the fixture, the link searches for the public address and the UI does not infer coordinates.
+
+- Open Tokyo Akasaka Hotel. The double and twin rooms have different addresses. Select a bed type to put its branch first. Reload a detail link and change the dates. The branch stays selected.
+- Tokyo Bay Hotel operates in Tokyo and Yokohama, Kanagawa. Moving its Tokyo room link to Yokohama returns a missing room. Substituting a different branch UUID in a detail link prevents Checkout.
+- Tokyo Yanaka House omits its address. The room remains usable without a map or copy button.
+- Block map tiles and check that the address and external link remain usable. Retry the map after restoring access. If clipboard permission is denied, the address is selectable.
 
 ### Reproduce the local demo
 

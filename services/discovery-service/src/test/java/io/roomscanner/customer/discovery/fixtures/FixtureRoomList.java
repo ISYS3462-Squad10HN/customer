@@ -71,7 +71,7 @@ final class FixtureRoomList {
       boolean hasDates = checkIn != null;
       if (roomId != null) {
         return provider.rooms().stream()
-            .map(room -> project(provider.id(), room, hasDates, withinStay))
+            .map(room -> project(cityCode, provider.id(), room, hasDates, withinStay))
             .filter(room -> room.roomId().equalsIgnoreCase(roomId))
             .findFirst()
             .map(room -> json(200).body(room))
@@ -81,7 +81,7 @@ final class FixtureRoomList {
           withinStay
               ? provider.rooms().stream()
                   .filter(room -> room.quantity() >= quantity)
-                  .map(room -> project(provider.id(), room, hasDates, true))
+                  .map(room -> project(cityCode, provider.id(), room, hasDates, true))
                   .toList()
               : List.<RoomListing>of();
       return json(200)
@@ -101,11 +101,16 @@ final class FixtureRoomList {
   }
 
   static RoomListing project(
+      String cityCode,
       String providerId,
       FixtureDiscoveryApplication.Room room,
       boolean hasStay,
       boolean withinStay) {
+    var branch = FixtureBranch.forRoom(cityCode, providerId, room.type());
+    // Preserve issued room IDs for existing links. The additional branch needs its own ID.
     String key = providerId + "/" + room.type();
+    if (cityCode.equals("JP-CVZ") && providerId.equals(FixtureDiscoveryApplication.ELIGIBLE_ID))
+      key += "/" + branch.id();
     String name =
         switch (room.type()) {
           case BUNK_BED -> "Bunk Room";
@@ -114,6 +119,8 @@ final class FixtureRoomList {
         };
     return new RoomListing(
         UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString(),
+        branch.id(),
+        branch.address(),
         name,
         room.type(),
         hasStay ? "STAY_AVAILABILITY" : "CATALOGUE",
@@ -150,6 +157,8 @@ final class FixtureRoomList {
 
   record RoomListing(
       String roomId,
+      UUID branchId,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String branchAddress,
       String roomName,
       RoomType roomType,
       String stockBasis,

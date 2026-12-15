@@ -15,6 +15,7 @@ class FixtureInventoryTest {
   void everySeededMarketHasDistinctLinksAndConsistentPricesAndCounts() throws Exception {
     var providers = new HashSet<String>();
     var rooms = new HashSet<String>();
+    var branches = new HashSet<java.util.UUID>();
     int cities = 0;
     for (var market : FixtureMarkets.all()) {
       if (market.basePrice() == 0) continue;
@@ -37,7 +38,7 @@ class FixtureInventoryTest {
       var types = EnumSet.noneOf(RoomType.class);
       var amenities = EnumSet.noneOf(Amenity.class);
       for (var provider : inventory) {
-        assertThat(providers.add(provider.id())).as(provider.name()).isTrue();
+        providers.add(provider.id());
         categories.add(provider.category());
         var result =
             page.matches().stream()
@@ -46,7 +47,9 @@ class FixtureInventoryTest {
                 .orElseThrow();
         var listings =
             provider.rooms().stream()
-                .map(room -> FixtureRoomList.project(provider.id(), room, false, true))
+                .map(
+                    room ->
+                        FixtureRoomList.project(market.code(), provider.id(), room, false, true))
                 .toList();
         assertThat(result.availableRooms())
             .isEqualTo(listings.stream().mapToInt(room -> room.listedQuantity()).sum());
@@ -58,6 +61,9 @@ class FixtureInventoryTest {
                     .orElseThrow());
         for (var room : listings) {
           assertThat(rooms.add(room.roomId())).as(room.roomId()).isTrue();
+          branches.add(room.branchId());
+          if (room.branchAddress() != null)
+            assertThat(room.branchAddress()).contains(market.city());
           types.add(room.roomType());
           amenities.addAll(room.amenities());
         }
@@ -68,6 +74,7 @@ class FixtureInventoryTest {
     }
     assertThat(cities).isEqualTo(29);
     assertThat(providers).hasSize(356);
-    assertThat(rooms).hasSize(618);
+    assertThat(rooms).hasSize(619);
+    assertThat(branches).hasSize(445);
   }
 }

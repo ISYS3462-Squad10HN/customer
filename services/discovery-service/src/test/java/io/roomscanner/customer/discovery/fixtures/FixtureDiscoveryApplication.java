@@ -233,6 +233,14 @@ public class FixtureDiscoveryApplication {
             Category.HOMESTAY,
             new Room(RoomType.SINGLE_TWIN_BED, laundry, available, base + 36),
             new Room(RoomType.DOUBLE_BED, all, available, base + 51)));
+    // One chain operates in two markets. Provider identity alone cannot locate a room.
+    if (market.code().equals("JP-CVZ"))
+      stays.add(
+          new Provider(
+              ELIGIBLE_ID,
+              "Tokyo Bay Hotel",
+              Category.HOTEL,
+              List.of(new Room(RoomType.DOUBLE_BED, equipped, 3, 84))));
     return stays;
   }
 
