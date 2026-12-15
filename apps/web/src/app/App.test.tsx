@@ -57,17 +57,15 @@ test.each(['/', '/account', '/missing'])(
       'Footer',
     );
     const links = [...footer.querySelectorAll('a')];
-    expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/',
-      '/search',
-      '/trips',
-      '/events',
-      '/inbox',
-      '/account',
-    ]);
-    expect(links.slice(1).map((link) => link.textContent)).toEqual(
-      primaryNavigation.map((item) => item.label),
+    for (const item of primaryNavigation)
+      expect(footer.querySelector(`a[href="${item.href}"]`)?.textContent).toBe(
+        item.label,
+      );
+    expect(footer.querySelector('a[href="/privacy"]')?.textContent).toBe(
+      'Privacy Policy',
     );
+    for (const link of links)
+      expect(matchPortalRoute(link.getAttribute('href')!)).toBeDefined();
     if (href === '/account') {
       expect(footer.querySelector('[aria-current="page"]')?.textContent).toBe(
         'Account',
@@ -75,6 +73,20 @@ test.each(['/', '/account', '/missing'])(
     }
   },
 );
+
+test('privacy policy is public and has a current footer link', () => {
+  const page = new DOMParser().parseFromString(
+    renderPage('/privacy'),
+    'text/html',
+  );
+  expect(page.querySelector('main h1')?.textContent).toBe('Privacy Policy');
+  expect(page.querySelector('main')?.textContent).toContain(
+    'Clearing your data',
+  );
+  expect(
+    page.querySelector('footer [aria-current="page"]')?.getAttribute('href'),
+  ).toBe('/privacy');
+});
 
 test.each([
   ['header', '/search'],

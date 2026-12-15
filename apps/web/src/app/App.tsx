@@ -16,6 +16,7 @@ import {
   signInHref,
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
+import { PrivacyPolicy } from './PrivacyPolicy';
 
 const guest: PortalSession = { status: 'signed-out' };
 
@@ -187,6 +188,7 @@ function RouteContent({
   }
 
   const Page = pages?.[route.id];
+  if (route.id === 'privacy') return <PrivacyPolicy />;
   if (Page)
     return <Page href={href} navigate={navigate} requestFocus={requestFocus} />;
   if (route.id === 'account' && session.status === 'signed-in') {
@@ -203,6 +205,72 @@ function RouteContent({
     <PortalNotice title={route.title}>
       <p>This page is currently unavailable.</p>
     </PortalNotice>
+  );
+}
+
+const copyrightYear = new Date().getFullYear();
+const footerGroups = [
+  [
+    'Explore',
+    [
+      ['Search', '/search'],
+      ['Events', '/events'],
+      ['Favourites', '/events/favourites'],
+    ],
+  ],
+  [
+    'Your trips',
+    [
+      ['Trips', '/trips'],
+      ['Inbox', '/inbox'],
+      ['My reviews', '/account/reviews'],
+    ],
+  ],
+  [
+    'Account',
+    [
+      ['Account', '/account'],
+      ['Profile', '/account/profile'],
+      ['Premium membership', '/account/premium'],
+    ],
+  ],
+] as const;
+
+function PortalFooter({ pathname }: { pathname?: string }) {
+  function link(label: string, href: string) {
+    return (
+      <a
+        href={href}
+        aria-current={pathname === href ? 'page' : undefined}
+        onClick={(event) => followPortalLink(event, href)}
+      >
+        {label}
+      </a>
+    );
+  }
+  return (
+    <footer className="portal-footer">
+      <nav className="portal-bar" aria-label="Footer">
+        <div className="portal-footer__intro">
+          <PortalBrand />
+          <p>Find your next stay in Japan or South Korea.</p>
+        </div>
+        {footerGroups.map(([heading, links]) => (
+          <div key={heading}>
+            <h2>{heading}</h2>
+            <ul>
+              {links.map(([label, href]) => (
+                <li key={href}>{link(label, href)}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <div className="portal-footer__legal">
+          <span>© {copyrightYear} RoomScanner</span>
+          {link('Privacy Policy', '/privacy')}
+        </div>
+      </nav>
+    </footer>
   );
 }
 
@@ -275,12 +343,7 @@ export function PortalLayout({
           requestFocus={requestFocus}
         />
       </main>
-      <footer className="portal-footer">
-        <nav className="portal-bar" aria-label="Footer">
-          <PortalBrand />
-          {destinations}
-        </nav>
-      </footer>
+      <PortalFooter pathname={pathname} />
     </div>
   );
 }
