@@ -41,6 +41,8 @@ For #166, mount the coordinator under `TripsProvider` so it can obtain the corre
 
 ## Mutation and concurrency boundaries
 
+Mounted detail and edit pages now consume matching same-login acknowledgements as well. A held save that finishes after reopening the review updates its visible score and comment without navigation or a second write. Older reads cannot undo the receipt. The editor adopts untouched fields from the acknowledged review while retaining local edits; each subcategory score and its feedback are reconciled together. The next minimal patch is compared with the acknowledged baseline. Receipts remain view-local and are cleared with the login boundary. A matching archive removes stale active controls.
+
 Requests use only the pinned `GET/POST /reviews`, `GET/PATCH/DELETE /reviews/{reviewId}` and public `GET /reviews/feedback-options`, below `/api`. Accept only the documented success status and JSON content type; discard unknown response extensions. Validate IDs without stripping owner-issued prefixes. The known browser/PP ID-format question remains in API #11.
 
 CP booking/review IDs follow UUID value identity, including upper/lower hexadecimal forms. Receipt checks, duplicate-page suppression and per-target mutation locks treat those forms as one UUID. Review entry and View stay links use the canonical CP UUID spelling accepted by #166. The caller's CP UUID spelling in requests and opaque provider/room IDs remain unchanged; this does not accept or strip unagreed partner prefixes. The fixture mirrors Java UUID parsing for owned reads and one-review-per-order checks.
@@ -62,6 +64,12 @@ On archive, the UI describes active-list/statistic removal only after 204. On 40
 - [Web checklist](../../../../docs/M2-Web-Standard.md), [security policy](../../../../SECURITY.md), [React state reset guidance](https://react.dev/learn/preserving-and-resetting-state) and [native dialog reference](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/dialog).
 
 ## Verification
+
+### Current compatibility check · 15 December 2026 ICT
+
+Synced Customer main `4f4ba66` (including Trips #166, Discovery room handoff #196, shared styles #197 and frontend verification #199). The local PP/browser contract remains at API main `cb5fcd8`; no review wire change was published. PMS main `3ba67be` records messages 31/32 supporting public review relay and weighted summaries. Those messages still require the formal Ratings contract and reviewed DTO, paging, visibility and freshness rules before implementation. They do not enable public review publication from this owned-review UI.
+
+Khôi's December 15 detail/editor change request is covered by held-save regressions for both reopened views, stale reads arriving after acknowledgement, dirty comment preservation and a comment-only follow-up patch, plus archive and score/feedback reconciliation cases. All 545 web tests pass after the main sync, with 97.92% overall line coverage. Formatting, lint, typecheck and production/fixture builds pass. Agent browser checks using synthetic fixtures verified held-save recovery at 320, 360 and 1280 pixels, the retained route and release-button focus, mobile/desktop layout, and keyboard comment editing/submit preserving the acknowledged score. No production authentication, deployed service or live PP/PMS exchange was tested. Independent current-head review remains required.
 
 Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run coverage` and `npm run build`. Check the example separately with `npx prettier --check examples/reviews`, `npx oxlint --deny-warnings examples/reviews` and `npx vite build --config examples/reviews/vite.config.ts` (use an output folder outside the checkout for QA).
 

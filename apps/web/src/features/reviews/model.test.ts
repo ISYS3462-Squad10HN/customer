@@ -8,6 +8,7 @@ import {
   isId,
   isScore,
   patchFrom,
+  rebaseDraft,
   validateDraft,
   writeFrom,
 } from './model';
@@ -16,6 +17,36 @@ import {
   feedbackOptions,
   sampleReview,
 } from '../../../examples/reviews/fixtures';
+
+test('acknowledged rebase adopts untouched fields and preserves local score/feedback pairs', () => {
+  const original = {
+    ...sampleReview,
+    subratings: { service: 5, room: 3 },
+    feedback: { service: ['OLD'] },
+  };
+  const next = {
+    ...original,
+    overall: 2,
+    comment: 'Server',
+    subratings: { service: 2, room: 4 },
+    feedback: { service: ['NEW'] },
+  };
+  expect(rebaseDraft(original, next, draftFrom(original))).toEqual(
+    draftFrom(next),
+  );
+  const draft = {
+    ...draftFrom(original),
+    overall: 4,
+    comment: 'Local',
+    subratings: { room: 1 },
+    feedback: { room: ['LOCAL'] },
+  };
+  const result = rebaseDraft(original, next, draft);
+  expect(result.overall).toBe(4);
+  expect(result.comment).toBe('Local');
+  expect(result.subratings).toEqual({ room: 1 });
+  expect(result.feedback.room).toEqual(['LOCAL']);
+});
 
 test.each([0, 6, -1, 1.2, NaN, Infinity, '5', null])(
   'rejects invalid score %s',

@@ -257,6 +257,25 @@ export function ReviewsList() {
     </>
   );
 }
+// Receipts are retained only by this mounted view in the current login.
+function useAcknowledgedReview(id: string, source?: Review) {
+  const { changes } = useReviews();
+  const [receipts, setReceipts] = useState(
+    () => new Map<string, ReviewReceipt>(),
+  );
+  useLayoutEffect(
+    () =>
+      changes.subscribe((receipt) => {
+        if (sameUuid(receipt.reviewId, id))
+          setReceipts(new Map([[id.toLowerCase(), receipt]]));
+      }),
+    [changes, id],
+  );
+  return {
+    review: reconcileReviews(source ? [source] : [], receipts)[0],
+    archived: receipts.get(id.toLowerCase())?.action === 'archived',
+  };
+}
 function OwnedReview({
   id,
   navigate,
@@ -276,6 +295,7 @@ function OwnedReview({
     [service, id],
   );
   const result = useReviewRead(load);
+  const current = useAcknowledgedReview(id, result.value?.review);
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
@@ -292,14 +312,17 @@ function OwnedReview({
           }}
         />
       )}
-      {result.value && (
+      {current.archived && (
+        <p role="status">Review removed from active reviews.</p>
+      )}
+      {result.value && current.review && !current.archived && (
         <>
-          <ReviewBody {...result.value} />
+          <ReviewBody options={result.value.options} review={current.review} />
           <div className="review-actions">
             <ReviewLink href={`/account/reviews/${id}/edit`}>
               Edit review
             </ReviewLink>
-            <ArchiveReview review={result.value.review} navigate={navigate} />
+            <ArchiveReview review={current.review} navigate={navigate} />
           </div>
         </>
       )}
@@ -328,6 +351,7 @@ function ReviewEditor({
     [service, id, editing],
   );
   const result = useReviewRead(load);
+  const current = useAcknowledgedReview(id, result.value?.original);
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
@@ -344,9 +368,13 @@ function ReviewEditor({
           }}
         />
       )}
-      {result.value && (
+      {current.archived && (
+        <p role="status">Review removed from active reviews.</p>
+      )}
+      {result.value && !current.archived && (
         <EditorReady
           {...result.value}
+          original={current.review}
           bookingId={result.value.original?.bookingId ?? id}
           navigate={navigate}
         />

@@ -216,6 +216,145 @@ test('an uncertain save keeps the draft keyboard-accessible while blocking anoth
   expect(host.textContent).toContain('no automatic retry');
 });
 
+test.each(['detail', 'edit'])(
+  'a held save reconciles a reopened %s without another write or focus change',
+  async (view) => {
+    let finish!: (review: Review) => void;
+    fixture.service.update = vi.fn(
+      () =>
+        new Promise<Review>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await startEdit();
+    await act(async () => navigate('/account/reviews'));
+    await act(async () =>
+      navigate(`/account/reviews/${reviewId}${view === 'edit' ? '/edit' : ''}`),
+    );
+    const focused = host.querySelector<HTMLAnchorElement>(
+      'a[href="/account/reviews"]',
+    )!;
+    focused.focus();
+    await act(async () =>
+      finish({
+        ...sampleReview,
+        overall: 2,
+        comment: 'Acknowledged detail and editor',
+        reviewId: reviewId.toUpperCase(),
+      }),
+    );
+    if (view === 'edit') {
+      expect(host.querySelector('select')?.value).toBe('2');
+      expect(host.querySelector('textarea')?.value).toBe(
+        'Acknowledged detail and editor',
+      );
+      expect(
+        host.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled,
+      ).toBe(false);
+    } else {
+      expect(host.textContent).toContain('Overall: 2/5');
+      expect(host.textContent).toContain('Acknowledged detail and editor');
+    }
+    expect(document.activeElement).toBe(focused);
+    expect(location.pathname).toBe(
+      `/account/reviews/${reviewId}${view === 'edit' ? '/edit' : ''}`,
+    );
+    expect(fixture.service.update).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(['detail', 'edit'])(
+  'an older held read cannot undo a save receipt on %s',
+  async (view) => {
+    let finish!: (review: Review) => void;
+    let read!: (review: Review) => void;
+    fixture.service.update = vi.fn(
+      () =>
+        new Promise<Review>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await startEdit();
+    await act(async () => navigate('/account/reviews'));
+    fixture.service.get = vi.fn(
+      () =>
+        new Promise<Review>((resolve) => {
+          read = resolve;
+        }),
+    );
+    await act(async () =>
+      navigate(`/account/reviews/${reviewId}${view === 'edit' ? '/edit' : ''}`),
+    );
+    await act(async () =>
+      finish({
+        ...sampleReview,
+        overall: 2,
+        comment: 'Receipt beats detail read',
+      }),
+    );
+    await act(async () => read(sampleReview));
+    if (view === 'edit') {
+      expect(host.querySelector('select')?.value).toBe('2');
+      expect(host.querySelector('textarea')?.value).toBe(
+        'Receipt beats detail read',
+      );
+    } else expect(host.textContent).toContain('Overall: 2/5');
+    expect(fixture.service.update).toHaveBeenCalledOnce();
+  },
+);
+
+test('a mounted editor preserves local input and focus while adopting untouched acknowledged fields', async () => {
+  vi.spyOn(fixture.service, 'update');
+  await render();
+  await act(async () => navigate(`/account/reviews/${reviewId}/edit`));
+  const comment = host.querySelector('textarea')!;
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    'value',
+  )!.set!;
+  await act(async () => {
+    setter.call(comment, 'My unsaved draft');
+    comment.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  comment.focus();
+  await act(async () =>
+    binding.publishChange(
+      { action: 'updated', bookingId: sampleReview.bookingId, reviewId },
+      { ...sampleReview, overall: 2, comment: 'Other acknowledged comment' },
+    ),
+  );
+  expect(host.querySelector('select')?.value).toBe('2');
+  expect(comment.value).toBe('My unsaved draft');
+  expect(document.activeElement).toBe(comment);
+  await click('Save changes');
+  expect(fixture.service.update).toHaveBeenCalledWith(
+    reviewId,
+    { comment: 'My unsaved draft' },
+    expect.any(AbortSignal),
+  );
+});
+
+test.each(['detail', 'edit'])(
+  'an acknowledged archive removes stale active controls on %s',
+  async (view) => {
+    await render();
+    await act(async () =>
+      navigate(`/account/reviews/${reviewId}${view === 'edit' ? '/edit' : ''}`),
+    );
+    await act(async () =>
+      binding.publishChange({
+        action: 'archived',
+        bookingId: sampleReview.bookingId,
+        reviewId,
+      }),
+    );
+    expect(host.textContent).toContain('Review removed from active reviews.');
+    expect(host.querySelector('form')).toBeNull();
+    expect(host.textContent).not.toContain('Remove review');
+    expect(host.textContent).not.toContain(sampleReview.comment);
+  },
+);
+
 test('acknowledged edits notify related views with only the owned CP identifiers', async () => {
   onReviewChanged = vi.fn();
   await startEdit();

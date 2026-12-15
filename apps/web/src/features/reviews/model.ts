@@ -65,6 +65,31 @@ export function draftFrom(review: Review): Draft {
     comment: review.comment ?? '',
   };
 }
+/** Adopt acknowledged fields while retaining local edits, including score/feedback pairs. */
+export function rebaseDraft(
+  previous: Review,
+  next: Review,
+  draft: Draft,
+): Draft {
+  const before = draftFrom(previous);
+  const result = draftFrom(next);
+  if (draft.overall !== before.overall) result.overall = draft.overall;
+  if (draft.comment !== before.comment) result.comment = draft.comment;
+  for (const c of categories) {
+    if (
+      draft.subratings[c] !== before.subratings[c] ||
+      (draft.feedback[c] ?? []).length !== (before.feedback[c] ?? []).length ||
+      (draft.feedback[c] ?? []).some(
+        (code) => !(before.feedback[c] ?? []).includes(code),
+      )
+    ) {
+      if (draft.subratings[c] === undefined) delete result.subratings[c];
+      else result.subratings[c] = draft.subratings[c];
+      result.feedback[c] = [...(draft.feedback[c] ?? [])];
+    }
+  }
+  return result;
+}
 export const commentSize = (text: string) => ({
   characters: Array.from(text).length,
   words: text.match(/[^\p{White_Space}]+/gu)?.length ?? 0,

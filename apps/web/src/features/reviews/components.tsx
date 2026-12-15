@@ -12,6 +12,7 @@ import {
   emptyDraft,
   isId,
   patchFrom,
+  rebaseDraft,
   validateDraft,
   writeFrom,
 } from './model';
@@ -229,6 +230,11 @@ export function ReviewForm({
   const [draft, setDraft] = useState<Draft>(() =>
     original ? draftFrom(original) : emptyDraft(),
   );
+  const [baseline, setBaseline] = useState(original);
+  if (original !== baseline) {
+    setBaseline(original);
+    if (original && baseline) setDraft(rebaseDraft(baseline, original, draft));
+  }
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unchanged, setUnchanged] = useState(false);
   const errorSummary = useRef<HTMLDivElement>(null);
