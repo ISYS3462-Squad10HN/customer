@@ -5,7 +5,7 @@ type PaymentOutcome = 'pending' | 'declined' | 'cancelled' | 'unavailable';
 export type CheckoutState =
   'idle' | 'starting' | 'storage-error' | PaymentOutcome;
 
-// The session owner supplies a separate store and transport for each login.
+// Each customer has an isolated store shared by their tabs.
 // Only a definitive Commerce result may release the original attempt.
 type CheckoutOptions = {
   readKey: () => string | null;
@@ -78,6 +78,9 @@ export function createPremiumCheckout({
 
   return {
     getSnapshot: () => state,
+    getAttemptKey: () => key,
+    syncStoredAttempt: matchesStoredAttempt,
+    pauseForStorageError: () => update('storage-error'),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

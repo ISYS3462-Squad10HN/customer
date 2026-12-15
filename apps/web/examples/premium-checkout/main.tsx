@@ -1,7 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PremiumMembership } from '../../src/features/premium/PremiumMembership';
-import { createPremiumCheckout } from '../../src/features/premium/premiumCheckout';
+import { createFixtureCheckout } from './browserCheckout';
 import type { ComponentProps } from 'react';
 import type { Membership } from '../../src/features/premium/membership';
 import { StayPreview } from '../StayPreview';
@@ -22,7 +22,6 @@ const now = Date.parse('2026-12-09T10:00:00Z');
 const expiry = Date.parse(confirmed.validUntil ?? '');
 
 type Props = ComponentProps<typeof PremiumMembership>;
-const attemptSlot = 'roomscanner.fixture.premium.attempt';
 
 function CheckoutFixture() {
   const [account, setAccount] = useState<Props['account']>({
@@ -31,29 +30,19 @@ function CheckoutFixture() {
   });
   const loseResponse = useRef<HTMLInputElement>(null);
   const [attempt] = useState(() =>
-    createPremiumCheckout({
-      readKey: () => sessionStorage.getItem(attemptSlot),
-      saveKey: (key) => {
-        if (key) sessionStorage.setItem(attemptSlot, key);
-        else sessionStorage.removeItem(attemptSlot);
-      },
-      request: async () => {
-        if (loseResponse.current?.checked) {
-          loseResponse.current.checked = false;
-          throw new Error('Simulated lost checkout response');
-        }
-        return 'pending';
-      },
+    createFixtureCheckout('demo-customer', async () => {
+      if (loseResponse.current?.checked) {
+        loseResponse.current.checked = false;
+        throw new Error('Simulated lost checkout response');
+      }
+      return 'pending';
     }),
   );
   const checkout = useSyncExternalStore(attempt.subscribe, attempt.getSnapshot);
   const [atExpiry, setAtExpiry] = useState(false);
   const [confirmedByCommerce, setConfirmedByCommerce] = useState(false);
 
-  function failPayment(result: 'declined' | 'cancelled') {
-    const key = sessionStorage.getItem(attemptSlot);
-    if (key) attempt.paymentFailed(key, result);
-  }
+  const attemptKey = attempt.getAttemptKey();
 
   return (
     <StayPreview label="Local fixture with simulated payment outcomes.">
@@ -67,10 +56,11 @@ function CheckoutFixture() {
         now={atExpiry ? expiry : now}
         onStartCheckout={attempt.start}
         onRecoverCheckout={attempt.recover}
-        onRefreshMembership={() => {
+        onRefreshMembership={async () => {
           const membership = confirmedByCommerce ? confirmed : standard;
+          setAccount({ status: 'loading' });
+          await attempt.membershipChecked(membership, atExpiry ? expiry : now);
           setAccount({ status: 'ready', membership });
-          attempt.membershipChecked(membership, atExpiry ? expiry : now);
         }}
       />
 
@@ -80,7 +70,9 @@ function CheckoutFixture() {
           <button
             className="rs-button"
             type="button"
-            onClick={() => failPayment('declined')}
+            onClick={() =>
+              attemptKey && attempt.paymentFailed(attemptKey, 'declined')
+            }
             disabled={checkout !== 'pending' && checkout !== 'unavailable'}
           >
             Decline payment
@@ -88,7 +80,9 @@ function CheckoutFixture() {
           <button
             className="rs-button"
             type="button"
-            onClick={() => failPayment('cancelled')}
+            onClick={() =>
+              attemptKey && attempt.paymentFailed(attemptKey, 'cancelled')
+            }
             disabled={checkout !== 'pending' && checkout !== 'unavailable'}
           >
             Cancel payment

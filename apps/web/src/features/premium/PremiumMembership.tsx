@@ -27,7 +27,7 @@ const paymentMessages: Record<CheckoutState, string> = {
   unavailable:
     'We couldn’t verify checkout. Check your membership status before paying again.',
   'storage-error':
-    'Checkout is paused. Reload and check your membership before trying again. Make sure browser storage is enabled.',
+    'Checkout is paused. Another tab may have updated the payment, or browser storage may be unavailable. Reload and check your membership before trying again.',
 };
 
 const dateTime = new Intl.DateTimeFormat('en', {
