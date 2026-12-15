@@ -1,6 +1,8 @@
-import type { ComponentProps } from 'react';
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { App, PortalLayout } from './App';
 import { matchPortalRoute, primaryNavigation } from './routes';
 import type { PortalSession } from './routes';
@@ -40,6 +42,90 @@ function renderPage(
     <PortalLayout {...props} href={href} route={matchPortalRoute(path)} />,
   );
 }
+
+test.each(['/', '/account', '/missing'])(
+  'renders one footer with the agreed portal links after the content at %s',
+  (href) => {
+    const markup = renderPage(href, {
+      href,
+      session: href === '/account' ? customer : undefined,
+    });
+    const page = new DOMParser().parseFromString(markup, 'text/html');
+    expect(page.querySelectorAll('footer')).toHaveLength(1);
+    const footer = page.querySelector('main + footer')!;
+    expect(footer.querySelector('nav')?.getAttribute('aria-label')).toBe(
+      'Footer',
+    );
+    const links = [...footer.querySelectorAll('a')];
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/',
+      '/search',
+      '/trips',
+      '/events',
+      '/inbox',
+      '/account',
+    ]);
+    expect(links.slice(1).map((link) => link.textContent)).toEqual(
+      primaryNavigation.map((item) => item.label),
+    );
+    if (href === '/account') {
+      expect(footer.querySelector('[aria-current="page"]')?.textContent).toBe(
+        'Account',
+      );
+    }
+  },
+);
+
+test.each([
+  ['header', '/search'],
+  ['header', '/account'],
+  ['footer', '/account'],
+])(
+  'activating the %s logo from %s opens Home and moves focus to main',
+  async (landmark, href) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const originalTitle = document.title;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      history.replaceState(null, '', href);
+      const session = href === '/account' ? customer : undefined;
+      await act(() => root.render(<App session={session} />));
+      const brand = host.querySelector<HTMLAnchorElement>(
+        `${landmark} a[href="/"]`,
+      )!;
+      expect(brand.getAttribute('aria-label')).toBe('RoomScanner home');
+      expect(brand.textContent).toBe('RoomScanner');
+      const logo = brand.querySelector('img')!;
+      expect(logo.getAttribute('src')).toBe(
+        '/roomscanner-logo-transparent.png',
+      );
+      expect(logo.alt).toBe('');
+
+      brand.focus();
+      await act(() => logo.click());
+      expect(location.pathname).toBe('/');
+      expect(document.activeElement).toBe(host.querySelector('main'));
+
+      const trips = host.querySelector<HTMLAnchorElement>(
+        'footer a[href="/trips"]',
+      )!;
+      await act(() => trips.click());
+      expect(location.pathname).toBe('/trips');
+      expect(trips.getAttribute('aria-current')).toBe('page');
+      expect(host.querySelector('main a[href^="/sign-in"]') !== null).toBe(
+        !session,
+      );
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      history.replaceState(null, '', '/');
+      document.title = originalTitle;
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test('mounts the registered Discovery view with the original filter URL', () => {
   const href = '/search?cityCode=KR-SEL&rooms=2';
