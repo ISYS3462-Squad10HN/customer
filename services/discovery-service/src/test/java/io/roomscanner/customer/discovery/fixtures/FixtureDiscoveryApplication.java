@@ -25,6 +25,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
 
 /** Synthetic catalogue on the test classpath. Run it explicitly with spring-boot:test-run. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -99,6 +102,14 @@ public class FixtureDiscoveryApplication {
       }
       return findExact(query);
     };
+  }
+
+  @Bean
+  RouterFunction<ServerResponse> fixtureProviderRooms() {
+    return RouterFunctions.route()
+        .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
+        .GET("/providers/{providerId}/rooms/{roomId}", FixtureRoomList::detail)
+        .build();
   }
 
   public static Page findExact(Query query) throws TimeoutException {

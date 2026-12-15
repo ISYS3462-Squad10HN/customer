@@ -8,6 +8,7 @@ import {
   marketFor,
 } from './destinations';
 import { parseLocalSearchHref, searchHref } from './searchCriteria';
+import { providerRoomsHref, parseRoomListHref } from './roomList';
 
 test('fixture markets have distinct codes and resolve consistently from links', () => {
   expect(new Set(localCities.map((m) => m.cityCode)).size).toBe(
@@ -30,6 +31,11 @@ test('fixture markets have distinct codes and resolve consistently from links', 
       kind: 'valid',
       criteria: { cityCode: city.cityCode },
     });
+    const rooms = providerRoomsHref(
+      '01a1f640-bc00-7cf6-bcad-121d5cd73070',
+      criteria,
+    )!;
+    expect(parseRoomListHref(rooms)?.criteria.cityCode).toBe(city.cityCode);
   }
 });
 test('suggests sample destinations without hiding an exact unseeded city', () => {
