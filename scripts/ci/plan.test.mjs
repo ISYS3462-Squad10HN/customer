@@ -6,6 +6,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { changedPaths, checkGate, gateSummary, select } from './plan.mjs';
 
+test('the shared preview catalogue checks Discovery and web together', () => {
+  assert.deepEqual(select(['apps/web/src/features/discovery/fixtures/markets.tsv']), {
+    java: [{ name: 'discovery-service', path: 'services/discovery-service', verify: true }],
+    web: true, webTests: true, audit: false,
+  });
+});
+
 test('frontend code verifies the web app without backend jobs', () => {
   assert.deepEqual(select(['apps/web/src/app/App.tsx']), {
     java: [], web: true, webTests: true, audit: false,

@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, test, vi } from 'vitest';
+import { EventAdminForm } from './EventAdminForm';
+import type { EventMarket } from './eventWrite';
+
+test('editing an event never substitutes another market when the catalogue changes', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const event = {
+    city: 'Seoul',
+    cityCode: 'KR-SEL',
+    country: 'KR',
+    timeZone: 'Asia/Seoul',
+    name: 'Festival',
+    description: '',
+    startDate: '2027-04-12',
+    endDate: '2027-04-18',
+  };
+  const tokyo = {
+    city: 'Tokyo',
+    cityCode: 'JP-TYO',
+    country: 'JP',
+    timeZone: 'Asia/Tokyo',
+  };
+  function render(markets: EventMarket[]) {
+    act(() => {
+      root.render(
+        <EventAdminForm event={event} markets={markets} onSubmit={vi.fn()} />,
+      );
+    });
+  }
+  try {
+    render([tokyo]);
+    const market = container.querySelector('select')!;
+    expect(market.value).toBe('');
+    expect(market.selectedOptions[0]?.textContent).toBe('Market unavailable');
+    expect(market.checkValidity()).toBe(false);
+    const name = container.querySelector<HTMLInputElement>('[name="name"]')!;
+    name.value = 'Unsaved edit';
+    act(() => {
+      market.value = tokyo.cityCode;
+      market.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    render([event, tokyo]);
+    expect(market.value).toBe(tokyo.cityCode);
+    expect(market.checkValidity()).toBe(true);
+    render([event]);
+    expect(market.value).toBe('');
+    expect(market.checkValidity()).toBe(false);
+    expect(name.value).toBe('Unsaved edit');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

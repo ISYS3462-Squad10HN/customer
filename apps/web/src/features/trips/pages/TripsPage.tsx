@@ -1,0 +1,307 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { BookingGroup } from '../model/booking.types';
+import type { BookingService } from '../services/bookingService';
+import { groupLabels } from '../model/bookingStatus';
+import { useTrips } from '../hooks/useTrips';
+import { TripGroupTabs } from '../components/TripGroupTabs';
+import { TripList } from '../components/TripList';
+import { focusBeforeRefresh, TripDetails } from '../components/TripDetails';
+import { RecentOrderUpdates } from '../components/RecentOrderUpdates';
+import { ReadStatus } from '../components/ReadStatus';
+import '../styles/trips.css';
+import '../../../shared/ui/stay.css';
+import { useTripsMemory } from './TripsProvider';
+import type { TripsMemory } from '../model/tripsMemory';
+
+// Only transfer focus if the user is still on the paging control.
+export function finishPageFocus(
+  active: unknown,
+  control: Pick<HTMLButtonElement, 'focus'> | null,
+  firstNew: Pick<HTMLButtonElement, 'focus'> | undefined,
+  fallback: Pick<HTMLHeadingElement, 'focus'> | null,
+  hasMore: boolean,
+) {
+  if (control && active === control) {
+    if (firstNew) firstNew.focus();
+    else if (!hasMore) fallback?.focus();
+  }
+}
+
+function GroupBookings({
+  group,
+  service,
+  onOpen,
+  onUnauthorized,
+  memory,
+}: {
+  group: BookingGroup;
+  service: BookingService;
+  onOpen: (id: string) => void;
+  onUnauthorized: () => void;
+  memory?: TripsMemory;
+}) {
+  const {
+    items,
+    error,
+    loading,
+    hasMore,
+    loadingMore,
+    loadMore,
+    retry,
+    refresh,
+  } = useTrips(service, group, memory);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const pendingFrom = useRef<number | null>(null);
+  const detachedWithFocus = useRef(false);
+  const bindMore = useCallback((control: HTMLButtonElement | null) => {
+    // Ref detachment runs before React removes the terminal paging button.
+    // Remember its focus so the following layout effect can reach the new row.
+    if (control) {
+      more.current = control;
+      detachedWithFocus.current = false;
+    } else {
+      detachedWithFocus.current = document.activeElement === more.current;
+    }
+  }, []);
+  useLayoutEffect(() => {
+    if (pendingFrom.current === null || loading) return;
+    const firstNew = !error
+      ? section.current?.querySelectorAll<HTMLButtonElement>(
+          'button[data-trip-open]',
+        )[pendingFrom.current]
+      : undefined;
+    const active = document.activeElement;
+    finishPageFocus(
+      detachedWithFocus.current && active === document.body
+        ? more.current
+        : active,
+      more.current,
+      firstNew,
+      heading.current,
+      hasMore,
+    );
+    pendingFrom.current = null;
+    detachedWithFocus.current = false;
+  }, [items, loading, error, hasMore]);
+  useLayoutEffect(() => {
+    if (error === 'unauthorized') onUnauthorized();
+  }, [error, onUnauthorized]);
+  return (
+    <section
+      ref={section}
+      className="trips-panel"
+      aria-label={groupLabels[group]}
+      aria-busy={loading}
+    >
+      <div className="trips-heading">
+        <h2 ref={heading} tabIndex={-1}>
+          {groupLabels[group]}
+        </h2>
+        <button
+          className="rs-button"
+          type="button"
+          aria-disabled={loading && !loadingMore}
+          onClick={() => {
+            if (!loading || loadingMore) {
+              pendingFrom.current = null;
+              focusBeforeRefresh(heading.current, refresh);
+            }
+          }}
+        >
+          Refresh bookings
+        </button>
+      </div>
+      {error && (
+        <ReadStatus
+          error={error}
+          retry={() => focusBeforeRefresh(heading.current, retry)}
+        />
+      )}
+      {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
+      {loading && <p role="status">Loading bookings…</p>}
+      {!loading && !error && !items.length && (
+        <p role="status">No bookings in this group.</p>
+      )}
+      {(hasMore || loadingMore) && (
+        <button
+          ref={bindMore}
+          className="rs-button"
+          type="button"
+          aria-disabled={loadingMore || !hasMore}
+          onClick={() => {
+            if (!hasMore || loadingMore) return;
+            pendingFrom.current = items.length;
+            loadMore();
+          }}
+        >
+          {loadingMore ? 'Loading more…' : 'Load more'}
+        </button>
+      )}
+    </section>
+  );
+}
+
+type TripsScope = {
+  service: BookingService;
+  sessionKey?: string;
+  generation: number;
+};
+
+export function nextTripsScope(
+  previous: TripsScope,
+  service: BookingService,
+  sessionKey?: string,
+): TripsScope {
+  if (previous.service === service && previous.sessionKey === sessionKey)
+    return previous;
+  return { service, sessionKey, generation: previous.generation + 1 };
+}
+
+type TripsPageProps = {
+  service: BookingService;
+  initialBookingId?: string;
+  onBookingOpen?: (id: string) => void;
+  requestFocus?: (target: HTMLElement) => void;
+  stayTheme?: boolean;
+  // A non-secret per-login identity, never a JWE or refresh token.
+  sessionKey?: string;
+};
+
+/** SCAFFOLD [Phong / mpe1903] mount only while signed in, supply session identity
+ * and a stable service; remount the route for a new authenticated deep link.
+ */
+export function TripsPage({
+  service,
+  initialBookingId,
+  sessionKey,
+  onBookingOpen,
+  requestFocus,
+  stayTheme,
+}: TripsPageProps) {
+  const [previous, setScope] = useState<TripsScope>({
+    service,
+    sessionKey,
+    generation: 0,
+  });
+  const scope = nextTripsScope(previous, service, sessionKey);
+  if (scope !== previous) setScope(scope);
+  // The keyed subtree clears selection, error and all read state together.
+  // Do not reuse a previous account's deep link on an in-place session change.
+  return (
+    <TripsSession
+      key={scope.generation}
+      service={service}
+      initialBookingId={scope.generation === 0 ? initialBookingId : undefined}
+      onBookingOpen={onBookingOpen}
+      requestFocus={requestFocus}
+      sessionKey={sessionKey}
+      stayTheme={stayTheme}
+    />
+  );
+}
+
+function TripsSession({
+  service,
+  initialBookingId,
+  onBookingOpen,
+  requestFocus,
+  sessionKey,
+  stayTheme,
+}: TripsPageProps) {
+  const memory = useTripsMemory(service, sessionKey);
+  const [group, setGroup] = useState<BookingGroup>(
+    memory?.group ?? 'PENDING_AND_ACTIVE',
+  );
+  const [selected, setSelected] = useState<string | null>(
+    initialBookingId ?? null,
+  );
+  const [unauthorized, setUnauthorized] = useState(memory?.refused ?? false);
+  const page = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const onUnauthorized = useCallback(() => {
+    memory?.refuse();
+    opener.current = null;
+    setSelected(null);
+    title.current?.focus();
+    setUnauthorized(true);
+  }, [memory]);
+  useLayoutEffect(() => {
+    const id = memory?.returnTo;
+    if (!id || !page.current) return;
+    const target =
+      [
+        ...page.current.querySelectorAll<HTMLButtonElement>('[data-trip-open]'),
+      ].find((control) => control.dataset.tripOpen === id) ?? title.current;
+    if (target) {
+      target.focus();
+      requestFocus?.(target);
+    }
+  }, [memory, requestFocus]);
+  function open(id: string) {
+    if (onBookingOpen) {
+      memory?.rememberOpener(id);
+      onBookingOpen(id);
+      return;
+    }
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setSelected(id);
+  }
+  function close() {
+    setSelected(null);
+    if (opener.current?.isConnected) opener.current.focus();
+    else title.current?.focus();
+  }
+  return (
+    <div className={stayTheme ? 'trips-page rs-stay' : 'trips-page'} ref={page}>
+      <header>
+        <p className="trips-eyebrow">Booking history</p>
+        <h1 ref={title} tabIndex={-1}>
+          My Trips
+        </h1>
+        <p>View your reservations, payment status and review history.</p>
+      </header>
+      {unauthorized ? (
+        <ReadStatus error="unauthorized" retry={() => undefined} />
+      ) : (
+        <>
+          <TripGroupTabs
+            group={group}
+            onChange={(value) => {
+              setGroup(value);
+              memory?.selectGroup(value);
+              setSelected(null);
+            }}
+          />
+          {selected && (
+            <TripDetails
+              key={selected}
+              id={selected}
+              service={service}
+              onClose={close}
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+          <GroupBookings
+            key={group}
+            group={group}
+            service={service}
+            onOpen={open}
+            onUnauthorized={onUnauthorized}
+            memory={memory}
+          />
+          <RecentOrderUpdates
+            service={service}
+            onOpen={open}
+            onUnauthorized={onUnauthorized}
+          />
+        </>
+      )}
+    </div>
+  );
+}

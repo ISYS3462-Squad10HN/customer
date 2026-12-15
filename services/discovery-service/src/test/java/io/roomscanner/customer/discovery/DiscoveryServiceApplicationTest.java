@@ -38,6 +38,13 @@ class DiscoveryServiceApplicationTest {
     assertThat(response.statusCode()).isEqualTo(404);
   }
 
+  @Test
+  void searchWithoutAnInstalledCatalogueFailsInsteadOfServingFixtureData() throws Exception {
+    var response = get("/providers/search?city=Tokyo&country=JP&cityCode=JP-TYO");
+    assertThat(response.statusCode()).isEqualTo(503);
+    assertThat(response.body()).contains("\"code\":\"SEARCH_UNAVAILABLE\"");
+  }
+
   private HttpResponse<String> get(String path) throws Exception {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
