@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEventHandler } from 'react';
 import type { EventFormError, EventMarket, EventWrite } from './eventWrite';
 import { useEventAdminActions } from './useEventAdminActions';
@@ -27,6 +27,9 @@ export function EventAdminForm({
 }: EventAdminFormProps) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
+  const [market, setMarket] = useState(event?.cityCode ?? '');
+  const missingMarket =
+    market !== '' && !markets.some(({ cityCode }) => cityCode === market);
   const invalidField = typeof error === 'object' ? error.field : undefined;
   useEffect(() => {
     if (invalidField) {
@@ -93,11 +96,14 @@ export function EventAdminForm({
               id={id + '-market'}
               name="cityCode"
               {...validation('cityCode')}
-              defaultValue={event?.cityCode ?? ''}
+              value={missingMarket ? '' : market}
+              onChange={(e) => setMarket(e.currentTarget.value)}
               required
             >
               <option value="" disabled>
-                Select a market
+                {missingMarket
+                  ? 'Market unavailable. Select another market'
+                  : 'Select a market'}
               </option>
               {markets.map(({ cityCode, city, country, timeZone }) => (
                 <option key={cityCode} value={cityCode}>
