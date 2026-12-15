@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ComponentType, ReactNode, Ref } from 'react';
 import {
   browserHref,
@@ -19,7 +19,12 @@ import type { PortalRoute, PortalSession, RouteId } from './routes';
 
 const guest: PortalSession = { status: 'signed-out' };
 
-export type PortalPageProps = { href: string; navigate: typeof navigate };
+export type PortalPageProps = {
+  href: string;
+  navigate: typeof navigate;
+  // A page can restore a destination control; the shell otherwise focuses main.
+  requestFocus?: (target: HTMLElement) => void;
+};
 export type PortalPages = Partial<
   Record<RouteId, ComponentType<PortalPageProps>>
 >;
@@ -29,6 +34,7 @@ type AppProps = {
   session?: PortalSession;
   retrySession?: () => void;
 };
+type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 
 function PortalLink({
   href,
@@ -113,7 +119,9 @@ function RouteContent({
   pages,
   session,
   retrySession,
-}: AppProps & { route?: PortalRoute; href: string; session: PortalSession }) {
+  requestFocus,
+}: AppProps &
+  PageFocus & { route?: PortalRoute; href: string; session: PortalSession }) {
   if (!route) {
     return (
       <PortalNotice title="Page not found">
@@ -179,7 +187,8 @@ function RouteContent({
   }
 
   const Page = pages?.[route.id];
-  if (Page) return <Page href={href} navigate={navigate} />;
+  if (Page)
+    return <Page href={href} navigate={navigate} requestFocus={requestFocus} />;
   if (route.id === 'account' && session.status === 'signed-in') {
     return <AccountLinks admin={session.admin} />;
   }
@@ -204,11 +213,13 @@ export function PortalLayout({
   session = guest,
   pages,
   retrySession,
-}: AppProps & {
-  href: string;
-  route?: PortalRoute;
-  mainRef?: Ref<HTMLElement>;
-}) {
+  requestFocus,
+}: AppProps &
+  PageFocus & {
+    href: string;
+    route?: PortalRoute;
+    mainRef?: Ref<HTMLElement>;
+  }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
   const destinations = (
     <ul className="portal-nav">
@@ -261,6 +272,7 @@ export function PortalLayout({
           pages={pages}
           session={session}
           retrySession={retrySession}
+          requestFocus={requestFocus}
         />
       </main>
       <footer className="portal-footer">
@@ -283,13 +295,24 @@ export function App({ pages, session = guest, retrySession }: AppProps = {}) {
   const route = matchPortalRoute(pathname);
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
+  const requestedFocus = useRef<HTMLElement | null>(null);
+  const requestFocus = useCallback((target: HTMLElement) => {
+    if (target.isConnected) {
+      requestedFocus.current = target;
+      target.focus();
+    }
+  }, []);
 
   useEffect(() => {
     document.title = (route?.title ?? 'Page not found') + ' · RoomScanner';
     if (pathname !== previousPath.current) {
-      main.current?.focus();
+      (requestedFocus.current?.isConnected
+        ? requestedFocus.current
+        : main.current
+      )?.focus();
       previousPath.current = pathname;
     }
+    requestedFocus.current = null;
   }, [pathname, route?.title]);
 
   useEffect(() => {
@@ -306,6 +329,7 @@ export function App({ pages, session = guest, retrySession }: AppProps = {}) {
       pages={pages}
       session={session}
       retrySession={retrySession}
+      requestFocus={requestFocus}
     />
   );
 }
