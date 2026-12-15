@@ -101,9 +101,7 @@ export function EventAdminForm({
               required
             >
               <option value="" disabled>
-                {missingMarket
-                  ? 'Market unavailable. Select another market'
-                  : 'Select a market'}
+                {missingMarket ? 'Market unavailable' : 'Select a market'}
               </option>
               {markets.map(({ cityCode, city, country, timeZone }) => (
                 <option key={cityCode} value={cityCode}>
