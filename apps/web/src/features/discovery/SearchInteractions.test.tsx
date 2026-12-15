@@ -132,6 +132,28 @@ test('a typed destination must resolve and keyboard selection replaces any stale
   );
 });
 
+test('editing and clearing check-in updates the display while preserving ISO form data', async () => {
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+  const field = input('checkInDate');
+  const display = field.nextElementSibling;
+  async function change(value: string) {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(field, value);
+    await act(() => {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  await change('2030-06-23');
+  expect(display?.textContent).toBe('23/06/2030');
+  expect(new FormData(field.form!).get('checkInDate')).toBe('2030-06-23');
+  await change('');
+  expect(display?.textContent).toBe('dd/mm/yyyy');
+  expect(new FormData(field.form!).get('checkInDate')).toBe('');
+});
+
 test('Home shortcuts browse the city immediately and preserve entered stay details', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
   await click('[aria-label="Increase adults"]');
