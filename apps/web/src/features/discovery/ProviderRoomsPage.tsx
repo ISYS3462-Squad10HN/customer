@@ -1,7 +1,7 @@
 import { RoomGallery } from './RoomGallery';
 import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
@@ -132,6 +132,7 @@ function RoomList({
     kind: 'loading',
   });
   const [attempt, setAttempt] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const apiUrl = roomListApiUrl(providerId, criteria);
   useEffect(
     () => watchRoomList(apiUrl, providerId, setState),
@@ -146,7 +147,9 @@ function RoomList({
       </a>
       <header className="room-heading">
         <div>
-          <h1>{state.kind === 'results' ? state.providerName : 'Rooms'}</h1>
+          <h1 ref={headingRef} tabIndex={-1}>
+            {state.kind === 'results' ? state.providerName : 'Rooms'}
+          </h1>
           <StaySummary stay={criteria} />
         </div>
         {state.kind === 'results' && (
@@ -169,6 +172,7 @@ function RoomList({
         providerId={providerId}
         criteria={criteria}
         retry={() => {
+          headingRef.current?.focus();
           setState({ kind: 'loading' });
           setAttempt((current) => current + 1);
         }}

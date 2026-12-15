@@ -1,7 +1,7 @@
 import { RoomGallery } from './RoomGallery';
 import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
@@ -132,6 +132,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
   });
   const [providerName, setProviderName] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(
     () => watchRoomSelection(selection, setState, setProviderName),
     [attempt, selection],
@@ -146,7 +147,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
       <header className="room-heading">
         <div>
           {providerName && <p className="room-provider">{providerName}</p>}
-          <h1>
+          <h1 ref={headingRef} tabIndex={-1}>
             {state.kind === 'detail' ? state.room.roomName : 'Room details'}
           </h1>
           <StaySummary stay={criteria} />
@@ -156,6 +157,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
         state={state}
         selection={selection}
         retry={() => {
+          headingRef.current?.focus();
           setState({ kind: 'loading' });
           setAttempt((current) => current + 1);
         }}
