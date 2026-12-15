@@ -69,6 +69,18 @@ test.each([
   expect(state()).toBe('failed');
 });
 
+test('accepts a canonical confirmation for a mixed-case event UUID', async () => {
+  const send = vi.fn().mockResolvedValue(Response.json(confirmation));
+  await expect(
+    requestFavourite(
+      send,
+      eventId.toUpperCase(),
+      true,
+      new AbortController().signal,
+    ),
+  ).resolves.toBeUndefined();
+});
+
 test('rejects a malformed event id before making a request', async () => {
   const send = vi.fn();
   expect(

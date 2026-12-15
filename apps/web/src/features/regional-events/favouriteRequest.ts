@@ -12,6 +12,11 @@ export type FavouriteRefusal = 'signed-out' | 'locked' | 'missing';
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 
+// The service returns canonical UUIDs even when a link used upper-case hex.
+export function eventKey(eventId: string) {
+  return uuid.test(eventId) ? eventId.toLowerCase() : eventId;
+}
+
 export async function requestFavourite(
   send: Send,
   eventId: string,
@@ -40,7 +45,8 @@ function isConfirmation(value: unknown, eventId: string) {
   if (!value || typeof value !== 'object') return false;
   const result = value as Record<string, unknown>;
   return (
-    result.eventId === eventId &&
+    typeof result.eventId === 'string' &&
+    eventKey(result.eventId) === eventKey(eventId) &&
     typeof result.favoriteId === 'string' &&
     uuid.test(result.favoriteId) &&
     (result.notificationStatus === 'SCHEDULED' ||

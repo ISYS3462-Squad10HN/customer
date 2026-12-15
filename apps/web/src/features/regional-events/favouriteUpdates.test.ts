@@ -28,6 +28,22 @@ test('only blocks a duplicate write for the same event, even in the same city', 
   expect(changed).toHaveBeenCalledTimes(3);
 });
 
+test('a different spelling of the same UUID cannot bypass a pending save', async () => {
+  const updates = createFavouriteUpdates();
+  const id = 'd2f438bd-b0ed-4a8f-bec0-2ac6e27d0003';
+  const first = deferredWrite();
+  const save = updates.change(id.toUpperCase(), true, () => first.promise);
+  const remove = vi.fn();
+  expect(await updates.change(id, false, remove)).toBe(false);
+  expect(remove).not.toHaveBeenCalled();
+  expect(updates.getSnapshot().get(id)).toBe('pending');
+  first.resolve();
+  expect(await save).toBe(true);
+  expect(await updates.change(id, false, remove)).toBe(true);
+  expect(updates.getSnapshot().size).toBe(1);
+  expect(updates.getSnapshot().get(id)).toBe('removed');
+});
+
 test('a failed save is retryable without changing another event', async () => {
   const updates = createFavouriteUpdates();
   expect(
