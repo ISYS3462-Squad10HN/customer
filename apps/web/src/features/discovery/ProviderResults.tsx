@@ -36,7 +36,7 @@ const gardenHotels = new Set([
   'KR-CJU',
 ]);
 
-function ProviderPhoto({
+export function ProviderPhoto({
   provider,
   cityCode,
   eager,

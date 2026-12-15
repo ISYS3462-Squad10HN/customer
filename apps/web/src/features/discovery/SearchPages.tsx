@@ -1,3 +1,4 @@
+import { StayIdeas } from './StayIdeas';
 import { useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FormEvent, Ref } from 'react';
@@ -26,12 +27,7 @@ import {
   marketFor,
 } from './destinations';
 
-// Both local markets use UTC+9. Compare calendar dates, independent of the browser zone.
-function localToday() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(
-    new Date(),
-  );
-}
+import { DateRange, localToday } from './DateRange';
 const pastStay = 'Choose a check-in date of today or later.';
 
 const partyFields = [
@@ -107,16 +103,16 @@ function StayForm({
   onCityChange,
   initial,
   onSearch,
-  onCancel,
+  results = false,
 }: {
   cityRef?: Ref<DestinationShortcut>;
   onCityChange?: (code: string) => void;
   initial?: SearchCriteria;
   onSearch: (href: string) => void;
-  onCancel?: () => void;
+  results?: boolean;
 }) {
   const [dateError, setDateError] = useState('');
-  const today = localToday();
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = readStayForm(new FormData(event.currentTarget), initial);
@@ -127,7 +123,7 @@ function StayForm({
     ) {
       setDateError(pastStay);
       event.currentTarget
-        .querySelector<HTMLInputElement>('[name=checkInDate]')
+        .querySelector<HTMLButtonElement>('.date-launch')
         ?.focus();
       return;
     }
@@ -156,38 +152,7 @@ function StayForm({
           initialCode={initial?.cityCode}
           onCityChange={onCityChange}
         />
-        <label>
-          Check-in
-          <input
-            className="rs-field"
-            name="checkInDate"
-            type="date"
-            min={today}
-            onInvalid={(event) => {
-              if (event.currentTarget.validity.rangeUnderflow)
-                setDateError(pastStay);
-            }}
-            defaultValue={initial?.checkInDate}
-            aria-invalid={!!dateError || undefined}
-            aria-describedby={dateError ? 'discovery-date-error' : undefined}
-          />
-        </label>
-        <label>
-          Check-out
-          <input
-            className="rs-field"
-            name="checkOutDate"
-            type="date"
-            min={today}
-            onInvalid={(event) => {
-              if (event.currentTarget.validity.rangeUnderflow)
-                setDateError(pastStay);
-            }}
-            defaultValue={initial?.checkOutDate}
-            aria-invalid={!!dateError || undefined}
-            aria-describedby={dateError ? 'discovery-date-error' : undefined}
-          />
-        </label>
+        <DateRange stay={initial} onChange={() => setDateError('')} />
         <Guests initial={initial} />
       </div>
       {dateError && (
@@ -200,17 +165,8 @@ function StayForm({
         </p>
       )}
       <button className="rs-button rs-button--primary" type="submit">
-        {initial && onCancel ? 'Update search' : 'Search stays'}
+        {results ? 'Update search' : 'Search stays'}
       </button>
-      {onCancel && (
-        <button
-          type="button"
-          className="rs-button cancel-stay"
-          onClick={onCancel}
-        >
-          Cancel
-        </button>
-      )}
     </form>
   );
 }
@@ -227,6 +183,7 @@ export function openHomeSearch(
 export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
   const shortcutPhoto = useRef<HTMLImageElement | null>(null);
+  const roomChoice = useRef<string>('');
   const citySelect = useRef<DestinationShortcut>(null);
 
   const [selected, setSelected] = useState(
@@ -238,7 +195,15 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
       <div className="discovery-hero">
         <div className="discovery-hero__content">
           <h1>
-            Find a stay in <em>Japan or South Korea</em>
+            Find a stay in{' '}
+            <em>
+              {['Japan', 'or', 'South', 'Korea'].map((word, i) => (
+                <span key={word} className="hero-word">
+                  {i ? ' ' : ''}
+                  <span>{word}</span>
+                </span>
+              ))}
+            </em>
           </h1>
           <p>Browse stays now and choose your dates later.</p>
           <StayForm
@@ -251,6 +216,8 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
                 : undefined
             }
             onSearch={(destination) => {
+              if (roomChoice.current)
+                destination += '&roomTypes=' + roomChoice.current;
               const showResults = () => {
                 flushSync(() => openHomeSearch(destination, navigate));
                 document.scrollingElement?.scrollTo({
@@ -337,6 +304,14 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
           );
         })}
       </div>
+      <StayIdeas
+        selected={selected}
+        choose={(market, type) => {
+          roomChoice.current = type ?? '';
+          citySelect.current?.browse(market);
+          roomChoice.current = '';
+        }}
+      />
     </section>
   );
 }
@@ -348,20 +323,13 @@ function SearchResults({
   criteria: SearchCriteria;
   navigate: PortalPageProps['navigate'];
 }) {
-  const [editing, setEditing] = useState(false);
-  const editButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const query = searchParams(criteria).toString();
   const scene = featuredCities.find(
     (city) => city.cityCode === criteria.cityCode,
   );
 
-  function cancel() {
-    setEditing(false);
-    editButton.current?.focus();
-  }
   function apply(destination: string) {
-    setEditing(false);
     navigate(destination);
     heading.current?.focus();
   }
@@ -385,24 +353,8 @@ function SearchResults({
           Stays in <em>{destinationLabel(marketFor(criteria.cityCode)!)}</em>
         </h1>
         <p>{staySummary(criteria)}</p>
-        <button
-          type="button"
-          ref={editButton}
-          className="rs-button"
-          aria-expanded={editing}
-          onClick={() => setEditing(!editing)}
-        >
-          Edit search
-        </button>
       </header>
-      {editing && (
-        <StayForm
-          key={query}
-          initial={criteria}
-          onSearch={apply}
-          onCancel={cancel}
-        />
-      )}
+      <StayForm key={query} initial={criteria} onSearch={apply} results />
       <div className="discovery-search-layout">
         <SearchFilters key={query} criteria={criteria} onSearch={apply} />
         <div className="discovery-matches">

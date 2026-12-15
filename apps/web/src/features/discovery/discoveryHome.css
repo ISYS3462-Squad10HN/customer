@@ -175,7 +175,7 @@ body:has(.portal-main > .discovery-home) {
   .city-arrow,
   .discovery-cities button {
     transition:
-      transform 0.22s var(--ease),
+      transform 0.42s var(--ease),
       color 0.2s,
       background-color 0.2s,
       box-shadow 0.2s;
@@ -183,10 +183,12 @@ body:has(.portal-main > .discovery-home) {
   .discovery-cities button:is(:hover, :focus-visible) {
     transform: translateY(-3px);
   }
-  .discovery-cities button:is(:hover, :focus-visible) .city-arrow {
+  :is(.discovery-cities, .room-ideas)
+    button:is(:hover, :focus-visible)
+    .city-arrow {
     background: white;
     color: #143837;
-    transform: rotate(45deg);
+    transform: scale(1.07);
   }
   .discovery-cities button:is(:hover, :focus-visible) img,
   .room-option:hover img,
@@ -298,8 +300,10 @@ body:has(.portal-main > .discovery-home) {
   .rs-stay dialog[open]::backdrop {
     animation: rs-dim var(--rs-motion-enter) ease-out both;
   }
-  .discovery-cities button:is(:hover, :focus-visible) .city-arrow::before {
-    animation: rs-depart 0.42s var(--rs-ease);
+  :is(.discovery-cities, .room-ideas)
+    button:is(:hover, :focus-visible)
+    .city-arrow::before {
+    animation: rs-depart 0.56s var(--rs-ease);
   }
   @media (min-width: 641px) {
     .search-scene {
