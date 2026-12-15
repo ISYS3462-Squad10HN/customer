@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
+  matchesPreferences,
   parseRoomListHref,
   providerRoomsHref,
   roomDetailHref,
@@ -81,41 +82,55 @@ export function RoomListFeedback({
       }
       return (
         <ul className="room-options" aria-label="Room listings">
-          {state.rooms.map((room) => {
-            const detail = roomDetailHref(providerId, room.roomId, criteria);
-            return (
-              <li className="room-option" key={room.roomId}>
-                <RoomGallery room={room} thumbnail />
-                <div>
-                  <h2>{room.roomName}</h2>
-                  <p>{roomTypeLabels[room.roomType]}</p>
-                  {room.branchAddress && <p>{room.branchAddress}</p>}
-                  <Amenities items={room.amenities} />
-                </div>
-                <div className="room-rate">
-                  <p>
-                    <strong>{roomCurrency.format(room.pricePerNight)}</strong>{' '}
-                    per night
-                  </p>
-                  <p>
-                    {room.stockBasis === 'STAY_AVAILABILITY'
-                      ? `Available for this stay: ${room.availableQuantity}`
-                      : `Listed rooms: ${room.listedQuantity}`}
-                  </p>
-                  {detail && (
-                    <a
-                      className="rs-button rs-button--primary"
-                      href={detail}
-                      aria-label={`View details for ${room.roomName}`}
-                      onClick={(event) => followPortalLink(event, detail)}
-                    >
-                      View details
-                    </a>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+          {[...state.rooms]
+            .sort(
+              (a, b) =>
+                Number(matchesPreferences(b, criteria)) -
+                Number(matchesPreferences(a, criteria)),
+            )
+            .map((room) => {
+              const match = matchesPreferences(room, criteria);
+              const detail = roomDetailHref(providerId, room.roomId, criteria);
+              return (
+                <li
+                  data-match={match || undefined}
+                  className="room-option"
+                  key={room.roomId}
+                >
+                  <RoomGallery room={room} thumbnail />
+                  <div>
+                    {match && (
+                      <span className="room-match">Matches your filters</span>
+                    )}
+                    <h2>{room.roomName}</h2>
+                    <p>{roomTypeLabels[room.roomType]}</p>
+                    {room.branchAddress && <p>{room.branchAddress}</p>}
+                    <Amenities items={room.amenities} />
+                  </div>
+                  <div className="room-rate">
+                    <p>
+                      <strong>{roomCurrency.format(room.pricePerNight)}</strong>{' '}
+                      per night
+                    </p>
+                    <p>
+                      {room.stockBasis === 'STAY_AVAILABILITY'
+                        ? `Available for this stay: ${room.availableQuantity}`
+                        : `Listed rooms: ${room.listedQuantity}`}
+                    </p>
+                    {detail && (
+                      <a
+                        className="rs-button rs-button--primary"
+                        href={detail}
+                        aria-label={`View details for ${room.roomName}`}
+                        onClick={(event) => followPortalLink(event, detail)}
+                      >
+                        View details
+                      </a>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
         </ul>
       );
   }

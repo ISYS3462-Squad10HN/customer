@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
+  matchesPreferences,
   parseRoomDetailHref,
   providerRoomsHref,
   roomCheckoutHref,
@@ -14,6 +15,7 @@ import type { Room, RoomDetailOutcome, RoomSelection } from './roomList';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
 import { searchHref } from './searchCriteria';
 import './searchPages.css';
+import { MoreStays } from './MoreStays';
 
 function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
@@ -82,7 +84,15 @@ export function RoomDetailFeedback({
       return (
         <div className="room-detail">
           <RoomGallery room={room} />
-          <div className="room-booking">
+          <div
+            className="room-booking"
+            data-match={
+              matchesPreferences(room, selection.criteria) || undefined
+            }
+          >
+            {matchesPreferences(room, selection.criteria) && (
+              <span className="room-match">Matches your filters</span>
+            )}
             <h2>{roomTypeLabels[room.roomType]}</h2>
             {room.branchAddress && <p>{room.branchAddress}</p>}
             <Amenities items={room.amenities} />
@@ -90,6 +100,16 @@ export function RoomDetailFeedback({
               <strong>{roomCurrency.format(room.pricePerNight)}</strong> per
               night
             </p>
+            {canContinue &&
+              selection.criteria.checkInDate &&
+              selection.criteria.checkOutDate && (
+                <StayEstimate
+                  price={room.pricePerNight}
+                  count={requested}
+                  start={selection.criteria.checkInDate}
+                  end={selection.criteria.checkOutDate}
+                />
+              )}
             <Availability room={room} requested={requested} />
             <p>Final price and availability are confirmed at checkout.</p>
             <StayDates
@@ -123,6 +143,29 @@ export function RoomDetailFeedback({
       );
     }
   }
+}
+
+function StayEstimate({
+  start,
+  end,
+  count,
+  price,
+}: {
+  start: string;
+  end: string;
+  count: number;
+  price: number;
+}) {
+  const nights = (Date.parse(end) - Date.parse(start)) / 86400000;
+  return (
+    <div className="stay-estimate">
+      <span>
+        {nights} {nights === 1 ? 'night' : 'nights'} × {count}{' '}
+        {count === 1 ? 'room' : 'rooms'}
+      </span>
+      <strong>Est. {roomCurrency.format(nights * count * price)}</strong>
+    </div>
+  );
 }
 
 function RoomDetails({ selection }: { selection: RoomSelection }) {
@@ -162,6 +205,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
           setAttempt((current) => current + 1);
         }}
       />
+      {state.kind === 'detail' && <MoreStays selection={selection} />}
     </section>
   );
 }

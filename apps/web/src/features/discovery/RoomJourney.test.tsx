@@ -71,31 +71,18 @@ test.each([undefined, roomId])(
     };
     const trigger = host.querySelector('button')!;
     await act(() => trigger.click());
-    const dates = dialog.querySelectorAll('input');
-    expect(Array.from(dates, (input) => input.value)).toEqual([
-      '2026-12-13',
-      '2026-12-14',
-    ]);
+    expect(dialog.textContent).toContain('13 Dec 2026');
+    expect(dialog.textContent).toContain('14 Dec 2026');
     expect(location.pathname).toBe('/');
     await act(() => dialog.querySelector('button')!.click());
     expect(dialog.open).toBe(false);
     await act(() => trigger.click());
-    const setDate = async (index: number, value: string) => {
-      const input = dates[index]!;
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value',
-      )!.set!.call(input, value);
-      await act(() => {
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-    };
-    await setDate(0, '2027-01-12');
-    expect(dialog.querySelector('[role=alert]')).toBeTruthy();
-    await setDate(1, '2027-01-15');
-    await act(() =>
-      dialog.querySelector<HTMLButtonElement>('button:last-child')!.click(),
-    );
+    const pick = async (selector: string) =>
+      act(() => dialog.querySelector<HTMLButtonElement>(selector)!.click());
+    await pick('[aria-label="Next month"]');
+    await pick('[data-date="2027-01-12"]');
+    await pick('[data-date="2027-01-15"]');
+    await pick('.range-bottom .rs-button');
     expect(location.pathname).toBe(id ? path + '/' + id : path);
     expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
       cityCode: 'JP-TYO',
@@ -184,4 +171,64 @@ test('catalogue browsing preserves the room and never exposes checkout without d
   expect(host.textContent).toContain('Tokyo A Hotel');
   expect(host.textContent).toContain('Listed rooms: 3');
   expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+});
+
+test('a matching room leads the list and other stays exclude the current hotel and duplicates', async () => {
+  const other = {
+    ...room,
+    roomId: '8066289a-0909-3279-accb-2793d187e541',
+    roomName: 'Double',
+    roomType: 'DOUBLE_BED',
+  };
+  const list = {
+    providerId,
+    providerName: 'Tokyo A Hotel',
+    rooms: [other, room],
+  };
+  const provider = {
+    providerId,
+    providerName: 'Tokyo A Hotel',
+    category: 'HOTEL',
+    totalAvailableRooms: 3,
+    startingPricePerNight: 25,
+    stockBasis: 'STAY_AVAILABILITY',
+  };
+  const alternative = {
+    ...provider,
+    providerId: other.roomId,
+    providerName: 'Tokyo B Hotel',
+  };
+  const results = {
+    items: [provider, alternative, alternative],
+    nextCursor: null,
+    hasMore: false,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/search?') ? results : url.includes(roomId) ? room : list,
+      ),
+    ),
+  );
+  const props = {
+    navigate: vi.fn(),
+    href: path + '?cityCode=JP-TYO&roomTypes=SINGLE_TWIN_BED&amenities=KITCHEN',
+  };
+  await act(() => root.render(<ProviderRoomsPage {...props} />));
+  expect(host.querySelector('.room-option')?.textContent).toContain(
+    'Twin Room',
+  );
+  expect(host.querySelectorAll('.room-match')).toHaveLength(1);
+  const href = host.querySelector('.room-rate a')!.getAttribute('href')!;
+  expect(href).toContain('roomTypes=SINGLE_TWIN_BED');
+  await act(() => root.render(<RoomDetailsPage {...props} href={href} />));
+  expect(host.querySelector('.room-booking .room-match')).toBeTruthy();
+  expect(host.querySelectorAll('.more-stays h3')).toHaveLength(1);
+  expect(host.querySelector('.more-stays h3')?.textContent).toBe(
+    'Tokyo B Hotel',
+  );
+  expect(
+    host.querySelector('.more-stays div a')?.getAttribute('href'),
+  ).toContain('amenities=KITCHEN');
 });

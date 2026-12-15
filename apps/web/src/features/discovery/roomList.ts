@@ -5,7 +5,7 @@ import {
   roomTypes,
   stayKeys,
 } from './searchCriteria';
-import type { StayCriteria } from './searchCriteria';
+import type { SearchCriteria, StayCriteria } from './searchCriteria';
 
 const roomResourceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -16,17 +16,21 @@ const lookupKeys = [
   'roomQuantity',
 ] as const;
 
-function stayParams(stay: StayCriteria) {
+function stayParams(stay: StayCriteria, includePreferences = false) {
   const params = new URLSearchParams({ cityCode: stay.cityCode });
   for (const key of stayKeys) {
     if (stay[key] !== undefined) params.set(key, String(stay[key]));
   }
+  if (includePreferences)
+    for (const key of ['roomTypes', 'amenities'] as const) {
+      for (const option of stay[key] ?? []) params.append(key, option);
+    }
   return params;
 }
 
 export function providerRoomsHref(providerId: string, stay: StayCriteria) {
   if (!roomResourceId.test(providerId)) return;
-  return `/providers/${providerId}/rooms?${stayParams(stay)}`;
+  return `/providers/${providerId}/rooms?${stayParams(stay, true)}`;
 }
 
 export function roomDetailHref(
@@ -35,7 +39,7 @@ export function roomDetailHref(
   stay: StayCriteria,
 ) {
   if (!roomResourceId.test(providerId) || !roomResourceId.test(roomId)) return;
-  return `/providers/${providerId}/rooms/${roomId}?${stayParams(stay)}`;
+  return `/providers/${providerId}/rooms/${roomId}?${stayParams(stay, true)}`;
 }
 
 export function parseRoomListHref(href: string) {
@@ -70,7 +74,7 @@ function parseRoomStay(search: URLSearchParams) {
     country: market.country,
     cityCode: market.cityCode,
   });
-  for (const key of stayKeys) {
+  for (const key of [...stayKeys, 'roomTypes', 'amenities']) {
     for (const value of search.getAll(key)) params.append(key, value);
   }
   const parsed = parseSearchCriteria(params);
@@ -89,6 +93,18 @@ export type Room = {
   | { stockBasis: 'STAY_AVAILABILITY'; availableQuantity: number }
   | { stockBasis: 'CATALOGUE'; listedQuantity: number }
 );
+
+export function matchesPreferences(room: Room, criteria: SearchCriteria) {
+  return (
+    (criteria.roomTypes.length > 0 || criteria.amenities.length > 0) &&
+    (!criteria.roomTypes.length ||
+      criteria.roomTypes.includes(room.roomType)) &&
+    criteria.amenities.every((value) => room.amenities.includes(value)) &&
+    (room.stockBasis === 'STAY_AVAILABILITY'
+      ? room.availableQuantity
+      : room.listedQuantity) >= (criteria.roomQuantity ?? 1)
+  );
+}
 
 type RoomFailure = { kind: 'invalid' | 'missing' | 'unavailable' };
 export type RoomListOutcome =
