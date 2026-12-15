@@ -36,6 +36,7 @@ test('editing an event never substitutes another market when the catalogue chang
     render([tokyo]);
     const market = container.querySelector('select')!;
     expect(market.value).toBe('');
+    expect(market.selectedOptions[0]?.textContent).toBe('Market unavailable');
     expect(market.checkValidity()).toBe(false);
     const name = container.querySelector<HTMLInputElement>('[name="name"]')!;
     name.value = 'Unsaved edit';
