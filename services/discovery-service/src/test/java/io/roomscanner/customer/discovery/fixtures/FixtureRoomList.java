@@ -57,15 +57,17 @@ final class FixtureRoomList {
       if (quantity < 1) return invalid();
 
       if ("KR-SEL".equals(cityCode) && SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id)) {
-        return error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.");
+        return unavailable();
       }
+      boolean withinStay = FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut);
       var provider =
-          FixtureDiscoveryApplication.providers(market).stream()
+          FixtureDiscoveryApplication.providers(
+                  market, withinStay ? checkIn : null, withinStay ? checkOut : null)
+              .stream()
               .filter(candidate -> candidate.id().equalsIgnoreCase(id))
               .findFirst()
               .orElse(null);
       if (provider == null) return missing();
-      boolean withinStay = FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut);
       boolean hasDates = checkIn != null;
       if (roomId != null) {
         return provider.rooms().stream()
@@ -98,7 +100,7 @@ final class FixtureRoomList {
     }
   }
 
-  private static RoomListing project(
+  static RoomListing project(
       String providerId,
       FixtureDiscoveryApplication.Room room,
       boolean hasStay,
@@ -121,6 +123,10 @@ final class FixtureRoomList {
         room.amenities(),
         List.of(),
         null);
+  }
+
+  static ServerResponse unavailable() {
+    return error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.");
   }
 
   private static ServerResponse invalid() {
