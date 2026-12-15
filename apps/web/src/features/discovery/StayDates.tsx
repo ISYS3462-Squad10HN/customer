@@ -38,3 +38,29 @@ export function StayDates({
     />
   );
 }
+
+export function ExpiredStay({
+  providerId,
+  roomId,
+  criteria,
+}: {
+  providerId: string;
+  roomId?: string;
+  criteria: StayCriteria;
+}) {
+  return (
+    <section className="room-page rs-stay">
+      <h1>Update your stay</h1>
+      <p role="alert" className="rs-status rs-status--error">
+        Your check-in date has passed. Choose new dates to see current
+        availability.
+      </p>
+      <StayDates
+        providerId={providerId}
+        roomId={roomId}
+        stay={criteria}
+        name={roomId ? 'this room' : 'this provider'}
+      />
+    </section>
+  );
+}

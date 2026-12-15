@@ -232,3 +232,29 @@ test('a matching room leads the list and other stays exclude the current hotel a
     host.querySelector('.more-stays div a')?.getAttribute('href'),
   ).toContain('amenities=KITCHEN');
 });
+
+test.each([path, path + '/' + roomId])(
+  'a stale link %s requests new dates before looking up the stay',
+  async (base) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    const Page = base === path ? ProviderRoomsPage : RoomDetailsPage;
+    await act(() =>
+      root.render(
+        <Page
+          navigate={vi.fn()}
+          href={
+            base +
+            '?cityCode=JP-TYO&checkInDate=2026-12-14&checkOutDate=2026-12-19'
+          }
+        />,
+      ),
+    );
+    expect(host.textContent).toContain('check-in date has passed');
+    expect(host.querySelector('.date-action')).toBeTruthy();
+    expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  },
+);

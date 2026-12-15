@@ -1,3 +1,9 @@
+import {
+  resourceId as roomResourceId,
+  watchDiscovery,
+  failureInfo,
+  type FailureInfo,
+} from './discoveryRequest';
 import { marketFor } from './destinations';
 import {
   amenities,
@@ -6,8 +12,6 @@ import {
   stayKeys,
 } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
-
-const roomResourceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const lookupKeys = [
   'cityCode',
@@ -106,7 +110,9 @@ export function matchesPreferences(room: Room, criteria: SearchCriteria) {
   );
 }
 
-type RoomFailure = { kind: 'invalid' | 'missing' | 'unavailable' };
+type RoomFailure = {
+  kind: 'invalid' | 'missing' | 'unavailable';
+} & FailureInfo;
 export type RoomListOutcome =
   { kind: 'results'; providerName: string; rooms: Room[] } | RoomFailure;
 export type RoomDetailOutcome = { kind: 'detail'; room: Room } | RoomFailure;
@@ -125,6 +131,7 @@ function isRoom(value: unknown): value is Room {
     typeof room.roomId === 'string' &&
     roomResourceId.test(room.roomId) &&
     typeof room.roomName === 'string' &&
+    room.roomName.trim().length > 0 &&
     (room.branchAddress == null || typeof room.branchAddress === 'string') &&
     (room.images === undefined ||
       (Array.isArray(room.images) &&
@@ -181,10 +188,16 @@ async function fetchRoomResource<T>(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
-    if (response.status === 404) return { kind: 'missing' };
-    if (!response.ok) return { kind: 'unavailable' };
-
+    if (!response.ok)
+      return {
+        kind:
+          response.status === 400
+            ? 'invalid'
+            : response.status === 404
+              ? 'missing'
+              : 'unavailable',
+        ...(await failureInfo(response)),
+      };
     return read(await response.json()) ?? { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
@@ -207,7 +220,9 @@ export function fetchRoomList(
       typeof body.providerName === 'string' &&
       'rooms' in body &&
       Array.isArray(body.rooms) &&
-      body.rooms.every(isRoom)
+      body.rooms.every(isRoom) &&
+      new Set(body.rooms.map((room) => room.roomId.toLowerCase())).size ===
+        body.rooms.length
     ) {
       return {
         kind: 'results' as const,
@@ -231,23 +246,12 @@ export function fetchRoomDetail(
   );
 }
 
-export function watchRoomResource<T>(
-  load: (signal: AbortSignal) => Promise<T>,
-  onResponse: (outcome: T) => void,
-) {
-  const request = new AbortController();
-  void load(request.signal).then((outcome) => {
-    if (!request.signal.aborted) onResponse(outcome);
-  });
-  return () => request.abort();
-}
-
 export function watchRoomList(
   url: string,
   providerId: string,
   onResponse: (outcome: RoomListOutcome) => void,
 ) {
-  return watchRoomResource(
+  return watchDiscovery(
     (signal) => fetchRoomList(url, providerId, signal),
     onResponse,
   );
@@ -283,7 +287,7 @@ export function watchRoomSelection(
   onDetail: (outcome: RoomDetailOutcome) => void,
   onProviderName: (name: string) => void,
 ) {
-  const stopDetail = watchRoomResource(
+  const stopDetail = watchDiscovery(
     (signal) =>
       fetchRoomDetail(
         roomDetailApiUrl(providerId, roomId, criteria),

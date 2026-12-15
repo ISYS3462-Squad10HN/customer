@@ -1,3 +1,4 @@
+import type { FailureInfo } from './discoveryRequest';
 import type { ProviderSearchOutcome } from './providerSearch';
 
 type PageOutcome = Extract<ProviderSearchOutcome, { kind: 'results' }>;
@@ -11,6 +12,7 @@ export type SearchView =
       pages: number;
       continuation: 'ready' | 'failed' | 'expired';
       focusAfterAppend: string | null;
+      pageFailure?: FailureInfo;
     });
 
 export type ProviderPaging = { view: SearchView; request: RequestPage | null };
@@ -54,6 +56,7 @@ export function providerPaging(
       view: previous
         ? {
             ...previous,
+            pageFailure: outcome,
             continuation: outcome.kind === 'invalid' ? 'expired' : 'failed',
           }
         : outcome,
@@ -61,14 +64,18 @@ export function providerPaging(
   }
 
   const providers = [...(previous?.providers ?? [])];
-  const seen = new Set(providers.map((provider) => provider.providerId));
+  const seen = new Set(
+    providers.map((provider) => provider.providerId.toLowerCase()),
+  );
   for (const provider of outcome.providers) {
-    if (seen.has(provider.providerId)) continue;
-    seen.add(provider.providerId);
+    if (seen.has(provider.providerId.toLowerCase())) continue;
+    seen.add(provider.providerId.toLowerCase());
     providers.push(provider);
   }
   const expired =
-    outcome.nextCursor !== null && outcome.nextCursor === action.request.cursor;
+    outcome.nextCursor !== null &&
+    (outcome.nextCursor === action.request.cursor ||
+      providers.length === previous?.providers.length);
   return {
     request: null,
     view: {

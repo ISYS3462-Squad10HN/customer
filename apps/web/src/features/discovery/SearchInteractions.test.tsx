@@ -314,7 +314,9 @@ test('returning to a second-page provider uses fresh cursors and restores focus'
     });
   const requests = vi.mocked(fetch);
   requests
-    .mockResolvedValueOnce(page('First', 'fresh'))
+    .mockResolvedValueOnce(
+      page('01a1f640-bc00-7cf6-bcad-121d5cd73071', 'fresh'),
+    )
     .mockResolvedValueOnce(page(id, null));
   const scroll = vi.fn();
   vi.stubGlobal('scrollBy', scroll);
@@ -351,7 +353,9 @@ test('loading more appends and focuses the next provider, changing filters reset
       items: [
         {
           providerName,
-          providerId: providerName,
+          providerId:
+            '01a1f640-bc00-7cf6-bcad-121d5cd7307' +
+            ['First', 'Second', 'Third'].indexOf(providerName),
           category: 'HOTEL',
           stockBasis: 'STAY_AVAILABILITY',
           totalAvailableRooms: 1,
@@ -434,4 +438,56 @@ test('country and region choices drive room suggestions while a getaway switches
   await click('.idea-scene button');
   expect(navigate.mock.calls.at(-1)?.[0]).toContain('JP-KYO');
   expect(navigate.mock.calls.at(-1)?.[0]).not.toContain('roomTypes');
+});
+
+test('a failed page keeps its providers, shows a safe reference and retries the same cursor', async () => {
+  const page = (id: number) =>
+    Response.json({
+      items: [
+        {
+          providerName: 'Stay ' + id,
+          providerId: '01a1f640-bc00-7cf6-bcad-121d5cd7307' + id,
+          stockBasis: 'STAY_AVAILABILITY',
+          category: 'HOTEL',
+          totalAvailableRooms: 3,
+          startingPricePerNight: 40,
+        },
+      ],
+      hasMore: id === 1,
+      nextCursor: id === 1 ? 'page2' : null,
+    });
+  const request = vi
+    .mocked(fetch)
+    .mockResolvedValueOnce(page(1))
+    .mockResolvedValueOnce(
+      Response.json(
+        { traceId: 'request-1234', message: 'Internal exception' },
+        { status: 503 },
+      ),
+    )
+    .mockResolvedValueOnce(page(2));
+  await render(stay);
+  await click('.discovery-matches button');
+  expect(host.textContent).toContain('Stay 1');
+  expect(host.textContent).toContain('Reference: request-1234');
+  expect(host.textContent).not.toContain('Internal exception');
+  await click('.discovery-matches button');
+  expect(request.mock.calls[1]?.[0]).toBe(request.mock.calls[2]?.[0]);
+  expect(host.textContent).not.toContain('request-1234');
+  expect(host.querySelectorAll('.discovery-provider')).toHaveLength(2);
+});
+
+test('excess rooms focus the party control and can be corrected without losing dates', async () => {
+  await render(stay);
+  for (let i = 0; i < 3; i++) await click('[aria-label="Increase rooms"]');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(host.querySelector('.party-trigger'));
+  expect(host.textContent).toContain('one guest per room');
+  await click('[aria-label="Decrease rooms"]');
+  expect(host.textContent).not.toContain('one guest per room');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).toHaveBeenCalledWith(
+    stay.replace('roomQuantity=2', 'roomQuantity=4'),
+  );
 });

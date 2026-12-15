@@ -1,3 +1,9 @@
+import {
+  resourceId,
+  failureInfo,
+  watchDiscovery,
+  type FailureInfo,
+} from './discoveryRequest';
 import { amenities, categories, roomTypes } from './searchCriteria';
 
 export type ProviderResult = {
@@ -13,8 +19,8 @@ export type ProviderResult = {
 
 export type ProviderSearchOutcome =
   | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
-  | { kind: 'invalid' }
-  | { kind: 'unavailable' };
+  | ({ kind: 'invalid' } & FailureInfo)
+  | ({ kind: 'unavailable' } & FailureInfo);
 
 function isProvider(value: unknown): value is ProviderResult {
   if (typeof value !== 'object' || value === null) return false;
@@ -22,8 +28,9 @@ function isProvider(value: unknown): value is ProviderResult {
   return (
     item.stockBasis === 'STAY_AVAILABILITY' &&
     typeof item.providerId === 'string' &&
-    item.providerId.length > 0 &&
+    resourceId.test(item.providerId) &&
     typeof item.providerName === 'string' &&
+    item.providerName.trim().length > 0 &&
     (item.city === undefined || typeof item.city === 'string') &&
     (item.amenities === undefined ||
       (Array.isArray(item.amenities) &&
@@ -54,8 +61,11 @@ export async function fetchProviderSearch(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
-    if (!response.ok) return { kind: 'unavailable' };
+    if (!response.ok)
+      return {
+        kind: response.status === 400 ? 'invalid' : 'unavailable',
+        ...(await failureInfo(response)),
+      };
     const body: unknown = await response.json();
     if (
       typeof body === 'object' &&
@@ -88,9 +98,8 @@ export function watchProviderSearch(
   onResponse: (outcome: ProviderSearchOutcome) => void,
   cursor: string | null = null,
 ) {
-  const request = new AbortController();
-  void fetchProviderSearch(query, request.signal, cursor).then((response) => {
-    if (!request.signal.aborted) onResponse(response);
-  });
-  return () => request.abort();
+  return watchDiscovery<ProviderSearchOutcome>(
+    (signal) => fetchProviderSearch(query, signal, cursor),
+    onResponse,
+  );
 }

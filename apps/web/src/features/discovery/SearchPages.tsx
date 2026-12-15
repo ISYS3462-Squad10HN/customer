@@ -36,7 +36,13 @@ const partyFields = [
   { name: 'roomQuantity', label: 'Rooms', min: 1, max: 20 },
 ] as const;
 
-function Guests({ initial }: { initial?: SearchCriteria }) {
+function Guests({
+  initial,
+  onChange,
+}: {
+  initial?: SearchCriteria;
+  onChange: () => void;
+}) {
   const id = useId();
   const [party, setParty] = useState({
     adults: initial?.adults ?? 2,
@@ -63,7 +69,10 @@ function Guests({ initial }: { initial?: SearchCriteria }) {
                 type="button"
                 aria-label={'Decrease ' + label.toLowerCase()}
                 disabled={count <= min}
-                onClick={() => setParty({ ...party, [name]: count - 1 })}
+                onClick={() => {
+                  onChange();
+                  setParty({ ...party, [name]: count - 1 });
+                }}
               >
                 −
               </button>
@@ -78,7 +87,10 @@ function Guests({ initial }: { initial?: SearchCriteria }) {
                 type="button"
                 aria-label={'Increase ' + label.toLowerCase()}
                 disabled={count >= max}
-                onClick={() => setParty({ ...party, [name]: count + 1 })}
+                onClick={() => {
+                  onChange();
+                  setParty({ ...party, [name]: count + 1 });
+                }}
               >
                 +
               </button>
@@ -111,7 +123,7 @@ function StayForm({
   onSearch: (href: string) => void;
   results?: boolean;
 }) {
-  const [dateError, setDateError] = useState('');
+  const [stayError, setStayError] = useState('');
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -121,13 +133,26 @@ function StayForm({
       parsed.criteria.checkInDate &&
       parsed.criteria.checkInDate < localToday()
     ) {
-      setDateError(pastStay);
+      setStayError(pastStay);
       event.currentTarget
         .querySelector<HTMLButtonElement>('.date-launch')
         ?.focus();
       return;
     }
-    setDateError(
+    if (
+      parsed.kind === 'valid' &&
+      (parsed.criteria.roomQuantity ?? 1) >
+        (parsed.criteria.adults ?? 2) + (parsed.criteria.children ?? 0)
+    ) {
+      setStayError(
+        'Choose at least one guest per room or reduce the number of rooms.',
+      );
+      event.currentTarget
+        .querySelector<HTMLButtonElement>('.party-trigger')
+        ?.focus();
+      return;
+    }
+    setStayError(
       parsed.kind === 'invalid' &&
         (parsed.field === 'checkInDate' || parsed.field === 'checkOutDate')
         ? 'Choose both dates and make check-out later than check-in.'
@@ -144,7 +169,7 @@ function StayForm({
     <form
       className="discovery-stay-form"
       onSubmit={submit}
-      onChange={() => setDateError('')}
+      onChange={() => setStayError('')}
     >
       <div className="discovery-stay-form__fields">
         <DestinationPicker
@@ -152,16 +177,16 @@ function StayForm({
           initialCode={initial?.cityCode}
           onCityChange={onCityChange}
         />
-        <DateRange stay={initial} onChange={() => setDateError('')} />
-        <Guests initial={initial} />
+        <DateRange stay={initial} onChange={() => setStayError('')} />
+        <Guests initial={initial} onChange={() => setStayError('')} />
       </div>
-      {dateError && (
+      {stayError && (
         <p
           id="discovery-date-error"
           className="rs-status rs-status--error"
           role="alert"
         >
-          {dateError}
+          {stayError}
         </p>
       )}
       <button className="rs-button rs-button--primary" type="submit">

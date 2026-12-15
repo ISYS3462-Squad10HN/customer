@@ -1,5 +1,7 @@
+import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
-import { StayDates } from './StayDates';
+import { localToday } from './DateRange';
+import { ExpiredStay, StayDates } from './StayDates';
 import { Amenities } from './Amenities';
 import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
@@ -53,20 +55,21 @@ export function RoomDetailFeedback({
     case 'invalid':
       return (
         <p className="rs-status rs-status--error" role="alert">
-          Check the room link and stay dates.
+          Check the room link and stay dates.{recoveryHint(state)}
         </p>
       );
     case 'missing':
       return (
         <p role="status">
           This room could not be found for the selected provider and market.
+          {recoveryHint(state)}
         </p>
       );
     case 'unavailable':
       return (
         <div className="discovery-search-error">
           <p className="rs-status rs-status--error" role="alert">
-            Could not load room details right now.
+            Could not load room details right now.{recoveryHint(state)}
           </p>
           <button className="rs-button" type="button" onClick={retry}>
             Retry room details
@@ -212,6 +215,11 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
 
 export function RoomDetailsPage({ href }: PortalPageProps) {
   const selection = parseRoomDetailHref(href);
+  if (
+    selection?.criteria.checkInDate &&
+    selection.criteria.checkInDate < localToday()
+  )
+    return <ExpiredStay {...selection} />;
   if (selection) return <RoomDetails key={href} selection={selection} />;
   return (
     <section className="portal-page">

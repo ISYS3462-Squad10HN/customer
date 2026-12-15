@@ -100,3 +100,14 @@ test('requires a restart after a rejected or non-advancing cursor', () => {
     );
   }
 });
+
+test('a continuation with repeated IDs and a different cursor requires a restart', () => {
+  const pending = providerPaging(
+    finish(startProviderPaging(), page(['A'], 'next')),
+    { type: 'more' },
+  );
+  expect(finish(pending, page(['a'], 'next-again')).view).toMatchObject({
+    providers: [result('A')],
+    continuation: 'expired',
+  });
+});
