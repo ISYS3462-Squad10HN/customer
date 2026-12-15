@@ -24,6 +24,8 @@
 
 The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI scans selected images and fails for fixable critical findings.
 
+Reviews verification provisions a digest-pinned PostgreSQL 17 service on the disposable hosted runner. It uses a dedicated `review_test` database/role, a run-scoped synthetic password and a random loopback port. Only the Reviews verification step receives `REVIEW_TEST_JDBC_*`; other Java modules and package-only jobs do not start this service. The fixture applies the real Reviews migrations to random schemas, exercises independent transactions and removes those schemas. Check the JUnit report for `PostgresReviewPersistenceTest` with zero skips. A local run without the test database is not equivalent and cannot establish the adapter coverage gate. No deployed database, runtime credentials or persistent service volume is used.
+
 ## Pull requests and releases
 
 Use short-lived branches and small PRs into protected main. Use develop as a PR target only if the team already needs a shared integration branch. Direct branch pushes have no separate CI trigger. A push to a branch with an open PR refreshes the PR checks. Retargeting a stacked PR to `main` does not by itself start the default PR workflow. Update the branch from `main` or push the next change, then confirm the exact revision has a run.

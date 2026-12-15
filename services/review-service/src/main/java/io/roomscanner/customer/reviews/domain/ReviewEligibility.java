@@ -6,7 +6,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Pure Reviews-side projection and creation eligibility policy. */
-public record ReviewEligibility(BookingEligibilityEvidence evidence, boolean conflictingRevision) {
+public record ReviewEligibility(
+    BookingEligibilityEvidence evidence,
+    boolean conflictingRevision,
+    long highestObservedRevision) {
 
   public enum Decision {
     ELIGIBLE,
@@ -19,6 +22,14 @@ public record ReviewEligibility(BookingEligibilityEvidence evidence, boolean con
 
   public ReviewEligibility {
     Objects.requireNonNull(evidence, "evidence");
+    if (highestObservedRevision < evidence.appliedRevision()
+        || (!conflictingRevision && highestObservedRevision != evidence.appliedRevision())) {
+      throw new IllegalArgumentException("Invalid observed reservation revision");
+    }
+  }
+
+  public ReviewEligibility(BookingEligibilityEvidence evidence, boolean conflictingRevision) {
+    this(evidence, conflictingRevision, Objects.requireNonNull(evidence).appliedRevision());
   }
 
   public static ReviewEligibility initial(BookingEligibilityEvidence evidence) {
@@ -33,17 +44,30 @@ public record ReviewEligibility(BookingEligibilityEvidence evidence, boolean con
         || !evidence.providerId().equals(incoming.providerId())) {
       throw new IllegalArgumentException("Evidence does not match the stored order identity");
     }
-    if (incoming.appliedRevision() < evidence.appliedRevision()) {
+    if (incoming.appliedRevision() < highestObservedRevision) {
       return this;
     }
-    if (incoming.appliedRevision() == evidence.appliedRevision()) {
+    if (incoming.appliedRevision() == highestObservedRevision) {
       if (conflictingRevision || evidence.equals(incoming)) {
         return this;
       }
       // Contradictory data at the same revision is unsafe until reconciled.
-      return new ReviewEligibility(evidence, true);
+      return new ReviewEligibility(evidence, true, highestObservedRevision);
+    }
+    // A committed rejection/cancellation closes this order. A higher counter
+    // cannot by itself authorize reopening it. Keep the terminal evidence and
+    // quarantine contradictory nonterminal snapshots until reconciled.
+    if (terminal(evidence.reservationStatus()) && !terminal(incoming.reservationStatus())) {
+      return new ReviewEligibility(evidence, true, incoming.appliedRevision());
     }
     return initial(incoming);
+  }
+
+  private static boolean terminal(BookingEligibilityEvidence.ReservationStatus status) {
+    return switch (status) {
+      case REJECTED, CANCELLED_BY_CUSTOMER, CANCELLED_BY_PROVIDER -> true;
+      default -> false;
+    };
   }
 
   /**
