@@ -1,0 +1,48 @@
+@import '../../shared/ui/stay-page.css';
+
+.event-admin-feedback {
+  display: grid;
+  gap: var(--rs-space-3);
+  justify-items: start;
+}
+
+.event-admin-list ul {
+  display: grid;
+  gap: var(--rs-space-4);
+  margin: var(--rs-space-4) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event-admin-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--rs-space-3);
+  color: var(--rs-color-muted);
+}
+
+.event-admin-list li > div {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.event-admin-list strong {
+  display: block;
+  color: var(--rs-color-ink);
+}
+
+.event-admin-list strong + div {
+  margin-top: var(--rs-space-2);
+}
+
+.event-admin-list a.rs-button {
+  display: inline-flex;
+  align-items: center;
+}
+
+.event-admin-list li a:hover {
+  color: var(--rs-color-brand);
+  border-color: currentColor;
+}
