@@ -1,4 +1,4 @@
-import type { FavouriteRefusal } from './favouriteRequest';
+import { eventKey, type FavouriteRefusal } from './favouriteRequest';
 
 export type FavouriteWrite =
   'idle' | 'pending' | 'saved' | 'removed' | 'failed' | FavouriteRefusal;
@@ -30,10 +30,11 @@ export function createFavouriteUpdates() {
       save: boolean,
       send: (signal: AbortSignal) => Promise<void | FavouriteRefusal>,
     ) {
-      if (pending.has(eventId)) return false;
+      const key = eventKey(eventId);
+      if (pending.has(key)) return false;
       const controller = new AbortController();
-      pending.set(eventId, controller);
-      publish(new Map(writes).set(eventId, 'pending'));
+      pending.set(key, controller);
+      publish(new Map(writes).set(key, 'pending'));
       let result: FavouriteWrite = save ? 'saved' : 'removed';
       try {
         const refusal = await send(controller.signal);
@@ -43,8 +44,8 @@ export function createFavouriteUpdates() {
       }
       // A transport can still settle after sign-out or lost eligibility.
       if (controller.signal.aborted) return false;
-      pending.delete(eventId);
-      publish(new Map(writes).set(eventId, result));
+      pending.delete(key);
+      publish(new Map(writes).set(key, result));
       return result === 'saved' || result === 'removed';
     },
   };

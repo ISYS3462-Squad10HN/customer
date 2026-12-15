@@ -15,7 +15,10 @@ import type {
   RegionalEventView,
 } from '../../src/features/regional-events/EventFavouriteViews';
 import { createFavouriteUpdates } from '../../src/features/regional-events/favouriteUpdates';
-import { requestFavourite } from '../../src/features/regional-events/favouriteRequest';
+import {
+  eventKey,
+  requestFavourite,
+} from '../../src/features/regional-events/favouriteRequest';
 import { StayPreview } from '../StayPreview';
 
 const events: readonly RegionalEventView[] = [
@@ -54,7 +57,8 @@ const links = {
 function FavouriteFixture() {
   const href = useSyncExternalStore(subscribeToNavigation, browserHref);
   const url = new URL(href, window.location.origin);
-  const eventId = url.searchParams.get('event');
+  const requested = url.searchParams.get('event');
+  const eventId = requested === null ? null : eventKey(requested);
   const onlyFavourites = url.searchParams.get('view') === 'favourites';
   const [favourites, setFavourites] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -97,7 +101,7 @@ function FavouriteFixture() {
         signal,
       ),
     );
-    if (updates.getSnapshot().get(id) === 'locked') {
+    if (updates.getSnapshot().get(eventKey(id)) === 'locked') {
       updates.reset();
       setPremium(false);
       return;

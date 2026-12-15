@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import type { FavouriteWrite } from './favouriteUpdates';
 import './event-favourites.css';
@@ -31,6 +32,16 @@ type Links = {
   follow?: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 };
 
+function useEventRetry(retry: () => void) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  function retryRead() {
+    // The retry button disappears when the request starts.
+    heading.current?.focus();
+    retry();
+  }
+  return { heading, retryRead };
+}
+
 export function EventListView({
   favourites,
   state,
@@ -42,10 +53,13 @@ export function EventListView({
   links: Links;
   retry: () => void;
 }) {
+  const { heading, retryRead } = useEventRetry(retry);
   return (
     <section className="rs-stay rs-stay-content event-favourites">
       <header className="rs-stay-heading" data-scene="seoul">
-        <h1>{favourites ? 'Favourites' : 'Regional events'}</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          {favourites ? 'Favourites' : 'Regional events'}
+        </h1>
         <EventLink
           className="rs-button"
           links={links}
@@ -55,7 +69,7 @@ export function EventListView({
         </EventLink>
       </header>
       {state.status !== 'ready' ? (
-        <EventReadNotice status={state.status} retry={retry} />
+        <EventReadNotice status={state.status} retry={retryRead} />
       ) : state.value.length === 0 ? (
         <p className="rs-status">
           {favourites ? 'No events saved yet.' : 'No regional events found.'}
@@ -108,6 +122,7 @@ export function EventDetailView({
   retry: () => void;
   onChangeFavourite: (eventId: string, save: boolean) => void;
 }) {
+  const { heading, retryRead } = useEventRetry(retry);
   const detail =
     write === 'locked' || write === 'missing' || write === 'signed-out'
       ? ({ status: write } as const)
@@ -116,12 +131,14 @@ export function EventDetailView({
     return (
       <section className="rs-stay rs-stay-content event-favourites">
         <header className="rs-stay-heading">
-          <h1>Regional event</h1>
+          <h1 ref={heading} tabIndex={-1}>
+            Regional event
+          </h1>
           <EventLink className="rs-button" links={links} href={links.events}>
             All events
           </EventLink>
         </header>
-        <EventReadNotice status={detail.status} retry={retry} />
+        <EventReadNotice status={detail.status} retry={retryRead} />
       </section>
     );
   }
@@ -140,7 +157,9 @@ export function EventDetailView({
               : undefined
         }
       >
-        <h1>{event.name}</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          {event.name}
+        </h1>
         <EventLink className="rs-button" links={links} href={links.events}>
           All events
         </EventLink>

@@ -1,7 +1,9 @@
-import { Children, isValidElement } from 'react';
-import type { ReactElement } from 'react';
+// @vitest-environment jsdom
+import { act } from 'react';
+import type { ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { EventDetailView, EventListView } from './EventFavouriteViews';
 import type { FavouriteWrite } from './EventFavouriteViews';
 
@@ -122,22 +124,81 @@ test('a read-only detail does not assume an admin can favourite the event', () =
   expect(markup).not.toContain('<button');
 });
 
+function mountView() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  return {
+    render(view: ReactNode) {
+      act(() => root.render(view));
+    },
+    activate() {
+      const button = container.querySelector('button')!;
+      button.focus();
+      act(() => button.click());
+    },
+    container,
+  };
+}
+
+test.each(['list', 'detail'])(
+  'retry keeps focus on the %s heading through loading and recovery',
+  (page) => {
+    const { render, activate, container } = mountView();
+    const retry = vi.fn();
+    function show(status: 'unavailable' | 'loading' | 'ready') {
+      render(
+        page === 'list' ? (
+          <EventListView
+            favourites
+            links={links}
+            retry={retry}
+            state={status === 'ready' ? { status, value: [] } : { status }}
+          />
+        ) : (
+          <EventDetailView
+            links={links}
+            retry={retry}
+            write="idle"
+            onChangeFavourite={vi.fn()}
+            state={
+              status === 'ready'
+                ? { status, value: { event, isFavorite: true } }
+                : { status }
+            }
+          />
+        ),
+      );
+    }
+    show('unavailable');
+    activate();
+    expect(retry).toHaveBeenCalledOnce();
+    show('loading');
+    expect(document.activeElement).toBe(container.querySelector('h1'));
+    show('ready');
+    expect(document.activeElement).toBe(container.querySelector('h1'));
+  },
+);
+
 test('sends the event ID for save and remove, and ignores activation while pending', () => {
+  const view = mountView();
   const onChangeFavourite = vi.fn();
   const activate = (write: FavouriteWrite, isFavorite: boolean) => {
-    const view = EventDetailView({
-      state: { status: 'ready', value: { event, isFavorite } },
-      write,
-      links,
-      retry: vi.fn(),
-      onChangeFavourite,
-    });
-    const button = Children.toArray(view.props.children).find(
-      (child): child is ReactElement<{ onClick: () => void }> =>
-        isValidElement(child) && child.type === 'button',
+    view.render(
+      <EventDetailView
+        state={{ status: 'ready', value: { event, isFavorite } }}
+        write={write}
+        links={links}
+        retry={vi.fn()}
+        onChangeFavourite={onChangeFavourite}
+      />,
     );
-    if (!button) throw new Error('Favourite button is missing');
-    button.props.onClick();
+    view.activate();
   };
 
   activate('idle', false);
