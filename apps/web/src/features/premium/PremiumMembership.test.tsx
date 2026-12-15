@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { PremiumMembership } from './PremiumMembership';
@@ -32,6 +35,55 @@ function renderMembership(
     />,
   );
 }
+
+test('checkout, recovery and refresh keep focus on membership when the button changes', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  const start = vi.fn();
+  const recover = vi.fn();
+  const refresh = vi.fn();
+  function render(checkout: 'idle' | 'unavailable' | 'pending') {
+    act(() => {
+      root.render(
+        <PremiumMembership
+          account={{ status: 'ready', membership: standard }}
+          checkout={checkout}
+          now={now}
+          onStartCheckout={start}
+          onRecoverCheckout={recover}
+          onRefreshMembership={refresh}
+        />,
+      );
+    });
+  }
+  function activate(label: string) {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent === label,
+    )!;
+    button.focus();
+    act(() => button.click());
+  }
+  try {
+    render('idle');
+    const status = container.querySelector('[aria-live="polite"]');
+    activate('Buy Premium');
+    render('unavailable');
+    expect(start).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(status);
+    activate('Recover original checkout');
+    render('pending');
+    expect(recover).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(status);
+    activate('Check membership status');
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(status);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 test('offers same-attempt recovery only for an unverified Standard checkout', () => {
   const onRecoverCheckout = vi.fn();

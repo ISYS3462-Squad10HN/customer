@@ -92,6 +92,7 @@ export function createPremiumCheckout({
         update('storage-error');
         return;
       }
+      if (!matchesStoredAttempt()) return;
       return submit(key);
     },
     recover() {

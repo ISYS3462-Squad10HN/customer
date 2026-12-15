@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 import type { CheckoutState } from './premiumCheckout';
@@ -88,6 +88,12 @@ export function PremiumMembership({
   onRefreshMembership,
 }: PremiumMembershipProps) {
   const observedTime = useMembershipTime(account, now);
+  const status = useRef<HTMLDivElement>(null);
+  function runAction(action: () => void) {
+    // The initiating button may be disabled or removed by this action.
+    status.current?.focus();
+    action();
+  }
   const membership =
     account.status === 'ready'
       ? membershipView(account.membership, observedTime)
@@ -113,7 +119,12 @@ export function PremiumMembership({
         <p>USD 100 for one year. No automatic renewal.</p>
       </header>
 
-      <div className="premium-membership__status" aria-live="polite">
+      <div
+        className="premium-membership__status"
+        aria-live="polite"
+        tabIndex={-1}
+        ref={status}
+      >
         {membership ? (
           <>
             <h3>{membership.tier} membership</h3>
@@ -152,7 +163,7 @@ export function PremiumMembership({
           <button
             className="rs-button rs-button--primary"
             type="button"
-            onClick={onStartCheckout}
+            onClick={() => runAction(onStartCheckout)}
             disabled={!canStart}
           >
             Buy Premium
@@ -164,7 +175,7 @@ export function PremiumMembership({
             <button
               className="rs-button"
               type="button"
-              onClick={onRecoverCheckout}
+              onClick={() => runAction(onRecoverCheckout)}
             >
               Recover original checkout
             </button>
@@ -172,7 +183,7 @@ export function PremiumMembership({
         <button
           className="rs-button"
           type="button"
-          onClick={onRefreshMembership}
+          onClick={() => runAction(onRefreshMembership)}
           disabled={account.status === 'loading' || busy}
         >
           Check membership status

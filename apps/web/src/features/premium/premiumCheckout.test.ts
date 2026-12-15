@@ -49,6 +49,33 @@ test.each(['read', 'write', 'clear'] as const)(
   },
 );
 
+test('does not send payment if the browser silently drops the attempt key', async () => {
+  const request = vi.fn().mockResolvedValue('pending');
+  const checkout = createPremiumCheckout({
+    readKey: () => null,
+    saveKey: vi.fn(),
+    request,
+  });
+  await checkout.start();
+  expect(request).not.toHaveBeenCalled();
+  expect(checkout.getSnapshot()).toBe('storage-error');
+});
+
+test('keeps the attempt when membership or the clock cannot be verified', async () => {
+  const { readKey, load } = fixture();
+  const checkout = load();
+  await checkout.start();
+  const key = readKey();
+  checkout.membershipChecked(confirmed, Number.NaN);
+  expect(readKey()).toBe(key);
+  // @ts-expect-error Simulate an unexpected status from Commerce at runtime.
+  checkout.membershipChecked({ ...confirmed, status: 'UNKNOWN' }, now);
+  expect(readKey()).toBe(key);
+  expect(checkout.getSnapshot()).toBe('pending');
+  checkout.membershipChecked(confirmed, now);
+  expect(readKey()).toBeNull();
+});
+
 test('replays a lost checkout response with the same key after reload', async () => {
   const { request, readKey, load } = fixture();
   const checkout = load();

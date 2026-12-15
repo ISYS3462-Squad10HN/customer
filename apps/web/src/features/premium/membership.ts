@@ -7,6 +7,14 @@ export type Membership = {
 };
 
 export function membershipView(membership: Membership, now: number) {
+  if (
+    !Number.isFinite(now) ||
+    (membership.tier !== 'PREMIUM' && membership.tier !== 'STANDARD') ||
+    (membership.status !== 'ACTIVE' && membership.status !== 'EXPIRED')
+  ) {
+    return null;
+  }
+
   const start = Date.parse(membership.startedAt ?? '');
   const end = Date.parse(membership.validUntil ?? '');
   const hasPeriod = Number.isFinite(start) && start < end;
