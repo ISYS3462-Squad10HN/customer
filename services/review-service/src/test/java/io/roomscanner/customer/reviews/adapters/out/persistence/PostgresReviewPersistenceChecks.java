@@ -3,6 +3,7 @@ package io.roomscanner.customer.reviews.adapters.out.persistence;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
+import io.roomscanner.customer.reviews.application.ProviderRatingService;
 import io.roomscanner.customer.reviews.application.RatingCalculator;
 import io.roomscanner.customer.reviews.application.ReviewContent;
 import io.roomscanner.customer.reviews.application.ReviewEditPatch;
@@ -102,7 +103,10 @@ final class PostgresReviewPersistenceChecks {
       var active = db.shard.transaction(tx -> tx.activeForProvider(PROVIDER));
       assertEquals(105, active.size());
       check(active.stream().anyMatch(review -> review.customerId().equals(OTHER)));
-      var full = calculator.calculate(PROVIDER, active);
+      var full =
+          new ProviderRatingService(Map.of(PROVIDER, List.of(db.shard)))
+              .statistics(List.of(PROVIDER))
+              .getFirst();
       assertEquals(new RatingCalculator.Score(105, new BigDecimal("4.8")), full.overall());
       assertEquals(
           new RatingCalculator.Score(105, new BigDecimal("3.9")),
@@ -147,8 +151,9 @@ final class PostgresReviewPersistenceChecks {
                   "feedback",
                   Map.of("service", List.of("SERVICE_SLOW")))));
       var edited =
-          calculator.calculate(
-              PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER)));
+          new ProviderRatingService(Map.of(PROVIDER, List.of(restarted)))
+              .statistics(List.of(PROVIDER))
+              .getFirst();
       assertEquals(
           new RatingCalculator.Preset(FeedbackOption.SERVICE_SLOW, 6, 6, new BigDecimal("100.0")),
           preset(edited, FeedbackOption.SERVICE_SLOW));
@@ -162,7 +167,10 @@ final class PostgresReviewPersistenceChecks {
       check(
           afterArchive.stream()
               .noneMatch(review -> review.reviewId().equals(rows.getFirst().reviewId())));
-      var archived = calculator.calculate(PROVIDER, afterArchive);
+      var archived =
+          new ProviderRatingService(Map.of(PROVIDER, List.of(restarted)))
+              .statistics(List.of(PROVIDER))
+              .getFirst();
       assertEquals(
           new RatingCalculator.Score(4, new BigDecimal("1.0")),
           archived.subcategories().get(RatingCategory.FRIENDLINESS).score());
@@ -192,6 +200,57 @@ final class PostgresReviewPersistenceChecks {
           () ->
               calculator.calculate(
                   PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER))));
+    }
+  }
+
+  static void routedBatchReadsTwoShardsAndFailsOnRequiredOutage() throws Exception {
+    try (var a = new Fixture();
+        var b = new Fixture()) {
+      String second = "prv-opaque-second";
+      var routes =
+          Map.of(
+              PROVIDER,
+              List.<ReviewShardRepository>of(a.shard),
+              second,
+              List.<ReviewShardRepository>of(b.shard));
+      UUID firstOrder = UUID.randomUUID();
+      UUID secondOrder = UUID.randomUUID();
+      for (var pair :
+          List.of(
+              Map.entry(a, Map.entry(firstOrder, PROVIDER)),
+              Map.entry(b, Map.entry(secondOrder, second)))) {
+        pair.getKey()
+            .projection
+            .apply(
+                new BookingEligibilityEvidence(
+                    pair.getValue().getKey(),
+                    OWNER,
+                    pair.getValue().getValue(),
+                    1,
+                    ReservationStatus.CONFIRMED,
+                    LocalDate.of(2027, 1, 12),
+                    ZoneId.of("Asia/Tokyo")));
+        service(pair.getKey().shard).create(OWNER, pair.getValue().getKey(), CONTENT);
+      }
+      var reader = new ProviderRatingService(routes);
+      var result = reader.statistics(List.of(second, PROVIDER));
+      assertEquals(
+          List.of(second, PROVIDER),
+          result.stream().map(RatingCalculator.Statistics::providerId).toList());
+      assertEquals(1, result.getFirst().overall().count());
+      assertEquals(1, result.getLast().overall().count());
+      try (var connection = b.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE review_feedback RENAME TO missing_feedback");
+      }
+      fail(Kind.UNAVAILABLE, () -> reader.statistics(List.of(PROVIDER, second)));
+      assertEquals(1, reader.statistics(List.of(PROVIDER)).getFirst().overall().count());
+      try (var connection = b.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE missing_feedback RENAME TO review_feedback");
+      }
+      assertEquals(
+          2, new ProviderRatingService(routes).statistics(List.of(PROVIDER, second)).size());
     }
   }
 
