@@ -80,6 +80,24 @@
   background: transparent;
   cursor: pointer;
 }
+/* Keep the native picker and its localized keyboard editor on focus. */
+.stay-date {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.stay-date > * {
+  grid-area: 1 / 1;
+}
+.stay-date > span {
+  pointer-events: none;
+  white-space: nowrap;
+}
+.stay-date input:not(:focus) {
+  opacity: 0;
+}
+.stay-date input:focus + span {
+  visibility: hidden;
+}
 .discovery-stay-form__fields
   input[type='date']::-webkit-calendar-picker-indicator {
   position: absolute;
