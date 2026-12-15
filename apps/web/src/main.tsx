@@ -1,6 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
+import { ProviderRoomsPage } from './features/discovery/ProviderRoomsPage';
+import { RoomDetailsPage } from './features/discovery/RoomDetailsPage';
 import {
   DiscoveryHome,
   DiscoverySearch,
@@ -15,6 +17,13 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <App pages={{ home: DiscoveryHome, search: DiscoverySearch }} />
+    <App
+      pages={{
+        home: DiscoveryHome,
+        search: DiscoverySearch,
+        providerRooms: ProviderRoomsPage,
+        room: RoomDetailsPage,
+      }}
+    />
   </StrictMode>,
 );
