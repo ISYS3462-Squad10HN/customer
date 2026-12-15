@@ -41,15 +41,20 @@ export function roomDetailHref(
   providerId: string,
   roomId: string,
   stay: StayCriteria,
+  branchId?: string,
 ) {
+  if (branchId !== undefined && !roomResourceId.test(branchId)) return;
   if (!roomResourceId.test(providerId) || !roomResourceId.test(roomId)) return;
-  return `/providers/${providerId}/rooms/${roomId}?${stayParams(stay, true)}`;
+  const params = stayParams(stay, true);
+  if (branchId) params.set('branchId', branchId);
+  return `/providers/${providerId}/rooms/${roomId}?${params}`;
 }
 
 export function parseRoomListHref(href: string) {
   const url = new URL(href, 'https://roomscanner.invalid');
   const providerId = /^\/providers\/([^/]+)\/rooms\/?$/.exec(url.pathname)?.[1];
   if (!providerId || !roomResourceId.test(providerId)) return;
+  if (url.searchParams.has('branchId')) return;
   const criteria = parseRoomStay(url.searchParams);
   return criteria ? { providerId, criteria } : undefined;
 }
@@ -66,7 +71,12 @@ export function parseRoomDetailHref(href: string) {
   )
     return;
   const criteria = parseRoomStay(url.searchParams);
-  return criteria ? { providerId, roomId, criteria } : undefined;
+  const ids = url.searchParams.getAll('branchId');
+  if (ids.length > 1 || (ids.length === 1 && !roomResourceId.test(ids[0]!)))
+    return;
+  return criteria
+    ? { providerId, roomId, criteria, branchId: ids[0] }
+    : undefined;
 }
 
 function parseRoomStay(search: URLSearchParams) {
@@ -89,6 +99,7 @@ export type Room = {
   roomId: string;
   roomName: string;
   images?: string[];
+  branchId?: string;
   branchAddress?: string;
   roomType: (typeof roomTypes)[number];
   pricePerNight: number;
@@ -115,7 +126,8 @@ type RoomFailure = {
 } & FailureInfo;
 export type RoomListOutcome =
   { kind: 'results'; providerName: string; rooms: Room[] } | RoomFailure;
-export type RoomDetailOutcome = { kind: 'detail'; room: Room } | RoomFailure;
+export type RoomDetailOutcome =
+  { kind: 'branchChanged' } | { kind: 'detail'; room: Room } | RoomFailure;
 
 function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
@@ -132,6 +144,9 @@ function isRoom(value: unknown): value is Room {
     roomResourceId.test(room.roomId) &&
     typeof room.roomName === 'string' &&
     room.roomName.trim().length > 0 &&
+    (room.branchId === undefined ||
+      (typeof room.branchId === 'string' &&
+        roomResourceId.test(room.branchId))) &&
     (room.branchAddress == null || typeof room.branchAddress === 'string') &&
     (room.images === undefined ||
       (Array.isArray(room.images) &&
@@ -204,6 +219,18 @@ async function fetchRoomResource<T>(
   }
 }
 
+function consistentBranches(rooms: Room[]) {
+  const addresses = new Map<string, string>();
+  for (const room of rooms) {
+    const id = room.branchId?.toLowerCase();
+    const address = room.branchAddress?.trim();
+    if (!id || !address) continue;
+    if (addresses.has(id) && addresses.get(id) !== address) return false;
+    addresses.set(id, address);
+  }
+  return true;
+}
+
 export function fetchRoomList(
   url: string,
   providerId: string,
@@ -221,6 +248,7 @@ export function fetchRoomList(
       'rooms' in body &&
       Array.isArray(body.rooms) &&
       body.rooms.every(isRoom) &&
+      consistentBranches(body.rooms) &&
       new Set(body.rooms.map((room) => room.roomId.toLowerCase())).size ===
         body.rooms.length
     ) {
@@ -283,7 +311,7 @@ export function roomCheckoutHref({
 }
 
 export function watchRoomSelection(
-  { providerId, roomId, criteria }: RoomSelection,
+  { providerId, roomId, criteria, branchId }: RoomSelection,
   onDetail: (outcome: RoomDetailOutcome) => void,
   onProviderName: (name: string) => void,
 ) {
@@ -294,7 +322,17 @@ export function watchRoomSelection(
         roomId,
         signal,
       ),
-    onDetail,
+    (outcome) => {
+      if (
+        outcome.kind === 'detail' &&
+        branchId &&
+        outcome.room.branchId?.toLowerCase() !== branchId.toLowerCase()
+      ) {
+        onDetail({ kind: 'branchChanged' });
+        return;
+      }
+      onDetail(outcome);
+    },
   );
   const providerUrl = roomListApiUrl(providerId, {
     cityCode: criteria.cityCode,

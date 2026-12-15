@@ -279,3 +279,15 @@ test('preferences survive a fresh link and stay out of lookup and checkout', () 
   expect(roomDetailApiUrl(providerId, roomId, selection.criteria)).toBe(api);
   expect(roomCheckoutHref(selection)).not.toMatch(/roomTypes|amenities/);
 });
+
+test('branch IDs stay local to room navigation, malformed and repeated IDs are rejected', () => {
+  const href = roomDetailHref(providerId, roomId, stay, roomId)!;
+  const selection = parseRoomDetailHref(href)!;
+  expect(selection.branchId).toBe(roomId);
+  expect(roomCheckoutHref(selection)).not.toContain('branchId');
+  expect(parseRoomDetailHref(href + '&branchId=' + roomId)).toBeUndefined();
+  expect(
+    parseRoomDetailHref(href.replace('branchId=' + roomId, 'branchId=bad')),
+  ).toBeUndefined();
+  expect(roomDetailHref(providerId, roomId, stay, 'bad')).toBeUndefined();
+});

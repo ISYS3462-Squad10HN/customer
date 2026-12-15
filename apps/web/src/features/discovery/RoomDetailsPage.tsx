@@ -1,3 +1,4 @@
+import { RoomLocation } from './RoomLocation';
 import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
 import { localToday } from './DateRange';
@@ -58,6 +59,13 @@ export function RoomDetailFeedback({
           Check the room link and stay dates.{recoveryHint(state)}
         </p>
       );
+    case 'branchChanged':
+      return (
+        <p className="rs-status rs-status--error" role="alert">
+          This room no longer matches the selected branch. Return to the
+          provider’s rooms to check its location.
+        </p>
+      );
     case 'missing':
       return (
         <p role="status">
@@ -97,7 +105,11 @@ export function RoomDetailFeedback({
               <span className="room-match">Matches your filters</span>
             )}
             <h2>{roomTypeLabels[room.roomType]}</h2>
-            {room.branchAddress && <p>{room.branchAddress}</p>}
+            {room.branchAddress?.trim() && (
+              <a className="jump-location" href="#room-location">
+                View location ↓
+              </a>
+            )}
             <Amenities items={room.amenities} />
             <p className="room-price">
               <strong>{roomCurrency.format(room.pricePerNight)}</strong> per
@@ -119,6 +131,7 @@ export function RoomDetailFeedback({
               stay={selection.criteria}
               providerId={selection.providerId}
               roomId={selection.roomId}
+              branchId={room.branchId}
               name={room.roomName}
             />
             {canContinue && (
@@ -208,7 +221,12 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
           setAttempt((current) => current + 1);
         }}
       />
-      {state.kind === 'detail' && <MoreStays selection={selection} />}
+      {state.kind === 'detail' && (
+        <>
+          <RoomLocation room={state.room} selection={selection} />
+          <MoreStays selection={selection} />
+        </>
+      )}
     </section>
   );
 }

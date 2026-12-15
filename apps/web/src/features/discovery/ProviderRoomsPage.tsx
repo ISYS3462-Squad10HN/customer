@@ -14,7 +14,7 @@ import {
   roomListApiUrl,
   watchRoomList,
 } from './roomList';
-import type { RoomListOutcome } from './roomList';
+import type { Room, RoomListOutcome } from './roomList';
 import { searchHref } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
@@ -83,58 +83,98 @@ export function RoomListFeedback({
           </>
         );
       }
+      const groups = new Map<string, Room[]>();
+      for (const room of [...state.rooms].sort(
+        (a, b) =>
+          Number(matchesPreferences(b, criteria)) -
+          Number(matchesPreferences(a, criteria)),
+      )) {
+        const key = room.branchId
+          ? 'id:' + room.branchId.toLowerCase()
+          : 'address:' + (room.branchAddress?.trim() ?? '');
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(room);
+      }
       return (
-        <ul className="room-options" aria-label="Room listings">
-          {[...state.rooms]
-            .sort(
-              (a, b) =>
-                Number(matchesPreferences(b, criteria)) -
-                Number(matchesPreferences(a, criteria)),
-            )
-            .map((room) => {
-              const match = matchesPreferences(room, criteria);
-              const detail = roomDetailHref(providerId, room.roomId, criteria);
-              return (
-                <li
-                  data-match={match || undefined}
-                  className="room-option"
-                  key={room.roomId}
-                >
-                  <RoomGallery room={room} thumbnail />
-                  <div>
-                    {match && (
-                      <span className="room-match">Matches your filters</span>
-                    )}
-                    <h2>{room.roomName}</h2>
-                    <p>{roomTypeLabels[room.roomType]}</p>
-                    {room.branchAddress && <p>{room.branchAddress}</p>}
-                    <Amenities items={room.amenities} />
-                  </div>
-                  <div className="room-rate">
-                    <p>
-                      <strong>{roomCurrency.format(room.pricePerNight)}</strong>{' '}
-                      per night
-                    </p>
-                    <p>
-                      {room.stockBasis === 'STAY_AVAILABILITY'
-                        ? `Available for this stay: ${room.availableQuantity}`
-                        : `Listed rooms: ${room.listedQuantity}`}
-                    </p>
-                    {detail && (
-                      <a
-                        className="rs-button rs-button--primary"
-                        href={detail}
-                        aria-label={`View details for ${room.roomName}`}
-                        onClick={(event) => followPortalLink(event, detail)}
+        <div className="room-branches">
+          {Array.from(groups, ([key, rooms]) => {
+            const address = rooms
+              .find((r) => r.branchAddress?.trim())
+              ?.branchAddress?.trim();
+            return (
+              <section
+                key={key}
+                aria-label={address || 'Rooms without a published address'}
+              >
+                <div className="branch-title">
+                  <strong>{address || 'Address not provided'}</strong>
+                  <span>
+                    {import.meta.env.DEV &&
+                      import.meta.env.DISCOVERY_FIXTURES &&
+                      address && <small>Demo · </small>}
+                    {rooms.length} {rooms.length === 1 ? 'room' : 'rooms'}
+                  </span>
+                </div>
+                <ul className="room-options" aria-label="Room listings">
+                  {rooms.map((room) => {
+                    const match = matchesPreferences(room, criteria);
+                    const detail = roomDetailHref(
+                      providerId,
+                      room.roomId,
+                      criteria,
+                      room.branchId,
+                    );
+                    return (
+                      <li
+                        data-match={match || undefined}
+                        className="room-option"
+                        key={room.roomId}
                       >
-                        View details
-                      </a>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-        </ul>
+                        <RoomGallery room={room} thumbnail />
+                        <div>
+                          {match && (
+                            <span className="room-match">
+                              Matches your filters
+                            </span>
+                          )}
+                          <h2>{room.roomName}</h2>
+                          <p>{roomTypeLabels[room.roomType]}</p>
+
+                          <Amenities items={room.amenities} />
+                        </div>
+                        <div className="room-rate">
+                          <p>
+                            <strong>
+                              {roomCurrency.format(room.pricePerNight)}
+                            </strong>{' '}
+                            per night
+                          </p>
+                          <p>
+                            {room.stockBasis === 'STAY_AVAILABILITY'
+                              ? `Available for this stay: ${room.availableQuantity}`
+                              : `Listed rooms: ${room.listedQuantity}`}
+                          </p>
+                          {detail && (
+                            <a
+                              className="rs-button rs-button--primary"
+                              href={detail}
+                              aria-label={`View details for ${room.roomName}`}
+                              onClick={(event) =>
+                                followPortalLink(event, detail)
+                              }
+                            >
+                              View details
+                            </a>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
       );
   }
 }

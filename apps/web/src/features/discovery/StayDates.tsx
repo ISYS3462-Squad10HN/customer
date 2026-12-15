@@ -9,11 +9,13 @@ export function StayDates({
   stay,
   providerId,
   roomId,
+  branchId,
   name,
 }: {
   stay: StayCriteria;
   providerId: string;
   roomId?: string;
+  branchId?: string;
   name: string;
 }) {
   return (
@@ -31,7 +33,7 @@ export function StayDates({
           roomQuantity: stay.roomQuantity ?? 1,
         };
         const href = roomId
-          ? roomDetailHref(providerId, roomId, updated)
+          ? roomDetailHref(providerId, roomId, updated, branchId)
           : providerRoomsHref(providerId, updated);
         if (href) navigate(href);
       }}
@@ -42,10 +44,12 @@ export function StayDates({
 export function ExpiredStay({
   providerId,
   roomId,
+  branchId,
   criteria,
 }: {
   providerId: string;
   roomId?: string;
+  branchId?: string;
   criteria: StayCriteria;
 }) {
   return (
@@ -58,6 +62,7 @@ export function ExpiredStay({
       <StayDates
         providerId={providerId}
         roomId={roomId}
+        branchId={branchId}
         stay={criteria}
         name={roomId ? 'this room' : 'this provider'}
       />
