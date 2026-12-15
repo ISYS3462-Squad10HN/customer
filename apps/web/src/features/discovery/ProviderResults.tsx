@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react';
-import { featuredCities, marketFor } from './destinations';
+import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
-import {
-  searchHref,
-  searchParams,
-  type SearchCriteria,
-} from './searchCriteria';
+import { StayDates } from './StayDates';
+import { Amenities } from './Amenities';
+import { filterLabels } from './filterCriteria';
+import { providerRoomsHref } from './roomList';
+import { featuredCities, marketFor } from './destinations';
+import { searchHref, searchParams } from './searchCriteria';
+import type { SearchCriteria, StayCriteria } from './searchCriteria';
 import type { ProviderResult } from './providerSearch';
 import { useProviderPaging } from './providerPaging';
 import type { SearchView } from './providerPaging';
@@ -22,20 +23,98 @@ const providerCategories: Record<ProviderResult['category'], string> = {
   MOTEL_HOSTEL: 'Motel or hostel',
 };
 
+const gardenHotels = new Set([
+  'JP-KYO',
+  'JP-OSA',
+  'JP-SPK',
+  'JP-FUK',
+  'JP-NRA',
+  'KR-PUS',
+  'KR-ICN',
+  'KR-TAE',
+  'KR-CJU',
+]);
+
+function ProviderPhoto({
+  provider,
+  cityCode,
+  eager,
+}: {
+  provider: ProviderResult;
+  cityCode: string;
+  eager: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed || !import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES)
+    return null;
+  // Keep fixture art attached to the same provider across filtering and paging.
+  const ids = [
+    '01a1f640-bc00-7cf6-bcad-121d5cd73071',
+    '01a1f640-bc00-7cf6-bcad-121d5cd73070',
+  ];
+  const index = provider.providerId.startsWith('00000000-0000-0000-0000-')
+    ? Number.parseInt(provider.providerId.slice(-12), 16) + 2
+    : ids.indexOf(provider.providerId) + 1;
+  const samples = {
+    HOTEL: gardenHotels.has(cityCode) ? cityCode : 'stay-6',
+    HOMESTAY: 'stay-7',
+    MOTEL_HOSTEL: 'stay-12',
+    RESORT: 'stay-4',
+  };
+  const file =
+    cityCode === 'JP-TYO' ? 'stay-' + index : samples[provider.category];
+  if (cityCode === 'JP-TYO' && (!index || index > 12)) return null;
+  return (
+    <div className="property-photo">
+      <img
+        onError={() => setFailed(true)}
+        loading={eager ? 'eager' : 'lazy'}
+        alt=""
+        width="352"
+        height="344"
+        src={'/src/features/discovery/fixtures/' + file + '.webp'}
+      />
+      <small>Demo image</small>
+    </div>
+  );
+}
+
+// Store only a position in this history entry. Rebuild pages using fresh cursors on Back.
+type SearchPosition = { id: string; pages: number; top: number };
+
+function savedPosition(): SearchPosition | undefined {
+  if (typeof window === 'undefined') return;
+  const saved = window.history.state?.discoveryPosition;
+  if (
+    saved?.href === window.location.href &&
+    Number.isSafeInteger(saved.pages) &&
+    saved.pages > 0 &&
+    Number.isFinite(saved.top) &&
+    typeof saved.id === 'string'
+  )
+    return saved;
+  return undefined;
+}
+
 export function ProviderSearchFeedback({
   state,
   retry,
   loadMore,
+  stay,
   loadingMore = false,
 }: {
   state: SearchView;
   retry: () => void;
   loadMore: () => void;
+  stay: StayCriteria;
   loadingMore?: boolean;
 }) {
   const retrying = useRef(false);
   const firstNewHeading = useRef<HTMLHeadingElement>(null);
   const resultsStatus = useRef<HTMLParagraphElement>(null);
+  const [position] = useState(savedPosition);
+  const selected = useRef<HTMLLIElement>(null);
+  const restoring = useRef(Boolean(position));
   function restart() {
     retrying.current = true;
     retry();
@@ -47,15 +126,46 @@ export function ProviderSearchFeedback({
   }, [state]);
   const focusTarget = state.kind === 'results' ? state.focusAfterAppend : null;
   useEffect(() => {
-    if (focusTarget !== null)
+    if (!restoring.current && focusTarget !== null)
       (firstNewHeading.current ?? resultsStatus.current)?.focus();
   }, [focusTarget]);
+  useEffect(() => {
+    if (
+      !restoring.current ||
+      !position ||
+      state.kind === 'loading' ||
+      loadingMore
+    )
+      return;
+    if (
+      state.kind === 'results' &&
+      state.pages < position.pages &&
+      state.continuation === 'ready' &&
+      state.nextCursor
+    ) {
+      loadMore();
+      return;
+    }
+    const card = selected.current;
+    if (card) {
+      card.querySelector('a')?.focus({ preventScroll: true });
+      window.scrollBy({
+        top: card.getBoundingClientRect().top - position.top,
+        behavior: 'instant',
+      });
+    } else resultsStatus.current?.focus();
+    restoring.current = false;
+  }, [position, state, loadingMore, loadMore]);
 
   if (state.kind === 'loading')
     return (
-      <p role="status" tabIndex={-1} ref={resultsStatus}>
-        Searching for rooms…
-      </p>
+      <div className="search-loading">
+        <p role="status" tabIndex={-1} ref={resultsStatus}>
+          Searching for rooms…
+        </p>
+        <div aria-hidden="true" />
+        <div aria-hidden="true" />
+      </div>
     );
   if (state.kind === 'invalid') {
     return (
@@ -100,9 +210,40 @@ export function ProviderSearchFeedback({
         {state.nextCursor ? 'shown' : 'found'}
       </p>
       <ul className="discovery-provider-list">
-        {state.providers.map((provider) => (
-          <li className="discovery-provider" key={provider.providerId}>
-            <div>
+        {state.providers.map((provider, index) => (
+          <li
+            className="discovery-provider"
+            key={provider.providerId}
+            data-returning={position?.id === provider.providerId || undefined}
+            ref={position?.id === provider.providerId ? selected : undefined}
+            onClickCapture={(event) => {
+              if (
+                !(event.target instanceof Element) ||
+                !event.target.closest('a,button[aria-haspopup="dialog"]')
+              )
+                return;
+              const discoveryPosition = {
+                id: provider.providerId,
+                pages: state.pages,
+                href: window.location.href,
+                top: event.currentTarget.getBoundingClientRect().top,
+              };
+              window.history.replaceState(
+                { ...window.history.state, discoveryPosition },
+                '',
+              );
+            }}
+          >
+            <ProviderPhoto
+              provider={provider}
+              cityCode={stay.cityCode}
+              eager={index === 0 || provider.providerId === position?.id}
+            />
+            <div className="property-info">
+              <p className="property-place">
+                {providerCategories[provider.category]}
+                {provider.city && ' · ' + provider.city}
+              </p>
               <h2
                 ref={
                   provider.providerId === focusTarget
@@ -113,19 +254,38 @@ export function ProviderSearchFeedback({
               >
                 {provider.providerName}
               </h2>
-              <p>{providerCategories[provider.category]}</p>
+              {provider.offeredRoomTypes?.length ? (
+                <p className="property-types">
+                  {provider.offeredRoomTypes
+                    .map((type) => filterLabels[type])
+                    .join(' · ')}
+                </p>
+              ) : null}
+              <Amenities items={provider.amenities} />
             </div>
-            <div>
+            <div className="discovery-provider__summary">
               <p>
                 From{' '}
                 <strong>{prices.format(provider.startingPricePerNight)}</strong>{' '}
                 per night
               </p>
-              <p>
-                {provider.totalAvailableRooms}{' '}
-                {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
-                available
-              </p>
+              {stay.checkInDate && (
+                <p>
+                  {provider.totalAvailableRooms}{' '}
+                  {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
+                  available
+                </p>
+              )}
+              <div className="provider-actions">
+                <RoomListLink provider={provider} stay={stay} />
+                {!stay.checkInDate && (
+                  <StayDates
+                    stay={stay}
+                    providerId={provider.providerId}
+                    name={provider.providerName}
+                  />
+                )}
+              </div>
             </div>
           </li>
         ))}
@@ -162,6 +322,26 @@ export function ProviderSearchFeedback({
         )
       )}
     </section>
+  );
+}
+
+function RoomListLink({
+  provider,
+  stay,
+}: {
+  provider: ProviderResult;
+  stay: StayCriteria;
+}) {
+  const href = providerRoomsHref(provider.providerId, stay);
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      aria-label={`View rooms at ${provider.providerName}`}
+      onClick={(event) => followPortalLink(event, href)}
+    >
+      View rooms
+    </a>
   );
 }
 
@@ -203,6 +383,7 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
   return (
     <ProviderSearchFeedback
       state={view}
+      stay={criteria}
       retry={retry}
       loadMore={loadMore}
       loadingMore={loadingMore}

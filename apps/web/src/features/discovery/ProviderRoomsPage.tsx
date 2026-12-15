@@ -1,0 +1,196 @@
+import { RoomGallery } from './RoomGallery';
+import { StayDates } from './StayDates';
+import { Amenities } from './Amenities';
+import { useEffect, useRef, useState } from 'react';
+import type { PortalPageProps } from '../../app/App';
+import { followPortalLink } from '../../app/navigation';
+import {
+  parseRoomListHref,
+  providerRoomsHref,
+  roomDetailHref,
+  roomListApiUrl,
+  watchRoomList,
+} from './roomList';
+import type { RoomListOutcome } from './roomList';
+import { searchHref } from './searchCriteria';
+import type { SearchCriteria } from './searchCriteria';
+import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
+import './searchPages.css';
+
+export function RoomListFeedback({
+  state,
+  retry,
+  providerId,
+  criteria,
+}: {
+  state: RoomListOutcome | { kind: 'loading' };
+  retry: () => void;
+  providerId: string;
+  criteria: SearchCriteria;
+}) {
+  switch (state.kind) {
+    case 'loading':
+      return <p role="status">Loading rooms…</p>;
+    case 'invalid':
+      return (
+        <p role="alert" className="rs-status rs-status--error">
+          Check the dates and room count and try again.
+        </p>
+      );
+    case 'missing':
+      return (
+        <p role="status">
+          This provider could not be found in the selected market.
+        </p>
+      );
+    case 'unavailable':
+      return (
+        <div className="discovery-search-error">
+          <p role="alert" className="rs-status rs-status--error">
+            Could not load rooms right now.
+          </p>
+          <button className="rs-button" type="button" onClick={retry}>
+            Retry room list
+          </button>
+        </div>
+      );
+    case 'results':
+      if (state.rooms.length === 0) {
+        const flexible = providerRoomsHref(providerId, {
+          ...criteria,
+          checkInDate: undefined,
+          checkOutDate: undefined,
+        });
+        return (
+          <>
+            <p role="status">
+              {criteria.checkInDate
+                ? 'No rooms available for this stay.'
+                : 'No rooms match your request.'}
+            </p>
+            {criteria.checkInDate && flexible && (
+              <a
+                href={flexible}
+                onClick={(event) => followPortalLink(event, flexible)}
+              >
+                Browse rooms without dates
+              </a>
+            )}
+          </>
+        );
+      }
+      return (
+        <ul className="room-options" aria-label="Room listings">
+          {state.rooms.map((room) => {
+            const detail = roomDetailHref(providerId, room.roomId, criteria);
+            return (
+              <li className="room-option" key={room.roomId}>
+                <RoomGallery room={room} thumbnail />
+                <div>
+                  <h2>{room.roomName}</h2>
+                  <p>{roomTypeLabels[room.roomType]}</p>
+                  {room.branchAddress && <p>{room.branchAddress}</p>}
+                  <Amenities items={room.amenities} />
+                </div>
+                <div className="room-rate">
+                  <p>
+                    <strong>{roomCurrency.format(room.pricePerNight)}</strong>{' '}
+                    per night
+                  </p>
+                  <p>
+                    {room.stockBasis === 'STAY_AVAILABILITY'
+                      ? `Available for this stay: ${room.availableQuantity}`
+                      : `Listed rooms: ${room.listedQuantity}`}
+                  </p>
+                  {detail && (
+                    <a
+                      className="rs-button rs-button--primary"
+                      href={detail}
+                      aria-label={`View details for ${room.roomName}`}
+                      onClick={(event) => followPortalLink(event, detail)}
+                    >
+                      View details
+                    </a>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      );
+  }
+}
+
+function RoomList({
+  providerId,
+  criteria,
+}: {
+  providerId: string;
+  criteria: SearchCriteria;
+}) {
+  const [state, setState] = useState<RoomListOutcome | { kind: 'loading' }>({
+    kind: 'loading',
+  });
+  const [attempt, setAttempt] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const apiUrl = roomListApiUrl(providerId, criteria);
+  useEffect(
+    () => watchRoomList(apiUrl, providerId, setState),
+    [apiUrl, attempt, providerId],
+  );
+
+  const search = searchHref(criteria);
+  return (
+    <section className="room-page rs-stay">
+      <a href={search} onClick={(event) => followPortalLink(event, search)}>
+        Search in {criteria.city}
+      </a>
+      <header className="room-heading">
+        <div>
+          <h1 ref={headingRef} tabIndex={-1}>
+            {state.kind === 'results' ? state.providerName : 'Rooms'}
+          </h1>
+          <StaySummary stay={criteria} />
+        </div>
+        {state.kind === 'results' && (
+          <StayDates
+            stay={criteria}
+            providerId={providerId}
+            name={state.providerName}
+          />
+        )}
+      </header>
+      {state.kind === 'results' && state.rooms.length > 0 && (
+        <p>
+          {criteria.checkInDate
+            ? 'Final price and availability are confirmed at checkout.'
+            : 'Prices are per night. Choose dates to check availability.'}
+        </p>
+      )}
+      <RoomListFeedback
+        state={state}
+        providerId={providerId}
+        criteria={criteria}
+        retry={() => {
+          headingRef.current?.focus();
+          setState({ kind: 'loading' });
+          setAttempt((current) => current + 1);
+        }}
+      />
+    </section>
+  );
+}
+
+export function ProviderRoomsPage({ href }: PortalPageProps) {
+  const selection = parseRoomListHref(href);
+  if (selection) return <RoomList key={href} {...selection} />;
+  return (
+    <section className="portal-page">
+      <h1>Invalid room list link</h1>
+      <p>Open a provider from Search to see its rooms.</p>
+      <a href="/search" onClick={(event) => followPortalLink(event, '/search')}>
+        Go to Search
+      </a>
+    </section>
+  );
+}
