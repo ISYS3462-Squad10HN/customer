@@ -632,6 +632,41 @@ final class PostgresReviewPersistenceChecks {
     }
   }
 
+  static void interruptedIndexDeliveryReplaysAfterRestart() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var created = service(db.shard).create(OWNER, order, CONTENT);
+      for (int revision = 1; revision <= 2; revision++) {
+        if (revision == 2) service(db.shard).delete(OWNER, created.reviewId());
+        var delivery =
+            new ReviewIndexDelivery(
+                db.shard,
+                item -> {
+                  db.index.apply("shard-a", item);
+                  Thread.currentThread().interrupt();
+                });
+        try {
+          fail(Kind.UNAVAILABLE, () -> delivery.deliver(10));
+          check(Thread.currentThread().isInterrupted());
+        } finally {
+          Thread.interrupted();
+        }
+        check(db.index.activeShard(OWNER, created.reviewId()).isPresent() == (revision == 1));
+        check(db.scalar("SELECT delivered_revision FROM review_index_change") == revision - 1);
+        check(db.shard.transaction(tx -> tx.pendingIndexChanges(10)).size() == 1);
+        var restartedShard = new JdbcReviewShardRepository(db.shardSource);
+        var restartedIndex = new JdbcCustomerReviewIndex(db.indexSource);
+        var replay =
+            new ReviewIndexDelivery(restartedShard, item -> restartedIndex.apply("shard-a", item));
+        check(replay.deliver(10) == 1);
+        check(replay.deliver(10) == 0);
+        check(db.scalar("SELECT delivered_revision FROM review_index_change") == revision);
+        check(restartedIndex.activeShard(OWNER, created.reviewId()).isPresent() == (revision == 1));
+      }
+    }
+  }
+
   static void restartAfterIndexCommitAndAcknowledgementRollback() throws Exception {
     try (var db = new Fixture()) {
       UUID order = UUID.randomUUID();

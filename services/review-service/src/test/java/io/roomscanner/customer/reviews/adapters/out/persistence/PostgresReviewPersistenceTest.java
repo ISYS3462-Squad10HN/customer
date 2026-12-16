@@ -61,4 +61,9 @@ class PostgresReviewPersistenceTest {
   void editArchiveAndRecreateRace() throws Exception {
     PostgresReviewPersistenceChecks.editArchiveAndRecreateRace();
   }
+
+  @Test
+  void interruptedIndexDeliveryReplaysAfterRestart() throws Exception {
+    PostgresReviewPersistenceChecks.interruptedIndexDeliveryReplaysAfterRestart();
+  }
 }
