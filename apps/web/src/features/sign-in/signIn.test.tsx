@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import type { Flow } from '../registration/registrationFlow';
-import { createSessionStore } from './session';
+import { createAuthenticatedGet, createSessionStore } from './session';
 import { createSignInApi } from './signInApi';
 import type { SignInApi, SignInOutcome } from './signInApi';
 import { createSignInFlow } from './signInFlow';
@@ -334,4 +334,42 @@ test('CP-LOGIN-S01: swaps the email field for an international phone number', ()
   expect(markup).toContain('autoComplete="tel-country-code"');
   expect(markup).toContain('autoComplete="tel-national"');
   expect(markup).not.toContain('name="email"');
+});
+
+test('gives each sign-in its own key and sends the bearer token until it expires', async () => {
+  let time = 0;
+  const store = createSessionStore(() => time);
+  expect(store.getSessionKey()).toBeUndefined();
+  const send = vi.fn<typeof fetch>(async () => new Response('{}'));
+  const get = createAuthenticatedGet(store, send);
+  const signal = new AbortController().signal;
+
+  expect((await get('/api/bookings', signal)).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+
+  store.signIn({
+    accessToken: 't',
+    expiresInSeconds: 60,
+    customerId: 'c',
+    role: 'CUSTOMER',
+  });
+  const first = store.getSessionKey();
+  await get('/api/bookings', signal);
+  expect(send).toHaveBeenCalledWith('/api/bookings', {
+    headers: { Accept: 'application/json', Authorization: 'Bearer t' },
+    signal,
+  });
+  store.signIn({
+    accessToken: 'u',
+    expiresInSeconds: 60,
+    customerId: 'c',
+    role: 'CUSTOMER',
+  });
+  expect(store.getSessionKey()).not.toBe(first);
+
+  time = 60_000;
+  expect((await get('/api/bookings', signal)).status).toBe(401);
+  expect(send).toHaveBeenCalledTimes(1);
+  store.signOut();
+  expect(store.getSessionKey()).toBeUndefined();
 });

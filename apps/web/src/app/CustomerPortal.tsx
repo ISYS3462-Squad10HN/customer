@@ -9,6 +9,9 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
+import { ActivatePage } from '../features/registration/ActivatePage';
+import { RegisterPage } from '../features/registration/RegisterPage';
+import { SignInPage } from '../features/sign-in/SignInPage';
 import { TripsProvider } from '../features/trips/pages/TripsProvider';
 import {
   TripsListRoute,
@@ -20,12 +23,12 @@ import { followPortalLink } from './navigation';
 import type { PortalSession } from './routes';
 
 // A verified login supplies its own transport and current inbox snapshot.
-type Login = Extract<PortalSession, { status: 'signed-in' }> & {
+export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
 };
-type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
+export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
 const LoginContext = createContext<Login | null>(null);
 
 function Trips(props: PortalPageProps) {
@@ -92,6 +95,9 @@ const pages: PortalPages = {
   trips: Trips,
   order: Order,
   inbox: Inbox,
+  register: RegisterPage,
+  activate: ActivatePage,
+  signIn: SignInPage,
 };
 
 export function CustomerPortal({
