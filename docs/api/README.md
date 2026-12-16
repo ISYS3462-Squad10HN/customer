@@ -1,5 +1,20 @@
 # Customer Portal API
 
+## M2 integration baseline
+
+Use the [M2 contract starting point](https://github.com/ISYS3462-Squad10HN/api-contract/blob/cb5fcd8d5330337d3d803ba306354237fab3a630/M2-Contract-Baseline.md), not the historical M1 tables below, for new implementation. It pins the browser OpenAPI and local CP–PP AsyncAPI at `c00d75c`. Shared PMS is a separate wire interface. The [shared PMS main snapshot](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/2da90ae1b85894d9a228fd692540a812fa710192/technical-documents/pms-contract) is newer than the archived M1 copy; a merged upstream change is not joint rollout approval.
+
+| Path | Customer Portal rule | Open acceptance |
+|---|---|---|
+| Local discovery | Use the local CP–PP adapter for approved local markets. Keep selections and owner IDs tied to the validated market. Never fall back silently to PMS. | [API #13 at `2adb7a1`](https://github.com/ISYS3462-Squad10HN/api-contract/pull/13) is proposed: only a typed invalid cursor restarts paging; invalid location requires correction. Real owner IDs and joint Kafka verification remain open. |
+| Shared discovery | PMS catalogue counts are listed inventory, not availability for a stay. Keep `sourceSquadId` from the validated result; on a fresh link, resolve the original IDs and verify market/owner before quoting. Do not combine PMS and local pages. | [Customer #79](https://github.com/ISYS3462-Squad10HN/customer/issues/79) tracks real partner route checks. [PMS #12 at `1113f6e`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/12) is approved for Team 19 design only. PMS `ANY` stays off until partner agreement and tests cover expiry and a fully withdrawn page with a later eligible result. `ALL` is unchanged. |
+| Local checkout | Keep the local capture, retry and Trips flow separate. The local browser checkout requires `paymentMethodToken`; it is not the entry point for an owner-collected PMS stay. | [Customer #96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) and [#174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) own the signed-in sandbox checks. |
+| PMS checkout and refunds | [PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) removed `PARTNER_COLLECTED` in shared main. The owner takes payment and handles refunds. Do not use the older browser prose that puts partner capture in CP. A browser return or timeout is not proof of payment, booking or refund. Keep CP order, owner reservation and PMS references distinct. | [PMS #16](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) still proposes the exact wire flow. [Customer #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) tracks evidence. Keep partner checkout disabled until the shared revision, return origins, replay contacts and reciprocal sandbox tests are agreed. |
+| Reviews and Inbox | Keep same-squad rating statistics, PMS aggregate snapshots and partner review text separate. The private CP review API is not a partner feed. Fixture Inbox/Trips coverage is not authenticated or live Kafka evidence. | [Customer #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98) and [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11) track the shared contract and remaining acceptance. |
+
+## Historical M1 reference
+
+
 This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Group10HN/api-contract) (TW-S06).
 
 | Contract file | What it defines | Pinned version |
