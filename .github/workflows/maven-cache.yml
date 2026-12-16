@@ -47,7 +47,7 @@ jobs:
           java-version: ${{ steps.java.outputs.version }}
       - name: Restore the main dependency seed
         id: seed
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
           # Rerun the seed when the recipe changes; GitHub cache keys are immutable.
