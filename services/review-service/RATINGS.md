@@ -1,6 +1,6 @@
 # Local Provider rating statistics (#101)
 
-Requirements: CP-RATING-M03 and CP-RATING-U02, parent #29. Start from current Customer main `4f4ba66` and persistence PR #181 at `6f3f66c`. This branch includes that unmerged dependency; review/merge #181 first, then review the incremental #101 diff.
+Requirements: CP-RATING-M03 and CP-RATING-U02, parent #29. Current integration base: Customer main `a1c0799` and persistence PR #181 at `6f3f66c`. This branch includes that unmerged dependency; review/merge #181 first, then review the incremental #101 diff in PR #210.
 
 `ProviderRatingService` accepts an immutable server-owned mapping from each opaque provider ID to its required Reviews primary repositories. Composition must supply only Reviews stores, preserve owner-issued IDs, and use the same authoritative placement as review writes. Unknown providers/routes return unavailable. Never choose a shard from a Kafka partition key, browser input, an arbitrary caller URL, or another service's database. Confirm placement changes with #100/#98 before rollout; replicas are alternatives for failover, not additional shards to sum.
 
@@ -11,6 +11,10 @@ Counts and category denominators follow `RatingCalculator`: missing category sco
 No new public HTTP endpoint, shared PMS publisher or UI is introduced. Existing #88 UI acknowledgements still invalidate related views; this full-statistics path reads committed data instead of trusting client invalidation. API main `cb5fcd8` pins wire `c00d75c`; local Kafka topics are `rs.pp.cp.rating-statistics.request` and `rs.cp.pp.rating-statistics.reply`. PMS main `3ba67be` messages 31/32 propose a separate summaries/public-review contract. Their partial-source and freshness rules do not alter local PP whole-batch failure semantics.
 
 ## Verification and integration
+
+December 16 integration review: PR #210 has no reviewer comments. Its earlier required run failed when Maven Central returned HTTP 429 while resolving Surefire for service-registry; the Reviews verification job passed. The branch now includes main's shared paging #200 and suggestion inbox #145. A separate source-composition check overlays review UX #204 at `bbc6d18` on that main: all 557 web tests, formatting, lint, typecheck and bundle pass using synthetic fixtures. This is not an authenticated HTTP or deployed browser test. Khôi's current-head approval on #204 resolves the prior stale-detail/editor criticism.
+
+API main remains `cb5fcd8`. New PMS main `2da90ae` adds the port-9000 service skeleton without changing the local rating contract or publishing the proposed shared Ratings schema. Keep the existing pinned aggregate contract and partner acceptance gates.
 
 Compatibility follow-up: provider batches are copied before reading so caller mutation cannot change the validated scope. Missing/empty routing configuration, null route entries and missing row results fail safely. An interrupted request stops before additional shard reads, preserves the thread's interruption signal and never returns a partial success. Checks against persistence #181 (`6f3f66c`) and UX #204 (`bbc6d18`) retain their existing archive/eligibility and minimal-patch rules; no cancellation-visibility or browser contract decision is changed.
 
