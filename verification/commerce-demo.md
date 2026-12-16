@@ -1,0 +1,126 @@
+# Commerce local rehearsal
+
+Use [RoomScanner on localhost](http://localhost:3000) with **Sign in as guest A** or **Sign in as guest B**. The banner should say **Local demo · No real charges**. The accounts share a persistent fixture database but have separate orders and membership. Keep this build on loopback. Anyone who can reach the demo can switch accounts.
+
+## What to try
+
+| Customer issue | Browser rehearsal | Simulated dependency |
+| --- | --- | --- |
+| [#83](https://github.com/ISYS3462-Squad10HN/customer/issues/83), [#174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) | Search Tokyo or Seoul, select a room, review dates, guests, quantity, total, discount and expiry. Change the price and accept again. | Discovery supplies sample inventory. Checkout uses USD in Japan and whole KRW in Korea. Premium receives a fixture discount on local rooms. |
+| [#96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) | Choose Approved, Declined, Pending confirmation or Lost response. Recover the existing order from [Trips](http://localhost:3000/trips). | A local ledger records authorization and capture separately. Only verified capture starts the booking. |
+| [#93](https://github.com/ISYS3462-Squad10HN/customer/issues/93) | Use the demo controls to confirm, reject or cancel on behalf of the provider. Send a guest cancellation from order details. | The simulated provider accepts eligible guest cancellations. The browser has no real receptionist privileges. |
+| [#80](https://github.com/ISYS3462-Squad10HN/customer/issues/80), [#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78) | Open **View payment details** before approval, after approval and after cancellation. Compare the payment ID, amount captured, provider release and customer refund. | Provider recovery has its own ledger entry. Bank payouts are unsupported. |
+| [#90](https://github.com/ISYS3462-Squad10HN/customer/issues/90) | In [Premium](http://localhost:3000/account/premium) choose **Buy Premium**, simulate a decline, retry and confirm the USD 100 annual purchase. | Signed local success events activate membership. No auto-renewal. Keep a Standard guest available if you want to repeat the decline demo. |
+| [#76](https://github.com/ISYS3462-Squad10HN/customer/issues/76), [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) | Open the [Hanoi partner stay](http://localhost:3000/checkout?partner=hanoi) and follow the steps below. | One example owner collects payment and handles refunds. No local charge or local discount applies. |
+
+## Hanoi owner checkout
+
+1. Choose dates and one or two guests per room. The indicative rate is USD 50. Check the owner's USD 55 nightly quote, 15-minute expiry and cancellation policy. A quote does not reserve a room.
+2. Replace the quote. The earlier order remains visible under [Partner stays](http://localhost:3000/trips?partner=all) and cannot be paid. Once paid, a quote cannot be replaced.
+3. Accept the new terms, select **Simulate a lost booking reply** and simulate payment. Reload the page. The status should show payment received with the reservation still unverified. Use **Simulate booking reply**, then **Simulate owner confirmation**.
+4. Expand **Booking references** to compare the original order, partner relay and owner reservation. Cancel before check-in. Check that the reservation shows cancelled while the owner refund is pending. Simulate a refund or failure and reload. Sign in as the other guest to check that the order stays private.
+
+The [API contract snapshot](https://github.com/ISYS3462-Squad10HN/api-contract/tree/cb5fcd8) and [PMS decision #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) inform this rehearsal. The [owner checkout proposal #16](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) still needs agreement and reciprocal testing. The local `/api/demo/partner` routes and replacement rules are fixture choices. They do not publish a new shared contract. Connect a real owner only after the teams settle payment and re-quote races, status recovery and refund revisions.
+
+Run from the Customer repository root in PowerShell with Docker Desktop using Linux containers. Allow ports 3000, 8080 and 8761 on loopback. The demo project uses its own database volumes and fixture images. Stop any previous RoomScanner stack using those ports first. Leave other projects alone.
+
+## Start and stop
+
+For a new checkout only, generate unique local credentials. Keep the ignored file for subsequent restarts. The signing value below is for synthetic events only. Never use a Stripe account secret here.
+
+```powershell
+if (!(Test-Path -LiteralPath infra/.env.dev)) {
+  $keys = 'REGISTRY_PASSWORD','DATA_ADMIN_PASSWORD','IDENTITY_PASSWORD','DISCOVERY_PASSWORD',
+    'COMMERCE_PASSWORD','EVENT_PASSWORD','NOTIFICATION_PASSWORD','REVIEW_PASSWORD','COMMERCE_WEBHOOK_SECRET'
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  try {
+    $lines = foreach ($key in $keys) {
+      $bytes = [byte[]]::new(24)
+      $rng.GetBytes($bytes)
+      "$key=" + [BitConverter]::ToString($bytes).Replace('-','').ToLowerInvariant()
+    }
+    $lines + 'ROOMSCANNER_IMAGE_TAG=commerce-demo' | Set-Content -Encoding ascii infra/.env.dev
+  } finally { $rng.Dispose() }
+}
+$dc = @('compose','--env-file','infra/.env.dev','-f','infra/compose.dev.yml','-f','infra/compose.commerce-demo.yml')
+docker @dc config --quiet
+docker @dc up -d --build web commerce-service
+docker @dc ps -a
+```
+
+If the file already exists, ensure it has a unique COMMERCE_WEBHOOK_SECRET before starting. Wait for Kafka initialization to exit successfully, the registry to discover Commerce and the gateway to refresh. A gateway request can succeed briefly during a restart, then return 503 while the registry refreshes. Check for a minute of consecutive successful signed-out reads before rehearsing. Use `docker @dc stop` to pause the project without removing its data.
+
+```powershell
+$ready = 0
+for ($i = 0; $i -lt 90 -and $ready -lt 20; $i++) {
+  $status = curl.exe -s --max-time 3 -o NUL -w "%{http_code}" http://localhost:3000/api/demo/session
+  if ($status -eq '200') { $ready++ } else { $ready = 0 }
+  if ($ready -lt 20) { Start-Sleep -Seconds 3 }
+}
+if ($ready -lt 20) { throw 'Check the Commerce and gateway logs before starting the demo.' }
+```
+
+## Local booking walkthrough
+
+1. Open [the web app](http://localhost:3000). Search Tokyo for two adults, one room and a future two-night stay. Open a room, continue by keyboard, sign in as Guest A and reload the returned checkout.
+2. Accept the displayed total and simulate a price change. Check that payment stays disabled until you accept the new total. Verify a second room in Seoul uses whole KRW. These prices and discounts come from local fixtures.
+3. Pay using the successful test option. Copy the CP order ID on the owned Trips detail. Simulate provider confirmation and reload. The same ID, hotel and payment state should remain visible. Submit cancellation, then check for a refund. The provider reservation ID is separate.
+4. Repeat with a lost payment response. Reload Trips, choose **Check payment in Checkout**, and confirm the original test payment there. Return to the same CP order and simulate provider rejection. Check for one capture, one booking command and one refund. Unknown outcomes stay pending. Sign out and open the previous detail as Guest B to verify ownership checks.
+5. Open [Premium](http://localhost:3000/account/premium) with a Standard guest for a purchase or a Premium guest to inspect the existing expiry. Verify the active expiry, a single successful membership payment and no extra booking.
+6. To rehearse a market outage set `$env:FIXTURE_OUTAGE_MARKET='JP-TYO'` and run `docker @dc up -d --no-deps discovery-service`. Check Tokyo search and room detail, then Seoul. Clear the override with `Remove-Item Env:FIXTURE_OUTAGE_MARKET` and repeat the command to restore Tokyo.
+
+## Repeatable checks
+
+Use Java 25, Maven and Node 24. Run the browser checks after the build. The normal CI checks still apply.
+
+```powershell
+mvn -B -ntp -Pengineering-format spotless:check verify
+Push-Location apps/web
+try {
+  npm ci
+  npm run format:check
+  npm run lint
+  npm run build
+  npm run coverage
+  $env:VITE_COMMERCE_DEMO='true'
+  npm run build
+  npm run coverage
+} finally { Remove-Item Env:VITE_COMMERCE_DEMO -ErrorAction SilentlyContinue; Pop-Location }
+node --test verification/frontend-smoke.test.mjs
+node verification/frontend-smoke.mjs apps/web/dist
+```
+
+For the separate signed-out build check, run `npm run build` with the demo flag unset, then `npm run preview -- --host 127.0.0.1`. Opening `/checkout?partner=hanoi` should show a sign-in link and make no fixture requests. The shared portal's [standalone preview](../apps/web/src/app/CONTEXT.md) has example suggestions and account switching. Keep that preview separate from the Commerce stack.
+
+## Integration with the shared portal
+
+On 16 Dec 2026 the local `dev/commerce-m2` branch advanced from `ec206be` to [main at a1c0799](https://github.com/ISYS3462-Squad10HN/customer/commit/a1c0799a9f91360c56abed6f9501d0dd12337fef). The working changes include the following open PRs' frontend work. No PR was merged on GitHub.
+
+| Source | Integration decision |
+| --- | --- |
+| [#223](https://github.com/ISYS3462-Squad10HN/customer/pull/223) at `8be98c7` | Keep the shared CustomerPortal, login boundary, Trips provider and Inbox. Allow demo-only page overrides and order actions. Load Commerce only when the demo build flag is true. |
+| [#225](https://github.com/ISYS3462-Squad10HN/customer/pull/225) at `e4632cc` | A catalogue count cannot establish availability. Shared listings show the listed count without a local checkout link. The Hanoi rehearsal remains a separate entry. |
+| [#212](https://github.com/ISYS3462-Squad10HN/customer/pull/212) at `1266990` | Search displays day/month/year when the date fields are unfocused. Booking requests keep ISO dates. |
+
+The working changes apply cleanly to that main revision. Recheck after other PRs land. Direct three-way comparisons with the open branches still overlap in the portal entry and route registration (#223 and #193), shell notices (#209) and Java formatting (#167). Keep the shared routes and the demo gate when reconciling the entry. The #167 quote policy matches after ignoring comments and whitespace. The #192 claim policy and tests match exactly.
+
+## Evidence boundaries
+
+On 16 Dec 2026 the integrated worktree passed 156 Java tests across all eight modules, including 51 Commerce and 31 Discovery tests. The normal and demo builds each passed 394 frontend tests with 96.98% line coverage. Spotless, Prettier, lint, TypeScript, both builds, three frontend smoke tests and the local artifact scan passed. The ordinary build showed the signed-out checkout guard with no demo requests. The Docker demo served `index-_m9MLbHP.js`, matching the tested demo build. These checks cover the local working changes on `a1c0799`. They do not establish staging, partner or payment processor acceptance.
+
+Browser checks against the local Docker stack used Chromium at 1280 × 920, 390 × 844 and 360 × 844. A read-only PostgreSQL check confirmed capture, dispatch and settlement counts. The standalone portal preview also passed Trips, Back, Inbox, keyboard navigation to Seoul search and role changes at 320, 360 and 1280 pixels.
+
+| Scenario | Observed result |
+| --- | --- |
+| Tokyo, two nights, price change and confirmation | Re-acceptance required. One authorization, capture and booking command for USD 131.00. The receipt matched the full refund after cancellation. Release, refund and transfer reversal all succeeded. |
+| Kyoto search and Seoul checkout | Kyoto returned rooms. A declined Seoul payment produced zero captures and zero booking commands. A lost response recovered the original order after reload. One capture and booking command, then one KRW 207,200 refund after rejection. |
+| Hanoi owner checkout | Keyboard sign-in, replacement, lost reply, reload, confirmation, cancellation and owner refund kept the replacement order ID. The earlier order was superseded. Neither order had a CP payment. |
+| Home through provider cancellation | Keyboard search and return from sign-in preserved the February dates. Offline payment was blocked. A pending payment recovered on the same order. Provider cancellation refunded USD 116.00 and reversed the release. The other guest received 404 for the order. |
+| Shared catalogue | A browser fixture returned three listed rooms. The page displayed the catalogue warning and offered no local room booking link. |
+| Premium | Two tabs recovered the same payment ID. After decline both showed the verified result. Guest A remained Standard after reload and retry with a new payment ID. Guest B showed the existing active expiry. Successful activation and duplicate callback handling were tested in Commerce. |
+
+The 14 Dec 2026 local run used the uncommitted integration worktree based on `ec206be63433e7d5739cda0082990563902a5865`. The build passed 48 Commerce, 31 Discovery and 3 gateway Java tests, and 301 frontend tests in each build mode. Browser checks covered keyboard sign-in, refreshed quote acceptance, history, account change, a room outage, mobile KRW display and Premium activation. The final Checkout recovery run kept CP order `01a273d7-5666-70d4-b734-99a96c238612` through reload and refund. PostgreSQL showed one capture, one booking command, one simulated owner order and one refund. A separate restart and broker pause confirmed the original attempt could be recovered and the queued booking dispatched after Kafka resumed.
+
+The demo uses a local browser session, a Discovery test catalogue, a synthetic payment ledger, signed fixture callbacks and a simulated provider. PostgreSQL stores attempts and outcomes. Kafka carries event IDs through the local outbox and inbox. Notification records stay local. No email, payout or external payment is sent. Demo user switching and simulated outcomes must stay confined to this overlay.
+
+For sandbox or staging evidence, record the exact reviewed revisions, identity integration, test processor account, signature verification, matching amount and currency, recovery after response loss and a single provider-side booking or refund. Premium proof is separate. Real partner acceptance requires the agreed contract revision, onboarding and a coordinated run with the partner. Live PMS traffic stays disabled. The pinned Proposed 0.1 files remain unchanged.
