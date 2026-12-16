@@ -16,6 +16,7 @@ import {
   signInHref,
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
+import './portal-notice.css';
 
 const guest: PortalSession = { status: 'signed-out' };
 
@@ -106,7 +107,7 @@ function PortalNotice({
   children: ReactNode;
 }) {
   return (
-    <section className="portal-page">
+    <section className="portal-page portal-notice rs-stay">
       <h1>{title}</h1>
       {children}
     </section>
@@ -138,8 +139,16 @@ function RouteContent({
     return (
       <PortalNotice title={route.title}>
         <p>
-          <PortalLink href={signInHref(href)}>Sign in</PortalLink> to continue.
+          {route.id === 'trips'
+            ? 'Sign in to view your bookings and payment status.'
+            : route.id === 'inbox'
+              ? 'Sign in to see your notifications.'
+              : 'Sign in to continue.'}
         </p>
+        <div className="portal-notice-actions">
+          <PortalLink href={signInHref(href)}>Sign in</PortalLink>
+          <PortalLink href="/search">Browse stays</PortalLink>
+        </div>
       </PortalNotice>
     );
   }
@@ -201,7 +210,10 @@ function RouteContent({
   }
   return (
     <PortalNotice title={route.title}>
-      <p>This page is currently unavailable.</p>
+      <p>
+        This page is currently unavailable.{' '}
+        <PortalLink href="/search">Browse stays</PortalLink>
+      </p>
     </PortalNotice>
   );
 }

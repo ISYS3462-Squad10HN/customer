@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import './event-suggestions.css';
 
 const providerTypes = {
@@ -53,8 +54,10 @@ function partnerLogo(value: string | null | undefined) {
 
 export function EventSuggestionInbox({
   notifications,
+  onSearch,
 }: {
   notifications: readonly InboxNotification[];
+  onSearch?: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }) {
   // Use the current signed-in inbox snapshot. Replayed or overlapping pages may contain the same ID.
   const suggestions = new Map<string, EventSuggestion>();
@@ -151,6 +154,7 @@ export function EventSuggestionInbox({
                 <a
                   className="rs-button rs-button--primary event-suggestions__search"
                   href={item.searchHref}
+                  onClick={(event) => onSearch?.(event, item.searchHref)}
                 >
                   Search all accommodation in {item.location}
                 </a>
