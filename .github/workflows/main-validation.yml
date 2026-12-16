@@ -1,0 +1,66 @@
+name: Customer Portal main validation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reject-ref:
+    name: Reject a manual run outside main
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo 'Select main for the deployment-disabled rehearsal.' >&2
+          exit 1
+
+  components:
+    name: Verify main components
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+    with:
+      # Rehearsal and force pushes take the full path. The planner also falls back
+      # to full for initial pushes or when it cannot read the previous commit.
+      base_sha: ${{ github.event_name == 'push' && !github.event.forced && github.event.before || '' }}
+
+  rehearse:
+    name: Rehearse in a temporary stack (no deployment)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: components
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ROOMSCANNER_IMAGE_TAG: ci-${{ github.sha }}
+      ROOMSCANNER_COMMERCE_REPLICAS: '2'
+      ROOMSCANNER_REQUIRE_CI_IMAGES: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Download the checked images from this run
+        uses: actions/download-artifact@37930b1c2baa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: ci-images
+      - name: Prepare a compatible Docker runner
+        id: docker
+        run: bash scripts/ci/prepare-docker.sh
+      - name: Set temporary stack credentials
+        run: bash scripts/ci/credentials.sh
+      - name: Run cross-service HTTPS smoke checks
+        run: bash scripts/ci/smoke.sh
+      - name: Stop containers and remove runner data
+        if: always() && steps.docker.outcome == 'success'
+        run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml down --volumes --remove-orphans
