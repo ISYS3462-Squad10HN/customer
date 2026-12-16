@@ -105,10 +105,14 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
-  RouterFunction<ServerResponse> fixtureProviderRooms() {
+  RouterFunction<ServerResponse> fixtureProviderRooms(
+      @Value("${fixture.outage-market:}") String outageMarket) {
     return RouterFunctions.route()
-        .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
-        .GET("/providers/{providerId}/rooms/{roomId}", FixtureRoomList::detail)
+        .GET(
+            "/providers/{providerId}/rooms", request -> FixtureRoomList.list(request, outageMarket))
+        .GET(
+            "/providers/{providerId}/rooms/{roomId}",
+            request -> FixtureRoomList.detail(request, outageMarket))
         .build();
   }
 
