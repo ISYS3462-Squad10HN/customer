@@ -269,23 +269,33 @@ export function ProviderSearchFeedback({
                 <strong>{prices.format(provider.startingPricePerNight)}</strong>{' '}
                 per night
               </p>
-              {stay.checkInDate && (
+              {provider.stockBasis === 'CATALOGUE' ? (
                 <p>
-                  {provider.totalAvailableRooms}{' '}
-                  {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
-                  available
+                  {provider.listedRoomCount}{' '}
+                  {provider.listedRoomCount === 1 ? 'room' : 'rooms'} listed.
+                  Booking for shared listings is not available here yet.
                 </p>
+              ) : (
+                <>
+                  {stay.checkInDate && (
+                    <p>
+                      {provider.totalAvailableRooms}{' '}
+                      {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
+                      available
+                    </p>
+                  )}
+                  <div className="provider-actions">
+                    <RoomListLink provider={provider} stay={stay} />
+                    {!stay.checkInDate && (
+                      <StayDates
+                        stay={stay}
+                        providerId={provider.providerId}
+                        name={provider.providerName}
+                      />
+                    )}
+                  </div>
+                </>
               )}
-              <div className="provider-actions">
-                <RoomListLink provider={provider} stay={stay} />
-                {!stay.checkInDate && (
-                  <StayDates
-                    stay={stay}
-                    providerId={provider.providerId}
-                    name={provider.providerName}
-                  />
-                )}
-              </div>
             </div>
           </li>
         ))}
