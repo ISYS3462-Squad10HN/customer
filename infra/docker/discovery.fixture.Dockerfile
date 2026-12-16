@@ -1,0 +1,15 @@
+FROM maven:3.10.0-eclipse-temurin-25 AS build
+WORKDIR /src
+COPY pom.xml .
+COPY services/discovery-service/ services/discovery-service/
+COPY apps/web/src/features/discovery/fixtures/markets.tsv apps/web/src/features/discovery/fixtures/markets.tsv
+RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
+    mvn -B -ntp -f services/discovery-service/pom.xml test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=/libs
+
+FROM eclipse-temurin:25-jre-jammy
+WORKDIR /app
+COPY --from=build /libs ./libs
+COPY --from=build /src/services/discovery-service/target/classes ./classes
+COPY --from=build /src/services/discovery-service/target/test-classes ./fixtures
+USER 10001:10001
+ENTRYPOINT ["java","-cp","fixtures:classes:libs/*","io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication","--server.address=0.0.0.0"]
