@@ -1,4 +1,10 @@
-import { amenities, categories, roomTypes } from './searchCriteria';
+import { badRequest } from './discoveryError';
+import {
+  listedAmenity,
+  type ListingAmenity,
+  categories,
+  roomTypes,
+} from './searchCriteria';
 import { marketFor } from './destinations';
 import { roomResourceId } from './roomList';
 
@@ -31,7 +37,7 @@ export type ProviderResult = {
   country?: string;
   providerId: string;
   providerName: string;
-  amenities?: (typeof amenities)[number][];
+  amenities?: ListingAmenity[];
   offeredRoomTypes?: (typeof roomTypes)[number][];
   city?: string;
   category: (typeof categories)[number];
@@ -44,6 +50,7 @@ export type ProviderResult = {
 
 export type ProviderSearchOutcome =
   | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
+  | { kind: 'expired' }
   | { kind: 'invalid' }
   | { kind: 'unavailable' };
 
@@ -97,7 +104,9 @@ function isProvider(
     (item.city === undefined || typeof item.city === 'string') &&
     (item.amenities === undefined ||
       (Array.isArray(item.amenities) &&
-        item.amenities.every((value) => amenities.includes(value)))) &&
+        item.amenities.every((value) =>
+          listedAmenity(value, Boolean(owner)),
+        ))) &&
     (item.offeredRoomTypes === undefined ||
       (Array.isArray(item.offeredRoomTypes) &&
         item.offeredRoomTypes.every((value) => roomTypes.includes(value)))) &&
@@ -121,7 +130,7 @@ export async function fetchProviderSearch(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
+    if (response.status === 400) return badRequest(response, cursor !== null);
     if (!response.ok) return { kind: 'unavailable' };
     const body: unknown = await response.json();
     if (

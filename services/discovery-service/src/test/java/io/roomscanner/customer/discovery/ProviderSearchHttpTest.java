@@ -285,6 +285,7 @@ class ProviderSearchHttpTest {
         .isEqualTo("24 Võ Nguyên Giáp, Sơn Trà, Đà Nẵng");
     assertThat(response.body())
         .contains("SQUAD-9", "CATALOGUE", "listedRoomCount")
+        .contains("AIR_CONDITIONING", "PRIVATE_BATHROOM", "DISABLED_FACILITIES")
         .doesNotContain("totalAvailableRooms", "Riverside");
     assertThat(get(DA_NANG + "&matchMode=ANY&q=Beach").body()).isEqualTo(response.body());
     String id = item.path("providerId").asText();
@@ -294,7 +295,7 @@ class ProviderSearchHttpTest {
     var first = rooms(id, filter + STAY.split("&adults")[0]);
     assertThat(first.statusCode()).isEqualTo(200);
     assertThat(first.body())
-        .contains(branch, "Beach House", "listedQuantity")
+        .contains(branch, "Beach House", "listedQuantity", "AIR_CONDITIONING")
         .doesNotContain("availableQuantity");
     var page = json.readTree(first.body());
     String cursor = "&cursor=" + page.path("nextCursor").asText();
@@ -303,7 +304,10 @@ class ProviderSearchHttpTest {
         .contains(branch, "Beach House", "\"nextCursor\":null")
         .isNotEqualTo(first.body());
     String path = "/" + page.path("rooms").get(0).path("roomId").asText();
-    assertThat(rooms(id, path + market).body()).contains(branch, "Sơn Trà", "CATALOGUE");
+    assertThat(rooms(id, path + market).body())
+        .contains(branch, "24 Võ Nguyên Giáp, Sơn Trà, Đà Nẵng", "CATALOGUE", "PRIVATE_BATHROOM");
+    assertThat(get(DA_NANG + "&matchMode=ANY&q=Gi%C3%A1p").body()).isEqualTo(response.body());
+    assertError(get(TOKYO + "&amenities=AIR_CONDITIONING"), 400, "VALIDATION_FAILED");
     assertThat(rooms(id, market).body()).contains("Riverside");
     assertError(rooms(id, market + cursor), 400, "INVALID_CURSOR");
     assertError(rooms(id, path + filter), 400, "VALIDATION_FAILED");

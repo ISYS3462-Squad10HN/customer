@@ -51,6 +51,7 @@ export function RoomDetailFeedback({
   switch (state.kind) {
     case 'loading':
       return <p role="status">Loading room details…</p>;
+    case 'expired':
     case 'invalid':
       return (
         <p className="rs-status rs-status--error" role="alert">

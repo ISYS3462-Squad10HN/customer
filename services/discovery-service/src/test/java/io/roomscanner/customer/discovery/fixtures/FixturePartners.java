@@ -20,7 +20,12 @@ public final class FixturePartners implements PmsCatalogue {
       new Branch(
           new UUID(6, 2), "Beach House", "24 Võ Nguyên Giáp, Sơn Trà, Đà Nẵng", "VN-DAD", "VN");
   private static final List<Branch> BOTH = List.of(RIVER, BEACH);
-  private static final Set<Amenity> WIFI = Set.of(Amenity.FREE_WIFI);
+  private static final Set<ListingAmenity> FEATURES =
+      Set.of(
+          ListingAmenity.FREE_WIFI,
+          ListingAmenity.AIR_CONDITIONING,
+          ListingAmenity.PRIVATE_BATHROOM,
+          ListingAmenity.DISABLED_FACILITIES);
   private static final BigDecimal PRICE = new BigDecimal("45.00");
 
   @Override
@@ -36,7 +41,7 @@ public final class FixturePartners implements PmsCatalogue {
         Category.HOTEL,
         branches,
         Set.of(RoomType.DOUBLE_BED),
-        WIFI,
+        FEATURES,
         branches.size() * 2,
         PRICE);
   }
@@ -53,7 +58,7 @@ public final class FixturePartners implements PmsCatalogue {
       if (!byName
           || (!request.providerCategories().isEmpty() && !category)
           || (!request.roomTypes().isEmpty() && !type)
-          || !WIFI.containsAll(request.amenities())) {
+          || !Set.of(Amenity.FREE_WIFI).containsAll(request.amenities())) {
         branches = List.of();
       }
     } else if (!category && !type && !request.amenities().contains(Amenity.FREE_WIFI)) {
@@ -67,7 +72,7 @@ public final class FixturePartners implements PmsCatalogue {
               .filter(
                   b -> {
                     String text =
-                        ("Lantern Hotel Double Bed Free WiFi " + b.name() + " " + b.address())
+                        ("Lantern Hotel Double Bed Free WiFi Air Conditioning Private Bathroom Disabled Facilities " + b.name() + " " + b.address())
                             .toLowerCase(Locale.ROOT);
                     return unfiltered
                         || java.util.Arrays.stream(q.split("\\s+"))
@@ -91,7 +96,7 @@ public final class FixturePartners implements PmsCatalogue {
         branch,
         "Double " + index,
         RoomType.DOUBLE_BED,
-        WIFI,
+        FEATURES,
         1,
         PRICE,
         List.of(),

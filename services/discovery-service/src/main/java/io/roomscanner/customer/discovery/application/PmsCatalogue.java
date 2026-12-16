@@ -56,6 +56,17 @@ public interface PmsCatalogue {
 
   record Branch(UUID branchId, String name, String address, String cityCode, String countryCode) {}
 
+  /** Shared listings can include amenities outside the local PP search vocabulary. */
+  enum ListingAmenity {
+    FREE_WIFI,
+    KITCHEN,
+    WASHING_MACHINE,
+    PETS_ALLOWED,
+    AIR_CONDITIONING,
+    PRIVATE_BATHROOM,
+    DISABLED_FACILITIES
+  }
+
   record Provider(
       UUID providerId,
       String squadCode,
@@ -63,7 +74,7 @@ public interface PmsCatalogue {
       Category category,
       List<Branch> branches,
       Set<RoomType> roomTypes,
-      Set<Amenity> amenities,
+      Set<ListingAmenity> amenities,
       int availableQuantity,
       BigDecimal lowestPricePerNight) {}
 
@@ -73,7 +84,7 @@ public interface PmsCatalogue {
       Branch branch,
       String name,
       RoomType roomType,
-      Set<Amenity> amenities,
+      Set<ListingAmenity> amenities,
       int availableQuantity,
       BigDecimal pricePerNight,
       List<String> imageUrls,

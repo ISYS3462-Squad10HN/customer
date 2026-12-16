@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ProviderSearchFeedback } from './ProviderResults';
 import { ProviderRoomsPage } from './ProviderRoomsPage';
+import { roomPhotos } from './RoomGallery';
+import { Amenities } from './Amenities';
 import { fetchProviderSearch } from './providerSearch';
 import {
   readFilterForm,
@@ -67,7 +69,79 @@ const query = 'city=Da+Nang&country=VN&cityCode=VN-DAD';
 const path = '/providers/' + providerId + '/rooms';
 const scope = '?cityCode=VN-DAD&branchId=' + branchId;
 const signal = new AbortController().signal;
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+test('PMS room amenities and owner photos survive an address match', async () => {
+  const amenities = [
+    'FREE_WIFI',
+    'AIR_CONDITIONING',
+    'PRIVATE_BATHROOM',
+    'DISABLED_FACILITIES',
+  ];
+  const origin = 'https://pp.roomscanner.example';
+  const image = origin + '/media/rooms/e6a2d9c4/1.webp';
+  const images = [
+    image,
+    'bad',
+    'http://pp.roomscanner.example/a',
+    origin + '.invalid/a',
+    'https://name@pp.roomscanner.example/a',
+    origin + ':444/a',
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [{ ...provider, amenities }],
+          hasMore: false,
+          nextCursor: null,
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ ...room, amenities, images })),
+  );
+  const result = await fetchProviderSearch(query, signal);
+  expect(result.kind).toBe('results');
+  const detail = await fetchRoomDetail(
+    '/api' + path + '/' + roomId + '?cityCode=VN-DAD',
+    roomId,
+    signal,
+    branchId,
+  );
+  if (detail.kind !== 'detail') throw Error('missing partner room');
+  expect(detail.room.branchAddress).toBe(branch.address);
+  const markup = renderToStaticMarkup(
+    <Amenities items={detail.room.amenities} />,
+  );
+  for (const label of [
+    'Air conditioning',
+    'Private bathroom',
+    'Accessible facilities',
+  ])
+    expect(markup).toContain(label);
+  vi.stubEnv('VITE_PMS_SQUAD_9_IMAGE_ORIGINS', '');
+  expect(roomPhotos(detail.room)).toEqual([]);
+  vi.stubEnv('VITE_PMS_SQUAD_9_IMAGE_ORIGINS', origin);
+  expect(roomPhotos(detail.room)).toEqual([image]);
+  expect(roomPhotos({ ...detail.room, sourceSquadId: 'SQUAD-4' })).toEqual([]);
+});
+
+test('a validation error on a later room page is not an expired cursor', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ code: 'VALIDATION_FAILED' }, { status: 400 }),
+  );
+  expect(
+    await fetchRoomList(
+      '/api' + path + scope + '&cursor=x',
+      providerId,
+      signal,
+    ),
+  ).toEqual({ kind: 'invalid' });
+});
 
 test('ANY explicitly includes keywords, retains both returned branches and never infers an address', async () => {
   const parsed = parseLocalSearchHref('/search?' + query);

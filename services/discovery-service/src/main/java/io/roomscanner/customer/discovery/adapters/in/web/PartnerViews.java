@@ -4,7 +4,6 @@ import io.roomscanner.customer.discovery.application.BrowsePartners.Listings;
 import io.roomscanner.customer.discovery.application.PmsCatalogue;
 import io.roomscanner.customer.discovery.application.PmsCatalogue.Market;
 import io.roomscanner.customer.discovery.application.PmsCatalogue.Provider;
-import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import java.math.BigDecimal;
@@ -28,7 +27,7 @@ final class PartnerViews {
       String sourceSquadId,
       List<Branch> branches,
       Set<RoomType> offeredRoomTypes,
-      Set<Amenity> amenities,
+      Set<PmsCatalogue.ListingAmenity> amenities,
       String stockBasis,
       int listedRoomCount,
       BigDecimal startingPricePerNight) {}
@@ -63,7 +62,7 @@ final class PartnerViews {
       UUID branchId,
       String branchName,
       String branchAddress,
-      Set<Amenity> amenities,
+      Set<PmsCatalogue.ListingAmenity> amenities,
       List<String> images,
       String stockBasis,
       int listedQuantity,

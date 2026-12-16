@@ -123,12 +123,23 @@ test('counts completed pages for Back navigation and resets depth for a new mark
   });
 });
 
+test('a bad filter on a later page needs correction, not a cursor restart', async () => {
+  load
+    .mockResolvedValueOnce(page(['A'], 'next'))
+    .mockResolvedValueOnce(
+      Response.json({ code: 'VALIDATION_FAILED' }, { status: 400 }),
+    );
+  await render();
+  await act(() => current.loadMore());
+  expect(current.view).toEqual({ kind: 'invalid' });
+});
+
 test.each(['rejected', 'repeated', 'no progress'])(
   'restarts after a %s continuation',
   async (reason) => {
     const failed =
       reason === 'rejected'
-        ? new Response(null, { status: 400 })
+        ? Response.json({ code: 'INVALID_CURSOR' }, { status: 400 })
         : reason === 'repeated'
           ? page(['B'], 'next')
           : page(['A'], 'different');

@@ -36,6 +36,7 @@ export function RoomListFeedback({
   switch (state.kind) {
     case 'loading':
       return <p role="status">Loading rooms…</p>;
+    case 'expired':
     case 'invalid':
       return (
         <p role="alert" className="rs-status rs-status--error">
@@ -150,7 +151,7 @@ function RoomList({
   const page = usePagedResults<
     Room,
     string,
-    'invalid' | 'missing' | 'unavailable'
+    'expired' | 'invalid' | 'missing' | 'unavailable'
   >({
     query: apiUrl,
     source: fetchRoomList,
@@ -171,19 +172,24 @@ function RoomList({
         cursor,
         seen,
         (room) => room.roomId,
-        () => new Error('invalid'),
+        () => new Error('expired'),
       );
     },
     failure(error) {
       if (
         error instanceof Error &&
-        (error.message === 'invalid' || error.message === 'missing')
+        (error.message === 'expired' ||
+          error.message === 'invalid' ||
+          error.message === 'missing')
       )
         return error.message;
       return 'unavailable';
     },
   });
-  const continuing = page.requestedCursor !== null;
+  const continuing =
+    page.requestedCursor !== null &&
+    page.error !== 'invalid' &&
+    page.error !== 'missing';
   const state: RoomListOutcome | { kind: 'loading' } =
     !continuing && (page.loading || page.error)
       ? { kind: page.error ?? 'loading' }
@@ -234,31 +240,32 @@ function RoomList({
             : 'This room list has changed.'}
         </p>
       )}
-      {(page.hasMore || continuing) && (
+      {state.kind === 'results' && (page.hasMore || continuing) && (
         <p role="status">{page.items.length} rooms shown</p>
       )}
-      {(page.hasMore || page.loadingMore || (continuing && page.error)) && (
-        <button
-          type="button"
-          className="rs-button"
-          disabled={page.loadingMore}
-          onClick={
-            page.error
-              ? page.error === 'unavailable'
-                ? page.retry
-                : page.refresh
-              : page.loadMore
-          }
-        >
-          {page.loadingMore
-            ? 'Loading more rooms…'
-            : page.error
-              ? page.error === 'unavailable'
-                ? 'Retry more rooms'
-                : 'Restart room list'
-              : 'Load more rooms'}
-        </button>
-      )}
+      {state.kind === 'results' &&
+        (page.hasMore || page.loadingMore || (continuing && page.error)) && (
+          <button
+            type="button"
+            className="rs-button"
+            disabled={page.loadingMore}
+            onClick={
+              page.error
+                ? page.error === 'unavailable'
+                  ? page.retry
+                  : page.refresh
+                : page.loadMore
+            }
+          >
+            {page.loadingMore
+              ? 'Loading more rooms…'
+              : page.error
+                ? page.error === 'unavailable'
+                  ? 'Retry more rooms'
+                  : 'Restart room list'
+                : 'Load more rooms'}
+          </button>
+        )}
     </section>
   );
 }

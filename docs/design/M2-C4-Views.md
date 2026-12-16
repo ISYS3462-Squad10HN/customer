@@ -60,7 +60,7 @@ flowchart TB
 | External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
 |---|---|---|---|---|
 | Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
-| Shared PMS | Participating squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes; review statistics | Discovery, Commerce, Reviews | Shared contract tracked in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
+| Shared PMS | Participating squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes, review statistics and proposed public reviews | Discovery, Commerce, Reviews | Shared contract tracked in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
 | Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
 | Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Notification (M2 scaffold); policy stays with Identity, Commerce and Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
@@ -137,7 +137,7 @@ flowchart TB
   NOTI -->|"Optional transient fan-out/cache · Redis"| NRED
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
-  K -->|"Discovery catalogue, Commerce booking requests and proposed aggregate rating exchange · Kafka"| PMS
+  K -->|"Discovery catalogue, Commerce booking requests and proposed summary and public review exchange · Kafka"| PMS
   PMS -->|"Catalogue and booking replies and outcomes · Kafka"| K
   PMS -->|"Relay owner booking requests · Kafka"| OK
   OK -->|"Deliver booking requests · Kafka"| OPP
@@ -395,7 +395,7 @@ flowchart TB
 | ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
 | StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
 
-For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
+For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. Commerce routes confirmations and cancellations to Notification. Reception handles stay-specific contact under [the owner's guest-data rules](M2-PMS-Integration.md#guest-data-and-notifications). See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
 
 ## Backend 2: Regional Engagement service
 
@@ -602,16 +602,17 @@ flowchart TB
   PP -->|"Request provider statistics · Kafka"| PA
   PA -->|"Delegate requested provider scope"| RS
   PA -->|"Return correlated stats, or retryable failure if a required shard is unavailable · Kafka"| PP
-  PMS -->|"Proposed statistics request · Kafka"| PMA
+  PMS -->|"Proposed summary or public review request · Kafka"| PMA
   PMA -->|"Delegate proposed rating scope"| RS
-  PMA -->|"Return proposed aggregate result · Kafka"| PMS
+  PMA -->|"Request eligible public reviews for one provider"| RW
+  PMA -->|"Return summary or proposed public review page · Kafka"| PMS
   RS -->|"Route by providerId and aggregate only the required shards"| RV
   RS -->|"Use cache without converting source failure to zero reviews"| CA
   RV & RP -->|"Persist service-owned data · JDBC"| DB
   CA -->|"Cache scoped statistics/page · Redis"| C
 ```
 
-For local PP statistics, zero reviews means a successful lookup found no reviews. If any required shard is unavailable, return a retryable batch failure. Each CP computes statistics for its own reviews. Proposed PMS Rating Sharing queries the source CPs. PP can display a reply but cannot store or calculate ratings. No rating snapshots go to PP.
+For local PP statistics, zero reviews means a successful lookup found no reviews. If any required shard is unavailable, return a retryable batch failure. Each CP computes statistics for its own reviews. Proposed PMS Rating Sharing queries the source CPs. PP can display a reply but cannot store or calculate ratings. No rating snapshots go to PP. [Public review items](M2-PMS-Integration.md#public-review-item-proposed-by-team-18-m7a) are a separate CP proposal. The mapping excludes preset feedback and private guest data. Kafka delivery is pending.
 
 ## Backend supporting: Notification Service
 

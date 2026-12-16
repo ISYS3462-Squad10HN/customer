@@ -13,6 +13,24 @@ export const amenities = [
   'PETS_ALLOWED',
 ] as const;
 
+// A partner can return more amenities than the common request filters support.
+const catalogueAmenities = [
+  ...amenities,
+  'AIR_CONDITIONING',
+  'PRIVATE_BATHROOM',
+  'DISABLED_FACILITIES',
+] as const;
+export type ListingAmenity = (typeof catalogueAmenities)[number];
+
+export function listedAmenity(
+  value: unknown,
+  partner: boolean,
+): value is ListingAmenity {
+  return (partner ? catalogueAmenities : amenities).some(
+    (key) => key === value,
+  );
+}
+
 type RoomType = (typeof roomTypes)[number];
 type Category = (typeof categories)[number];
 type Amenity = (typeof amenities)[number];

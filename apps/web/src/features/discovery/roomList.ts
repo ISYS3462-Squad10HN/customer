@@ -1,6 +1,8 @@
+import { badRequest } from './discoveryError';
 import { marketFor } from './destinations';
 import {
-  amenities,
+  listedAmenity,
+  type ListingAmenity,
   parseSearchCriteria,
   roomTypes,
   stayKeys,
@@ -100,13 +102,13 @@ export type Room = {
   cityCode?: string;
   roomType: (typeof roomTypes)[number];
   pricePerNight: number;
-  amenities: (typeof amenities)[number][];
+  amenities: ListingAmenity[];
 } & (
   | { stockBasis: 'STAY_AVAILABILITY'; availableQuantity: number }
   | { stockBasis: 'CATALOGUE'; listedQuantity: number }
 );
 
-type RoomFailure = { kind: 'invalid' | 'missing' | 'unavailable' };
+type RoomFailure = { kind: 'expired' | 'invalid' | 'missing' | 'unavailable' };
 export type RoomListOutcome =
   | {
       kind: 'results';
@@ -141,7 +143,10 @@ function isRoom(value: unknown): value is Room {
     room.pricePerNight >= 0 &&
     Array.isArray(room.amenities) &&
     room.amenities.every((value) =>
-      amenities.some((amenity) => amenity === value),
+      listedAmenity(
+        value,
+        room.stockBasis === 'CATALOGUE' && room.sourceSquadId === 'SQUAD-9',
+      ),
     ) &&
     (room.stockBasis === 'STAY_AVAILABILITY'
       ? isQuantity(room.availableQuantity)
@@ -205,7 +210,11 @@ async function fetchRoomResource<T>(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
+    if (response.status === 400)
+      return badRequest(
+        response,
+        new URL(url, 'https://roomscanner.invalid').searchParams.has('cursor'),
+      );
     if (response.status === 404) return { kind: 'missing' };
     if (!response.ok) return { kind: 'unavailable' };
 
