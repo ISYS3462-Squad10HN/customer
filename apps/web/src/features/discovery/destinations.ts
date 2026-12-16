@@ -9,6 +9,7 @@ export type Destination = {
   native: string;
   nativeRegion?: string;
   hasSampleStays?: boolean;
+  sourceSquadId?: string;
 };
 
 const registered: Destination[] = [
@@ -57,7 +58,24 @@ export const localCities: Destination[] =
         })
     : registered;
 
-const markets = new Map(localCities.map((city) => [city.cityCode, city]));
+// Only expose registered partner markets. Demo data stays out of production bundles.
+export const demoPartner =
+  import.meta.env.DEV &&
+  (import.meta.env.DISCOVERY_FIXTURES || import.meta.env.MODE === 'test');
+const destinations: Destination[] = demoPartner
+  ? [
+      ...localCities,
+      {
+        cityCode: 'VN-DAD',
+        country: 'VN',
+        city: 'Da Nang',
+        region: 'Da Nang',
+        native: 'Đà Nẵng',
+        sourceSquadId: 'SQUAD-9',
+      },
+    ]
+  : localCities;
+const markets = new Map(destinations.map((city) => [city.cityCode, city]));
 export function marketFor(code: string) {
   return markets.get(code);
 }
@@ -72,7 +90,16 @@ export const featuredCities = [
   .map(marketFor)
   .filter((city) => city !== undefined);
 export function countryName(country: string) {
-  return country === 'JP' ? 'Japan' : 'South Korea';
+  return (
+    (
+      {
+        JP: 'Japan',
+        KR: 'South Korea',
+        VN: 'Vietnam',
+        TH: 'Thailand',
+      } as Record<string, string>
+    )[country] ?? country
+  );
 }
 
 function normalize(text: string) {
@@ -85,7 +112,7 @@ function normalize(text: string) {
     .replace(/[-,.'’\s]+/g, ' ');
 }
 
-const index = localCities.map((market) => {
+const index = destinations.map((market) => {
   const { city, region, native, country, cityCode } = market;
   return {
     market,

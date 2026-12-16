@@ -10,6 +10,8 @@ One job: trace a change from its C4 element to the folder, contract and data own
 
 Do NOT load: every C4 view, or the whole contract. Open the one view and operation the issue touches.
 
+For M2 partner flows, start with the [current Discovery, Commerce and Reviews boundaries](../docs/design/M2-PMS-Integration.md). Preserve the historical M1 submission and the pinned PMS snapshot.
+
 ## C4 to code
 
 The C4 names are the design's. The folder names are the code's. This table is the only place they are joined; ADR-002 records why the boundaries exist.

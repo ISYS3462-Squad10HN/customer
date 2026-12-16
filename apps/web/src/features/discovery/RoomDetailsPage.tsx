@@ -19,7 +19,10 @@ function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
     return (
       <p>
-        Listed rooms: {room.listedQuantity}. Choose dates to check availability.
+        Listed rooms: {room.listedQuantity}.{' '}
+        {room.sourceSquadId
+          ? 'Availability has not been checked.'
+          : 'Choose dates to check availability.'}
       </p>
     );
   }
@@ -84,6 +87,7 @@ export function RoomDetailFeedback({
           <RoomGallery room={room} />
           <div className="room-booking">
             <h2>{roomTypeLabels[room.roomType]}</h2>
+            {room.branchName && <strong>{room.branchName}</strong>}
             {room.branchAddress && <p>{room.branchAddress}</p>}
             <Amenities items={room.amenities} />
             <p className="room-price">
@@ -91,13 +95,17 @@ export function RoomDetailFeedback({
               night
             </p>
             <Availability room={room} requested={requested} />
-            <p>Final price and availability are confirmed at checkout.</p>
-            <StayDates
-              stay={selection.criteria}
-              providerId={selection.providerId}
-              roomId={selection.roomId}
-              name={room.roomName}
-            />
+            {!room.sourceSquadId && (
+              <>
+                <p>Final price and availability are confirmed at checkout.</p>
+                <StayDates
+                  stay={selection.criteria}
+                  providerId={selection.providerId}
+                  roomId={selection.roomId}
+                  name={room.roomName}
+                />
+              </>
+            )}
             {canContinue && (
               <p>
                 {checkout ? (

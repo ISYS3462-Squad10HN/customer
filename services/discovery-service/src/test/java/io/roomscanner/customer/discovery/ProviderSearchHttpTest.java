@@ -266,6 +266,66 @@ class ProviderSearchHttpTest {
     assertThat(next.path("nextCursor").isNull()).isTrue();
   }
 
+  private static final String DA_NANG = "?city=Da%20Nang&country=VN&cityCode=VN-DAD";
+
+  @Test
+  void addressSearchSelectsOnlyTheMatchingBranchAndScopesEveryPage() throws Exception {
+    String district = "&q=S%C6%A1n%20Tr%C3%A0";
+    assertThat(get(DA_NANG + "&matchMode=ANY&roomTypes=BUNK_BED").body()).contains("\"items\":[]");
+    assertThat(get(DA_NANG + "&matchMode=ANY&q=Unknown%20Riverside").body())
+        .contains("Riverside")
+        .doesNotContain("Beach House");
+    assertThat(get(DA_NANG + district).body()).contains("\"items\":[]");
+    assertThat(get(DA_NANG + "&matchMode=ALL" + district).body()).contains("\"items\":[]");
+    var response = get(DA_NANG + "&matchMode=ANY" + district + STAY);
+    assertThat(response.statusCode()).isEqualTo(200);
+    var item = json.readTree(response.body()).path("items").get(0);
+    assertThat(item.path("branches").size()).isEqualTo(1);
+    assertThat(item.path("branches").get(0).path("address").asText())
+        .isEqualTo("24 Võ Nguyên Giáp, Sơn Trà, Đà Nẵng");
+    assertThat(response.body())
+        .contains("SQUAD-9", "CATALOGUE", "listedRoomCount")
+        .doesNotContain("totalAvailableRooms", "Riverside");
+    assertThat(get(DA_NANG + "&matchMode=ANY&q=Beach").body()).isEqualTo(response.body());
+    String id = item.path("providerId").asText();
+    String branch = item.path("branches").get(0).path("branchId").asText();
+    String market = "?cityCode=VN-DAD";
+    String filter = market + "&branchId=" + branch + "&limit=1";
+    var first = rooms(id, filter + STAY.split("&adults")[0]);
+    assertThat(first.statusCode()).isEqualTo(200);
+    assertThat(first.body())
+        .contains(branch, "Beach House", "listedQuantity")
+        .doesNotContain("availableQuantity");
+    var page = json.readTree(first.body());
+    String cursor = "&cursor=" + page.path("nextCursor").asText();
+    var second = rooms(id, filter + cursor);
+    assertThat(second.body())
+        .contains(branch, "Beach House", "\"nextCursor\":null")
+        .isNotEqualTo(first.body());
+    String path = "/" + page.path("rooms").get(0).path("roomId").asText();
+    assertThat(rooms(id, path + market).body()).contains(branch, "Sơn Trà", "CATALOGUE");
+    assertThat(rooms(id, market).body()).contains("Riverside");
+    assertError(rooms(id, market + cursor), 400, "INVALID_CURSOR");
+    assertError(rooms(id, path + filter), 400, "VALIDATION_FAILED");
+    assertError(rooms(id, filter + "&branchId=" + branch), 400, "VALIDATION_FAILED");
+    assertError(rooms(id, market + "&branchId=1-2-3-4-5"), 400, "VALIDATION_FAILED");
+    assertError(rooms(id, market + "&branchId="), 400, "VALIDATION_FAILED");
+    assertError(rooms(id, "?cityCode=TH-BKK"), 400, "VALIDATION_FAILED");
+    assertError(rooms(id, "/" + branch + market), 404, "NOT_FOUND");
+  }
+
+  @Test
+  void localSearchDoesNotInheritPartnerModesOrFallBackToAnotherCity() throws Exception {
+    assertError(get(TOKYO + "&matchMode=ANY"), 400, "VALIDATION_FAILED");
+    assertError(get(DA_NANG + "&matchMode=EXACT"), 400, "VALIDATION_FAILED");
+    assertError(get(DA_NANG + "&matchMode=ANY&matchMode=ALL"), 400, "VALIDATION_FAILED");
+    assertError(get(DA_NANG + "&branchId=123"), 400, "VALIDATION_FAILED");
+    assertError(get(DA_NANG.replace("DAD", "HAN")), 400, "VALIDATION_FAILED");
+    assertError(get(DA_NANG + "&matchMode=ANY&cursor=expired"), 400, "INVALID_CURSOR");
+    assertThat(get(DA_NANG + "&matchMode=ANY&q=Lantern").body())
+        .contains("Beach House", "Riverside");
+  }
+
   private void assertError(HttpResponse<String> response, int status, String code)
       throws Exception {
     assertThat(response.statusCode()).isEqualTo(status);

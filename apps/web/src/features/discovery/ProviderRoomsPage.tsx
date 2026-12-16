@@ -1,7 +1,12 @@
 import { RoomGallery } from './RoomGallery';
 import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { marketFor } from './destinations';
+import {
+  appendPage,
+  usePagedResults,
+} from '../../shared/headless/usePagedResults';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
@@ -9,9 +14,9 @@ import {
   providerRoomsHref,
   roomDetailHref,
   roomListApiUrl,
-  watchRoomList,
+  fetchRoomList,
 } from './roomList';
-import type { RoomListOutcome } from './roomList';
+import type { Room, RoomListOutcome } from './roomList';
 import { searchHref } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
@@ -64,31 +69,41 @@ export function RoomListFeedback({
         return (
           <>
             <p role="status">
-              {criteria.checkInDate
+              {criteria.checkInDate &&
+              !marketFor(criteria.cityCode)?.sourceSquadId
                 ? 'No rooms available for this stay.'
                 : 'No rooms match your request.'}
             </p>
-            {criteria.checkInDate && flexible && (
-              <a
-                href={flexible}
-                onClick={(event) => followPortalLink(event, flexible)}
-              >
-                Browse rooms without dates
-              </a>
-            )}
+            {criteria.checkInDate &&
+              flexible &&
+              !marketFor(criteria.cityCode)?.sourceSquadId && (
+                <a
+                  href={flexible}
+                  onClick={(event) => followPortalLink(event, flexible)}
+                >
+                  Browse rooms without dates
+                </a>
+              )}
           </>
         );
       }
       return (
         <ul className="room-options" aria-label="Room listings">
           {state.rooms.map((room) => {
-            const detail = roomDetailHref(providerId, room.roomId, criteria);
+            const detail = roomDetailHref(
+              providerId,
+              room.roomId,
+              room.sourceSquadId
+                ? { ...criteria, branchId: room.branchId }
+                : criteria,
+            );
             return (
               <li className="room-option" key={room.roomId}>
                 <RoomGallery room={room} thumbnail />
                 <div>
                   <h2>{room.roomName}</h2>
                   <p>{roomTypeLabels[room.roomType]}</p>
+                  {room.branchName && <strong>{room.branchName}</strong>}
                   {room.branchAddress && <p>{room.branchAddress}</p>}
                   <Amenities items={room.amenities} />
                 </div>
@@ -128,17 +143,51 @@ function RoomList({
   providerId: string;
   criteria: SearchCriteria;
 }) {
-  const [state, setState] = useState<RoomListOutcome | { kind: 'loading' }>({
-    kind: 'loading',
-  });
-  const [attempt, setAttempt] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const [name, setName] = useState('');
   const apiUrl = roomListApiUrl(providerId, criteria);
-  useEffect(
-    () => watchRoomList(apiUrl, providerId, setState),
-    [apiUrl, attempt, providerId],
-  );
-
+  const partner = marketFor(criteria.cityCode)?.sourceSquadId;
+  const page = usePagedResults<
+    Room,
+    string,
+    'invalid' | 'missing' | 'unavailable'
+  >({
+    query: apiUrl,
+    source: fetchRoomList,
+    async load(cursor, signal) {
+      const url =
+        cursor === null
+          ? apiUrl
+          : apiUrl + '&' + new URLSearchParams({ cursor });
+      const result = await fetchRoomList(url, providerId, signal);
+      if (result.kind !== 'results') throw new Error(result.kind);
+      if (!signal.aborted && cursor === null) setName(result.providerName);
+      return { items: result.rooms, nextCursor: result.nextCursor ?? null };
+    },
+    merge(previous, incoming, cursor, seen) {
+      return appendPage(
+        previous,
+        incoming,
+        cursor,
+        seen,
+        (room) => room.roomId,
+        () => new Error('invalid'),
+      );
+    },
+    failure(error) {
+      if (
+        error instanceof Error &&
+        (error.message === 'invalid' || error.message === 'missing')
+      )
+        return error.message;
+      return 'unavailable';
+    },
+  });
+  const continuing = page.requestedCursor !== null;
+  const state: RoomListOutcome | { kind: 'loading' } =
+    !continuing && (page.loading || page.error)
+      ? { kind: page.error ?? 'loading' }
+      : { kind: 'results', providerName: name, rooms: page.items };
   const search = searchHref(criteria);
   return (
     <section className="room-page rs-stay">
@@ -152,7 +201,7 @@ function RoomList({
           </h1>
           <StaySummary stay={criteria} />
         </div>
-        {state.kind === 'results' && (
+        {state.kind === 'results' && !partner && (
           <StayDates
             stay={criteria}
             providerId={providerId}
@@ -162,9 +211,11 @@ function RoomList({
       </header>
       {state.kind === 'results' && state.rooms.length > 0 && (
         <p>
-          {criteria.checkInDate
-            ? 'Final price and availability are confirmed at checkout.'
-            : 'Prices are per night. Choose dates to check availability.'}
+          {partner
+            ? 'Listed rooms only. Availability has not been checked.'
+            : criteria.checkInDate
+              ? 'Final price and availability are confirmed at checkout.'
+              : 'Prices are per night. Choose dates to check availability.'}
         </p>
       )}
       <RoomListFeedback
@@ -173,10 +224,41 @@ function RoomList({
         criteria={criteria}
         retry={() => {
           headingRef.current?.focus();
-          setState({ kind: 'loading' });
-          setAttempt((current) => current + 1);
+          page.refresh();
         }}
       />
+      {continuing && page.error && (
+        <p role="alert">
+          {page.error === 'unavailable'
+            ? 'Could not load more rooms.'
+            : 'This room list has changed.'}
+        </p>
+      )}
+      {(page.hasMore || continuing) && (
+        <p role="status">{page.items.length} rooms shown</p>
+      )}
+      {(page.hasMore || page.loadingMore || (continuing && page.error)) && (
+        <button
+          type="button"
+          className="rs-button"
+          disabled={page.loadingMore}
+          onClick={
+            page.error
+              ? page.error === 'unavailable'
+                ? page.retry
+                : page.refresh
+              : page.loadMore
+          }
+        >
+          {page.loadingMore
+            ? 'Loading more rooms…'
+            : page.error
+              ? page.error === 'unavailable'
+                ? 'Retry more rooms'
+                : 'Restart room list'
+              : 'Load more rooms'}
+        </button>
+      )}
     </section>
   );
 }

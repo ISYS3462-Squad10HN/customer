@@ -45,6 +45,7 @@ export function clearFilters(criteria: SearchCriteria): SearchCriteria {
   return {
     ...criteria,
     q: undefined,
+    matchMode: undefined,
     roomTypes: [],
     categories: [],
     amenities: [],

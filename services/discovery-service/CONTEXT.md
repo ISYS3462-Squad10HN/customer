@@ -9,6 +9,8 @@ C4: [Discovery container](../../docs/design/M2-C4-Views.md#backend-container-dia
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
 - Open the operation, event or data invariant affected by the issue. Read its own schema and fixtures.
 
+Read [M2 partner discovery](../../docs/design/M2-PMS-Integration.md#discovery-flow) for the market, branch and cursor invariants. `PmsCatalogue` is the partner port. The demo binding exists only on the test classpath.
+
 ## Process
 
 1. Keep the Java packages under io.roomscanner.customer.discovery. Use domain for policies, application for use cases, and adapters/in or adapters/out for transport and storage as the first real feature needs them.

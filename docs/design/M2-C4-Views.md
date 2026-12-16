@@ -4,6 +4,8 @@ The [reviewed M1 views](C4-Views.md) remain unchanged. For M2 the team agreed to
 
 The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment view records machine placement separately. Application behaviour is target design unless marked **bootstrap** or **scaffold**. **Proposed** or **unresolved** marks a decision or interface still to be agreed. No view is evidence of a live deployment.
 
+The [M2 partner integration decisions](M2-PMS-Integration.md) specify address search, room scope, owner collection and rollout. They supersede the partner assumptions in M1.
+
 ## C4 levels in this document
 
 | C4 level | View | Relation to the M1 assessment |
@@ -58,7 +60,7 @@ flowchart TB
 | External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
 |---|---|---|---|---|
 | Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
-| Shared PMS | Both squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes; review statistics | Discovery, Commerce, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
+| Shared PMS | Participating squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes; review statistics | Discovery, Commerce, Reviews | Shared contract tracked in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
 | Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
 | Email service | SMTP relay chosen at deployment | Activation, booking confirmation, notification and Premium expiry mail | Notification (M2 scaffold); policy stays with Identity, Commerce and Regional Engagement | [Requirements coverage](Requirements-Coverage.md) |
@@ -137,8 +139,8 @@ flowchart TB
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
   K -->|"Discovery catalogue, Commerce booking requests and proposed aggregate rating exchange · Kafka"| PMS
   PMS -->|"Catalogue and booking replies and outcomes · Kafka"| K
-  PMS -->|"Relay owner requests and proposed rating snapshots · Kafka"| OK
-  OK -->|"Deliver requests and proposed rating · Kafka"| OPP
+  PMS -->|"Relay owner booking requests · Kafka"| OK
+  OK -->|"Deliver booking requests · Kafka"| OPP
   OPP -->|"Owner replies and outcomes · Kafka"| OK
   OK -->|"Deliver owner replies and outcomes · Kafka"| PMS
   CO -->|"Handle sandbox payments · HTTPS"| STRIPE
@@ -165,7 +167,7 @@ flowchart TB
 |---|---|---|---|
 | Identity session | Revoked JWE ID; failed-login counter per account | Gateway on every authenticated request; Identity at login | Revocation entry until the token's `exp`. Counter window 60 s, lock 15 min. |
 | Identity routes | Keyed hash of email → shard ID | Email login and profile reads | Deleted when the account migrates. A miss falls back to the indexed directory. |
-| Discovery search | Result page keyed by the upstream source and normalized country, market code, dates, quantity, categories, room types, amenities, keyword and cursor | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
+| Discovery search | Separate source, owner, market, operation, match mode, filters, keyword, provider, branch, room, limit and cursor as applicable. Add dates and party size only for local availability | Searches and lazy-loaded pages (CP-SEARCH-M02) | Up to 60 s, capped by upstream expiry and subject to upstream invalidation. Until those signals are available, combine identical in-flight requests. Checkout requests current pricing from PP. |
 | Discovery, Commerce replies | Correlated Kafka replies by request ID | Adapter waiting on a reply; retries with the same ID | 120 s TTL |
 | Engagement | Premium event list and detail pages | Premium customers browsing events | 5 min TTL, evicted on any admin edit to the event |
 | Notification | Optional transient delivery view or fan-out state | Notification only; PostgreSQL is authoritative for inbox and delivery attempts | Bounded TTL; replay from PostgreSQL |
@@ -309,7 +311,7 @@ The direct arrows to Provider Portal in the component views are logical publishe
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. For a local booking, Commerce captures the customer's payment before requesting the reservation. Local PP holds inventory while awaiting receptionist approval and authorises the release or refund. Commerce executes the authorised action, including any eligible Stripe transfer or reversal, and reports the customer refund and provider recovery outcomes separately. For a cross-squad PMS booking, the requesting CP collects and, when authorised by a definitive outcome, refunds its own original charge. `OUTCOME_UNKNOWN` remains pending and does not trigger a refund. Cross-squad settlement is a separate proposed process; the local escrow transfer and reversal flow is not applied to it. The shared PMS contract remains subject to agreement under #31.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. For a local booking, Commerce captures the customer's payment before requesting the reservation. Local PP holds inventory while awaiting receptionist approval and authorises the release or refund. Commerce executes the authorised action, including any eligible Stripe transfer or reversal, and reports the customer refund and provider recovery outcomes separately. PMS bookings use `OWNER_COLLECTED`. The owner handles collection and refunds. Requesting Commerce reconciles the order through Booking Relay and leaves `OUTCOME_UNKNOWN` pending. Owner-hosted payment messages remain under review. Partner checkout stays disabled.
 
 **Key:** The outline is the Commerce container. Kafka partner arrows represent logical exchanges through the squad broker.
 
@@ -355,7 +357,7 @@ flowchart TB
   CK -->|"Find authoritative quote for local owner"| PPA
   CK -->|"Find authoritative quote for cross-squad owner"| PMA
   CK -->|"Persist order and accepted quote"| REPO
-  CK -->|"Start persisted payment workflow"| PAY
+  CK -->|"Start local payment workflow"| PAY
   PAY -->|"Persist payment attempts; commit verified capture and booking command together"| REPO
   PAY -->|"Capture, transfer, refund or reverse as permitted"| PA
   CN -->|"Request local cancellation"| PPA
@@ -370,7 +372,7 @@ flowchart TB
   PMS -->|"Correlated replies and booking outcomes · Kafka"| PMA
   PPA -->|"Map and hand off asynchronous PP decisions"| OH
   PMA -->|"Map and hand off partner outcomes"| OH
-  OH -->|"Apply local authorisation or definitive partner outcome"| PAY
+  OH -->|"Apply local payment authorisation only"| PAY
   OH -->|"Apply definitive outcome and persist booking event; add delivery intent only for confirmation"| REPO
   PA -->|"Use stable provider idempotency keys · HTTPS"| STRIPE
   REPO -->|"Read/write records · JDBC"| DB
@@ -387,13 +389,13 @@ flowchart TB
 | BookingController, MembershipController | Inbound REST. Validate request shape, derive the customer from authentication and accept the idempotency key. |
 | StripeWebhookController | Inbound provider REST. Verify the required `Stripe-Signature` against the untouched body before delegating a parsed event. The public operation is `POST /api/webhooks/payments/stripe` (OpenAPI server base `/api` plus the operation path); it does not use customer bearer authentication. Application services persist provider event IDs to make duplicate callbacks safe. |
 | BookingCheckoutService, BookingCancellationService | Application. Enforce party/room limits, persist the accepted authoritative quote, select local PP or PMS by listing owner, and coordinate the relevant cancellation. |
-| BookingPaymentService | Application. Persist attempts before calling Stripe, request booking only after verified capture, and carry out authorised release/refund. Local PP decisions may authorise eligible reversals; PMS refunds the requesting CP's original charge only, with no local escrow transfer/reversal. |
-| BookingOutcomeService | Application. Deduplicate and order local PP decisions and PMS outcomes; keep `OUTCOME_UNKNOWN` pending. Hand a definitive, authorised settlement action to BookingPaymentService. |
+| BookingPaymentService | Application. Persist attempts before calling Stripe, request booking only after verified capture, and carry out authorised release/refund. These actions apply to local PP bookings only. Partner funds stay with the owner. |
+| BookingOutcomeService | Application. Deduplicate and order local PP decisions and PMS outcomes; keep `OUTCOME_UNKNOWN` pending. Send only authorised local settlement actions to BookingPaymentService. Partner funds updates cannot resolve a pending creation. |
 | PremiumMembershipService, MembershipExpiryScheduler | Application and scheduling adapter respectively. Commerce owns entitlement and expiry; the delivery of an expiry message moves to Notification only under the reviewed M2 contract. |
 | ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
 | StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
 
-The PMS path is proposed design evidence. Discovery reads the shared catalogue; Commerce reaches the owning Provider Portal through Booking Relay. Each portal uses its own squad broker. The [Squad 10 adapter mapping at `a24c3b0`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/a24c3b0b8250b008e6a5f0cb877bef9212dca1dc/API%20contracts/pms/squad10-proposal.md#cross-squad-adapter-baseline-team-19-m1-design) distinguishes permitted resends from reconciliation after `OUTCOME_UNKNOWN`. The shared contract and deployed connectivity remain open under #31.
+For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
 
 ## Backend 2: Regional Engagement service
 
@@ -553,8 +555,8 @@ flowchart TB
   SS & RS -->|"Route partner browse and details to the published catalogue"| PMA
   PPA -->|"Send local search criteria including the requested stay · Kafka"| PP
   PP -->|"Return correlated stay-aware results and local details · Kafka"| PPA
-  PMA -->|"Send partner catalogue filters without stay dates · Kafka"| PMS
-  PMS -->|"Return correlated catalogue stock, base prices and original owner IDs · Kafka"| PMA
+  PMA -->|"Send city, ALL or ANY, or room list with optional branch ID · Kafka"| PMS
+  PMS -->|"Return matching branches, addresses, catalogue stock, base prices and owner IDs · Kafka"| PMA
   PPA & PMA -->|"Resolve typed response or source error to waiting application call"| SS & RS
   SS -->|"Coalesce/cache results when source freshness allows"| CP
   SS & RS -->|"Record or resolve authoritative listing origin"| SRC
@@ -562,7 +564,7 @@ flowchart TB
   SRC -->|"Read/write listing-source mapping · JDBC"| DDB
 ```
 
-The [browser contract](https://github.com/ISYS3462-Squad10HN/api-contract/blob/c00d75cceb22726cd63342dfa939ef5b5a34ce52/API%20contracts/customer-portal.openapi.yaml#L351-L374) selects one source by market, with no fallback. PMS catalogue stock and base prices do not confirm availability or discounts for a stay. Commerce obtains the current quote from the owning Provider Portal (via PMS Booking Relay for partner rooms) before payment. Every selected amenity must belong to the same qualifying room; an unavailable source is not a successful empty page.
+Discovery uses one source per market. Default ALL keeps same-room filters. Explicit partner ANY can match streets and districts within the city. Preserve the returned branches, then request rooms for the selected branch before pagination. An unavailable source is an error. Catalogue stock and base prices cannot establish stay availability or discounts. See the [Discovery flow](M2-PMS-Integration.md#discovery-flow).
 
 ## Backend supporting: Reviews
 
@@ -609,7 +611,7 @@ flowchart TB
   CA -->|"Cache scoped statistics/page · Redis"| C
 ```
 
-For local PP statistics, zero reviews means a successful lookup found no reviews. If any required shard is unavailable, return a retryable batch failure. Proposed PMS Rating Sharing is separate and does not prove local PP support.
+For local PP statistics, zero reviews means a successful lookup found no reviews. If any required shard is unavailable, return a retryable batch failure. Each CP computes statistics for its own reviews. Proposed PMS Rating Sharing queries the source CPs. PP can display a reply but cannot store or calculate ratings. No rating snapshots go to PP.
 
 ## Backend supporting: Notification Service
 
@@ -703,7 +705,7 @@ flowchart TB
 
 | Component | Layer and technology | Responsibility |
 |---|---|---|
-| SearchPage, ProviderRoomsPage, FilterBar | UI, React and TypeScript | Render and handle user input. Use a responsive grid (CP-SEARCH-M03). |
+| SearchPage, ProviderRoomsPage, FilterBar | UI, React and TypeScript | Render each matched branch and its supplied address. Maintain branch selection through room pages and fresh links. Use a responsive grid (CP-SEARCH-M03). |
 | useProviderSearch, useProviderRooms | Hook, React and TypeScript | Keep filters in the URL, call the service through typed functions, expose loading, empty, error and data states. |
 | discoveryService | Service, TypeScript | Own endpoint paths, construct typed requests and map responses and errors. |
 | Shared HTTP client | Service, Fetch API | Send requests, add the token, refresh on 401 once and map errors. |

@@ -20,6 +20,7 @@ import {
   type DestinationShortcut,
 } from './DestinationPicker';
 import {
+  demoPartner,
   featuredCities,
   countryName,
   destinationLabel,
@@ -241,6 +242,12 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
             Find a stay in <em>Japan or South Korea</em>
           </h1>
           <p>Browse stays now and choose your dates later.</p>
+          {demoPartner && (
+            <p>
+              Partner preview · Search Da Nang and try a street or district in
+              Filters.
+            </p>
+          )}
           <StayForm
             cityRef={citySelect}
             onCityChange={setSelected}

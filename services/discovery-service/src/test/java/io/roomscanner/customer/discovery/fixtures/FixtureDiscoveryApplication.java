@@ -105,10 +105,17 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
+  FixturePartners fixturePartners() {
+    return new FixturePartners();
+  }
+
+  @Bean
   RouterFunction<ServerResponse> fixtureProviderRooms() {
+    org.springframework.web.servlet.function.RequestPredicate local =
+        request -> !request.param("cityCode").orElse("").matches("(VN|TH)-.*");
     return RouterFunctions.route()
-        .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
-        .GET("/providers/{providerId}/rooms/{roomId}", FixtureRoomList::detail)
+        .GET("/providers/{providerId}/rooms", local, FixtureRoomList::list)
+        .GET("/providers/{providerId}/rooms/{roomId}", local, FixtureRoomList::detail)
         .build();
   }
 

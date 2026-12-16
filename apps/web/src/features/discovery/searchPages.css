@@ -527,3 +527,24 @@
     justify-content: space-between;
   }
 }
+
+.property-branches {
+  display: grid;
+  gap: 0.85rem;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.property-branches p,
+.branch-hint {
+  margin: 0.25rem 0;
+  line-height: 1.5;
+}
+.property-branches a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+.branch-hint {
+  font-size: 0.875rem;
+}

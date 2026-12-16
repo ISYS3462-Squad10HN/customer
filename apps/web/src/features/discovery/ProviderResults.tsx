@@ -45,7 +45,12 @@ function ProviderPhoto({
   eager: boolean;
 }) {
   const [failed, setFailed] = useState(false);
-  if (failed || !import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES)
+  if (
+    provider.stockBasis === 'CATALOGUE' ||
+    failed ||
+    !import.meta.env.DEV ||
+    !import.meta.env.DISCOVERY_FIXTURES
+  )
     return null;
   // Keep fixture art attached to the same provider across filtering and paging.
   const ids = [
@@ -80,7 +85,12 @@ function ProviderPhoto({
 }
 
 // Store only a position in this history entry. Rebuild pages using fresh cursors on Back.
-type SearchPosition = { id: string; pages: number; top: number };
+type SearchPosition = {
+  id: string;
+  pages: number;
+  top: number;
+  branchId?: string;
+};
 
 function savedPosition(): SearchPosition | undefined {
   if (typeof window === 'undefined') return;
@@ -148,7 +158,10 @@ export function ProviderSearchFeedback({
     }
     const card = selected.current;
     if (card) {
-      card.querySelector('a')?.focus({ preventScroll: true });
+      const previous = Array.from(card.querySelectorAll('a')).find(
+        (link) => link.dataset.branch === position.branchId,
+      );
+      (previous ?? card.querySelector('a'))?.focus({ preventScroll: true });
       window.scrollBy({
         top: card.getBoundingClientRect().top - position.top,
         behavior: 'instant',
@@ -224,6 +237,7 @@ export function ProviderSearchFeedback({
                 return;
               const discoveryPosition = {
                 id: provider.providerId,
+                branchId: event.target.closest('a')?.dataset.branch,
                 pages: state.pages,
                 href: window.location.href,
                 top: event.currentTarget.getBoundingClientRect().top,
@@ -242,7 +256,7 @@ export function ProviderSearchFeedback({
             <div className="property-info">
               <p className="property-place">
                 {providerCategories[provider.category]}
-                {provider.city && ' · ' + provider.city}
+                {!provider.branches && provider.city && ' · ' + provider.city}
               </p>
               <h2
                 ref={
@@ -254,6 +268,35 @@ export function ProviderSearchFeedback({
               >
                 {provider.providerName}
               </h2>
+              {provider.branches && (
+                <ul
+                  className="property-branches"
+                  aria-label="Matching branches"
+                >
+                  {provider.branches.map((branch) => {
+                    const href = providerRoomsHref(provider.providerId, {
+                      ...stay,
+                      branchId: branch.branchId,
+                    });
+                    return (
+                      <li key={branch.branchId}>
+                        <strong>{branch.name}</strong>
+                        <p>{branch.address}</p>
+                        {href && (
+                          <a
+                            href={href}
+                            data-branch={branch.branchId}
+                            onClick={(event) => followPortalLink(event, href)}
+                            aria-label={`View rooms at ${branch.name}, ${branch.address}`}
+                          >
+                            View rooms
+                          </a>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
               {provider.offeredRoomTypes?.length ? (
                 <p className="property-types">
                   {provider.offeredRoomTypes

@@ -1,6 +1,34 @@
 import { amenities, categories, roomTypes } from './searchCriteria';
+import { marketFor } from './destinations';
+import { roomResourceId } from './roomList';
+
+export type Branch = { branchId: string; name: string; address: string };
+
+function validBranches(value: unknown): value is Branch[] {
+  if (!Array.isArray(value) || !value.length) return false;
+  const seen = new Set<string>();
+  return value.every((branch) => {
+    if (
+      !branch ||
+      typeof branch.branchId !== 'string' ||
+      !roomResourceId.test(branch.branchId) ||
+      typeof branch.name !== 'string' ||
+      !branch.name.trim() ||
+      typeof branch.address !== 'string' ||
+      !branch.address.trim()
+    )
+      return false;
+    const id = branch.branchId.toLowerCase();
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
 
 export type ProviderResult = {
+  branches?: Branch[];
+  cityCode?: string;
+  country?: string;
   providerId: string;
   providerName: string;
   amenities?: (typeof amenities)[number][];
@@ -23,12 +51,35 @@ function isRoomCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isProvider(value: unknown): value is ProviderResult {
+function isProvider(
+  value: unknown,
+  code: string | null,
+): value is ProviderResult {
   if (typeof value !== 'object' || value === null) return false;
   const item = value as Partial<ProviderResult> & {
     totalAvailableRooms?: unknown;
     listedRoomCount?: unknown;
   };
+  const market = marketFor(code ?? '');
+  const owner = market?.sourceSquadId;
+  if (item.stockBasis === 'STAY_AVAILABILITY' && item.sourceSquadId != null)
+    return false;
+  if (market && !owner && item.stockBasis === 'CATALOGUE') return false;
+  if (owner || item.branches !== undefined) {
+    if (
+      item.stockBasis !== 'CATALOGUE' ||
+      !validBranches(item.branches) ||
+      !code ||
+      item.cityCode !== code ||
+      item.city !== market?.city ||
+      item.country !== code.slice(0, 2) ||
+      !item.providerId ||
+      !roomResourceId.test(item.providerId) ||
+      !owner ||
+      item.sourceSquadId !== owner
+    )
+      return false;
+  }
   const validStock =
     item.stockBasis === 'STAY_AVAILABILITY'
       ? isRoomCount(item.totalAvailableRooms) && !('listedRoomCount' in item)
@@ -85,7 +136,7 @@ export async function fetchProviderSearch(
       body.hasMore === (body.nextCursor !== null) &&
       Array.isArray(body.items) &&
       (!body.hasMore || body.items.length > 0) &&
-      body.items.every(isProvider)
+      body.items.every((item) => isProvider(item, params.get('cityCode')))
     ) {
       return {
         kind: 'results',

@@ -37,7 +37,7 @@ public final class SearchQueryMapper {
         null);
   }
 
-  static Query fromRequest(MultiValueMap<String, String> params) {
+  static Stay readStay(MultiValueMap<String, String> params) {
     String checkIn = one(params, "checkInDate");
     String checkOut = one(params, "checkOutDate");
     LocalDate arrival = checkIn == null ? null : LocalDate.parse(checkIn);
@@ -53,10 +53,18 @@ public final class SearchQueryMapper {
             integer(params, "roomQuantity", 1, 20),
             integer(params, "adults", 1, 30),
             integer(params, "children", 0, 30));
+    return stay;
+  }
+
+  static String cursor(MultiValueMap<String, String> params) {
     String cursor = one(params, "cursor");
     if (cursor != null && (cursor.isBlank() || cursor.length() > 1024)) {
       throw new IllegalArgumentException("Invalid cursor");
     }
+    return cursor;
+  }
+
+  static Query fromRequest(MultiValueMap<String, String> params) {
     return map(
         one(params, "city"),
         one(params, "country"),
@@ -66,19 +74,18 @@ public final class SearchQueryMapper {
         params.get("roomTypes"),
         params.get("amenities"),
         integer(params, "limit", 1, 50),
-        stay,
-        cursor);
+        readStay(params),
+        cursor(params));
   }
 
-  private static String one(MultiValueMap<String, String> params, String name) {
+  static String one(MultiValueMap<String, String> params, String name) {
     var values = params.get(name);
     if (values == null) return null;
     if (values.size() != 1) throw new IllegalArgumentException("Repeated " + name);
     return values.getFirst();
   }
 
-  private static Integer integer(
-      MultiValueMap<String, String> params, String name, int min, int max) {
+  static Integer integer(MultiValueMap<String, String> params, String name, int min, int max) {
     String raw = one(params, name);
     if (raw == null) return null;
     int value = Integer.parseInt(raw);
