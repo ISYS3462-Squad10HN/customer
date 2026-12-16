@@ -1,0 +1,331 @@
+package io.roomscanner.customer.commerce.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import io.roomscanner.customer.commerce.CommerceDatabaseTest;
+import io.roomscanner.customer.commerce.CommerceError;
+import io.roomscanner.customer.commerce.Ids;
+import io.roomscanner.customer.commerce.adapters.in.MembershipController;
+import io.roomscanner.customer.commerce.adapters.in.PaymentController;
+import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
+import java.time.*;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class PaymentFlowTest extends CommerceDatabaseTest {
+  final UUID customer = Ids.next();
+  final UUID booking = Ids.next();
+  final UUID payment = Ids.next();
+  final UUID reservation = Ids.next();
+  final Instant now = Instant.parse("2026-12-16T00:00:00Z");
+  final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+  final PaymentPort port = mock(PaymentPort.class);
+  final CommerceOutbox outbox = mock(CommerceOutbox.class);
+  final CommerceRepository repository = new CommerceRepository(jdbc);
+  final String key = "local-idempotency-key";
+  BookingPaymentService payments;
+  SettlementService settlement;
+  BookingOutcomeService outcomes;
+
+  PaymentPort.Result success(String reference) {
+    return new PaymentPort.Result("SUCCESS", reference, "platform", "USD", 11475);
+  }
+
+  @BeforeEach
+  void fixture() {
+    when(port.account()).thenReturn("platform");
+    payments = new BookingPaymentService(jdbc, tx, port, outbox, clock);
+    settlement = new SettlementService(jdbc, tx, port, outbox, clock);
+    outcomes = new BookingOutcomeService(jdbc, tx, settlement, outbox);
+    UUID room = Ids.next(), provider = Ids.next(), intent = Ids.next(), quote = Ids.next();
+    jdbc.update(
+        "insert into commerce_intent(id,customer_id,current_handle) values(?,?,?)",
+        intent,
+        customer,
+        quote);
+    jdbc.update(
+        """
+        insert into commerce_quote(id,intent_id,customer_id,provider_id,room_id,city_code,check_in,check_out,room_quantity,adults,children,
+          owner_quote_id,room_name,premium,repriced,currency,amount_minor,discount_amount_minor,expires_at)
+        values(?,?,?,?,?,'JP-TYO','2027-01-15','2027-01-18',1,2,0,'owner-1','room',false,false,'USD',11475,0,now())
+        """,
+        quote,
+        intent,
+        customer,
+        provider,
+        room);
+    jdbc.update(
+        """
+        insert into commerce_booking(id,customer_id,payment_id,quote_id,provider_id,room_id,city_code,check_in,check_out,
+           room_quantity,adults,children,room_name,currency,amount_minor,discount_amount_minor,status)
+        values(?,?,?,?,?,?,'JP-TYO','2027-01-15','2027-01-18',1,2,0,'room','USD',11475,0,'RECONCILING_PAYMENT')
+        """,
+        booking,
+        customer,
+        payment,
+        quote,
+        provider,
+        room);
+    jdbc.update(
+        """
+        insert into commerce_payment(id,customer_id,booking_id,purpose,status,currency,amount_minor)
+        values(?,?,?,'BOOKING','PROCESSING','USD',11475)
+        """,
+        payment,
+        customer,
+        booking);
+  }
+
+  @Test
+  void lostResponseAndDuplicateEventsDispatchOnce() {
+    when(port.capture(payment, "test", "USD", 11475))
+        .thenThrow(new IllegalStateException("lost response"));
+    payments.capture(payment, "test");
+    payments.capture(payment, "test");
+    verify(port).capture(payment, "test", "USD", 11475);
+    verifyNoInteractions(outbox);
+    for (var mismatch :
+        new PaymentPort.Result[] {
+          new PaymentPort.Result("SUCCESS", "pi", "platform", "KRW", 11475),
+          new PaymentPort.Result("SUCCESS", "pi", "platform", "USD", 11474),
+          new PaymentPort.Result("SUCCESS", "pi", "other", "USD", 11475)
+        }) {
+      assertThatThrownBy(() -> payments.confirm(payment, mismatch))
+          .isInstanceOf(CommerceError.class);
+    }
+    verifyNoInteractions(outbox);
+    payments.confirm(payment, success("pi"));
+    payments.confirm(payment, success("pi"));
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), contains("owner-1"));
+    assertThatThrownBy(() -> payments.confirm(payment, success("other")))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(() -> payments.read(Ids.next(), payment)).isInstanceOf(CommerceError.class);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+  }
+
+  @Test
+  void approvalThenCancellationKeepsRefundAndRecoverySeparate() {
+    UUID release = Ids.next(), refund = Ids.next();
+    payments.confirm(payment, success("pi"));
+    outcomes.apply(booking, 1, "PENDING_APPROVAL", reservation, null);
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    verify(port).settle(release, "RELEASE", "pi", "USD", 11475);
+    verify(outbox).enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475)).thenReturn(success("re"));
+    when(port.settle(refund, "REVERSAL", "tr", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("FAILED", null, "platform", "USD", 11475));
+    outcomes.apply(booking, 3, "CANCELLED_BY_PROVIDER", reservation, refund);
+    outcomes.apply(booking, 4, "CANCELLED_BY_PROVIDER", reservation, refund);
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUNDED")
+        .containsEntry("refundedAmountMinor", 11475L);
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    verify(port).settle(refund, "REVERSAL", "tr", "USD", 11475);
+    verify(outbox, atLeastOnce())
+        .enqueue(eq("PAYMENT_SETTLEMENT"), eq(booking), anyString(), contains("FAILED"));
+  }
+
+  @Test
+  void paidRejectionWithoutAnOwnerIdRequiresADefinitiveOutcome() {
+    payments.confirm(payment, success("pi"));
+    outcomes.apply(booking, 1, "OUTCOME_UNKNOWN", null, null);
+    outcomes.apply(booking, 1, "BOOKING_NOT_FOUND", null, null);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+    UUID refund = Ids.next();
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475))
+        .thenThrow(new IllegalStateException("response lost"));
+    outcomes.apply(booking, 2, "REJECTED", null, refund);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+    outcomes.apply(booking, 3, "REJECTED", null, refund);
+    settlement.resume();
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    settlement.resolve(refund, "REFUND", success("re"));
+    settlement.resolve(refund, "REFUND", success("re"));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+  }
+
+  @Test
+  void rejectedPendingReservationMustMatchTheOriginalOwnerId() {
+    payments.confirm(payment, success("pi"));
+    outcomes.apply(booking, 1, "PENDING_APPROVAL", reservation, null);
+    UUID refund = Ids.next();
+    assertThatThrownBy(() -> outcomes.apply(booking, 2, "REJECTED", Ids.next(), refund))
+        .isInstanceOf(CommerceError.class);
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475)).thenReturn(success("re"));
+    outcomes.apply(booking, 2, "REJECTED", reservation, refund);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+  }
+
+  private PaymentController controller() {
+    return new PaymentController(
+        payments, new BookingCancellationService(jdbc, tx, repository, outbox));
+  }
+
+  @Test
+  void approvalDuringCancellationCannotReleaseBeforeTheDecision() {
+    payments.confirm(payment, success("pi"));
+    var api = controller();
+    var reason = Map.<String, Object>of("reason", "Plans changed");
+    assertThatThrownBy(() -> api.cancel(Ids.next(), booking, key, reason))
+        .isInstanceOf(CommerceError.class);
+    assertThat(api.cancel(customer, booking, key, reason))
+        .containsEntry("status", "CANCELLATION_REQUESTED");
+    api.cancel(customer, booking, key, reason);
+    verify(outbox)
+        .enqueue(eq("BOOKING_CANCEL"), eq(booking), anyString(), contains("Plans changed"));
+    assertThatThrownBy(() -> api.cancel(customer, booking, key, Map.of()))
+        .isInstanceOf(CommerceError.class);
+    UUID release = Ids.next(), refund = Ids.next();
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    settlement.resume();
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475)).thenReturn(success("re"));
+    outcomes.apply(booking, 2, "CANCELLED_BY_CUSTOMER", reservation, refund);
+    settlement.resume();
+    verify(port, never()).settle(eq(release), anyString(), anyString(), anyString(), anyLong());
+    assertThat(api.payment(customer, payment)).containsEntry("status", "REFUNDED");
+    assertThatThrownBy(() -> api.cancel(customer, booking, key + "2", Map.of()))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(() -> api.cancel(customer, booking, key, Map.of("reason", "a".repeat(501))))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(() -> api.cancel(customer, booking, key, Map.of("invalid", "field")))
+        .isInstanceOf(CommerceError.class);
+  }
+
+  @Test
+  void refusedCancellationRestoresTheApprovedReservationAndRejectsLateRejection() {
+    payments.confirm(payment, success("pi"));
+    outcomes.apply(booking, 1, "PENDING_APPROVAL", reservation, null);
+    controller().cancel(customer, booking, key, Map.of());
+    UUID release = Ids.next();
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    outcomes.apply(booking, 3, "CANCEL_REFUSED", reservation, null);
+    verify(port).settle(release, "RELEASE", "pi", "USD", 11475);
+    assertThatThrownBy(() -> outcomes.apply(booking, 4, "REJECTED", reservation, Ids.next()))
+        .isInstanceOf(CommerceError.class);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+  }
+
+  @Test
+  void releaseDuringCancellationNotifiesOnlyOnceTheOwnerRefusesCancellation() {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    controller().cancel(customer, booking, key, Map.of());
+    settlement.resolve(release, "RELEASE", success("tr"));
+    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
+    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
+    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
+    verify(outbox).enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void declineIsDefinitiveAndNeverDispatches() {
+    when(port.capture(payment, "declined", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("DECLINED", "pi", "platform", "USD", 11475));
+    assertThatThrownBy(() -> payments.capture(payment, "declined"))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.status()).isEqualTo(402));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "FAILED");
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void lateReleaseAfterRefundTriggersOnlyProviderRecovery() {
+    UUID release = Ids.next(), refund = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475)).thenReturn(success("re"));
+    outcomes.apply(booking, 2, "CANCELLED_BY_PROVIDER", reservation, refund);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    when(port.settle(refund, "REVERSAL", "tr", "USD", 11475)).thenReturn(success("rev"));
+    settlement.resolve(release, "RELEASE", success("tr"));
+    settlement.resolve(release, "RELEASE", success("tr"));
+    verify(port).settle(refund, "REVERSAL", "tr", "USD", 11475);
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+  }
+
+  @Test
+  void uncertainPaymentCannotCancelOrAdvanceBeforeVerification() {
+    payments.confirm(payment, new PaymentPort.Result("PENDING", "pi", "platform", "USD", 11475));
+    assertThatThrownBy(() -> controller().cancel(customer, booking, key, Map.of()))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(() -> outcomes.apply(booking, 1, "CONFIRMED", reservation, Ids.next()))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(() -> payments.confirm(Ids.next(), success("pi")))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(() -> payments.confirm(payment, success("different")))
+        .isInstanceOf(CommerceError.class);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void failedRefundIsDistinctFromUnknownAndCannotBeReplayedByAnotherDecision() {
+    UUID refund = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("FAILED", null, "platform", "USD", 11475));
+    outcomes.apply(booking, 1, "REJECTED", null, refund);
+    outcomes.apply(booking, 2, "REJECTED", null, Ids.next());
+    settlement.resume();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_FAILED")
+        .containsEntry("refundedAmountMinor", 0L);
+    verify(port).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void annualPremiumSharesTheAdapterWithoutCreatingABookingOrRenewingOnExpiry() {
+    var service = new PremiumMembershipService(jdbc, tx, repository, outbox, clock);
+    var api = new MembershipController(service);
+    assertThat(api.get(customer).tier()).isEqualTo("STANDARD");
+    assertThatThrownBy(() -> api.checkout(customer, key, Map.of("bad", true)))
+        .isInstanceOf(CommerceError.class);
+    assertThatThrownBy(
+            () -> api.checkout(customer, key, Map.of("returnPath", "//untrusted.example")))
+        .isInstanceOf(CommerceError.class);
+    var body = Map.<String, Object>of("returnPath", "/account/premium");
+    var checkout = api.checkout(customer, key, body);
+    assertThat(api.checkout(customer, key, body)).isEqualTo(checkout);
+    assertThat(api.checkout(customer, key + "2", body)).isEqualTo(checkout);
+    assertThat(service.active(customer)).isFalse();
+    var paid = new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000);
+    payments.confirm(checkout.paymentId(), paid);
+    payments.confirm(checkout.paymentId(), paid);
+    assertThatThrownBy(() -> api.checkout(customer, key + "3", body))
+        .isInstanceOf(CommerceError.class);
+    assertThat(service.active(customer)).isTrue();
+    assertThat(service.validUntil(customer)).isEqualTo(Instant.parse("2027-12-16T00:00:00Z"));
+    var expired =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            repository,
+            outbox,
+            Clock.fixed(service.validUntil(customer), ZoneOffset.UTC));
+    assertThat(expired.read(customer).status()).isEqualTo("EXPIRED");
+    expired.expireDue();
+    expired.expireDue();
+    assertThat(expired.active(customer)).isFalse();
+    verify(outbox).enqueue(eq("MEMBERSHIP_ACTIVATED"), eq(customer), anyString(), anyString());
+    verify(outbox).enqueue(eq("MEMBERSHIP_EXPIRED"), eq(customer), anyString(), anyString());
+    verifyNoMoreInteractions(outbox);
+    assertThat(expired.checkout(customer, key + "3", "/account/premium").paymentId())
+        .isNotEqualTo(checkout.paymentId());
+  }
+}
