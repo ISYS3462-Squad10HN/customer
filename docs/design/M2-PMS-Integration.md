@@ -36,8 +36,19 @@ Separate any in-flight requests and future cache entries by source and owner, ci
 
 - **Local PP** retains the existing CP capture, release, refund and reversal workflow. **PMS** uses owner collection only. The requester never takes a partner card token, charges, distributes funds or refunds the customer. Preserve the CP order, owner reference and relay reference separately.
 - Under the pending payment proposal the owner hosts payment and verifies its result. Relay forwards the original `orderId`. Resume the authenticated customer's existing order. Neither a browser return nor `FUNDS_UPDATED` proves creation. Keep an unknown create pending until a definitive booking result. No second charge, speculative refund or invented approval deadline.
-- The return to Trips is feasible in design. Real Commerce order lookup, the registered `SQUAD-10` HTTPS host and port, and the joint contract version and test date remain unconfirmed. The 20 December demo uses fixtures only.
+- In Trips, keep refund and booking states independent. An `OWNER_REFUND` with `funds.status=PENDING` can show a pending refund while creation is still `OUTCOME_UNKNOWN`. Use the original signed-in order and ignore older refund versions.
 - Each CP owns its customers' reviews and computes its summaries. Rating Sharing asks the source CPs. PP must never persist or recompute ratings or consume a rating snapshot. Review text, combined display rules and refresh or stale-data limits remain subject to the shared rating agreement.
+
+### Team 19 readiness for proposed Part 4
+
+| Item | Status and evidence needed |
+|---|---|
+| Replacement orders | **Design feasibility only.** After an unanswered or retryable replacement O2, repeat its original `orderId`, `replacesOrderId`, content and `correlationId`. O3 may replace O1 only after definitive refusal of O2. Resolve a queued or sent O1 creation first and cancel an existing reservation before replacement. Stop replacement on `PREVIOUS_ORDER_PAID`. |
+| Return validation | **Unverified.** Test both `successUrl` and `cancelUrl` through Relay and the owner. Each must be absolute, at most 500 characters, without user information, and match the registered scheme, host and port. The two must differ when fragments are ignored. |
+| CP origins | Only development `localhost` is recorded, with HTTP and any port allowed. HTTPS origins for test, demo and production are undecided. Owner checkout domains are separate. |
+| Replay | Authorised replay contacts remain undecided. |
+
+There is no confirmed date for signed-in Commerce order retrieval in Trips, the three HTTPS registrations or joint verification of the agreed payment revision and return URLs. The 20 December demo uses fixtures only.
 
 ## Verification and release
 
