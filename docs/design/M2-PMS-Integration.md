@@ -49,12 +49,18 @@ Local PP keeps the existing CP capture, release, refund and reversal workflow. F
 
 ### Guest data and notifications
 
-Message 92 is Team 17's draft for **Squad 9's PP only**. The other owners' retention rules and the local PP booking fields need separate confirmation.
+The current [PMS create request](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/260aa85a155605ecbfd1d6f86a9445472d6efda6/technical-documents/pms-contract/02-booking-operations.md#L322-L325) requires `fullName`, `email`, `phone` and `countryCode`. Relay forwards them as `guest` and erases its temporary copy when creation is final. Keep contact details out of quotes, outcomes, reviews, public replay requests and logs.
 
-- At create, Relay forwards the four customer fields as `guest`. Relay erases its temporary copy on the final create result. The CP must not put contact details in the quote, outcome, review, public replay request or logs.
-- In Squad 9, reception uses the owning provider's account. No other provider or separate staff role can read the booking. Reception checks the name at arrival and displays the country of residence. The email is for stay issues, including disruption before arrival. The phone is for arrival-day issues such as a late or missing guest. Keep both required fields. There is no CP contact relay.
-- Squad 9 keeps all four fields with a created booking after checkout, cancellation or archival, with no automatic deletion. If creation is refused, it deletes the email, phone and country when replying. It keeps the name for the refusal and refund record with no fixed deletion deadline. This draft describes only the owner's project design.
-- Booking Relay delivers `pms.booking.outcome` to the requesting CP. For a confirmed reservation, Commerce requests one confirmation email. On cancellation, including by reception, request a real-time in-app notice. Deduplicate replies and replays so each transition notifies once. Direct stay contact does not replace these notices.
+**Reception access.** In both owner portals below, reception uses the owning provider's account. Other providers cannot read the booking. Reception checks the name at arrival, sees the country of residence and can use email for stay issues and phone for arrival-day contact. Neither owner identifies a separate staff role needing these fields. Squad 4 automates payments and refunds without granting finance staff additional access.
+
+| Owner | Created booking | Refused create | Contact |
+|---|---|---|---|
+| Squad 9 (Team 17 draft, message 92) | Keeps all four fields after checkout, cancellation or archival without automatic deletion. | Deletes email, phone and country when replying. Keeps the name for the refusal and refund record with no fixed deletion deadline. | Reception needs email for stay disruptions and phone for arrival-day issues. |
+| Squad 4 (M4a and M6a) | Keeps guest details with the booking after checkout or cancellation. No automatic deletion or anonymisation. | Retains only the name for the rejection and refund record. No deletion date is specified. | Wants email on the reception booking detail screen. Arrival-day calls are possible, but there is no mandatory phone use case. |
+
+Squad 4 would accept removing `phone` if the parties agree. Keep it required until the shared contract changes. Neither response requests a new contact relay. Team 20's owner policy and local PP guest fields need separate confirmation. These rules do not enable any additional market.
+
+**Customer notices.** Booking Relay delivers `pms.booking.outcome` to the requesting CP. Commerce requests one confirmation email when a booking is confirmed and one real-time in-app notice on cancellation, including cancellation by reception. Deduplicate replies and replays per transition. Direct stay contact does not replace these notices.
 
 ### Replacing a quote
 

@@ -395,7 +395,7 @@ flowchart TB
 | ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
 | StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
 
-For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. Commerce routes confirmations and cancellations to Notification. Squad 9 proposes direct reception contact for stay issues under [its draft guest-data rules](M2-PMS-Integration.md#guest-data-and-notifications). See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
+For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. Commerce routes confirmations and cancellations to Notification. Reception uses the owning provider account under the [Squad 9 and Squad 4 guest-data rules](M2-PMS-Integration.md#guest-data-and-notifications). Squad 4's willingness to drop phone by agreement leaves the four-field create unchanged. Neither owner requests a contact relay. See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
 
 ## Backend 2: Regional Engagement service
 
