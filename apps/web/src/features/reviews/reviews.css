@@ -126,6 +126,14 @@
 .review-dialog > * + * {
   margin-block-start: var(--rs-space-4);
 }
+/* Progressive continuous corners; rounded borders remain the fallback. */
+@supports (corner-shape: squircle) {
+  .review-panel,
+  .review-category,
+  .review-dialog {
+    corner-shape: squircle;
+  }
+}
 @media (max-width: 45rem) {
   .review-category-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import type { Booking } from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { useBookingRead } from '../hooks/useBookingRead';
 import { formatBookingMoney } from '../model/bookingMoney';
@@ -20,11 +22,15 @@ export function TripDetails({
   service,
   onClose,
   onUnauthorized,
+  renderReviewEntry,
+  focusOnMount = true,
 }: {
   id: string;
   service: BookingService;
   onClose: () => void;
   onUnauthorized: () => void;
+  renderReviewEntry?: (booking: Booking) => ReactNode;
+  focusOnMount?: boolean;
 }) {
   const load = useCallback(
     (signal: AbortSignal) => service.detail(id, signal),
@@ -34,8 +40,8 @@ export function TripDetails({
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   useEffect(() => {
-    heading.current?.focus();
-  }, []);
+    if (focusOnMount) heading.current?.focus();
+  }, [focusOnMount]);
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
@@ -96,6 +102,7 @@ export function TripDetails({
               <dd>{reviewStatus(booking)}</dd>
             </div>
           </dl>
+          {renderReviewEntry?.(booking)}
           <button className="rs-button" type="button" onClick={refresh}>
             Refresh order status
           </button>
