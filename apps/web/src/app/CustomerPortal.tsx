@@ -28,7 +28,7 @@ type Login = Extract<PortalSession, { status: 'signed-in' }> & {
 type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
 const LoginContext = createContext<Login | null>(null);
 
-function Trips(props: PortalPageProps) {
+export function Trips(props: PortalPageProps) {
   const login = useContext(LoginContext);
   return (
     login && (
@@ -97,12 +97,18 @@ const pages: PortalPages = {
 export function CustomerPortal({
   session = { status: 'signed-out' },
   retrySession,
+  pages: extensions,
 }: {
   session?: Session;
   retrySession?: () => void;
+  pages?: PortalPages;
 }) {
   const portal = (
-    <App pages={pages} session={session} retrySession={retrySession} />
+    <App
+      pages={{ ...pages, ...extensions }}
+      session={session}
+      retrySession={retrySession}
+    />
   );
   if (session.status !== 'signed-in') return portal;
   return (

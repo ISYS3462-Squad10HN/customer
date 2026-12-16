@@ -1,10 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ComponentType,
+} from 'react';
+import type { Booking } from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { useBookingRead } from '../hooks/useBookingRead';
 import { formatBookingMoney } from '../model/bookingMoney';
 import { reviewStatus } from '../model/bookingStatus';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
+
+// A read-only portal does not load the Commerce demo or its simulator.
+export type TripActionProps = {
+  booking: Booking | undefined;
+  refresh: () => void;
+  retry: () => void;
+};
+export const TripActions = createContext<ComponentType<TripActionProps> | null>(
+  null,
+);
 
 // Focus the persistent heading before the read removes a refresh or retry button.
 export function focusBeforeRefresh(
@@ -81,8 +99,16 @@ export function TripDetails({
             <div>
               <dt>Guests / rooms</dt>
               <dd>
-                {booking.adults} adults, {booking.children} children /{' '}
-                {booking.roomQuantity} rooms
+                {booking.adults} {booking.adults === 1 ? 'adult' : 'adults'}
+                {booking.children > 0 && (
+                  <>
+                    , {booking.children}{' '}
+                    {booking.children === 1 ? 'child' : 'children'}
+                  </>
+                )}
+                {' / '}
+                {booking.roomQuantity}{' '}
+                {booking.roomQuantity === 1 ? 'room' : 'rooms'}
               </dd>
             </div>
             <div>
@@ -96,10 +122,19 @@ export function TripDetails({
               <dd>{reviewStatus(booking)}</dd>
             </div>
           </dl>
-          <button className="rs-button" type="button" onClick={refresh}>
-            Refresh order status
-          </button>
         </>
+      )}
+      <TripActions.Consumer>
+        {(Actions) =>
+          Actions && (
+            <Actions booking={booking} refresh={refresh} retry={retry} />
+          )
+        }
+      </TripActions.Consumer>
+      {booking && (
+        <button className="rs-button" type="button" onClick={refresh}>
+          Refresh order status
+        </button>
       )}
     </section>
   );
