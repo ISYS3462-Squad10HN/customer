@@ -89,6 +89,50 @@ test.each([
   },
 );
 
+test('accepts catalogue counts without treating them as stay availability', async () => {
+  const catalogue = {
+    providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+    providerName: 'Hanoi Lotus Hotel',
+    category: 'HOTEL',
+    city: 'Hanoi',
+    country: 'VN',
+    cityCode: 'VN-HAN',
+    offeredRoomTypes: ['DOUBLE_BED'],
+    stockBasis: 'CATALOGUE',
+    listedRoomCount: 4,
+    startingPricePerNight: 50,
+    sourceSquadId: 'SQUAD-9',
+  };
+  const page = { nextCursor: null, hasMore: false };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...page, items: [catalogue] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...page,
+          items: [{ ...catalogue, totalAvailableRooms: 4 }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...page, items: [{ ...match, listedRoomCount: 4 }] }),
+      ),
+  );
+  const signal = new AbortController().signal;
+  const query = 'city=Hanoi&country=VN&cityCode=VN-HAN';
+  expect(await fetchProviderSearch(query, signal)).toEqual({
+    kind: 'results',
+    providers: [catalogue],
+    nextCursor: null,
+  });
+  expect(await fetchProviderSearch(query, signal)).toEqual({
+    kind: 'unavailable',
+  });
+  expect(await fetchProviderSearch('', signal)).toEqual({
+    kind: 'unavailable',
+  });
+});
+
 test('reports a failed connection as unavailable', async () => {
   vi.stubGlobal(
     'fetch',
