@@ -47,7 +47,12 @@ test('protected links preserve the destination and signed-out visitors can retur
   );
   expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
   await act(async () => navigate('/sign-in'));
-  expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
+  // The sign-in page replaces the placeholder; Search stays in the shared header.
+  expect(host.querySelector('main h1')?.textContent).toBe('Sign in');
+  expect(host.querySelector('main a[href="/register"]')).toBeTruthy();
+  expect(
+    host.querySelector('nav[aria-label="Primary"] a[href="/search"]'),
+  ).toBeTruthy();
 });
 
 test('Trips opens the selected order and drops it when the login changes', async () => {
