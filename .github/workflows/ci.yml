@@ -6,7 +6,7 @@ on:
   workflow_call:
     inputs:
       component:
-        required: true
+        required: false
         type: string
       base_sha:
         type: string
