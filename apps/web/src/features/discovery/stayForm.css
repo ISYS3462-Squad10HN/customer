@@ -80,6 +80,27 @@
   background: transparent;
   cursor: pointer;
 }
+.stay-date {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.stay-date > * {
+  grid-area: 1 / 1;
+}
+.stay-date__display {
+  pointer-events: none;
+}
+.stay-date > input:not(:focus) {
+  opacity: 0;
+}
+.stay-date > input:focus + .stay-date__display {
+  visibility: hidden;
+}
+.stay-date > input[aria-invalid='true'],
+.stay-date > input[aria-invalid='true'] + .stay-date__display {
+  text-decoration: underline 2px var(--rs-color-error);
+  text-underline-offset: 0.2em;
+}
 .discovery-stay-form__fields
   input[type='date']::-webkit-calendar-picker-indicator {
   position: absolute;
