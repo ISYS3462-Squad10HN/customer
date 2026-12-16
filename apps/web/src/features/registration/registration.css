@@ -142,3 +142,46 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Sign in: a two-option switch between email and phone, and the recovery link under the password. */
+.auth__methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--rs-space-2);
+}
+
+.auth__methods legend {
+  grid-column: 1 / -1;
+  margin-block-end: var(--rs-space-2);
+}
+
+.auth__method {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rs-space-2);
+  min-block-size: 2.75rem;
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-control);
+  cursor: pointer;
+}
+
+.auth__method:has(input:checked) {
+  border-color: var(--rs-color-brand);
+  box-shadow: inset 0 0 0 1px var(--rs-color-brand);
+  font-weight: 600;
+}
+
+.auth__method:has(input:focus-visible) {
+  outline: var(--rs-focus-ring);
+  outline-offset: 3px;
+}
+
+.auth__method input {
+  accent-color: var(--rs-color-brand);
+}
+
+.registration__field .auth__link {
+  justify-self: end;
+  font-size: var(--rs-text-small);
+}

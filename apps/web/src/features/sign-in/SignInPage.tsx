@@ -1,0 +1,231 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type { InputHTMLAttributes, ReactNode } from 'react';
+import { followPortalLink } from '../../app/navigation';
+import { AuthSwitch } from '../registration/RegisterPage';
+import '../registration/registration.css';
+import { portalSession } from './session';
+import { createSignInApi } from './signInApi';
+import { createSignInFlow } from './signInFlow';
+import type { SignInFlow, SignInState } from './signInFlow';
+import { readSignIn, signInFields } from './signInRules';
+import type { SignInErrors, SignInField, SignInMethod } from './signInRules';
+
+function PortalAnchor({
+  href,
+  className,
+  children,
+}: {
+  href: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      className={className}
+      onClick={(event) => followPortalLink(event, href)}
+    >
+      {children}
+    </a>
+  );
+}
+
+type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
+  name: SignInField;
+  label: string;
+  errors: SignInErrors;
+  after?: ReactNode;
+};
+
+function Field({ name, label, errors, after, ...input }: FieldProps) {
+  const id = useId();
+  const error = errors[name];
+  return (
+    <div className="registration__field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        {...input}
+        className="rs-field"
+        id={id}
+        name={name}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? id + '-error' : undefined}
+      />
+      {error && (
+        <p className="registration__error" id={id + '-error'}>
+          {error}
+        </p>
+      )}
+      {after}
+    </div>
+  );
+}
+
+function MethodChoice({
+  method,
+  onChange,
+}: {
+  method: SignInMethod;
+  onChange: (method: SignInMethod) => void;
+}) {
+  return (
+    <fieldset className="registration__group auth__methods">
+      <legend>Sign in with</legend>
+      {(['email', 'phone'] as const).map((value) => (
+        <label key={value} className="auth__method">
+          <input
+            type="radio"
+            name="method"
+            value={value}
+            checked={method === value}
+            onChange={() => onChange(value)}
+          />
+          {value === 'email' ? 'Email' : 'Phone number'}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+export function SignInForm({
+  state,
+  onSubmit,
+  defaultMethod = 'email',
+}: {
+  state: Exclude<SignInState, { status: 'signed-in' }>;
+  onSubmit: (form: HTMLFormElement) => void;
+  defaultMethod?: SignInMethod;
+}) {
+  const [method, setMethod] = useState<SignInMethod>(defaultMethod);
+  const form = useRef<HTMLFormElement>(null);
+  const submitting = state.status === 'submitting';
+  const errors = state.status === 'editing' ? state.errors : {};
+  const message = state.status === 'editing' ? state.message : undefined;
+
+  useEffect(() => {
+    if (state.status !== 'editing') return;
+    const first = signInFields.find((field) => state.errors[field]);
+    const control = first && form.current?.elements.namedItem(first);
+    if (control instanceof HTMLElement) control.focus();
+  }, [state]);
+
+  return (
+    <section className="portal-page rs-stay auth">
+      <h1>Sign in</h1>
+      <p className="auth__lead">
+        Use the email or phone number of your RoomScanner account.
+      </p>
+      <form
+        className="registration"
+        ref={form}
+        method="post"
+        noValidate
+        aria-busy={submitting}
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit(event.currentTarget);
+        }}
+      >
+        <MethodChoice method={method} onChange={setMethod} />
+        {method === 'email' ? (
+          <Field
+            name="email"
+            label="Email"
+            type="email"
+            autoComplete="username"
+            required
+            errors={errors}
+          />
+        ) : (
+          <div className="registration__phone">
+            <Field
+              name="phone.dialCode"
+              label="Country code"
+              type="tel"
+              autoComplete="tel-country-code"
+              placeholder="+84"
+              required
+              errors={errors}
+            />
+            <Field
+              name="phone.number"
+              label="Phone number"
+              type="tel"
+              autoComplete="tel-national"
+              required
+              errors={errors}
+            />
+          </div>
+        )}
+        <Field
+          name="password"
+          label="Password"
+          type="password"
+          autoComplete="current-password"
+          required
+          errors={errors}
+          after={
+            <PortalAnchor href="/forgot-password" className="auth__link">
+              Forgot your password?
+            </PortalAnchor>
+          }
+        />
+        {message && (
+          <p className="rs-status rs-status--error" role="alert">
+            {message}
+          </p>
+        )}
+        <button
+          className="rs-button rs-button--primary"
+          type="submit"
+          aria-disabled={submitting}
+        >
+          {submitting ? 'Signing in…' : 'Sign in'}
+        </button>
+        <p className="registration__live" role="status">
+          {submitting ? 'Signing you in.' : ''}
+        </p>
+      </form>
+      <AuthSwitch>
+        New to RoomScanner?{' '}
+        <PortalAnchor href="/register">Create an account</PortalAnchor>
+      </AuthSwitch>
+    </section>
+  );
+}
+
+export function SignInView({ flow }: { flow: SignInFlow }) {
+  const state = useSyncExternalStore(
+    flow.subscribe,
+    flow.getState,
+    flow.getState,
+  );
+  if (state.status === 'signed-in') {
+    // The shell replaces this page with returnTo or Account straight away.
+    return (
+      <section className="portal-page rs-stay auth registration-result">
+        <h1>Signed in</h1>
+        <p role="status">Taking you to your page…</p>
+      </section>
+    );
+  }
+  return (
+    <SignInForm
+      state={state}
+      onSubmit={(form) => void flow.submit(readSignIn(new FormData(form)))}
+    />
+  );
+}
+
+const api = createSignInApi();
+
+export function SignInPage() {
+  const [flow] = useState(() => createSignInFlow(api, portalSession));
+  return <SignInView flow={flow} />;
+}
