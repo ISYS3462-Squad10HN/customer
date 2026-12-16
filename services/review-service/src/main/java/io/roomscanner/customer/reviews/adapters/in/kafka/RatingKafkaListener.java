@@ -10,6 +10,7 @@ import org.springframework.kafka.core.KafkaTemplate;
  * Return normally only after the reply is broker-acknowledged; the container then commits input.
  */
 public final class RatingKafkaListener {
+  public static final String LISTENER_ID = "local-provider-ratings";
   private final RatingKafkaAdapter adapter;
   private final KafkaTemplate<String, byte[]> replies;
   private final AtomicLong rejected = new AtomicLong();
@@ -20,7 +21,7 @@ public final class RatingKafkaListener {
   }
 
   @KafkaListener(
-      id = "local-provider-ratings",
+      id = LISTENER_ID,
       topics = RatingKafkaAdapter.REQUEST_TOPIC,
       groupId = "${reviews.ratings.kafka.group-id}",
       containerFactory = "ratingListenerFactory")
