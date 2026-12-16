@@ -1,0 +1,30 @@
+spring:
+  sql:
+    init:
+      mode: always
+      schema-locations:
+        - classpath:db/commerce/V1__booking.sql
+        - classpath:db/commerce/V2__payments.sql
+        - classpath:db/commerce/V3__relay.sql
+        - classpath:db/commerce/V4__provider_name.sql
+        - classpath:db/commerce/V5__partner_fixture.sql
+  kafka:
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 4000
+        delivery.timeout.ms: 12000
+        request.timeout.ms: 5000
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
