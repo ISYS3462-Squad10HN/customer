@@ -28,6 +28,12 @@ const routes = [
     access: 'public',
   },
   {
+    id: 'terms',
+    path: '/terms',
+    title: 'Terms of Service',
+    access: 'public',
+  },
+  {
     id: 'home',
     path: '/',
     title: 'Customer Portal',

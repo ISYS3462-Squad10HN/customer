@@ -17,6 +17,7 @@ import {
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
 import { PrivacyPolicy } from './PrivacyPolicy';
+import { TermsOfService } from './TermsOfService';
 
 const guest: PortalSession = { status: 'signed-out' };
 
@@ -189,6 +190,7 @@ function RouteContent({
 
   const Page = pages?.[route.id];
   if (route.id === 'privacy') return <PrivacyPolicy />;
+  if (route.id === 'terms') return <TermsOfService />;
   if (Page)
     return <Page href={href} navigate={navigate} requestFocus={requestFocus} />;
   if (route.id === 'account' && session.status === 'signed-in') {
@@ -267,7 +269,10 @@ function PortalFooter({ pathname }: { pathname?: string }) {
         ))}
         <div className="portal-footer__legal">
           <span>© {copyrightYear} RoomScanner</span>
-          {link('Privacy Policy', '/privacy')}
+          <div className="portal-footer__policy-links">
+            {link('Privacy Policy', '/privacy')}
+            {link('Terms of Service', '/terms')}
+          </div>
         </div>
       </nav>
     </footer>

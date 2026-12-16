@@ -1,29 +1,29 @@
 export function PrivacyPolicy() {
   return (
-    <article className="portal-page portal-privacy">
+    <article className="portal-page portal-policy">
       <h1>Privacy Policy</h1>
       <p>
-        This policy covers the RoomScanner demo. Use sample information and keep
-        real names, passwords and payment details out of the demo.
+        This page explains what information you may leave in the RoomScanner
+        demo.
       </p>
-      <h2>When you search</h2>
+      <h2>Search links</h2>
       <p>
-        RoomScanner sends your destination, travel dates, guest and room counts
-        and filters to the search service to find matching stays. These details
-        can appear in the address bar and your browser history. Anyone you share
-        a search link with can see them.
+        When you search, RoomScanner uses your destination, dates, guest and
+        room counts, and filters to find matching stays. These details can
+        appear in your browser history and in the address bar. Anyone you share
+        a search link with can see the details in it.
       </p>
-      <h2>Bookings and payments</h2>
+      <h2>Premium checkout preview</h2>
       <p>
-        The demo uses sample stays and simulated payments. The Premium checkout
-        example stores an identifier in your browser so another tab can find a
-        pending checkout. It does not charge a card.
+        The standalone Premium checkout preview simulates payments without
+        charging a card. It saves a demo checkout reference in this browser so
+        you can recover an unfinished attempt.
       </p>
-      <h2>Clearing your data</h2>
+      <h2>Clearing browser data</h2>
       <p>
-        Clear site data for RoomScanner in your browser settings to remove the
-        checkout identifier. Clear your browsing history separately to remove
-        saved search addresses from this device.
+        To remove the demo checkout reference, clear RoomScanner’s site data in
+        your browser settings. Clear your browsing history separately to remove
+        saved search links from your history.
       </p>
     </article>
   );

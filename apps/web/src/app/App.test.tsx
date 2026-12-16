@@ -64,6 +64,9 @@ test.each(['/', '/account', '/missing'])(
     expect(footer.querySelector('a[href="/privacy"]')?.textContent).toBe(
       'Privacy Policy',
     );
+    expect(footer.querySelector('a[href="/terms"]')?.textContent).toBe(
+      'Terms of Service',
+    );
     for (const link of links)
       expect(matchPortalRoute(link.getAttribute('href')!)).toBeDefined();
     if (href === '/account') {
@@ -74,19 +77,59 @@ test.each(['/', '/account', '/missing'])(
   },
 );
 
-test('privacy policy is public and has a current footer link', () => {
-  const page = new DOMParser().parseFromString(
-    renderPage('/privacy'),
-    'text/html',
-  );
-  expect(page.querySelector('main h1')?.textContent).toBe('Privacy Policy');
-  expect(page.querySelector('main')?.textContent).toContain(
-    'Clearing your data',
-  );
+test.each([
+  ['/privacy', 'Privacy Policy', 'Clearing browser data'],
+  ['/terms', 'Terms of Service', 'Exploring the demo'],
+])('%s is public and has a current footer link', (href, title, section) => {
+  const page = new DOMParser().parseFromString(renderPage(href), 'text/html');
+  expect(page.querySelector('main h1')?.textContent).toBe(title);
+  expect(page.querySelector('main')?.textContent).toContain(section);
   expect(
     page.querySelector('footer [aria-current="page"]')?.getAttribute('href'),
-  ).toBe('/privacy');
+  ).toBe(href);
+  expect(page.querySelector('header a[aria-current]')).toBeNull();
 });
+
+test.each([
+  ['/privacy', 'Privacy Policy'],
+  ['/terms', 'Terms of Service'],
+])(
+  'opens %s from the signed-out footer and focuses main',
+  async (href, title) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const originalTitle = document.title;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      history.replaceState(null, '', '/');
+      await act(() => root.render(<App />));
+      const link = host.querySelector<HTMLAnchorElement>(
+        `footer a[href="${href}"]`,
+      )!;
+      link.focus();
+      await act(() => link.click());
+      expect(location.pathname).toBe(href);
+      expect(document.title).toBe(`${title} · RoomScanner`);
+      expect(document.activeElement).toBe(host.querySelector('main'));
+      expect(link.getAttribute('aria-current')).toBe('page');
+
+      const trips = host.querySelector<HTMLAnchorElement>(
+        'footer a[href="/trips"]',
+      )!;
+      await act(() => trips.click());
+      expect(
+        host.querySelector('main a[href="/sign-in?returnTo=%2Ftrips"]'),
+      ).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      history.replaceState(null, '', '/');
+      document.title = originalTitle;
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test.each([
   ['header', '/search'],

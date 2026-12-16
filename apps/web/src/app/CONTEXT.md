@@ -24,7 +24,7 @@ The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/custom
 
 | Browser access | Destinations |
 | --- | --- |
-| Public | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), sign-in, registration, activation, recovery and SSO completion |
+| Public | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
 | Signed in | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews |
 | Active Premium | Favourites; event detail also permits an authorized admin |
 | Admin | Admin event list and create/edit routes |
