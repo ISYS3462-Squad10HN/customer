@@ -314,7 +314,7 @@ jobs:
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://$address/healthz"
           curl --fail --silent "http://$address/" | grep -F '<title>RoomScanner | Customer Portal</title>'
           while IFS= read -r -d '' file; do
-            asset=${file#./apps/web/dist}
+            asset=/${file#apps/web/dist/}
             curl --fail --silent --show-error "http://$address$asset" -o /dev/null
           done < <(find apps/web/dist -type f \( -name '*.png' -o -name '*.webp' \) -print0)
           docker exec "$container" sh -ec '
