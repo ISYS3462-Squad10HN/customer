@@ -260,18 +260,28 @@ export function ReviewsList() {
 // Receipts are retained only by this mounted view in the current login.
 function useAcknowledgedReview(id: string, source?: Review) {
   const { changes } = useReviews();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const [receipts, setReceipts] = useState(
     () => new Map<string, ReviewReceipt>(),
   );
   useLayoutEffect(
     () =>
       changes.subscribe((receipt) => {
-        if (sameUuid(receipt.reviewId, id))
+        if (sameUuid(receipt.reviewId, id)) {
+          if (
+            receipt.action === 'archived' &&
+            content.current?.contains(document.activeElement)
+          )
+            heading.current?.focus();
           setReceipts(new Map([[id.toLowerCase(), receipt]]));
+        }
       }),
     [changes, id],
   );
   return {
+    heading,
+    content,
     review: reconcileReviews(source ? [source] : [], receipts)[0],
     archived: receipts.get(id.toLowerCase())?.action === 'archived',
   };
@@ -296,7 +306,7 @@ function OwnedReview({
   );
   const result = useReviewRead(load);
   const current = useAcknowledgedReview(id, result.value?.review);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const { heading } = current;
   return (
     <>
       <h1 ref={heading} tabIndex={-1}>
@@ -316,7 +326,7 @@ function OwnedReview({
         <p role="status">Review removed from active reviews.</p>
       )}
       {result.value && current.review && !current.archived && (
-        <>
+        <div ref={current.content} className="review-content">
           <ReviewBody options={result.value.options} review={current.review} />
           <div className="review-actions">
             <ReviewLink href={`/account/reviews/${id}/edit`}>
@@ -324,7 +334,7 @@ function OwnedReview({
             </ReviewLink>
             <ArchiveReview review={current.review} navigate={navigate} />
           </div>
-        </>
+        </div>
       )}
       <ReviewLink href="/account/reviews">My reviews</ReviewLink>
     </>
@@ -352,7 +362,7 @@ function ReviewEditor({
   );
   const result = useReviewRead(load);
   const current = useAcknowledgedReview(id, result.value?.original);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const { heading } = current;
   return (
     <>
       <h1 ref={heading} tabIndex={-1}>
@@ -369,15 +379,20 @@ function ReviewEditor({
         />
       )}
       {current.archived && (
-        <p role="status">Review removed from active reviews.</p>
+        <>
+          <p role="status">Review removed from active reviews.</p>
+          <ReviewLink href="/account/reviews">My reviews</ReviewLink>
+        </>
       )}
       {result.value && !current.archived && (
-        <EditorReady
-          {...result.value}
-          original={current.review}
-          bookingId={result.value.original?.bookingId ?? id}
-          navigate={navigate}
-        />
+        <div ref={current.content} className="review-content">
+          <EditorReady
+            {...result.value}
+            original={current.review}
+            bookingId={result.value.original?.bookingId ?? id}
+            navigate={navigate}
+          />
+        </div>
       )}
     </>
   );

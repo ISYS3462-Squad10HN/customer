@@ -1,4 +1,5 @@
-.reviews-page {
+.reviews-page,
+.review-content {
   display: grid;
   gap: var(--rs-space-4);
   min-inline-size: 0;

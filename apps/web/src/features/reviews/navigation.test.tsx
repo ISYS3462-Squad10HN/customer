@@ -341,6 +341,10 @@ test.each(['detail', 'edit'])(
     await act(async () =>
       navigate(`/account/reviews/${reviewId}${view === 'edit' ? '/edit' : ''}`),
     );
+    const removedControl = host.querySelector<HTMLAnchorElement>(
+      view === 'edit' ? '.review-form a' : '.review-actions a',
+    )!;
+    removedControl.focus();
     await act(async () =>
       binding.publishChange({
         action: 'archived',
@@ -352,6 +356,31 @@ test.each(['detail', 'edit'])(
     expect(host.querySelector('form')).toBeNull();
     expect(host.textContent).not.toContain('Remove review');
     expect(host.textContent).not.toContain(sampleReview.comment);
+    expect(document.activeElement).toBe(host.querySelector('h1'));
+    expect(
+      host.querySelector('.reviews-page a[href="/account/reviews"]'),
+    ).not.toBeNull();
+  },
+);
+
+test.each(['detail', 'edit'])(
+  'an archive on %s preserves focus on a retained portal control',
+  async (view) => {
+    await render();
+    await act(async () =>
+      navigate(`/account/reviews/${reviewId}${view === 'edit' ? '/edit' : ''}`),
+    );
+    const retained = host.querySelector<HTMLAnchorElement>('footer a')!;
+    retained.focus();
+    await act(async () =>
+      binding.publishChange({
+        action: 'archived',
+        bookingId: sampleReview.bookingId,
+        reviewId,
+      }),
+    );
+    expect(host.textContent).toContain('Review removed from active reviews.');
+    expect(document.activeElement).toBe(retained);
   },
 );
 

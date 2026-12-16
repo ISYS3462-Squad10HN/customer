@@ -65,7 +65,21 @@ On archive, the UI describes active-list/statistic removal only after 204. On 40
 
 ## Verification
 
-### Current compatibility check · 15 December 2026 ICT
+### Current compatibility check · 16 December 2026 ICT
+
+Synced Customer main `a1c0799`, including shared paging #200 and the suggestion inbox #145. Reviews retains the shared stay theme, typography, green actions and single portal shell. API main remains `cb5fcd8` with browser wire `c00d75c`. PMS main `2da90ae` adds a Java 21 service skeleton without finalizing the proposed public-review relay. The owned-review UI does not publish comments to PMS or add a new browser contract.
+
+Khôi approved `bbc6d18` after repeating the stale detail/editor sequences. This follow-up found another keyboard issue: hold an archive, go Back, reopen the same detail or editor, focus a control in the review, then release the archive. Its acknowledgement removed the focused control and left focus on the document body. Both React DOM tests and Edge reproduced it before the fix. The view now focuses its persistent heading before removing that content, only when focus is inside it. Header/footer and other retained controls keep focus. The archived editor also provides a My reviews link; Tab from the heading and Enter return to the list. No extra removal or redirect is issued by the background completion.
+
+Node 24.16.0 checks pass: source/fixture formatting and lint, typecheck, production/fixture builds and all 559 tests. Overall line coverage is 1816/1850 (98.16%). The regression tests exercise both disappearing-control paths and retained portal focus. Dependencies and coverage thresholds are unchanged.
+
+Browser plugin was unavailable. Existing Playwright with Edge 159.0.4402.55 exercised the actual shared App at `http://127.0.0.1:5188`, using synthetic services at 1280x950, 360x950 and 320x950 with reduced motion. The held-archive/reopen sequence, keyboard return link, native dialog Keep/Escape behavior and one-DELETE guard pass. Khôi's held-save list/detail/editor sequences and the comment-only follow-up still pass without refresh or an extra write. Retry focus, eligibility outage with retained draft, account isolation, uncertain-write copying, single main/footer, page identity/content, layout, shared fonts/actions and console/overlay checks pass. Screenshots were inspected outside the checkout. These are local fixture checks, not production identity, HTTP or partner evidence.
+
+A separate untracked snapshot overlays PR #223 at `8be98c7` onto this branch: formatting, lint, all 562 tests and typecheck/build pass. That confirms source/API coexistence with the proposed shared route composition. `CustomerPortal` in #223 currently registers Discovery, Trips and Inbox but does not register Reviews. Its owner still needs to compose the four `reviewPages` slots under the same verified per-login `ReviewsProvider`, bind the authenticated service/eligibility ports and connect `onReviewChanged` to Trips invalidation as described above. Do not mount fixture identity or infer eligibility to fill that gap. No #223 source was imported into this branch.
+
+Statistics #210 at `98fddff` and Kafka #211 at `e08c7cb` retain the full-aggregate contract and application patch semantics used by these forms. This follow-up changes focus, navigation and layout grouping only; the create/edit/archive payloads and callback metadata are unchanged. Their real PP exchange, production shard composition and #181's authenticated HTTP mapping remain separate acceptance work. Record hosted CI and independent review for the published #204 head before merge; staging/deployment evidence is still required before #88 is Done.
+
+### Compatibility check · 15 December 2026 ICT
 
 Synced Customer main `4f4ba66` (including Trips #166, Discovery room handoff #196, shared styles #197 and frontend verification #199). The local PP/browser contract remains at API main `cb5fcd8`; no review wire change was published. PMS main `3ba67be` records messages 31/32 supporting public review relay and weighted summaries. Those messages still require the formal Ratings contract and reviewed DTO, paging, visibility and freshness rules before implementation. They do not enable public review publication from this owned-review UI.
 
