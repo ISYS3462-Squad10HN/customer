@@ -71,7 +71,8 @@ function isProvider(
   const owner = market?.sourceSquadId;
   if (item.stockBasis === 'STAY_AVAILABILITY' && item.sourceSquadId != null)
     return false;
-  if (market && !owner && item.stockBasis === 'CATALOGUE') return false;
+  if (code && !market) return false;
+  if (!owner && item.stockBasis === 'CATALOGUE') return false;
   if (owner || item.branches !== undefined) {
     if (
       item.stockBasis !== 'CATALOGUE' ||

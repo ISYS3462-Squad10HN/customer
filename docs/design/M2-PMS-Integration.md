@@ -20,7 +20,7 @@ Use this design with the [M2 C4 views](M2-C4-Views.md). The M1 diagrams, data mo
 4. Render each returned branch by ID, name and address. **An address hit includes only matching branches.** Keep the supplied order and spelling. Never retest the text, append city, guess a district or expand a hit with all branches from PMS-API-03. Give each branch its own link. A provider header can come from API-03.
 5. Carry `cityCode`, `providerId` and the selected `branchId` through reload, retry and every room page. PMS-API-04 filters by branch **before** paging. Omission means all branches of the provider in this city. Reject a conflicting response as a whole. Never trim one received page or retry without the filter.
 6. Keep the selected branch in browser navigation. PMS-API-05 uses `providerId`, `cityCode` and the original `roomId`. Check provider, owner, city and room, then compare the returned branch to the selection. Use the room's actual branch name and address in list and detail. No new branch filter is added to detail or quote.
-7. Display base USD prices and listed quantities as `CATALOGUE`. They establish neither a room hold nor stay availability. No partner checkout action is offered. Local PP checks the requested stay and returns `STAY_AVAILABILITY`.
+7. Display base USD prices and listed quantities as `CATALOGUE`. They establish neither a room hold nor stay availability. No partner checkout action is offered. Local room lists and details without dates can also return `CATALOGUE`. Only a registered partner response carries `sourceSquadId`. Local PP checks a requested stay and returns `STAY_AVAILABILITY`.
 
 The four common amenity filters stay unchanged. Responses can also show air conditioning, a private bathroom and accessible facilities. Configure `VITE_PMS_SQUAD_9_IMAGE_ORIGINS` with comma-separated approved HTTPS origins (scheme, host and port only) at web build time. Unconfigured or untrusted partner images show the unavailable placeholder. Never substitute fixture art for a partner room.
 
@@ -53,7 +53,7 @@ Message 92 is Team 17's draft for **Squad 9's PP only**. The other owners' reten
 
 - At create, Relay forwards the four customer fields as `guest`. Relay erases its temporary copy on the final create result. The CP must not put contact details in the quote, outcome, review, public replay request or logs.
 - In Squad 9, reception uses the owning provider's account. No other provider or separate staff role can read the booking. Reception checks the name at arrival and displays the country of residence. The email is for stay issues, including disruption before arrival. The phone is for arrival-day issues such as a late or missing guest. Keep both required fields. There is no CP contact relay.
-- Squad 9 keeps all four fields with a created booking after checkout, cancellation or archival, with no automatic deletion. If creation is refused, it deletes the email, phone and country when replying. It keeps the name for the refusal and refund record with no fixed deletion deadline. This describes the owner's project design, not a CP retention policy.
+- Squad 9 keeps all four fields with a created booking after checkout, cancellation or archival, with no automatic deletion. If creation is refused, it deletes the email, phone and country when replying. It keeps the name for the refusal and refund record with no fixed deletion deadline. This draft describes only the owner's project design.
 - Booking Relay delivers `pms.booking.outcome` to the requesting CP. For a confirmed reservation, Commerce requests one confirmation email. On cancellation, including by reception, request a real-time in-app notice. Deduplicate replies and replays so each transition notifies once. Direct stay contact does not replace these notices.
 
 ### Replacing a quote
@@ -119,7 +119,7 @@ The proposed `pms.rating.reviews.response` carries the source CP's public commen
 | CP origins | Only development `localhost` is recorded, with HTTP and any port allowed. HTTPS origins for test, demo and production are undecided. Keep owner checkout domains separate. |
 | Replay | Authorised replay contacts remain undecided. |
 
-There is no confirmed date for signed-in Commerce order retrieval in Trips, the three HTTPS registrations or joint verification of the agreed payment revision and return URLs. The 20 December demo uses fixtures only.
+There is no confirmed date for signed-in Commerce order retrieval in Trips, the three HTTPS registrations or joint verification of the agreed payment revision and return URLs. Verification here uses fixtures only and sets no delivery date.
 
 ## Verification and release
 

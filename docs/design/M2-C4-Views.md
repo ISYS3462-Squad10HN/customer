@@ -59,7 +59,7 @@ flowchart TB
 
 | External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
 |---|---|---|---|---|
-| Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
+| Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Squad10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
 | Shared PMS | Participating squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes, review statistics and proposed public reviews | Discovery, Commerce, Reviews | Shared contract tracked in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
 | Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |
@@ -137,8 +137,8 @@ flowchart TB
   NOTI -->|"Optional transient fan-out/cache · Redis"| NRED
   RV -->|"Store, archive and aggregate reviews · JDBC"| RVD
   PP -->|"Exchange portal requests and outcomes · Kafka"| K
-  K -->|"Discovery catalogue, Commerce booking requests and proposed summary and public review exchange · Kafka"| PMS
-  PMS -->|"Catalogue and booking replies and outcomes · Kafka"| K
+  K -->|"Catalogue and booking requests, proposed summary and public review replies · Kafka"| PMS
+  PMS -->|"Catalogue replies, booking outcomes and proposed requests to source CPs · Kafka"| K
   PMS -->|"Relay owner booking requests · Kafka"| OK
   OK -->|"Deliver booking requests · Kafka"| OPP
   OPP -->|"Owner replies and outcomes · Kafka"| OK
@@ -395,7 +395,7 @@ flowchart TB
 | ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
 | StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
 
-For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. Commerce routes confirmations and cancellations to Notification. Reception handles stay-specific contact under [the owner's guest-data rules](M2-PMS-Integration.md#guest-data-and-notifications). See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
+For partner stays Discovery reads PMS listings. Commerce uses the owning PP through Booking Relay, with each portal on its squad broker. Commerce routes confirmations and cancellations to Notification. Squad 9 proposes direct reception contact for stay issues under [its draft guest-data rules](M2-PMS-Integration.md#guest-data-and-notifications). See [decision status and order recovery](M2-PMS-Integration.md#commerce-trips-and-reviews).
 
 ## Backend 2: Regional Engagement service
 
@@ -555,7 +555,7 @@ flowchart TB
   SS & RS -->|"Route partner browse and details to the published catalogue"| PMA
   PPA -->|"Send local search criteria including the requested stay · Kafka"| PP
   PP -->|"Return correlated stay-aware results and local details · Kafka"| PPA
-  PMA -->|"Send city, ALL or ANY, or room list with optional branch ID · Kafka"| PMS
+  PMA -->|"Request cities, providers, rooms or details. Optional branch filter on room lists only · Kafka"| PMS
   PMS -->|"Return matching branches, addresses, catalogue stock, base prices and owner IDs · Kafka"| PMA
   PPA & PMA -->|"Resolve typed response or source error to waiting application call"| SS & RS
   SS -->|"Coalesce/cache results when source freshness allows"| CP
@@ -603,7 +603,7 @@ flowchart TB
   PA -->|"Delegate requested provider scope"| RS
   PA -->|"Return correlated stats, or retryable failure if a required shard is unavailable · Kafka"| PP
   PMS -->|"Proposed summary or public review request · Kafka"| PMA
-  PMA -->|"Delegate proposed rating scope"| RS
+  PMA -->|"Request proposed rating summaries"| RS
   PMA -->|"Request eligible public reviews for one provider"| RW
   PMA -->|"Return summary or proposed public review page · Kafka"| PMS
   RS -->|"Route by providerId and aggregate only the required shards"| RV

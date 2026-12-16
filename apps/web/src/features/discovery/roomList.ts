@@ -156,7 +156,10 @@ function isRoom(value: unknown): value is Room {
 
 function inMarket(room: Room, params: URLSearchParams, branchId?: string) {
   const code = params.get('cityCode') ?? '';
-  const owner = marketFor(code)?.sourceSquadId;
+  const market = marketFor(code);
+  if (!market || (room.cityCode !== undefined && room.cityCode !== code))
+    return false;
+  const owner = market.sourceSquadId;
   if (!owner) return !branchId && room.sourceSquadId == null;
   return (
     room.stockBasis === 'CATALOGUE' &&

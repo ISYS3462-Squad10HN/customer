@@ -209,6 +209,41 @@ test.each([
     kind: 'unavailable',
   });
 });
+test('an unregistered city cannot supply a provider or a room without partner identity', async () => {
+  const code = 'VN-HAN';
+  const legacy = {
+    ...provider,
+    cityCode: code,
+    city: 'Hanoi',
+    branches: undefined,
+  };
+  const unscoped = { ...room, cityCode: code, sourceSquadId: undefined };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ items: [legacy], nextCursor: null, hasMore: false }),
+      )
+      .mockResolvedValueOnce(Response.json(unscoped))
+      .mockResolvedValueOnce(Response.json(unscoped)),
+  );
+  expect(
+    (
+      await fetchProviderSearch(
+        'city=Hanoi&country=VN&cityCode=' + code,
+        signal,
+      )
+    ).kind,
+  ).toBe('unavailable');
+  for (const city of [code, 'JP-TYO']) {
+    const url = '/api' + path + '/' + roomId + '?cityCode=' + city;
+    expect((await fetchRoomDetail(url, roomId, signal)).kind).toBe(
+      'unavailable',
+    );
+  }
+});
+
 test('list pages keep the filter. A new detail read checks the branch without sending the filter to API-05', async () => {
   const selection = parseRoomDetailHref(path + '/' + roomId + scope)!;
   const list = roomListApiUrl(providerId, selection.criteria);

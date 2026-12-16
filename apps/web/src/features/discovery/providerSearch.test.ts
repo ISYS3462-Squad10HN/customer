@@ -92,16 +92,23 @@ test.each([
 test('accepts catalogue counts without treating them as stay availability', async () => {
   const catalogue = {
     providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
-    providerName: 'Hanoi Lotus Hotel',
+    providerName: 'Da Nang Lotus Hotel',
     category: 'HOTEL',
-    city: 'Hanoi',
+    city: 'Da Nang',
     country: 'VN',
-    cityCode: 'VN-HAN',
+    cityCode: 'VN-DAD',
     offeredRoomTypes: ['DOUBLE_BED'],
     stockBasis: 'CATALOGUE',
     listedRoomCount: 4,
     startingPricePerNight: 50,
     sourceSquadId: 'SQUAD-9',
+    branches: [
+      {
+        branchId: '5a785cec-ee98-448e-8867-7db1ac79906b',
+        name: 'River House',
+        address: '12 Bạch Đằng, Hải Châu, Đà Nẵng',
+      },
+    ],
   };
   const page = { nextCursor: null, hasMore: false };
   vi.stubGlobal(
@@ -120,7 +127,7 @@ test('accepts catalogue counts without treating them as stay availability', asyn
       ),
   );
   const signal = new AbortController().signal;
-  const query = 'city=Hanoi&country=VN&cityCode=VN-HAN';
+  const query = 'city=Da+Nang&country=VN&cityCode=VN-DAD';
   expect(await fetchProviderSearch(query, signal)).toEqual({
     kind: 'results',
     providers: [catalogue],
