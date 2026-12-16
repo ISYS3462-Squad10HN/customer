@@ -78,6 +78,19 @@ test.each(['/', '/account', '/missing'])(
 );
 
 test.each([
+  ['/', '/search', 'location'],
+  ['/search', '/search', 'page'],
+  ['/trips/order-2', '/trips', 'location'],
+  ['/account/profile', '/account/profile', 'page'],
+])('marks one footer destination for %s', (href, destination, current) => {
+  const page = new DOMParser().parseFromString(renderPage(href), 'text/html');
+  const active = page.querySelectorAll('footer a[aria-current]');
+  expect(active).toHaveLength(1);
+  expect(active[0]?.getAttribute('href')).toBe(destination);
+  expect(active[0]?.getAttribute('aria-current')).toBe(current);
+});
+
+test.each([
   ['/privacy', 'Privacy Policy', 'Clearing browser data'],
   ['/terms', 'Terms of Service', 'Exploring the demo'],
 ])('%s is public and has a current footer link', (href, title, section) => {

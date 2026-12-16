@@ -16,6 +16,7 @@ import {
   signInHref,
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
+import { FooterCoast } from '../shared/ui/FooterCoast';
 import { PrivacyPolicy } from './PrivacyPolicy';
 import { TermsOfService } from './TermsOfService';
 import './portal-notice.css';
@@ -250,12 +251,25 @@ const footerGroups = [
   ],
 ] as const;
 
-function PortalFooter({ pathname }: { pathname?: string }) {
+function PortalFooter({
+  pathname,
+  route,
+}: {
+  pathname?: string;
+  route?: PortalRoute;
+}) {
+  const current = footerGroups.some(([, links]) =>
+    links.some(([, href]) => href === pathname),
+  )
+    ? undefined
+    : primaryNavigation.find((item) => item.id === route?.section)?.href;
   function link(label: string, href: string) {
     return (
       <a
         href={href}
-        aria-current={pathname === href ? 'page' : undefined}
+        aria-current={
+          pathname === href ? 'page' : current === href ? 'location' : undefined
+        }
         onClick={(event) => followPortalLink(event, href)}
       >
         {label}
@@ -263,14 +277,19 @@ function PortalFooter({ pathname }: { pathname?: string }) {
     );
   }
   return (
-    <footer className="portal-footer">
+    <footer className="portal-footer rs-stay">
       <nav className="portal-bar" aria-label="Footer">
         <div className="portal-footer__intro">
           <PortalBrand />
-          <p>Find your next stay in Japan or South Korea.</p>
+          <FooterCoast />
         </div>
         {footerGroups.map(([heading, links]) => (
-          <div key={heading}>
+          <div
+            key={heading}
+            className={
+              heading === 'Account' ? 'portal-footer__account' : undefined
+            }
+          >
             <h2>{heading}</h2>
             <ul>
               {links.map(([label, href]) => (
@@ -360,7 +379,7 @@ export function PortalLayout({
           requestFocus={requestFocus}
         />
       </main>
-      <PortalFooter pathname={pathname} />
+      <PortalFooter pathname={pathname} route={route} />
     </div>
   );
 }
