@@ -313,6 +313,14 @@ jobs:
           address=$(docker port "$container" 8080/tcp)
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://$address/healthz"
           curl --fail --silent "http://$address/" | grep -F '<title>RoomScanner | Customer Portal</title>'
+          while IFS= read -r -d '' file; do
+            asset=${file#./apps/web/dist}
+            curl --fail --silent --show-error "http://$address$asset" -o /dev/null
+          done < <(find apps/web/dist -type f \( -name '*.png' -o -name '*.webp' \) -print0)
+          docker exec "$container" sh -ec '
+            test "$(id -u)" = 101
+            test -z "$(find /usr/share/nginx/html -type f \( -name "*.png" -o -name "*.webp" \) ! -perm -004 -print -quit)"
+          '
       - name: Upload web image
         if: needs.plan.outputs.web == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
