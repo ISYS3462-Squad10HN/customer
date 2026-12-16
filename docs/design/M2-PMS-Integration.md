@@ -8,7 +8,7 @@ Use this design with the [M2 C4 views](M2-C4-Views.md). The M1 diagrams, data mo
 
 | Scope | Decision and implementation boundary |
 |---|---|
-| Partner search | Team 19 reviewed [PMS Part 1 at `1113f6e`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/1113f6ec6c70b1bb52266136b9e78f6dc9aebca1/technical-documents/pms-contract/01-search-operations.md). Team 17's response 86 reports agreement on addresses, branch filtering and reading past withdrawn results. These additions still need the separate Part 1 revision and joint tests. |
+| Partner search | Team 19 approved the Customer Portal scope of [PMS Part 1 at `1113f6e`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/1113f6ec6c70b1bb52266136b9e78f6dc9aebca1/technical-documents/pms-contract/01-search-operations.md). Team 17's response 86 reports agreement on addresses, branch filtering and reading past withdrawn results. These additions still need the separate Part 1 revision and joint tests. |
 | Running code | The Discovery port, HTTP mapping and web views exercise the branch flow below with fixtures. Only the test application supplies a partner catalogue. A missing binding fails closed. No live partner market or payment is enabled by this change. |
 | Payments | [Merged PMS booking decision](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/2da90ae1b85894d9a228fd692540a812fa710192/technical-documents/pms-contract/02-booking-operations.md#L89-L94) selects `OWNER_COLLECTED`. [Part 4 at `260aa85`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/260aa85a155605ecbfd1d6f86a9445472d6efda6/technical-documents/pms-contract/04-payment-operations.md) remains under review. Search changes can proceed independently. |
 
@@ -38,7 +38,7 @@ Local PP keeps the existing CP capture, release, refund and reversal workflow. F
 
 ### Partner checkout and recovery
 
-**Design for review, checkout disabled.** These rules follow [Booking Relay](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/260aa85a155605ecbfd1d6f86a9445472d6efda6/technical-documents/pms-contract/02-booking-operations.md#L217-L378) and [payment](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/260aa85a155605ecbfd1d6f86a9445472d6efda6/technical-documents/pms-contract/04-payment-operations.md#L43-L121) in the open PMS #16 proposal.
+**Design for review, checkout disabled.** Team 19 proposes these rules for [Booking Relay](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/260aa85a155605ecbfd1d6f86a9445472d6efda6/technical-documents/pms-contract/02-booking-operations.md#L217-L378) and [payment](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/260aa85a155605ecbfd1d6f86a9445472d6efda6/technical-documents/pms-contract/04-payment-operations.md#L43-L121) in the open PMS #16 proposal.
 
 1. **Quote.** Commerce assigns a fresh UUID `orderId` for each new quote. Send the owner squad, room, stay, quantity, `guests.adults` (at least one), `guests.children` (zero or more) and both return URLs. Omit membership and guest identity. Require one owner payment session and link per successful quote. The owner checks availability without holding rooms. Show seller, stay, quantity, total, currency, expiry and unchanged cancellation terms. Require acceptance of each quote before sending the customer to the exact HTTPS `paymentUrl` on the owner's approved domain for that environment.
 2. **Return.** Restore the signed-in customer's order. Only `successUrl` can trigger creation. `cancelUrl` neither creates nor cancels a booking. Neither return proves payment. The owner verifies payment with its gateway and checks for unused payments even without a return. Keep the accepted `orderId`, `quoteId`, stay, room, quantity and guests. The create's payment object carries only `mode` and the unchanged `paymentSessionId`. Send only `fullName`, `email`, `phone` and `countryCode` in the create’s `customer` object. Never send a customer ID or credentials through PMS. The guest name does not bind the quote.
@@ -82,6 +82,16 @@ A source reporting a null average and zero reviews means “No reviews yet”. S
 
 **Proposal only.** Team 19 suggests refreshing summaries on demand when missing or older than ten minutes. During an outage, the proposal allows a labelled stale result for up to 24 hours with its original `asOf`. Neither limit is agreed.
 
+### Open payment review cases
+
+[Team 19 requested changes to PMS #16 at `260aa85`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16#pullrequestreview-6370235730). These are proposed acceptance tests for conflicting draft rules. They remain open.
+
+| Test | Expected result for Team 19 |
+|---|---|
+| Restart the same owner while O1 may still be payable and its record cannot be read. Retry O2. | No ordinary quote or new session on a missing record. Only after verified closure of the unpaid attempt may retries return one replacement session. A change of owner does not resolve an unknown payment. |
+| Cancel a confirmed Squad 4 stay after check-in but before checkout when the quoted policy forbids it. | Refusal with no refund. The checkout date alone cannot guarantee cancellation. |
+| Submit a create with another order's payment session. | Reject the identity mismatch without creating, closing a key or refunding. Check `requestingSquadCode`, `orderId`, `quoteId` and `paymentSessionId` together. Only a correctly matched, verified payment can enter owner recovery. |
+
 ### Team 19 readiness for proposed Part 4
 
 | Item | Status and evidence needed |
@@ -97,4 +107,4 @@ There is no confirmed date for signed-in Commerce order retrieval in Trips, the 
 
 Run the Discovery Maven verification and web lint, coverage and build. For an isolated demo use the test-classpath `FixtureDiscoveryApplication` on loopback and set `WEB_DISCOVERY_FIXTURE_TARGET` to its origin for Vite development. Search **Da Nang**, select **Any term** and enter **Sơn Trà**. Only Beach House should remain. Load another room, open it, reload and go back. The address must remain **24 Võ Nguyên Giáp, Sơn Trà, Đà Nẵng** on both pages. Repeat with **All filters** to confirm the address alone does not match.
 
-Before enabling a real source, pin the new Part 1 and browser revisions, verify the city list and bind the catalogue to the squad broker with SASL/SCRAM over TLS and topic permissions, then run the same checks against the partner. Include an all-withdrawn page with a later eligible item, all remaining items withdrawn, expiry after ten minutes, cross-city and mismatched branch replies, and an unavailable source. Also check all seven PMS amenities, owner image URLs, UUIDs and distinct handling of invalid cursors and other bad requests. These checks remain open. Verify production routing separately. Disable the partner market on rollback, without redirecting it to local PP.
+Before enabling a real source, pin the new Part 1 and browser revisions, verify the city list and bind the catalogue to the squad broker with SASL/SCRAM over TLS and topic permissions, then run the same checks against the partner. Include an all-withdrawn page with a later eligible item, all remaining items withdrawn, expiry after ten minutes, cross-city and mismatched branch replies, and an unavailable source. Also check all seven PMS amenities, owner image URLs, UUIDs and distinct handling of invalid cursors and other bad requests. These checks remain open. Confirm the participating PPs and verify production routing separately. Disable the partner market on rollback, without redirecting it to local PP.
