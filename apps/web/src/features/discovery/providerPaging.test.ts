@@ -1,102 +1,161 @@
-import { expect, test } from 'vitest';
-import { providerPaging, startProviderPaging } from './providerPaging';
-import type { ProviderPaging } from './providerPaging';
-import type { ProviderResult, ProviderSearchOutcome } from './providerSearch';
+// @vitest-environment jsdom
+import { act, createElement, useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { useProviderPaging } from './providerPaging';
 
-const result = (id: string): ProviderResult => ({
-  providerId: id,
-  providerName: id,
-  category: 'HOTEL',
-  totalAvailableRooms: 2,
-  startingPricePerNight: 58,
-});
-const page = (
-  ids: string[],
-  nextCursor: string | null,
-): ProviderSearchOutcome => ({
-  kind: 'results',
-  providers: ids.map(result),
-  nextCursor,
-});
-
-function finish(state: ProviderPaging, outcome: ProviderSearchOutcome) {
-  if (!state.request) throw new Error('Expected a pending request');
-  return providerPaging(state, {
-    type: 'reply',
-    request: state.request,
-    outcome,
+const load = vi.fn<typeof fetch>();
+const page = (ids: string[], nextCursor: string | null) =>
+  Response.json({
+    items: ids.map((providerId) => ({
+      providerId,
+      providerName: providerId,
+      category: 'HOTEL',
+      stockBasis: 'STAY_AVAILABILITY',
+      totalAvailableRooms: 2,
+      startingPricePerNight: 58,
+    })),
+    nextCursor,
+    hasMore: nextCursor !== null,
   });
+let root: ReturnType<typeof createRoot>;
+let current: ReturnType<typeof useProviderPaging>;
+function Consumer({ query }: { query: string }) {
+  const result = useProviderPaging(query);
+  useEffect(() => {
+    current = result;
+  }, [result]);
+  return null;
 }
+async function render(query = 'city=Tokyo') {
+  await act(() => root.render(createElement(Consumer, { query })));
+}
+beforeEach(() => {
+  root = createRoot(document.createElement('div'));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', load.mockReset());
+});
+afterEach(() => {
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
 
-test('appends a page without duplicates, keeps order and stops at the end', () => {
-  const first = finish(startProviderPaging(), page(['A', 'B'], 'page-two'));
-  const pending = providerPaging(first, { type: 'more' });
-  expect(pending.request?.cursor).toBe('page-two');
-  expect(providerPaging(pending, { type: 'more' })).toBe(pending);
-  const last = finish(pending, page(['B', 'C', 'C'], null));
-  expect(last.view).toMatchObject({
-    providers: ['A', 'B', 'C'].map(result),
+test('appends once in order, deduplicates, and stops at the last cursor', async () => {
+  load
+    .mockResolvedValueOnce(page(['A', 'B'], 'two'))
+    .mockResolvedValueOnce(page(['B', 'C', 'C'], null));
+  await render();
+  await act(() => {
+    current.loadMore();
+    current.loadMore();
+  });
+  expect(current.view).toMatchObject({
+    kind: 'results',
+    providers: [{ providerId: 'A' }, { providerId: 'B' }, { providerId: 'C' }],
     focusAfterAppend: 'C',
     nextCursor: null,
   });
-  expect(providerPaging(last, { type: 'more' })).toBe(last);
+  await act(() => current.loadMore());
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
-test('starts a changed search at page one and ignores a reply from its predecessor', () => {
-  const old = providerPaging(
-    finish(startProviderPaging(), page(['A'], 'old')),
-    { type: 'more' },
-  );
-  expect(old.request?.cursor).toBe('old');
-  if (!old.request) throw new Error('Expected an old continuation');
-  const fresh = startProviderPaging();
-  expect(fresh).toEqual({
-    view: { kind: 'loading' },
-    request: { cursor: null },
+test('changing the market cancels an old continuation and ignores a late reply', async () => {
+  let resolveOld!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    resolveOld = resolve;
   });
-  expect(
-    providerPaging(fresh, {
-      type: 'reply',
-      request: old.request,
-      outcome: page(['B'], null),
-    }),
-  ).toBe(fresh);
-  expect(finish(fresh, page(['C'], null)).view).toMatchObject({
-    providers: [result('C')],
+  load
+    .mockResolvedValueOnce(page(['Tokyo'], 'a+/='))
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(page(['Seoul'], null));
+  await render();
+  await act(() => current.loadMore());
+  expect(current.loadingMore).toBe(true);
+  expect(load.mock.calls[1]?.[0]).toContain('cursor=a%2B%2F%3D');
+  await render('city=Seoul');
+  expect(load.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  expect(load.mock.calls[2]?.[0]).toBe('/api/providers/search?city=Seoul');
+  await act(() => resolveOld(page(['Old'], null)));
+  expect(current.view).toMatchObject({
+    providers: [{ providerId: 'Seoul' }],
     nextCursor: null,
   });
 });
 
-test('preserves the list on an outage and retries the same cursor', () => {
-  const pending = providerPaging(
-    finish(startProviderPaging(), page(['A'], 'next')),
-    { type: 'more' },
-  );
-  const failed = finish(pending, { kind: 'unavailable' });
-  expect(failed.view).toMatchObject({
-    providers: [result('A')],
+test('preserves the visible results and retries the exact unavailable page', async () => {
+  load
+    .mockResolvedValueOnce(page(['A'], 'next'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(page(['B'], null));
+  await render();
+  await act(() => current.loadMore());
+  expect(current.view).toMatchObject({
+    providers: [{ providerId: 'A' }],
+    pages: 1,
     continuation: 'failed',
+    nextCursor: 'next',
   });
-  expect(providerPaging(failed, { type: 'more' }).request?.cursor).toBe('next');
-  expect(finish(startProviderPaging(), { kind: 'unavailable' }).view).toEqual({
-    kind: 'unavailable',
+  await act(() => current.loadMore());
+  expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[1]?.[0]);
+  expect(current.view).toMatchObject({
+    continuation: 'ready',
+    pages: 2,
+    focusAfterAppend: 'B',
   });
 });
 
-test('requires a restart after a rejected or non-advancing cursor', () => {
-  const pending = providerPaging(
-    finish(startProviderPaging(), page(['A'], 'next')),
-    { type: 'more' },
-  );
-  for (const outcome of [{ kind: 'invalid' } as const, page(['A'], 'next')]) {
-    const expired = finish(pending, outcome);
-    expect(expired.view).toMatchObject({
-      providers: [result('A')],
+test('counts completed pages for Back navigation and resets depth for a new market', async () => {
+  load
+    .mockResolvedValueOnce(page(['A'], 'two'))
+    .mockResolvedValueOnce(page(['A', 'B'], 'three'))
+    .mockResolvedValueOnce(page(['C'], null))
+    .mockResolvedValueOnce(page(['D'], null));
+  await render();
+  expect(current.view).toMatchObject({ pages: 1 });
+  await act(() => current.loadMore());
+  expect(current.view).toMatchObject({ pages: 2 });
+  await act(() => current.loadMore());
+  expect(current.view).toMatchObject({ pages: 3, nextCursor: null });
+  await render('city=Seoul');
+  expect(current.view).toMatchObject({
+    pages: 1,
+    providers: [{ providerId: 'D' }],
+  });
+});
+
+test.each(['rejected', 'repeated', 'no progress'])(
+  'restarts after a %s continuation',
+  async (reason) => {
+    const failed =
+      reason === 'rejected'
+        ? new Response(null, { status: 400 })
+        : reason === 'repeated'
+          ? page(['B'], 'next')
+          : page(['A'], 'different');
+    load
+      .mockResolvedValueOnce(page(['A'], 'next'))
+      .mockResolvedValueOnce(failed)
+      .mockResolvedValueOnce(page([], null));
+    await render();
+    await act(() => current.loadMore());
+    expect(current.view).toMatchObject({
+      providers: [{ providerId: 'A' }],
       continuation: 'expired',
     });
-    expect(providerPaging(expired, { type: 'more' })).toBe(expired);
-    expect(providerPaging(expired, { type: 'restart' })).toEqual(
-      startProviderPaging(),
-    );
-  }
+    await act(() => current.loadMore());
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(() => current.retry());
+    expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[0]?.[0]);
+    expect(current.view).toMatchObject({ kind: 'results', providers: [] });
+  },
+);
+
+test('distinguishes a first-page outage from an empty search', async () => {
+  load
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(page([], null));
+  await render();
+  expect(current.view).toEqual({ kind: 'unavailable' });
+  await act(() => current.retry());
+  expect(current.view).toMatchObject({ kind: 'results', providers: [] });
 });

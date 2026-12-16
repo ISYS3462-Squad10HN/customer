@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
@@ -7,9 +7,8 @@ import { providerRoomsHref } from './roomList';
 import { featuredCities, marketFor } from './destinations';
 import { searchHref, searchParams } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
-import { watchProviderSearch } from './providerSearch';
 import type { ProviderResult } from './providerSearch';
-import { providerPaging, startProviderPaging } from './providerPaging';
+import { useProviderPaging } from './providerPaging';
 import type { SearchView } from './providerPaging';
 
 const prices = new Intl.NumberFormat('en-US', {
@@ -348,19 +347,7 @@ function RoomListLink({
 
 export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
   const query = searchParams(criteria).toString();
-  const [{ view, request }, dispatch] = useReducer(
-    providerPaging,
-    undefined,
-    startProviderPaging,
-  );
-  useEffect(() => {
-    if (!request) return;
-    return watchProviderSearch(
-      query,
-      (outcome) => dispatch({ type: 'reply', request, outcome }),
-      request.cursor,
-    );
-  }, [query, request]);
+  const { view, retry, loadMore, loadingMore } = useProviderPaging(query);
 
   if (
     view.kind === 'results' &&
@@ -397,9 +384,9 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
     <ProviderSearchFeedback
       state={view}
       stay={criteria}
-      retry={() => dispatch({ type: 'restart' })}
-      loadMore={() => dispatch({ type: 'more' })}
-      loadingMore={request?.cursor != null}
+      retry={retry}
+      loadMore={loadMore}
+      loadingMore={loadingMore}
     />
   );
 }

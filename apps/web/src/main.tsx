@@ -1,35 +1,30 @@
-import { StrictMode, useSyncExternalStore } from 'react';
+import { StrictMode, useMemo, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './app/App';
-import type { PortalPages } from './app/App';
-import { ProviderRoomsPage } from './features/discovery/ProviderRoomsPage';
-import { RoomDetailsPage } from './features/discovery/RoomDetailsPage';
+import { CustomerPortal } from './app/CustomerPortal';
+import type { Session } from './app/CustomerPortal';
 import {
-  DiscoveryHome,
-  DiscoverySearch,
-} from './features/discovery/SearchPages';
-import { ActivatePage } from './features/registration/ActivatePage';
-import { RegisterPage } from './features/registration/RegisterPage';
-import { portalSession } from './features/sign-in/session';
-import { SignInPage } from './features/sign-in/SignInPage';
+  createAuthenticatedGet,
+  portalSession,
+} from './features/sign-in/session';
+import { createBookingService } from './features/trips/services/bookingService';
 import './app/styles.css';
 
-const pages: PortalPages = {
-  home: DiscoveryHome,
-  search: DiscoverySearch,
-  providerRooms: ProviderRoomsPage,
-  room: RoomDetailsPage,
-  register: RegisterPage,
-  activate: ActivatePage,
-  signIn: SignInPage,
-};
+const bookings = createBookingService(createAuthenticatedGet(portalSession));
 
 function Portal() {
   const session = useSyncExternalStore(
     portalSession.subscribe,
     portalSession.getSession,
   );
-  return <App pages={pages} session={session} />;
+  const key = portalSession.getSessionKey();
+  const login = useMemo<Session>(
+    () =>
+      session.status === 'signed-in'
+        ? { ...session, sessionKey: key ?? 'signed-in', bookings }
+        : session,
+    [session, key],
+  );
+  return <CustomerPortal session={login} />;
 }
 
 const root = document.getElementById('root');
