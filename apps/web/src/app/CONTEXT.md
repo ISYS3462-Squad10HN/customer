@@ -18,6 +18,14 @@ Run the web build and verify the rendered page and its accessible landmark.
 
 ## Shared portal routes (#173)
 
+`CustomerPortal.tsx` registers Discovery, Trips, order details and Inbox in the shared shell. Add future feature pages to its route map. The production entry stays signed out until #14 supplies a verified session, a non-secret per-login key and a stable authenticated booking service. Replace the key when the login changes. Pass only event suggestions authorized for that login. Missing data shows an unavailable message and an empty array shows the empty state. Booking updates remain under #28.
+
+For a local integration check, run `npm run dev -- --config examples/portal/vite.config.ts --host 127.0.0.1 --port 5188 --strictPort` from `apps/web`. This separate development entry uses synthetic accounts, orders and suggestions with no live API proxy.
+
+1. Visit `/trips` as Guest, follow Sign in and switch the fixture to Premium. Open an order and use Back to return to Trips.
+2. Open Inbox and press Enter on the Seoul link. Check that Search retains `country=KR&cityCode=KR-SEL` and that Back returns to the Inbox. The fixture deliberately returns no matching rooms.
+3. Switch to Member to hide Premium content, then to Guest to verify protected routes. Check at 320, 360 and 1280 px. Reload resets the example to Guest.
+
 `PortalLayout` renders the header, main landmark and one footer. Both bars share the RoomScanner Home link and the five destinations from `primaryNavigation`. Keep feature-specific links and role checks inside their routes. Pages should not add a second portal footer.
 
 The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/customer/pull/175) describe the screen owners and handoffs. `routes.ts` contains the browser path, selected navigation group and access rule for each page.
