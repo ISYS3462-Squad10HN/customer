@@ -106,7 +106,8 @@ test('accepts catalogue counts without treating them as stay availability', asyn
   const page = { nextCursor: null, hasMore: false };
   vi.stubGlobal(
     'fetch',
-    vi.fn()
+    vi
+      .fn()
       .mockResolvedValueOnce(Response.json({ ...page, items: [catalogue] }))
       .mockResolvedValueOnce(
         Response.json({
