@@ -262,6 +262,19 @@ export function roomCheckoutHref({
   return `/checkout?${params}`;
 }
 
+export function checkoutSelection(href: string) {
+  const params = new URL(href, 'https://roomscanner.invalid').searchParams;
+  if (['providerId', 'roomId'].some((key) => params.getAll(key).length !== 1))
+    return;
+  const providerId = params.get('providerId')!,
+    roomId = params.get('roomId')!;
+  if (!roomResourceId.test(providerId) || !roomResourceId.test(roomId)) return;
+  const criteria = parseRoomStay(params);
+  if (criteria && roomCheckoutHref({ providerId, roomId, criteria }))
+    return { providerId, roomId, criteria };
+  return undefined;
+}
+
 export function watchRoomSelection(
   { providerId, roomId, criteria }: RoomSelection,
   onDetail: (outcome: RoomDetailOutcome) => void,
