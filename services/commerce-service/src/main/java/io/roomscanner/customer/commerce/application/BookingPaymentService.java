@@ -1,0 +1,202 @@
+package io.roomscanner.customer.commerce.application;
+
+import io.roomscanner.customer.commerce.CommerceError;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+@Profile("commerce-demo")
+public class BookingPaymentService {
+  private final JdbcTemplate jdbc;
+  private final TransactionTemplate tx;
+  private final PaymentPort processor;
+  private final CommerceOutbox outbox;
+  private final Clock clock;
+
+  public BookingPaymentService(
+      JdbcTemplate jdbc,
+      TransactionTemplate tx,
+      PaymentPort processor,
+      CommerceOutbox outbox,
+      Clock clock) {
+    this.jdbc = jdbc;
+    this.tx = tx;
+    this.processor = processor;
+    this.outbox = outbox;
+    this.clock = clock;
+  }
+
+  private record Amount(String currency, long minor) {}
+
+  /** Commit the send claim first. A lost response can be reconciled, never resubmitted. */
+  public void capture(UUID paymentId, String token) {
+    var claim =
+        jdbc.query(
+            """
+      update commerce_payment set capture_started_at=?, processor_account=?
+      where id=? and purpose='BOOKING' and status='PROCESSING' and capture_started_at is null
+      returning currency,amount_minor
+      """,
+            (r, n) -> new Amount(r.getString(1), r.getLong(2)),
+            Timestamp.from(clock.instant()),
+            processor.account(),
+            paymentId);
+    if (claim.isEmpty()) return;
+    Amount amount = claim.getFirst();
+    PaymentPort.Result result;
+    try {
+      result = processor.capture(paymentId, token, amount.currency(), amount.minor());
+    } catch (RuntimeException unavailable) {
+      // The external operation may have succeeded. Keep the persisted attempt processing.
+      return;
+    }
+    confirm(paymentId, result);
+    if (isDecline(result)
+        && "FAILED"
+            .equals(
+                jdbc.queryForObject(
+                    "select status from commerce_payment where id=?", String.class, paymentId))) {
+      throw new CommerceError(
+          402, "PAYMENT_DECLINED", "The payment was declined. Check the payment method.");
+    }
+  }
+
+  private static boolean isDecline(PaymentPort.Result r) {
+    return "DECLINED".equals(r.status()) || "FAILED".equals(r.status());
+  }
+
+  public void confirm(UUID paymentId, PaymentPort.Result result) {
+    try {
+      tx.executeWithoutResult(ignored -> apply(paymentId, result));
+    } catch (DuplicateKeyException duplicate) {
+      throw mismatch();
+    }
+  }
+
+  private void apply(UUID paymentId, PaymentPort.Result result) {
+    var rows = jdbc.queryForList("select * from commerce_payment where id=? for update", paymentId);
+    if (rows.isEmpty()) throw missing();
+    var row = rows.getFirst();
+    if (result == null
+        || !processor.account().equals(result.account())
+        || row.get("processor_account") != null
+            && !row.get("processor_account").equals(result.account())
+        || !row.get("currency").equals(result.currency())
+        || !row.get("amount_minor").equals(result.amountMinor())
+        || row.get("provider_reference") != null
+            && !Objects.equals(row.get("provider_reference"), result.reference())) throw mismatch();
+    String status = (String) row.get("status");
+    if (!status.equals("PROCESSING") && !status.equals("REQUIRES_ACTION")) return;
+    UUID bookingId = (UUID) row.get("booking_id");
+    if (isDecline(result)) {
+      jdbc.update(
+          "update commerce_payment set status='FAILED',provider_reference=?,processor_account=? where id=?",
+          result.reference(),
+          result.account(),
+          paymentId);
+      if (bookingId != null)
+        jdbc.update("update commerce_booking set status='REJECTED' where id=?", bookingId);
+      return;
+    }
+    if ("PENDING".equals(result.status())) {
+      jdbc.update(
+          "update commerce_payment set processor_account=?,provider_reference=? where id=?",
+          result.account(),
+          result.reference(),
+          paymentId);
+      return;
+    }
+    if (!"SUCCESS".equals(result.status())
+        || result.reference() == null
+        || result.reference().isBlank()) throw mismatch();
+    var now = clock.instant();
+    var until =
+        bookingId == null
+            ? Timestamp.from(now.atZone(ZoneOffset.UTC).plusYears(1).toInstant())
+            : null;
+    jdbc.update(
+        """
+       update commerce_payment set status='CAPTURED',processor_account=?,provider_reference=?,captured_at=?,valid_until=?
+       where id=?
+       """,
+        result.account(),
+        result.reference(),
+        Timestamp.from(now),
+        until,
+        paymentId);
+    if (bookingId == null) {
+      var customer = (UUID) row.get("customer_id");
+      outbox.enqueue(
+          "MEMBERSHIP_ACTIVATED",
+          customer,
+          paymentId.toString(),
+          "{\"customerId\":\"" + customer + "\",\"validUntil\":\"" + until.toInstant() + "\"}");
+      return;
+    }
+    int changed =
+        jdbc.update(
+            """
+      update commerce_booking set status='RECONCILING_DISPATCH'
+      where id=? and payment_id=? and customer_id=? and currency=? and amount_minor=? and status='RECONCILING_PAYMENT'
+      """,
+            bookingId,
+            paymentId,
+            row.get("customer_id"),
+            result.currency(),
+            result.amountMinor());
+    if (changed != 1) throw mismatch();
+    String payload =
+        jdbc.queryForObject(
+            """
+      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'customerId',b.customer_id,
+        'quoteId',q.owner_quote_id,'providerId',b.provider_id,'roomId',b.room_id,
+        'checkInDate',b.check_in,'checkOutDate',b.check_out,'roomQuantity',b.room_quantity,
+        'adults',b.adults,'children',b.children,'membershipTier',case when q.premium then 'PREMIUM' else 'STANDARD' end,
+        'membershipValidUntil',q.membership_valid_until,
+        'payment',jsonb_build_object('paymentId',p.id,'status',p.status,'amountMinor',p.amount_minor,
+          'currency',p.currency,'providerReference',p.provider_reference,'capturedAt',p.captured_at)))::text
+      from commerce_booking b join commerce_quote q on b.quote_id=q.id join commerce_payment p on b.payment_id=p.id
+      where b.id=?
+      """,
+            String.class,
+            bookingId);
+    outbox.enqueue("BOOKING_CREATE", bookingId, bookingId.toString(), payload);
+  }
+
+  public Map<String, Object> read(UUID customer, UUID paymentId) {
+    var result =
+        jdbc.queryForList(
+            """
+      select id as "paymentId", purpose, booking_id as "bookingId",status,currency,amount_minor as "amountMinor",
+        case when refunded_at is null then 0 else amount_minor end as "refundedAmountMinor",
+        case when purpose='PREMIUM' then 100 end as "amountUsd",
+        captured_at as "capturedAt",released_at as "releasedAt",refunded_at as "refundedAt",
+        (select state from commerce_demo_processor d where d.id=commerce_payment.id
+          and d.operation='AUTHORIZE') as "demoAuthorization"
+        from commerce_payment where id=? and customer_id=?
+      """,
+            paymentId,
+            customer);
+    if (result.isEmpty()) throw missing();
+    var view = result.getFirst();
+    view.values().removeIf(Objects::isNull);
+    return view;
+  }
+
+  private static CommerceError mismatch() {
+    return new CommerceError(409, "PAYMENT_MISMATCH", "The payment details could not be verified.");
+  }
+
+  private static CommerceError missing() {
+    return new CommerceError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
+  }
+}
