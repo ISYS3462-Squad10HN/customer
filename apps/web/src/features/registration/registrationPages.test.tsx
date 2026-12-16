@@ -116,3 +116,10 @@ test.each<[ActivationState, string]>([
 ])('renders activation state %j', (state, text) => {
   expect(activation(state)).toContain(text);
 });
+
+test('links an existing customer to sign-in below the registration form', () => {
+  const markup = renderToStaticMarkup(<RegisterPage />);
+  expect(markup).toMatch(
+    /<\/form><hr class="auth__divider"\/><p class="auth__switch">Already have an account\? <a href="\/sign-in">Sign in<\/a>/,
+  );
+});

@@ -27,6 +27,16 @@ export function SignInLink({ children }: { children: ReactNode }) {
   );
 }
 
+/** Separates a form from the link to the other account page, as on common travel sites. */
+export function AuthSwitch({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <hr className="auth__divider" />
+      <p className="auth__switch">{children}</p>
+    </>
+  );
+}
+
 /** Moves to the first problem in form order, so keyboard and screen-reader users land on it. */
 export function focusFirstError(
   form: Pick<HTMLFormElement, 'elements'> | null,
@@ -143,10 +153,10 @@ export function RegistrationForm({
   }, [state]);
 
   return (
-    <section className="portal-page rs-stay">
+    <section className="portal-page rs-stay auth">
       <h1>Create account</h1>
-      <p>
-        Already registered? <SignInLink>Sign in</SignInLink>
+      <p className="auth__lead">
+        Book stays in Japan and South Korea with one RoomScanner account.
       </p>
       {/* noValidate: our messages name the exact rule, and the server repeats every check. */}
       <form
@@ -241,6 +251,9 @@ export function RegistrationForm({
           {submitting ? 'Creating your account.' : ''}
         </p>
       </form>
+      <AuthSwitch>
+        Already have an account? <SignInLink>Sign in</SignInLink>
+      </AuthSwitch>
     </section>
   );
 }
@@ -257,7 +270,7 @@ export function RegistrationCreated({
     heading.current?.focus();
   }, []);
   return (
-    <section className="portal-page rs-stay registration-result">
+    <section className="portal-page rs-stay auth registration-result">
       <h1 ref={heading} tabIndex={-1}>
         {emailSent ? 'Check your email' : 'Account created'}
       </h1>

@@ -1,29 +1,59 @@
 @import '../../shared/ui/stay.css';
 
-.rs-stay.portal-page h1 {
-  font-family: var(--rs-display);
-  font-size: clamp(2.4rem, 4.5vw, 3.4rem);
-  line-height: 1.05;
-  letter-spacing: -0.016em;
-  margin-block: var(--rs-space-6) var(--rs-space-4);
-}
-
-.rs-stay .registration {
-  display: grid;
-  gap: var(--rs-space-4);
-  max-inline-size: 34rem;
-  margin-block-start: var(--rs-space-6);
-  padding: clamp(1.25rem, 3vw, 2rem);
+/* Account pages: one narrow centred column, full-width actions and a switch link below. */
+.rs-stay.auth {
+  box-sizing: border-box;
+  inline-size: min(100%, 28rem);
+  margin-inline: auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
   background: var(--rs-color-surface);
   border: 1px solid var(--rs-line);
   border-radius: var(--rs-radius-card);
 }
 
+.rs-stay.auth h1 {
+  font-family: var(--rs-display);
+  font-size: clamp(2rem, 4vw, 2.6rem);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.012em;
+  margin-block: 0 var(--rs-space-2);
+}
+
+.auth__lead {
+  margin-block: 0 var(--rs-space-6);
+  color: var(--rs-color-muted);
+}
+
 .registration {
   display: grid;
   gap: var(--rs-space-4);
-  max-inline-size: 34rem;
-  margin-block-start: var(--rs-space-6);
+}
+
+.auth .rs-button--primary {
+  inline-size: 100%;
+  min-block-size: 3rem;
+}
+
+.auth__divider {
+  margin-block: var(--rs-space-6) var(--rs-space-4);
+  border: 0;
+  border-block-start: 1px solid var(--rs-line);
+}
+
+.auth__switch {
+  margin: 0;
+  text-align: center;
+}
+
+.auth__switch a,
+.auth__link {
+  color: var(--rs-color-brand);
+  font-weight: 600;
+}
+
+.registration-result > p {
+  margin-block: 0 var(--rs-space-4);
 }
 
 .registration__field {
@@ -80,10 +110,6 @@
 .registration .rs-field[aria-invalid='true'] {
   border-color: var(--rs-color-error);
   box-shadow: inset 0 0 0 1px var(--rs-color-error);
-}
-
-.registration .rs-button {
-  justify-self: start;
 }
 
 .registration .rs-button[aria-disabled='true'],
