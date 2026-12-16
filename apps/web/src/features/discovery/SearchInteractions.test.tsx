@@ -248,27 +248,135 @@ test('mobile cancellation discards the draft and returns to the applied filters'
   expect(navigate).not.toHaveBeenCalled();
 });
 
-test('loading more appends and focuses the next provider, changing filters resets paging', async () => {
-  const page = (providerName: string, nextCursor: string | null) =>
-    Response.json({
-      items: [
-        {
-          providerName,
-          providerId: providerName,
-          category: 'HOTEL',
-          stockBasis: 'STAY_AVAILABILITY',
-          totalAvailableRooms: 1,
-          startingPricePerNight: 55,
-        },
-      ],
-      nextCursor,
-      hasMore: !!nextCursor,
+test('a missing sample photo keeps the provider and room link usable', async () => {
+  vi.stubEnv('DISCOVERY_FIXTURES', 'true');
+  try {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        items: [
+          {
+            providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
+            providerName: 'Tokyo Bay Hotel',
+            category: 'HOTEL',
+            stockBasis: 'STAY_AVAILABILITY',
+            totalAvailableRooms: 4,
+            startingPricePerNight: 58,
+          },
+        ],
+        nextCursor: null,
+        hasMore: false,
+      }),
+    );
+    await render(stay);
+    const image = host.querySelector<HTMLImageElement>('.property-photo img')!;
+    expect(image.src).toContain('stay-2.webp');
+    await act(() => {
+      image.dispatchEvent(new Event('error'));
     });
+    expect(host.querySelector('.property-photo')).toBeNull();
+    expect(
+      host.querySelector('[aria-label="View rooms at Tokyo Bay Hotel"]'),
+    ).not.toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+const providerPage = (providerId: string, nextCursor: string | null) =>
+  Response.json({
+    items: [
+      {
+        providerId,
+        providerName: providerId,
+        category: 'HOTEL',
+        stockBasis: 'STAY_AVAILABILITY',
+        totalAvailableRooms: 1,
+        startingPricePerNight: 55,
+      },
+    ],
+    nextCursor,
+    hasMore: !!nextCursor,
+  });
+
+test('a retry saves only completed pages and Back restores the selected room link', async () => {
+  const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
+  const requests = vi
+    .mocked(fetch)
+    .mockResolvedValueOnce(providerPage('First', 'original'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(providerPage(id, 'unused'))
+    .mockResolvedValueOnce(providerPage('First', 'fresh'))
+    .mockResolvedValueOnce(providerPage(id, 'third'));
+  vi.stubGlobal('scrollBy', vi.fn());
+  history.replaceState(null, '', stay);
+  try {
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('Retry loading more');
+    expect(host.textContent).toContain('First');
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(document.activeElement?.textContent).toBe(id);
+    await click('.discovery-provider:last-child a');
+    expect(location.pathname).toBe('/providers/' + id + '/rooms');
+    await act(() => root.render(null));
+    const back = new Promise<void>((resolve) =>
+      window.addEventListener('popstate', () => resolve(), { once: true }),
+    );
+    history.back();
+    await back;
+    expect(history.state.discoveryPosition).toMatchObject({ id, pages: 2 });
+    await render(stay);
+    expect(requests.mock.calls[3]?.[0]).not.toContain('cursor');
+    expect(requests.mock.calls[4]?.[0]).toContain('cursor=fresh');
+    expect(requests).toHaveBeenCalledTimes(5);
+    expect(document.activeElement?.getAttribute('href')).toContain(id);
+  } finally {
+    history.replaceState(null, '', '/');
+  }
+});
+
+test('returning to a second-page provider uses fresh cursors and restores focus', async () => {
+  const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
+  const requests = vi.mocked(fetch);
+  requests
+    .mockResolvedValueOnce(providerPage('First', 'fresh'))
+    .mockResolvedValueOnce(providerPage(id, null));
+  const scroll = vi.fn();
+  vi.stubGlobal('scrollBy', scroll);
+  history.replaceState(
+    {
+      discoveryPosition: {
+        id,
+        pages: 2,
+        href: new URL(stay, location.origin).href,
+        top: 72,
+      },
+    },
+    '',
+    stay,
+  );
+  try {
+    await render(stay);
+    expect(requests.mock.calls[0]?.[0]).not.toContain('cursor');
+    expect(requests.mock.calls[1]?.[0]).toContain('cursor=fresh');
+    expect(document.activeElement?.getAttribute('href')).toContain(id);
+    expect(scroll).toHaveBeenCalledWith({ top: -72, behavior: 'instant' });
+    history.pushState(null, '', stay + '&q=other');
+    await render(stay + '&q=other');
+    expect(requests).toHaveBeenCalledTimes(3);
+    expect(requests.mock.calls[2]?.[0]).not.toContain('cursor');
+  } finally {
+    history.replaceState(null, '', '/');
+  }
+});
+
+test('loading more appends and focuses the next provider, changing filters resets paging', async () => {
   const fetchPage = vi.mocked(fetch);
   fetchPage
-    .mockResolvedValueOnce(page('First', 'next'))
-    .mockResolvedValueOnce(page('Second', null))
-    .mockResolvedValueOnce(page('Third', null));
+    .mockResolvedValueOnce(providerPage('First', 'next'))
+    .mockResolvedValueOnce(providerPage('Second', null))
+    .mockResolvedValueOnce(providerPage('Third', null));
   await render(stay);
   await click('.discovery-matches button');
   expect(document.activeElement?.textContent).toBe('Second');
