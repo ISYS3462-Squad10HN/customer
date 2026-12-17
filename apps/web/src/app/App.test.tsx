@@ -98,9 +98,7 @@ test.each([
       expect(brand.getAttribute('aria-label')).toBe('RoomScanner home');
       expect(brand.textContent).toBe('RoomScanner');
       const logo = brand.querySelector('img')!;
-      expect(logo.getAttribute('src')).toBe(
-        '/roomscanner-logo-transparent.png',
-      );
+      expect(logo.getAttribute('src')).toBe('/brand/wordmark-light.svg');
       expect(logo.alt).toBe('');
 
       brand.focus();

@@ -1,0 +1,123 @@
+body {
+  margin: 0;
+}
+main {
+  max-width: 880px;
+  margin: auto;
+  padding: 1.5rem 12px;
+}
+h1 {
+  font: 400 clamp(2rem, 5vw, 3.5rem)/1.1 var(--rs-display);
+  margin: 0 0 1.5rem;
+  color: #09564f;
+}
+section {
+  overflow: hidden;
+  border: 1px solid var(--rs-line);
+  border-radius: 1rem;
+  background: white;
+}
+.row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.row > div {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 1.25rem 0.25rem;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.row + .row {
+  border-top: 1px solid var(--rs-line);
+}
+.labels {
+  background: #e8f3ef;
+  color: #09564f;
+  font-weight: 650;
+}
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+.old {
+  font: bold clamp(0.68rem, 3.1vw, 1.12rem) system-ui;
+  color: #23584e;
+}
+.old span {
+  width: 32px;
+  aspect-ratio: 1;
+  background: url('/roomscanner-logo-transparent.png') center 29.55% / 190% auto
+    no-repeat;
+}
+.night {
+  background: #0a3b3e;
+  color: #eff9f5;
+}
+.night .old {
+  color: inherit;
+}
+.night .old span {
+  width: 40px;
+  background-color: #eff9f5;
+  border-radius: 30%;
+}
+@media (max-width: 450px) {
+  .night .old span,
+  .old span {
+    width: 26px;
+  }
+}
+#examples {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+  color: #09564f;
+}
+.icons,
+.scenes,
+.coast {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: 1rem 0;
+}
+.icons {
+  border-bottom: 1px solid #85bbb252;
+}
+figure {
+  text-align: center;
+  margin: 0;
+  width: 33%;
+  font-size: clamp(0.8rem, 2vw, 1rem);
+}
+figure svg {
+  max-width: 95%;
+  height: auto;
+}
+.coast {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.footer-coast {
+  width: min(90%, 360px);
+}
+@media (max-width: 490px) {
+  .scenes {
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+  figure {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .coast .footer-boat {
+    transition: transform 1.2s ease;
+  }
+  .coast:hover .footer-boat {
+    transform: translateX(18px);
+  }
+}

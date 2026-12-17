@@ -61,15 +61,8 @@ function PortalBrand() {
   return (
     <div className="portal-brand">
       <PortalLink href="/" label="RoomScanner home">
-        <span className="portal-brand__mark">
-          <img
-            src="/roomscanner-logo-transparent.png"
-            width="76"
-            height="76"
-            alt=""
-          />
-        </span>
-        RoomScanner
+        <img src="/brand/wordmark-light.svg" width="214" height="40" alt="" />
+        <span>RoomScanner</span>
       </PortalLink>
     </div>
   );
