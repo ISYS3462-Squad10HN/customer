@@ -235,17 +235,15 @@ test.each([
 ])('rejects inconsistent list metadata %o', async (bad) => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({
-          providerId: id,
-          providerName: 'Tokyo B Hotel',
-          category: 'HOTEL',
-          rooms: [room],
-          ...bad,
-        }),
-      ),
+    vi.fn().mockResolvedValue(
+      Response.json({
+        providerId: id,
+        providerName: 'Tokyo B Hotel',
+        category: 'HOTEL',
+        rooms: [room],
+        ...bad,
+      }),
+    ),
   );
   expect(
     (await fetchRoomList(apiUrl, id, new AbortController().signal)).kind,
