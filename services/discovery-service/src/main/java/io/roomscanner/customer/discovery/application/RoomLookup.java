@@ -121,6 +121,7 @@ public final class RoomLookup {
         || room.quantity() < 0
         || room.pricePerNight() == null
         || room.pricePerNight().signum() < 0
+        || room.pricePerNight().stripTrailingZeros().scale() > 2
         || room.images().stream().anyMatch(uri -> !uri.isAbsolute())) throw new InvalidReply();
     if (room.basis() == Basis.STAY_AVAILABILITY && query.arrival() == null)
       throw new InvalidReply();

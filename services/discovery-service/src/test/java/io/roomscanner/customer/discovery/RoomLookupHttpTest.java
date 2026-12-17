@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -183,5 +184,36 @@ class RoomLookupHttpTest {
     get(DETAIL + MARKET + "&roomQuantity=1", 400);
     get(LIST + "/1-2-3-4-5" + MARKET, 400);
     verifyNoInteractions(catalogue);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"12.345,503", "12.340,200", "0.00,200", "-0.01,503"})
+  void bothRoomRoutesRequireWholeCents(BigDecimal price, int status) throws Exception {
+    var item =
+        new Room(
+            ROOM,
+            null,
+            null,
+            "Twin",
+            RoomType.SINGLE_TWIN_BED,
+            Basis.CATALOGUE,
+            1,
+            price,
+            Set.of(),
+            List.of(),
+            null);
+    when(catalogue.list(any())).thenReturn(Optional.of(listing(item)));
+    when(catalogue.detail(any(), any()))
+        .thenReturn(Optional.of(new Detail("JP-TYO", PROVIDER, item)));
+    var list = get(LIST + MARKET, status);
+    var detail = get(DETAIL + MARKET, status);
+    if (status == 200) {
+      assertThat(new BigDecimal(list.path("rooms").get(0).path("pricePerNight").asText()))
+          .isEqualByComparingTo(price);
+      assertThat(new BigDecimal(detail.path("pricePerNight").asText())).isEqualByComparingTo(price);
+    } else {
+      assertThat(list.path("code").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+      assertThat(detail.path("code").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+    }
   }
 }
