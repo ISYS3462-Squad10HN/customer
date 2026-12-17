@@ -8,6 +8,8 @@ const match = {
   providerName: 'Tokyo B Hotel',
   category: 'HOTEL',
   city: 'Tokyo',
+  country: 'JP',
+  cityCode: 'JP-TYO',
   amenities: ['FREE_WIFI', 'KITCHEN'],
   offeredRoomTypes: ['DOUBLE_BED'],
   stockBasis: 'STAY_AVAILABILITY',
@@ -247,3 +249,57 @@ test('an immediately discarded effect never sends its request', async () => {
   await Promise.resolve();
   expect(request).not.toHaveBeenCalled();
 });
+
+test.each([
+  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL' },
+  { city: undefined },
+  { country: undefined },
+  { cityCode: undefined },
+  { offeredRoomTypes: undefined },
+  { offeredRoomTypes: ['INVALID'] },
+])(
+  'rejects a whole page containing an invalid market or missing room types %o',
+  async (bad) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json({
+          items: [match, { ...match, ...bad }],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      ),
+    );
+    expect(
+      await fetchProviderSearch(
+        'city=Tokyo&country=JP&cityCode=JP-TYO',
+        new AbortController().signal,
+      ),
+    ).toEqual({ kind: 'unavailable' });
+  },
+);
+
+test.each(['OTHER', undefined])(
+  'a 400 with code %s cannot reset paging from cursor details alone',
+  async (code) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            code,
+            details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    expect(
+      await fetchProviderSearch(
+        'city=Tokyo',
+        new AbortController().signal,
+        'next',
+      ),
+    ).toEqual({ kind: 'invalid' });
+  },
+);

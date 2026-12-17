@@ -1,4 +1,3 @@
-import type { FailureInfo } from './discoveryRequest';
 import { watchProviderSearch } from './providerSearch';
 import {
   appendPage,
@@ -20,10 +19,9 @@ export type SearchView =
       pages: number;
       continuation: 'ready' | 'failed' | 'expired';
       focusAfterAppend: string | null;
-      pageFailure?: FailureInfo;
+      pageFailure?: Failure;
     });
 
-class InvalidSearch extends Error {}
 class SearchFailure extends Error {
   constructor(readonly outcome: Failure) {
     super(outcome.kind);
@@ -58,16 +56,14 @@ export function useProviderPaging(query: string) {
         cursor,
         seen,
         (row) => row.providerId.toLowerCase(),
-        () => new InvalidSearch(),
+        () => new SearchFailure({ kind: 'invalid', invalidField: 'cursor' }),
       ),
     failure: (cause) =>
-      cause instanceof SearchFailure
-        ? cause.outcome
-        : { kind: cause instanceof InvalidSearch ? 'invalid' : 'unavailable' },
+      cause instanceof SearchFailure ? cause.outcome : { kind: 'unavailable' },
   });
 
   const appending = page.requestedCursor !== null;
-  const expired = page.error?.kind === 'invalid';
+  const expired = page.error?.invalidField === 'cursor';
   const view: SearchView =
     !appending && (page.error || page.loading)
       ? (page.error ?? { kind: 'loading' })

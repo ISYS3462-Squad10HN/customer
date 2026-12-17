@@ -1,10 +1,55 @@
 export const resourceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-export type FailureInfo = { traceId?: string; timedOut?: boolean };
+export type FailureInfo = {
+  traceId?: string;
+  timedOut?: boolean;
+  invalidField?: 'cursor' | 'cityCode';
+  retryAt?: number;
+};
 
 // Only display a correlation ID from the API. Never echo partner messages or proxy HTML.
 export async function failureInfo(response: Response): Promise<FailureInfo> {
+  const info: FailureInfo = {};
+  if (response.status === 429) {
+    const raw = response.headers.get('Retry-After')?.trim();
+    if (raw) {
+      const retryAt = /^\d+$/.test(raw)
+        ? Date.now() + Number(raw) * 1000
+        : Date.parse(raw);
+      if (Number.isSafeInteger(retryAt) && retryAt > Date.now())
+        info.retryAt = retryAt;
+    }
+  }
   try {
     const body: unknown = await response.json();
+    if (
+      response.status === 400 &&
+      body &&
+      typeof body === 'object' &&
+      'code' in body &&
+      body.code === 'VALIDATION_FAILED' &&
+      'details' in body &&
+      Array.isArray(body.details)
+    ) {
+      const details: unknown[] = body.details;
+      const matches = (detail: unknown, field: string, issue: string) =>
+        detail &&
+        typeof detail === 'object' &&
+        'field' in detail &&
+        'issue' in detail &&
+        detail.field === field &&
+        detail.issue === issue;
+      if (
+        details.some((detail) =>
+          matches(detail, 'cityCode', 'ERR_INVALID_LOCATION'),
+        )
+      )
+        info.invalidField = 'cityCode';
+      else if (
+        details.length === 1 &&
+        matches(details[0], 'cursor', 'ERR_INVALID_CURSOR')
+      )
+        info.invalidField = 'cursor';
+    }
     if (
       typeof body === 'object' &&
       body !== null &&
@@ -12,11 +57,11 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
       typeof body.traceId === 'string' &&
       /^[a-zA-Z0-9_-]{8,64}$/.test(body.traceId)
     )
-      return { traceId: body.traceId };
+      info.traceId = body.traceId;
   } catch {
     /* An empty response still has a meaningful HTTP status. */
   }
-  return {};
+  return info;
 }
 
 export function recoveryHint(failure: FailureInfo) {
