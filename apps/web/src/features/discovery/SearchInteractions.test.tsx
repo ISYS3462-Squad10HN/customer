@@ -553,7 +553,10 @@ test.each([
     vi.mocked(fetch)
       .mockResolvedValueOnce(providerPage('First', 'more'))
       .mockResolvedValueOnce(
-        Response.json({ details: [detail] }, { status: 400 }),
+        Response.json(
+          { code: 'VALIDATION_FAILED', details: [detail] },
+          { status: 400 },
+        ),
       );
     await render(stay);
     await click('.discovery-matches button');

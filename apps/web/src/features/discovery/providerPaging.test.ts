@@ -140,7 +140,10 @@ test.each(['rejected', 'repeated', 'no progress'])(
     const failed =
       reason === 'rejected'
         ? Response.json(
-            { details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }] },
+            {
+              code: 'VALIDATION_FAILED',
+              details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }],
+            },
             { status: 400 },
           )
         : reason === 'repeated'

@@ -25,6 +25,8 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
       response.status === 400 &&
       body &&
       typeof body === 'object' &&
+      'code' in body &&
+      body.code === 'VALIDATION_FAILED' &&
       'details' in body &&
       Array.isArray(body.details)
     ) {
