@@ -16,6 +16,9 @@ import {
   signInHref,
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
+import { FooterCoast } from '../shared/ui/FooterCoast';
+import { PrivacyPolicy } from './PrivacyPolicy';
+import { TermsOfService } from './TermsOfService';
 import './portal-notice.css';
 
 const guest: PortalSession = { status: 'signed-out' };
@@ -196,6 +199,8 @@ function RouteContent({
   }
 
   const Page = pages?.[route.id];
+  if (route.id === 'privacy') return <PrivacyPolicy />;
+  if (route.id === 'terms') return <TermsOfService />;
   if (Page)
     return <Page href={href} navigate={navigate} requestFocus={requestFocus} />;
   if (route.id === 'account' && session.status === 'signed-in') {
@@ -215,6 +220,93 @@ function RouteContent({
         <PortalLink href="/search">Browse stays</PortalLink>
       </p>
     </PortalNotice>
+  );
+}
+
+const copyrightYear = new Date().getFullYear();
+const footerGroups = [
+  [
+    'Explore',
+    [
+      ['Search', '/search'],
+      ['Events', '/events'],
+      ['Favourites', '/events/favourites'],
+    ],
+  ],
+  [
+    'Your trips',
+    [
+      ['Trips', '/trips'],
+      ['Inbox', '/inbox'],
+      ['My reviews', '/account/reviews'],
+    ],
+  ],
+  [
+    'Account',
+    [
+      ['Account', '/account'],
+      ['Profile', '/account/profile'],
+      ['Premium membership', '/account/premium'],
+    ],
+  ],
+] as const;
+
+function PortalFooter({
+  pathname,
+  route,
+}: {
+  pathname?: string;
+  route?: PortalRoute;
+}) {
+  const current = footerGroups.some(([, links]) =>
+    links.some(([, href]) => href === pathname),
+  )
+    ? undefined
+    : primaryNavigation.find((item) => item.id === route?.section)?.href;
+  function link(label: string, href: string) {
+    return (
+      <a
+        href={href}
+        aria-current={
+          pathname === href ? 'page' : current === href ? 'location' : undefined
+        }
+        onClick={(event) => followPortalLink(event, href)}
+      >
+        {label}
+      </a>
+    );
+  }
+  return (
+    <footer className="portal-footer rs-stay">
+      <nav className="portal-bar" aria-label="Footer">
+        <div className="portal-footer__intro">
+          <PortalBrand />
+          <FooterCoast />
+        </div>
+        {footerGroups.map(([heading, links]) => (
+          <div
+            key={heading}
+            className={
+              heading === 'Account' ? 'portal-footer__account' : undefined
+            }
+          >
+            <h2>{heading}</h2>
+            <ul>
+              {links.map(([label, href]) => (
+                <li key={href}>{link(label, href)}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <div className="portal-footer__legal">
+          <span>© {copyrightYear} RoomScanner</span>
+          <div className="portal-footer__policy-links">
+            {link('Privacy Policy', '/privacy')}
+            {link('Terms of Service', '/terms')}
+          </div>
+        </div>
+      </nav>
+    </footer>
   );
 }
 
@@ -287,12 +379,7 @@ export function PortalLayout({
           requestFocus={requestFocus}
         />
       </main>
-      <footer className="portal-footer">
-        <nav className="portal-bar" aria-label="Footer">
-          <PortalBrand />
-          {destinations}
-        </nav>
-      </footer>
+      <PortalFooter pathname={pathname} route={route} />
     </div>
   );
 }
