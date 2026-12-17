@@ -10,25 +10,33 @@ import {
 
 type PageOutcome = Extract<ProviderSearchOutcome, { kind: 'results' }>;
 type Failure = Exclude<ProviderSearchOutcome, PageOutcome>;
+type SearchFailure = Failure['kind'] | 'expired';
 
 export type SearchView =
   | Failure
   | { kind: 'loading' }
   | (PageOutcome & {
       pages: number;
-      continuation: 'ready' | 'failed' | 'expired';
+      continuation: 'ready' | 'failed' | 'expired' | 'rejected';
       focusAfterAppend: string | null;
     });
 
 class InvalidSearch extends Error {}
+class InvalidCursor extends Error {}
 
 export function useProviderPaging(query: string) {
-  const page = usePagedResults<ProviderResult, string, Failure['kind']>({
+  const page = usePagedResults<ProviderResult, string, SearchFailure>({
     source: fetchProviderSearch,
     query,
     async load(cursor, signal) {
       const result = await fetchProviderSearch(query, signal, cursor);
-      if (result.kind === 'invalid') throw new InvalidSearch();
+      if (result.kind === 'invalid') {
+        const invalidCursor = result.details?.some(
+          (detail) =>
+            detail.field === 'cursor' && detail.issue === 'ERR_INVALID_CURSOR',
+        );
+        throw invalidCursor ? new InvalidCursor() : new InvalidSearch();
+      }
       if (result.kind === 'unavailable') throw new Error('Search unavailable');
       return { items: result.providers, nextCursor: result.nextCursor };
     },
@@ -39,17 +47,22 @@ export function useProviderPaging(query: string) {
         cursor,
         seen,
         (row) => row.providerId,
-        () => new InvalidSearch(),
+        () => new InvalidCursor(),
       ),
-    failure: (cause) =>
-      cause instanceof InvalidSearch ? 'invalid' : 'unavailable',
+    failure: (cause) => {
+      if (cause instanceof InvalidCursor) return 'expired';
+      return cause instanceof InvalidSearch ? 'invalid' : 'unavailable';
+    },
   });
 
   const appending = page.requestedCursor !== null;
-  const expired = page.error === 'invalid';
+  const expired = page.error === 'expired';
   const view: SearchView =
     !appending && (page.error || page.loading)
-      ? { kind: page.error ?? 'loading' }
+      ? {
+          kind:
+            page.error === 'expired' ? 'invalid' : (page.error ?? 'loading'),
+        }
       : {
           kind: 'results',
           pages: page.pageCount,
@@ -58,7 +71,13 @@ export function useProviderPaging(query: string) {
             page.loadingMore || page.error
               ? page.requestedCursor
               : page.nextCursor,
-          continuation: expired ? 'expired' : page.error ? 'failed' : 'ready',
+          continuation: expired
+            ? 'expired'
+            : page.error === 'invalid'
+              ? 'rejected'
+              : page.error
+                ? 'failed'
+                : 'ready',
           focusAfterAppend:
             page.firstAdded?.providerId ??
             (appending &&

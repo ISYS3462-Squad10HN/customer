@@ -1,6 +1,7 @@
 package io.roomscanner.customer.discovery.fixtures;
 
 import io.roomscanner.customer.discovery.DiscoveryServiceApplication;
+import io.roomscanner.customer.discovery.adapters.in.web.SearchQueryMapper;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
@@ -59,8 +60,22 @@ public class FixtureDiscoveryApplication {
                       "Tokyo Akasaka Hotel",
                       Category.HOTEL,
                       List.of(
-                          new Room(RoomType.DOUBLE_BED, Set.of(Amenity.FREE_WIFI), 2, 45),
-                          new Room(RoomType.SINGLE_TWIN_BED, Set.of(Amenity.KITCHEN), 3, 25))),
+                          new Room(
+                              RoomType.DOUBLE_BED,
+                              Set.of(Amenity.FREE_WIFI),
+                              2,
+                              45,
+                              "akasaka-east",
+                              "Akasaka East, Tokyo",
+                              2),
+                          new Room(
+                              RoomType.SINGLE_TWIN_BED,
+                              Set.of(Amenity.KITCHEN),
+                              3,
+                              25,
+                              "akasaka-west",
+                              null,
+                              2))),
                   new Provider(
                       ELIGIBLE_ID,
                       "Tokyo Bay Hotel",
@@ -125,7 +140,7 @@ public class FixtureDiscoveryApplication {
       for (int offset = query.limit(); offset < matching.size(); offset += query.limit()) {
         if (query.cursor().equals(cursor(query, offset))) start = offset;
       }
-      if (start == 0) throw new IllegalArgumentException("Invalid fixture cursor");
+      if (start == 0) throw SearchQueryMapper.invalidCursor();
     }
     int end = Math.min(start + query.limit(), matching.size());
     return new Page(
@@ -186,6 +201,9 @@ public class FixtureDiscoveryApplication {
     var matches = new java.util.ArrayList<Match>();
     String term = query.providerName() == null ? "" : query.providerName().toLowerCase(Locale.ROOT);
     int requestedRooms = query.stay().rooms() == null ? 1 : query.stay().rooms();
+    int requestedGuests =
+        (query.stay().adults() == null ? 0 : query.stay().adults())
+            + (query.stay().children() == null ? 0 : query.stay().children());
     for (Provider provider : providers(market)) {
       if (!query.categories().isEmpty() && !query.categories().contains(provider.category()))
         continue;
@@ -195,6 +213,7 @@ public class FixtureDiscoveryApplication {
               .filter(
                   room ->
                       room.quantity() >= requestedRooms
+                          && fitsParty(room, requestedRooms, requestedGuests)
                           && (query.roomTypes().isEmpty()
                               || query.roomTypes().contains(room.type()))
                           && room.amenities().containsAll(query.amenities()))
@@ -221,6 +240,10 @@ public class FixtureDiscoveryApplication {
               BigDecimal.valueOf(price)));
     }
     return matches;
+  }
+
+  static boolean fitsParty(Room room, int requestedRooms, int requestedGuests) {
+    return requestedGuests == 0 || requestedGuests <= room.capacity() * requestedRooms;
   }
 
   private static String cursor(Query query, int offset) {
@@ -250,5 +273,17 @@ public class FixtureDiscoveryApplication {
 
   record Provider(String id, String name, Category category, List<Room> rooms) {}
 
-  record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
+  /** Capacity is synthetic fixture data, not the Provider Portal's agreed rule. */
+  record Room(
+      RoomType type,
+      Set<Amenity> amenities,
+      int quantity,
+      int price,
+      String branchKey,
+      String branchAddress,
+      int capacity) {
+    Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {
+      this(type, amenities, quantity, price, "main", null, type == RoomType.BUNK_BED ? 6 : 2);
+    }
+  }
 }

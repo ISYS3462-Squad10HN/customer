@@ -14,6 +14,7 @@ import type { Room, RoomDetailOutcome } from './roomList';
 
 const providerId = '01a1f640-bc00-7cf6-bcad-121d5cd73071';
 const roomId = '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9';
+const branchId = '01a1f640-bc00-7b4d-8541-4c11297f4950';
 const path = `/providers/${providerId}/rooms/${roomId}`;
 const stay = {
   cityCode: 'JP-TYO',
@@ -23,25 +24,38 @@ const stay = {
   checkInDate: '2027-01-12',
   checkOutDate: '2027-01-15',
 };
-const api = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15`;
+const api = `/api${path}?branchId=${branchId}&cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=3&adults=4&children=1`;
 const room = {
   roomId,
+  branchId,
   roomName: 'Twin Room',
+  images: [],
   roomType: 'SINGLE_TWIN_BED',
   amenities: ['KITCHEN'],
   stockBasis: 'STAY_AVAILABILITY',
   availableQuantity: 3,
   pricePerNight: 25,
+  discountPolicy: null,
 } satisfies Room;
 
 afterEach(() => vi.unstubAllGlobals());
 
-test('a fresh detail link reconstructs both IDs and the stay without adding guests or quantity to the API query', () => {
-  const href = roomDetailHref(providerId, roomId, stay)!;
+test('a fresh detail link reconstructs both IDs and the full party for the API query', () => {
+  const href = roomDetailHref(providerId, roomId, branchId, stay)!;
   const parsed = parseRoomDetailHref(href)!;
-  expect(parsed).toMatchObject({ providerId, roomId, criteria: stay });
+  expect(parsed).toMatchObject({
+    providerId,
+    roomId,
+    branchId,
+    criteria: stay,
+  });
   expect(
-    roomDetailApiUrl(parsed.providerId, parsed.roomId, parsed.criteria),
+    roomDetailApiUrl(
+      parsed.providerId,
+      parsed.roomId,
+      parsed.branchId,
+      parsed.criteria,
+    ),
   ).toBe(api);
   const markup = renderToStaticMarkup(
     <RoomDetailsPage href={href} navigate={vi.fn()} />,
@@ -56,23 +70,53 @@ test('a fresh detail link reconstructs both IDs and the stay without adding gues
 });
 
 test('a detail link can be opened with the market and neither stay date', () => {
-  const href = roomDetailHref(providerId, roomId, { cityCode: 'JP-TYO' })!;
+  const href = roomDetailHref(providerId, roomId, branchId, {
+    cityCode: 'JP-TYO',
+  })!;
   expect(parseRoomDetailHref(href)?.criteria.checkInDate).toBeUndefined();
-  expect(roomDetailApiUrl(providerId, roomId, { cityCode: 'JP-TYO' })).toBe(
-    `/api${path}?cityCode=JP-TYO`,
+  expect(
+    roomDetailApiUrl(providerId, roomId, branchId, { cityCode: 'JP-TYO' }),
+  ).toBe(`/api${path}?branchId=${branchId}&cityCode=JP-TYO`);
+});
+
+test('legacy detail links without a branch keep their market-scoped lookup', async () => {
+  const href = `${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15`;
+  const selection = parseRoomDetailHref(href)!;
+  expect(selection.branchId).toBeUndefined();
+  expect(
+    roomDetailApiUrl(
+      selection.providerId,
+      selection.roomId,
+      selection.branchId,
+      selection.criteria,
+    ),
+  ).toBe(
+    `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15`,
   );
+  const fetch = vi.fn().mockResolvedValue(Response.json(room));
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    fetchRoomDetail(
+      '/api/room',
+      roomId,
+      undefined,
+      new AbortController().signal,
+    ),
+  ).resolves.toEqual({ kind: 'detail', room });
 });
 
 test.each([
   path,
   `${path}?cityCode=JP-TYO&checkInDate=2027-01-12`,
+  `${path}?cityCode=JP-TYO&branchId=invalid`,
+  `${path}?cityCode=JP-TYO&branchId=${branchId}&branchId=${branchId}`,
   `/providers/${providerId}/rooms/%2e%2e%2frooms?cityCode=JP-TYO`,
 ])('rejects a malformed detail link %s', (href) => {
   expect(parseRoomDetailHref(href)).toBeUndefined();
   expect(
     renderToStaticMarkup(<RoomDetailsPage href={href} navigate={vi.fn()} />),
   ).toContain('Invalid room link');
-  expect(roomDetailHref(providerId, '..', stay)).toBeUndefined();
+  expect(roomDetailHref(providerId, '..', branchId, stay)).toBeUndefined();
 });
 
 test('correlates the response with the selected room ID', async () => {
@@ -80,23 +124,40 @@ test('correlates the response with the selected room ID', async () => {
     .fn()
     .mockResolvedValueOnce(Response.json(room))
     .mockResolvedValueOnce(Response.json({ ...room, roomId: providerId }))
-    .mockResolvedValueOnce(Response.json({ ...room, amenities: ['UNKNOWN'] }));
+    .mockResolvedValueOnce(Response.json({ ...room, amenities: ['UNKNOWN'] }))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...room,
+        branchId: '01a1f640-bc00-7b4d-8541-4c11297f4951',
+      }),
+    );
   vi.stubGlobal('fetch', fetch);
   const signal = new AbortController().signal;
-  await expect(fetchRoomDetail(api, roomId, signal)).resolves.toEqual({
-    kind: 'detail',
-    room,
-  });
+  await expect(fetchRoomDetail(api, roomId, branchId, signal)).resolves.toEqual(
+    {
+      kind: 'detail',
+      room,
+    },
+  );
   expect(fetch).toHaveBeenCalledWith(api, {
     signal,
     headers: { Accept: 'application/json' },
   });
-  await expect(fetchRoomDetail(api, roomId, signal)).resolves.toEqual({
-    kind: 'unavailable',
-  });
-  await expect(fetchRoomDetail(api, roomId, signal)).resolves.toEqual({
-    kind: 'unavailable',
-  });
+  await expect(fetchRoomDetail(api, roomId, branchId, signal)).resolves.toEqual(
+    {
+      kind: 'unavailable',
+    },
+  );
+  await expect(fetchRoomDetail(api, roomId, branchId, signal)).resolves.toEqual(
+    {
+      kind: 'unavailable',
+    },
+  );
+  await expect(fetchRoomDetail(api, roomId, branchId, signal)).resolves.toEqual(
+    {
+      kind: 'unavailable',
+    },
+  );
 });
 
 test('loads the provider name independently from the exact room and cancels both requests on exit', async () => {
@@ -109,7 +170,7 @@ test('loads the provider name independently from the exact room and cancels both
     .mockResolvedValueOnce(Response.json({ ...provider, providerId: roomId }));
   vi.stubGlobal('fetch', fetch);
   const selection = parseRoomDetailHref(
-    roomDetailHref(providerId, roomId, stay)!,
+    roomDetailHref(providerId, roomId, branchId, stay)!,
   )!;
   const detail = vi.fn();
   const name = vi.fn();
@@ -138,7 +199,9 @@ test('loads the provider name independently from the exact room and cancels both
 
 function render(
   state: RoomDetailOutcome,
-  selection = parseRoomDetailHref(roomDetailHref(providerId, roomId, stay)!)!,
+  selection = parseRoomDetailHref(
+    roomDetailHref(providerId, roomId, branchId, stay)!,
+  )!,
 ) {
   return renderToStaticMarkup(
     <RoomDetailFeedback state={state} selection={selection} retry={vi.fn()} />,
@@ -159,6 +222,7 @@ test.each([
     const outcome = await fetchRoomDetail(
       api,
       roomId,
+      branchId,
       new AbortController().signal,
     );
     expect(outcome).toEqual({ kind });
@@ -179,14 +243,25 @@ test('shows current stock, stale availability and catalogue stock distinctly', (
   expect(
     render({
       kind: 'detail',
-      room: { ...room, stockBasis: 'CATALOGUE', listedQuantity: 3 },
+      room: {
+        roomId: room.roomId,
+        branchId: room.branchId,
+        roomName: room.roomName,
+        images: room.images,
+        roomType: room.roomType,
+        amenities: room.amenities,
+        stockBasis: 'CATALOGUE',
+        listedQuantity: 3,
+        pricePerNight: room.pricePerNight,
+        discountPolicy: null,
+      },
     }),
   ).toContain('Choose dates to check availability');
 });
 
 test('the room-detail link carries only the selected stay and keeps it through sign-in', () => {
   const parsed = parseRoomDetailHref(
-    roomDetailHref(providerId, roomId, stay)!,
+    roomDetailHref(providerId, roomId, branchId, stay)!,
   )!;
   const href = roomCheckoutHref(parsed)!;
   const url = new URL(href, 'https://roomscanner.invalid');
@@ -223,7 +298,7 @@ test.each([
   'offers Search to complete or correct the stay before checkout',
   (invalid) => {
     const parsed = parseRoomDetailHref(
-      roomDetailHref(providerId, roomId, { ...stay, ...invalid })!,
+      roomDetailHref(providerId, roomId, branchId, { ...stay, ...invalid })!,
     )!;
     const markup = render(
       { kind: 'detail', room: { ...room, availableQuantity: 6 } },

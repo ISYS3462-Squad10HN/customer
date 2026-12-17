@@ -101,12 +101,14 @@ export function ProviderSearchFeedback({
   retry,
   loadMore,
   stay,
+  changeDestinationHref = '/',
   loadingMore = false,
 }: {
   state: SearchView;
   retry: () => void;
   loadMore: () => void;
   stay: StayCriteria;
+  changeDestinationHref?: string;
   loadingMore?: boolean;
 }) {
   const retrying = useRef(false);
@@ -169,14 +171,22 @@ export function ProviderSearchFeedback({
     );
   if (state.kind === 'invalid') {
     return (
-      <p
-        ref={resultsStatus}
-        tabIndex={-1}
-        className="rs-status rs-status--error"
-        role="alert"
-      >
-        Check your search criteria and try again.
-      </p>
+      <div className="discovery-search-error">
+        <p
+          ref={resultsStatus}
+          tabIndex={-1}
+          className="rs-status rs-status--error"
+          role="alert"
+        >
+          This search could not be validated. Check the destination and filters.
+        </p>
+        <a
+          href={changeDestinationHref}
+          onClick={(event) => followPortalLink(event, changeDestinationHref)}
+        >
+          Change destination
+        </a>
+      </div>
     );
   }
   if (state.kind === 'unavailable') {
@@ -300,7 +310,20 @@ export function ProviderSearchFeedback({
           </li>
         ))}
       </ul>
-      {state.continuation === 'expired' ? (
+      {state.continuation === 'rejected' ? (
+        <div className="discovery-search-error">
+          <p className="rs-status rs-status--error" role="alert">
+            The next results could not be validated. Check this destination and
+            start a new search.
+          </p>
+          <a
+            href={changeDestinationHref}
+            onClick={(event) => followPortalLink(event, changeDestinationHref)}
+          >
+            Change destination
+          </a>
+        </div>
+      ) : state.continuation === 'expired' ? (
         <div className="discovery-search-error">
           <p className="rs-status rs-status--error" role="alert">
             These results can no longer be continued.
@@ -396,6 +419,7 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
       stay={criteria}
       retry={retry}
       loadMore={loadMore}
+      changeDestinationHref={`/?${searchParams(criteria)}`}
       loadingMore={loadingMore}
     />
   );

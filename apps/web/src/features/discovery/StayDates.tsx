@@ -2,16 +2,18 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { navigate } from '../../app/navigation';
 import { useDialog } from '../../shared/headless/useDialog';
+import { marketTimeZone } from './destinations';
 import { providerRoomsHref, roomDetailHref } from './roomList';
 import type { StayCriteria } from './searchCriteria';
 import './rooms.css';
 
-// The two supported markets share a calendar day (UTC+9). Use calendar
-// arithmetic so the suggested night also works at month and year boundaries.
-export function suggestedNight(now: Date) {
-  const localDay = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Tokyo',
-  }).format(now);
+// Use calendar arithmetic so the suggested night works at market midnight and year boundaries.
+export function suggestedNight(now: Date, cityCode?: string) {
+  const timeZone = marketTimeZone(cityCode);
+  const localDay = new Intl.DateTimeFormat(
+    'sv-SE',
+    timeZone ? { timeZone } : undefined,
+  ).format(now);
   const day = new Date(localDay + 'T00:00:00Z');
   function nextDay() {
     day.setUTCDate(day.getUTCDate() + 1);
@@ -24,11 +26,13 @@ export function StayDates({
   stay,
   providerId,
   roomId,
+  branchId,
   name,
 }: {
   stay: StayCriteria;
   providerId: string;
   roomId?: string;
+  branchId?: string;
   name: string;
 }) {
   const { dialogProps, titleId, openDialog, closeDialog } = useDialog();
@@ -37,7 +41,7 @@ export function StayDates({
   const [departure, setDeparture] = useState('');
   const label = stay.checkInDate ? 'Change dates' : 'Choose dates';
   function show(trigger: HTMLButtonElement) {
-    const next = suggestedNight(new Date());
+    const next = suggestedNight(new Date(), stay.cityCode);
     setNight(next);
     setArrival(stay.checkInDate ?? next.arrival);
     setDeparture(stay.checkOutDate ?? next.departure);
@@ -54,7 +58,7 @@ export function StayDates({
       roomQuantity: stay.roomQuantity ?? 1,
     };
     const href = roomId
-      ? roomDetailHref(providerId, roomId, updated)
+      ? roomDetailHref(providerId, roomId, branchId, updated)
       : providerRoomsHref(providerId, updated);
     if (href) {
       closeDialog();

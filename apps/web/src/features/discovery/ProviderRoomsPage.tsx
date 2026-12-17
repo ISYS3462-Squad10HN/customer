@@ -82,7 +82,12 @@ export function RoomListFeedback({
       return (
         <ul className="room-options" aria-label="Room listings">
           {state.rooms.map((room) => {
-            const detail = roomDetailHref(providerId, room.roomId, criteria);
+            const detail = roomDetailHref(
+              providerId,
+              room.roomId,
+              room.branchId,
+              criteria,
+            );
             return (
               <li className="room-option" key={room.roomId}>
                 <RoomGallery room={room} thumbnail />

@@ -55,7 +55,7 @@ public final class SearchQueryMapper {
             integer(params, "children", 0, 30));
     String cursor = one(params, "cursor");
     if (cursor != null && (cursor.isBlank() || cursor.length() > 1024)) {
-      throw new IllegalArgumentException("Invalid cursor");
+      throw invalidCursor();
     }
     return map(
         one(params, "city"),
@@ -73,7 +73,11 @@ public final class SearchQueryMapper {
   private static String one(MultiValueMap<String, String> params, String name) {
     var values = params.get(name);
     if (values == null) return null;
-    if (values.size() != 1) throw new IllegalArgumentException("Repeated " + name);
+    if (values.size() != 1) {
+      if (name.equals("cursor")) throw invalidCursor();
+      if (Set.of("city", "country", "cityCode").contains(name)) throw invalidLocation(name);
+      throw new IllegalArgumentException("Repeated " + name);
+    }
     return values.getFirst();
   }
 
@@ -98,14 +102,14 @@ public final class SearchQueryMapper {
       Stay stay,
       String cursor) {
     if (city == null || city.isBlank() || city.length() > 100) {
-      throw new IllegalArgumentException("Invalid city");
+      throw invalidLocation("city");
     }
     if (country == null || !country.matches("[A-Z]{2}")) {
-      throw new IllegalArgumentException("Invalid country");
+      throw invalidLocation("country");
     }
     if (cityCode != null
         && (!cityCode.matches("[A-Z]{2}-[A-Z]{3}") || !cityCode.startsWith(country + "-"))) {
-      throw new IllegalArgumentException("Invalid cityCode");
+      throw invalidLocation("cityCode");
     }
     if (q != null && q.length() > 100) {
       throw new IllegalArgumentException("Invalid q");
@@ -140,5 +144,32 @@ public final class SearchQueryMapper {
       result.add(Enum.valueOf(type, value));
     }
     return result;
+  }
+
+  public static InvalidSearchParameter invalidCursor() {
+    return new InvalidSearchParameter("cursor", "ERR_INVALID_CURSOR");
+  }
+
+  public static InvalidSearchParameter invalidLocation(String field) {
+    return new InvalidSearchParameter(field, "ERR_INVALID_LOCATION");
+  }
+
+  public static final class InvalidSearchParameter extends IllegalArgumentException {
+    private final String field;
+    private final String issue;
+
+    public InvalidSearchParameter(String field, String issue) {
+      super("Invalid " + field);
+      this.field = field;
+      this.issue = issue;
+    }
+
+    public String field() {
+      return field;
+    }
+
+    public String issue() {
+      return issue;
+    }
   }
 }

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { ProviderSearchFeedback } from './ProviderResults';
+import type { ProviderResult } from './providerSearch';
 import { DiscoveryHome, DiscoverySearch, openHomeSearch } from './SearchPages';
 
 const stay =
@@ -66,7 +67,7 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
     renderToStaticMarkup(
       <ProviderSearchFeedback state={{ kind: 'invalid' }} {...actions} />,
     ),
-  ).toContain('Check your search criteria');
+  ).toContain('Check the destination and filters');
   expect(
     renderToStaticMarkup(
       <ProviderSearchFeedback
@@ -80,9 +81,13 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   );
   expect(outage).toContain('Could not load rooms right now.');
   expect(outage).toContain('Retry search');
-  const provider = {
+  const provider: ProviderResult = {
     providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
     providerName: 'Tokyo B Hotel',
+    city: 'Tokyo',
+    country: 'JP',
+    cityCode: 'JP-TYO',
+    offeredRoomTypes: ['DOUBLE_BED'],
     category: 'HOTEL' as const,
     stockBasis: 'STAY_AVAILABILITY' as const,
     totalAvailableRooms: 4,
@@ -110,6 +115,10 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
           {
             providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
             providerName: 'Hanoi Lotus Hotel',
+            city: 'Hanoi',
+            country: 'VN',
+            cityCode: 'VN-HAN',
+            offeredRoomTypes: ['DOUBLE_BED'],
             category: 'HOTEL',
             stockBasis: 'CATALOGUE',
             listedRoomCount: 4,

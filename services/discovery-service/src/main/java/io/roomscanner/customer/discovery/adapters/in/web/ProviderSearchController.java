@@ -39,6 +39,12 @@ class ProviderSearchController {
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
           .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null));
+    } catch (SearchQueryMapper.InvalidSearchParameter invalid) {
+      return error(
+          400,
+          "VALIDATION_FAILED",
+          "Check your search criteria and try again.",
+          List.of(new ErrorDetail(invalid.field(), invalid.issue())));
     } catch (IllegalArgumentException | DateTimeException invalid) {
       return error(400, "VALIDATION_FAILED", "Check your search criteria and try again.");
     } catch (SourceUnavailable timeout) {
@@ -51,14 +57,21 @@ class ProviderSearchController {
   }
 
   private static ResponseEntity<ApiError> error(int status, String code, String message) {
+    return error(status, code, message, List.of());
+  }
+
+  private static ResponseEntity<ApiError> error(
+      int status, String code, String message, List<ErrorDetail> details) {
     return ResponseEntity.status(status)
         .cacheControl(CacheControl.noStore())
-        .body(new ApiError(code, message, UUID.randomUUID().toString()));
+        .body(new ApiError(code, message, UUID.randomUUID().toString(), details));
   }
 
   record SearchPage(List<ProviderSummary> items, String nextCursor, boolean hasMore) {}
 
-  record ApiError(String code, String message, String traceId) {}
+  record ApiError(String code, String message, String traceId, List<ErrorDetail> details) {}
+
+  record ErrorDetail(String field, String issue) {}
 
   record ProviderSummary(
       String providerId,

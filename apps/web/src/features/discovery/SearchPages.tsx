@@ -24,13 +24,15 @@ import {
   countryName,
   destinationLabel,
   marketFor,
+  marketTimeZone,
 } from './destinations';
 
-// Both local markets use UTC+9. Compare calendar dates, independent of the browser zone.
-function localToday() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(
-    new Date(),
-  );
+function localToday(cityCode?: string) {
+  const timeZone = marketTimeZone(cityCode);
+  return new Intl.DateTimeFormat(
+    'sv-SE',
+    timeZone ? { timeZone } : undefined,
+  ).format(new Date());
 }
 const pastStay = 'Choose a check-in date of today or later.';
 
@@ -160,14 +162,15 @@ function StayForm({
   onCancel?: () => void;
 }) {
   const [dateError, setDateError] = useState('');
-  const today = localToday();
+  const [cityCode, setCityCode] = useState(initial?.cityCode);
+  const today = localToday(cityCode);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = readStayForm(new FormData(event.currentTarget), initial);
     if (
       parsed.kind === 'valid' &&
       parsed.criteria.checkInDate &&
-      parsed.criteria.checkInDate < localToday()
+      parsed.criteria.checkInDate < localToday(cityCode)
     ) {
       setDateError(pastStay);
       event.currentTarget
@@ -198,7 +201,10 @@ function StayForm({
         <DestinationPicker
           shortcut={cityRef}
           initialCode={initial?.cityCode}
-          onCityChange={onCityChange}
+          onCityChange={(code) => {
+            setCityCode(code);
+            onCityChange?.(code);
+          }}
         />
         {(['checkInDate', 'checkOutDate'] as const).map((name) => (
           <StayDateField
@@ -441,7 +447,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   if (
     parsed.kind === 'valid' &&
     parsed.criteria.checkInDate &&
-    parsed.criteria.checkInDate < localToday()
+    parsed.criteria.checkInDate < localToday(parsed.criteria.cityCode)
   ) {
     return (
       <section className="discovery-search rs-stay">

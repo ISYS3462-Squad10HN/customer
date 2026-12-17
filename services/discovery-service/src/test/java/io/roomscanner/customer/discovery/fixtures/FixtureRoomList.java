@@ -18,7 +18,6 @@ import org.springframework.web.servlet.function.ServerResponse;
 
 /** Test-classpath implementation of the pinned browser room-list and detail operations. */
 final class FixtureRoomList {
-  private static final Set<String> STAY_PARAMS = Set.of("cityCode", "checkInDate", "checkOutDate");
   private static final String RESOURCE_ID = "(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
   private static final String SEOUL_UNAVAILABLE_ID = "01a1f640-bc00-7cf6-bcad-121d5cd73072";
 
@@ -35,15 +34,28 @@ final class FixtureRoomList {
 
   private static ServerResponse lookup(ServerRequest request, String roomId) {
     var params = request.params();
-    if (params.keySet().stream()
-            .anyMatch(
-                key ->
-                    !STAY_PARAMS.contains(key) && (roomId != null || !key.equals("roomQuantity")))
+    Set<String> allowedParams =
+        roomId == null
+            ? Set.of(
+                "cityCode", "checkInDate", "checkOutDate", "roomQuantity", "adults", "children")
+            : Set.of(
+                "cityCode",
+                "checkInDate",
+                "checkOutDate",
+                "branchId",
+                "roomQuantity",
+                "adults",
+                "children");
+    if (params.keySet().stream().anyMatch(key -> !allowedParams.contains(key))
         || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
     String id = request.pathVariable("providerId");
     String cityCode = params.getFirst("cityCode");
+    String expectedBranchId = params.getFirst("branchId");
     var market = FixtureMarkets.get(cityCode);
-    if (!id.matches(RESOURCE_ID) || market == null) return invalid();
+    if (!id.matches(RESOURCE_ID)
+        || market == null
+        || (roomId != null && expectedBranchId != null && !expectedBranchId.matches(RESOURCE_ID)))
+      return invalid();
 
     try {
       String arrival = params.getFirst("checkInDate");
@@ -52,9 +64,10 @@ final class FixtureRoomList {
       LocalDate checkIn = arrival == null ? null : LocalDate.parse(arrival);
       LocalDate checkOut = departure == null ? null : LocalDate.parse(departure);
       if (checkIn != null && !checkOut.isAfter(checkIn)) return invalid();
-      String count = params.getFirst("roomQuantity");
-      int quantity = count == null ? 1 : Integer.parseInt(count);
-      if (quantity < 1) return invalid();
+      int quantity = optionalInteger(params.getFirst("roomQuantity"), 1, 20, 1);
+      int adults = optionalInteger(params.getFirst("adults"), 1, 30, 0);
+      int children = optionalInteger(params.getFirst("children"), 0, 30, 0);
+      int guests = adults + children;
 
       if ("KR-SEL".equals(cityCode) && SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id)) {
         return error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.");
@@ -69,8 +82,14 @@ final class FixtureRoomList {
       boolean hasDates = checkIn != null;
       if (roomId != null) {
         return provider.rooms().stream()
-            .map(room -> project(provider.id(), room, hasDates, withinStay))
-            .filter(room -> room.roomId().equalsIgnoreCase(roomId))
+            .filter(
+                room -> hasDates || FixtureDiscoveryApplication.fitsParty(room, quantity, guests))
+            .map(room -> project(provider.id(), room, hasDates, withinStay, quantity, guests))
+            .filter(
+                room ->
+                    room.roomId().equalsIgnoreCase(roomId)
+                        && (expectedBranchId == null
+                            || room.branchId().equalsIgnoreCase(expectedBranchId)))
             .findFirst()
             .map(room -> json(200).body(room))
             .orElseGet(FixtureRoomList::missing);
@@ -78,8 +97,11 @@ final class FixtureRoomList {
       var rooms =
           withinStay
               ? provider.rooms().stream()
-                  .filter(room -> room.quantity() >= quantity)
-                  .map(room -> project(provider.id(), room, hasDates, true))
+                  .filter(
+                      room ->
+                          room.quantity() >= quantity
+                              && FixtureDiscoveryApplication.fitsParty(room, quantity, guests))
+                  .map(room -> project(provider.id(), room, hasDates, true, quantity, guests))
                   .toList()
               : List.<RoomListing>of();
       return json(200)
@@ -102,8 +124,10 @@ final class FixtureRoomList {
       String providerId,
       FixtureDiscoveryApplication.Room room,
       boolean hasStay,
-      boolean withinStay) {
-    String key = providerId + "/" + room.type();
+      boolean withinStay,
+      int requestedRooms,
+      int requestedGuests) {
+    String key = providerId + "/" + room.branchKey() + "/" + room.type();
     String name =
         switch (room.type()) {
           case BUNK_BED -> "Bunk Room";
@@ -112,15 +136,35 @@ final class FixtureRoomList {
         };
     return new RoomListing(
         UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString(),
+        branchId(providerId, room.branchKey()),
+        room.branchAddress(),
         name,
         room.type(),
         hasStay ? "STAY_AVAILABILITY" : "CATALOGUE",
-        hasStay ? (withinStay ? room.quantity() : 0) : null,
+        hasStay
+            ? (withinStay
+                    && room.quantity() >= requestedRooms
+                    && FixtureDiscoveryApplication.fitsParty(room, requestedRooms, requestedGuests)
+                ? room.quantity()
+                : 0)
+            : null,
         hasStay ? null : room.quantity(),
         BigDecimal.valueOf(room.price()),
         room.amenities(),
         List.of(),
         null);
+  }
+
+  private static String branchId(String providerId, String branchKey) {
+    return UUID.nameUUIDFromBytes((providerId + "/" + branchKey).getBytes(StandardCharsets.UTF_8))
+        .toString();
+  }
+
+  private static int optionalInteger(String raw, int min, int max, int defaultValue) {
+    if (raw == null) return defaultValue;
+    int value = Integer.parseInt(raw);
+    if (value < min || value > max) throw new NumberFormatException("Out of range");
+    return value;
   }
 
   private static ServerResponse invalid() {
@@ -144,6 +188,8 @@ final class FixtureRoomList {
 
   record RoomListing(
       String roomId,
+      String branchId,
+      String branchAddress,
       String roomName,
       RoomType roomType,
       String stockBasis,

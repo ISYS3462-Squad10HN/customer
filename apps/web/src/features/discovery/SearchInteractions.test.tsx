@@ -288,6 +288,10 @@ test('a missing sample photo keeps the provider and room link usable', async () 
           {
             providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
             providerName: 'Tokyo Bay Hotel',
+            city: 'Tokyo',
+            country: 'JP',
+            cityCode: 'JP-TYO',
+            offeredRoomTypes: ['DOUBLE_BED'],
             category: 'HOTEL',
             stockBasis: 'STAY_AVAILABILITY',
             totalAvailableRooms: 4,
@@ -317,8 +321,14 @@ const providerPage = (providerId: string, nextCursor: string | null) =>
   Response.json({
     items: [
       {
-        providerId,
+        providerId: /^[0-9a-f-]{36}$/i.test(providerId)
+          ? providerId
+          : `00000000-0000-4000-8000-${providerId.charCodeAt(0).toString(16).padStart(12, '0')}`,
         providerName: providerId,
+        city: 'Tokyo',
+        country: 'JP',
+        cityCode: 'JP-TYO',
+        offeredRoomTypes: ['DOUBLE_BED'],
         category: 'HOTEL',
         stockBasis: 'STAY_AVAILABILITY',
         totalAvailableRooms: 1,

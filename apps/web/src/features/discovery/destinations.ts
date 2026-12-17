@@ -61,6 +61,16 @@ const markets = new Map(localCities.map((city) => [city.cityCode, city]));
 export function marketFor(code: string) {
   return markets.get(code);
 }
+
+export function marketTimeZone(cityCode?: string) {
+  const country = cityCode ? marketFor(cityCode)?.country : undefined;
+  return country === 'JP'
+    ? 'Asia/Tokyo'
+    : country === 'KR'
+      ? 'Asia/Seoul'
+      : undefined;
+}
+
 export const featuredCities = [
   'JP-TYO',
   'JP-KYO',

@@ -96,6 +96,7 @@ export function RoomDetailFeedback({
               stay={selection.criteria}
               providerId={selection.providerId}
               roomId={selection.roomId}
+              branchId={selection.branchId}
               name={room.roomName}
             />
             {canContinue && (

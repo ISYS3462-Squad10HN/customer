@@ -10,15 +10,19 @@ import type { Room } from './roomList';
 
 const providerId = '01a1f640-bc00-7cf6-bcad-121d5cd73071';
 const roomId = '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9';
+const branchId = '01a1f640-bc00-7b4d-8541-4c11297f4950';
 const path = '/providers/' + providerId + '/rooms';
 const room: Room = {
   roomId,
+  branchId,
   roomName: 'Twin Room',
+  images: [],
   roomType: 'SINGLE_TWIN_BED',
   pricePerNight: 25,
   amenities: ['KITCHEN'],
   stockBasis: 'CATALOGUE',
   listedQuantity: 3,
+  discountPolicy: null,
 };
 const host = document.createElement('div');
 let root: ReturnType<typeof createRoot>;
@@ -38,14 +42,17 @@ afterEach(() => {
 });
 
 test('the next night follows the destination calendar through midnight and leap day', () => {
-  expect(suggestedNight(new Date('2026-12-30T15:01:00Z'))).toEqual({
+  expect(suggestedNight(new Date('2026-12-30T15:01:00Z'), 'JP-TYO')).toEqual({
     today: '2026-12-31',
     arrival: '2027-01-01',
     departure: '2027-01-02',
   });
-  expect(suggestedNight(new Date('2028-02-28T12:00:00Z')).arrival).toBe(
-    '2028-02-29',
+  expect(suggestedNight(new Date('2026-12-30T15:01:00Z'), 'KR-SEL')).toEqual(
+    suggestedNight(new Date('2026-12-30T15:01:00Z'), 'JP-TYO'),
   );
+  expect(
+    suggestedNight(new Date('2028-02-28T12:00:00Z'), 'JP-TYO').arrival,
+  ).toBe('2028-02-29');
 });
 
 test.each([undefined, roomId])(
@@ -58,6 +65,7 @@ test.each([undefined, roomId])(
           stay={{ cityCode: 'JP-TYO', adults: 3 }}
           providerId={providerId}
           roomId={id}
+          branchId={id ? branchId : undefined}
           name="Tokyo A Hotel"
         />,
       ),
@@ -98,6 +106,7 @@ test.each([undefined, roomId])(
     );
     expect(location.pathname).toBe(id ? path + '/' + id : path);
     expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      ...(id ? { branchId } : {}),
       cityCode: 'JP-TYO',
       adults: '3',
       children: '0',
@@ -179,7 +188,9 @@ test('catalogue browsing preserves the room and never exposes checkout without d
   const href = host
     .querySelector<HTMLAnchorElement>('.room-rate a')!
     .getAttribute('href')!;
-  expect(href).toBe(path + '/' + roomId + '?cityCode=JP-TYO');
+  expect(href).toBe(
+    path + '/' + roomId + '?branchId=' + branchId + '&cityCode=JP-TYO',
+  );
   await act(() => root.render(<RoomDetailsPage {...props} href={href} />));
   expect(host.textContent).toContain('Tokyo A Hotel');
   expect(host.textContent).toContain('Listed rooms: 3');

@@ -8,6 +8,8 @@ const match = {
   providerName: 'Tokyo B Hotel',
   category: 'HOTEL',
   city: 'Tokyo',
+  country: 'JP',
+  cityCode: 'JP-TYO',
   amenities: ['FREE_WIFI', 'KITCHEN'],
   offeredRoomTypes: ['DOUBLE_BED'],
   stockBasis: 'STAY_AVAILABILITY',
@@ -23,7 +25,8 @@ test('uses the pinned HTTP path and keeps repeated filters and the cancellation 
       Response.json({ items: [match], nextCursor: null, hasMore: false }),
     );
   vi.stubGlobal('fetch', request);
-  const query = 'city=Tokyo&amenities=FREE_WIFI&amenities=KITCHEN';
+  const query =
+    'city=Tokyo&country=JP&cityCode=JP-TYO&amenities=FREE_WIFI&amenities=KITCHEN';
   expect(await fetchProviderSearch(query, signal)).toEqual({
     kind: 'results',
     providers: [match],
@@ -50,7 +53,7 @@ test.each([
     { items: [], nextCursor: null, hasMore: false },
     { kind: 'results', providers: [], nextCursor: null },
   ],
-  [400, { code: 'VALIDATION_FAILED' }, { kind: 'invalid' }],
+  [400, { code: 'VALIDATION_FAILED' }, { kind: 'invalid', details: [] }],
   [503, { code: 'SEARCH_UNAVAILABLE' }, { kind: 'unavailable' }],
   [
     200,
@@ -132,6 +135,57 @@ test('accepts catalogue counts without treating them as stay availability', asyn
   expect(await fetchProviderSearch('', signal)).toEqual({
     kind: 'unavailable',
   });
+});
+
+test.each([
+  { ...match, city: 'Seoul', country: 'KR', cityCode: 'KR-SEL' },
+  { ...match, city: undefined },
+  { ...match, country: undefined },
+  { ...match, cityCode: undefined },
+  { ...match, offeredRoomTypes: undefined },
+  { ...match, providerId: 'legacy-prefix-id' },
+])(
+  'rejects a provider outside the requested complete market',
+  async (provider) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json({
+          items: [provider],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      ),
+    );
+    expect(
+      await fetchProviderSearch(
+        'city=Tokyo&country=JP&cityCode=JP-TYO',
+        new AbortController().signal,
+      ),
+    ).toEqual({ kind: 'unavailable' });
+  },
+);
+
+test('retains typed validation details so callers can distinguish cursor and location errors', async () => {
+  const details = [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }];
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json(
+          { code: 'VALIDATION_FAILED', traceId: 'trace-1', details },
+          { status: 400 },
+        ),
+      ),
+  );
+  expect(
+    await fetchProviderSearch(
+      'city=Tokyo&country=JP&cityCode=JP-TYO',
+      new AbortController().signal,
+      'stale-cursor',
+    ),
+  ).toEqual({ kind: 'invalid', details, traceId: 'trace-1' });
 });
 
 test('reports a failed connection as unavailable', async () => {

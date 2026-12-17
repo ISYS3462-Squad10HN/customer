@@ -21,16 +21,19 @@ const stay = {
   adults: 3,
   children: 0,
 };
-const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=2`;
+const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=2&adults=3&children=0`;
 const criteria = parseRoomListHref(providerRoomsHref(id, stay)!)!.criteria;
 const room: Room = {
   roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
+  branchId: '01a1f640-bc00-7b4d-8541-4c11297f4950',
   roomName: 'Double Room',
+  images: [],
   roomType: 'DOUBLE_BED',
   pricePerNight: 58,
   stockBasis: 'STAY_AVAILABILITY',
   availableQuantity: 4,
   amenities: ['FREE_WIFI'],
+  discountPolicy: null,
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,7 +64,7 @@ test('a direct link can open with just the provider and market', () => {
   const selection = parseRoomListHref(href)!;
   expect(selection.criteria.checkInDate).toBeUndefined();
   expect(roomListApiUrl(id, selection.criteria)).toBe(
-    `/api${path}?cityCode=JP-TYO`,
+    `/api${path}?cityCode=JP-TYO&adults=1&children=1`,
   );
   expect(
     renderToStaticMarkup(<ProviderRoomsPage href={href} navigate={vi.fn()} />),
@@ -107,6 +110,52 @@ test('passes the allowed lookup query and verifies the provider in the response'
   await expect(fetchRoomList(apiUrl, id, signal)).resolves.toEqual({
     kind: 'unavailable',
   });
+});
+
+test.each([
+  ['mixed stock', [{ ...room, listedQuantity: 4 }]],
+  ['duplicate IDs', [room, { ...room }]],
+  [
+    'conflicting branch addresses',
+    [
+      { ...room, branchAddress: 'Tokyo 1-1' },
+      { ...room, roomId: otherId, branchAddress: 'Tokyo 2-2' },
+    ],
+  ],
+  [
+    'partially withheld branch address',
+    [room, { ...room, roomId: otherId, branchAddress: 'Tokyo 1-1' }],
+  ],
+  ['blank branch address', [{ ...room, branchAddress: '  ' }]],
+  ['missing branch ID', [{ ...room, branchId: undefined }]],
+  ['missing room images', [{ ...room, images: undefined }]],
+  ['missing discount policy field', [{ ...room, discountPolicy: undefined }]],
+  [
+    'invalid discount policy',
+    [
+      {
+        ...room,
+        discountPolicy: {
+          policyId: 'premium',
+          packageName: 'Premium stay',
+          discountPercentage: 101,
+          eligibleMembership: 'PREMIUM',
+        },
+      },
+    ],
+  ],
+])('rejects a room page with %s before display', async (_reason, rooms) => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ providerId: id, providerName: 'Tokyo B Hotel', rooms }),
+      ),
+  );
+  await expect(
+    fetchRoomList(apiUrl, id, new AbortController().signal),
+  ).resolves.toEqual({ kind: 'unavailable' });
 });
 
 test.each([
@@ -193,7 +242,14 @@ test('renders empty, stay availability and catalogue stock separately', () => {
     );
   expect(render([])).toContain('No rooms available for this stay.');
   const listed = {
-    ...room,
+    roomId: room.roomId,
+    branchId: room.branchId,
+    roomName: room.roomName,
+    images: room.images,
+    roomType: room.roomType,
+    pricePerNight: room.pricePerNight,
+    amenities: room.amenities,
+    discountPolicy: null,
     stockBasis: 'CATALOGUE',
     listedQuantity: 4,
   } as const;
@@ -201,7 +257,7 @@ test('renders empty, stay availability and catalogue stock separately', () => {
   expect(match).toContain('Available for this stay: 4');
   expect(match).toContain('aria-label="View details for Double Room"');
   expect(match).toContain(
-    `href="${path}/${room.roomId}?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"`,
+    `href="${path}/${room.roomId}?branchId=${room.branchId}&amp;cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"`,
   );
   expect(render([listed])).toContain('Listed rooms: 4');
 });
