@@ -77,6 +77,37 @@ test('retry focuses the new error and then the recovered search status', async (
   expect(document.activeElement?.textContent).toContain('No rooms found');
 });
 
+test('both stay fields display day-first dates and submit their original ISO values', async () => {
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+
+  const dates = [
+    ['checkInDate', '2030-06-23', '23/06/2030'],
+    ['checkOutDate', '2030-06-25', '25/06/2030'],
+  ] as const;
+  for (const [name, isoDate, displayDate] of dates) {
+    const field = input(name);
+    const display = field.nextElementSibling;
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!;
+    async function change(value: string) {
+      setValue.call(field, value);
+      await act(() => {
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+
+    expect(display?.textContent).toBe('dd/mm/yyyy');
+    await change(isoDate);
+    expect(display?.textContent).toBe(displayDate);
+    expect(new FormData(field.form!).get(name)).toBe(isoDate);
+    await change('');
+    expect(display?.textContent).toBe('dd/mm/yyyy');
+    expect(new FormData(field.form!).get(name)).toBe('');
+  }
+});
+
 test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
   await act(() =>
     root.render(
