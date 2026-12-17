@@ -64,19 +64,36 @@ body {
   font-size: 1.125rem;
 }
 
-/* Show the symbol above the PNG's wordmark and keep the name as live text. */
-.portal-brand__mark {
-  flex: none;
-  inline-size: 2.5rem;
-  block-size: 2.5rem;
-  overflow: hidden;
+.portal-brand img {
+  display: block;
+  inline-size: 10.7rem;
+  max-inline-size: 100%;
+  block-size: auto;
 }
 
-.portal-brand__mark img {
-  display: block;
-  inline-size: 190%;
-  block-size: auto;
-  transform: translate(-26%, -14%);
+.portal-brand span {
+  display: none;
+}
+
+.portal-footer.rs-stay .portal-brand img {
+  content: url('/brand/wordmark-dark.svg');
+  inline-size: 13.375rem;
+}
+
+@media (max-width: 38.75rem) {
+  .portal-footer.rs-stay .portal-brand img {
+    inline-size: 9rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .portal-brand img {
+    display: none;
+  }
+
+  .portal-brand span {
+    display: inline;
+  }
 }
 
 .portal-nav {
