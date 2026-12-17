@@ -601,3 +601,27 @@ test('a local catalogue card offers browsing without promising availability', as
   expect(host.textContent).not.toContain('rooms available');
   expect(host.querySelector('.provider-actions a')).not.toBeNull();
 });
+
+test.each([
+  ['Second', 'next'],
+  ['First', 'different'],
+])(
+  'a stalled 200 page keeps rows and offers a manual retry (%s)',
+  async (name, cursor) => {
+    const requests = vi
+      .mocked(fetch)
+      .mockResolvedValueOnce(providerPage('First', 'next'))
+      .mockResolvedValueOnce(providerPage(name!, cursor!))
+      .mockResolvedValueOnce(providerPage('Second', null));
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('First');
+    expect(host.textContent).not.toContain('Second');
+    expect(host.textContent).toContain('Retry loading more');
+    expect(host.textContent).not.toContain('Start search again');
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(host.textContent).toContain('Second');
+  },
+);

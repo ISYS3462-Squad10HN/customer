@@ -135,7 +135,7 @@ test('counts completed pages for Back navigation and resets depth for a new mark
 });
 
 test.each(['rejected', 'repeated', 'no progress'])(
-  'restarts after a %s continuation',
+  'handles a %s continuation without automatic requests',
   async (reason) => {
     const failed =
       reason === 'rejected'
@@ -157,13 +157,24 @@ test.each(['rejected', 'repeated', 'no progress'])(
     await act(() => current.loadMore());
     expect(current.view).toMatchObject({
       providers: [{ providerId: id('A') }],
-      continuation: 'expired',
+      continuation: reason === 'rejected' ? 'expired' : 'failed',
     });
-    await act(() => current.loadMore());
     expect(load).toHaveBeenCalledTimes(2);
-    await act(() => current.retry());
-    expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[0]?.[0]);
-    expect(current.view).toMatchObject({ kind: 'results', providers: [] });
+    if (reason === 'rejected') {
+      await act(() => current.loadMore());
+      expect(load).toHaveBeenCalledTimes(2);
+      await act(() => current.retry());
+      expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[0]?.[0]);
+      expect(current.view).toMatchObject({ kind: 'results', providers: [] });
+    } else {
+      await act(() => current.loadMore());
+      expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[1]?.[0]);
+      expect(current.view).toMatchObject({
+        kind: 'results',
+        providers: [{ providerId: id('A') }],
+        nextCursor: null,
+      });
+    }
   },
 );
 
