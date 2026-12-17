@@ -159,9 +159,29 @@ export function RoomListFeedback({
                               className="rs-button rs-button--primary"
                               href={detail}
                               aria-label={`View details for ${room.roomName}`}
-                              onClick={(event) =>
-                                followPortalLink(event, detail)
-                              }
+                              data-room-link={room.roomId}
+                              onClick={(event) => {
+                                if (
+                                  !event.defaultPrevented &&
+                                  event.button === 0 &&
+                                  !event.ctrlKey &&
+                                  !event.metaKey &&
+                                  !event.shiftKey &&
+                                  !event.altKey
+                                ) {
+                                  history.replaceState(
+                                    {
+                                      ...history.state,
+                                      roomReturn: {
+                                        from: location.href,
+                                        to: event.currentTarget.href,
+                                      },
+                                    },
+                                    '',
+                                  );
+                                }
+                                followPortalLink(event, detail);
+                              }}
                             >
                               View details
                             </a>
@@ -191,6 +211,19 @@ function RoomList({
   });
   const [attempt, setAttempt] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (state.kind === 'loading') return;
+    const saved = history.state?.roomReturn;
+    if (saved?.from !== location.href) return;
+    history.replaceState({ ...history.state, roomReturn: undefined }, '');
+    const links =
+      section.current?.querySelectorAll<HTMLAnchorElement>('a[data-room-link]');
+    const target = Array.from(links ?? []).find(
+      (link) => link.href === saved.to,
+    );
+    (target ?? headingRef.current)?.focus();
+  }, [state]);
   const apiUrl = roomListApiUrl(providerId, criteria);
   useEffect(
     () => watchRoomList(apiUrl, providerId, setState),
@@ -199,7 +232,7 @@ function RoomList({
 
   const search = searchHref(criteria);
   return (
-    <section className="room-page rs-stay">
+    <section ref={section} className="room-page rs-stay">
       <a href={search} onClick={(event) => followPortalLink(event, search)}>
         Search in {criteria.city}
       </a>
@@ -243,7 +276,7 @@ export function ProviderRoomsPage({ href }: PortalPageProps) {
   const selection = parseRoomListHref(href);
   if (
     selection?.criteria.checkInDate &&
-    selection.criteria.checkInDate < localToday()
+    selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
     return <ExpiredStay {...selection} />;
   if (selection) return <RoomList key={href} {...selection} />;

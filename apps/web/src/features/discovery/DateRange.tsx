@@ -10,14 +10,13 @@ const brief = format({ day: 'numeric', month: 'short', year: 'numeric' });
 const monthTitle = format({ year: 'numeric', month: 'long' });
 const dayMs = 86400000;
 const iso = (n: number) => new Date(n).toISOString().slice(0, 10);
-const destinationDate = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Tokyo',
-});
-export function localToday() {
-  return destinationDate.format(new Date());
+const zones: Record<string, string> = { JP: 'Asia/Tokyo', KR: 'Asia/Seoul' };
+export function localToday(cityCode = 'JP-TYO', now = new Date()) {
+  const timeZone = zones[cityCode.slice(0, 2)] ?? 'UTC';
+  return new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now);
 }
-export function suggestedNight(now: Date) {
-  const today = destinationDate.format(now);
+export function suggestedNight(now: Date, cityCode?: string) {
+  const today = localToday(cityCode, now);
   return {
     today,
     arrival: iso(Date.parse(today) + dayMs),
@@ -27,12 +26,20 @@ export function suggestedNight(now: Date) {
 type Dates = { arrival: string; departure: string };
 type Props = {
   stay?: StayCriteria;
+  cityCode?: string;
   action?: string;
   name?: string;
   onApply?: (dates: Dates) => void;
   onChange?: () => void;
 };
-export function DateRange({ stay, action, name, onApply, onChange }: Props) {
+export function DateRange({
+  stay,
+  cityCode = stay?.cityCode,
+  action,
+  name,
+  onApply,
+  onChange,
+}: Props) {
   const { dialogProps, openDialog, closeDialog, titleId } = useDialog();
   const [dates, setDates] = useState({
     arrival: stay?.checkInDate ?? '',
@@ -50,10 +57,10 @@ export function DateRange({ stay, action, name, onApply, onChange }: Props) {
       focusDay.current = false;
     }
   }, [cursor, draft]);
-  const today = localToday();
+  const today = localToday(cityCode);
   function show(trigger: HTMLButtonElement, checkout = false) {
     const initial =
-      onApply && !dates.arrival ? suggestedNight(new Date()) : dates;
+      onApply && !dates.arrival ? suggestedNight(new Date(), cityCode) : dates;
     const valid =
       initial.arrival >= today ? initial : { arrival: '', departure: '' };
     setDraft(valid);

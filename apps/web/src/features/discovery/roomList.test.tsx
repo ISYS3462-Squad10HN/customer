@@ -25,6 +25,8 @@ const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=
 const criteria = parseRoomListHref(providerRoomsHref(id, stay)!)!.criteria;
 const room: Room = {
   roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
+  images: [],
+  discountPolicy: null,
   roomName: 'Double Room',
   roomType: 'DOUBLE_BED',
   pricePerNight: 58,
@@ -86,6 +88,7 @@ test.each([
 test('passes the allowed lookup query and verifies the provider in the response', async () => {
   const payload = {
     providerId: id,
+    category: 'HOTEL',
     providerName: 'Tokyo B Hotel',
     rooms: [room],
   };
@@ -145,6 +148,7 @@ test('delivers the current lookup and discards a reply after leaving its room li
   const response = () =>
     Response.json({
       providerId: id,
+      category: 'HOTEL',
       providerName: 'Tokyo B Hotel',
       rooms: [room],
     });
@@ -213,6 +217,7 @@ test('repeated room IDs cannot turn into two bookable results', async () => {
     vi.fn(async () =>
       Response.json({
         providerId: id,
+        category: 'HOTEL',
         providerName: 'Tokyo B Hotel',
         rooms: [room, { ...room, roomId: room.roomId.toUpperCase() }],
       }),
@@ -221,4 +226,39 @@ test('repeated room IDs cannot turn into two bookable results', async () => {
   expect(await fetchRoomList(apiUrl, id, new AbortController().signal)).toEqual(
     { kind: 'unavailable' },
   );
+});
+
+test.each([
+  { category: undefined },
+  { category: 'bad' },
+  { rooms: [{ ...room, listedQuantity: 3 }] },
+])('rejects inconsistent list metadata %o', async (bad) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        providerId: id,
+        providerName: 'Tokyo B Hotel',
+        category: 'HOTEL',
+        rooms: [room],
+        ...bad,
+      }),
+    ),
+  );
+  expect(
+    (await fetchRoomList(apiUrl, id, new AbortController().signal)).kind,
+  ).toBe('unavailable');
+});
+test('the list link keeps submitted filters on reload', () => {
+  const href = providerRoomsHref(id, {
+    ...stay,
+    q: 'A & B',
+    categories: ['HOTEL', 'RESORT'],
+  })!;
+  const parsed = parseRoomListHref(href)!;
+  expect(parsed.criteria).toMatchObject({
+    q: 'A & B',
+    categories: ['HOTEL', 'RESORT'],
+  });
+  expect(roomListApiUrl(id, parsed.criteria)).toBe(apiUrl);
 });
