@@ -315,6 +315,8 @@ const premium = {
 };
 test.each([
   { images: undefined },
+  { branchAddress: null },
+  { images: [' https://cdn.roomscanner.local/rooms/test.jpg '] },
   { discountPolicy: undefined },
   { discountPolicy: {} },
   { discountPolicy: { ...premium, discountPercentage: 101 } },

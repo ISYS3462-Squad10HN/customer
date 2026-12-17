@@ -170,10 +170,14 @@ function isRoom(value: unknown): value is Room {
     (room.branchId === undefined ||
       (typeof room.branchId === 'string' &&
         roomResourceId.test(room.branchId))) &&
-    (room.branchAddress == null || typeof room.branchAddress === 'string') &&
+    (room.branchAddress === undefined ||
+      typeof room.branchAddress === 'string') &&
     Array.isArray(room.images) &&
     room.images.every(
-      (image) => typeof image === 'string' && URL.canParse(image),
+      (image) =>
+        typeof image === 'string' &&
+        image.trim() === image &&
+        URL.canParse(image),
     ) &&
     roomTypes.some((type) => type === room.roomType) &&
     typeof room.pricePerNight === 'number' &&
