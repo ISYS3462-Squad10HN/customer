@@ -6,11 +6,15 @@ on:
   workflow_call:
     inputs:
       component:
-        required: true
+        required: false
         type: string
       base_sha:
         type: string
         default: ''
+    outputs:
+      testing_mask:
+        description: Component bitmask for the testing candidate (no target data)
+        value: ${{ jobs.plan.outputs.testing_mask }}
 
 permissions:
   contents: read
@@ -38,6 +42,7 @@ jobs:
       webTests: ${{ steps.select.outputs.webTests }}
       audit: ${{ steps.select.outputs.audit }}
       plan: ${{ steps.select.outputs.plan }}
+      testing_mask: ${{ steps.testing-mask.outputs.mask }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +59,10 @@ jobs:
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
+      - id: testing-mask
+        env:
+          CI_PLAN: ${{ steps.select.outputs.plan }}
+        run: python3 -B scripts/ci/testing_source_mask.py
 
   java:
     name: Java / ${{ matrix.name }}
