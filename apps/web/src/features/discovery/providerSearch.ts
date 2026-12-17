@@ -13,20 +13,39 @@ export type ProviderResult = {
   offeredRoomTypes?: (typeof roomTypes)[number][];
   city?: string;
   category: (typeof categories)[number];
-  totalAvailableRooms: number;
   startingPricePerNight: number;
-};
+  sourceSquadId?: string | null;
+} & (
+  | { stockBasis: 'STAY_AVAILABILITY'; totalAvailableRooms: number }
+  | { stockBasis: 'CATALOGUE'; listedRoomCount: number }
+);
 
 export type ProviderSearchOutcome =
   | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
   | ({ kind: 'invalid' } & FailureInfo)
   | ({ kind: 'unavailable' } & FailureInfo);
 
+function isRoomCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
 function isProvider(value: unknown): value is ProviderResult {
   if (typeof value !== 'object' || value === null) return false;
-  const item = value as Partial<ProviderResult> & { stockBasis?: string };
+  const item = value as Partial<ProviderResult> & {
+    totalAvailableRooms?: unknown;
+    listedRoomCount?: unknown;
+  };
+  const validStock =
+    item.stockBasis === 'STAY_AVAILABILITY'
+      ? isRoomCount(item.totalAvailableRooms) && !('listedRoomCount' in item)
+      : item.stockBasis === 'CATALOGUE' &&
+        isRoomCount(item.listedRoomCount) &&
+        !('totalAvailableRooms' in item);
   return (
-    item.stockBasis === 'STAY_AVAILABILITY' &&
+    validStock &&
+    (item.sourceSquadId === undefined ||
+      item.sourceSquadId === null ||
+      typeof item.sourceSquadId === 'string') &&
     typeof item.providerId === 'string' &&
     resourceId.test(item.providerId) &&
     typeof item.providerName === 'string' &&
@@ -39,9 +58,6 @@ function isProvider(value: unknown): value is ProviderResult {
       (Array.isArray(item.offeredRoomTypes) &&
         item.offeredRoomTypes.every((value) => roomTypes.includes(value)))) &&
     categories.some((category) => category === item.category) &&
-    typeof item.totalAvailableRooms === 'number' &&
-    Number.isInteger(item.totalAvailableRooms) &&
-    item.totalAvailableRooms >= 0 &&
     typeof item.startingPricePerNight === 'number' &&
     Number.isFinite(item.startingPricePerNight) &&
     item.startingPricePerNight >= 0

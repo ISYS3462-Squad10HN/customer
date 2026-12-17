@@ -1,5 +1,5 @@
 import { recoveryHint } from './discoveryRequest';
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
@@ -8,9 +8,8 @@ import { providerRoomsHref } from './roomList';
 import { featuredCities, marketFor } from './destinations';
 import { searchHref, searchParams } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
-import { watchProviderSearch } from './providerSearch';
 import type { ProviderResult } from './providerSearch';
-import { providerPaging, startProviderPaging } from './providerPaging';
+import { useProviderPaging } from './providerPaging';
 import type { SearchView } from './providerPaging';
 
 const prices = new Intl.NumberFormat('en-US', {
@@ -273,23 +272,33 @@ export function ProviderSearchFeedback({
                 <strong>{prices.format(provider.startingPricePerNight)}</strong>{' '}
                 per night
               </p>
-              {stay.checkInDate && (
+              {provider.stockBasis === 'CATALOGUE' ? (
                 <p>
-                  {provider.totalAvailableRooms}{' '}
-                  {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
-                  available
+                  {provider.listedRoomCount}{' '}
+                  {provider.listedRoomCount === 1 ? 'room' : 'rooms'} listed.
+                  Booking for shared listings is not available here yet.
                 </p>
+              ) : (
+                <>
+                  {stay.checkInDate && (
+                    <p>
+                      {provider.totalAvailableRooms}{' '}
+                      {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
+                      available
+                    </p>
+                  )}
+                  <div className="provider-actions">
+                    <RoomListLink provider={provider} stay={stay} />
+                    {!stay.checkInDate && (
+                      <StayDates
+                        stay={stay}
+                        providerId={provider.providerId}
+                        name={provider.providerName}
+                      />
+                    )}
+                  </div>
+                </>
               )}
-              <div className="provider-actions">
-                <RoomListLink provider={provider} stay={stay} />
-                {!stay.checkInDate && (
-                  <StayDates
-                    stay={stay}
-                    providerId={provider.providerId}
-                    name={provider.providerName}
-                  />
-                )}
-              </div>
             </div>
           </li>
         ))}
@@ -353,19 +362,7 @@ function RoomListLink({
 
 export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
   const query = searchParams(criteria).toString();
-  const [{ view, request }, dispatch] = useReducer(
-    providerPaging,
-    undefined,
-    startProviderPaging,
-  );
-  useEffect(() => {
-    if (!request) return;
-    return watchProviderSearch(
-      query,
-      (outcome) => dispatch({ type: 'reply', request, outcome }),
-      request.cursor,
-    );
-  }, [query, request]);
+  const { view, retry, loadMore, loadingMore } = useProviderPaging(query);
 
   if (
     view.kind === 'results' &&
@@ -402,9 +399,9 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
     <ProviderSearchFeedback
       state={view}
       stay={criteria}
-      retry={() => dispatch({ type: 'restart' })}
-      loadMore={() => dispatch({ type: 'more' })}
-      loadingMore={request?.cursor != null}
+      retry={retry}
+      loadMore={loadMore}
+      loadingMore={loadingMore}
     />
   );
 }

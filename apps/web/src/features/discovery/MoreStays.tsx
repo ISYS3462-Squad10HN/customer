@@ -23,6 +23,7 @@ export function MoreStays({ selection }: { selection: RoomSelection }) {
               if (
                 seen.has(id) ||
                 !providerRoomsHref(id, criteria) ||
+                provider.stockBasis !== 'STAY_AVAILABILITY' ||
                 provider.totalAvailableRooms < (criteria.roomQuantity ?? 1)
               )
                 return false;

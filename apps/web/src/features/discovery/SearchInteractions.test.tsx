@@ -80,6 +80,19 @@ test('retry focuses the new error and then the recovered search status', async (
   expect(document.activeElement?.textContent).toContain('No rooms found');
 });
 
+test('both stay fields display day-first dates and submit their original ISO values', async () => {
+  await render(stay);
+  expect(
+    Array.from(
+      host.querySelectorAll('.date-launch span'),
+      (n) => n.textContent,
+    ),
+  ).toEqual(['12/01/2027', '15/01/2027']);
+  const data = new FormData(input('checkInDate').form!);
+  expect(data.get('checkInDate')).toBe('2027-01-12');
+  expect(data.get('checkOutDate')).toBe('2027-01-15');
+});
+
 test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
   await act(() =>
     root.render(
@@ -295,29 +308,70 @@ test('a missing sample photo keeps the provider and room link usable', async () 
   }
 });
 
+const providerPage = (providerId: string, nextCursor: string | null) =>
+  Response.json({
+    items: [
+      {
+        providerId:
+          providerId.length === 36
+            ? providerId
+            : '01a1f640-bc00-7cf6-bcad-121d5cd7307' +
+              (['First', 'Second', 'Third'].indexOf(providerId) + 1),
+        providerName: providerId,
+        category: 'HOTEL',
+        stockBasis: 'STAY_AVAILABILITY',
+        totalAvailableRooms: 1,
+        startingPricePerNight: 55,
+      },
+    ],
+    nextCursor,
+    hasMore: !!nextCursor,
+  });
+
+test('a retry saves only completed pages and Back restores the selected room link', async () => {
+  const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
+  const requests = vi
+    .mocked(fetch)
+    .mockResolvedValueOnce(providerPage('First', 'original'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(providerPage(id, 'unused'))
+    .mockResolvedValueOnce(providerPage('First', 'fresh'))
+    .mockResolvedValueOnce(providerPage(id, 'third'));
+  vi.stubGlobal('scrollBy', vi.fn());
+  history.replaceState(null, '', stay);
+  try {
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('Retry loading more');
+    expect(host.textContent).toContain('First');
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(document.activeElement?.textContent).toBe(id);
+    await click('.discovery-provider:last-child a');
+    expect(location.pathname).toBe('/providers/' + id + '/rooms');
+    await act(() => root.render(null));
+    const back = new Promise<void>((resolve) =>
+      window.addEventListener('popstate', () => resolve(), { once: true }),
+    );
+    history.back();
+    await back;
+    expect(history.state.discoveryPosition).toMatchObject({ id, pages: 2 });
+    await render(stay);
+    expect(requests.mock.calls[3]?.[0]).not.toContain('cursor');
+    expect(requests.mock.calls[4]?.[0]).toContain('cursor=fresh');
+    expect(requests).toHaveBeenCalledTimes(5);
+    expect(document.activeElement?.getAttribute('href')).toContain(id);
+  } finally {
+    history.replaceState(null, '', '/');
+  }
+});
+
 test('returning to a second-page provider uses fresh cursors and restores focus', async () => {
   const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
-  const page = (providerId: string, nextCursor: string | null) =>
-    Response.json({
-      items: [
-        {
-          providerId,
-          providerName: providerId,
-          category: 'HOTEL',
-          stockBasis: 'STAY_AVAILABILITY',
-          totalAvailableRooms: 1,
-          startingPricePerNight: 55,
-        },
-      ],
-      nextCursor,
-      hasMore: !!nextCursor,
-    });
   const requests = vi.mocked(fetch);
   requests
-    .mockResolvedValueOnce(
-      page('01a1f640-bc00-7cf6-bcad-121d5cd73071', 'fresh'),
-    )
-    .mockResolvedValueOnce(page(id, null));
+    .mockResolvedValueOnce(providerPage('First', 'fresh'))
+    .mockResolvedValueOnce(providerPage(id, null));
   const scroll = vi.fn();
   vi.stubGlobal('scrollBy', scroll);
   history.replaceState(
@@ -348,28 +402,11 @@ test('returning to a second-page provider uses fresh cursors and restores focus'
 });
 
 test('loading more appends and focuses the next provider, changing filters resets paging', async () => {
-  const page = (providerName: string, nextCursor: string | null) =>
-    Response.json({
-      items: [
-        {
-          providerName,
-          providerId:
-            '01a1f640-bc00-7cf6-bcad-121d5cd7307' +
-            ['First', 'Second', 'Third'].indexOf(providerName),
-          category: 'HOTEL',
-          stockBasis: 'STAY_AVAILABILITY',
-          totalAvailableRooms: 1,
-          startingPricePerNight: 55,
-        },
-      ],
-      nextCursor,
-      hasMore: !!nextCursor,
-    });
   const fetchPage = vi.mocked(fetch);
   fetchPage
-    .mockResolvedValueOnce(page('First', 'next'))
-    .mockResolvedValueOnce(page('Second', null))
-    .mockResolvedValueOnce(page('Third', null));
+    .mockResolvedValueOnce(providerPage('First', 'next'))
+    .mockResolvedValueOnce(providerPage('Second', null))
+    .mockResolvedValueOnce(providerPage('Third', null));
   await render(stay);
   await click('.discovery-matches button');
   expect(document.activeElement?.textContent).toBe('Second');

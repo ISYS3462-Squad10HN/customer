@@ -1,9 +1,17 @@
 import type { FailureInfo } from './discoveryRequest';
-import type { ProviderSearchOutcome } from './providerSearch';
+import { watchProviderSearch } from './providerSearch';
+import {
+  appendPage,
+  usePagedResults,
+} from '../../shared/headless/usePagedResults';
+import {
+  fetchProviderSearch,
+  type ProviderResult,
+  type ProviderSearchOutcome,
+} from './providerSearch';
 
 type PageOutcome = Extract<ProviderSearchOutcome, { kind: 'results' }>;
 type Failure = Exclude<ProviderSearchOutcome, PageOutcome>;
-type RequestPage = { cursor: string | null };
 
 export type SearchView =
   | Failure
@@ -15,78 +23,76 @@ export type SearchView =
       pageFailure?: FailureInfo;
     });
 
-export type ProviderPaging = { view: SearchView; request: RequestPage | null };
-
-type PagingAction =
-  | { type: 'restart' }
-  | { type: 'more' }
-  | { type: 'reply'; request: RequestPage; outcome: ProviderSearchOutcome };
-
-export function startProviderPaging(): ProviderPaging {
-  return { view: { kind: 'loading' }, request: { cursor: null } };
+class InvalidSearch extends Error {}
+class SearchFailure extends Error {
+  constructor(readonly outcome: Failure) {
+    super(outcome.kind);
+  }
 }
 
-export function providerPaging(
-  state: ProviderPaging,
-  action: PagingAction,
-): ProviderPaging {
-  if (action.type === 'restart')
-    return state.request ? state : startProviderPaging();
-  if (action.type === 'more') {
-    const { view } = state;
-    if (
-      state.request ||
-      view.kind !== 'results' ||
-      view.nextCursor === null ||
-      view.continuation === 'expired'
-    )
-      return state;
-    return {
-      view: { ...view, continuation: 'ready' },
-      request: { cursor: view.nextCursor },
-    };
-  }
-
-  if (action.request !== state.request) return state;
-  const { outcome } = action;
-  const previous = state.view.kind === 'results' ? state.view : null;
-  if (outcome.kind !== 'results') {
-    return {
-      request: null,
-      view: previous
-        ? {
-            ...previous,
-            pageFailure: outcome,
-            continuation: outcome.kind === 'invalid' ? 'expired' : 'failed',
-          }
-        : outcome,
-    };
-  }
-
-  const providers = [...(previous?.providers ?? [])];
-  const seen = new Set(
-    providers.map((provider) => provider.providerId.toLowerCase()),
-  );
-  for (const provider of outcome.providers) {
-    if (seen.has(provider.providerId.toLowerCase())) continue;
-    seen.add(provider.providerId.toLowerCase());
-    providers.push(provider);
-  }
-  const expired =
-    outcome.nextCursor !== null &&
-    (outcome.nextCursor === action.request.cursor ||
-      providers.length === previous?.providers.length);
-  return {
-    request: null,
-    view: {
-      ...outcome,
-      pages: (previous?.pages ?? 0) + 1,
-      providers,
-      continuation: expired ? 'expired' : 'ready',
-      focusAfterAppend: previous
-        ? (providers[previous.providers.length]?.providerId ??
-          (outcome.nextCursor === null || expired ? '' : null))
-        : null,
+export function useProviderPaging(query: string) {
+  const page = usePagedResults<ProviderResult, string, Failure>({
+    source: fetchProviderSearch,
+    query,
+    async load(cursor, signal) {
+      const result = await new Promise<ProviderSearchOutcome>(
+        (resolve, reject) => {
+          const cancel = watchProviderSearch(query, resolve, cursor);
+          signal.addEventListener(
+            'abort',
+            () => {
+              cancel();
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        },
+      );
+      if (result.kind !== 'results') throw new SearchFailure(result);
+      return { items: result.providers, nextCursor: result.nextCursor };
     },
+    merge: (previous, incoming, cursor, seen) =>
+      appendPage(
+        previous,
+        incoming,
+        cursor,
+        seen,
+        (row) => row.providerId.toLowerCase(),
+        () => new InvalidSearch(),
+      ),
+    failure: (cause) =>
+      cause instanceof SearchFailure
+        ? cause.outcome
+        : { kind: cause instanceof InvalidSearch ? 'invalid' : 'unavailable' },
+  });
+
+  const appending = page.requestedCursor !== null;
+  const expired = page.error?.kind === 'invalid';
+  const view: SearchView =
+    !appending && (page.error || page.loading)
+      ? (page.error ?? { kind: 'loading' })
+      : {
+          kind: 'results',
+          pages: page.pageCount,
+          pageFailure: page.error,
+          providers: page.items,
+          nextCursor:
+            page.loadingMore || page.error
+              ? page.requestedCursor
+              : page.nextCursor,
+          continuation: expired ? 'expired' : page.error ? 'failed' : 'ready',
+          focusAfterAppend:
+            page.firstAdded?.providerId ??
+            (appending &&
+            (expired || (!page.loading && !page.error && !page.hasMore))
+              ? ''
+              : null),
+        };
+
+  return {
+    view,
+    loadingMore: page.loadingMore,
+    retry: page.refresh,
+    loadMore: page.error?.kind === 'unavailable' ? page.retry : page.loadMore,
   };
 }

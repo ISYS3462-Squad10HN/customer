@@ -122,7 +122,9 @@ export function DateRange({ stay, action, name, onApply, onChange }: Props) {
           >
             {i ? 'Check-out' : 'Check-in'}
             <span>
-              {dates[key] ? brief.format(new Date(dates[key])) : 'Add date'}
+              {dates[key]
+                ? dates[key].split('-').reverse().join('/')
+                : 'dd/mm/yyyy'}
             </span>
           </button>
         ))
