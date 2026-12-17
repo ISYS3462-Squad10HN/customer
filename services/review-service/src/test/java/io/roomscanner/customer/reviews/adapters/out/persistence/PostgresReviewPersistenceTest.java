@@ -61,4 +61,9 @@ class PostgresReviewPersistenceTest {
   void interruptedIndexDeliveryReplaysAfterRestart() throws Exception {
     PostgresReviewPersistenceChecks.interruptedIndexDeliveryReplaysAfterRestart();
   }
+
+  @Test
+  void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
+    PostgresReviewPersistenceChecks.earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence();
+  }
 }

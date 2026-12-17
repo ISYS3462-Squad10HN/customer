@@ -16,6 +16,16 @@ Edits lock the owned active row, then read its latest content before applying th
 
 `CustomerReviewService` accepts authenticated identity, never a client-supplied customer/provider/shard identity. Owner-scoped read, edit, archive and keyset pagination use the actual primary shard. Provider statistics read only active rows in the requested provider scope without a 100-review cap. `RatingCalculator` remains unchanged. A read failure is unavailable, not empty. Connection/statement timeouts are bounded by pool configuration plus 3-second lock and 5-second statement limits; ambiguous commit results must be reconciled by owned reads before retry, not blindly repeated.
 
+## Owned early-review refusals · 17 December
+
+`CustomerReviewService.create` keeps the existing `INELIGIBLE` category, with optional internal `ReviewFailure.eligibleFrom()` metadata only for the authenticated owner's `TOO_EARLY` decision. The date comes from the evidence used by that check, including the latest row locked for creation. An early date cannot be returned for a foreign order, conflicting/unavailable evidence, pending approval or cancellation. Error messages remain the category name and contain no date or owner details.
+
+The future authenticated HTTP mapper can use that owned date to produce the already-pinned 422 `REVIEW_NOT_YET_ALLOWED` example and `You can review from YYYY-MM-DD` message. This is not an added API field: allowlist the pinned `ApiError` fields and never serialize the exception or projection. Other refusal and ownership mappings keep the existing boundaries below. The browser may display the date but must recheck trusted eligibility before a later publish; browser time never grants permission.
+
+Java 25 and disposable PostgreSQL verification passes 57 tests, including all 12 PostgreSQL cases. The new case commits a later first eligible date after the preflight read, verifies rejection against that locked date with no review/index write, and verifies date-free foreign-order and cancellation failures. Existing migration, uniqueness, archive, patch, index interruption/replay and ownership checks pass. No migration, HTTP endpoint or deployed adapter changes.
+
+Current integration base is Customer main `2f6cf44`. Review UX #204 supplies the distinct timing message and explicit recheck flow. API main remains `cb5fcd8` with wire `c00d75c`. PMS main `e9c66be` moved its runtime skeleton into the separate PMS service repository; that repository move does not change the pinned CP review contract. Phong approved the earlier persistence head `df0d409`; this small follow-up needs current-head review and hosted CI.
+
 ## Integration boundaries and decisions for review
 
 Once committed evidence definitively rejects or cancels an order, a higher-revision `CONFIRMED`, `PENDING_APPROVAL` or `UNKNOWN` snapshot cannot reopen eligibility. Reviews retains the terminal evidence and marks the projection conflicting/unavailable. A newer consistent terminal snapshot can reconcile it. The trusted Commerce consumer must quarantine and investigate contradictions; this guard does not authorize reinstating an order, refunding it, or changing the visibility of a previously published review. This follows the terminal-order boundary in the integration matrix without changing the PP/PMS wire.

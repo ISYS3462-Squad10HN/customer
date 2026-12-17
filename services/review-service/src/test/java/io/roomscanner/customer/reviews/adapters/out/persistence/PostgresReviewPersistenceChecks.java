@@ -1,6 +1,7 @@
 package io.roomscanner.customer.reviews.adapters.out.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
 import io.roomscanner.customer.reviews.application.RatingCalculator;
@@ -55,6 +56,41 @@ final class PostgresReviewPersistenceChecks {
           new ReviewScores(5, 4, null, 3),
           List.of(FeedbackOption.SERVICE_CONVENIENT),
           "Synthetic review");
+
+  static void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      LocalDate movedDate = LocalDate.of(2027, 1, 14);
+      var moved =
+          new BookingEligibilityEvidence(
+              order,
+              OWNER,
+              PROVIDER,
+              2,
+              ReservationStatus.CONFIRMED,
+              movedDate,
+              ZoneId.of("Asia/Tokyo"));
+      var changedAfterPreflight = afterFirstRead(db.shard, () -> db.projection.apply(moved));
+      var early =
+          assertThrows(
+              ReviewFailure.class,
+              () -> service(changedAfterPreflight).create(OWNER, order, CONTENT));
+      assertEquals(Kind.INELIGIBLE, early.kind());
+      assertEquals(movedDate, early.eligibleFrom().orElseThrow());
+      assertEquals("INELIGIBLE", early.getMessage());
+      check(db.count("review") == 0 && db.count("review_index_change") == 0);
+      var foreign =
+          assertThrows(ReviewFailure.class, () -> service(db.shard).create(OTHER, order, CONTENT));
+      assertEquals(Kind.NOT_FOUND, foreign.kind());
+      check(foreign.eligibleFrom().isEmpty());
+      db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
+      var revoked =
+          assertThrows(ReviewFailure.class, () -> service(db.shard).create(OWNER, order, CONTENT));
+      assertEquals(Kind.INELIGIBLE, revoked.kind());
+      check(revoked.eligibleFrom().isEmpty());
+    }
+  }
 
   static void fullProviderReadIncludesOlderReviewsAndReflectsEditsAndArchives() throws Exception {
     try (var db = new Fixture()) {
