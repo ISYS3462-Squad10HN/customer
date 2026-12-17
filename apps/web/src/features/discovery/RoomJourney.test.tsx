@@ -477,3 +477,37 @@ test('unapproved image paths keep the fallback', async () => {
   );
   expect(host.textContent).toContain('Photo unavailable');
 });
+
+test.each([true, false])(
+  'Back restores the second room or the heading when present=%s',
+  async (present) => {
+    const href = path + '?cityCode=JP-TYO';
+    history.replaceState({ other: 1 }, '', href);
+    const second = { ...atBranch, roomId: providerId, roomName: 'Second' };
+    const rooms = [atBranch, second];
+    mockBranch(atBranch, rooms);
+    const renderList = () =>
+      act(() =>
+        root.render(<ProviderRoomsPage navigate={vi.fn()} href={href} />),
+      );
+    await renderList();
+    const link = host.querySelectorAll<HTMLAnchorElement>('.room-rate a')[1]!;
+    await act(() => link.click());
+    expect(location.pathname).toContain('/rooms/' + providerId);
+    await act(() => root.render(null));
+    if (!present) rooms.pop();
+    const back = new Promise<void>((resolve) =>
+      window.addEventListener('popstate', () => resolve(), { once: true }),
+    );
+    history.back();
+    await back;
+    await renderList();
+    expect(document.activeElement).toBe(
+      present
+        ? host.querySelectorAll('.room-rate a')[1]
+        : host.querySelector('h1'),
+    );
+    expect(history.state.other).toBe(1);
+    expect(history.state.roomReturn).toBeUndefined();
+  },
+);
