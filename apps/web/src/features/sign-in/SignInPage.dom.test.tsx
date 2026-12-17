@@ -49,10 +49,13 @@ test('CP-LOGIN-S01: signs in with a phone number after switching the method', as
   page.field('phone.number').value = '900 000 001';
   page.field('password').value = 'Synthetic1!';
   await page.submit();
-  expect(page.api.signIn).toHaveBeenCalledWith({
-    phone: { dialCode: '+84', number: '900000001' },
-    password: 'Synthetic1!',
-  });
+  expect(page.api.signIn).toHaveBeenCalledWith(
+    {
+      phone: { dialCode: '+84', number: '900000001' },
+      password: 'Synthetic1!',
+    },
+    expect.any(AbortSignal),
+  );
   expect(page.session.signIn).toHaveBeenCalledTimes(1);
   expect(host!.querySelector('h1')?.textContent).toBe('Signed in');
 });

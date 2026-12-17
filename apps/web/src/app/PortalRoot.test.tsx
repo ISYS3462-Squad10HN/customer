@@ -48,8 +48,9 @@ async function signInFrom(href: string) {
 }
 
 test('CP-LOGIN-S01: a successful sign-in returns to the protected URL with its query', async () => {
-  await signInFrom('/sign-in?returnTo=%2Ftrips%2F123%3Fsource%3Dinbox');
-  expect(location.pathname + location.search).toBe('/trips/123?source=inbox');
+  const order = '/trips/ab004e2e-8a21-7bd0-8c15-1e33cb4d1002?source=inbox';
+  await signInFrom('/sign-in?' + new URLSearchParams({ returnTo: order }));
+  expect(location.pathname + location.search).toBe(order);
   // Trips reads through the authenticated transport with the new token.
   const bookingCall = send.mock.calls.find(([input]) =>
     String(input).startsWith('/api/bookings'),
