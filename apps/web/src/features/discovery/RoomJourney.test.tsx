@@ -188,6 +188,10 @@ test('a matching room leads the list and other stays exclude the current hotel a
   const provider = {
     providerId,
     providerName: 'Tokyo A Hotel',
+    city: 'Tokyo',
+    country: 'JP',
+    cityCode: 'JP-TYO',
+    offeredRoomTypes: ['DOUBLE_BED'],
     category: 'HOTEL',
     totalAvailableRooms: 3,
     startingPricePerNight: 25,

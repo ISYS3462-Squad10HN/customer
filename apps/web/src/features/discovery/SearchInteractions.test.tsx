@@ -283,6 +283,10 @@ test('a missing sample photo keeps the provider and room link usable', async () 
           {
             providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
             providerName: 'Tokyo Bay Hotel',
+            city: 'Tokyo',
+            country: 'JP',
+            cityCode: 'JP-TYO',
+            offeredRoomTypes: ['DOUBLE_BED'],
             category: 'HOTEL',
             stockBasis: 'STAY_AVAILABILITY',
             totalAvailableRooms: 4,
@@ -318,6 +322,10 @@ const providerPage = (providerId: string, nextCursor: string | null) =>
             : '01a1f640-bc00-7cf6-bcad-121d5cd7307' +
               (['First', 'Second', 'Third'].indexOf(providerId) + 1),
         providerName: providerId,
+        city: 'Tokyo',
+        country: 'JP',
+        cityCode: 'JP-TYO',
+        offeredRoomTypes: ['DOUBLE_BED'],
         category: 'HOTEL',
         stockBasis: 'STAY_AVAILABILITY',
         totalAvailableRooms: 1,
@@ -485,6 +493,10 @@ test('a failed page keeps its providers, shows a safe reference and retries the 
           providerName: 'Stay ' + id,
           providerId: '01a1f640-bc00-7cf6-bcad-121d5cd7307' + id,
           stockBasis: 'STAY_AVAILABILITY',
+          city: 'Tokyo',
+          country: 'JP',
+          cityCode: 'JP-TYO',
+          offeredRoomTypes: ['DOUBLE_BED'],
           category: 'HOTEL',
           totalAvailableRooms: 3,
           startingPricePerNight: 40,
@@ -527,4 +539,62 @@ test('excess rooms focus the party control and can be corrected without losing d
   expect(navigate).toHaveBeenCalledWith(
     stay.replace('roomQuantity=2', 'roomQuantity=4'),
   );
+});
+
+test.each([
+  [
+    { field: 'cityCode', issue: 'ERR_INVALID_LOCATION' },
+    'Choose a valid destination',
+  ],
+  [{ field: 'cursor', issue: 'OTHER' }, 'Check your search criteria'],
+] as const)(
+  'keeps results after a validation error %o',
+  async (detail, message) => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(providerPage('First', 'more'))
+      .mockResolvedValueOnce(
+        Response.json({ details: [detail] }, { status: 400 }),
+      );
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('First');
+    expect(host.textContent).toContain(message);
+    expect(host.textContent).not.toContain('Start search again');
+  },
+);
+test.each(['3', new Date('2026-12-15T03:00:03Z').toUTCString()])(
+  'preserves the cursor until Retry-After %s',
+  async (value) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
+    const requests = vi
+      .mocked(fetch)
+      .mockResolvedValueOnce(providerPage('First', 'more'))
+      .mockResolvedValueOnce(
+        new Response(null, { status: 429, headers: { 'Retry-After': value } }),
+      )
+      .mockResolvedValueOnce(providerPage('Second', null));
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('First');
+    await click('.discovery-matches button');
+    expect(requests).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(host.textContent).toContain('Second');
+  },
+);
+
+test('a local catalogue card offers browsing without promising availability', async () => {
+  const page = await providerPage('First', null).json();
+  delete page.items[0].totalAvailableRooms;
+  Object.assign(page.items[0], { stockBasis: 'CATALOGUE', listedRoomCount: 2 });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(page));
+  await render('/search?city=Tokyo&country=JP&cityCode=JP-TYO');
+  expect(host.textContent).toContain('2 rooms listed');
+  expect(host.textContent).not.toContain('rooms available');
+  expect(host.querySelector('.provider-actions a')).not.toBeNull();
 });

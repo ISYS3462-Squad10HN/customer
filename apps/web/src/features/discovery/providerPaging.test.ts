@@ -11,6 +11,10 @@ const page = (ids: string[], nextCursor: string | null) =>
     items: ids.map((providerId) => ({
       providerId: id(providerId),
       providerName: providerId,
+      city: 'Tokyo',
+      country: 'JP',
+      cityCode: 'JP-TYO',
+      offeredRoomTypes: ['DOUBLE_BED'],
       category: 'HOTEL',
       stockBasis: 'STAY_AVAILABILITY',
       totalAvailableRooms: 2,
@@ -77,9 +81,11 @@ test('changing the market cancels an old continuation and ignores a late reply',
   await act(() => current.loadMore());
   expect(current.loadingMore).toBe(true);
   expect(load.mock.calls[1]?.[0]).toContain('cursor=a%2B%2F%3D');
-  await render('city=Seoul');
+  await render('city=Tokyo&country=JP');
   expect(load.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
-  expect(load.mock.calls[2]?.[0]).toBe('/api/providers/search?city=Seoul');
+  expect(load.mock.calls[2]?.[0]).toBe(
+    '/api/providers/search?city=Tokyo&country=JP',
+  );
   await act(() => resolveOld(page(['C'], null)));
   expect(current.view).toMatchObject({
     providers: [{ providerId: id('B') }],
@@ -121,7 +127,7 @@ test('counts completed pages for Back navigation and resets depth for a new mark
   expect(current.view).toMatchObject({ pages: 2 });
   await act(() => current.loadMore());
   expect(current.view).toMatchObject({ pages: 3, nextCursor: null });
-  await render('city=Seoul');
+  await render('city=Tokyo&country=JP');
   expect(current.view).toMatchObject({
     pages: 1,
     providers: [{ providerId: id('D') }],
@@ -133,7 +139,10 @@ test.each(['rejected', 'repeated', 'no progress'])(
   async (reason) => {
     const failed =
       reason === 'rejected'
-        ? new Response(null, { status: 400 })
+        ? Response.json(
+            { details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }] },
+            { status: 400 },
+          )
         : reason === 'repeated'
           ? page(['B'], 'next')
           : page(['A'], 'different');
