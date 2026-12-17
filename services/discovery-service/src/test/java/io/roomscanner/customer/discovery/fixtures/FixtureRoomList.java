@@ -54,7 +54,7 @@ final class FixtureRoomList {
       if (checkIn != null && !checkOut.isAfter(checkIn)) return invalid();
       String count = params.getFirst("roomQuantity");
       int quantity = count == null ? 1 : Integer.parseInt(count);
-      if (quantity < 1 || quantity > 20) return invalid();
+      if (quantity < 1) return invalid();
 
       if ("KR-SEL".equals(cityCode) && SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id)) {
         return unavailable();
