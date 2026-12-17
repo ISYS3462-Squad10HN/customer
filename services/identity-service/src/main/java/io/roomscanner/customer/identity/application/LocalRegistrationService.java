@@ -1,12 +1,14 @@
 package io.roomscanner.customer.identity.application;
 
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDirectory;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShards;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationOutcome;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Conflict;
+import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
@@ -35,10 +37,13 @@ import java.util.logging.Logger;
  *
  * <p>The directory and the account shards are separate databases, so registration is a recoverable
  * three-step workflow: reserve the identifiers in the directory, create the pending account with
- * its token and outbox mail in the selected shard, then commit the route. A failure before the
- * shard commit releases the reservation. A reservation left behind by a crash is repaired or
- * released the next time someone registers the same identifier, after checking the shard, so it can
- * neither block the email forever nor allow a duplicate account.
+ * its token and outbox mail in the selected shard, then commit the route.
+ *
+ * <p>The shard's registration fence decides every uncertain case. The writer claims CREATED with
+ * the account; recovery claims ABANDONED; only one can win. A reservation is released only after
+ * ABANDONED wins, so a committed account never loses its route and a slow writer can never create
+ * an account whose identifiers were given to someone else. When the shard cannot answer, the
+ * reservation stays in place until a later registration of the same identifier settles it.
  */
 public final class LocalRegistrationService {
   private static final Logger LOG = Logger.getLogger(LocalRegistrationService.class.getName());
@@ -126,9 +131,14 @@ public final class LocalRegistrationService {
               account,
               new ActivationToken(ActivationTokens.hash(token), now.plus(settings.activationTtl())),
               new OutboxMail(messageId, valid.email(), sealer.seal(token)));
-    } catch (RuntimeException ex) {
-      releaseQuietly(customerId);
+    } catch (AbandonedRegistration ex) {
+      // Recovery won the fence and has released, or will release, this reservation.
       throw new RegistrationFailure(Kind.UNAVAILABLE, ex);
+    } catch (RuntimeException ex) {
+      // The write may or may not have committed (a lost acknowledgement looks the same).
+      if (!settledAsCreated(shard, customerId)) {
+        throw new RegistrationFailure(Kind.UNAVAILABLE, ex);
+      }
     }
 
     try {
@@ -210,15 +220,35 @@ public final class LocalRegistrationService {
       return false;
     }
     try {
-      if (shards.shard(conflict.ownerShard()).exists(conflict.ownerId())) {
+      if (shards.shard(conflict.ownerShard()).settle(conflict.ownerId(), now) == Fate.CREATED) {
         // The account was created but its route commit was lost: finish it, keep the conflict.
         directory.commit(conflict.ownerId());
         return false;
       }
+      // ABANDONED won, so no writer can still create this account.
       return directory.release(conflict.ownerId());
     } catch (RuntimeException ex) {
       throw new RegistrationFailure(Kind.UNAVAILABLE, ex);
     }
+  }
+
+  /**
+   * Settles a write with an unknown outcome. Returns true if the account exists; releases the
+   * reservation if it never will; leaves it reserved if the shard cannot answer.
+   */
+  private boolean settledAsCreated(ShardId shard, UUID customerId) {
+    Fate fate;
+    try {
+      fate = shards.shard(shard).settle(customerId, clock.instant());
+    } catch (RuntimeException ex) {
+      LOG.log(Level.WARNING, "Registration outcome unknown; the reservation stays in place", ex);
+      return false;
+    }
+    if (fate == Fate.CREATED) {
+      return true;
+    }
+    releaseQuietly(customerId);
+    return false;
   }
 
   private boolean deliver(ShardId shard, UUID messageId, String recipient, String token) {
@@ -248,7 +278,7 @@ public final class LocalRegistrationService {
     try {
       directory.release(customerId);
     } catch (RuntimeException ex) {
-      // Left reserved; recovered as a stale claim after checking that the shard has no account.
+      // Left reserved; the fence already says ABANDONED, so stale recovery will release it.
       LOG.log(Level.WARNING, "Could not release a failed registration reservation", ex);
     }
   }

@@ -68,12 +68,38 @@ public final class RegistrationPorts {
     GONE
   }
 
+  /** Which side of the registration fence won for one customer ID. */
+  public enum Fate {
+    /** The pending account was written; its route must be committed. */
+    CREATED,
+    /** Recovery won: the account was not written and never will be. */
+    ABANDONED
+  }
+
+  /** Recovery already abandoned this registration, so the shard wrote nothing. */
+  public static final class AbandonedRegistration extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    public AbandonedRegistration() {
+      super("Registration was abandoned before the account was written");
+    }
+  }
+
   /** One account shard. Each method is a single local transaction. */
   public interface AccountShard {
-    /** Inserts the pending account, its activation token and its outbox mail together. */
+    /**
+     * Claims the fence as CREATED and inserts the pending account, its activation token and its
+     * outbox mail, all in one transaction.
+     *
+     * @throws AbandonedRegistration when recovery already claimed this customer ID; nothing written
+     */
     void createPending(NewAccount account, ActivationToken token, OutboxMail mail);
 
-    boolean exists(UUID customerId);
+    /**
+     * Decides the fate of a registration whose outcome is unknown. Claims ABANDONED unless the
+     * writer already claimed CREATED, waiting for an in-flight writer to finish first. Idempotent.
+     */
+    Fate settle(UUID customerId, Instant now);
 
     /**
      * Consumes an unused, unexpired activation token and activates its account in one transaction.

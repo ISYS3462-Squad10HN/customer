@@ -2,9 +2,11 @@ package io.roomscanner.customer.identity.adapters.out.jdbc;
 
 import static io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory.utc;
 
+import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationOutcome;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
+import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.PendingMail;
@@ -13,6 +15,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -30,6 +33,20 @@ public final class JdbcAccountShard implements AccountShard {
   public void createPending(NewAccount account, ActivationToken token, OutboxMail mail) {
     transactions.executeWithoutResult(
         status -> {
+          // First statement: the fence row lock makes a concurrent settle wait for this
+          // transaction, and an ABANDONED row already there stops the write.
+          try {
+            sql.sql(
+                    """
+                    INSERT INTO registration_fence (customer_id, outcome, decided_at)
+                    VALUES (:id, 'CREATED', :at)
+                    """)
+                .param("id", account.customerId())
+                .param("at", utc(account.createdAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+          } catch (DuplicateKeyException abandoned) {
+            throw new AbandonedRegistration();
+          }
           sql.sql(
                   """
                   INSERT INTO customer_account (customer_id, email, dial_code,
@@ -73,12 +90,24 @@ public final class JdbcAccountShard implements AccountShard {
   }
 
   @Override
-  public boolean exists(UUID customerId) {
-    return sql.sql("SELECT 1 FROM customer_account WHERE customer_id = :id")
-        .param("id", customerId)
-        .query(Integer.class)
-        .optional()
-        .isPresent();
+  public Fate settle(UUID customerId, Instant now) {
+    return transactions.execute(
+        status -> {
+          // Waits on a writer's uncommitted CREATED row, then does nothing if it committed.
+          sql.sql(
+                  """
+                  INSERT INTO registration_fence (customer_id, outcome, decided_at)
+                  VALUES (:id, 'ABANDONED', :now) ON CONFLICT DO NOTHING
+                  """)
+              .param("id", customerId)
+              .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+              .update();
+          return Fate.valueOf(
+              sql.sql("SELECT outcome FROM registration_fence WHERE customer_id = :id")
+                  .param("id", customerId)
+                  .query(String.class)
+                  .single());
+        });
   }
 
   @Override

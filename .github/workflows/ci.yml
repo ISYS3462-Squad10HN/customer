@@ -64,6 +64,22 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.java) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      identity-postgres:
+        # Empty image disables this service for other modules and package-only jobs.
+        image: ${{ matrix.name == 'identity-service' && matrix.verify && 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0' || '' }}
+        env:
+          POSTGRES_DB: identity_test
+          POSTGRES_USER: identity_test
+          # Disposable runner-only credentials; never a deployment secret.
+          POSTGRES_PASSWORD: ${{ format('identity-fixture-{0}-{1}', github.run_id, github.run_attempt) }}
+        ports:
+          - '127.0.0.1::5432'
+        options: >-
+          --health-cmd "pg_isready -U identity_test -d identity_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       MODULE: ${{ matrix.name }}
       MODULE_PATH: ${{ matrix.path }}
@@ -181,6 +197,11 @@ jobs:
       - name: Verify selected module
         id: maven-verify
         if: matrix.verify
+        env:
+          # Registration fence and uniqueness tests on real PostgreSQL (#191); skipped elsewhere.
+          IDENTITY_TEST_JDBC_URL: ${{ matrix.name == 'identity-service' && format('jdbc:postgresql://127.0.0.1:{0}/identity_test', job.services.identity-postgres.ports['5432']) || '' }}
+          IDENTITY_TEST_JDBC_USER: ${{ matrix.name == 'identity-service' && 'identity_test' || '' }}
+          IDENTITY_TEST_JDBC_PASSWORD: ${{ matrix.name == 'identity-service' && format('identity-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
       - name: Require 90% coverage on changed executable lines
         id: maven-coverage

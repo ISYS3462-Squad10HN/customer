@@ -16,6 +16,11 @@ Customer identity and accounts bounded context: registration, authentication, se
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
 - `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
 
-Apply `db/directory` to the directory database and `db/shard` to both shards before enabling it. The entities follow the M1 report's Identity and Profile model. `registration_reservation` is an added supporting table: the directory and shards are separate databases, so it marks a route whose account is not confirmed yet.
+Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1` then `V2`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+
+- `registration_reservation` (directory) marks a route whose account is not confirmed yet.
+- `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
+
+`PostgresRegistrationTest` checks these guarantees on PostgreSQL. It runs when `IDENTITY_TEST_JDBC_URL`, `_USER` and `_PASSWORD` point at a disposable database, which CI provides, and is skipped otherwise.
 
 Activation messages stay in the shard `outbox` until a delivery adapter exists. Notification owns delivery, and that contract is still to be agreed.

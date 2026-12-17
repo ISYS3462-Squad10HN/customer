@@ -6,11 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDirectory;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationOutcome;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Conflict;
+import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.PendingMail;
@@ -22,6 +24,7 @@ import java.sql.Types;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -243,7 +246,7 @@ class LocalRegistrationServiceTest {
   }
 
   @Test
-  void aShardFailureReleasesTheReservationSoTheCustomerCanRetry() {
+  void aShardWriteThatNeverCommittedIsSettledAndReleasedSoTheCustomerCanRetry() {
     shardA.failCreate = true;
     assertFailure(() -> service.register(form("a@example.com", "111", "JP")), Kind.UNAVAILABLE);
     assertThat(
@@ -256,6 +259,80 @@ class LocalRegistrationServiceTest {
 
     shardA.failCreate = false;
     assertThat(service.register(form("a@example.com", "111", "JP")).customerId()).isNotNull();
+  }
+
+  @Test
+  void aLostAcknowledgementAfterACommittedWriteKeepsTheAccountAndItsRoute() {
+    shardA.loseCreateAcknowledgement = true;
+    var registered = service.register(form("a@example.com", "111", "JP"));
+
+    assertThat(routeState(registered.customerId())).isEqualTo("COMMITTED");
+    assertThat(status(ShardId.A, registered.customerId())).isEqualTo("PENDING_ACTIVATION");
+    assertThat(mail.sent).hasSize(1);
+    assertFailure(() -> service.register(form("a@example.com", "222", "JP")), Kind.EMAIL_TAKEN);
+  }
+
+  @Test
+  void anUnknownOutcomeKeepsTheReservationUntilTheShardCanAnswer() {
+    shardA.loseCreateAcknowledgement = true;
+    shardA.failSettle = true;
+    assertFailure(() -> service.register(form("a@example.com", "111", "JP")), Kind.UNAVAILABLE);
+    UUID owner = ownerOf("a@example.com");
+    assertThat(routeState(owner)).isEqualTo("RESERVED");
+    assertFailure(() -> service.register(form("a@example.com", "111", "JP")), Kind.EMAIL_TAKEN);
+
+    // Once stale and the shard answers, recovery finds the committed account and keeps it.
+    shardA.loseCreateAcknowledgement = false;
+    shardA.failSettle = false;
+    clock.advance(Duration.ofMinutes(10));
+    assertFailure(() -> service.register(form("a@example.com", "111", "JP")), Kind.EMAIL_TAKEN);
+    assertThat(routeState(owner)).isEqualTo("COMMITTED");
+    assertThat(count(ShardId.A, "customer_account")).isEqualTo(1);
+  }
+
+  @Test
+  void aSlowWriterCannotCreateAnAccountAfterRecoveryAbandonedIt() {
+    UUID orphan = UUID.randomUUID();
+    insertReservation(orphan, "a@example.com", START);
+    clock.advance(Duration.ofMinutes(10));
+    var registered = service.register(form("a@example.com", "111", "KR"));
+    assertThat(routeState(orphan)).isNull();
+
+    // The original writer finally reaches shard A with the abandoned customer ID.
+    var late =
+        new NewAccount(
+            orphan,
+            "a@example.com",
+            "+84",
+            "999",
+            "JP",
+            LocalDate.of(1998, 4, 12),
+            null,
+            "h",
+            START);
+    assertThatThrownBy(
+            () ->
+                stores
+                    .shards
+                    .get(ShardId.A)
+                    .createPending(
+                        late,
+                        new ActivationToken("0".repeat(64), START.plusSeconds(60)),
+                        new OutboxMail(UUID.randomUUID(), "a@example.com", new byte[] {1})))
+        .isInstanceOf(AbandonedRegistration.class);
+    assertThat(count(ShardId.A, "customer_account")).isZero();
+    assertThat(status(ShardId.B, registered.customerId())).isEqualTo("PENDING_ACTIVATION");
+  }
+
+  @Test
+  void settlingIsIdempotentAndKeepsTheFirstOutcome() {
+    UUID orphan = UUID.randomUUID();
+    var shard = stores.shards.get(ShardId.A);
+    assertThat(shard.settle(orphan, START)).isEqualTo(Fate.ABANDONED);
+    assertThat(shard.settle(orphan, START.plusSeconds(1))).isEqualTo(Fate.ABANDONED);
+
+    var registered = service.register(form("a@example.com", "111", "JP"));
+    assertThat(shard.settle(registered.customerId(), START)).isEqualTo(Fate.CREATED);
   }
 
   @Test
@@ -315,6 +392,17 @@ class LocalRegistrationServiceTest {
         .param("value", emailKey)
         .param("id", customerId)
         .update();
+  }
+
+  private UUID ownerOf(String emailKey) {
+    return stores
+        .directorySql()
+        .sql(
+            "SELECT customer_id FROM login_identifier"
+                + " WHERE identifier_type = 'EMAIL' AND normalized_value = :value")
+        .param("value", emailKey)
+        .query(UUID.class)
+        .single();
   }
 
   private String routeState(UUID customerId) {
@@ -462,6 +550,8 @@ class LocalRegistrationServiceTest {
   static final class ToggleShard implements AccountShard {
     private final AccountShard delegate;
     volatile boolean failCreate;
+    volatile boolean loseCreateAcknowledgement;
+    volatile boolean failSettle;
 
     ToggleShard(AccountShard delegate) {
       this.delegate = delegate;
@@ -473,11 +563,17 @@ class LocalRegistrationServiceTest {
         throw new IllegalStateException("synthetic shard outage");
       }
       delegate.createPending(account, token, mail);
+      if (loseCreateAcknowledgement) {
+        throw new IllegalStateException("synthetic lost commit acknowledgement");
+      }
     }
 
     @Override
-    public boolean exists(UUID customerId) {
-      return delegate.exists(customerId);
+    public Fate settle(UUID customerId, Instant now) {
+      if (failSettle) {
+        throw new IllegalStateException("synthetic shard outage while settling");
+      }
+      return delegate.settle(customerId, now);
     }
 
     @Override
