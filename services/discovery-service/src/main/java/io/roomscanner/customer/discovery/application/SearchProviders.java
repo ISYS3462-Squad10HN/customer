@@ -88,6 +88,25 @@ public final class SearchProviders {
     PETS_ALLOWED
   }
 
+  /** Stable validation categories for adapters; never infer these from exception text. */
+  public static final class InvalidSearch extends IllegalArgumentException {
+    public enum Reason {
+      CURSOR,
+      LOCATION
+    }
+
+    private final Reason reason;
+
+    public InvalidSearch(Reason reason) {
+      super("Search validation failed");
+      this.reason = Objects.requireNonNull(reason);
+    }
+
+    public Reason reason() {
+      return reason;
+    }
+  }
+
   /** A failed search is not a successful page with no results. */
   public static final class SourceUnavailable extends RuntimeException {
     private SourceUnavailable(TimeoutException cause) {

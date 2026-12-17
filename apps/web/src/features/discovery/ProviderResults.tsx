@@ -175,7 +175,9 @@ export function ProviderSearchFeedback({
         className="rs-status rs-status--error"
         role="alert"
       >
-        Check your search criteria and try again.
+        {state.reason === 'location'
+          ? 'Choose a city from the suggestions and search again.'
+          : 'Check your search criteria and try again.'}
       </p>
     );
   }

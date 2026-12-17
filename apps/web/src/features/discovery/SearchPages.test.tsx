@@ -84,6 +84,10 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
     providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
     providerName: 'Tokyo B Hotel',
     category: 'HOTEL' as const,
+    city: 'Tokyo',
+    country: 'JP',
+    cityCode: 'JP-TYO',
+    offeredRoomTypes: [],
     totalAvailableRooms: 4,
     startingPricePerNight: 58,
   };

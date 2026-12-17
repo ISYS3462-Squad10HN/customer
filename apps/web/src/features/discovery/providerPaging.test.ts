@@ -11,6 +11,10 @@ const page = (ids: string[], nextCursor: string | null) =>
       providerId,
       providerName: providerId,
       category: 'HOTEL',
+      city: ['Seoul', 'D'].includes(providerId) ? 'Seoul' : 'Tokyo',
+      country: ['Seoul', 'D'].includes(providerId) ? 'KR' : 'JP',
+      cityCode: ['Seoul', 'D'].includes(providerId) ? 'KR-SEL' : 'JP-TYO',
+      offeredRoomTypes: [],
       stockBasis: 'STAY_AVAILABILITY',
       totalAvailableRooms: 2,
       startingPricePerNight: 58,
@@ -128,7 +132,13 @@ test.each(['rejected', 'repeated', 'no progress'])(
   async (reason) => {
     const failed =
       reason === 'rejected'
-        ? new Response(null, { status: 400 })
+        ? Response.json(
+            {
+              code: 'VALIDATION_FAILED',
+              details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }],
+            },
+            { status: 400 },
+          )
         : reason === 'repeated'
           ? page(['B'], 'next')
           : page(['A'], 'different');
@@ -159,3 +169,31 @@ test('distinguishes a first-page outage from an empty search', async () => {
   await act(() => current.retry());
   expect(current.view).toMatchObject({ kind: 'results', providers: [] });
 });
+
+test.each([
+  {
+    code: 'VALIDATION_FAILED',
+    details: [{ field: 'cityCode', issue: 'ERR_INVALID_LOCATION' }],
+  },
+  { code: 'VALIDATION_FAILED' },
+  {
+    code: 'VALIDATION_FAILED',
+    details: [
+      { field: 'cursor', issue: 'ERR_INVALID_CURSOR' },
+      { field: 'q', issue: 'UNKNOWN' },
+    ],
+  },
+])(
+  'does not treat other validation failures as an expired cursor: %j',
+  async (body) => {
+    load
+      .mockResolvedValueOnce(page(['A'], 'next'))
+      .mockResolvedValueOnce(Response.json(body, { status: 400 }));
+    await render();
+    await act(() => current.loadMore());
+    expect(current.view).toMatchObject({ kind: 'invalid' });
+    expect(current.view).not.toHaveProperty('continuation');
+    await act(() => current.loadMore());
+    expect(load).toHaveBeenCalledTimes(2);
+  },
+);

@@ -4,6 +4,7 @@ import io.roomscanner.customer.discovery.DiscoveryServiceApplication;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSearch;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.Page;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
@@ -125,7 +126,7 @@ public class FixtureDiscoveryApplication {
       for (int offset = query.limit(); offset < matching.size(); offset += query.limit()) {
         if (query.cursor().equals(cursor(query, offset))) start = offset;
       }
-      if (start == 0) throw new IllegalArgumentException("Invalid fixture cursor");
+      if (start == 0) throw new InvalidSearch(InvalidSearch.Reason.CURSOR);
     }
     int end = Math.min(start + query.limit(), matching.size());
     return new Page(

@@ -20,15 +20,21 @@ export type SearchView =
       focusAfterAppend: string | null;
     });
 
-class InvalidSearch extends Error {}
+type SearchFailure = 'invalid' | 'cursor' | 'location' | 'unavailable';
+class InvalidSearch extends Error {
+  constructor(readonly reason: SearchFailure = 'cursor') {
+    super('Invalid search');
+  }
+}
 
 export function useProviderPaging(query: string) {
-  const page = usePagedResults<ProviderResult, string, Failure['kind']>({
+  const page = usePagedResults<ProviderResult, string, SearchFailure>({
     source: fetchProviderSearch,
     query,
     async load(cursor, signal) {
       const result = await fetchProviderSearch(query, signal, cursor);
-      if (result.kind === 'invalid') throw new InvalidSearch();
+      if (result.kind === 'invalid')
+        throw new InvalidSearch(result.reason ?? 'invalid');
       if (result.kind === 'unavailable') throw new Error('Search unavailable');
       return { items: result.providers, nextCursor: result.nextCursor };
     },
@@ -42,14 +48,21 @@ export function useProviderPaging(query: string) {
         () => new InvalidSearch(),
       ),
     failure: (cause) =>
-      cause instanceof InvalidSearch ? 'invalid' : 'unavailable',
+      cause instanceof InvalidSearch ? cause.reason : 'unavailable',
   });
 
   const appending = page.requestedCursor !== null;
-  const expired = page.error === 'invalid';
-  const view: SearchView =
-    !appending && (page.error || page.loading)
-      ? { kind: page.error ?? 'loading' }
+  const expired = page.error === 'cursor';
+  const invalid = page.error === 'invalid' || page.error === 'location';
+  const view: SearchView = invalid
+    ? {
+        kind: 'invalid',
+        ...(page.error === 'location' ? { reason: 'location' as const } : {}),
+      }
+    : !appending && (page.error || page.loading)
+      ? page.error === 'cursor'
+        ? { kind: 'invalid', reason: 'cursor' }
+        : { kind: page.error === 'unavailable' ? 'unavailable' : 'loading' }
       : {
           kind: 'results',
           pages: page.pageCount,

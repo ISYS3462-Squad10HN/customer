@@ -274,6 +274,24 @@ class ProviderSearchHttpTest {
     assertThat(error.path("traceId").asText()).isNotBlank();
   }
 
+  @Test
+  void distinguishesLocationAndCursorValidationWithoutReturningInternalText() throws Exception {
+    var location = get("?city=Seoul&country=JP&cityCode=JP-TYO");
+    assertError(location, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(location.body()).path("details").get(0).path("issue").asText())
+        .isEqualTo("ERR_INVALID_LOCATION");
+    var cursor = get(TOKYO + "&cursor=unissued");
+    assertError(cursor, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(cursor.body()).path("details").get(0).path("field").asText())
+        .isEqualTo("cursor");
+    assertThat(cursor.body())
+        .contains("ERR_INVALID_CURSOR")
+        .doesNotContain("Invalid fixture cursor");
+    var unknown = get(TOKYO + "&limit=0");
+    assertError(unknown, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(unknown.body()).path("details").isEmpty()).isTrue();
+  }
+
   private HttpResponse<String> get(String query) throws Exception {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/providers/search" + query))

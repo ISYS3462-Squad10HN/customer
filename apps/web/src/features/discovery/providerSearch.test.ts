@@ -8,6 +8,8 @@ const match = {
   providerName: 'Tokyo B Hotel',
   category: 'HOTEL',
   city: 'Tokyo',
+  country: 'JP',
+  cityCode: 'JP-TYO',
   amenities: ['FREE_WIFI', 'KITCHEN'],
   offeredRoomTypes: ['DOUBLE_BED'],
   stockBasis: 'STAY_AVAILABILITY',

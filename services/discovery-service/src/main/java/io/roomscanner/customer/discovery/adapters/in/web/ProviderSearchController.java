@@ -4,6 +4,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSearch;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.SourceUnavailable;
@@ -39,6 +40,19 @@ class ProviderSearchController {
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
           .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null));
+    } catch (InvalidSearch invalid) {
+      boolean cursor = invalid.reason() == InvalidSearch.Reason.CURSOR;
+      return ResponseEntity.badRequest()
+          .cacheControl(CacheControl.noStore())
+          .body(
+              new ApiError(
+                  "VALIDATION_FAILED",
+                  "Check your search criteria and try again.",
+                  UUID.randomUUID().toString(),
+                  List.of(
+                      new Detail(
+                          cursor ? "cursor" : "cityCode",
+                          cursor ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION"))));
     } catch (IllegalArgumentException | DateTimeException invalid) {
       return error(400, "VALIDATION_FAILED", "Check your search criteria and try again.");
     } catch (SourceUnavailable timeout) {
@@ -53,12 +67,14 @@ class ProviderSearchController {
   private static ResponseEntity<ApiError> error(int status, String code, String message) {
     return ResponseEntity.status(status)
         .cacheControl(CacheControl.noStore())
-        .body(new ApiError(code, message, UUID.randomUUID().toString()));
+        .body(new ApiError(code, message, UUID.randomUUID().toString(), List.of()));
   }
 
   record SearchPage(List<ProviderSummary> items, String nextCursor, boolean hasMore) {}
 
-  record ApiError(String code, String message, String traceId) {}
+  record Detail(String field, String issue) {}
+
+  record ApiError(String code, String message, String traceId, List<Detail> details) {}
 
   record ProviderSummary(
       String providerId,

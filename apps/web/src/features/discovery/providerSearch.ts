@@ -4,8 +4,10 @@ export type ProviderResult = {
   providerId: string;
   providerName: string;
   amenities?: (typeof amenities)[number][];
-  offeredRoomTypes?: (typeof roomTypes)[number][];
-  city?: string;
+  offeredRoomTypes: (typeof roomTypes)[number][];
+  city: string;
+  country: string;
+  cityCode: string;
   category: (typeof categories)[number];
   totalAvailableRooms: number;
   startingPricePerNight: number;
@@ -13,24 +15,33 @@ export type ProviderResult = {
 
 export type ProviderSearchOutcome =
   | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
-  | { kind: 'invalid' }
+  | { kind: 'invalid'; reason?: 'cursor' | 'location' }
   | { kind: 'unavailable' };
 
 function isProvider(value: unknown): value is ProviderResult {
   if (typeof value !== 'object' || value === null) return false;
-  const item = value as Partial<ProviderResult> & { stockBasis?: string };
+  const item = value as Partial<ProviderResult> & {
+    stockBasis?: string;
+    listedRoomCount?: unknown;
+  };
   return (
     item.stockBasis === 'STAY_AVAILABILITY' &&
+    !('listedRoomCount' in item) &&
     typeof item.providerId === 'string' &&
     item.providerId.length > 0 &&
     typeof item.providerName === 'string' &&
-    (item.city === undefined || typeof item.city === 'string') &&
+    typeof item.city === 'string' &&
+    item.city.trim().length > 0 &&
+    typeof item.country === 'string' &&
+    /^[A-Z]{2}$/.test(item.country) &&
+    typeof item.cityCode === 'string' &&
+    /^[A-Z]{2}-[A-Z]{3}$/.test(item.cityCode) &&
+    item.cityCode.startsWith(item.country + '-') &&
     (item.amenities === undefined ||
       (Array.isArray(item.amenities) &&
         item.amenities.every((value) => amenities.includes(value)))) &&
-    (item.offeredRoomTypes === undefined ||
-      (Array.isArray(item.offeredRoomTypes) &&
-        item.offeredRoomTypes.every((value) => roomTypes.includes(value)))) &&
+    Array.isArray(item.offeredRoomTypes) &&
+    item.offeredRoomTypes.every((value) => roomTypes.includes(value)) &&
     categories.some((category) => category === item.category) &&
     typeof item.totalAvailableRooms === 'number' &&
     Number.isInteger(item.totalAvailableRooms) &&
@@ -39,6 +50,51 @@ function isProvider(value: unknown): value is ProviderResult {
     Number.isFinite(item.startingPricePerNight) &&
     item.startingPricePerNight >= 0
   );
+}
+
+async function invalidSearch(
+  response: Response,
+): Promise<ProviderSearchOutcome> {
+  try {
+    const body: unknown = await response.json();
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !('code' in body) ||
+      body.code !== 'VALIDATION_FAILED' ||
+      !('details' in body) ||
+      !Array.isArray(body.details)
+    )
+      return { kind: 'invalid' };
+    const details = body.details.filter(
+      (detail): detail is { field: string; issue: string } =>
+        typeof detail === 'object' &&
+        detail !== null &&
+        typeof detail.field === 'string' &&
+        typeof detail.issue === 'string',
+    );
+    // A cursor restart must not conceal a second, unrelated validation failure.
+    if (
+      details.length === body.details.length &&
+      details.length > 0 &&
+      details.every(
+        (detail) =>
+          detail.field === 'cursor' && detail.issue === 'ERR_INVALID_CURSOR',
+      )
+    )
+      return { kind: 'invalid', reason: 'cursor' };
+    if (
+      details.some(
+        (detail) =>
+          detail.field === 'cityCode' &&
+          detail.issue === 'ERR_INVALID_LOCATION',
+      )
+    )
+      return { kind: 'invalid', reason: 'location' };
+  } catch {
+    // Unknown or malformed validation details require criteria correction.
+  }
+  return { kind: 'invalid' };
 }
 
 export async function fetchProviderSearch(
@@ -54,7 +110,7 @@ export async function fetchProviderSearch(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
+    if (response.status === 400) return invalidSearch(response);
     if (!response.ok) return { kind: 'unavailable' };
     const body: unknown = await response.json();
     if (
@@ -69,7 +125,12 @@ export async function fetchProviderSearch(
       body.hasMore === (body.nextCursor !== null) &&
       Array.isArray(body.items) &&
       (!body.hasMore || body.items.length > 0) &&
-      body.items.every(isProvider)
+      body.items.every(isProvider) &&
+      body.items.every((item) =>
+        (['city', 'country', 'cityCode'] as const).every(
+          (key) => !params.has(key) || params.get(key) === item[key],
+        ),
+      )
     ) {
       return {
         kind: 'results',
