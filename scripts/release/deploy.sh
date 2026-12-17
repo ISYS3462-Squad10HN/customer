@@ -30,7 +30,8 @@ data_credentials=(DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMME
 unset REGISTRY_PASSWORD "${data_credentials[@]}"
 
 require_credentials() {
-  local credential assignment
+  local credential assignment prior
+  local -a assignments=()
   for credential in "$@"; do
     if [[ $(grep -Ec "^[[:blank:]]*(export[[:blank:]]+)?$credential([[:blank:]]*[=:]|[[:blank:]]*$)" "$env_file") != 1 ]] ||
       ! grep -Eq "^$credential=[a-f0-9]{48}$" "$env_file"; then
@@ -38,9 +39,16 @@ require_credentials() {
       return 1
     fi
     assignment=$(grep -E "^$credential=[a-f0-9]{48}$" "$env_file")
-    # A validated shell value takes precedence over the Compose dotenv parser.
-    declare -gx "$assignment"
+    for prior in "${assignments[@]}"; do
+      if [[ "${prior#*=}" == "${assignment#*=}" ]]; then
+        printf 'Configure different .env.vm values for %s and %s.\n' "${prior%%=*}" "$credential" >&2
+        return 1
+      fi
+    done
+    assignments+=("$assignment")
   done
+  # Export only after all values pass; validated values take precedence over Compose dotenv.
+  declare -gx "${assignments[@]}"
 }
 
 if [[ "$1" == init-stores ]]; then

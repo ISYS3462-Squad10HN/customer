@@ -54,6 +54,37 @@ printf '%s\n' 'export DATA_ADMIN_PASSWORD=' >> .env.vm
 reject_before_docker init-stores
 grep -Fq 'Configure a unique 48-character hexadecimal value for DATA_ADMIN_PASSWORD' check.log
 mv original-env .env.vm
+
+# All assignments are valid and present: equality, not syntax, must stop Compose.
+cp .env.vm original-env
+for pair in DATA_ADMIN:3 IDENTITY:4 DISCOVERY:5 EVENT:6 NOTIFICATION:7 REVIEW:8; do
+  printf '%s_PASSWORD=%048d\n' "${pair%:*}" "${pair#*:}" >> .env.vm
+done
+cp .env.vm unique-env
+assert_duplicate_rejected() {
+  local first=$1 second=$2 value=$3
+  sed -E "s/^$second=.*/$second=$value/" unique-env > .env.vm
+  reject_before_docker init-stores
+  grep -Fq "Configure different .env.vm values for $first and $second." check.log
+  if grep -Fq -- "$value" check.log; then
+    echo 'Credential validation printed a secret value.' >&2
+    exit 1
+  fi
+}
+assert_duplicate_rejected DATA_ADMIN_PASSWORD COMMERCE_PASSWORD "$(printf '%048d' 3)"
+assert_duplicate_rejected IDENTITY_PASSWORD REVIEW_PASSWORD "$(printf '%048d' 4)"
+assert_duplicate_rejected REGISTRY_PASSWORD DISCOVERY_PASSWORD "$(printf '%048d' 1)"
+cp unique-env .env.vm
+# The default Docker stub fails, but distinct values must reach it.
+if bash "$deploy" init-stores > check.log 2>&1; then
+  echo 'The failing Docker stub unexpectedly succeeded.' >&2
+  exit 1
+fi
+[[ -f docker-contacted ]]
+rm docker-contacted
+mv original-env .env.vm
+echo 'VM store initialization rejects reused passwords without revealing values.'
+
 tag=commerce-service/v1.2.3
 reject_before_docker manifest.json 3400000000000000000000000000000000000000 "$tag"
 [[ ! -e attestation-args ]]
