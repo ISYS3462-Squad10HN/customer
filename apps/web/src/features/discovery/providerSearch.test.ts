@@ -278,3 +278,28 @@ test.each([
     ).toEqual({ kind: 'unavailable' });
   },
 );
+
+test.each(['OTHER', undefined])(
+  'a 400 with code %s cannot reset paging from cursor details alone',
+  async (code) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            code,
+            details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    expect(
+      await fetchProviderSearch(
+        'city=Tokyo',
+        new AbortController().signal,
+        'next',
+      ),
+    ).toEqual({ kind: 'invalid' });
+  },
+);
