@@ -235,7 +235,7 @@ export function RoomDetailsPage({ href }: PortalPageProps) {
   const selection = parseRoomDetailHref(href);
   if (
     selection?.criteria.checkInDate &&
-    selection.criteria.checkInDate < localToday()
+    selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
     return <ExpiredStay {...selection} />;
   if (selection) return <RoomDetails key={href} selection={selection} />;

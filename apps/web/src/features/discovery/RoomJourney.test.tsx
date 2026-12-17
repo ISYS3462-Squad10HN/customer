@@ -13,6 +13,8 @@ const roomId = '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9';
 const path = '/providers/' + providerId + '/rooms';
 const room: Room = {
   roomId,
+  images: [],
+  discountPolicy: null,
   roomName: 'Twin Room',
   roomType: 'SINGLE_TWIN_BED',
   pricePerNight: 25,
@@ -153,7 +155,12 @@ test('the enlarged viewer shares its selected photo with the room gallery', asyn
 });
 
 test('catalogue browsing preserves the room and never exposes checkout without dates', async () => {
-  const list = { providerId, providerName: 'Tokyo A Hotel', rooms: [room] };
+  const list = {
+    providerId,
+    category: 'HOTEL',
+    providerName: 'Tokyo A Hotel',
+    rooms: [room],
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
@@ -183,6 +190,7 @@ test('a matching room leads the list and other stays exclude the current hotel a
   const list = {
     providerId,
     providerName: 'Tokyo A Hotel',
+    category: 'HOTEL',
     rooms: [other, room],
   };
   const provider = {
@@ -275,7 +283,12 @@ function mockBranch(detail: unknown, rooms: unknown[] = [atBranch]) {
         ? detail
         : url.includes('/search?')
           ? { items: [], hasMore: false, nextCursor: null }
-          : { providerId, providerName: 'Tokyo Akasaka Hotel', rooms },
+          : {
+              providerId,
+              category: 'HOTEL',
+              providerName: 'Tokyo Akasaka Hotel',
+              rooms,
+            },
     ),
   );
   vi.stubGlobal('fetch', request);
@@ -317,6 +330,7 @@ test.each([undefined, providerId])(
   async (id) => {
     const request = mockBranch({
       ...atBranch,
+      listedQuantity: undefined,
       branchId: id,
       stockBasis: 'STAY_AVAILABILITY',
       availableQuantity: 4,
@@ -434,4 +448,32 @@ test('a map timeout leaves a working external link and changes of dates preserve
   expect(params.get('branchId')).toBe(branchId);
   expect(params.get('checkInDate')).toBe('2026-12-16');
   expect(location.pathname).toBe(path + '/' + roomId);
+});
+
+test.each(['JP-TYO', 'KR-SEL'])(
+  'uses market midnight for %s even when the computer is on another day',
+  (code) => {
+    expect(suggestedNight(new Date('2026-12-31T14:59:59Z'), code).today).toBe(
+      '2026-12-31',
+    );
+    expect(suggestedNight(new Date('2026-12-31T15:00:00Z'), code).today).toBe(
+      '2027-01-01',
+    );
+  },
+);
+test('unapproved image paths keep the fallback', async () => {
+  await act(() =>
+    root.render(
+      <RoomGallery
+        room={{
+          ...room,
+          images: [
+            'https://cdn.roomscanner.local/rooms/../private.jpg',
+            'https://other.test/rooms/test.jpg',
+          ],
+        }}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain('Photo unavailable');
 });

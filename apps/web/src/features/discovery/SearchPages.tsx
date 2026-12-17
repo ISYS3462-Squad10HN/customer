@@ -123,6 +123,7 @@ function StayForm({
   onSearch: (href: string) => void;
   results?: boolean;
 }) {
+  const [market, setMarket] = useState(initial?.cityCode);
   const [stayError, setStayError] = useState('');
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -131,7 +132,7 @@ function StayForm({
     if (
       parsed.kind === 'valid' &&
       parsed.criteria.checkInDate &&
-      parsed.criteria.checkInDate < localToday()
+      parsed.criteria.checkInDate < localToday(parsed.criteria.cityCode)
     ) {
       setStayError(pastStay);
       event.currentTarget
@@ -175,9 +176,16 @@ function StayForm({
         <DestinationPicker
           shortcut={cityRef}
           initialCode={initial?.cityCode}
-          onCityChange={onCityChange}
+          onCityChange={(code) => {
+            setMarket(code);
+            onCityChange?.(code);
+          }}
         />
-        <DateRange stay={initial} onChange={() => setStayError('')} />
+        <DateRange
+          cityCode={market}
+          stay={initial}
+          onChange={() => setStayError('')}
+        />
         <Guests initial={initial} onChange={() => setStayError('')} />
       </div>
       {stayError && (
@@ -396,7 +404,7 @@ export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   if (
     parsed.kind === 'valid' &&
     parsed.criteria.checkInDate &&
-    parsed.criteria.checkInDate < localToday()
+    parsed.criteria.checkInDate < localToday(parsed.criteria.cityCode)
   ) {
     return (
       <section className="discovery-search rs-stay">

@@ -7,6 +7,7 @@ import {
 import { marketFor } from './destinations';
 import {
   amenities,
+  categories,
   parseSearchCriteria,
   roomTypes,
   stayKeys,
@@ -25,8 +26,9 @@ function stayParams(stay: StayCriteria, includePreferences = false) {
   for (const key of stayKeys) {
     if (stay[key] !== undefined) params.set(key, String(stay[key]));
   }
+  if (includePreferences && stay.q) params.set('q', stay.q);
   if (includePreferences)
-    for (const key of ['roomTypes', 'amenities'] as const) {
+    for (const key of ['roomTypes', 'categories', 'amenities'] as const) {
       for (const option of stay[key] ?? []) params.append(key, option);
     }
   return params;
@@ -88,7 +90,13 @@ function parseRoomStay(search: URLSearchParams) {
     country: market.country,
     cityCode: market.cityCode,
   });
-  for (const key of [...stayKeys, 'roomTypes', 'amenities']) {
+  for (const key of [
+    ...stayKeys,
+    'q',
+    'categories',
+    'roomTypes',
+    'amenities',
+  ]) {
     for (const value of search.getAll(key)) params.append(key, value);
   }
   const parsed = parseSearchCriteria(params);
@@ -99,6 +107,7 @@ export type Room = {
   roomId: string;
   roomName: string;
   images?: string[];
+  discountPolicy?: unknown;
   branchId?: string;
   branchAddress?: string;
   roomType: (typeof roomTypes)[number];
@@ -133,6 +142,20 @@ function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
+function validPolicy(value: unknown) {
+  if (value === null) return true;
+  if (!value || typeof value !== 'object') return false;
+  const p = value as Record<string, unknown>;
+  return (
+    typeof p.policyId === 'string' &&
+    typeof p.packageName === 'string' &&
+    p.eligibleMembership === 'PREMIUM' &&
+    typeof p.discountPercentage === 'number' &&
+    p.discountPercentage > 0 &&
+    p.discountPercentage <= 100
+  );
+}
+
 function isRoom(value: unknown): value is Room {
   if (typeof value !== 'object' || value === null) return false;
   const room = value as Partial<Room> & {
@@ -148,9 +171,10 @@ function isRoom(value: unknown): value is Room {
       (typeof room.branchId === 'string' &&
         roomResourceId.test(room.branchId))) &&
     (room.branchAddress == null || typeof room.branchAddress === 'string') &&
-    (room.images === undefined ||
-      (Array.isArray(room.images) &&
-        room.images.every((image) => typeof image === 'string'))) &&
+    Array.isArray(room.images) &&
+    room.images.every(
+      (image) => typeof image === 'string' && URL.canParse(image),
+    ) &&
     roomTypes.some((type) => type === room.roomType) &&
     typeof room.pricePerNight === 'number' &&
     Number.isFinite(room.pricePerNight) &&
@@ -160,8 +184,13 @@ function isRoom(value: unknown): value is Room {
       amenities.some((amenity) => amenity === value),
     ) &&
     (room.stockBasis === 'STAY_AVAILABILITY'
-      ? isQuantity(room.availableQuantity)
-      : room.stockBasis === 'CATALOGUE' && isQuantity(room.listedQuantity))
+      ? !('listedQuantity' in room) &&
+        validPolicy(room.discountPolicy) &&
+        isQuantity(room.availableQuantity)
+      : room.stockBasis === 'CATALOGUE' &&
+        !('availableQuantity' in room) &&
+        room.discountPolicy === null &&
+        isQuantity(room.listedQuantity))
   );
 }
 
@@ -245,6 +274,9 @@ export function fetchRoomList(
       body.providerId.toLowerCase() === providerId.toLowerCase() &&
       'providerName' in body &&
       typeof body.providerName === 'string' &&
+      body.providerName.trim() !== '' &&
+      'category' in body &&
+      categories.some((c) => c === body.category) &&
       'rooms' in body &&
       Array.isArray(body.rooms) &&
       body.rooms.every(isRoom) &&
@@ -268,7 +300,11 @@ export function fetchRoomDetail(
   signal: AbortSignal,
 ): Promise<RoomDetailOutcome> {
   return fetchRoomResource(url, signal, (body) =>
-    isRoom(body) && body.roomId.toLowerCase() === roomId.toLowerCase()
+    isRoom(body) &&
+    (!('providerId' in body) ||
+      (typeof body.providerId === 'string' &&
+        body.providerId.toLowerCase() === url.split('/')[3]?.toLowerCase())) &&
+    body.roomId.toLowerCase() === roomId.toLowerCase()
       ? { kind: 'detail', room: body }
       : undefined,
   );

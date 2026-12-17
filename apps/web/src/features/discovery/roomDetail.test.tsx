@@ -27,6 +27,8 @@ const stay = {
 const api = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15`;
 const room = {
   roomId,
+  images: [],
+  discountPolicy: null,
   roomName: 'Twin Room',
   roomType: 'SINGLE_TWIN_BED',
   amenities: ['KITCHEN'],
@@ -101,7 +103,12 @@ test('correlates the response with the selected room ID', async () => {
 });
 
 test('loads the provider name independently from the exact room and cancels both requests on exit', async () => {
-  const provider = { providerId, providerName: 'Tokyo A Hotel', rooms: [] };
+  const provider = {
+    providerId,
+    category: 'HOTEL',
+    providerName: 'Tokyo A Hotel',
+    rooms: [],
+  };
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(Response.json(room))
@@ -248,10 +255,16 @@ test('an unavailable room cannot start checkout from its detail page', () => {
 test('preferences survive a fresh link and stay out of lookup and checkout', () => {
   const href = roomDetailHref(providerId, roomId, {
     ...stay,
+    q: 'Tokyo A',
+    categories: ['HOTEL'],
     roomTypes: ['SINGLE_TWIN_BED'],
     amenities: ['KITCHEN'],
   })!;
   const selection = parseRoomDetailHref(href)!;
+  expect(selection.criteria).toMatchObject({
+    q: 'Tokyo A',
+    categories: ['HOTEL'],
+  });
   expect(selection.criteria.roomTypes).toEqual(['SINGLE_TWIN_BED']);
   expect(
     matchesPreferences(
@@ -277,7 +290,9 @@ test('preferences survive a fresh link and stay out of lookup and checkout', () 
     ),
   ).toBe(false);
   expect(roomDetailApiUrl(providerId, roomId, selection.criteria)).toBe(api);
-  expect(roomCheckoutHref(selection)).not.toMatch(/roomTypes|amenities/);
+  expect(roomCheckoutHref(selection)).not.toMatch(
+    /roomTypes|amenities|categories|q=/,
+  );
 });
 
 test('branch IDs stay local to room navigation, malformed and repeated IDs are rejected', () => {
@@ -290,4 +305,44 @@ test('branch IDs stay local to room navigation, malformed and repeated IDs are r
     parseRoomDetailHref(href.replace('branchId=' + roomId, 'branchId=bad')),
   ).toBeUndefined();
   expect(roomDetailHref(providerId, roomId, stay, 'bad')).toBeUndefined();
+});
+
+const premium = {
+  policyId: 'summer',
+  packageName: 'Summer',
+  discountPercentage: 15,
+  eligibleMembership: 'PREMIUM',
+};
+test.each([
+  { images: undefined },
+  { discountPolicy: undefined },
+  { discountPolicy: {} },
+  { discountPolicy: { ...premium, discountPercentage: 101 } },
+  { listedQuantity: 1 },
+  { providerId: roomId },
+  {
+    stockBasis: 'CATALOGUE',
+    listedQuantity: 1,
+    availableQuantity: undefined,
+    discountPolicy: premium,
+  },
+])('rejects an inconsistent room %o', async (bad) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(Response.json({ ...room, ...bad })),
+  );
+  expect(
+    await fetchRoomDetail(api, roomId, new AbortController().signal),
+  ).toEqual({ kind: 'unavailable' });
+});
+test('accepts a complete dated premium policy', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue(Response.json({ ...room, discountPolicy: premium })),
+  );
+  expect(
+    (await fetchRoomDetail(api, roomId, new AbortController().signal)).kind,
+  ).toBe('detail');
 });

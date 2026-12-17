@@ -243,7 +243,7 @@ export function ProviderRoomsPage({ href }: PortalPageProps) {
   const selection = parseRoomListHref(href);
   if (
     selection?.criteria.checkInDate &&
-    selection.criteria.checkInDate < localToday()
+    selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
     return <ExpiredStay {...selection} />;
   if (selection) return <RoomList key={href} {...selection} />;

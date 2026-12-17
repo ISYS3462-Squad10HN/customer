@@ -20,9 +20,17 @@ export function roomPhotos(room: Room) {
     );
   }
   return (
-    room.images?.filter((url) =>
-      url.startsWith('https://cdn.roomscanner.local/rooms/'),
-    ) ?? []
+    room.images?.filter((url) => {
+      if (!URL.canParse(url)) return false;
+      const image = new URL(url);
+      return (
+        image.origin === 'https://cdn.roomscanner.local' &&
+        !image.username &&
+        !image.password &&
+        image.pathname.startsWith('/rooms/') &&
+        !/%2f|%5c/i.test(image.pathname)
+      );
+    }) ?? []
   );
 }
 
