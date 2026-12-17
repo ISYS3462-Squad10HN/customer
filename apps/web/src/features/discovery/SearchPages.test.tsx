@@ -84,6 +84,7 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
     providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
     providerName: 'Tokyo B Hotel',
     category: 'HOTEL' as const,
+    stockBasis: 'STAY_AVAILABILITY' as const,
     totalAvailableRooms: 4,
     startingPricePerNight: 58,
   };
@@ -101,6 +102,29 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
     'href="/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"',
   );
   expect(match).not.toContain('Load more');
+  const catalogue = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        ...completed,
+        providers: [
+          {
+            providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+            providerName: 'Hanoi Lotus Hotel',
+            category: 'HOTEL',
+            stockBasis: 'CATALOGUE',
+            listedRoomCount: 4,
+            startingPricePerNight: 50,
+            sourceSquadId: 'SQUAD-9',
+          },
+        ],
+      }}
+      {...actions}
+    />,
+  );
+  expect(catalogue).toContain('4 rooms listed.');
+  expect(catalogue).toContain('Booking for shared listings is not available');
+  expect(catalogue).not.toContain('4 rooms available');
+  expect(catalogue).not.toContain('View rooms at Hanoi Lotus Hotel');
   const pending = renderToStaticMarkup(
     <ProviderSearchFeedback
       state={{ ...completed, providers: [provider], nextCursor: 'next' }}
