@@ -13,6 +13,8 @@ const roomId = '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9';
 const path = '/providers/' + providerId + '/rooms';
 const room: Room = {
   roomId,
+  images: [],
+  discountPolicy: null,
   roomName: 'Twin Room',
   roomType: 'SINGLE_TWIN_BED',
   pricePerNight: 25,
@@ -166,7 +168,12 @@ test('the enlarged viewer shares its selected photo with the room gallery', asyn
 });
 
 test('catalogue browsing preserves the room and never exposes checkout without dates', async () => {
-  const list = { providerId, providerName: 'Tokyo A Hotel', rooms: [room] };
+  const list = {
+    providerId,
+    providerName: 'Tokyo A Hotel',
+    category: 'HOTEL',
+    rooms: [room],
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>

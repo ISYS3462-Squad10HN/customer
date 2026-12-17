@@ -1,6 +1,7 @@
 import { marketFor } from './destinations';
 import {
   amenities,
+  categories,
   parseSearchCriteria,
   roomTypes,
   stayKeys,
@@ -80,7 +81,14 @@ function parseRoomStay(search: URLSearchParams) {
 export type Room = {
   roomId: string;
   roomName: string;
-  images?: string[];
+  images: string[];
+  discountPolicy: null | {
+    policyId: string;
+    packageName: string;
+    discountPercentage: number;
+    eligibleMembership: 'PREMIUM';
+  };
+  branchId?: string;
   branchAddress?: string;
   roomType: (typeof roomTypes)[number];
   pricePerNight: number;
@@ -99,6 +107,31 @@ function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
+function isImage(value: unknown): value is string {
+  if (typeof value !== 'string' || value.trim() !== value) return false;
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDiscount(value: unknown): boolean {
+  if (value === null) return true;
+  if (typeof value !== 'object') return false;
+  const policy = value as Partial<NonNullable<Room['discountPolicy']>>;
+  return (
+    typeof policy.policyId === 'string' &&
+    typeof policy.packageName === 'string' &&
+    typeof policy.discountPercentage === 'number' &&
+    Number.isFinite(policy.discountPercentage) &&
+    policy.discountPercentage > 0 &&
+    policy.discountPercentage <= 100 &&
+    policy.eligibleMembership === 'PREMIUM'
+  );
+}
+
 function isRoom(value: unknown): value is Room {
   if (typeof value !== 'object' || value === null) return false;
   const room = value as Partial<Room> & {
@@ -109,10 +142,14 @@ function isRoom(value: unknown): value is Room {
     typeof room.roomId === 'string' &&
     roomResourceId.test(room.roomId) &&
     typeof room.roomName === 'string' &&
-    (room.branchAddress == null || typeof room.branchAddress === 'string') &&
-    (room.images === undefined ||
-      (Array.isArray(room.images) &&
-        room.images.every((image) => typeof image === 'string'))) &&
+    (room.branchId === undefined ||
+      (typeof room.branchId === 'string' &&
+        roomResourceId.test(room.branchId))) &&
+    (room.branchAddress === undefined ||
+      typeof room.branchAddress === 'string') &&
+    Array.isArray(room.images) &&
+    room.images.every(isImage) &&
+    isDiscount(room.discountPolicy) &&
     roomTypes.some((type) => type === room.roomType) &&
     typeof room.pricePerNight === 'number' &&
     Number.isFinite(room.pricePerNight) &&
@@ -122,9 +159,29 @@ function isRoom(value: unknown): value is Room {
       amenities.some((amenity) => amenity === value),
     ) &&
     (room.stockBasis === 'STAY_AVAILABILITY'
-      ? isQuantity(room.availableQuantity)
-      : room.stockBasis === 'CATALOGUE' && isQuantity(room.listedQuantity))
+      ? isQuantity(room.availableQuantity) && !('listedQuantity' in room)
+      : room.stockBasis === 'CATALOGUE' &&
+        isQuantity(room.listedQuantity) &&
+        !('availableQuantity' in room) &&
+        room.discountPolicy === null)
   );
+}
+
+function consistentRooms(rooms: Room[]): boolean {
+  const ids = new Set<string>();
+  const addresses = new Map<string, string>();
+  for (const room of rooms) {
+    const id = room.roomId.toLowerCase();
+    if (ids.has(id)) return false;
+    ids.add(id);
+    if (room.branchId !== undefined && room.branchAddress !== undefined) {
+      const branch = room.branchId.toLowerCase();
+      if (addresses.has(branch) && addresses.get(branch) !== room.branchAddress)
+        return false;
+      addresses.set(branch, room.branchAddress);
+    }
+  }
+  return true;
 }
 
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
@@ -189,9 +246,12 @@ export function fetchRoomList(
       body.providerId.toLowerCase() === providerId.toLowerCase() &&
       'providerName' in body &&
       typeof body.providerName === 'string' &&
+      'category' in body &&
+      categories.some((category) => category === body.category) &&
       'rooms' in body &&
       Array.isArray(body.rooms) &&
-      body.rooms.every(isRoom)
+      body.rooms.every(isRoom) &&
+      consistentRooms(body.rooms)
     ) {
       return {
         kind: 'results' as const,

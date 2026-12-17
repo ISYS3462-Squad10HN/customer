@@ -26,6 +26,8 @@ const stay = {
 const api = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15`;
 const room = {
   roomId,
+  images: [],
+  discountPolicy: null,
   roomName: 'Twin Room',
   roomType: 'SINGLE_TWIN_BED',
   amenities: ['KITCHEN'],
@@ -100,7 +102,12 @@ test('correlates the response with the selected room ID', async () => {
 });
 
 test('loads the provider name independently from the exact room and cancels both requests on exit', async () => {
-  const provider = { providerId, providerName: 'Tokyo A Hotel', rooms: [] };
+  const provider = {
+    providerId,
+    providerName: 'Tokyo A Hotel',
+    category: 'HOTEL',
+    rooms: [],
+  };
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(Response.json(room))

@@ -25,6 +25,8 @@ const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=
 const criteria = parseRoomListHref(providerRoomsHref(id, stay)!)!.criteria;
 const room: Room = {
   roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
+  images: [],
+  discountPolicy: null,
   roomName: 'Double Room',
   roomType: 'DOUBLE_BED',
   pricePerNight: 58,
@@ -87,6 +89,7 @@ test('passes the allowed lookup query and verifies the provider in the response'
   const payload = {
     providerId: id,
     providerName: 'Tokyo B Hotel',
+    category: 'HOTEL',
     rooms: [room],
   };
   const fetch = vi
@@ -146,6 +149,7 @@ test('delivers the current lookup and discards a reply after leaving its room li
     Response.json({
       providerId: id,
       providerName: 'Tokyo B Hotel',
+      category: 'HOTEL',
       rooms: [room],
     });
   let replyLate!: (response: Response) => void;
