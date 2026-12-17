@@ -10,6 +10,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Comparator;
@@ -95,9 +96,14 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
-  Catalogue fixtureCatalogue(@Value("${fixture.outage-market:}") String outageMarket) {
+  Catalogue fixtureCatalogue(
+      @Value("${fixture.outage-market:}") String outageMarket,
+      @Value("${fixture.retry-market:}") String retryMarket) {
+    var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return query -> {
-      if (!outageMarket.isBlank() && FixtureMarkets.resolve(query).code().equals(outageMarket)) {
+      var code = FixtureMarkets.resolve(query).code();
+      if (code.equals(outageMarket)
+          || (code.equals(retryMarket) && failed.add(query.cursor() != null))) {
         throw new TimeoutException("Synthetic catalogue outage");
       }
       return findExact(query);
@@ -105,10 +111,19 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
-  RouterFunction<ServerResponse> fixtureProviderRooms() {
+  RouterFunction<ServerResponse> fixtureProviderRooms(
+      @Value("${fixture.retry-market:}") String retryMarket) {
+    var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return RouterFunctions.route()
         .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
         .GET("/providers/{providerId}/rooms/{roomId}", FixtureRoomList::detail)
+        .filter(
+            (request, next) ->
+                !retryMarket.isBlank()
+                        && retryMarket.equals(request.params().getFirst("cityCode"))
+                        && failed.add(request.pathVariables().containsKey("roomId"))
+                    ? FixtureRoomList.unavailable()
+                    : next.handle(request))
         .build();
   }
 
@@ -132,7 +147,113 @@ public class FixtureDiscoveryApplication {
         matching.subList(start, end), end < matching.size() ? cursor(query, end) : null);
   }
 
-  static List<Provider> providers(FixtureMarkets market) {
+  static List<Provider> providers(FixtureMarkets market, LocalDate arrival, LocalDate departure) {
+    int base = market.basePrice();
+    if (base == 0) return List.of();
+    // A Friday or Saturday night reduces the inventory for the whole stay. Checkout is exclusive.
+    boolean weekend =
+        arrival != null
+            && arrival
+                .datesUntil(departure)
+                .limit(7)
+                .anyMatch(
+                    day ->
+                        day.getDayOfWeek() == DayOfWeek.FRIDAY
+                            || day.getDayOfWeek() == DayOfWeek.SATURDAY);
+    var stays = new java.util.ArrayList<>(originals(market));
+    boolean japan = market.code().startsWith("JP-");
+    int available = weekend ? 1 : 2;
+    var equipped = Set.of(Amenity.FREE_WIFI, Amenity.KITCHEN);
+    var laundry = Set.of(Amenity.PETS_ALLOWED, Amenity.WASHING_MACHINE);
+    var pets = Set.of(Amenity.PETS_ALLOWED, Amenity.KITCHEN);
+    var all = Set.of(Amenity.values());
+    var wifiLaundry = Set.of(Amenity.FREE_WIFI, Amenity.WASHING_MACHINE);
+    // Stable keys keep deep links independent of the order of these examples.
+    stays.add(
+        sample(
+            market,
+            "0",
+            japan ? "Hikari Suites" : "Haneul Suites",
+            Category.HOTEL,
+            new Room(RoomType.SINGLE_TWIN_BED, equipped, available, base + 21),
+            new Room(RoomType.DOUBLE_BED, all, available, base + 36)));
+    stays.add(
+        sample(
+            market,
+            "1",
+            japan ? "Kumo House" : "Dalsoop House",
+            Category.HOMESTAY,
+            new Room(RoomType.DOUBLE_BED, pets, weekend ? 0 : 1, base + 33)));
+    stays.add(
+        sample(
+            market,
+            "2",
+            japan ? "Mori Retreat" : "Sori Retreat",
+            Category.RESORT,
+            new Room(RoomType.SINGLE_TWIN_BED, equipped, available, base + 77),
+            new Room(RoomType.DOUBLE_BED, equipped, available, base + 92)));
+    stays.add(
+        sample(
+            market,
+            "3",
+            japan ? "Nami Hostel" : "Nabi Hostel",
+            Category.MOTEL_HOSTEL,
+            new Room(RoomType.BUNK_BED, wifiLaundry, weekend ? 3 : 10, base - 3),
+            new Room(RoomType.SINGLE_TWIN_BED, laundry, available, base + 6)));
+    stays.add(
+        sample(
+            market,
+            "4",
+            japan ? "Sora Inn" : "Boram Inn",
+            Category.HOTEL,
+            new Room(RoomType.SINGLE_TWIN_BED, equipped, available, base + 33),
+            new Room(RoomType.DOUBLE_BED, wifiLaundry, available, base + 48)));
+    stays.add(
+        sample(
+            market,
+            "5",
+            japan ? "Tsubaki Villa" : "Haebit Villa",
+            Category.RESORT,
+            new Room(RoomType.SINGLE_TWIN_BED, laundry, available, base + 86),
+            new Room(RoomType.DOUBLE_BED, pets, available, base + 101)));
+    stays.add(
+        sample(
+            market,
+            "6",
+            japan ? "Kiri Guesthouse" : "Nuri Guesthouse",
+            Category.MOTEL_HOSTEL,
+            new Room(RoomType.BUNK_BED, wifiLaundry, weekend ? 3 : 10, base + 6),
+            new Room(RoomType.SINGLE_TWIN_BED, equipped, available, base + 15),
+            new Room(RoomType.DOUBLE_BED, equipped, available, base + 30)));
+    stays.add(
+        sample(
+            market,
+            "7",
+            japan ? "Aoi Residence" : "Bom Residence",
+            Category.HOMESTAY,
+            new Room(RoomType.SINGLE_TWIN_BED, laundry, available, base + 36),
+            new Room(RoomType.DOUBLE_BED, all, available, base + 51)));
+    // One chain operates in two markets. Provider identity alone cannot locate a room.
+    if (market.code().equals("JP-CVZ"))
+      stays.add(
+          new Provider(
+              ELIGIBLE_ID,
+              "Tokyo Bay Hotel",
+              Category.HOTEL,
+              List.of(new Room(RoomType.DOUBLE_BED, equipped, 3, 84))));
+    return stays;
+  }
+
+  private static Provider sample(
+      FixtureMarkets market, String key, String name, Category category, Room... rooms) {
+    return new Provider(
+        providerId(market.code() + "/stay/" + key),
+        market.city() + " " + name,
+        category,
+        List.of(rooms));
+  }
+
+  private static List<Provider> originals(FixtureMarkets market) {
     if (market.code().equals("JP-TYO")) return TOKYO;
     int base = market.basePrice();
     if (base == 0) return List.of();
@@ -186,7 +307,7 @@ public class FixtureDiscoveryApplication {
     var matches = new java.util.ArrayList<Match>();
     String term = query.providerName() == null ? "" : query.providerName().toLowerCase(Locale.ROOT);
     int requestedRooms = query.stay().rooms() == null ? 1 : query.stay().rooms();
-    for (Provider provider : providers(market)) {
+    for (Provider provider : providers(market, query.stay().checkIn(), query.stay().checkOut())) {
       if (!query.categories().isEmpty() && !query.categories().contains(provider.category()))
         continue;
       if (!provider.name().toLowerCase(Locale.ROOT).contains(term)) continue;

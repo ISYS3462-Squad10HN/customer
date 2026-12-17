@@ -1,17 +1,20 @@
+import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
-import { StayDates } from './StayDates';
+import { localToday } from './DateRange';
+import { ExpiredStay, StayDates } from './StayDates';
 import { Amenities } from './Amenities';
 import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
+  matchesPreferences,
   parseRoomListHref,
   providerRoomsHref,
   roomDetailHref,
   roomListApiUrl,
   watchRoomList,
 } from './roomList';
-import type { RoomListOutcome } from './roomList';
+import type { Room, RoomListOutcome } from './roomList';
 import { searchHref } from './searchCriteria';
 import type { SearchCriteria } from './searchCriteria';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
@@ -34,20 +37,21 @@ export function RoomListFeedback({
     case 'invalid':
       return (
         <p role="alert" className="rs-status rs-status--error">
-          Check the dates and room count and try again.
+          Check the dates and room count and try again.{recoveryHint(state)}
         </p>
       );
     case 'missing':
       return (
         <p role="status">
           This provider could not be found in the selected market.
+          {recoveryHint(state)}
         </p>
       );
     case 'unavailable':
       return (
         <div className="discovery-search-error">
           <p role="alert" className="rs-status rs-status--error">
-            Could not load rooms right now.
+            Could not load rooms right now.{recoveryHint(state)}
           </p>
           <button className="rs-button" type="button" onClick={retry}>
             Retry room list
@@ -79,44 +83,98 @@ export function RoomListFeedback({
           </>
         );
       }
+      const groups = new Map<string, Room[]>();
+      for (const room of [...state.rooms].sort(
+        (a, b) =>
+          Number(matchesPreferences(b, criteria)) -
+          Number(matchesPreferences(a, criteria)),
+      )) {
+        const key = room.branchId
+          ? 'id:' + room.branchId.toLowerCase()
+          : 'address:' + (room.branchAddress?.trim() ?? '');
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(room);
+      }
       return (
-        <ul className="room-options" aria-label="Room listings">
-          {state.rooms.map((room) => {
-            const detail = roomDetailHref(providerId, room.roomId, criteria);
+        <div className="room-branches">
+          {Array.from(groups, ([key, rooms]) => {
+            const address = rooms
+              .find((r) => r.branchAddress?.trim())
+              ?.branchAddress?.trim();
             return (
-              <li className="room-option" key={room.roomId}>
-                <RoomGallery room={room} thumbnail />
-                <div>
-                  <h2>{room.roomName}</h2>
-                  <p>{roomTypeLabels[room.roomType]}</p>
-                  {room.branchAddress && <p>{room.branchAddress}</p>}
-                  <Amenities items={room.amenities} />
+              <section
+                key={key}
+                aria-label={address || 'Rooms without a published address'}
+              >
+                <div className="branch-title">
+                  <strong>{address || 'Address not provided'}</strong>
+                  <span>
+                    {import.meta.env.DEV &&
+                      import.meta.env.DISCOVERY_FIXTURES &&
+                      address && <small>Demo · </small>}
+                    {rooms.length} {rooms.length === 1 ? 'room' : 'rooms'}
+                  </span>
                 </div>
-                <div className="room-rate">
-                  <p>
-                    <strong>{roomCurrency.format(room.pricePerNight)}</strong>{' '}
-                    per night
-                  </p>
-                  <p>
-                    {room.stockBasis === 'STAY_AVAILABILITY'
-                      ? `Available for this stay: ${room.availableQuantity}`
-                      : `Listed rooms: ${room.listedQuantity}`}
-                  </p>
-                  {detail && (
-                    <a
-                      className="rs-button rs-button--primary"
-                      href={detail}
-                      aria-label={`View details for ${room.roomName}`}
-                      onClick={(event) => followPortalLink(event, detail)}
-                    >
-                      View details
-                    </a>
-                  )}
-                </div>
-              </li>
+                <ul className="room-options" aria-label="Room listings">
+                  {rooms.map((room) => {
+                    const match = matchesPreferences(room, criteria);
+                    const detail = roomDetailHref(
+                      providerId,
+                      room.roomId,
+                      criteria,
+                      room.branchId,
+                    );
+                    return (
+                      <li
+                        data-match={match || undefined}
+                        className="room-option"
+                        key={room.roomId}
+                      >
+                        <RoomGallery room={room} thumbnail />
+                        <div>
+                          {match && (
+                            <span className="room-match">
+                              Matches your filters
+                            </span>
+                          )}
+                          <h2>{room.roomName}</h2>
+                          <p>{roomTypeLabels[room.roomType]}</p>
+
+                          <Amenities items={room.amenities} />
+                        </div>
+                        <div className="room-rate">
+                          <p>
+                            <strong>
+                              {roomCurrency.format(room.pricePerNight)}
+                            </strong>{' '}
+                            per night
+                          </p>
+                          <p>
+                            {room.stockBasis === 'STAY_AVAILABILITY'
+                              ? `Available for this stay: ${room.availableQuantity}`
+                              : `Listed rooms: ${room.listedQuantity}`}
+                          </p>
+                          {detail && (
+                            <a
+                              className="rs-button rs-button--primary"
+                              href={detail}
+                              aria-label={`View details for ${room.roomName}`}
+                              onClick={(event) =>
+                                followPortalLink(event, detail)
+                              }
+                            >
+                              View details
+                            </a>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             );
           })}
-        </ul>
+        </div>
       );
   }
 }
@@ -183,6 +241,11 @@ function RoomList({
 
 export function ProviderRoomsPage({ href }: PortalPageProps) {
   const selection = parseRoomListHref(href);
+  if (
+    selection?.criteria.checkInDate &&
+    selection.criteria.checkInDate < localToday()
+  )
+    return <ExpiredStay {...selection} />;
   if (selection) return <RoomList key={href} {...selection} />;
   return (
     <section className="portal-page">

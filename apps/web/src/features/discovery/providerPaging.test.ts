@@ -4,11 +4,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useProviderPaging } from './providerPaging';
 
+const id = (letter: string) => '01a1f640-bc00-7cf6-bcad-121d5cd7307' + letter;
 const load = vi.fn<typeof fetch>();
 const page = (ids: string[], nextCursor: string | null) =>
   Response.json({
     items: ids.map((providerId) => ({
-      providerId,
+      providerId: id(providerId),
       providerName: providerId,
       category: 'HOTEL',
       stockBasis: 'STAY_AVAILABILITY',
@@ -43,7 +44,7 @@ afterEach(() => {
 test('appends once in order, deduplicates, and stops at the last cursor', async () => {
   load
     .mockResolvedValueOnce(page(['A', 'B'], 'two'))
-    .mockResolvedValueOnce(page(['B', 'C', 'C'], null));
+    .mockResolvedValueOnce(page(['b', 'C', 'C'], null));
   await render();
   await act(() => {
     current.loadMore();
@@ -51,8 +52,12 @@ test('appends once in order, deduplicates, and stops at the last cursor', async 
   });
   expect(current.view).toMatchObject({
     kind: 'results',
-    providers: [{ providerId: 'A' }, { providerId: 'B' }, { providerId: 'C' }],
-    focusAfterAppend: 'C',
+    providers: [
+      { providerId: id('A') },
+      { providerId: id('B') },
+      { providerId: id('C') },
+    ],
+    focusAfterAppend: id('C'),
     nextCursor: null,
   });
   await act(() => current.loadMore());
@@ -65,9 +70,9 @@ test('changing the market cancels an old continuation and ignores a late reply',
     resolveOld = resolve;
   });
   load
-    .mockResolvedValueOnce(page(['Tokyo'], 'a+/='))
+    .mockResolvedValueOnce(page(['A'], 'a+/='))
     .mockReturnValueOnce(pending)
-    .mockResolvedValueOnce(page(['Seoul'], null));
+    .mockResolvedValueOnce(page(['B'], null));
   await render();
   await act(() => current.loadMore());
   expect(current.loadingMore).toBe(true);
@@ -75,9 +80,9 @@ test('changing the market cancels an old continuation and ignores a late reply',
   await render('city=Seoul');
   expect(load.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
   expect(load.mock.calls[2]?.[0]).toBe('/api/providers/search?city=Seoul');
-  await act(() => resolveOld(page(['Old'], null)));
+  await act(() => resolveOld(page(['C'], null)));
   expect(current.view).toMatchObject({
-    providers: [{ providerId: 'Seoul' }],
+    providers: [{ providerId: id('B') }],
     nextCursor: null,
   });
 });
@@ -90,7 +95,7 @@ test('preserves the visible results and retries the exact unavailable page', asy
   await render();
   await act(() => current.loadMore());
   expect(current.view).toMatchObject({
-    providers: [{ providerId: 'A' }],
+    providers: [{ providerId: id('A') }],
     pages: 1,
     continuation: 'failed',
     nextCursor: 'next',
@@ -100,7 +105,7 @@ test('preserves the visible results and retries the exact unavailable page', asy
   expect(current.view).toMatchObject({
     continuation: 'ready',
     pages: 2,
-    focusAfterAppend: 'B',
+    focusAfterAppend: id('B'),
   });
 });
 
@@ -119,7 +124,7 @@ test('counts completed pages for Back navigation and resets depth for a new mark
   await render('city=Seoul');
   expect(current.view).toMatchObject({
     pages: 1,
-    providers: [{ providerId: 'D' }],
+    providers: [{ providerId: id('D') }],
   });
 });
 
@@ -139,7 +144,7 @@ test.each(['rejected', 'repeated', 'no progress'])(
     await render();
     await act(() => current.loadMore());
     expect(current.view).toMatchObject({
-      providers: [{ providerId: 'A' }],
+      providers: [{ providerId: id('A') }],
       continuation: 'expired',
     });
     await act(() => current.loadMore());

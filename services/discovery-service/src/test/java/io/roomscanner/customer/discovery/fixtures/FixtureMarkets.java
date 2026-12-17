@@ -32,6 +32,10 @@ record FixtureMarkets(String code, String city, int basePrice) {
     return Map.copyOf(entries);
   }
 
+  static java.util.Collection<FixtureMarkets> all() {
+    return MARKETS.values();
+  }
+
   static FixtureMarkets get(String code) {
     return code == null ? null : MARKETS.get(code);
   }

@@ -21,6 +21,8 @@ async function render(href: string) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
   document.body.append(host);
   root = createRoot(host);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -41,6 +43,7 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
   navigate.mockClear();
+  vi.useRealTimers();
 });
 
 test('an unseeded city offers same-country alternatives with the stay and filters intact', async () => {
@@ -78,34 +81,16 @@ test('retry focuses the new error and then the recovered search status', async (
 });
 
 test('both stay fields display day-first dates and submit their original ISO values', async () => {
-  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
-
-  const dates = [
-    ['checkInDate', '2030-06-23', '23/06/2030'],
-    ['checkOutDate', '2030-06-25', '25/06/2030'],
-  ] as const;
-  for (const [name, isoDate, displayDate] of dates) {
-    const field = input(name);
-    const display = field.nextElementSibling;
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      'value',
-    )!.set!;
-    async function change(value: string) {
-      setValue.call(field, value);
-      await act(() => {
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-    }
-
-    expect(display?.textContent).toBe('dd/mm/yyyy');
-    await change(isoDate);
-    expect(display?.textContent).toBe(displayDate);
-    expect(new FormData(field.form!).get(name)).toBe(isoDate);
-    await change('');
-    expect(display?.textContent).toBe('dd/mm/yyyy');
-    expect(new FormData(field.form!).get(name)).toBe('');
-  }
+  await render(stay);
+  expect(
+    Array.from(
+      host.querySelectorAll('.date-launch span'),
+      (n) => n.textContent,
+    ),
+  ).toEqual(['12/01/2027', '15/01/2027']);
+  const data = new FormData(input('checkInDate').form!);
+  expect(data.get('checkInDate')).toBe('2027-01-12');
+  expect(data.get('checkOutDate')).toBe('2027-01-15');
 });
 
 test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
@@ -175,11 +160,24 @@ test('Home shortcuts browse the city immediately and preserve entered stay detai
     '/search?city=Tokyo&country=JP&cityCode=JP-TYO&roomQuantity=1&adults=4&children=0',
   );
   navigate.mockClear();
-  input('checkInDate').value = '2027-01-12';
-  await click('button[type=submit]');
-  expect(document.activeElement).toBe(input('checkOutDate'));
+  const calendar = host.querySelector<HTMLDialogElement>('.range-dialog')!;
+  calendar.showModal = () => {
+    calendar.open = true;
+  };
+  calendar.close = () => {
+    calendar.open = false;
+  };
+  await click('.date-launch');
+  await click('[aria-label="Next month"]');
+  await click('[data-date="2027-01-12"]');
+  expect(
+    host.querySelector<HTMLButtonElement>('.range-bottom .rs-button')!.disabled,
+  ).toBe(true);
+  await click('[data-date="2027-01-15"]');
+  expect(calendar.textContent).toContain('3 nights');
+  await click('.range-bottom .rs-button');
+  expect(input('checkInDate').value).toBe('2027-01-12');
   expect(navigate).not.toHaveBeenCalled();
-  input('checkOutDate').value = '2027-01-15';
   await click('.discovery-cities button:last-child');
   expect(navigate).toHaveBeenLastCalledWith(
     expect.stringContaining(
@@ -217,15 +215,10 @@ test('choosing Seoul updates the scene and party controls respect the minimums',
   );
 });
 
-test('results lead with the stay, cancel restores it, editing preserves filters', async () => {
+test('results expose stay editing immediately and preserve filters', async () => {
   await render(stay + '&amenities=KITCHEN');
   expect(host.textContent).toContain('4 guests · 2 rooms');
-  expect(input('adults')).toBeNull();
-  await click('[aria-expanded]');
-  await click('[aria-label="Decrease adults"]');
-  await click('.cancel-stay');
-  expect(navigate).not.toHaveBeenCalled();
-  await click('[aria-expanded]');
+  expect(host.textContent).not.toContain('Edit search');
   expect(input('adults').value).toBe('3');
   await click('[aria-label="Decrease adults"]');
   await click('.discovery-stay-form button[type=submit]');
@@ -260,7 +253,9 @@ test('mobile cancellation discards the draft and returns to the applied filters'
     removeEventListener: vi.fn(),
   }));
   await render(stay + '&amenities=KITCHEN');
-  const dialog = host.querySelector('dialog')!;
+  const dialog = host.querySelector<HTMLDialogElement>(
+    '.discovery-filter-dialog',
+  )!;
   dialog.showModal = () => {
     dialog.open = true;
   };
@@ -268,11 +263,11 @@ test('mobile cancellation discards the draft and returns to the applied filters'
     dialog.open = false;
     dialog.dispatchEvent(new Event('close'));
   };
-  await click('[aria-haspopup=dialog]');
+  await click('.discovery-filter-trigger');
   expect(dialog.open).toBe(true);
   await click('[value="KITCHEN"]');
   await click('dialog .discovery-filter-title button');
-  await click('[aria-haspopup=dialog]');
+  await click('.discovery-filter-trigger');
   expect(
     host.querySelector<HTMLInputElement>('[value="KITCHEN"]')!.checked,
   ).toBe(true);
@@ -317,7 +312,11 @@ const providerPage = (providerId: string, nextCursor: string | null) =>
   Response.json({
     items: [
       {
-        providerId,
+        providerId:
+          providerId.length === 36
+            ? providerId
+            : '01a1f640-bc00-7cf6-bcad-121d5cd7307' +
+              (['First', 'Second', 'Third'].indexOf(providerId) + 1),
         providerName: providerId,
         category: 'HOTEL',
         stockBasis: 'STAY_AVAILABILITY',
@@ -416,4 +415,116 @@ test('loading more appends and focuses the next provider, changing filters reset
   expect(fetchPage.mock.calls[2]?.[0]).not.toContain('cursor');
   expect(host.textContent).not.toContain('Second');
   expect(host.textContent).toContain('Third');
+});
+
+test('keyboard date selection moves across months, applies and clears both endpoints', async () => {
+  await render(stay);
+  const dialog = host.querySelector('dialog.range-dialog')!;
+  Object.assign(dialog, {
+    showModal: () => dialog.setAttribute('open', ''),
+    close: () => dialog.removeAttribute('open'),
+  });
+  await click('.date-launch');
+  const press = async (key: string) =>
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true }),
+      );
+    });
+  await press('PageUp');
+  expect(document.activeElement?.getAttribute('data-date')).toBe('2026-12-15');
+  await press('ArrowLeft');
+  await press('ArrowRight');
+  await press('PageDown');
+  expect(document.activeElement?.getAttribute('data-date')).toBe('2027-01-16');
+  await click('[aria-label="Previous month"]');
+  await click('[data-date="2026-12-29"]');
+  expect(
+    host.querySelector<HTMLButtonElement>('.range-bottom .rs-button')!.disabled,
+  ).toBe(true);
+  await click('[aria-label="Next month"]');
+  await click('[data-date="2027-01-02"]');
+  expect(dialog.textContent).toContain('4 nights');
+  await click('.range-bottom .rs-button');
+  expect(input('checkInDate').value).toBe('2026-12-29');
+  await click('.date-launch + .date-launch');
+  await click('.range-pair button');
+  await click('.range-pair button:last-child');
+  await click('.clear-range');
+  expect(input('checkInDate').value).toBe('');
+  expect(input('checkOutDate').value).toBe('');
+});
+test('country and region choices drive room suggestions while a getaway switches city', async () => {
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+  await act(() =>
+    host.querySelector<HTMLInputElement>('[role=combobox]')!.focus(),
+  );
+  await click('.place-tools button:nth-child(2)');
+  const region = host.querySelector(
+    'select[aria-label=Region]',
+  ) as HTMLSelectElement;
+  await act(() => {
+    region.value = 'Tokyo';
+    region.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('[role=option]');
+  expect(input('cityCode').value).toBe('JP-TYO');
+  await click('.room-ideas button');
+  expect(navigate.mock.calls.at(-1)?.[0]).toContain('roomTypes=DOUBLE_BED');
+  await click('.idea-tabs button:nth-child(2)');
+  await click('.idea-scene button');
+  expect(navigate.mock.calls.at(-1)?.[0]).toContain('JP-KYO');
+  expect(navigate.mock.calls.at(-1)?.[0]).not.toContain('roomTypes');
+});
+
+test('a failed page keeps its providers, shows a safe reference and retries the same cursor', async () => {
+  const page = (id: number) =>
+    Response.json({
+      items: [
+        {
+          providerName: 'Stay ' + id,
+          providerId: '01a1f640-bc00-7cf6-bcad-121d5cd7307' + id,
+          stockBasis: 'STAY_AVAILABILITY',
+          category: 'HOTEL',
+          totalAvailableRooms: 3,
+          startingPricePerNight: 40,
+        },
+      ],
+      hasMore: id === 1,
+      nextCursor: id === 1 ? 'page2' : null,
+    });
+  const request = vi
+    .mocked(fetch)
+    .mockResolvedValueOnce(page(1))
+    .mockResolvedValueOnce(
+      Response.json(
+        { traceId: 'request-1234', message: 'Internal exception' },
+        { status: 503 },
+      ),
+    )
+    .mockResolvedValueOnce(page(2));
+  await render(stay);
+  await click('.discovery-matches button');
+  expect(host.textContent).toContain('Stay 1');
+  expect(host.textContent).toContain('Reference: request-1234');
+  expect(host.textContent).not.toContain('Internal exception');
+  await click('.discovery-matches button');
+  expect(request.mock.calls[1]?.[0]).toBe(request.mock.calls[2]?.[0]);
+  expect(host.textContent).not.toContain('request-1234');
+  expect(host.querySelectorAll('.discovery-provider')).toHaveLength(2);
+});
+
+test('excess rooms focus the party control and can be corrected without losing dates', async () => {
+  await render(stay);
+  for (let i = 0; i < 3; i++) await click('[aria-label="Increase rooms"]');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(host.querySelector('.party-trigger'));
+  expect(host.textContent).toContain('one guest per room');
+  await click('[aria-label="Decrease rooms"]');
+  expect(host.textContent).not.toContain('one guest per room');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).toHaveBeenCalledWith(
+    stay.replace('roomQuantity=2', 'roomQuantity=4'),
+  );
 });

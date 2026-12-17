@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { afterSignIn, signInHref } from '../../app/routes';
 import { RoomDetailFeedback, RoomDetailsPage } from './RoomDetailsPage';
 import {
+  matchesPreferences,
   fetchRoomDetail,
   parseRoomDetailHref,
   roomDetailApiUrl,
@@ -242,4 +243,51 @@ test('an unavailable room cannot start checkout from its detail page', () => {
     render({ kind: 'detail', room: { ...room, availableQuantity: 2 } }),
   ).not.toContain('Continue to checkout');
   expect(render({ kind: 'unavailable' })).not.toContain('Continue to checkout');
+});
+
+test('preferences survive a fresh link and stay out of lookup and checkout', () => {
+  const href = roomDetailHref(providerId, roomId, {
+    ...stay,
+    roomTypes: ['SINGLE_TWIN_BED'],
+    amenities: ['KITCHEN'],
+  })!;
+  const selection = parseRoomDetailHref(href)!;
+  expect(selection.criteria.roomTypes).toEqual(['SINGLE_TWIN_BED']);
+  expect(
+    matchesPreferences(
+      { ...room, stockBasis: 'STAY_AVAILABILITY', availableQuantity: 3 },
+      selection.criteria,
+    ),
+  ).toBe(true);
+  expect(
+    matchesPreferences(
+      { ...room, stockBasis: 'STAY_AVAILABILITY', availableQuantity: 2 },
+      selection.criteria,
+    ),
+  ).toBe(false);
+  expect(
+    matchesPreferences(
+      {
+        ...room,
+        stockBasis: 'STAY_AVAILABILITY',
+        availableQuantity: 3,
+        amenities: ['FREE_WIFI'],
+      },
+      selection.criteria,
+    ),
+  ).toBe(false);
+  expect(roomDetailApiUrl(providerId, roomId, selection.criteria)).toBe(api);
+  expect(roomCheckoutHref(selection)).not.toMatch(/roomTypes|amenities/);
+});
+
+test('branch IDs stay local to room navigation, malformed and repeated IDs are rejected', () => {
+  const href = roomDetailHref(providerId, roomId, stay, roomId)!;
+  const selection = parseRoomDetailHref(href)!;
+  expect(selection.branchId).toBe(roomId);
+  expect(roomCheckoutHref(selection)).not.toContain('branchId');
+  expect(parseRoomDetailHref(href + '&branchId=' + roomId)).toBeUndefined();
+  expect(
+    parseRoomDetailHref(href.replace('branchId=' + roomId, 'branchId=bad')),
+  ).toBeUndefined();
+  expect(roomDetailHref(providerId, roomId, stay, 'bad')).toBeUndefined();
 });

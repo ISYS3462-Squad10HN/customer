@@ -1,3 +1,4 @@
+import { recoveryHint } from './discoveryRequest';
 import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
@@ -35,7 +36,7 @@ const gardenHotels = new Set([
   'KR-CJU',
 ]);
 
-function ProviderPhoto({
+export function ProviderPhoto({
   provider,
   cityCode,
   eager,
@@ -62,8 +63,10 @@ function ProviderPhoto({
     RESORT: 'stay-4',
   };
   const file =
-    cityCode === 'JP-TYO' ? 'stay-' + index : samples[provider.category];
-  if (cityCode === 'JP-TYO' && (!index || index > 12)) return null;
+    cityCode === 'JP-TYO' && index > 0 && index <= 12
+      ? 'stay-' + index
+      : samples[provider.category];
+
   return (
     <div className="property-photo">
       <img
@@ -175,7 +178,7 @@ export function ProviderSearchFeedback({
         className="rs-status rs-status--error"
         role="alert"
       >
-        Check your search criteria and try again.
+        Check your search criteria and try again.{recoveryHint(state)}
       </p>
     );
   }
@@ -188,7 +191,7 @@ export function ProviderSearchFeedback({
           className="rs-status rs-status--error"
           role="alert"
         >
-          Could not load rooms right now.
+          Could not load rooms right now.{recoveryHint(state)}
         </p>
         <button className="rs-button" type="button" onClick={restart}>
           Retry search
@@ -304,6 +307,7 @@ export function ProviderSearchFeedback({
         <div className="discovery-search-error">
           <p className="rs-status rs-status--error" role="alert">
             These results can no longer be continued.
+            {state.pageFailure && recoveryHint(state.pageFailure)}
           </p>
           <button className="rs-button" type="button" onClick={restart}>
             Start search again
@@ -315,6 +319,7 @@ export function ProviderSearchFeedback({
             {state.continuation === 'failed' && (
               <p className="rs-status rs-status--error" role="alert">
                 Could not load more rooms.
+                {state.pageFailure && recoveryHint(state.pageFailure)}
               </p>
             )}
             {loadingMore && <p role="status">Loading more providers…</p>}

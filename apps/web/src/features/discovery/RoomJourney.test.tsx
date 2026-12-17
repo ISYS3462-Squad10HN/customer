@@ -71,31 +71,18 @@ test.each([undefined, roomId])(
     };
     const trigger = host.querySelector('button')!;
     await act(() => trigger.click());
-    const dates = dialog.querySelectorAll('input');
-    expect(Array.from(dates, (input) => input.value)).toEqual([
-      '2026-12-13',
-      '2026-12-14',
-    ]);
+    expect(dialog.textContent).toContain('13 Dec 2026');
+    expect(dialog.textContent).toContain('14 Dec 2026');
     expect(location.pathname).toBe('/');
     await act(() => dialog.querySelector('button')!.click());
     expect(dialog.open).toBe(false);
     await act(() => trigger.click());
-    const setDate = async (index: number, value: string) => {
-      const input = dates[index]!;
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value',
-      )!.set!.call(input, value);
-      await act(() => {
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-    };
-    await setDate(0, '2027-01-12');
-    expect(dialog.querySelector('[role=alert]')).toBeTruthy();
-    await setDate(1, '2027-01-15');
-    await act(() =>
-      dialog.querySelector<HTMLButtonElement>('button:last-child')!.click(),
-    );
+    const pick = async (selector: string) =>
+      act(() => dialog.querySelector<HTMLButtonElement>(selector)!.click());
+    await pick('[aria-label="Next month"]');
+    await pick('[data-date="2027-01-12"]');
+    await pick('[data-date="2027-01-15"]');
+    await pick('.range-bottom .rs-button');
     expect(location.pathname).toBe(id ? path + '/' + id : path);
     expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
       cityCode: 'JP-TYO',
@@ -184,4 +171,263 @@ test('catalogue browsing preserves the room and never exposes checkout without d
   expect(host.textContent).toContain('Tokyo A Hotel');
   expect(host.textContent).toContain('Listed rooms: 3');
   expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+});
+
+test('a matching room leads the list and other stays exclude the current hotel and duplicates', async () => {
+  const other = {
+    ...room,
+    roomId: '8066289a-0909-3279-accb-2793d187e541',
+    roomName: 'Double',
+    roomType: 'DOUBLE_BED',
+  };
+  const list = {
+    providerId,
+    providerName: 'Tokyo A Hotel',
+    rooms: [other, room],
+  };
+  const provider = {
+    providerId,
+    providerName: 'Tokyo A Hotel',
+    category: 'HOTEL',
+    totalAvailableRooms: 3,
+    startingPricePerNight: 25,
+    stockBasis: 'STAY_AVAILABILITY',
+  };
+  const alternative = {
+    ...provider,
+    providerId: other.roomId,
+    providerName: 'Tokyo B Hotel',
+  };
+  const results = {
+    items: [provider, alternative, alternative],
+    nextCursor: null,
+    hasMore: false,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/search?') ? results : url.includes(roomId) ? room : list,
+      ),
+    ),
+  );
+  const props = {
+    navigate: vi.fn(),
+    href: path + '?cityCode=JP-TYO&roomTypes=SINGLE_TWIN_BED&amenities=KITCHEN',
+  };
+  await act(() => root.render(<ProviderRoomsPage {...props} />));
+  expect(host.querySelector('.room-option')?.textContent).toContain(
+    'Twin Room',
+  );
+  expect(host.querySelectorAll('.room-match')).toHaveLength(1);
+  const href = host.querySelector('.room-rate a')!.getAttribute('href')!;
+  expect(href).toContain('roomTypes=SINGLE_TWIN_BED');
+  await act(() => root.render(<RoomDetailsPage {...props} href={href} />));
+  expect(host.querySelector('.room-booking .room-match')).toBeTruthy();
+  expect(host.querySelectorAll('.more-stays h3')).toHaveLength(1);
+  expect(host.querySelector('.more-stays h3')?.textContent).toBe(
+    'Tokyo B Hotel',
+  );
+  expect(
+    host.querySelector('.more-stays div a')?.getAttribute('href'),
+  ).toContain('amenities=KITCHEN');
+});
+
+test.each([path, path + '/' + roomId])(
+  'a stale link %s requests new dates before looking up the stay',
+  async (base) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    const Page = base === path ? ProviderRoomsPage : RoomDetailsPage;
+    await act(() =>
+      root.render(
+        <Page
+          navigate={vi.fn()}
+          href={
+            base +
+            '?cityCode=JP-TYO&checkInDate=2026-12-14&checkOutDate=2026-12-19'
+          }
+        />,
+      ),
+    );
+    expect(host.textContent).toContain('check-in date has passed');
+    expect(host.querySelector('.date-action')).toBeTruthy();
+    expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
+const branchId = 'bb359bc6-5f74-5e44-9d76-e492179bc29e';
+const branchAddress = '1-2-8 Asakusa, Taito, Tokyo, Japan';
+const atBranch = { ...room, branchId, branchAddress };
+const branchLink =
+  path + '/' + roomId + '?cityCode=JP-TYO&branchId=' + branchId;
+function mockBranch(detail: unknown, rooms: unknown[] = [atBranch]) {
+  const request = vi.fn(async (url: string) =>
+    Response.json(
+      url.includes(roomId)
+        ? detail
+        : url.includes('/search?')
+          ? { items: [], hasMore: false, nextCursor: null }
+          : { providerId, providerName: 'Tokyo Akasaka Hotel', rooms },
+    ),
+  );
+  vi.stubGlobal('fetch', request);
+  return request;
+}
+test('branches group by ID with the matching branch first, preserving selection after reload', async () => {
+  const second = {
+    ...atBranch,
+    branchId: providerId,
+    branchAddress: 'Other address',
+    roomType: 'DOUBLE_BED',
+    roomId: providerId,
+  };
+  mockBranch(atBranch, [second, atBranch, { ...second, roomId: branchId }]);
+  await act(() =>
+    root.render(
+      <ProviderRoomsPage
+        navigate={vi.fn()}
+        href={path + '?cityCode=JP-TYO&roomTypes=SINGLE_TWIN_BED'}
+      />,
+    ),
+  );
+  expect(host.querySelectorAll('.branch-title')).toHaveLength(2);
+  expect(host.querySelector('.branch-title')?.textContent).toContain(
+    branchAddress,
+  );
+  const href = host.querySelector('.room-rate a')!.getAttribute('href')!;
+  expect(href).toContain('branchId=' + branchId);
+  await act(() =>
+    root.render(<RoomDetailsPage navigate={vi.fn()} href={href} />),
+  );
+  expect(host.querySelector('.street-address')?.textContent).toBe(
+    branchAddress,
+  );
+  expect(host.querySelector('.room-match')).toBeTruthy();
+});
+test.each([undefined, providerId])(
+  'a saved branch link rejects a missing or changed branch %s',
+  async (id) => {
+    const request = mockBranch({
+      ...atBranch,
+      branchId: id,
+      stockBasis: 'STAY_AVAILABILITY',
+      availableQuantity: 4,
+    });
+    await act(() =>
+      root.render(
+        <RoomDetailsPage
+          navigate={vi.fn()}
+          href={
+            branchLink +
+            '&checkInDate=2099-01-12&checkOutDate=2099-01-14&adults=2&children=0&roomQuantity=1'
+          }
+        />,
+      ),
+    );
+    expect(host.textContent).toContain('no longer matches');
+    expect(host.querySelector('a[href^="/checkout"],.branch-map')).toBeNull();
+    for (const [url] of request.mock.calls)
+      expect(url).not.toContain('branchId');
+  },
+);
+test('a conflicting branch address cannot be shown as one location', async () => {
+  mockBranch(atBranch, [
+    atBranch,
+    { ...atBranch, roomId: providerId, branchAddress: 'Elsewhere' },
+  ]);
+  await act(() =>
+    root.render(
+      <ProviderRoomsPage navigate={vi.fn()} href={path + '?cityCode=JP-TYO'} />,
+    ),
+  );
+  expect(host.textContent).toContain('Retry room list');
+  expect(host.querySelector('.room-rate')).toBeNull();
+});
+test('map pin, zoom, failed tiles, retry and clipboard denial keep the selected address', async () => {
+  mockBranch(atBranch);
+  const writeText = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('blocked'));
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await act(() =>
+    root.render(<RoomDetailsPage navigate={vi.fn()} href={branchLink} />),
+  );
+  const click = async (selector: string) =>
+    act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const link = host.querySelector<HTMLAnchorElement>('.location-actions a')!;
+  expect(new URL(link.href).searchParams.get('query')).toBe(
+    '35.71167,139.79514',
+  );
+  const images = () => host.querySelectorAll('.branch-map image');
+  expect(images().length).toBeGreaterThan(0);
+  await act(() =>
+    images().forEach((image) => image.dispatchEvent(new Event('load'))),
+  );
+  expect(host.querySelector('.stay-pin')).toBeTruthy();
+  await click('[aria-label="Zoom in"]');
+  expect(images()[0]?.getAttribute('href')).toContain('/16/');
+  await click('[aria-label="Zoom out"]');
+  await act(() => {
+    images()[0]!.dispatchEvent(new Event('error'));
+  });
+  expect(host.textContent).toContain('Map unavailable');
+  await click('.map-error button');
+  expect(images()[0]?.getAttribute('href')).toContain('/15/');
+  await click('.location-actions button');
+  expect(writeText).toHaveBeenCalledWith(branchAddress);
+  expect(host.textContent).toContain('Address copied');
+  await click('.location-actions button');
+  expect(host.textContent).toContain('copy it manually');
+});
+test('an address alone is encoded as one Google Maps query and never gets a guessed pin', async () => {
+  const address = '7 A & B, 서울 #12?x=1';
+  mockBranch({ ...room, branchAddress: address });
+  await act(() =>
+    root.render(
+      <RoomDetailsPage
+        navigate={vi.fn()}
+        href={path + '/' + roomId + '?cityCode=JP-TYO'}
+      />,
+    ),
+  );
+  const link = new URL(
+    host.querySelector<HTMLAnchorElement>('.location-actions a')!.href,
+  );
+  expect(link.origin).toBe('https://www.google.com');
+  expect(link.searchParams.get('query')).toBe(address);
+  expect(host.querySelector('.branch-map')).toBeNull();
+});
+
+test('a map timeout leaves a working external link and changes of dates preserve the selected branch', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
+  mockBranch(atBranch);
+  await act(() =>
+    root.render(<RoomDetailsPage navigate={vi.fn()} href={branchLink} />),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10001);
+  });
+  expect(host.textContent).toContain('Map unavailable');
+  expect(host.querySelector('.location-actions a')).toBeTruthy();
+  const dialog = host.querySelector('dialog.range-dialog')!;
+  Object.assign(dialog, {
+    showModal: () => dialog.setAttribute('open', ''),
+    close: () => dialog.removeAttribute('open'),
+  });
+  await act(() =>
+    host.querySelector<HTMLButtonElement>('.date-action')!.click(),
+  );
+  await act(() =>
+    host.querySelector<HTMLButtonElement>('.range-bottom .rs-button')!.click(),
+  );
+  const params = new URLSearchParams(location.search);
+  expect(params.get('branchId')).toBe(branchId);
+  expect(params.get('checkInDate')).toBe('2026-12-16');
+  expect(location.pathname).toBe(path + '/' + roomId);
 });
