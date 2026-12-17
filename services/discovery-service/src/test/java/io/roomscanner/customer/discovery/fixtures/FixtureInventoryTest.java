@@ -51,7 +51,7 @@ class FixtureInventoryTest {
                     room ->
                         FixtureRoomList.project(market.code(), provider.id(), room, false, true))
                 .toList();
-        assertThat(result.availableRooms())
+        assertThat(result.quantity())
             .isEqualTo(listings.stream().mapToInt(room -> room.listedQuantity()).sum());
         assertThat(result.fromPrice())
             .isEqualByComparingTo(

@@ -4,10 +4,13 @@ import io.roomscanner.customer.discovery.DiscoveryServiceApplication;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.Page;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
+import io.roomscanner.customer.discovery.application.SearchProviders.StockBasis;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
@@ -140,7 +143,7 @@ public class FixtureDiscoveryApplication {
       for (int offset = query.limit(); offset < matching.size(); offset += query.limit()) {
         if (query.cursor().equals(cursor(query, offset))) start = offset;
       }
-      if (start == 0) throw new IllegalArgumentException("Invalid fixture cursor");
+      if (start == 0) throw new InvalidSelection(Reason.CURSOR);
     }
     int end = Math.min(start + query.limit(), matching.size());
     return new Page(
@@ -316,6 +319,7 @@ public class FixtureDiscoveryApplication {
               .filter(
                   room ->
                       room.quantity() >= requestedRooms
+                          && room.fits(query.stay(), requestedRooms)
                           && (query.roomTypes().isEmpty()
                               || query.roomTypes().contains(room.type()))
                           && room.amenities().containsAll(query.amenities()))
@@ -338,6 +342,7 @@ public class FixtureDiscoveryApplication {
               market.code(),
               types,
               amenities,
+              query.stay().checkIn() == null ? StockBasis.CATALOGUE : StockBasis.STAY_AVAILABILITY,
               quantity,
               BigDecimal.valueOf(price)));
     }
@@ -371,5 +376,14 @@ public class FixtureDiscoveryApplication {
 
   record Provider(String id, String name, Category category, List<Room> rooms) {}
 
-  record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {}
+  record Room(RoomType type, Set<Amenity> amenities, int quantity, int price) {
+    // Demo only. Each guest uses one place. A bunk sleeps one and the other rooms sleep two.
+    boolean fits(
+        io.roomscanner.customer.discovery.application.SearchProviders.Stay stay, int rooms) {
+      int guests =
+          (stay.adults() == null ? 0 : stay.adults())
+              + (stay.children() == null ? 0 : stay.children());
+      return guests <= rooms * (type == RoomType.BUNK_BED ? 1 : 2);
+    }
+  }
 }

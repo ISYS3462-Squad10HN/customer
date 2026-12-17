@@ -266,11 +266,13 @@ class ProviderSearchHttpTest {
 
   @Test
   void defaultPageLimitOffersAContinuationAndThenEndsTheFixtureResults() throws Exception {
-    var first = json.readTree(get(TOKYO + STAY).body());
+    // A solo traveller can also use the ten single-bunk lodges.
+    String solo = TOKYO + STAY.replace("adults=2", "adults=1");
+    assertThat(json.readTree(get(TOKYO + STAY).body()).path("hasMore").asBoolean()).isFalse();
+    var first = json.readTree(get(solo).body());
     assertThat(first.path("items").size()).isEqualTo(10);
     assertThat(first.path("hasMore").asBoolean()).isTrue();
-    var next =
-        json.readTree(get(TOKYO + STAY + "&cursor=" + first.path("nextCursor").asText()).body());
+    var next = json.readTree(get(solo + "&cursor=" + first.path("nextCursor").asText()).body());
     assertThat(next.path("items").size()).isEqualTo(10);
     assertThat(next.path("hasMore").asBoolean()).isFalse();
     assertThat(next.path("nextCursor").isNull()).isTrue();
@@ -356,5 +358,55 @@ class ProviderSearchHttpTest {
             .GET()
             .build();
     return client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test
+  void undatedStockIsListedAndAStayUsesOnlyOneEligibleListing() throws Exception {
+    var page = json.readTree(get(TOKYO + EXACT).body());
+    var item = page.path("items").get(0);
+    assertThat(item.path("stockBasis").asText()).isEqualTo("CATALOGUE");
+    assertThat(item.path("listedRoomCount").asInt()).isEqualTo(4);
+    assertThat(item.has("totalAvailableRooms")).isFalse();
+    assertThat(json.readTree(get(TOKYO + EXACT).body())).isEqualTo(page);
+    assertThat(
+            json.readTree(get(TOKYO + "&q=Akasaka&roomQuantity=4").body()).path("items").isEmpty())
+        .isTrue();
+    var impossible = STAY.replace("adults=2&children=0", "adults=30&children=30");
+    assertThat(json.readTree(get(TOKYO + impossible).body()).path("items").isEmpty()).isTrue();
+    assertThat(
+            json.readTree(get(TOKYO + EXACT + STAY.replace("children=0", "children=1")).body())
+                .path("items")
+                .isEmpty())
+        .isTrue();
+    assertThat(
+            json.readTree(
+                    get(TOKYO
+                            + EXACT
+                            + STAY.replace("children=0", "children=1")
+                                .replace("roomQuantity=1", "roomQuantity=2"))
+                        .body())
+                .path("items")
+                .isEmpty())
+        .isFalse();
+  }
+
+  @Test
+  void checkoutOnFridayDoesNotConsumeFridayNight() throws Exception {
+    String thursday = TOKYO + "&q=Hikari&roomQuantity=2&checkInDate=2027-01-14&checkOutDate=";
+    assertThat(json.readTree(get(thursday + "2027-01-15").body()).path("items").isEmpty())
+        .isFalse();
+    assertThat(json.readTree(get(thursday + "2027-01-16").body()).path("items").isEmpty()).isTrue();
+  }
+
+  @Test
+  void invalidLocationAndExpiredCursorNeedDifferentRecovery() throws Exception {
+    var cursor = json.readTree(get(TOKYO + "&cursor=stale").body()).path("details").get(0);
+    assertThat(cursor.path("field").asText()).isEqualTo("cursor");
+    assertThat(cursor.path("issue").asText()).isEqualTo("ERR_INVALID_CURSOR");
+    var location =
+        json.readTree(get(TOKYO.replace("Tokyo", "Kyoto")).body()).path("details").get(0);
+    assertThat(location.path("field").asText()).isEqualTo("cityCode");
+    assertThat(location.path("issue").asText()).isEqualTo("ERR_INVALID_LOCATION");
+    assertThat(json.readTree(get(TOKYO + "&roomQuantity=0").body()).has("details")).isFalse();
   }
 }
