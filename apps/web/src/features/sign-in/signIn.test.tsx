@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import type { Flow } from '../registration/registrationFlow';
-import { createAuthenticatedGet, createSessionStore } from './session';
+import { createBookingService } from '../trips/services/bookingService';
+import {
+  createAuthenticatedGet,
+  createSessionStore,
+  isApiPath,
+} from './session';
 import { createSignInApi } from './signInApi';
 import type { SignInApi, SignInOutcome } from './signInApi';
 import { createSignInFlow } from './signInFlow';
@@ -161,7 +166,7 @@ test.each<[string, Response | Error, SignInOutcome]>([
 
 function flowWith(outcome: SignInOutcome) {
   const api: SignInApi = { signIn: vi.fn(async () => outcome) };
-  const store = { signIn: vi.fn() };
+  const store = { signIn: vi.fn(), getGeneration: () => 0 };
   return { api, store, flow: createSignInFlow(api, store) };
 }
 
@@ -281,7 +286,7 @@ function still<State>(state: State): Flow<State> {
 
 function view(state: SignInState) {
   return renderToStaticMarkup(
-    <SignInView flow={{ ...still(state), submit: vi.fn() }} />,
+    <SignInView flow={{ ...still(state), submit: vi.fn(), cancel: vi.fn() }} />,
   );
 }
 
@@ -355,10 +360,15 @@ test('gives each sign-in its own key and sends the bearer token until it expires
   });
   const first = store.getSessionKey();
   await get('/api/bookings', signal);
-  expect(send).toHaveBeenCalledWith('/api/bookings', {
+  const [path, init] = send.mock.calls[0]!;
+  expect(path).toBe('/api/bookings');
+  expect(init).toMatchObject({
     headers: { Accept: 'application/json', Authorization: 'Bearer t' },
-    signal,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
   });
+  expect(init?.signal?.aborted).toBe(false);
   store.signIn({
     accessToken: 'u',
     expiresInSeconds: 60,
@@ -372,4 +382,156 @@ test('gives each sign-in its own key and sends the bearer token until it expires
   expect(send).toHaveBeenCalledTimes(1);
   store.signOut();
   expect(store.getSessionKey()).toBeUndefined();
+});
+
+const signedIn = {
+  accessToken: 't',
+  expiresInSeconds: 60,
+  customerId: 'c',
+  role: 'CUSTOMER' as const,
+};
+
+test.each([
+  ['/api/bookings?group=UPCOMING', true],
+  ['/api/bookings/%2e%2e/x', true],
+  ['/api/../auth/sessions', false],
+  ['/api/%2e%2e/admin', false],
+  ['/apix', false],
+  ['/api', false],
+  ['//evil.example/api/x', false],
+  ['https://evil.example/api/x', false],
+  ['/api/\\evil.example', false],
+  ['/api/a b', false],
+])('sends the bearer token only to same-origin API paths: %s', (path, ok) => {
+  expect(isApiPath(path)).toBe(ok);
+});
+
+test('refuses a foreign URL before attaching the token', async () => {
+  const store = createSessionStore();
+  store.signIn(signedIn);
+  const send = vi.fn<typeof fetch>();
+  const get = createAuthenticatedGet(store, send);
+  await expect(
+    get('https://evil.example/api/x', new AbortController().signal),
+  ).rejects.toThrow(TypeError);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('ends a request at the timeout or when the caller cancels', async () => {
+  vi.useFakeTimers();
+  try {
+    const store = createSessionStore();
+    store.signIn(signedIn);
+    let seen: AbortSignal | undefined;
+    const send = vi.fn<typeof fetch>(
+      (_, init) =>
+        new Promise((_, reject) => {
+          seen = init!.signal!;
+          seen.addEventListener('abort', () => reject(seen!.reason));
+        }),
+    );
+    const get = createAuthenticatedGet(store, send, 1_000);
+    const timed = get('/api/bookings', new AbortController().signal);
+    const expectTimed = expect(timed).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expectTimed;
+    expect(seen?.aborted).toBe(true);
+
+    const caller = new AbortController();
+    const cancelled = get('/api/bookings', caller.signal);
+    caller.abort();
+    await expect(cancelled).rejects.toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('Trips turns a refused redirect or timeout into a caught read error', async () => {
+  const store = createSessionStore();
+  store.signIn(signedIn);
+  const send = vi.fn<typeof fetch>(async () => {
+    throw new TypeError('redirect mode is set to error');
+  });
+  const bookings = createBookingService(createAuthenticatedGet(store, send));
+  await expect(
+    bookings.list({
+      group: 'PAST',
+      cursor: null,
+      limit: 10,
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toMatchObject({ kind: 'unavailable' });
+});
+
+function held() {
+  const resolvers: ((outcome: SignInOutcome) => void)[] = [];
+  const signals: AbortSignal[] = [];
+  const api: SignInApi = {
+    signIn: vi.fn(
+      (_input, signal) =>
+        new Promise<SignInOutcome>((resolve) => {
+          resolvers.push(resolve);
+          signals.push(signal!);
+        }),
+    ),
+  };
+  return { api, resolvers, signals };
+}
+
+const sessionA: SignInOutcome = {
+  kind: 'signed-in',
+  session: { ...signedIn, accessToken: 'A', customerId: 'a' },
+};
+
+test('a held login A cannot replace a newer login B', async () => {
+  const store = createSessionStore();
+  const { api, resolvers } = held();
+  const first = createSignInFlow(api, store);
+  const attempt = first.submit(email);
+
+  store.signIn({ ...signedIn, accessToken: 'B', customerId: 'b' });
+  resolvers[0]!(sessionA);
+  await attempt;
+
+  expect(store.getAccessToken()).toBe('B');
+  expect(first.getState()).toEqual({ status: 'editing', errors: {} });
+});
+
+test('a sign-out while A is pending keeps the customer signed out', async () => {
+  const store = createSessionStore();
+  const { api, resolvers } = held();
+  const flow = createSignInFlow(api, store);
+  const attempt = flow.submit(email);
+  store.signOut();
+  resolvers[0]!(sessionA);
+  await attempt;
+  expect(store.getSession()).toEqual({ status: 'signed-out' });
+});
+
+test('leaving the page cancels the request and ignores its answer', async () => {
+  const store = createSessionStore();
+  const { api, resolvers, signals } = held();
+  const flow = createSignInFlow(api, store);
+  flow.cancel();
+  const attempt = flow.submit(email);
+  flow.cancel();
+  expect(signals[0]!.aborted).toBe(true);
+  resolvers[0]!(sessionA);
+  await attempt;
+  expect(store.getSession()).toEqual({ status: 'signed-out' });
+  expect(flow.getState()).toEqual({ status: 'editing', errors: {} });
+});
+
+test('passes the caller signal through to the sign-in request', async () => {
+  const { api, send } = apiWith(response(401));
+  const caller = new AbortController();
+  await api.signIn(email, caller.signal);
+  caller.abort();
+  expect(send.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+});
+
+test('offers a way back to Search from sign-in', () => {
+  expect(renderToStaticMarkup(<SignInPage />)).toContain(
+    '<a href="/search">Continue browsing stays</a>',
+  );
 });

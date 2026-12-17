@@ -196,6 +196,9 @@ export function SignInForm({
         New to RoomScanner?{' '}
         <PortalAnchor href="/register">Create an account</PortalAnchor>
       </AuthSwitch>
+      <p className="auth__switch">
+        <PortalAnchor href="/search">Continue browsing stays</PortalAnchor>
+      </p>
     </section>
   );
 }
@@ -227,5 +230,7 @@ const api = createSignInApi();
 
 export function SignInPage() {
   const [flow] = useState(() => createSignInFlow(api, portalSession));
+  // Leaving the page abandons a pending attempt so it cannot sign in later.
+  useEffect(() => () => flow.cancel(), [flow]);
   return <SignInView flow={flow} />;
 }

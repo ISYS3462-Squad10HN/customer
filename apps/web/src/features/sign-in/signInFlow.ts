@@ -10,6 +10,8 @@ export type SignInState =
 
 export type SignInFlow = Flow<SignInState> & {
   submit: (input: LocalLogin) => Promise<void>;
+  /** Abandons a pending attempt, for example when the page is left. */
+  cancel: () => void;
 };
 
 function minutes(seconds?: number) {
@@ -42,9 +44,10 @@ export function signInMessage(
 
 export function createSignInFlow(
   api: SignInApi,
-  session: Pick<SessionStore, 'signIn'>,
+  session: Pick<SessionStore, 'signIn' | 'getGeneration'>,
 ): SignInFlow {
   let state: SignInState = { status: 'editing', errors: {} };
+  let pending: AbortController | undefined;
   const listeners = new Set<() => void>();
   const set = (next: SignInState) => {
     state = next;
@@ -59,6 +62,10 @@ export function createSignInFlow(
         listeners.delete(listener);
       };
     },
+    cancel() {
+      pending?.abort();
+      pending = undefined;
+    },
     async submit(input) {
       // A double click must not count as two failed attempts towards the lockout.
       if (state.status !== 'editing') return;
@@ -68,7 +75,18 @@ export function createSignInFlow(
         return;
       }
       set({ status: 'submitting' });
-      const outcome = await api.signIn(input);
+      const attempt = new AbortController();
+      pending = attempt;
+      const generation = session.getGeneration();
+      const outcome = await api.signIn(input, attempt.signal);
+      // A newer sign-in, a sign-out or leaving the page makes this answer obsolete: never let it
+      // replace the session that exists now.
+      if (attempt.signal.aborted || session.getGeneration() !== generation) {
+        if (pending === attempt) pending = undefined;
+        set({ status: 'editing', errors: {} });
+        return;
+      }
+      pending = undefined;
       if (outcome.kind === 'signed-in') {
         set({ status: 'signed-in' });
         // The shell then moves to returnTo or Account.

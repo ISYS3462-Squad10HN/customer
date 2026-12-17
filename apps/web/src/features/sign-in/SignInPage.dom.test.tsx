@@ -15,7 +15,7 @@ afterEach(() => host?.remove());
 
 function mount(outcome: SignInOutcome) {
   const api: SignInApi = { signIn: vi.fn(async () => outcome) };
-  const session = { signIn: vi.fn() };
+  const session = { signIn: vi.fn(), getGeneration: () => 0 };
   const flow = createSignInFlow(api, session);
   host = document.createElement('div');
   document.body.append(host);

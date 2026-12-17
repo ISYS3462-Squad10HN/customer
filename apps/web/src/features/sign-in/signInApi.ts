@@ -16,7 +16,7 @@ export type SignInOutcome =
   | { kind: 'locked' | 'limited'; retryAfter?: number };
 
 export type SignInApi = {
-  signIn: (input: LocalLogin) => Promise<SignInOutcome>;
+  signIn: (input: LocalLogin, signal?: AbortSignal) => Promise<SignInOutcome>;
 };
 
 type Json = Record<string, unknown>;
@@ -77,7 +77,7 @@ export function createSignInApi(
   timeoutMs = 15_000,
 ): SignInApi {
   return {
-    async signIn(input) {
+    async signIn(input, signal) {
       let response: Response;
       try {
         response = await send('/api/auth/sessions', {
@@ -86,7 +86,9 @@ export function createSignInApi(
           // The refresh token comes back as a same-origin HttpOnly cookie.
           credentials: 'same-origin',
           body: JSON.stringify(input),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+            : AbortSignal.timeout(timeoutMs),
         });
       } catch {
         return { kind: 'unavailable' };
