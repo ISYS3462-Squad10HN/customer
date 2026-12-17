@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { failureKind } from './service';
-import type { FailureKind } from './service';
+import { failureKind, ReviewFailure } from './service';
 import { useMutationState, useReviews } from './runtime';
 
 export function useReviewAction(key: string) {
   const { mutations, refuse, announce } = useReviews();
   const state = useMutationState(key);
-  const [error, setError] = useState<FailureKind | undefined>();
+  const [failure, setFailure] = useState<ReviewFailure | undefined>();
   const alive = useRef(false);
   useEffect(() => {
     alive.current = true;
@@ -21,7 +20,7 @@ export function useReviewAction(key: string) {
     committed?: (value: T) => void | Promise<void>,
   ) {
     if (mutations.state(key)) return;
-    setError(undefined);
+    setFailure(undefined);
     let value: T;
     try {
       value = await mutations.run(key, operation);
@@ -30,7 +29,10 @@ export function useReviewAction(key: string) {
       // A same-login refusal invalidates every private review view, even after navigation.
       // Disposed login operations become uncertain in ReviewMutations, not unauthorized.
       if (kind === 'unauthorized') refuse();
-      if (alive.current) setError(kind);
+      if (alive.current)
+        setFailure(
+          failure instanceof ReviewFailure ? failure : new ReviewFailure(kind),
+        );
       return;
     }
     announce(message);
@@ -44,5 +46,11 @@ export function useReviewAction(key: string) {
     }
     if (alive.current) success(value);
   }
-  return { state, error, run };
+  return {
+    state,
+    error: failure?.kind,
+    eligibleFrom: failure?.eligibleFrom,
+    clearError: () => setFailure(undefined),
+    run,
+  };
 }

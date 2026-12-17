@@ -42,13 +42,13 @@ import { followPortalLink } from './navigation';
 import type { PortalSession } from './routes';
 
 // A verified login supplies its own transport and current inbox snapshot.
-type Login = Extract<PortalSession, { status: 'signed-in' }> & {
+export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
   reviews?: { service: ReviewService; eligibility: EligibilitySource };
 };
-type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
+export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
 const LoginContext = createContext<(Login & { reviewRevision: number }) | null>(
   null,
 );

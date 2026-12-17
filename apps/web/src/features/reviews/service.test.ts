@@ -26,6 +26,90 @@ const json = (v: unknown, status = 200) =>
 const input = () => writeFrom(bookingId, draftFrom(sampleReview));
 afterEach(() => vi.useRealTimers());
 
+test('decodes the pinned early-review refusal without exposing arbitrary server data', async () => {
+  const transport = vi.fn<ReviewTransport>(async () =>
+    json(
+      {
+        code: 'REVIEW_NOT_YET_ALLOWED',
+        message: 'You can review from 2027-01-12',
+        traceId: 'private-trace',
+        customerId: 'private-owner',
+      },
+      422,
+    ),
+  );
+  await expect(
+    createReviewService(transport).create(input(), signal()),
+  ).rejects.toMatchObject({
+    kind: 'not-yet-allowed',
+    eligibleFrom: '2027-01-12',
+    message: 'not-yet-allowed',
+  });
+  expect(transport).toHaveBeenCalledOnce();
+});
+
+test.each([
+  'You can review from 2027-02-29',
+  'You can review from 2027-01-12 trailing private data',
+  '<img src=x onerror=alert(1)>',
+  '',
+  null,
+])(
+  'keeps recognized timing failures safe when the date message is invalid: %s',
+  async (message) => {
+    const s = createReviewService(async () =>
+      json({ code: 'REVIEW_NOT_YET_ALLOWED', message }, 422),
+    );
+    await expect(s.create(input(), signal())).rejects.toMatchObject({
+      kind: 'not-yet-allowed',
+      eligibleFrom: undefined,
+      message: 'not-yet-allowed',
+    });
+  },
+);
+
+test.each([
+  {},
+  null,
+  [],
+  { code: 'OTHER_RULE', message: 'You can review from 2027-01-12' },
+])(
+  'retains generic validation for an unrecognized create refusal: %j',
+  async (value) => {
+    const s = createReviewService(async () => json(value, 422));
+    await expect(s.create(input(), signal())).rejects.toMatchObject({
+      kind: 'validation',
+      eligibleFrom: undefined,
+    });
+  },
+);
+
+test('timing metadata requires the JSON error media type and create operation', async () => {
+  const body = JSON.stringify({
+    code: 'REVIEW_NOT_YET_ALLOWED',
+    message: 'You can review from 2028-02-29',
+  });
+  for (const response of [
+    new Response(body, { status: 422 }),
+    new Response('{', {
+      status: 422,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  ]) {
+    await expect(
+      createReviewService(async () => response).create(input(), signal()),
+    ).rejects.toMatchObject({ kind: 'validation' });
+  }
+  const s = createReviewService(async () => json(JSON.parse(body), 422));
+  await expect(
+    s.update(sampleReview.reviewId, { comment: 'Edit' }, signal()),
+  ).rejects.toMatchObject({ kind: 'validation' });
+  await expect(s.create(input(), signal())).rejects.toMatchObject({
+    kind: 'not-yet-allowed',
+    eligibleFrom: '2028-02-29',
+  });
+});
+
 test('accepts Java UUID receipts for mixed-case CP order and review links without changing provider IDs', async () => {
   const receipt = {
     ...sampleReview,

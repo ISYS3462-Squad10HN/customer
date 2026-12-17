@@ -19,13 +19,29 @@ export type FailureKind =
   | 'unauthorized'
   | 'not-found'
   | 'validation'
+  | 'not-yet-allowed'
   | 'conflict'
   | 'unavailable'
   | 'invalid'
   | 'uncertain';
 export class ReviewFailure extends Error {
-  constructor(public readonly kind: FailureKind) {
+  readonly eligibleFrom?: string;
+  constructor(
+    public readonly kind: FailureKind,
+    eligibleFrom?: string,
+  ) {
     super(kind);
+    if (
+      kind === 'not-yet-allowed' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(eligibleFrom ?? '')
+    ) {
+      const day = new Date(eligibleFrom + 'T00:00:00Z');
+      if (
+        Number.isFinite(day.getTime()) &&
+        day.toISOString().slice(0, 10) === eligibleFrom
+      )
+        this.eligibleFrom = eligibleFrom;
+    }
   }
 }
 export type ReviewPage = { items: Review[]; nextCursor: string | null };
@@ -228,6 +244,37 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
             throw new ReviewFailure(write ? 'uncertain' : 'unavailable');
           if (response.redirected)
             throw new ReviewFailure(write ? 'uncertain' : 'invalid');
+          if (
+            response.status === 422 &&
+            method === 'POST' &&
+            path === '/api/reviews'
+          ) {
+            let refusal = new ReviewFailure('validation');
+            try {
+              if (
+                response.headers
+                  .get('content-type')
+                  ?.split(';')[0]
+                  ?.trim()
+                  .toLowerCase() === 'application/json'
+              ) {
+                const value = object(await response.json());
+                if (value.code === 'REVIEW_NOT_YET_ALLOWED') {
+                  const date =
+                    typeof value.message === 'string'
+                      ? /^You can review from (\d{4}-\d{2}-\d{2})$/.exec(
+                          value.message,
+                        )?.[1]
+                      : undefined;
+                  refusal = new ReviewFailure('not-yet-allowed', date);
+                }
+              }
+            } catch {
+              // A malformed optional error body cannot turn a known refusal into success.
+            }
+            if (controller.signal.aborted) throw new ReviewFailure('uncertain');
+            throw refusal;
+          }
           const error = (
             {
               401: 'unauthorized',

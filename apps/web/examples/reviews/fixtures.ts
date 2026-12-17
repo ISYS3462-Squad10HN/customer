@@ -89,6 +89,7 @@ export type Scenario =
   | 'normal'
   | 'empty'
   | 'ineligible'
+  | 'too-early'
   | 'pp-unavailable'
   | 'unavailable'
   | 'unauthorized'
@@ -174,6 +175,15 @@ export function createFixture() {
       const posted = body as ReviewWrite;
       const input = { ...posted, bookingId: posted.bookingId.toLowerCase() };
       if (scenario === 'ineligible') return json({}, 422);
+      if (scenario === 'too-early')
+        return json(
+          {
+            code: 'REVIEW_NOT_YET_ALLOWED',
+            message: 'You can review from 2027-01-12',
+            traceId: 'synthetic',
+          },
+          422,
+        );
       if (scenario === 'pp-unavailable') return json({}, 503);
       if (owner !== 'a') return json({}, 422);
       if (usedBookings.has(input.bookingId)) return json({}, 409);

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -82,7 +83,10 @@ export class ReviewMutations {
       if (kind === 'uncertain') this.states.set(target, 'uncertain');
       else this.states.delete(target);
       this.changed();
-      throw new ReviewFailure(kind);
+      throw new ReviewFailure(
+        kind,
+        error instanceof ReviewFailure ? error.eligibleFrom : undefined,
+      );
     } finally {
       this.controllers.delete(controller);
     }
@@ -135,6 +139,7 @@ function ReviewSession({
 }: Binding & { children: ReactNode }) {
   const { onUnauthorized, onReviewChanged } = binding;
   const [refused, setRefused] = useState(false);
+  const refusal = useRef(false);
   const [notice, announce] = useState('');
   const [mutations] = useState(() => new ReviewMutations());
   const [changes] = useState(() => new ReviewChanges());
@@ -151,9 +156,16 @@ function ReviewSession({
     [changes, onReviewChanged],
   );
   const refuse = useCallback(() => {
+    if (refusal.current) return;
+    refusal.current = true;
+    mutations.dispose();
     setRefused(true);
-    onUnauthorized?.();
-  }, [onUnauthorized]);
+    try {
+      onUnauthorized?.();
+    } catch {
+      /* The local session is closed even when its owner callback fails. */
+    }
+  }, [mutations, onUnauthorized]);
   useEffect(() => {
     mutations.activate();
     return () => mutations.dispose();

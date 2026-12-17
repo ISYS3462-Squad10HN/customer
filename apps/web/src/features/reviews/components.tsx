@@ -45,6 +45,8 @@ export const failureMessages: Record<FailureKind, string> = {
   'not-found': 'This review is not available to your account.',
   validation:
     'The review was not accepted. Check your scores, feedback and booking eligibility. Your draft is retained.',
+  'not-yet-allowed':
+    'It is too early to review this stay. Your draft is retained. Check current eligibility before publishing.',
   conflict:
     'A review already exists for this stay. Check My reviews before submitting again.',
   unavailable:
@@ -56,13 +58,21 @@ export const failureMessages: Record<FailureKind, string> = {
 export function ReviewError({
   kind,
   retry,
+  eligibleFrom,
 }: {
   kind: FailureKind;
   retry?: () => void;
+  eligibleFrom?: string;
 }) {
   return (
     <div className="rs-status rs-status--error" role="alert">
       <p>{failureMessages[kind]}</p>
+      {kind === 'not-yet-allowed' && eligibleFrom && (
+        <p>
+          You can review from{' '}
+          <time dateTime={eligibleFrom}>{eligibleFrom}</time>.
+        </p>
+      )}
       {retry && (kind === 'unavailable' || kind === 'invalid') && (
         <button className="rs-button" type="button" onClick={retry}>
           Retry
@@ -248,6 +258,7 @@ export function ReviewForm({
     !!action.state ||
     action.error === 'not-found' ||
     action.error === 'conflict';
+  const tooEarly = action.error === 'not-yet-allowed';
   const size = commentSize(draft.comment);
   useEffect(() => {
     if (Object.keys(errors).length > 0) errorSummary.current?.focus();
@@ -259,7 +270,7 @@ export function ReviewForm({
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (blocked || eligibility !== 'eligible') return;
+    if (blocked || tooEarly || eligibility !== 'eligible') return;
     const errors = validateDraft(draft, options);
     setErrors(errors);
     if (Object.keys(errors).length) return;
@@ -298,27 +309,36 @@ export function ReviewForm({
       <p ref={eligibilityStatus} tabIndex={-1} role="status">
         {eligibility === 'checking'
           ? 'Checking current booking eligibility…'
-          : eligibility === 'ineligible'
-            ? 'This stay is not eligible for a review. Your draft is kept while this page remains open.'
-            : eligibility === 'unavailable'
-              ? 'Booking eligibility is temporarily unavailable. Your draft is kept.'
-              : original
-                ? 'Ready to edit your review.'
-                : 'Ready to review this stay.'}
+          : tooEarly
+            ? 'Publishing is paused until current booking eligibility is checked. Your draft is kept.'
+            : eligibility === 'ineligible'
+              ? 'This stay is not eligible for a review. Your draft is kept while this page remains open.'
+              : eligibility === 'unavailable'
+                ? 'Booking eligibility is temporarily unavailable. Your draft is kept.'
+                : original
+                  ? 'Ready to edit your review.'
+                  : 'Ready to review this stay.'}
       </p>
-      {eligibility === 'unavailable' && (
+      {(eligibility === 'unavailable' ||
+        tooEarly ||
+        (!original && eligibility === 'ineligible')) && (
         <button
           className="rs-button"
           type="button"
           onClick={() => {
             eligibilityStatus.current?.focus();
+            action.clearError();
             retryEligibility();
           }}
         >
-          Retry eligibility check
+          {tooEarly || eligibility === 'ineligible'
+            ? 'Check review eligibility'
+            : 'Retry eligibility check'}
         </button>
       )}
-      {action.error && <ReviewError kind={action.error} />}
+      {action.error && (
+        <ReviewError kind={action.error} eligibleFrom={action.eligibleFrom} />
+      )}
       {action.state === 'uncertain' && action.error !== 'uncertain' && (
         <ReviewError kind="uncertain" />
       )}
@@ -418,7 +438,7 @@ export function ReviewForm({
         <button
           className="rs-button rs-button--primary"
           type="submit"
-          disabled={blocked || eligibility !== 'eligible'}
+          disabled={blocked || tooEarly || eligibility !== 'eligible'}
         >
           {action.state === 'pending'
             ? 'Saving…'

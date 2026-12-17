@@ -91,6 +91,79 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+test('standalone refusal closes pending writes and ignores a throwing owner callback', async () => {
+  onUnauthorized = vi.fn(() => {
+    throw new Error('Synthetic owner failure');
+  });
+  onReviewChanged = vi.fn();
+  fixture.holdNextWrite();
+  await startEdit();
+  fixture.scenario('unauthorized');
+  await act(async () => navigate('/account/reviews'));
+  expect(host.querySelector('.review-form')).toBeNull();
+  expect(host.querySelector('.review-list')).toBeNull();
+  expect(onUnauthorized).toHaveBeenCalledOnce();
+  await act(async () => fixture.releaseWrite());
+  expect(onReviewChanged).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('Review updated.');
+  await act(async () => navigate(`/account/reviews/${reviewId}`));
+  expect(onUnauthorized).toHaveBeenCalledOnce();
+  expect(host.querySelector('.review-content')).toBeNull();
+});
+
+test('early creation shows the trusted date, retains draft and focus, and needs an explicit eligibility recheck', async () => {
+  window.history.replaceState(null, '', `/trips/${eligibleBooking}/review`);
+  fixture.scenario('too-early');
+  const eligibility = vi.fn(fixture.eligibility);
+  fixture.eligibility = eligibility;
+  await render();
+  const field = host.querySelector<HTMLSelectElement>('.review-form select')!;
+  const comment = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => {
+    field.value = '4';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    // React's value tracker needs the native setter to model an actual input event.
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )!.set!.call(comment, 'Keep this draft');
+    comment.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const reads = eligibility.mock.calls.length;
+  await click('Publish review');
+  expect(host.querySelector('time')?.dateTime).toBe('2027-01-12');
+  expect(host.textContent).toContain('It is too early to review');
+  expect(comment.value).toBe('Keep this draft');
+  expect(field.value).toBe('4');
+  expect(host.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(
+    true,
+  );
+  expect(fixture.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  expect(eligibility).toHaveBeenCalledTimes(reads);
+  fixture.scenario('ineligible');
+  await click('Check review eligibility');
+  expect(host.textContent).toContain('This stay is not eligible');
+  expect(comment.value).toBe('Keep this draft');
+  expect(host.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(
+    true,
+  );
+  expect(document.activeElement?.textContent).toContain(
+    'This stay is not eligible',
+  );
+  fixture.scenario('normal');
+  await click('Check review eligibility');
+  expect(host.querySelector('time')).toBeNull();
+  expect(comment.value).toBe('Keep this draft');
+  expect(host.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(
+    false,
+  );
+  expect(fixture.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  await click('Publish review');
+  expect(host.querySelector('h1')?.textContent).toBe('My review');
+  expect(host.textContent).toContain('Keep this draft');
+  expect(fixture.calls.filter((c) => c.method === 'POST')).toHaveLength(2);
+});
+
 test.each([
   ['/account/reviews', 'My reviews'],
   [`/account/reviews/${reviewId}`, 'My review'],

@@ -23,6 +23,18 @@ Open `/account/reviews`. The explicitly selected fixture server supports direct 
 
 Reviews opts into the merged Home/Search stay theme through `shared/ui/stay.css` and `rs-stay`, following the shared UI instructions. It uses DM Sans, Instrument Serif headings and the existing green actions. The shared shell, base tokens and separate Trips red/gold preview palette are unchanged.
 
+## Early refusals and session expiry · 17 December
+
+The create adapter recognizes the pinned 422 `REVIEW_NOT_YET_ALLOWED` code separately from general validation. It extracts a calendar date only from the pinned `You can review from YYYY-MM-DD` message, displays that date as text and discards other error fields. A changed or malformed message keeps the safe timing guidance without a date. Invalid JSON/media types and other 422 codes keep the generic validation message. No new wire field or eligibility operation is added.
+
+After an early refusal, the draft stays editable and publishing pauses. Choose **Check review eligibility** to read trusted evidence again. Ineligible and unavailable results keep publishing disabled and preserve the draft; an explicitly checked eligible result enables a deliberate new publish. The browser date never grants permission, and there is no automatic read or write retry. The `too-early` fixture models a stale eligible preflight followed by the pinned create refusal.
+
+A refusal also closes a directly composed `ReviewsProvider`: it aborts pending mutations, notifies the owner once and contains a throwing owner callback. A late response cannot publish a change receipt from that closed session. The shared portal keeps its existing login-wide boundary.
+
+PR #193 can import the exported `Login` and `Session` types. When resolving its shared portal composition, retain the optional Reviews ports, the keyed `SignedInPortal`, and its refusal/invalidation wiring; register its three auth pages in the base page map before `pagesWithReviews` is built. Its `main.tsx` remains responsible for the verified session, `onUnauthorized` and real transport bindings. The unmerged registration implementation is not included in this branch.
+
+The local UI check uses Node 24 and synthetic fixture data: 588 tests, lint, typecheck and builds. Playwright/Edge at 320, 360 and 1280 px verifies early refusal, retained score/comment, keyboard eligibility rechecks through ineligible/unavailable/eligible states, stable focus and eventual deliberate publish. A rejected submission sends one POST; rechecks send none. Native Safari/Firefox, real Identity/Commerce and deployment remain unverified.
+
 ## Production integration
 
 `CustomerPortal` now registers `reviews`, `review`, `editReview` and `writeReview` when a verified login supplies `reviews: { service, eligibility }`. It mounts `ReviewsProvider` with the same non-secret login key as Trips and wires acknowledged writes to Trips invalidation. Optional `onUnauthorized` notifies the session owner once after local private views close. A new login key is required to reopen them; aborted or replaced-login/source failures cannot close the replacement session. The production entry stays signed out until real authenticated bindings exist, and missing review ports leave the pages unavailable.

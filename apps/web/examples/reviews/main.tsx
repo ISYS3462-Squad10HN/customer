@@ -19,6 +19,7 @@ const scenarios: Scenario[] = [
   'normal',
   'empty',
   'ineligible',
+  'too-early',
   'pp-unavailable',
   'unavailable',
   'unauthorized',
