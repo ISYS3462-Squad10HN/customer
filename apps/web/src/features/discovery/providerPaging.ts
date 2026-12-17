@@ -56,7 +56,7 @@ export function useProviderPaging(query: string) {
         cursor,
         seen,
         (row) => row.providerId.toLowerCase(),
-        () => new SearchFailure({ kind: 'invalid', invalidField: 'cursor' }),
+        () => new SearchFailure({ kind: 'unavailable' }),
       ),
     failure: (cause) =>
       cause instanceof SearchFailure ? cause.outcome : { kind: 'unavailable' },
