@@ -1,4 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { Booking } from '../model/booking.types';
 import type { PortalPageProps } from '../../../app/App';
 import { followPortalLink } from '../../../app/navigation';
 import { readPortalUrl } from '../../../app/routes';
@@ -12,6 +14,8 @@ type TripsRouteProps = PortalPageProps & {
   service: BookingService;
   // Non-secret identity for one login; stable for that login, changed on replacement.
   sessionKey: string;
+  renderReviewEntry?: (booking: Booking) => ReactNode;
+  focusOnMount?: boolean;
 };
 
 /** Slots for #173's `trips` and `order` pages. The shell owns session access.
@@ -52,6 +56,8 @@ function OwnedOrderRoute({
   navigate,
   service,
   sessionKey,
+  renderReviewEntry,
+  focusOnMount,
 }: Omit<TripsRouteProps, 'href'> & { id?: string }) {
   const [previous, setScope] = useState<ReturnType<typeof nextTripsScope>>({
     service,
@@ -85,6 +91,8 @@ function OwnedOrderRoute({
           service={service}
           onClose={() => navigate('/trips')}
           onUnauthorized={onUnauthorized}
+          renderReviewEntry={renderReviewEntry}
+          focusOnMount={focusOnMount}
         />
       ) : (
         <p role="status">This order link is not valid.</p>
