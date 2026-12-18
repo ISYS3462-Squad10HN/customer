@@ -35,7 +35,7 @@ body:
     id: effort
     attributes:
       label: Cost / effort estimate
-      description: "Set the same estimate on the Project card. For a parent or shared record use the reference option and a separate line in the description, e.g. Effort roll-up: #91, #89 or Effort included in: #11. Use your own task numbers."
+      description: "Set the same estimate on the Project card and enter the planned hours in Effort (hours) there. The size is the largest that does not exceed those hours: 1, 2, 3 for 3 to 4 hours, 5 for 5 to 7 hours and 8 for 8 hours or more. For a parent or shared record use the reference option and a separate line in the description, e.g. Effort roll-up: #91, #89 or Effort included in: #11. Use your own task numbers."
       options:
         - "1 (XS)"
         - "2 (S)"

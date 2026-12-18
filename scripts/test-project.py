@@ -102,6 +102,33 @@ class ProjectChecks(unittest.TestCase):
         tasks[83]["body"] = ""
         self.assertIn("before Staging", audit["check_pr"](pr, {"stage": "Staging"}, tasks, "org/repo")[-1])
 
+    def test_estimate_size_follows_planned_hours(self):
+        for hours, size in ((1, 1), (2, 2), (3, 3), (4, 3), (5, 5), (7, 5), (8, 8), (9, 8)):
+            with self.subTest(hours=hours):
+                self.assertIsNone(audit["size_error"]({"effort (hours)": hours, "estimate": size}))
+                self.assertIn(f"set estimate {size} for {hours}h",
+                              audit["size_error"]({"effort (hours)": hours, "estimate": size + 1}))
+        for card in ({"estimate": 5}, {"effort (hours)": 5}, {"effort (hours)": "3 to 4"}):
+            self.assertIsNone(audit["size_error"](card))
+
+    def test_cycle_contains_the_deadline(self):
+        task = {"number": 1, "body": "- [ ] deliver", "labels": [{"name": "milestone-2"}]}
+        for cycle, deadline in (("Sprint 1 · Dec 8–21", "2026-12-20"),
+                                ("Sprint 2 · Dec 22–Jan 4", "2027-01-04T00:00:00Z"),
+                                ("Release · Jan 5–13", "2027-01-13"),
+                                ("Stretch · after core acceptance", "2027-01-10")):
+            with self.subTest(cycle=cycle):
+                self.assertIsNone(audit["cycle_error"](task, {"m2 Cycle": cycle, "deadline": deadline}))
+        self.assertEqual(audit["cycle_error"](task, {"m2 Cycle": "Sprint 1 · Dec 8–21", "deadline": "2027-01-04"}),
+                         "M2 Cycle Sprint 1 · Dec 8–21 does not contain deadline 2027-01-04")
+        self.assertEqual(audit["cycle_error"](task, {"deadline": "2027-01-04", "effort (hours)": 5}),
+                         "set M2 Cycle from the deadline")
+        for card in ({"deadline": "2027-01-04", "estimate": 5}, {"effort (hours)": 5},
+                     {"m2 Cycle": "Sprint 2 · Dec 22–Jan 4"}):
+            self.assertIsNone(audit["cycle_error"](task, card))
+        task["labels"] = []
+        self.assertIsNone(audit["cycle_error"](task, {"deadline": "2027-01-04", "effort (hours)": 5}))
+
     def test_board_mirrors_github(self):
         entry = {"milestone": {"title": "M2"}, "labels": [{"name": "backend"}], "assignees": [{"login": "a"}]}
         card = {"milestone": {"title": "M2"}, "labels": ["backend"], "assignees": ["a"]}

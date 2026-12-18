@@ -25,6 +25,13 @@ OTHER_REPOSITORY = {
     "api-contract": r"PMS|PP|Provider(?: Portal)?|Customer|CP",
 }
 LINK = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]+)\)")
+SIZES = (1, 2, 3, 5, 8)
+CYCLES = {  # Milestone 2 cycle option: first and last day of its window
+    "Sprint 1 · Dec 8–21": ("2026-12-08", "2026-12-21"),
+    "Sprint 2 · Dec 22–Jan 4": ("2026-12-22", "2027-01-04"),
+    "Release · Jan 5–13": ("2027-01-05", "2027-01-13"),
+}
+STRETCH = "Stretch · after core acceptance"
 
 
 def github(*args):
@@ -97,6 +104,37 @@ def started_children(number, cards):
             or (cards.get(n) or {}).get("status") in {"In Progress", "Done"}]
 
 
+def size_error(card):
+    """Estimate is the largest size that does not exceed the planned hours."""
+    try:
+        hours, estimate = float(card.get("effort (hours)")), float(card.get("estimate"))
+    except (TypeError, ValueError):
+        return None
+    if hours <= 0:
+        return None
+    wanted = max(size for size in SIZES if size <= hours)
+    return None if estimate == wanted else f"set estimate {wanted:g} for {hours:g}h (current {estimate:g})"
+
+
+def cycle_error(issue, card):
+    """A Milestone 2 task with planned hours sits in the cycle that contains its deadline."""
+    if "milestone-2" not in {label["name"] for label in issue["labels"]}:
+        return None
+    cycle, deadline = card.get("m2 Cycle"), (card.get("deadline") or "")[:10]
+    if cycle == STRETCH:
+        return None
+    if not cycle:
+        try:
+            hours = float(card.get("effort (hours)"))
+        except (TypeError, ValueError):
+            return None
+        return "set M2 Cycle from the deadline" if deadline and hours > 0 else None
+    start, end = CYCLES[cycle]
+    if deadline and not start <= deadline <= end:
+        return f"M2 Cycle {cycle} does not contain deadline {deadline}"
+    return None
+
+
 def check_issue(issue, card, stage, cards):
     problems = []
     labels = {label["name"] for label in issue["labels"]}
@@ -115,6 +153,7 @@ def check_issue(issue, card, stage, cards):
     error = effort_error(issue["number"], cards)
     if error:
         problems.append(error)
+    problems += [p for p in (size_error(card), cycle_error(issue, card)) if p]
     if not CHECKBOX.search(issue["body"] or ""):
         problems.append("add a Definition of Done checklist")
     if stage in REVIEW_STAGES and not card.get("peer reviewer"):
