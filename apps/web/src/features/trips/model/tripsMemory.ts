@@ -19,6 +19,9 @@ export class TripsMemory {
   rememberOpener(id: string) {
     this.returnTo = id;
   }
+  forgetOpener() {
+    this.returnTo = null;
+  }
   read(group: BookingGroup): SavedTrips | undefined {
     const saved = this.pages.get(group);
     return saved

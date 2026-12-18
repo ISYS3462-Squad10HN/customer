@@ -45,6 +45,22 @@ class DiscoveryServiceApplicationTest {
     assertThat(response.body()).contains("\"code\":\"SEARCH_UNAVAILABLE\"");
   }
 
+  @Test
+  void missingPartnerAdapterReturnsUnavailableForSearchListAndColdLink() throws Exception {
+    String list = "/providers/01a1f640-bc00-7cf6-bcad-121d5cd73071/rooms";
+    String detail = list + "/01a1f640-bc00-7cf6-bcad-121d5cd73072";
+    var search = get("/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN");
+    assertThat(search.statusCode()).isEqualTo(503);
+    assertThat(search.body()).contains("SEARCH_UNAVAILABLE");
+    for (String path : java.util.List.of(list, detail)) {
+      var response = get(path + "?cityCode=VN-HAN");
+      assertThat(response.statusCode()).isEqualTo(503);
+      assertThat(response.body()).contains("SERVICE_UNAVAILABLE", "traceId");
+      assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+      assertThat(get(path + "?cityCode=BAD").statusCode()).isEqualTo(400);
+    }
+  }
+
   private HttpResponse<String> get(String path) throws Exception {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
@@ -53,5 +69,15 @@ class DiscoveryServiceApplicationTest {
             .build();
 
     return client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test
+  void roomRoutesDoNotServeFixtureDataWhenTheCatalogueIsAbsent() throws Exception {
+    String list = "/providers/01a1f640-bc00-7cf6-bcad-121d5cd73071/rooms";
+    for (String path : java.util.List.of(list, list + "/01a1f640-bc00-7cf6-bcad-121d5cd73072")) {
+      var reply = get(path + "?cityCode=JP-TYO");
+      assertThat(reply.statusCode()).isEqualTo(503);
+      assertThat(reply.body()).contains("SERVICE_UNAVAILABLE", "traceId").doesNotContain("Tokyo");
+    }
   }
 }

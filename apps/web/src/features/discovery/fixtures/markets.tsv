@@ -169,12 +169,12 @@ JP-AGA	Chofu	Tokyo	調布市	13208	東京都
 JP-AGB	Chonan	Chiba	長南町	12427	千葉県
 JP-AGC	Chosei	Chiba	長生村	12423	千葉県
 JP-AGD	Choshi	Chiba	銚子市	12202	千葉県
-KR-AGE	Chuncheon	Gangwon-do	춘천시	32010	강원특별자치도
+KR-AGE	Chuncheon	Gangwon-do	춘천시	32010	강원특별자치도	39
 KR-AGF	Chungju	Chungcheongbuk-do	충주시	33020	충청북도
 JP-AGG	Chuo	Tokyo	中央区	13102	東京都
 JP-AGH	Chuo	Yamanashi	中央市	19214	山梨県
 KR-AGI	Daedeok-gu	Daejeon	대덕구	25050	대전광역시
-KR-AGJ	Daejeon	Daejeon	대전광역시	25000	대전광역시
+KR-AGJ	Daejeon	Daejeon	대전광역시	25000	대전광역시	55
 JP-AGK	Daigo	Ibaraki	大子町	08364	茨城県
 JP-AGL	Daisen	Akita	大仙市	05212	秋田県
 JP-AGM	Daisen	Tottori	大山町	31386	鳥取県
@@ -264,7 +264,7 @@ KR-AJR	Gangdong-gu	Seoul	강동구	11250	서울특별시
 KR-AJS	Ganghwa-gun	Incheon	강화군	23310	인천광역시
 KR-AJT	Gangjin-gun	Jeollanam-do	강진군	36390	전라남도
 KR-AJU	Gangnam-gu	Seoul	강남구	11230	서울특별시
-KR-AJV	Gangneung	Gangwon-do	강릉시	32030	강원특별자치도
+KR-AJV	Gangneung	Gangwon-do	강릉시	32030	강원특별자치도	53
 KR-AJW	Gangseo-gu	Busan	강서구	21120	부산광역시
 KR-AJX	Gangseo-gu	Seoul	강서구	11160	서울특별시
 KR-AJY	Gapyeong-gun	Gyeonggi-do	가평군	31370	경기도
@@ -318,12 +318,12 @@ KR-ALT	Gurye-gun	Jeollanam-do	구례군	36330	전라남도
 KR-ALU	Gwacheon	Gyeonggi-do	과천시	31110	경기도
 KR-ALV	Gwanak-gu	Seoul	관악구	11210	서울특별시
 KR-ALW	Gwangjin-gu	Seoul	광진구	11050	서울특별시
-KR-ALX	Gwangju	Gwangju	광주광역시	24000	광주광역시
-KR-ALY	Gwangju	Gyeonggi-do	광주시	31250	경기도
+KR-ALX	Gwangju	Gwangju	광주광역시	24000	광주광역시	42
+KR-ALY	Gwangju	Gyeonggi-do	광주시	31250	경기도	57
 KR-ALZ	Gwangmyeong	Gyeonggi-do	광명시	31060	경기도
 KR-AMA	Gwangsan-gu	Gwangju	광산구	24050	광주광역시
 KR-AMB	Gwangyang	Jeollanam-do	광양시	36060	전라남도
-KR-AMC	Gyeongju	Gyeongsangbuk-do	경주시	37020	경상북도
+KR-AMC	Gyeongju	Gyeongsangbuk-do	경주시	37020	경상북도	50
 KR-AMD	Gyeongsan	Gyeongsangbuk-do	경산시	37100	경상북도
 KR-AME	Gyeryong	Chungcheongnam-do	계룡시	34070	충청남도
 KR-AMF	Gyeyang-gu	Incheon	계양구	23070	인천광역시
@@ -344,7 +344,7 @@ KR-AMT	Haeundae-gu	Busan	해운대구	21090	부산광역시
 JP-AMU	Haga	Tochigi	芳賀町	09345	栃木県
 JP-AMV	Hagi	Yamaguchi	萩市	35204	山口県
 JP-AMW	Hakodate	Hokkaido	函館市	01202	北海道
-JP-AMX	Hakone	Kanagawa	箱根町	14382	神奈川県
+JP-AMX	Hakone	Kanagawa	箱根町	14382	神奈川県	76
 JP-AMY	Hakuba	Nagano	白馬村	20485	長野県
 JP-AMZ	Hakui	Ishikawa	羽咋市	17207	石川県
 JP-ANA	Hakusan	Ishikawa	白山市	17210	石川県
@@ -441,7 +441,7 @@ JP-AQM	Hirono	Fukushima	広野町	07541	福島県
 JP-AQN	Hirono	Iwate	洋野町	03507	岩手県
 JP-AQO	Hiroo	Hokkaido	広尾町	01642	北海道
 JP-AQP	Hirosaki	Aomori	弘前市	02202	青森県
-JP-AQQ	Hiroshima	Hiroshima	広島市	34100	広島県
+JP-AQQ	Hiroshima	Hiroshima	広島市	34100	広島県	56
 JP-AQR	Hisayama	Fukuoka	久山町	40348	福岡県
 JP-AQS	Hita	Oita	日田市	44204	大分県
 JP-AQT	Hitachi	Ibaraki	日立市	08202	茨城県
@@ -584,7 +584,7 @@ KR-AVZ	Jangsu-gun	Jeollabuk-do	장수군	35340	전라북도
 KR-AWA	Jecheon	Chungcheongbuk-do	제천시	33030	충청북도
 KR-AWB	Jeongeup	Jeollabuk-do	정읍시	35040	전라북도
 KR-AWC	Jeongseon-gun	Gangwon-do	정선군	32350	강원특별자치도
-KR-AWD	Jeonju	Jeollabuk-do	전주시	35010	전라북도
+KR-AWD	Jeonju	Jeollabuk-do	전주시	35010	전라북도	48
 KR-AWE	Jeungpyeong-gun	Chungcheongbuk-do	증평군	33390	충청북도
 KR-AWF	Jinan-gun	Jeollabuk-do	진안군	35320	전라북도
 KR-AWG	Jincheon-gun	Chungcheongbuk-do	진천군	33350	충청북도
@@ -792,7 +792,7 @@ JP-BDZ	Kiyose	Tokyo	清瀬市	13221	東京都
 JP-BEA	Kiyosu	Aichi	清須市	23233	愛知県
 JP-BEB	Kizugawa	Kyoto	木津川市	26214	京都府
 JP-BEC	Kobayashi	Miyazaki	小林市	45205	宮崎県
-JP-BED	Kobe	Hyogo	神戸市	28100	兵庫県
+JP-BED	Kobe	Hyogo	神戸市	28100	兵庫県	65
 JP-BEE	Kochi	Kochi	高知市	39201	高知県
 JP-BEF	Kodaira	Tokyo	小平市	13211	東京都
 JP-BEG	Kofu	Tottori	江府町	31403	鳥取県
@@ -1080,7 +1080,7 @@ JP-BPB	Nagaoka	Niigata	長岡市	15202	新潟県
 JP-BPC	Nagaokakyo	Kyoto	長岡京市	26209	京都府
 JP-BPD	Nagara	Chiba	長柄町	12426	千葉県
 JP-BPE	Nagareyama	Chiba	流山市	12220	千葉県
-JP-BPF	Nagasaki	Nagasaki	長崎市	42201	長崎県
+JP-BPF	Nagasaki	Nagasaki	長崎市	42201	長崎県	44
 JP-BPG	Nagashima	Kagoshima	長島町	46404	鹿児島県
 JP-BPH	Nagasu	Kumamoto	長洲町	43368	熊本県
 JP-BPI	Nagato	Yamaguchi	長門市	35211	山口県
@@ -1091,8 +1091,8 @@ JP-BPM	Nagi	Okayama	奈義町	33623	岡山県
 JP-BPN	Nagiso	Nagano	南木曽町	20423	長野県
 JP-BPO	Nago	Okinawa	名護市	47209	沖縄県
 JP-BPP	Nagomi	Kumamoto	和水町	43369	熊本県
-JP-BPQ	Nagoya	Aichi	名古屋市	23100	愛知県
-JP-BPR	Naha	Okinawa	那覇市	47201	沖縄県
+JP-BPQ	Nagoya	Aichi	名古屋市	23100	愛知県	52
+JP-BPR	Naha	Okinawa	那覇市	47201	沖縄県	61
 JP-BPS	Nahari	Kochi	奈半利町	39302	高知県
 JP-BPT	Naie	Hokkaido	奈井江町	01424	北海道
 KR-BPU	Naju	Jeollanam-do	나주시	36040	전라남도
@@ -1446,7 +1446,7 @@ KR-CDF	Seo-gu	Incheon	서구	23080	인천광역시
 KR-CDG	Seocheon-gun	Chungcheongnam-do	서천군	34340	충청남도
 KR-CDH	Seocho-gu	Seoul	서초구	11220	서울특별시
 KR-CDI	Seodaemun-gu	Seoul	서대문구	11130	서울특별시
-KR-CDJ	Seogwipo	Jeju-do	서귀포시	39020	제주특별자치도
+KR-CDJ	Seogwipo	Jeju-do	서귀포시	39020	제주특별자치도	68
 KR-CDK	Seongbuk-gu	Seoul	성북구	11080	서울특별시
 KR-CDL	Seongdong-gu	Seoul	성동구	11040	서울특별시
 KR-CDM	Seongju-gun	Gyeongsangbuk-do	성주군	37380	경상북도
@@ -1587,7 +1587,7 @@ KR-CIT	Suseong-gu	Daegu	수성구	22060	대구광역시
 JP-CIU	Susono	Shizuoka	裾野市	22220	静岡県
 JP-CIV	Suttsu	Hokkaido	寿都町	01392	北海道
 JP-CIW	Suwa	Nagano	諏訪市	20206	長野県
-KR-CIX	Suwon	Gyeonggi-do	수원시	31010	경기도
+KR-CIX	Suwon	Gyeonggi-do	수원시	31010	경기도	41
 KR-CIY	Suyeong-gu	Busan	수영구	21140	부산광역시
 JP-CIZ	Suzaka	Nagano	須坂市	20207	長野県
 JP-CJA	Suzu	Ishikawa	珠洲市	17205	石川県
@@ -1807,7 +1807,7 @@ JP-CRH	Ukiha	Fukuoka	うきは市	40225	福岡県
 KR-CRI	Uljin-gun	Gyeongsangbuk-do	울진군	37420	경상북도
 KR-CRJ	Ulju-gun	Ulsan	울주군	26310	울산광역시
 KR-CRK	Ulleung-gun	Gyeongsangbuk-do	울릉군	37430	경상북도
-KR-CRL	Ulsan	Ulsan	울산광역시	26000	울산광역시
+KR-CRL	Ulsan	Ulsan	울산광역시	26000	울산광역시	46
 JP-CRM	Umaji	Kochi	馬路村	39306	高知県
 JP-CRN	Umi	Fukuoka	宇美町	40341	福岡県
 JP-CRO	Unnan	Shimane	雲南市	32209	島根県
@@ -1924,8 +1924,8 @@ KR-CVU	Yeosu	Jeollanam-do	여수시	36020	전라남도
 KR-CVV	Yesan-gun	Chungcheongnam-do	예산군	34370	충청남도
 JP-CVW	Yoichi	Hokkaido	余市町	01408	北海道
 JP-CVX	Yokkaichi	Mie	四日市市	24202	三重県
-JP-CVY	Yokohama	Aomori	横浜町	02406	青森県
-JP-CVZ	Yokohama	Kanagawa	横浜市	14100	神奈川県
+JP-CVY	Yokohama	Aomori	横浜町	02406	青森県	38
+JP-CVZ	Yokohama	Kanagawa	横浜市	14100	神奈川県	69
 JP-CWA	Yokoshibahikari	Chiba	横芝光町	12410	千葉県
 JP-CWB	Yokosuka	Kanagawa	横須賀市	14201	神奈川県
 JP-CWC	Yokote	Akita	横手市	05203	秋田県

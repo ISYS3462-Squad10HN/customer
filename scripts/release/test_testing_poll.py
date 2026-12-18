@@ -1,0 +1,253 @@
+from copy import deepcopy
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from testing_poll import (FULL, Pending, Refused, REPOSITORY, REPO_ID, WORKFLOW,
+                          image_id, materialize, poll, resolve, select_artifact)
+from testing_transport import receive
+
+A, B, C, D = (x * 40 for x in "abcd")
+ID = 43
+WEB = 1 << 8
+COMMERCE = 1 << 1
+def gz_image(path, unit, source, tag=None, label=None):
+    data = json.dumps({"os": "linux", "architecture": "amd64", "config": {"Labels": {
+        "org.opencontainers.image.source": f"https://github.com/{REPOSITORY}",
+        "org.opencontainers.image.revision": label or source}}}).encode()
+    docker_id = hashlib.sha256(data).hexdigest()
+    manifest = json.dumps([{"Config": f"blobs/sha256/{docker_id}",
+                            "RepoTags": [tag or f"roomscanner/{unit}:ci-{source}"]}]).encode()
+    with tarfile.open(path, "w:gz") as out:
+        for name, payload in [("manifest.json", manifest), (f"blobs/sha256/{docker_id}", data)]:
+            member = tarfile.TarInfo(name)
+            member.size = len(payload)
+            out.addfile(member, io.BytesIO(payload))
+    return docker_id
+
+
+class API:
+    def __init__(self):
+        self.tip = C
+        self.history = {}
+        self.requests = []
+        self.during_download = lambda: None
+        self.edges = {(A, B), (A, C), (A, D), (B, C), (B, D), (C, D)}
+
+    def add(self, sha, base, mask, run_id, **kwargs):
+        repo = {"id": REPO_ID, "full_name": REPOSITORY}
+        run = {"id": run_id, "head_sha": sha, "workflow_id": ID, "path": WORKFLOW,
+               "event": "push", "head_branch": "main", "repository": repo, "head_repository": dict(repo),
+               "status": "completed", "conclusion": "success", "run_attempt": 1}
+        run.update(kwargs)
+        self.history.setdefault(sha, []).append((run, base, mask))
+
+    def workflow_id(self):
+        return ID
+
+    def branch(self):
+        return self.tip
+
+    def runs(self, _, sha):
+        return [r for r, _, _ in self.history.get(sha, [])]
+
+    def jobs(self, run):
+        r, base, mask = [v for v in self.history[run["head_sha"]] if v[0]["id"] == run["id"]][0]
+        return [{"name": f"Testing source v2 / {base} / {mask}", "conclusion": "success",
+                 "steps": [{"name": "Public source-only CI proof", "conclusion": "success"}]}]
+
+    def ancestor(self, base, tip):
+        return (base, tip) in self.edges
+
+    def artifacts(self, run):
+        return [{"id": 8, "name": f"image-{unit}", "expired": False,
+                 "digest": "sha256:" + "e" * 64, "_source": run["head_sha"]}
+                for unit in ("commerce-service", "web")]
+
+    def download(self, artifact, dest):
+        unit = artifact["name"][len("image-"):]
+        self.requests.append((unit, artifact["_source"]))
+        source_image = dest.with_suffix(".tar.gz")
+        gz_image(source_image, unit, artifact["_source"])
+        checksum = hashlib.sha256(source_image.read_bytes()).hexdigest()
+        with ZipFile(dest, "w") as z:
+            z.writestr(f"{unit}.sha256", f"{checksum} ci-images/{unit}.tar.gz\n")
+            z.write(source_image, f"{unit}.tar.gz")
+        self.during_download()
+
+
+class PollTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name)
+        self.current = A
+        self.api = API()
+        self.received = []
+        self.failed = False
+
+    def transport(self, *args):
+        if args == ("--current",):
+            return self.current
+        _, sha, _, bundle = args
+        self.received.append(json.loads((Path(bundle) / "testing-manifest.json").read_text()))
+        if self.failed:
+            raise Refused("simulated effective rollback")
+        self.current = sha
+
+    def poll(self):
+        return poll(self.api, ID, self.transport, self.path, self.path / "key",
+                    lambda _, __, dst: dst.write_bytes(b"signature"))
+
+    def test_already_current_does_not_fetch(self):
+        self.current = C
+        self.assertIn("already", self.poll())
+
+    def test_changes_released_according_to_deployed_ancestor(self):
+        self.api.add(B, A, COMMERCE, 10)
+        self.api.add(C, B, WEB, 11)
+        self.assertIn("(2 changed", self.poll())
+        self.assertEqual(set(self.api.requests), {("commerce-service", B), ("web", C)})
+        result = self.received[0]
+        self.assertEqual((result["revision"], result["base_revision"]), (C, A))
+        self.assertEqual(result["images"]["commerce-service"]["source_revision"], B)
+
+    def test_docs_revision_no_archive(self):
+        self.api.add(C, A, 0, 10)
+        self.assertIn("(0 changed", self.poll())
+        self.assertEqual(self.received[0]["images"], {})
+        self.assertEqual(self.current, C)
+        self.assertEqual(self.api.requests, [])
+
+    def test_newest_source_wins_same_component(self):
+        self.api.add(B, A, WEB, 10)
+        self.api.add(C, B, WEB, 11)
+        self.poll()
+        self.assertEqual(self.api.requests, [("web", C)])
+
+    def test_red_latest_attempt_does_not_select_old_green(self):
+        self.api.add(C, A, WEB, 10)
+        self.api.add(C, A, WEB, 11, conclusion="failure", run_attempt=2)
+        with self.assertRaisesRegex(Pending, "not green"):
+            self.poll()
+        self.assertEqual(self.received, [])
+
+    def test_rerunning_old_run_does_not_outrank_latest_push_for_same_sha(self):
+        self.api.add(C, A, WEB, 10, run_attempt=99)
+        self.api.add(C, A, 0, 11)
+        self.poll()
+        self.assertEqual(self.api.requests, [])
+
+    def test_noncanonical_workflow_refused(self):
+        self.api.add(C, A, WEB, 10, workflow_id=ID + 1)
+        with self.assertRaises(Pending):
+            self.poll()
+
+    def test_wrong_ancestor_does_not_sign(self):
+        self.current = B
+        self.api.add(C, A, 0, 10)
+        with self.assertRaises(Pending):
+            self.poll()
+        self.assertEqual(self.received, [])
+
+    def test_explicit_recovery_requires_full_build(self):
+        self.api.add(C, "bootstrap", WEB, 10)
+        with self.assertRaisesRegex(Refused, "selection proof"):
+            self.poll()
+        self.api.history.clear()
+        self.api.add(C, "bootstrap", FULL, 11)
+        self.assertEqual(len(resolve(self.api, ID, C, A).images), 9)
+
+    def test_branch_changes_while_downloading_does_not_activate(self):
+        self.api.add(C, A, WEB, 10)
+        self.api.during_download = lambda: setattr(self.api, "tip", D)
+        with self.assertRaisesRegex(Pending, "advanced"):
+            self.poll()
+        self.assertEqual(self.received, [])
+
+    def test_attempt_changes_while_downloading_does_not_activate(self):
+        self.api.add(C, A, WEB, 10)
+        self.api.during_download = lambda: self.api.history[C][0][0].update(run_attempt=2)
+        with self.assertRaisesRegex(Pending, "superseded"):
+            self.poll()
+        self.assertEqual(self.received, [])
+
+    def test_failed_apply_does_not_advance_checkpoint(self):
+        self.api.add(C, A, WEB, 10)
+        self.failed = True
+        with self.assertRaisesRegex(Refused, "rollback"):
+            self.poll()
+        self.assertEqual(self.current, A)
+
+    def test_bad_artifact_digest_refused(self):
+        self.api.add(C, A, WEB, 10)
+        artifacts = self.api.artifacts(self.api.history[C][0][0])
+        artifacts[1]["digest"] = None
+        with patch.object(self.api, "artifacts", return_value=artifacts), self.assertRaises(Refused):
+            select_artifact(self.api, self.api.history[C][0][0], "web")
+
+    def test_archive_config_revision_authentication(self):
+        archive = self.path / "test.tar.gz"
+        expected = gz_image(archive, "web", C)
+        self.assertEqual(image_id(archive, "web", C), "sha256:" + expected)
+        gz_image(archive, "web", C, label=B)
+        with self.assertRaisesRegex(Refused, "provenance"):
+            image_id(archive, "web", C)
+
+    def test_zip_extra_path_refused(self):
+        bundle = self.path / "bundle"
+        bundle.mkdir()
+        archive = self.path / "test.zip"
+        with ZipFile(archive, "w") as z:
+            z.writestr("../../escape", "no")
+            z.writestr("web.tar.gz", "no")
+        with self.assertRaisesRegex(Refused, "entries"):
+            materialize(archive, bundle, "web")
+
+    def test_receiver_only_accepts_canonical_members_and_never_extracts_paths(self):
+        def input_tar(entries):
+            blob = io.BytesIO()
+            with tarfile.open(fileobj=blob, mode="w", format=tarfile.USTAR_FORMAT) as out:
+                for name in entries:
+                    member = tarfile.TarInfo(name)
+                    member.size = 1
+                    out.addfile(member, io.BytesIO(b"x"))
+            blob.seek(0)
+            return blob
+        args = []
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            receive(C, input_tar(["../bad"]), self.path, lambda *a: args.append(a))
+        receive(C, input_tar(["testing-manifest.json", "testing-manifest.sig", "web.tar.gz"]),
+                self.path, lambda *a: args.append(a))
+        self.assertEqual(args, [("--source-sha", C, "--bundle", str(self.path / C))])
+
+
+    def test_receiver_refuses_other_signed_manifest_at_same_revision(self):
+        def signed_bundle(text):
+            blob = io.BytesIO()
+            with tarfile.open(fileobj=blob, mode="w", format=tarfile.USTAR_FORMAT) as out:
+                for member_name, payload in [("testing-manifest.json", text),
+                                             ("testing-manifest.sig", b"sign")]:
+                    member = tarfile.TarInfo(member_name)
+                    member.size = len(payload)
+                    out.addfile(member, io.BytesIO(payload))
+            blob.seek(0)
+            return blob
+        committed = []
+        deploy = lambda *args: committed.append(args)
+        receive(C, signed_bundle(b"attempt one"), self.path, deploy)
+        with self.assertRaisesRegex(ValueError, "different signed artifact"):
+            receive(C, signed_bundle(b"attempt two"), self.path, deploy)
+        self.assertEqual(len(committed), 1)
+        self.assertEqual((self.path / C / "testing-manifest.json").read_bytes(), b"attempt one")
+
+
+if __name__ == "__main__":
+    unittest.main()

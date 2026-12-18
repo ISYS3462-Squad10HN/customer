@@ -71,4 +71,19 @@ class PostgresReviewPersistenceTest {
   void interruptedIndexDeliveryReplaysAfterRestart() throws Exception {
     PostgresReviewPersistenceChecks.interruptedIndexDeliveryReplaysAfterRestart();
   }
+
+  @Test
+  void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
+    PostgresReviewPersistenceChecks.earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence();
+  }
+
+  @Test
+  void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
+    PostgresReviewPersistenceChecks.commentMigrationPreservesRowsAndLongFeedbackThroughArchive();
+  }
+
+  @Test
+  void commentMigrationRefusesNonconformingLegacyRows() throws Exception {
+    PostgresReviewPersistenceChecks.commentMigrationRefusesNonconformingLegacyRows();
+  }
 }

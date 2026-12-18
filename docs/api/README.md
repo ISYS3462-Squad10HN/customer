@@ -161,3 +161,5 @@ npx @asyncapi/cli validate "API contracts/customer-provider.asyncapi.yaml"
 ```
 
 Run these from a clone of `api-contract`. Redocly reports two expected warnings: there is no licence field, and the SSO redirect returns 302.
+
+For current revisions, owner boundaries and replay steps, see [M2 partner acceptance](M2-Partner-Acceptance.md).

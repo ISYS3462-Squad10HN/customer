@@ -60,18 +60,19 @@ class ReviewValidationFoundationTest {
   }
 
   @Test
-  void enforcesWordAndCharacterLimitsIncludingUnicodeWhitespace() {
+  void enforcesUnicodeWhitespaceWordLimitWithoutACodePointCap() {
     assertDoesNotThrow(() -> ReviewValidation.validateComment("word ".repeat(1000)));
+    String longReview = String.join(" ", java.util.Collections.nCopies(1000, "accommodation"));
+    assertEquals(13999, longReview.length());
+    assertDoesNotThrow(() -> ReviewValidation.validateComment(longReview));
     assertThrows(
         IllegalArgumentException.class,
         () -> ReviewValidation.validateComment("word ".repeat(1001)));
     assertThrows(
         IllegalArgumentException.class,
         () -> ReviewValidation.validateComment("word\u00a0".repeat(1001)));
-    assertDoesNotThrow(() -> ReviewValidation.validateComment("x".repeat(10000)));
-    assertThrows(
-        IllegalArgumentException.class, () -> ReviewValidation.validateComment("x".repeat(10001)));
-    assertDoesNotThrow(() -> ReviewValidation.validateComment("😀".repeat(10000)));
+    assertDoesNotThrow(() -> ReviewValidation.validateComment("静かな宿".repeat(3000)));
+    assertDoesNotThrow(() -> ReviewValidation.validateComment("😀".repeat(10001)));
   }
 
   @Test

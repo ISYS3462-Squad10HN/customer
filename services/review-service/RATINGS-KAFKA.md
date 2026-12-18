@@ -1,10 +1,10 @@
 # Local PP ratings request/reply (#107)
 
-Requirements: CP-RATING-U01/U02 and INT-U01–U03, parent #29. PR #211 is stacked on statistics #210, which includes unmerged persistence #181. Merge/review #181, then #210, then #211. The owner manages PR creation and review.
+Requirements: CP-RATING-U01/U02 and INT-U01–U03, parent #29. PR #211 builds on the refreshed statistics PR #210 and Customer main `553a592`, which includes [persistence #181 at merge `c177a3e`](https://github.com/ISYS3462-Squad10HN/customer/commit/c177a3ef319fa8771f55722165812079a3b3e05c). Merge #210 before #211.
 
 The authoritative wire is AsyncAPI at `c00d75cceb22726cd63342dfa939ef5b5a34ce52`, pinned by API main `cb5fcd8`. Consume only `rs.pp.cp.rating-statistics.request` and reply only on `rs.cp.pp.rating-statistics.reply`. The request record key is its first provider ID; preserve it in success and failure replies. The key is not a shard selector. Require exactly one valid UUID `correlationId`, 16–128-character `idempotencyKey`, the pinned `replyTo`, and an offset date-time `sentAt`. Echo the original correlation spelling. Reject foreign topics, redirects, duplicate/invalid headers and malformed UTF-8 headers without a reply; expose their count through `RatingKafkaListener.rejectedRequests()` for operations integration. Do not log raw records, headers or broker/database exceptions.
 
-The JSON body contains `providerIds`, 1–100 distinct nonblank strings. Duplicate JSON keys, invalid JSON/types, duplicate IDs or a mismatched record key produce a safe failure after a valid envelope. The adapter enforces a 64 KiB request resource bound; include that bound in the partner acceptance check before enabling the listener. It never interprets unknown body fields as identity, shard routes or reply destinations. Reply DTOs contain only the pinned aggregate fields, codes and labels; review texts, customer/order/review IDs, physical routes and internal denominator fields are excluded.
+The JSON body contains `providerIds`, 1–100 distinct nonblank IDs of up to 64 Unicode characters each. The idempotency-key length uses the same Unicode counting rule. Duplicate JSON keys, invalid JSON/types, duplicate IDs or a mismatched record key produce a safe failure after a valid envelope. The adapter enforces a 64 KiB request resource bound; include that bound in the partner acceptance check before enabling the listener. It never interprets unknown body fields as identity, shard routes or reply destinations. Reply DTOs contain only the pinned aggregate fields, codes and labels; review texts, customer/order/review IDs, physical routes and internal denominator fields are excluded.
 
 Example request headers:
 
@@ -36,19 +36,9 @@ This check makes no broker RPC or shard read. A running consumer can retain loca
 
 ## Evidence and remaining partner acceptance
 
-### December 16 integration check
+The readiness tests exercise disabled startup, missing infrastructure, stopped and paused listeners, idle group members and recovery. A local HTTP test checks readiness 503, independent liveness 200 and readiness recovery. These tests use mocked consumer state. The partner run must still demonstrate broker connectivity, reply delivery and reassignment.
 
-Both ratings branches include Customer main `956ec9a` and persistence #181 at `df0d409`, including interrupted index-delivery restart/replay. Statistics #210 is at `499bb40`. Review UX #204 at `f4d31b5` now integrates optional Reviews/eligibility ports with the shared CustomerPortal, revalidates mounted Trips/order routes after acknowledged changes and closes private views on login-wide refusal. All 575 web tests and desktop/mobile synthetic browser flows pass. Acknowledged creates and edits preserve the active route, group and retained control focus; uncertain writes are not repeated.
-
-The browser checks cover 320, 360 and 1280 px in Edge, including continuous-corner styling and a simulated rounded fallback, with no horizontal overflow or console errors. They do not establish authenticated HTTP, live Commerce projection freshness, a native Safari/Firefox run or real partner traffic. Khôi approved the earlier stale-view fixes; the newest portal integration still needs independent review. No review or discussion comments were present on #210 or #211 at this check.
-
-The readiness regressions cover disabled startup, missing infrastructure, stopped/paused listeners, idle members and recovery. A real local HTTP test verifies DOWN becomes readiness HTTP 503, liveness remains HTTP 200, and recovery restores readiness HTTP 200 without exposing health components. These checks use mocked consumer state; broker failure and reassignment still need the partner run below.
-
-Local Java 25 clean verification passed all 82 tests, including 13 PostgreSQL tests, with 97.15% service line coverage (919/946). The new readiness indicator has full line and branch coverage. Spotless and the module coverage gate passed.
-
-### Compatibility and error handling follow-up
-
-Checked against persistence #181 at `df0d409` and review UX #204 at `f4d31b5`. The fixture `src/test/resources/compat/review-ux-patches.json` was generated by executing #204's actual `patchFrom` function against a synthetic review. The PostgreSQL regression applies those patches through #181's locked `CustomerReviewService`, then serializes the subsequent Kafka result: Overall and category changes are reflected, comment clearing and untouched Room survive, a comment-only follow-up retains the acknowledged score, and archive produces a successful unrated result. A missing required relation instead produces the retryable whole-batch error. This verifies the application/JDBC/wire boundary; it does not implement the pending authenticated HTTP mapper or establish a live broker run.
+The PostgreSQL suite runs the review UX edit fixture through the locked review service and then serializes the updated Kafka statistics. It covers score edits, clearing comments, retaining untouched category scores, archive and required-source failure. The persistence regressions also cover the forward migration and 13,999-character comment round trip. The current API Contract main includes the browser review-write limit in [API #33](https://github.com/ISYS3462-Squad10HN/api-contract/pull/33). The local Kafka wire revision stays pinned.
 
 Request parsing requires one complete UTF-8 JSON document. Trailing roots, malformed bytes and tombstones are rejected before any read. Parsed valid requests that encounter unexpected internal failures return `ERR_RATING_SHARD_UNAVAILABLE`, with no private exception details, rather than blaming PP with `ERR_INVALID_REQUEST`. Shutdown interruption stops the read and listener before reply publication and retains the thread signal, leaving container recovery to the existing stop/replay path.
 
@@ -58,6 +48,6 @@ Run Java 25 `mvn -pl services/review-service -am -Pengineering-format spotless:c
 
 Coordinate with Gia Bảo on [Provider #35](https://github.com/ISYS3462-Squad10HN/provider/issues/35): request the two-provider batch over the real broker, show same correlation/key, zero versus unavailable, bounded PP retry, wrong-principal denial, duplicate/late replies, broker interruption and recovery with no lost request. Record CP/PP/broker revisions, sanitized traces, independent review and staging/deployment evidence before Done. PR pushes trigger the repository's hosted CI; use the checks on the current PR head.
 
-Local PP totals remain separate from PMS messages 31/32, which propose partial source summaries and public-review relay. PMS main `2da90ae` adds a Java 21 service skeleton without changing those rating messages; API main remains `cb5fcd8`. No PMS topic, payload, customer-facing UI, schema or existing review mutation policy changes here. No new dependency is added. Producer acknowledgement and container error behavior follow the [Spring Kafka error-handling reference](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html).
+Local PP totals remain separate from the partial-source summaries and public-review relay proposed in [PMS Part 5](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/19) and [API #36](https://github.com/ISYS3462-Squad10HN/api-contract/pull/36). Producer acknowledgement and container error behavior follow the [Spring Kafka error-handling reference](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html).
 
 Codex assisted with implementation and verification.
