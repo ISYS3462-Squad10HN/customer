@@ -417,6 +417,19 @@ test('create and edit treat 413 as a definite refusal even with a proxy error pa
   expect(transport).toHaveBeenCalledTimes(2);
 });
 
+test('an empty 415 is a definitive refusal on both review writes', async () => {
+  const transport = vi.fn<ReviewTransport>(
+    async () => new Response(null, { status: 415 }),
+  );
+  const client = createReviewService(transport);
+  await expect(client.create(input(), signal())).rejects.toMatchObject({
+    kind: 'unsupported-encoding',
+  });
+  await expect(
+    client.update(sampleReview.reviewId, { comment: 'edit' }, signal()),
+  ).rejects.toMatchObject({ kind: 'unsupported-encoding' });
+  expect(transport).toHaveBeenCalledTimes(2);
+});
 test.each([400, 401, 404, 409, 422])(
   'does not classify definitive mutation refusal %s as an unknown success',
   async (status) => {
