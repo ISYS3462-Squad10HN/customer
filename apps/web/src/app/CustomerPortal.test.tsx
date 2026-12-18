@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { InboxNotification } from '../features/event-suggestions/EventSuggestionInbox';
 import { CustomerPortal } from './CustomerPortal';
 import { navigate } from './navigation';
 import { fixtureService } from '../../examples/trips/fixtures';
@@ -36,6 +37,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   history.replaceState(null, '', '/');
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -119,4 +121,167 @@ test('Inbox distinguishes unavailable and empty snapshots, hides restricted data
     '/search?city=Seoul&country=KR&cityCode=KR-SEL',
   );
   expect(document.activeElement).toBe(host.querySelector('main'));
+});
+
+test('the entitlement ends at the Commerce instant across Inbox and protected event routes', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2027-01-01T14:59:59.999Z'));
+  history.replaceState(null, '', '/inbox');
+  await act(async () =>
+    root.render(
+      <CustomerPortal
+        session={{
+          ...login,
+          suggestions,
+          premiumUntil: '2027-01-02T00:00:00+09:00',
+        }}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain('Seoul festival');
+  act(() => vi.advanceTimersByTime(1));
+  expect(host.textContent).toContain('Standard membership');
+  expect(host.textContent).not.toContain('Seoul festival');
+  for (const path of ['/events/favourites', '/events/festival']) {
+    await act(async () => navigate(path));
+    expect(host.textContent).toContain('requires active Premium');
+  }
+  await act(async () => navigate('/admin/events/new'));
+  expect(host.textContent).toContain('Access denied');
+});
+
+test('an already expired login cannot start loading history after an idle guest session', async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, '', '/inbox');
+  await act(async () => root.render(<CustomerPortal />));
+  const premiumUntil = new Date(Date.now() + 1000).toISOString();
+  vi.setSystemTime(Date.now() + 2000);
+  const source = {
+    load: vi.fn().mockResolvedValue([]),
+    subscribe: vi.fn(() => () => {}),
+  };
+  await act(async () =>
+    root.render(
+      <CustomerPortal
+        session={{ ...login, premiumUntil, suggestionSource: source }}
+      />,
+    ),
+  );
+  expect(source.load).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Standard membership');
+});
+
+test('invalid entitlement never opens protected suggestions, including after a sleeping tab resumes', async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, '', '/inbox');
+  for (const premiumUntil of [
+    null,
+    'bad-date',
+    new Date(Date.now() + 1000).toISOString(),
+  ]) {
+    await act(async () =>
+      root.render(
+        <CustomerPortal session={{ ...login, suggestions, premiumUntil }} />,
+      ),
+    );
+    if (premiumUntil?.endsWith('Z')) {
+      expect(host.textContent).toContain('Seoul festival');
+      vi.setSystemTime(Date.now() + 2000);
+      act(() => window.dispatchEvent(new Event('focus')));
+    }
+    expect(host.textContent).not.toContain('Seoul festival');
+  }
+});
+
+test('reconnect replaces history, drops late replies and isolates the next signed-in customer', async () => {
+  history.replaceState(null, '', '/inbox');
+  const pending: Array<(items: InboxNotification[]) => void> = [];
+  const stop = vi.fn();
+  let invalidate!: () => void;
+  const source = {
+    load: vi.fn(
+      (_signal: AbortSignal) =>
+        new Promise<InboxNotification[]>((resolve) => pending.push(resolve)),
+    ),
+    subscribe: (refresh: () => void) => {
+      invalidate = refresh;
+      return stop;
+    },
+  };
+  const first = { ...login, suggestionSource: source };
+  await act(async () => root.render(<CustomerPortal session={first} />));
+  expect(host.querySelector('[role=status]')?.textContent).toContain(
+    'Checking event',
+  );
+  const unread = { ...suggestions[0]!, read: false };
+  await act(async () => pending[0]!([unread, unread]));
+  expect(host.querySelectorAll('article')).toHaveLength(1);
+  expect(host.textContent).toContain('Unread');
+  const link = host.querySelector<HTMLAnchorElement>('article a')!;
+  expect(link.getAttribute('href')).toBe(
+    '/search?city=Seoul&country=KR&cityCode=KR-SEL',
+  );
+  const modified = new MouseEvent('click', {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+  });
+  window.addEventListener(
+    'click',
+    (e) => {
+      expect(e.defaultPrevented).toBe(false);
+      e.preventDefault();
+    },
+    { once: true },
+  );
+  link.dispatchEvent(modified);
+  expect(location.pathname).toBe('/inbox');
+  act(() => invalidate());
+  act(() => invalidate());
+  expect(source.load.mock.calls[1]![0].aborted).toBe(true);
+  await act(async () => pending[2]!([{ ...unread, read: true }]));
+  await act(async () => pending[1]!([unread]));
+  expect(host.textContent).not.toContain('Unread');
+  expect(host.textContent).toContain('Seoul festival');
+  // Server snapshot after unfavourite.
+  act(() => invalidate());
+  await act(async () => pending[3]!([]));
+  expect(host.textContent).toContain('No event suggestions');
+  act(() => invalidate());
+  await act(async () =>
+    root.render(
+      <CustomerPortal
+        session={{ ...login, sessionKey: 'other', suggestions: [] }}
+      />,
+    ),
+  );
+  expect(stop).toHaveBeenCalledOnce();
+  await act(async () => pending[4]!([unread]));
+  expect(host.textContent).not.toContain('Seoul festival');
+});
+
+test('failed history hides private results, offers retry and stops on loss of Premium', async () => {
+  history.replaceState(null, '', '/inbox');
+  const stop = vi.fn();
+  const source = {
+    load: vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(suggestions),
+    subscribe: () => stop,
+  };
+  const session = { ...login, suggestionSource: source };
+  await act(async () => root.render(<CustomerPortal session={session} />));
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(
+    'Could not refresh',
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('main button')!.click(),
+  );
+  expect(host.textContent).toContain('Seoul festival');
+  await act(async () =>
+    root.render(<CustomerPortal session={{ ...session, premium: false }} />),
+  );
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(stop).toHaveBeenCalledTimes(2);
 });

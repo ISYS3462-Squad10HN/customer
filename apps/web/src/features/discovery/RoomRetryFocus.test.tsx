@@ -9,9 +9,16 @@ const providerId = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
 const roomId = '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9';
 const listPath = '/providers/' + providerId + '/rooms';
 const query = '?cityCode=JP-TYO';
-const provider = { providerId, providerName: 'Tokyo B Hotel', rooms: [] };
+const provider = {
+  providerId,
+  category: 'HOTEL',
+  providerName: 'Tokyo B Hotel',
+  rooms: [],
+};
 const room = {
   roomId,
+  images: [],
+  discountPolicy: null,
   roomName: 'Double Room',
   roomType: 'DOUBLE_BED',
   pricePerNight: 58,

@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+"""Narrow link-local SSH transport and socket-activated ingestion (separate users)."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+
+SSH = ["/usr/bin/ssh", "-F", "/etc/roomscanner-testing-controller/ssh_config",
+       "-T", "roomscanner-testing-ingest"]
+APPLY = "/usr/local/sbin/roomscanner-apply-testing"
+INBOX = Path("/var/lib/roomscanner-testing/inbox")
+SHA = re.compile("[0-9a-f]{40}")
+MEMBER = re.compile("(?:api-gateway|commerce-service|discovery-service|event-service|identity-service|"
+                    "notification-service|review-service|service-registry|web)[.]tar[.]gz")
+REQUIRED = {"testing-manifest.json", "testing-manifest.sig"}
+MAX_ARCHIVE = 1_800_000_000
+MAX_TOTAL = 8_000_000_000
+
+
+def safe_name(name):
+    return name in REQUIRED or MEMBER.fullmatch(name) is not None
+
+
+def send(revision, bundle):
+    if not SHA.fullmatch(revision) or not bundle.is_absolute() or bundle.name != revision:
+        raise ValueError("invalid bundle argument")
+    files = sorted(bundle.iterdir())
+    if not REQUIRED <= {p.name for p in files} or not all(
+            p.is_file() and not p.is_symlink() and safe_name(p.name) for p in files):
+        raise ValueError("invalid bundle contents")
+    with subprocess.Popen([*SSH, "apply", revision], stdin=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL) as link:
+        with tarfile.open(fileobj=link.stdin, mode="w|", format=tarfile.USTAR_FORMAT) as output:
+            for p in files:
+                output.add(p, arcname=p.name, recursive=False)
+        link.stdin.close()
+        if link.wait(timeout=900) != 0:
+            raise RuntimeError("testing apply not verified")
+
+
+def receive(revision, source, inbox, deploy):
+    if not SHA.fullmatch(revision):
+        raise ValueError("unrecognised revision")
+    # This process runs as the apply account; SSH intake cannot write this inbox.
+    with TemporaryDirectory(prefix=".receiving-", dir=inbox) as incoming:
+        pending = Path(incoming) / "bundle"
+        pending.mkdir(mode=0o700)
+        names, total = set(), 0
+        with tarfile.open(fileobj=source, mode="r|", format=tarfile.USTAR_FORMAT) as archive:
+            for f in archive:
+                limit = MAX_ARCHIVE if MEMBER.fullmatch(f.name) else 65536
+                total += f.size
+                if (not f.isfile() or f.pax_headers or not safe_name(f.name) or f.name in names
+                        or not 0 < f.size <= limit or total > MAX_TOTAL):
+                    raise ValueError("unsafe or oversized upload")
+                names.add(f.name)
+                with archive.extractfile(f) as src, (pending / f.name).open("xb") as out:
+                    shutil.copyfileobj(src, out, 1024**2)
+        if not REQUIRED <= names:
+            raise ValueError("incomplete signed upload")
+        # Final path is immutable to the SSH account. Existing same-revision bundles
+        # remain available for recovery; no replacement while a journal may use them.
+        final = inbox / revision
+        try:
+            os.rename(pending, final)
+        except OSError:
+            if not final.is_dir() or final.is_symlink():
+                raise
+            original = final / "testing-manifest.json"
+            if not original.is_file() or original.is_symlink() or original.stat().st_size > 65536:
+                raise ValueError("retained manifest is invalid")
+            if original.read_bytes() != (pending / "testing-manifest.json").read_bytes():
+                raise ValueError("different signed artifact for same revision; retain original for recovery")
+        return deploy("--source-sha", revision, "--bundle", str(final))
+
+
+def local_apply(*args):
+    return subprocess.run([APPLY, *args], check=True, timeout=840,
+                          text=True, capture_output=True).stdout
+
+
+def serve(source):
+    command = source.readline(100).decode("ascii").rstrip("\n")
+    if command == "current":
+        value = local_apply("--current").strip()
+        if value != "bootstrap" and not SHA.fullmatch(value):
+            raise ValueError("unrecognised checkpoint")
+        return value
+    mode, _, revision = command.partition(" ")
+    if mode != "apply":
+        raise ValueError("unrecognised request")
+    receive(revision, source, INBOX, local_apply)
+    return "applied"
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-sha")
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--current", action="store_true")
+    parser.add_argument("--serve", action="store_true")
+    args = parser.parse_args()
+    try:
+        if args.serve and not (args.current or args.source_sha or args.bundle):
+            # Status line on the socket; the forced command translates to SSH exit status.
+            print("ok " + serve(sys.stdin.buffer), flush=True)
+        elif args.current and not (args.serve or args.source_sha or args.bundle):
+            result = subprocess.check_output([*SSH, "current"], text=True, timeout=45).strip()
+            if result != "bootstrap" and not SHA.fullmatch(result):
+                raise ValueError("invalid remote checkpoint")
+            print(result)
+        elif args.source_sha and args.bundle and not (args.serve or args.current):
+            send(args.source_sha, args.bundle)
+        else:
+            parser.error("choose one transport operation")
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError, RuntimeError):
+        if args.serve:
+            print("error", flush=True)
+        else:
+            print("roomscanner testing transport refused request", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

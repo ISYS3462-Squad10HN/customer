@@ -49,6 +49,29 @@ public final class SearchProviders {
   public record Stay(
       LocalDate checkIn, LocalDate checkOut, Integer rooms, Integer adults, Integer children) {}
 
+  public enum StockBasis {
+    CATALOGUE,
+    STAY_AVAILABILITY
+  }
+
+  public static final class InvalidSelection extends IllegalArgumentException {
+    public enum Reason {
+      LOCATION,
+      CURSOR
+    }
+
+    private final Reason reason;
+
+    public InvalidSelection(Reason reason) {
+      super(reason.name());
+      this.reason = reason;
+    }
+
+    public Reason reason() {
+      return reason;
+    }
+  }
+
   public record Match(
       String id,
       String name,
@@ -58,7 +81,8 @@ public final class SearchProviders {
       String cityCode,
       Set<RoomType> roomTypes,
       Set<Amenity> amenities,
-      int availableRooms,
+      StockBasis stockBasis,
+      int quantity,
       BigDecimal fromPrice) {}
 
   /** Application projection only; not the public OpenAPI response DTO. */

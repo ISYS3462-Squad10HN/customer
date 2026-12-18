@@ -2,6 +2,7 @@ import { useId, useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Ref } from 'react';
 import {
+  localCities,
   countryName,
   destinationLabel,
   marketFor,
@@ -31,7 +32,26 @@ export function DestinationPicker({
   const [above, setAbove] = useState(false);
   const [active, setActive] = useState(-1);
   const [limit, setLimit] = useState(25);
-  const results = open ? suggestions(selected ? '' : value) : [];
+  const [country, setCountry] = useState('');
+  const [region, setRegion] = useState('');
+  const browsing = !!selected || !value;
+  const inCountry =
+    open && country && browsing
+      ? localCities.filter((m) => m.country === country)
+      : [];
+  const regions = [...new Set(inCountry.map((m) => m.region))].sort();
+  const results = !open
+    ? []
+    : inCountry.length
+      ? inCountry.filter((m) => !region || m.region === region)
+      : suggestions(selected ? '' : value);
+  function narrow(code: string, area = '') {
+    setCountry(code);
+    setRegion(area);
+    setLimit(25);
+    setActive(-1);
+    input.current?.focus({ preventScroll: true });
+  }
   function openList() {
     const bounds = input.current?.getBoundingClientRect();
     if (bounds) {
@@ -68,7 +88,22 @@ export function DestinationPicker({
   }
 
   return (
-    <div className="destination-field">
+    <div
+      className="destination-field"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setOpen(false);
+          setActive(-1);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          input.current?.focus({ preventScroll: true });
+          setOpen(false);
+          setActive(-1);
+        }
+      }}
+    >
       <label htmlFor={listId + '-input'}>Destination</label>
       <input
         ref={input}
@@ -90,12 +125,10 @@ export function DestinationPicker({
           openList();
         }}
         onClick={openList}
-        onBlur={() => {
-          setOpen(false);
-          setActive(-1);
-        }}
         onChange={(event) => {
           const text = event.target.value;
+          setCountry('');
+          setRegion('');
           setValue(text);
           setSelected(undefined);
           setOpen(true);
@@ -144,8 +177,36 @@ export function DestinationPicker({
         value={selected?.cityCode ?? resolveName(value)?.cityCode ?? ''}
       />
       <div hidden={!open} className="destination-menu" data-above={above}>
+        {browsing && (
+          <div className="place-tools">
+            <div>
+              {['', 'JP', 'KR'].map((c) => (
+                <button
+                  type="button"
+                  key={c}
+                  aria-pressed={country === c}
+                  onClick={() => narrow(c)}
+                >
+                  {c ? countryName(c) : 'Popular'}
+                </button>
+              ))}
+            </div>
+            {regions.length > 1 && (
+              <select
+                aria-label="Region"
+                value={region}
+                onChange={(e) => narrow(country, e.target.value)}
+              >
+                <option value="">All regions</option>
+                {regions.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
         <p role="status">
-          {selected || !value
+          {browsing && !country
             ? 'Popular destinations'
             : results.length
               ? results.length + ' matches'
@@ -155,7 +216,7 @@ export function DestinationPicker({
           role="listbox"
           aria-label="Destinations"
           id={listId}
-          key={value}
+          key={value + country + region}
           onScroll={(event) => {
             const list = event.currentTarget;
             if (
@@ -173,7 +234,10 @@ export function DestinationPicker({
               aria-selected={selected?.cityCode === market.cityCode}
               className={index === active ? 'highlighted' : undefined}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => choose(market)}
+              onClick={() => {
+                input.current?.focus({ preventScroll: true });
+                choose(market);
+              }}
             >
               <strong>{market.city}</strong>
               <span>

@@ -18,7 +18,7 @@ The modules expose readiness and can run independently. Implement business endpo
 
 ## Build and check
 
-Use JDK 25 (LTS), Maven 3.9+, Node 24 and npm. Confirm that `mvn -v` reports Java 25 before building.
+Use JDK 25 (LTS), Maven 3.9+, Node 26 LTS (see `apps/web/.node-version`) and npm. Keep the local Docker builder on the same patch when updating the pin. Confirm that `mvn -v` reports Java 25 before building.
 
 ```sh
 mvn --batch-mode --no-transfer-progress verify

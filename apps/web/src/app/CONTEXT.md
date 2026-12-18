@@ -18,7 +18,13 @@ Run the web build and verify the rendered page and its accessible landmark.
 
 ## Shared portal routes (#173)
 
-`CustomerPortal.tsx` registers Discovery, Trips, order details and Inbox in the shared shell. Add future feature pages to its route map. The production entry stays signed out until #14 supplies a verified session, a non-secret per-login key and a stable authenticated booking service. Replace the key when the login changes. Pass only event suggestions authorized for that login. Missing data shows an unavailable message and an empty array shows the empty state. Booking updates remain under #28.
+`CustomerPortal.tsx` registers Discovery, Trips, order details and Inbox in the shared shell. A verified login can also supply `reviews: { service, eligibility }` to register the four owned Reviews routes. Missing review ports leave those pages unavailable; no fixture transport is installed by the production entry. The entry stays signed out until #14 supplies a verified session, a non-secret per-login key and stable authenticated services. Replace the key when the login changes. Pass only event suggestions authorized for that login. Missing data shows an unavailable message and an empty array shows the empty state. Booking updates remain under #28.
+
+The portal places Reviews under the same per-login boundary as Trips. An unauthorized Reviews/eligibility or booking list/detail/recent read closes private views and calls optional `onUnauthorized` once for the session owner. Aborted or replaced-login/source operations cannot refuse the replacement session. A new verified login key is required to reopen private views. These local guards do not replace server authorization or implement #14's transport.
+
+Acknowledged review writes discard retained Trips pages and revalidate a mounted list/order. The selected group and route remain intact; retained controls keep focus and a removed control falls back to the Trips heading. A list already open no longer replays a stale Back-focus intent after invalidation. An order's normal Back handoff is retained. The booking service remains authoritative for groups, review IDs and projection freshness. Owned order details use the typed presentation slot to render the review entry only after the supplied eligibility source responds; a date never grants permission.
+
+For a combined review flow, run `npm run dev -- --config examples/reviews/vite.portal.config.ts --host 127.0.0.1 --port 5192 --strictPort`. This explicit synthetic entry supports held writes, replacement accounts and next-read refusal. After changing a refusal scenario, refresh the active feature to issue a new read. It does not proxy a live API.
 
 For a local integration check, run `npm run dev -- --config examples/portal/vite.config.ts --host 127.0.0.1 --port 5188 --strictPort` from `apps/web`. This separate development entry uses synthetic accounts, orders and suggestions with no live API proxy.
 
@@ -32,7 +38,7 @@ The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/custom
 
 | Browser access | Destinations |
 | --- | --- |
-| Public | Home, Search, provider rooms and room details, sign-in, registration, activation, recovery and SSO completion |
+| Public | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
 | Signed in | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews |
 | Active Premium | Favourites; event detail also permits an authorized admin |
 | Admin | Admin event list and create/edit routes |
