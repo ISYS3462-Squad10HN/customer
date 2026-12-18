@@ -543,20 +543,31 @@ test('excess rooms focus the party control and can be corrected without losing d
 
 test.each([
   [
-    { field: 'cityCode', issue: 'ERR_INVALID_LOCATION' },
+    [{ field: 'cityCode', issue: 'ERR_INVALID_LOCATION' }],
     'Choose a valid destination',
   ],
-  [{ field: 'cursor', issue: 'OTHER' }, 'Check your search criteria'],
+  [[{ field: 'cursor', issue: 'OTHER' }], 'Check your search criteria'],
+  [
+    [
+      { field: 'cursor', issue: 'ERR_INVALID_CURSOR' },
+      { field: 'cityCode', issue: 'ERR_INVALID_LOCATION' },
+    ],
+    'Choose a valid destination',
+  ],
+  [
+    [
+      { field: 'cursor', issue: 'ERR_INVALID_CURSOR' },
+      { field: 'q', issue: 'OTHER' },
+    ],
+    'Check your search criteria',
+  ],
 ] as const)(
   'keeps results after a validation error %o',
-  async (detail, message) => {
+  async (details, message) => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(providerPage('First', 'more'))
       .mockResolvedValueOnce(
-        Response.json(
-          { code: 'VALIDATION_FAILED', details: [detail] },
-          { status: 400 },
-        ),
+        Response.json({ code: 'VALIDATION_FAILED', details }, { status: 400 }),
       );
     await render(stay);
     await click('.discovery-matches button');

@@ -252,6 +252,8 @@ test('an immediately discarded effect never sends its request', async () => {
 
 test.each([
   { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL' },
+  { city: 'Kyoto' },
+  { cityCode: 'JP-OSA' },
   { city: undefined },
   { country: undefined },
   { cityCode: undefined },
@@ -264,7 +266,14 @@ test.each([
       'fetch',
       vi.fn().mockResolvedValue(
         Response.json({
-          items: [match, { ...match, ...bad }],
+          items: [
+            match,
+            {
+              ...match,
+              providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73071',
+              ...bad,
+            },
+          ],
           nextCursor: null,
           hasMore: false,
         }),
