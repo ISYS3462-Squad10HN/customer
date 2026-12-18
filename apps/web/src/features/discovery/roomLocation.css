@@ -1,0 +1,209 @@
+.room-branches {
+  display: grid;
+  gap: 1.75rem;
+}
+.branch-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  color: var(--rs-color-ink);
+  padding-block: 0.75rem;
+}
+.branch-title strong,
+.street-address {
+  display: flex;
+  gap: 0.6rem;
+  align-items: start;
+}
+.branch-title strong:before,
+.street-address:before {
+  content: '';
+  flex: 0 0 1.3rem;
+  height: 1.3rem;
+  margin-top: 0.1rem;
+  background: var(--rs-color-brand);
+  mask: url('./icons/map-pin.svg') center/contain no-repeat;
+}
+.branch-title span {
+  font-size: 0.9rem;
+  white-space: nowrap;
+  color: var(--rs-color-muted);
+}
+.room-branches .room-options {
+  margin: 0;
+}
+.jump-location {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+#room-location {
+  scroll-margin-top: 5rem;
+  margin-top: 2.25rem;
+  border-top: 1px solid var(--line);
+  padding-top: 2rem;
+}
+#room-location:has(.branch-map) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  align-items: center;
+  gap: 2rem;
+}
+.location-info h2 {
+  margin: 0;
+}
+.street-address {
+  font-size: 1.05rem;
+  color: var(--rs-color-ink);
+  user-select: all;
+  font-weight: 550;
+}
+.sample-location {
+  font-size: 0.9rem;
+  margin: 0.4rem 0 1.1rem;
+}
+.location-actions {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.room-page .location-actions a,
+.location-actions button,
+.map-zoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  background: white;
+  border: 1px solid #aac9bf;
+  border-radius: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  font: 600 0.91rem var(--rs-font);
+  color: var(--rs-color-brand);
+  cursor: pointer;
+  text-decoration: none;
+}
+.room-page .location-actions a {
+  background: var(--rs-color-brand);
+  color: white;
+  border-color: transparent;
+}
+.location-actions button:hover,
+.map-zoom button:enabled:hover {
+  background: #e0efea;
+}
+.room-page .location-actions a:hover {
+  background: #063b36;
+}
+.location-info [role='status'] {
+  display: block;
+  font-size: 0.9rem;
+  margin-top: 0.55rem;
+}
+.branch-map {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  background: #e4efea;
+  min-height: 16rem;
+  aspect-ratio: 2;
+}
+.branch-map svg,
+.pin-message {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.pin-message {
+  background: #e4efea;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--rs-color-ink);
+  padding: 1rem 4rem;
+  box-sizing: border-box;
+}
+.stay-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  background: #06564f;
+  border: 3px solid white;
+  transform: translate(-50%, -85%) rotate(45deg);
+  border-radius: 50% 50% 0 50%;
+  box-shadow: 2px 3px 9px #082b2855;
+}
+.stay-pin:before {
+  content: '';
+  position: absolute;
+  inset: 28%;
+  background: white;
+  border-radius: 50%;
+}
+.map-zoom {
+  position: absolute;
+  right: 0.75rem;
+  top: 0.75rem;
+  display: grid;
+  box-shadow: 0 4px 12px #17393524;
+  border-radius: 0.7rem;
+}
+.map-zoom button {
+  width: 44px;
+  font-size: 1.35rem;
+  padding: 0;
+}
+.map-zoom button:disabled {
+  color: #697876;
+  cursor: default;
+}
+.map-zoom button:first-child {
+  border-radius: 0.7rem 0.7rem 0 0;
+  border-bottom: 0;
+}
+.map-zoom button:last-child {
+  border-radius: 0 0 0.7rem 0.7rem;
+}
+.branch-map .map-credit {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  background: white;
+  font-size: 0.78rem;
+  padding: 0.25rem 0.65rem;
+}
+@media (max-width: 52rem) {
+  #room-location:has(.branch-map) {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+  .branch-map {
+    width: 100%;
+    aspect-ratio: auto;
+    height: 17rem;
+  }
+  .branch-title {
+    flex-wrap: wrap;
+  }
+}
+
+.branch-map:has(.map-error) .map-zoom {
+  display: none;
+}
+.map-error {
+  padding: 1rem;
+  align-content: center;
+  gap: 1rem;
+}
+.branch-title small {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--rs-color-muted);
+}

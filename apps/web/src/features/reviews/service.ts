@@ -1,7 +1,7 @@
 import {
   bands,
   categories,
-  commentSize,
+  commentError,
   isId,
   isScore,
   sameUuid,
@@ -10,6 +10,7 @@ import type {
   Feedback,
   FeedbackOptions,
   Review,
+  ReviewCommentPolicy,
   ReviewPatch,
   ReviewWrite,
   Scores,
@@ -46,6 +47,7 @@ export class ReviewFailure extends Error {
 }
 export type ReviewPage = { items: Review[]; nextCursor: string | null };
 export type ReviewService = {
+  readonly commentPolicy?: ReviewCommentPolicy;
   list: (cursor: string | null, signal: AbortSignal) => Promise<ReviewPage>;
   get: (id: string, signal: AbortSignal) => Promise<Review>;
   options: (signal: AbortSignal) => Promise<FeedbackOptions>;
@@ -74,7 +76,7 @@ export function object(value: unknown): Record<string, unknown> {
     throw new ReviewFailure('invalid');
   return value as Record<string, unknown>;
 }
-function content(value: unknown) {
+function content(value: unknown, commentPolicy: ReviewCommentPolicy) {
   const v = object(value);
   if (!isScore(v.overall)) throw new ReviewFailure('invalid');
   const scores = v.subratings === undefined ? {} : object(v.subratings);
@@ -105,11 +107,8 @@ function content(value: unknown) {
     typeof v.comment !== 'string'
   )
     throw new ReviewFailure('invalid');
-  if (typeof v.comment === 'string') {
-    const size = commentSize(v.comment);
-    if (size.characters > 10000 || size.words > 1000)
-      throw new ReviewFailure('validation');
-  }
+  if (typeof v.comment === 'string' && commentError(v.comment, commentPolicy))
+    throw new ReviewFailure('validation');
   return {
     overall: v.overall,
     subratings,
@@ -140,7 +139,8 @@ export function decodeReview(value: unknown): Review {
     reviewId: v.reviewId,
     bookingId: v.bookingId,
     providerId: v.providerId,
-    ...content(v),
+    // The pinned read schema has no character cap.
+    ...content(v, 'words-only'),
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   };
@@ -196,7 +196,10 @@ export function mergeReviews(
   return [...previous, ...added];
 }
 
-export function createReviewService(transport: ReviewTransport): ReviewService {
+export function createReviewService(
+  transport: ReviewTransport,
+  commentPolicy: ReviewCommentPolicy = 'pinned',
+): ReviewService {
   async function request<T>(
     path: string,
     method: string,
@@ -335,6 +338,7 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
     return `/api/reviews/${encodeURIComponent(id)}`;
   }
   return {
+    commentPolicy,
     options: (signal) =>
       request(
         '/api/reviews/feedback-options',
@@ -369,7 +373,10 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
       }),
     create: (value, signal) => {
       if (!isId(value.bookingId)) throw new ReviewFailure('invalid');
-      const body = { bookingId: value.bookingId, ...content(value) };
+      const body = {
+        bookingId: value.bookingId,
+        ...content(value, commentPolicy),
+      };
       return request(
         '/api/reviews',
         'POST',
@@ -418,8 +425,7 @@ export function createReviewService(transport: ReviewTransport): ReviewService {
       if (Object.hasOwn(patch, 'comment')) {
         if (patch.comment !== null && typeof patch.comment !== 'string')
           throw new ReviewFailure('validation');
-        const size = commentSize(patch.comment ?? '');
-        if (size.words > 1000 || size.characters > 10000)
+        if (commentError(patch.comment ?? '', commentPolicy))
           throw new ReviewFailure('validation');
         allowed.comment = patch.comment;
       }

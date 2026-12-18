@@ -2,6 +2,7 @@ import { draftFrom, validateDraft } from '../../src/features/reviews/model';
 import type {
   FeedbackOptions,
   Review,
+  ReviewCommentPolicy,
   ReviewPatch,
   ReviewWrite,
 } from '../../src/features/reviews/model';
@@ -95,7 +96,7 @@ export type Scenario =
   | 'unauthorized'
   | 'removed'
   | 'lost-write';
-export function createFixture() {
+export function createFixture(commentPolicy: ReviewCommentPolicy = 'pinned') {
   let scenario: Scenario = 'normal';
   let account = 'a';
   let sequence = 5;
@@ -194,7 +195,11 @@ export function createFixture() {
         createdAt: '2027-01-13T09:00:00Z',
         updatedAt: '2027-01-13T09:00:00Z',
       };
-      if (Object.keys(validateDraft(draftFrom(next), feedbackOptions)).length)
+      if (
+        Object.keys(
+          validateDraft(draftFrom(next), feedbackOptions, commentPolicy),
+        ).length
+      )
         return json({}, 422);
       rows.set(next.reviewId, next);
       owners.set(next.reviewId, owner);
@@ -218,7 +223,11 @@ export function createFixture() {
       feedback: { ...review.feedback, ...patch.feedback },
       updatedAt: '2027-01-13T10:00:00Z',
     };
-    if (Object.keys(validateDraft(draftFrom(next), feedbackOptions)).length)
+    if (
+      Object.keys(
+        validateDraft(draftFrom(next), feedbackOptions, commentPolicy),
+      ).length
+    )
       return json({}, 422);
     rows.set(next.reviewId, next);
     if (scenario === 'lost-write')
@@ -226,7 +235,7 @@ export function createFixture() {
     return json(next);
   };
   return {
-    service: createReviewService(transport),
+    service: createReviewService(transport, commentPolicy),
     calls,
     eligibility: async (
       _id: string,
@@ -256,4 +265,4 @@ export function createFixture() {
     rows,
   };
 }
-export const fixtureRuntime = createFixture();
+export const fixtureRuntime = createFixture('words-only');

@@ -260,6 +260,7 @@ export function ReviewForm({
     action.error === 'conflict';
   const tooEarly = action.error === 'not-yet-allowed';
   const size = commentSize(draft.comment);
+  const commentPolicy = service.commentPolicy ?? 'pinned';
   useEffect(() => {
     if (Object.keys(errors).length > 0) errorSummary.current?.focus();
   }, [errors]);
@@ -271,7 +272,13 @@ export function ReviewForm({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (blocked || tooEarly || eligibility !== 'eligible') return;
-    const errors = validateDraft(draft, options);
+    const errors = validateDraft(
+      draft,
+      options,
+      original && draft.comment === (original.comment ?? '')
+        ? 'words-only'
+        : commentPolicy,
+    );
     setErrors(errors);
     if (Object.keys(errors).length) return;
     const patch = original ? patchFrom(original, draft) : null;
@@ -424,8 +431,11 @@ export function ReviewForm({
           }
         />
         <p id={`${prefix}-limits`} className="review-help">
-          {size.words}/1,000 words · {size.characters}/10,000 characters. The
-          server validates the final review.
+          {size.words}/1,000 words
+          {commentPolicy === 'pinned' && (
+            <> · {size.characters}/10,000 characters</>
+          )}
+          . The server validates the final review.
         </p>
         {errors.comment && (
           <p id={`${prefix}-comment-error`} className="review-field-error">

@@ -36,12 +36,12 @@ For a local integration check, run `npm run dev -- --config examples/portal/vite
 
 The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/customer/pull/175) describe the screen owners and handoffs. `routes.ts` contains the browser path, selected navigation group and access rule for each page.
 
-| Browser access | Destinations                                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| Public         | Home, Search, provider rooms and room details, sign-in, registration, activation, recovery and SSO completion |
-| Signed in      | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews    |
-| Active Premium | Favourites; event detail also permits an authorized admin                                                     |
-| Admin          | Admin event list and create/edit routes                                                                       |
+| Browser access | Destinations |
+| --- | --- |
+| Public | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
+| Signed in | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews |
+| Active Premium | Favourites; event detail also permits an authorized admin |
+| Admin | Admin event list and create/edit routes |
 
 The Events list and Inbox are available to signed-in customers. Their feature code renders locked entries and filters restricted content according to the server response. The API owns access, entitlement, booking/review eligibility and data boundaries.
 

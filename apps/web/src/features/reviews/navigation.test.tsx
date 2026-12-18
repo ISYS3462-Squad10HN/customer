@@ -682,3 +682,64 @@ test.each(['sync', 'async'])(
     expect(host.textContent).not.toContain('PRIVATE consumer failure');
   },
 );
+
+test('the proposed contract preserves a 1,000-word review through create, read and edit', async () => {
+  fixture = createFixture('words-only');
+  const long = Array(1000).fill('accommodation').join(' ');
+  expect(long).toHaveLength(13999);
+  const tooMany = Array(1001).fill('a').join(' ');
+  const edit = long.replace('accommodation ', 'excellent\u00a0');
+  async function enterComment(value: string) {
+    const comment = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )!.set!.call(comment, value);
+      comment.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  window.history.replaceState(null, '', `/trips/${eligibleBooking}/review`);
+  await render();
+  const score = host.querySelector<HTMLSelectElement>('.review-form select')!;
+  await act(async () => {
+    score.value = '4';
+    score.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await enterComment(tooMany);
+  await click('Publish review');
+  expect(host.textContent).toContain('Use at most 1,000 words.');
+  expect(host.querySelector('textarea')!.value).toBe(tooMany);
+  expect(fixture.calls.filter((call) => call.method === 'POST')).toHaveLength(
+    0,
+  );
+  await enterComment(long);
+  await click('Publish review');
+  expect(host.querySelector('h1')?.textContent).toBe('My review');
+  expect(host.textContent).toContain(long);
+  const detail = location.pathname;
+  await act(async () => navigate(`${detail}/edit`));
+  expect(host.querySelector('textarea')!.value).toBe(long);
+  await enterComment(tooMany);
+  await click('Save changes');
+  expect(host.querySelector('textarea')!.value).toBe(tooMany);
+  expect(fixture.calls.filter((call) => call.method === 'PATCH')).toHaveLength(
+    0,
+  );
+  await enterComment(edit);
+  await click('Save changes');
+  expect(location.pathname).toBe(detail);
+  expect(host.textContent).toContain(edit);
+  expect(fixture.calls.filter((call) => call.method === 'POST')).toHaveLength(
+    1,
+  );
+  expect(
+    fixture.calls
+      .filter((call) => call.method === 'PATCH')
+      .map((call) => call.body),
+  ).toEqual([{ comment: edit }]);
+  const saved = [...fixture.rows.values()].find(
+    (review) => review.bookingId === eligibleBooking,
+  );
+  expect(saved?.comment).toBe(edit);
+});

@@ -94,9 +94,19 @@ export const commentSize = (text: string) => ({
   characters: Array.from(text).length,
   words: text.match(/[^\p{White_Space}]+/gu)?.length ?? 0,
 });
+export type ReviewCommentPolicy = 'pinned' | 'words-only';
+
+export function commentError(text: string, policy: ReviewCommentPolicy) {
+  const size = commentSize(text);
+  if (policy === 'pinned' && (size.words > 1000 || size.characters > 10000))
+    return 'Use at most 1,000 words and 10,000 characters.';
+  return size.words > 1000 ? 'Use at most 1,000 words.' : undefined;
+}
+
 export function validateDraft(
   draft: Draft,
   options: FeedbackOptions,
+  commentPolicy: ReviewCommentPolicy = 'pinned',
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!isScore(draft.overall))
@@ -118,9 +128,8 @@ export function validateDraft(
     )
       errors[c] = 'Choose up to two feedback options matching this score.';
   }
-  const size = commentSize(draft.comment);
-  if (size.words > 1000 || size.characters > 10000)
-    errors.comment = 'Use at most 1,000 words and 10,000 characters.';
+  const comment = commentError(draft.comment, commentPolicy);
+  if (comment) errors.comment = comment;
   return errors;
 }
 export function changeScore(

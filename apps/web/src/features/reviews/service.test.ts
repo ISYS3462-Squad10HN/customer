@@ -562,3 +562,46 @@ test('synthetic service round trip covers create, partial edit, archive and dupl
     ),
   ).rejects.toMatchObject({ kind: 'conflict' });
 });
+
+test('the pinned client reads long saved feedback while keeping the pinned write limit', async () => {
+  const comment = Array(1000).fill('accommodation').join(' ');
+  const transport = vi.fn<ReviewTransport>(async () =>
+    json({ ...sampleReview, comment }),
+  );
+  const service = createReviewService(transport);
+  expect(() => service.create({ ...input(), comment }, signal())).toThrow();
+  expect(() =>
+    service.update(sampleReview.reviewId, { comment }, signal()),
+  ).toThrow();
+  expect(transport).not.toHaveBeenCalled();
+  await expect(
+    service.get(sampleReview.reviewId, signal()),
+  ).resolves.toMatchObject({ comment });
+  await expect(
+    service.update(sampleReview.reviewId, { overall: 4 }, signal()),
+  ).resolves.toMatchObject({ comment });
+  expect(JSON.parse(transport.mock.calls[1]![1].body as string)).toEqual({
+    overall: 4,
+  });
+});
+
+test.each([
+  'đẹp\tclean\n'.repeat(499) + 'quiet-room\u00a0東京',
+  '静かな宿でした',
+])('uses Unicode White_Space to count proposed comments', async (comment) => {
+  const fixture = createFixture('words-only');
+  const review = await fixture.service.update(
+    sampleReview.reviewId,
+    { comment },
+    signal(),
+  );
+  expect(review.comment).toBe(comment);
+  const overLimit = 'đẹp\tclean\n'.repeat(499) + 'quiet-room\u00a0東京 extra';
+  expect(() =>
+    fixture.service.update(
+      sampleReview.reviewId,
+      { comment: overLimit },
+      signal(),
+    ),
+  ).toThrow();
+});
