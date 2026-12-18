@@ -131,6 +131,19 @@ public final class RegistrationPolicy {
         password);
   }
 
+  /** True if the email has the contract's shape, so it could belong to a registered account. */
+  public static boolean isEmail(String email) {
+    return email != null && email.length() <= EMAIL_MAX && EMAIL.matcher(email).matches();
+  }
+
+  /** True if the phone has the contract's shape, so it could belong to a registered account. */
+  public static boolean isPhone(String dialCode, String number) {
+    return dialCode != null
+        && number != null
+        && DIAL_CODE.matcher(dialCode).matches()
+        && PHONE_NUMBER.matcher(number).matches();
+  }
+
   /** Email uniqueness ignores letter case (Customer-Data-Model.md, LOGIN_IDENTIFIER). */
   public static String normalizeEmail(String email) {
     return email.toLowerCase(Locale.ROOT);

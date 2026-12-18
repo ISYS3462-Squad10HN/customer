@@ -24,3 +24,20 @@ Apply `db/directory` to the directory database and `db/shard` to both shards, in
 `PostgresRegistrationTest` checks these guarantees on PostgreSQL. It runs when `IDENTITY_TEST_JDBC_URL`, `_USER` and `_PASSWORD` point at a disposable database, which CI provides, and is skipped otherwise.
 
 Activation messages stay in the shard `outbox` until a delivery adapter exists. Notification owns delivery, and that contract is still to be agreed.
+
+## Local sign-in (#77)
+
+`POST /auth/sessions` follows `createLocalSession` in the pinned browser contract. It is off unless `roomscanner.identity.sign-in.enabled=true`. It also needs registration enabled (it uses the same directory and shards) and the Identity Redis (`spring.data.redis.*`; locally this is `redis-identity`). Supply from the deployment environment:
+
+- `roomscanner.identity.session.access-key`: base64 of 32 random bytes, used to encrypt the access token
+
+Behaviour:
+
+- **Routing (CP-LOGIN-U03/U04).** The email or phone is looked up in Redis (`identity:route:<type>:<sha256>`, so no identifier is stored in clear), then in the directory on a miss. Only that one shard is read. The account's own email or phone must match, so a route never signs anyone in. If Redis is down, sign-in uses the directory.
+- **Lockout (CP-LOGIN-M02).** Five failed attempts within 60 seconds, counted per account across email and phone, lock the account for 15 minutes. A lock also refuses the right password. It ends on its own after 15 minutes; password reset (#203) will be able to end it early. If Redis cannot be reached, sign-in answers 503 instead of skipping the lock.
+- **Disclosure.** An unknown identifier and a wrong password both return 401 after the same password-hash work. 403 `ACCOUNT_NOT_ACTIVATED` is returned only after the right password.
+- **Token (CP-LOGIN-M01).** The access token is a compact JWE (`alg: dir`, `enc: A256GCM`) that lasts 15 minutes. It carries the customer ID, role, email and a `jti`.
+
+Not yet in this endpoint: the refresh-token cookie, logout and revocation (#19 session story), and the circuit breaker (CP-LOGIN-U06).
+
+`RedisSignInStoresTest` checks routing and lockout on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.

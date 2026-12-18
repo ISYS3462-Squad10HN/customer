@@ -1,0 +1,203 @@
+package io.roomscanner.customer.identity.application;
+
+import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.SignInPorts.AccessTokens;
+import io.roomscanner.customer.identity.application.SignInPorts.CredentialStores;
+import io.roomscanner.customer.identity.application.SignInPorts.Credentials;
+import io.roomscanner.customer.identity.application.SignInPorts.IssuedToken;
+import io.roomscanner.customer.identity.application.SignInPorts.LoginAttempts;
+import io.roomscanner.customer.identity.application.SignInPorts.PasswordVerifier;
+import io.roomscanner.customer.identity.application.SignInPorts.Route;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteCache;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteDirectory;
+import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
+import io.roomscanner.customer.identity.domain.RegistrationPolicy;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Local sign-in with email or phone and password (CP-LOGIN-S01, M01, M02, U03, U04; #77).
+ *
+ * <ul>
+ *   <li>Routing: the identifier is looked up in the route cache, then in the directory on a miss.
+ *       Only the routed shard is queried, and the shard's own identifier must match, so a route
+ *       never grants access.
+ *   <li>Lockout: five failures within 60 seconds lock the account for 15 minutes, counted per
+ *       account across email and phone. A lock blocks even the right password. It ends on its own.
+ *   <li>Disclosure: an unknown identifier and a wrong password give the same answer, after the same
+ *       password-hash work. Activation status is revealed only after the right password.
+ *   <li>Outages: a route-cache outage falls back to the directory. A directory, shard or lockout
+ *       store outage fails closed with UNAVAILABLE and never grants access.
+ * </ul>
+ */
+public final class LocalSignInService implements LocalSignIn {
+  private static final Logger LOG = Logger.getLogger(LocalSignInService.class.getName());
+
+  /** What the customer typed. Exactly one identifier is set. */
+  public record SignInRequest(String email, String dialCode, String phoneNumber, String password) {
+    public static SignInRequest byEmail(String email, String password) {
+      return new SignInRequest(email, null, null, password);
+    }
+
+    public static SignInRequest byPhone(String dialCode, String number, String password) {
+      return new SignInRequest(null, dialCode, number, password);
+    }
+
+    @Override
+    public String toString() {
+      return "SignInRequest[" + (email != null ? "email" : "phone") + "]";
+    }
+  }
+
+  public record SignedIn(IssuedToken accessToken, SessionIdentity identity) {}
+
+  private final RouteCache cache;
+  private final RouteDirectory directory;
+  private final CredentialStores shards;
+  private final PasswordVerifier passwords;
+  private final Supplier<String> decoyHash;
+  private final LoginAttempts attempts;
+  private final AccessTokens tokens;
+  private final Clock clock;
+
+  /**
+   * @param decoyHash a hash of a random password in the production format, verified for unknown
+   *     identifiers so they cost the same time as a wrong password
+   */
+  public LocalSignInService(
+      RouteCache cache,
+      RouteDirectory directory,
+      CredentialStores shards,
+      PasswordVerifier passwords,
+      Supplier<String> decoyHash,
+      LoginAttempts attempts,
+      AccessTokens tokens,
+      Clock clock) {
+    this.cache = Objects.requireNonNull(cache);
+    this.directory = Objects.requireNonNull(directory);
+    this.shards = Objects.requireNonNull(shards);
+    this.passwords = Objects.requireNonNull(passwords);
+    this.decoyHash = Objects.requireNonNull(decoyHash);
+    this.attempts = Objects.requireNonNull(attempts);
+    this.tokens = Objects.requireNonNull(tokens);
+    this.clock = Objects.requireNonNull(clock);
+  }
+
+  @Override
+  public SignedIn signIn(SignInRequest request) {
+    Identifier type;
+    String key;
+    boolean hasPhone = request.dialCode() != null || request.phoneNumber() != null;
+    if (request.email() != null && !hasPhone && RegistrationPolicy.isEmail(request.email())) {
+      type = Identifier.EMAIL;
+      key = RegistrationPolicy.normalizeEmail(request.email());
+    } else if (request.email() == null
+        && RegistrationPolicy.isPhone(request.dialCode(), request.phoneNumber())) {
+      type = Identifier.PHONE;
+      key = RegistrationPolicy.phoneKey(request.dialCode(), request.phoneNumber());
+    } else {
+      throw rejectAfterDecoy(request.password());
+    }
+    if (request.password() == null || request.password().isEmpty()) {
+      throw SignInFailure.rejected();
+    }
+
+    Credentials account = locate(type, key).orElseThrow(() -> rejectAfterDecoy(request.password()));
+
+    var now = clock.instant();
+    Optional<Duration> lock = guarded(() -> attempts.lockedFor(account.customerId(), now));
+    if (lock.isPresent()) {
+      throw SignInFailure.locked(lock.get());
+    }
+    if (!passwords.matches(request.password(), account.passwordHash())) {
+      Optional<Duration> locked = guarded(() -> attempts.recordFailure(account.customerId(), now));
+      throw locked.map(SignInFailure::locked).orElseGet(SignInFailure::rejected);
+    }
+    clearQuietly(account);
+    if (!account.status().allowsPasswordLogin()) {
+      throw SignInFailure.notActivated();
+    }
+    var identity = new SessionIdentity(account.customerId(), account.role(), account.email());
+    return new SignedIn(tokens.issue(identity, now), identity);
+  }
+
+  /** The account for the identifier, read from its routed shard only. */
+  private Optional<Credentials> locate(Identifier type, String key) {
+    Optional<Route> cached = cachedRoute(type, key);
+    if (cached.isPresent()) {
+      Optional<Credentials> account = read(cached.get(), type, key);
+      if (account.isPresent()) {
+        return account;
+      }
+      // A stale entry: the directory is authoritative.
+      forgetQuietly(type, key);
+    }
+    Optional<Route> route = guarded(() -> directory.find(type, key));
+    if (route.isEmpty()) {
+      return Optional.empty();
+    }
+    if (cached.isEmpty() || !cached.get().equals(route.get())) {
+      rememberQuietly(type, key, route.get());
+      return read(route.get(), type, key);
+    }
+    return Optional.empty();
+  }
+
+  private Optional<Credentials> read(Route route, Identifier type, String key) {
+    return guarded(() -> shards.shard(route.shard()).credentials(route.customerId()))
+        .filter(
+            account -> key.equals(type == Identifier.EMAIL ? account.email() : account.phoneKey()));
+  }
+
+  private Optional<Route> cachedRoute(Identifier type, String key) {
+    try {
+      return cache.find(type, key);
+    } catch (RuntimeException ex) {
+      LOG.log(Level.WARNING, "Route cache unavailable; using the directory", ex);
+      return Optional.empty();
+    }
+  }
+
+  private void rememberQuietly(Identifier type, String key, Route route) {
+    try {
+      cache.remember(type, key, route);
+    } catch (RuntimeException ex) {
+      LOG.log(Level.FINE, "Could not cache a route", ex);
+    }
+  }
+
+  private void forgetQuietly(Identifier type, String key) {
+    try {
+      cache.forget(type, key);
+    } catch (RuntimeException ex) {
+      LOG.log(Level.FINE, "Could not drop a stale route", ex);
+    }
+  }
+
+  private void clearQuietly(Credentials account) {
+    try {
+      attempts.clear(account.customerId());
+    } catch (RuntimeException ex) {
+      // Older failures expire on their own within the 60-second window.
+      LOG.log(Level.WARNING, "Could not clear failed sign-in attempts", ex);
+    }
+  }
+
+  private SignInFailure rejectAfterDecoy(String password) {
+    passwords.matches(password == null ? "" : password, decoyHash.get());
+    return SignInFailure.rejected();
+  }
+
+  private static <T> T guarded(Supplier<T> call) {
+    try {
+      return call.get();
+    } catch (RuntimeException ex) {
+      throw SignInFailure.unavailable(ex);
+    }
+  }
+}

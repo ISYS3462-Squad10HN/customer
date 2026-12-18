@@ -10,17 +10,22 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.PendingMail;
+import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
+import io.roomscanner.customer.identity.application.SignInPorts.Credentials;
+import io.roomscanner.customer.identity.domain.AccountStatus;
+import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
 /** One account shard database. */
-public final class JdbcAccountShard implements AccountShard {
+public final class JdbcAccountShard implements AccountShard, CredentialStore {
   private final JdbcClient sql;
   private final TransactionOperations transactions;
 
@@ -187,6 +192,27 @@ public final class JdbcAccountShard implements AccountShard {
             """)
         .param("id", messageId)
         .update();
+  }
+
+  @Override
+  public Optional<Credentials> credentials(UUID customerId) {
+    return sql.sql(
+            """
+            SELECT customer_id, email, dial_code, phone_number, password_hash, status, role
+            FROM customer_account WHERE customer_id = :id AND auth_method = 'LOCAL'
+            """)
+        .param("id", customerId)
+        .query(
+            (row, n) ->
+                new Credentials(
+                    row.getObject("customer_id", UUID.class),
+                    row.getString("email"),
+                    RegistrationPolicy.phoneKey(
+                        row.getString("dial_code"), row.getString("phone_number")),
+                    row.getString("password_hash"),
+                    AccountStatus.valueOf(row.getString("status")),
+                    row.getString("role")))
+        .optional();
   }
 
   /** Test and diagnostic read of the stored account status. */

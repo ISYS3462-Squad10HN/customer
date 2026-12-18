@@ -80,6 +80,17 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      identity-redis:
+        # Sign-in routing and lockout tests (#77). Service containers cannot set a command, so this
+        # disposable instance has no password; it listens on the runner's loopback only.
+        image: ${{ matrix.name == 'identity-service' && matrix.verify && 'redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe' || '' }}
+        ports:
+          - '127.0.0.1::6379'
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       MODULE: ${{ matrix.name }}
       MODULE_PATH: ${{ matrix.path }}
@@ -202,6 +213,8 @@ jobs:
           IDENTITY_TEST_JDBC_URL: ${{ matrix.name == 'identity-service' && format('jdbc:postgresql://127.0.0.1:{0}/identity_test', job.services.identity-postgres.ports['5432']) || '' }}
           IDENTITY_TEST_JDBC_USER: ${{ matrix.name == 'identity-service' && 'identity_test' || '' }}
           IDENTITY_TEST_JDBC_PASSWORD: ${{ matrix.name == 'identity-service' && format('identity-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+          IDENTITY_TEST_REDIS_HOST: ${{ matrix.name == 'identity-service' && '127.0.0.1' || '' }}
+          IDENTITY_TEST_REDIS_PORT: ${{ matrix.name == 'identity-service' && job.services.identity-redis.ports['6379'] || '' }}
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
       - name: Require 90% coverage on changed executable lines
         id: maven-coverage
