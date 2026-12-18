@@ -1,0 +1,50 @@
+package io.roomscanner.customer.reviews.application;
+
+import java.time.LocalDate;
+import java.util.Objects;
+import java.util.Optional;
+
+/** Internal failure category; HTTP mapping belongs to the authenticated adapter. */
+public final class ReviewFailure extends RuntimeException {
+  public enum Kind {
+    UNAUTHENTICATED,
+    NOT_FOUND,
+    INELIGIBLE,
+    CONFLICT,
+    UNAVAILABLE
+  }
+
+  private final Kind kind;
+  private final LocalDate eligibleFrom;
+
+  public ReviewFailure(Kind kind) {
+    super(kind.name());
+    this.kind = kind;
+    this.eligibleFrom = null;
+  }
+
+  public ReviewFailure(Kind kind, Throwable cause) {
+    super(kind.name(), cause);
+    this.kind = kind;
+    this.eligibleFrom = null;
+  }
+
+  private ReviewFailure(LocalDate eligibleFrom) {
+    super(Kind.INELIGIBLE.name());
+    this.kind = Kind.INELIGIBLE;
+    this.eligibleFrom = Objects.requireNonNull(eligibleFrom);
+  }
+
+  /** Only a verified owner's TOO_EARLY decision supplies this date to the future HTTP mapper. */
+  public static ReviewFailure tooEarly(LocalDate eligibleFrom) {
+    return new ReviewFailure(eligibleFrom);
+  }
+
+  public Optional<LocalDate> eligibleFrom() {
+    return Optional.ofNullable(eligibleFrom);
+  }
+
+  public Kind kind() {
+    return kind;
+  }
+}

@@ -27,26 +27,25 @@ The local app network supplies each instance's own address to Eureka. Each conta
 1. Give each VM a routable private address. Use Docker Engine 28.1+ (active daemon API 1.49+), Compose 2.36+ and a separate `.env.vm` on each VM based on [the example](.env.vm.example). Fill in pinned image references and the connection settings for its assigned services. Use separate deployment credentials.
 2. Set `ROOMSCANNER_EUREKA_URLS` on clients to the authenticated private registry URL on VM 4. Set `ROOMSCANNER_KAFKA_ADVERTISED_HOST` on VM 4 to the broker's private name and point `ROOMSCANNER_KAFKA_ENDPOINTS` on every client at it. For each service, configure its shared authoritative Postgres and Redis endpoints from the table above. Each Redis has its own host port (Identity 6379, Discovery 6380, Commerce 6381, Engagement 6382, Reviews 6383, Notification 6384). Replicas of one service must use the same state endpoints. Provision those endpoints and their credentials before starting the clients.
 3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4. The web proxy re-resolves the name and retries eligible requests. Nginx on VM 3 balances its local web containers.
-4. Allow the gateway VM to reach the private HTTP ports of the application VMs and allow discovery clients to reach Eureka on 8761. Allow data traffic only to the relevant private database, cache or broker endpoints. The overlay binds the application and registry ports only to each VM's private IP. Publish Nginx HTTPS on the frontend VM through the agreed HTTPS entry point.
+4. Use a dedicated guest network with default-deny access to NAS management, shares and the home LAN. Use an encrypted private transport for cross-VM endpoints that carry credentials or customer data without application-layer TLS. Allow the gateway to reach the application ports and allow discovery clients to reach private Eureka on 8761. Limit data traffic to the relevant database, cache and broker endpoints. Apply the allowlist at the network boundary and verify the published Docker ports from allowed and denied clients. Start with private HTTPS ingress.
 
-From the repository root on each host, set `stack` once and select the workloads assigned to that host. Start VM 4 first: the registry and broker must be up before discovery clients start.
+Initialize stateful dependencies through the deployment script. It rejects missing and development-default credentials before it contacts Docker. Generate a separate data administrator password for each store VM. On VM 4, configure every service's broker principal. Use matching credentials on the applicable application, PostgreSQL and Redis guests. For unused PostgreSQL roles on VMs 1 and 2, use distinct local values. The web guest's Compose file needs a unique local registry placeholder because Compose interpolates the full service model. Keep the real registry credential on the registry and its clients.
 
 ```bash
-stack=(docker compose --env-file infra/.env.vm -f infra/compose.dev.yml -f infra/compose.deploy.yml -f infra/compose.vm.yml)
-# VM 4: broker and topic ACLs first, then the registry and gateway.
-# kafka-tls creates infra/.kafka-tls once; copy infra/.kafka-tls/ca/ca.crt to the same path on VMs 1 and 2.
-"${stack[@]}" up -d --no-build kafka kafka-init service-registry api-gateway
-# VM 1: stores, then services
-"${stack[@]}" up -d --no-build postgres redis-identity redis-discovery redis-commerce redis-review
-"${stack[@]}" up -d --no-build identity-service discovery-service commerce-service review-service
-# VM 2: stores, then services
-"${stack[@]}" up -d --no-build postgres redis-event redis-notification
-"${stack[@]}" up -d --no-build identity-service event-service notification-service review-service
-# VM 3, with the portal TLS certificate configured in .env.vm
-"${stack[@]}" -f infra/compose.ingress.yml up -d --no-build --scale web=2 web nginx
+# Run on VM 4 first, then on VMs 1 and 2, with the configured vm-role and .env.vm.
+bash "$ROOMSCANNER_DEPLOY_ROOT/scripts/release/deploy.sh" init-stores
 ```
 
-On a private VM, use one replica per published application port. To split a service across VMs, start it once on each assigned host and point both instances at the same state endpoints. Update replicated services one VM at a time and verify Eureka and HTTPS before replacing the second instance. The existing [release workflow](../scripts/release/CONTEXT.md) targets a single Compose host.
+Copy only the broker's public CA certificate, `infra/.kafka-tls/ca/ca.crt`, to VMs 1 and 2. Verify broker initialization before starting clients. Use the [verified release procedure](../scripts/release/CONTEXT.md) to deploy the registry and gateway on VM 4, the application services on VMs 1 and 2, and a web instance on VM 3. From the deployment root on VM 3, start TLS ingress after configuring the certificate in `.env.vm`.
+
+```bash
+docker compose --project-name roomscanner-customer-deploy --env-file .env.vm -f infra/compose.dev.yml \
+  -f infra/compose.deploy.yml -f infra/compose.vm.yml -f infra/compose.ingress.yml up -d --no-build --no-deps nginx
+```
+
+Test guest resource headroom before increasing replica counts.
+
+Use one replica per published application port. Replicas running on separate VMs must share authoritative state endpoints. Replace one instance at a time and verify Eureka and HTTPS before replacing the second instance.
 
 ## Bootstrap availability
 

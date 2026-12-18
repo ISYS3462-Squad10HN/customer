@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
+import { useMembershipTime } from './useMembershipTime';
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 import type { CheckoutState } from './premiumCheckout';
@@ -36,10 +37,7 @@ const dateTime = new Intl.DateTimeFormat('en', {
   timeZone: 'UTC',
 });
 
-const maxTimeout = 2_147_483_647;
-
-function useMembershipTime(account: MembershipState, now?: number) {
-  const [liveTime, setLiveTime] = useState(Date.now);
+function useAccountTime(account: MembershipState, now?: number) {
   const active =
     account.status === 'ready' &&
     account.membership.tier === 'PREMIUM' &&
@@ -49,34 +47,7 @@ function useMembershipTime(account: MembershipState, now?: number) {
   const start = Date.parse(active?.startedAt ?? '');
   const end = Date.parse(active?.validUntil ?? '');
 
-  useEffect(() => {
-    if (now !== undefined || !Number.isFinite(start) || !(start < end)) return;
-
-    let timeout: number | undefined;
-    function updateTime() {
-      window.clearTimeout(timeout);
-      const current = Date.now();
-      setLiveTime(current);
-      const boundary = current < start ? start : end;
-      if (boundary > current) {
-        timeout = window.setTimeout(
-          updateTime,
-          Math.min(boundary - current, maxTimeout),
-        );
-      }
-    }
-
-    updateTime();
-    window.addEventListener('focus', updateTime);
-    document.addEventListener('visibilitychange', updateTime);
-    return () => {
-      window.clearTimeout(timeout);
-      window.removeEventListener('focus', updateTime);
-      document.removeEventListener('visibilitychange', updateTime);
-    };
-  }, [start, end, now]);
-
-  return now ?? liveTime;
+  return useMembershipTime(end, start, now);
 }
 
 export function PremiumMembership({
@@ -87,7 +58,7 @@ export function PremiumMembership({
   onRecoverCheckout,
   onRefreshMembership,
 }: PremiumMembershipProps) {
-  const observedTime = useMembershipTime(account, now);
+  const observedTime = useAccountTime(account, now);
   const status = useRef<HTMLDivElement>(null);
   function runAction(action: () => void) {
     // The initiating button may be disabled or removed by this action.

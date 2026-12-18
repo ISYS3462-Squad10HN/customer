@@ -21,6 +21,8 @@ async function render(href: string) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
   document.body.append(host);
   root = createRoot(host);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -41,6 +43,7 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
   navigate.mockClear();
+  vi.useRealTimers();
 });
 
 test('an unseeded city offers same-country alternatives with the stay and filters intact', async () => {
@@ -75,6 +78,19 @@ test('retry focuses the new error and then the recovered search status', async (
   expect(document.activeElement?.getAttribute('role')).toBe('alert');
   await click('.discovery-search-error button');
   expect(document.activeElement?.textContent).toContain('No rooms found');
+});
+
+test('both stay fields display day-first dates and submit their original ISO values', async () => {
+  await render(stay);
+  expect(
+    Array.from(
+      host.querySelectorAll('.date-launch span'),
+      (n) => n.textContent,
+    ),
+  ).toEqual(['12/01/2027', '15/01/2027']);
+  const data = new FormData(input('checkInDate').form!);
+  expect(data.get('checkInDate')).toBe('2027-01-12');
+  expect(data.get('checkOutDate')).toBe('2027-01-15');
 });
 
 test('a typed destination must resolve and keyboard selection replaces any stale city', async () => {
@@ -144,11 +160,24 @@ test('Home shortcuts browse the city immediately and preserve entered stay detai
     '/search?city=Tokyo&country=JP&cityCode=JP-TYO&roomQuantity=1&adults=4&children=0',
   );
   navigate.mockClear();
-  input('checkInDate').value = '2027-01-12';
-  await click('button[type=submit]');
-  expect(document.activeElement).toBe(input('checkOutDate'));
+  const calendar = host.querySelector<HTMLDialogElement>('.range-dialog')!;
+  calendar.showModal = () => {
+    calendar.open = true;
+  };
+  calendar.close = () => {
+    calendar.open = false;
+  };
+  await click('.date-launch');
+  await click('[aria-label="Next month"]');
+  await click('[data-date="2027-01-12"]');
+  expect(
+    host.querySelector<HTMLButtonElement>('.range-bottom .rs-button')!.disabled,
+  ).toBe(true);
+  await click('[data-date="2027-01-15"]');
+  expect(calendar.textContent).toContain('3 nights');
+  await click('.range-bottom .rs-button');
+  expect(input('checkInDate').value).toBe('2027-01-12');
   expect(navigate).not.toHaveBeenCalled();
-  input('checkOutDate').value = '2027-01-15';
   await click('.discovery-cities button:last-child');
   expect(navigate).toHaveBeenLastCalledWith(
     expect.stringContaining(
@@ -186,15 +215,10 @@ test('choosing Seoul updates the scene and party controls respect the minimums',
   );
 });
 
-test('results lead with the stay, cancel restores it, editing preserves filters', async () => {
+test('results expose stay editing immediately and preserve filters', async () => {
   await render(stay + '&amenities=KITCHEN');
   expect(host.textContent).toContain('4 guests · 2 rooms');
-  expect(input('adults')).toBeNull();
-  await click('[aria-expanded]');
-  await click('[aria-label="Decrease adults"]');
-  await click('.cancel-stay');
-  expect(navigate).not.toHaveBeenCalled();
-  await click('[aria-expanded]');
+  expect(host.textContent).not.toContain('Edit search');
   expect(input('adults').value).toBe('3');
   await click('[aria-label="Decrease adults"]');
   await click('.discovery-stay-form button[type=submit]');
@@ -229,7 +253,9 @@ test('mobile cancellation discards the draft and returns to the applied filters'
     removeEventListener: vi.fn(),
   }));
   await render(stay + '&amenities=KITCHEN');
-  const dialog = host.querySelector('dialog')!;
+  const dialog = host.querySelector<HTMLDialogElement>(
+    '.discovery-filter-dialog',
+  )!;
   dialog.showModal = () => {
     dialog.open = true;
   };
@@ -237,11 +263,11 @@ test('mobile cancellation discards the draft and returns to the applied filters'
     dialog.open = false;
     dialog.dispatchEvent(new Event('close'));
   };
-  await click('[aria-haspopup=dialog]');
+  await click('.discovery-filter-trigger');
   expect(dialog.open).toBe(true);
   await click('[value="KITCHEN"]');
   await click('dialog .discovery-filter-title button');
-  await click('[aria-haspopup=dialog]');
+  await click('.discovery-filter-trigger');
   expect(
     host.querySelector<HTMLInputElement>('[value="KITCHEN"]')!.checked,
   ).toBe(true);
@@ -257,6 +283,10 @@ test('a missing sample photo keeps the provider and room link usable', async () 
           {
             providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
             providerName: 'Tokyo Bay Hotel',
+            city: 'Tokyo',
+            country: 'JP',
+            cityCode: 'JP-TYO',
+            offeredRoomTypes: ['DOUBLE_BED'],
             category: 'HOTEL',
             stockBasis: 'STAY_AVAILABILITY',
             totalAvailableRooms: 4,
@@ -282,27 +312,74 @@ test('a missing sample photo keeps the provider and room link usable', async () 
   }
 });
 
+const providerPage = (providerId: string, nextCursor: string | null) =>
+  Response.json({
+    items: [
+      {
+        providerId:
+          providerId.length === 36
+            ? providerId
+            : '01a1f640-bc00-7cf6-bcad-121d5cd7307' +
+              (['First', 'Second', 'Third'].indexOf(providerId) + 1),
+        providerName: providerId,
+        city: 'Tokyo',
+        country: 'JP',
+        cityCode: 'JP-TYO',
+        offeredRoomTypes: ['DOUBLE_BED'],
+        category: 'HOTEL',
+        stockBasis: 'STAY_AVAILABILITY',
+        totalAvailableRooms: 1,
+        startingPricePerNight: 55,
+      },
+    ],
+    nextCursor,
+    hasMore: !!nextCursor,
+  });
+
+test('a retry saves only completed pages and Back restores the selected room link', async () => {
+  const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
+  const requests = vi
+    .mocked(fetch)
+    .mockResolvedValueOnce(providerPage('First', 'original'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(providerPage(id, 'unused'))
+    .mockResolvedValueOnce(providerPage('First', 'fresh'))
+    .mockResolvedValueOnce(providerPage(id, 'third'));
+  vi.stubGlobal('scrollBy', vi.fn());
+  history.replaceState(null, '', stay);
+  try {
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('Retry loading more');
+    expect(host.textContent).toContain('First');
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(document.activeElement?.textContent).toBe(id);
+    await click('.discovery-provider:last-child a');
+    expect(location.pathname).toBe('/providers/' + id + '/rooms');
+    await act(() => root.render(null));
+    const back = new Promise<void>((resolve) =>
+      window.addEventListener('popstate', () => resolve(), { once: true }),
+    );
+    history.back();
+    await back;
+    expect(history.state.discoveryPosition).toMatchObject({ id, pages: 2 });
+    await render(stay);
+    expect(requests.mock.calls[3]?.[0]).not.toContain('cursor');
+    expect(requests.mock.calls[4]?.[0]).toContain('cursor=fresh');
+    expect(requests).toHaveBeenCalledTimes(5);
+    expect(document.activeElement?.getAttribute('href')).toContain(id);
+  } finally {
+    history.replaceState(null, '', '/');
+  }
+});
+
 test('returning to a second-page provider uses fresh cursors and restores focus', async () => {
   const id = '01a1f640-bc00-7cf6-bcad-121d5cd73070';
-  const page = (providerId: string, nextCursor: string | null) =>
-    Response.json({
-      items: [
-        {
-          providerId,
-          providerName: providerId,
-          category: 'HOTEL',
-          stockBasis: 'STAY_AVAILABILITY',
-          totalAvailableRooms: 1,
-          startingPricePerNight: 55,
-        },
-      ],
-      nextCursor,
-      hasMore: !!nextCursor,
-    });
   const requests = vi.mocked(fetch);
   requests
-    .mockResolvedValueOnce(page('First', 'fresh'))
-    .mockResolvedValueOnce(page(id, null));
+    .mockResolvedValueOnce(providerPage('First', 'fresh'))
+    .mockResolvedValueOnce(providerPage(id, null));
   const scroll = vi.fn();
   vi.stubGlobal('scrollBy', scroll);
   history.replaceState(
@@ -333,26 +410,11 @@ test('returning to a second-page provider uses fresh cursors and restores focus'
 });
 
 test('loading more appends and focuses the next provider, changing filters resets paging', async () => {
-  const page = (providerName: string, nextCursor: string | null) =>
-    Response.json({
-      items: [
-        {
-          providerName,
-          providerId: providerName,
-          category: 'HOTEL',
-          stockBasis: 'STAY_AVAILABILITY',
-          totalAvailableRooms: 1,
-          startingPricePerNight: 55,
-        },
-      ],
-      nextCursor,
-      hasMore: !!nextCursor,
-    });
   const fetchPage = vi.mocked(fetch);
   fetchPage
-    .mockResolvedValueOnce(page('First', 'next'))
-    .mockResolvedValueOnce(page('Second', null))
-    .mockResolvedValueOnce(page('Third', null));
+    .mockResolvedValueOnce(providerPage('First', 'next'))
+    .mockResolvedValueOnce(providerPage('Second', null))
+    .mockResolvedValueOnce(providerPage('Third', null));
   await render(stay);
   await click('.discovery-matches button');
   expect(document.activeElement?.textContent).toBe('Second');
@@ -362,3 +424,215 @@ test('loading more appends and focuses the next provider, changing filters reset
   expect(host.textContent).not.toContain('Second');
   expect(host.textContent).toContain('Third');
 });
+
+test('keyboard date selection moves across months, applies and clears both endpoints', async () => {
+  await render(stay);
+  const dialog = host.querySelector('dialog.range-dialog')!;
+  Object.assign(dialog, {
+    showModal: () => dialog.setAttribute('open', ''),
+    close: () => dialog.removeAttribute('open'),
+  });
+  await click('.date-launch');
+  const press = async (key: string) =>
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true }),
+      );
+    });
+  await press('PageUp');
+  expect(document.activeElement?.getAttribute('data-date')).toBe('2026-12-15');
+  await press('ArrowLeft');
+  await press('ArrowRight');
+  await press('PageDown');
+  expect(document.activeElement?.getAttribute('data-date')).toBe('2027-01-16');
+  await click('[aria-label="Previous month"]');
+  await click('[data-date="2026-12-29"]');
+  expect(
+    host.querySelector<HTMLButtonElement>('.range-bottom .rs-button')!.disabled,
+  ).toBe(true);
+  await click('[aria-label="Next month"]');
+  await click('[data-date="2027-01-02"]');
+  expect(dialog.textContent).toContain('4 nights');
+  await click('.range-bottom .rs-button');
+  expect(input('checkInDate').value).toBe('2026-12-29');
+  await click('.date-launch + .date-launch');
+  await click('.range-pair button');
+  await click('.range-pair button:last-child');
+  await click('.clear-range');
+  expect(input('checkInDate').value).toBe('');
+  expect(input('checkOutDate').value).toBe('');
+});
+test('country and region choices drive room suggestions while a getaway switches city', async () => {
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+  await act(() =>
+    host.querySelector<HTMLInputElement>('[role=combobox]')!.focus(),
+  );
+  await click('.place-tools button:nth-child(2)');
+  const region = host.querySelector(
+    'select[aria-label=Region]',
+  ) as HTMLSelectElement;
+  await act(() => {
+    region.value = 'Tokyo';
+    region.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('[role=option]');
+  expect(input('cityCode').value).toBe('JP-TYO');
+  await click('.room-ideas button');
+  expect(navigate.mock.calls.at(-1)?.[0]).toContain('roomTypes=DOUBLE_BED');
+  await click('.idea-tabs button:nth-child(2)');
+  await click('.idea-scene button');
+  expect(navigate.mock.calls.at(-1)?.[0]).toContain('JP-KYO');
+  expect(navigate.mock.calls.at(-1)?.[0]).not.toContain('roomTypes');
+});
+
+test('a failed page keeps its providers, shows a safe reference and retries the same cursor', async () => {
+  const page = (id: number) =>
+    Response.json({
+      items: [
+        {
+          providerName: 'Stay ' + id,
+          providerId: '01a1f640-bc00-7cf6-bcad-121d5cd7307' + id,
+          stockBasis: 'STAY_AVAILABILITY',
+          city: 'Tokyo',
+          country: 'JP',
+          cityCode: 'JP-TYO',
+          offeredRoomTypes: ['DOUBLE_BED'],
+          category: 'HOTEL',
+          totalAvailableRooms: 3,
+          startingPricePerNight: 40,
+        },
+      ],
+      hasMore: id === 1,
+      nextCursor: id === 1 ? 'page2' : null,
+    });
+  const request = vi
+    .mocked(fetch)
+    .mockResolvedValueOnce(page(1))
+    .mockResolvedValueOnce(
+      Response.json(
+        { traceId: 'request-1234', message: 'Internal exception' },
+        { status: 503 },
+      ),
+    )
+    .mockResolvedValueOnce(page(2));
+  await render(stay);
+  await click('.discovery-matches button');
+  expect(host.textContent).toContain('Stay 1');
+  expect(host.textContent).toContain('Reference: request-1234');
+  expect(host.textContent).not.toContain('Internal exception');
+  await click('.discovery-matches button');
+  expect(request.mock.calls[1]?.[0]).toBe(request.mock.calls[2]?.[0]);
+  expect(host.textContent).not.toContain('request-1234');
+  expect(host.querySelectorAll('.discovery-provider')).toHaveLength(2);
+});
+
+test('excess rooms focus the party control and can be corrected without losing dates', async () => {
+  await render(stay);
+  for (let i = 0; i < 3; i++) await click('[aria-label="Increase rooms"]');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(host.querySelector('.party-trigger'));
+  expect(host.textContent).toContain('one guest per room');
+  await click('[aria-label="Decrease rooms"]');
+  expect(host.textContent).not.toContain('one guest per room');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).toHaveBeenCalledWith(
+    stay.replace('roomQuantity=2', 'roomQuantity=4'),
+  );
+});
+
+test.each([
+  [
+    [{ field: 'cityCode', issue: 'ERR_INVALID_LOCATION' }],
+    'Choose a valid destination',
+  ],
+  [[{ field: 'cursor', issue: 'OTHER' }], 'Check your search criteria'],
+  [
+    [
+      { field: 'cursor', issue: 'ERR_INVALID_CURSOR' },
+      { field: 'cityCode', issue: 'ERR_INVALID_LOCATION' },
+    ],
+    'Choose a valid destination',
+  ],
+  [
+    [
+      { field: 'cursor', issue: 'ERR_INVALID_CURSOR' },
+      { field: 'q', issue: 'OTHER' },
+    ],
+    'Check your search criteria',
+  ],
+] as const)(
+  'keeps results after a validation error %o',
+  async (details, message) => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(providerPage('First', 'more'))
+      .mockResolvedValueOnce(
+        Response.json({ code: 'VALIDATION_FAILED', details }, { status: 400 }),
+      );
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('First');
+    expect(host.textContent).toContain(message);
+    expect(host.textContent).not.toContain('Start search again');
+  },
+);
+test.each(['3', new Date('2026-12-15T03:00:03Z').toUTCString()])(
+  'preserves the cursor until Retry-After %s',
+  async (value) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2026-12-15T03:00:00Z'));
+    const requests = vi
+      .mocked(fetch)
+      .mockResolvedValueOnce(providerPage('First', 'more'))
+      .mockResolvedValueOnce(
+        new Response(null, { status: 429, headers: { 'Retry-After': value } }),
+      )
+      .mockResolvedValueOnce(providerPage('Second', null));
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(host.textContent).toContain('First');
+    await click('.discovery-matches button');
+    expect(requests).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(host.textContent).toContain('Second');
+  },
+);
+
+test('a local catalogue card offers browsing without promising availability', async () => {
+  const page = await providerPage('First', null).json();
+  delete page.items[0].totalAvailableRooms;
+  Object.assign(page.items[0], { stockBasis: 'CATALOGUE', listedRoomCount: 2 });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(page));
+  await render('/search?city=Tokyo&country=JP&cityCode=JP-TYO');
+  expect(host.textContent).toContain('2 rooms listed');
+  expect(host.textContent).not.toContain('rooms available');
+  expect(host.querySelector('.provider-actions a')).not.toBeNull();
+});
+
+test.each([
+  ['Second', 'next'],
+  ['First', 'different'],
+])(
+  'a stalled 200 page keeps rows and offers a manual retry (%s)',
+  async (name, cursor) => {
+    const requests = vi
+      .mocked(fetch)
+      .mockResolvedValueOnce(providerPage('First', 'next'))
+      .mockResolvedValueOnce(providerPage(name!, cursor!))
+      .mockResolvedValueOnce(providerPage('Second', null));
+    await render(stay);
+    await click('.discovery-matches button');
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('First');
+    expect(host.textContent).not.toContain('Second');
+    expect(host.textContent).toContain('Retry loading more');
+    expect(host.textContent).not.toContain('Start search again');
+    await click('.discovery-matches button');
+    expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
+    expect(host.textContent).toContain('Second');
+  },
+);
