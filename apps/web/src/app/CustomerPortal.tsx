@@ -253,9 +253,7 @@ function SignedInPortal({
     );
   return (
     <TripsProvider service={bookings} sessionKey={login.sessionKey}>
-      {/* Refresh the membership clock without resetting a refused login. */}
       <ReviewPortal
-        key={JSON.stringify([login.premiumUntil])}
         login={login}
         bookings={bookings}
         refuse={refuse}
