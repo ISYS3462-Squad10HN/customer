@@ -1,0 +1,185 @@
+.date-launch {
+  display: grid;
+  align-content: center;
+  position: relative;
+  min-width: 0;
+  text-align: left;
+  padding: 0.5rem 0.65rem 0.5rem 2.9rem;
+  font: 600 0.82rem/1.5 var(--rs-font);
+  color: var(--rs-color-muted);
+  background: white;
+  border: 0;
+  border-right: 1px solid var(--line);
+  cursor: pointer;
+}
+.date-launch::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 0.65rem);
+  left: 0.95rem;
+  width: 1.3rem;
+  height: 1.3rem;
+  background: var(--rs-color-brand);
+  mask: url('./icons/calendar-days.svg') center/contain no-repeat;
+}
+.date-launch span {
+  color: var(--rs-color-ink);
+  font: 650 1rem/1.75 var(--rs-font);
+}
+.date-launch:hover {
+  background: #eff6f1;
+}
+.range-dialog {
+  width: min(27rem, 94vw);
+  max-width: none;
+  max-height: 94dvh;
+  box-sizing: border-box;
+  padding: clamp(0.75rem, 3vw, 1.5rem);
+  border: 0;
+  border-radius: 1.45rem;
+  background: white;
+  color: var(--rs-color-ink);
+  box-shadow: 0 28px 80px #06242236;
+  text-align: left;
+  overscroll-behavior: contain;
+  font: 400 1rem/1.4 var(--rs-font);
+}
+.range-dialog::backdrop {
+  background: #09262888;
+  backdrop-filter: blur(5px);
+}
+.range-top,
+.range-bottom,
+.month-nav,
+.range-pair {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  align-items: center;
+}
+.rs-stay .range-top h2 {
+  font: 400 clamp(1.7rem, 5vw, 2.2rem)/1.05 var(--display);
+  margin: 0;
+  letter-spacing: 0;
+}
+.range-pair {
+  margin: 1.25rem 0 0.65rem;
+}
+.range-pair button {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+  padding: 0.65rem;
+  border-radius: 0.85rem;
+  background: white;
+  border: 1px solid #c1cfca;
+  font: 500 0.8rem var(--rs-font);
+  color: var(--rs-color-muted);
+}
+.range-pair [aria-pressed='true'] {
+  background: #eff8f3;
+  border-color: var(--rs-color-brand);
+  box-shadow: inset 0 0 0 1px var(--rs-color-brand);
+}
+.range-pair strong {
+  display: block;
+  font-size: clamp(0.86rem, 3.8vw, 1.05rem);
+  color: var(--rs-color-ink);
+  margin-top: 0.2rem;
+}
+.range-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  row-gap: 0.22rem;
+}
+.range-grid small {
+  color: var(--rs-color-muted);
+  padding: 0.6rem 0;
+}
+.month-nav button,
+.range-grid button,
+.clear-range {
+  padding: 0;
+  background: white;
+  color: var(--rs-color-ink);
+  border: 0;
+  font: 550 0.95rem var(--rs-font);
+  border-radius: 0.7rem;
+  min-height: clamp(2.3rem, 10vw, 2.9rem);
+}
+.month-nav button {
+  font-size: 1.65rem;
+  width: 44px;
+}
+.range-dialog button:enabled {
+  cursor: pointer;
+}
+.range-dialog button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.range-grid [data-between] {
+  background: #dff1e9;
+  border-radius: 0;
+}
+.range-grid [aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}
+.range-grid button:enabled:hover,
+.month-nav button:enabled:hover {
+  background: #cce9df;
+}
+.range-grid button[aria-pressed='true']:enabled {
+  background: var(--rs-color-brand);
+  color: white;
+}
+.range-bottom {
+  border-top: 1px solid var(--line);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+.range-bottom > div {
+  display: grid;
+}
+.range-bottom .clear-range {
+  min-height: 2rem;
+  color: var(--rs-color-brand);
+  text-decoration: underline;
+  text-align: left;
+}
+.rs-stay .range-bottom .rs-button {
+  width: auto;
+}
+@media (max-width: 62rem) {
+  .date-launch {
+    min-height: 4rem;
+    border-top: 1px solid var(--line);
+  }
+  .date-launch:nth-child(3) {
+    border-right: 0;
+  }
+}
+@media (max-width: 40rem) {
+  .date-launch {
+    padding-left: 0.65rem;
+  }
+  .date-launch::before {
+    display: none;
+  }
+  .date-launch span {
+    font-size: 0.91rem;
+  }
+  .rs-stay .range-dialog .rs-button {
+    padding-inline: 0.7rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .range-grid button,
+  .range-pair button {
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+}

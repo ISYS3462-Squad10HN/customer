@@ -3,7 +3,16 @@ import {
   SuggestionHistory,
   type SuggestionSource,
 } from '../features/event-suggestions/SuggestionHistory';
-import { createContext, useContext } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ProviderRoomsPage } from '../features/discovery/ProviderRoomsPage';
 import { RoomDetailsPage } from '../features/discovery/RoomDetailsPage';
 import {
@@ -14,7 +23,20 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
-import { TripsProvider } from '../features/trips/pages/TripsProvider';
+import {
+  TripsProvider,
+  useTripsMemory,
+} from '../features/trips/pages/TripsProvider';
+import { bookingGroups } from '../features/trips/model/booking.types';
+import type { Booking } from '../features/trips/model/booking.types';
+import { BookingReadError } from '../features/trips/services/bookingService';
+import { ReviewEntryLink } from '../features/reviews/components';
+import { reviewPages } from '../features/reviews/pages';
+import { ReviewsProvider, useReviewRead } from '../features/reviews/runtime';
+import type {
+  EligibilitySource,
+  ReviewService,
+} from '../features/reviews/service';
 import {
   TripsListRoute,
   TripsOrderRoute,
@@ -25,21 +47,25 @@ import { followPortalLink } from './navigation';
 import type { PortalSession } from './routes';
 
 // A verified login supplies its own transport and current inbox snapshot.
-type Login = Extract<PortalSession, { status: 'signed-in' }> & {
+export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
   premiumUntil?: string | null;
+  reviews?: { service: ReviewService; eligibility: EligibilitySource };
 };
-type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
-const LoginContext = createContext<Login | null>(null);
+export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
+const LoginContext = createContext<(Login & { reviewRevision: number }) | null>(
+  null,
+);
 
 function Trips(props: PortalPageProps) {
   const login = useContext(LoginContext);
   return (
     login && (
       <TripsListRoute
+        key={login.reviewRevision}
         {...props}
         service={login.bookings}
         sessionKey={login.sessionKey}
@@ -53,11 +79,39 @@ function Order(props: PortalPageProps) {
   return (
     login && (
       <TripsOrderRoute
+        key={login.reviewRevision}
+        focusOnMount={login.reviewRevision === 0}
         {...props}
         service={login.bookings}
         sessionKey={login.sessionKey}
+        renderReviewEntry={
+          login.reviews
+            ? (booking) => <OrderReviewEntry booking={booking} />
+            : undefined
+        }
       />
     )
+  );
+}
+
+function OrderReviewEntry({ booking }: { booking: Booking }) {
+  const login = useContext(LoginContext)!;
+  const eligibility = login.reviews!.eligibility;
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      booking.reviewId
+        ? Promise.resolve('eligible' as const)
+        : eligibility(booking.bookingId, signal),
+    [eligibility, booking.bookingId, booking.reviewId],
+  );
+  const result = useReviewRead(load);
+  if (result.loading) return <p role="status">Checking review eligibility…</p>;
+  return (
+    <ReviewEntryLink
+      bookingId={booking.bookingId}
+      reviewId={booking.reviewId}
+      eligibility={result.error ? 'unavailable' : result.value!}
+    />
   );
 }
 
@@ -110,44 +164,169 @@ const pages: PortalPages = {
 export function CustomerPortal({
   session = { status: 'signed-out' },
   retrySession,
+  onUnauthorized,
 }: {
   session?: Session;
   retrySession?: () => void;
+  onUnauthorized?: () => void;
 }) {
-  if (session.status !== 'signed-in') {
+  if (session.status !== 'signed-in')
     return <App pages={pages} session={session} retrySession={retrySession} />;
-  }
-  // A new login or entitlement needs a fresh clock before any child loads data.
   return (
     <SignedInPortal
-      key={JSON.stringify([session.sessionKey, session.premiumUntil])}
-      session={session}
+      key={session.sessionKey}
+      login={session}
       retrySession={retrySession}
+      onUnauthorized={onUnauthorized}
     />
   );
 }
 
 function SignedInPortal({
-  session,
+  login,
+  retrySession,
+  onUnauthorized,
+}: {
+  login: Login;
+  retrySession?: () => void;
+  onUnauthorized?: () => void;
+}) {
+  const [expired, setExpired] = useState(false);
+  const alive = useRef(false);
+  const refused = useRef(false);
+  const notify = useRef(onUnauthorized);
+  const currentBookings = useRef(login.bookings);
+  useLayoutEffect(() => {
+    notify.current = onUnauthorized;
+    currentBookings.current = login.bookings;
+  }, [onUnauthorized, login.bookings]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const refuse = useCallback(() => {
+    if (!alive.current || refused.current) return;
+    refused.current = true;
+    setExpired(true);
+    try {
+      notify.current?.();
+    } catch {
+      /* The local privacy boundary still closes. */
+    }
+  }, []);
+  const bookings = useMemo<BookingService>(() => {
+    const source = login.bookings;
+    async function read<T>(signal: AbortSignal, operation: () => Promise<T>) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (
+          !signal.aborted &&
+          currentBookings.current === source &&
+          error instanceof BookingReadError &&
+          error.kind === 'unauthorized'
+        )
+          refuse();
+        throw error;
+      }
+    }
+    return {
+      list: (request) => read(request.signal, () => source.list(request)),
+      detail: (id, signal) => read(signal, () => source.detail(id, signal)),
+      ...(source.recent
+        ? {
+            recent: (signal: AbortSignal) =>
+              read(signal, () => source.recent!(signal)),
+          }
+        : {}),
+    };
+  }, [login.bookings, refuse]);
+  if (expired)
+    return (
+      <App
+        pages={pages}
+        session={{ status: 'signed-out' }}
+        retrySession={retrySession}
+      />
+    );
+  return (
+    <TripsProvider service={bookings} sessionKey={login.sessionKey}>
+      {/* Refresh the membership clock without resetting a refused login. */}
+      <ReviewPortal
+        key={JSON.stringify([login.premiumUntil])}
+        login={login}
+        bookings={bookings}
+        refuse={refuse}
+        retrySession={retrySession}
+      />
+    </TripsProvider>
+  );
+}
+
+const pagesWithReviews: PortalPages = { ...pages, ...reviewPages };
+function ReviewPortal({
+  login,
+  bookings,
+  refuse,
   retrySession,
 }: {
-  session: Login;
+  login: Login;
+  bookings: BookingService;
+  refuse: () => void;
   retrySession?: () => void;
 }) {
-  const end = Date.parse(session.premiumUntil ?? '');
+  const end = Date.parse(login.premiumUntil ?? '');
   const now = useMembershipTime(end);
-  // The browser can remove access, never grant it.
-  if (session.premium && session.premiumUntil !== undefined && !(now < end)) {
-    session = { ...session, premium: false };
+  if (login.premium && login.premiumUntil !== undefined && !(now < end)) {
+    login = { ...login, premium: false };
   }
+  const memory = useTripsMemory(bookings, login.sessionKey);
+  const [reviewRevision, refreshTrips] = useState(0);
+  const focus = useRef<{ target: HTMLElement; path: string } | null>(null);
+  const changed = useCallback(() => {
+    bookingGroups.forEach((group) => memory?.forget(group));
+    const path = location.pathname;
+    if (path === '/trips') memory?.forgetOpener();
+    if (
+      /^\/trips(?:\/[^/]+)?$/.test(path) &&
+      document.activeElement instanceof HTMLElement
+    )
+      focus.current = { target: document.activeElement, path };
+    refreshTrips((value) => value + 1);
+  }, [memory]);
+  useEffect(() => {
+    const before = focus.current;
+    focus.current = null;
+    if (!before || before.path !== location.pathname) return;
+    (before.target.isConnected
+      ? before.target
+      : document
+          .getElementById('portal-content')
+          ?.querySelector<HTMLElement>('h1')
+    )?.focus();
+  }, [reviewRevision]);
   const portal = (
-    <App pages={pages} session={session} retrySession={retrySession} />
-  );
-  return (
-    <LoginContext.Provider value={session}>
-      <TripsProvider service={session.bookings} sessionKey={session.sessionKey}>
-        {portal}
-      </TripsProvider>
+    <LoginContext.Provider value={{ ...login, bookings, reviewRevision }}>
+      <App
+        pages={login.reviews ? pagesWithReviews : pages}
+        session={login}
+        retrySession={retrySession}
+      />
     </LoginContext.Provider>
+  );
+  return login.reviews ? (
+    <ReviewsProvider
+      service={login.reviews.service}
+      eligibility={login.reviews.eligibility}
+      sessionKey={login.sessionKey}
+      onUnauthorized={refuse}
+      onReviewChanged={changed}
+    >
+      {portal}
+    </ReviewsProvider>
+  ) : (
+    portal
   );
 }

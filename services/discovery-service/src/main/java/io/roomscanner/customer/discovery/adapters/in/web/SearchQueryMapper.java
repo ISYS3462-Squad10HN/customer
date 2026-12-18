@@ -2,6 +2,8 @@ package io.roomscanner.customer.discovery.adapters.in.web;
 
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
@@ -54,20 +56,23 @@ public final class SearchQueryMapper {
             integer(params, "adults", 1, 30),
             integer(params, "children", 0, 30));
     String cursor = one(params, "cursor");
+    var query =
+        map(
+            one(params, "city"),
+            one(params, "country"),
+            one(params, "cityCode"),
+            one(params, "q"),
+            params.get("categories"),
+            params.get("roomTypes"),
+            params.get("amenities"),
+            integer(params, "limit", 1, 50),
+            stay,
+            cursor);
+    // Restarting pagination can only help once the other search criteria are valid.
     if (cursor != null && (cursor.isBlank() || cursor.length() > 1024)) {
-      throw new IllegalArgumentException("Invalid cursor");
+      throw new InvalidSelection(Reason.CURSOR);
     }
-    return map(
-        one(params, "city"),
-        one(params, "country"),
-        one(params, "cityCode"),
-        one(params, "q"),
-        params.get("categories"),
-        params.get("roomTypes"),
-        params.get("amenities"),
-        integer(params, "limit", 1, 50),
-        stay,
-        cursor);
+    return query;
   }
 
   private static String one(MultiValueMap<String, String> params, String name) {
@@ -98,14 +103,14 @@ public final class SearchQueryMapper {
       Stay stay,
       String cursor) {
     if (city == null || city.isBlank() || city.length() > 100) {
-      throw new IllegalArgumentException("Invalid city");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     if (country == null || !country.matches("[A-Z]{2}")) {
-      throw new IllegalArgumentException("Invalid country");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     if (cityCode != null
         && (!cityCode.matches("[A-Z]{2}-[A-Z]{3}") || !cityCode.startsWith(country + "-"))) {
-      throw new IllegalArgumentException("Invalid cityCode");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     if (q != null && q.length() > 100) {
       throw new IllegalArgumentException("Invalid q");

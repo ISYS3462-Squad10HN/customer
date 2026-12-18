@@ -1,3 +1,9 @@
+import {
+  resourceId,
+  failureInfo,
+  watchDiscovery,
+  type FailureInfo,
+} from './discoveryRequest';
 import { amenities, categories, roomTypes } from './searchCriteria';
 
 export type ProviderResult = {
@@ -6,6 +12,8 @@ export type ProviderResult = {
   amenities?: (typeof amenities)[number][];
   offeredRoomTypes?: (typeof roomTypes)[number][];
   city?: string;
+  country?: string;
+  cityCode?: string;
   category: (typeof categories)[number];
   startingPricePerNight: number;
   sourceSquadId?: string | null;
@@ -16,14 +24,17 @@ export type ProviderResult = {
 
 export type ProviderSearchOutcome =
   | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
-  | { kind: 'invalid' }
-  | { kind: 'unavailable' };
+  | ({ kind: 'invalid' } & FailureInfo)
+  | ({ kind: 'unavailable' } & FailureInfo);
 
 function isRoomCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isProvider(value: unknown): value is ProviderResult {
+function isProvider(
+  value: unknown,
+  params: URLSearchParams,
+): value is ProviderResult {
   if (typeof value !== 'object' || value === null) return false;
   const item = value as Partial<ProviderResult> & {
     totalAvailableRooms?: unknown;
@@ -41,15 +52,24 @@ function isProvider(value: unknown): value is ProviderResult {
       item.sourceSquadId === null ||
       typeof item.sourceSquadId === 'string') &&
     typeof item.providerId === 'string' &&
-    item.providerId.length > 0 &&
+    resourceId.test(item.providerId) &&
     typeof item.providerName === 'string' &&
-    (item.city === undefined || typeof item.city === 'string') &&
+    item.providerName.trim().length > 0 &&
+    typeof item.city === 'string' &&
+    item.city.trim().length > 0 &&
+    typeof item.country === 'string' &&
+    /^[A-Z]{2}$/.test(item.country) &&
+    typeof item.cityCode === 'string' &&
+    /^[A-Z]{2}-[A-Z]{3}$/.test(item.cityCode) &&
+    item.cityCode.startsWith(item.country + '-') &&
+    (['city', 'country', 'cityCode'] as const).every(
+      (key) => !params.has(key) || params.get(key) === item[key],
+    ) &&
     (item.amenities === undefined ||
       (Array.isArray(item.amenities) &&
         item.amenities.every((value) => amenities.includes(value)))) &&
-    (item.offeredRoomTypes === undefined ||
-      (Array.isArray(item.offeredRoomTypes) &&
-        item.offeredRoomTypes.every((value) => roomTypes.includes(value)))) &&
+    Array.isArray(item.offeredRoomTypes) &&
+    item.offeredRoomTypes.every((value) => roomTypes.includes(value)) &&
     categories.some((category) => category === item.category) &&
     typeof item.startingPricePerNight === 'number' &&
     Number.isFinite(item.startingPricePerNight) &&
@@ -70,8 +90,11 @@ export async function fetchProviderSearch(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
-    if (!response.ok) return { kind: 'unavailable' };
+    if (!response.ok)
+      return {
+        kind: response.status === 400 ? 'invalid' : 'unavailable',
+        ...(await failureInfo(response)),
+      };
     const body: unknown = await response.json();
     if (
       typeof body === 'object' &&
@@ -85,7 +108,9 @@ export async function fetchProviderSearch(
       body.hasMore === (body.nextCursor !== null) &&
       Array.isArray(body.items) &&
       (!body.hasMore || body.items.length > 0) &&
-      body.items.every(isProvider)
+      body.items.every((value): value is ProviderResult =>
+        isProvider(value, params),
+      )
     ) {
       return {
         kind: 'results',
@@ -104,9 +129,8 @@ export function watchProviderSearch(
   onResponse: (outcome: ProviderSearchOutcome) => void,
   cursor: string | null = null,
 ) {
-  const request = new AbortController();
-  void fetchProviderSearch(query, request.signal, cursor).then((response) => {
-    if (!request.signal.aborted) onResponse(response);
-  });
-  return () => request.abort();
+  return watchDiscovery<ProviderSearchOutcome>(
+    (signal) => fetchProviderSearch(query, signal, cursor),
+    onResponse,
+  );
 }

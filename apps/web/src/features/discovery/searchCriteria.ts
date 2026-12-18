@@ -55,7 +55,8 @@ export const stayKeys = [
 export type StayCriteria = Pick<
   SearchCriteria,
   'cityCode' | (typeof stayKeys)[number]
->;
+> &
+  Partial<Pick<SearchCriteria, 'roomTypes' | 'amenities' | 'q' | 'categories'>>;
 
 type InvalidField =
   (typeof singleValueKeys)[number] | 'roomTypes' | 'categories' | 'amenities';
