@@ -1,9 +1,9 @@
 package io.roomscanner.customer.identity.adapters.in.http;
 
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController.ApiError;
-import io.roomscanner.customer.identity.application.LocalSignIn;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
 import io.roomscanner.customer.identity.application.SignInFailure;
+import io.roomscanner.customer.identity.application.SignInPorts.LocalSignIn;
 import io.roomscanner.customer.identity.domain.FieldIssue;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import java.security.SecureRandom;

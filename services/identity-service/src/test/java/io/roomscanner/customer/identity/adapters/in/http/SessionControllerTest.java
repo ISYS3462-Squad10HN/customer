@@ -8,11 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import io.roomscanner.customer.identity.application.LocalSignIn;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
 import io.roomscanner.customer.identity.application.SignInFailure;
 import io.roomscanner.customer.identity.application.SignInPorts.IssuedToken;
+import io.roomscanner.customer.identity.application.SignInPorts.LocalSignIn;
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
 import java.time.Duration;
 import java.util.ArrayList;

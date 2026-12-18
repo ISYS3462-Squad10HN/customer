@@ -5,6 +5,7 @@ import io.roomscanner.customer.identity.application.SignInPorts.AccessTokens;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStores;
 import io.roomscanner.customer.identity.application.SignInPorts.Credentials;
 import io.roomscanner.customer.identity.application.SignInPorts.IssuedToken;
+import io.roomscanner.customer.identity.application.SignInPorts.LocalSignIn;
 import io.roomscanner.customer.identity.application.SignInPorts.LoginAttempts;
 import io.roomscanner.customer.identity.application.SignInPorts.PasswordVerifier;
 import io.roomscanner.customer.identity.application.SignInPorts.Route;

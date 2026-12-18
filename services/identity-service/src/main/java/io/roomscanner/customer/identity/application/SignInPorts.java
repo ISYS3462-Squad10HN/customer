@@ -12,6 +12,15 @@ import java.util.UUID;
 public final class SignInPorts {
   private SignInPorts() {}
 
+  /** Inbound port for password sign-in, implemented by {@link LocalSignInService}. */
+  @FunctionalInterface
+  public interface LocalSignIn {
+    /**
+     * @throws SignInFailure REJECTED (401), NOT_ACTIVATED (403), LOCKED (423) or UNAVAILABLE (503)
+     */
+    LocalSignInService.SignedIn signIn(LocalSignInService.SignInRequest request);
+  }
+
   /** Where an account lives. A route is never proof of identity (CP-LOGIN-U04). */
   public record Route(UUID customerId, ShardId shard) {}
 
