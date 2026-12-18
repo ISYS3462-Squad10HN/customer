@@ -4,6 +4,10 @@ Use the [repository and documentation standards](docs/Repository-Standards.md) a
 
 For implementation work, also follow the [M2 engineering standard](docs/M2-Engineering-Standard.md).
 
+## Before coding
+
+Use the [assignment-first workflow](docs/M2-Agent-Workflow.md) and [agent routing](AGENTS.md) for human and assisted changes. Start with the requirement, current operation and decision record. Confirm the owner and reviewer, then reconcile the issue links and board. For browser changes include the [web evidence](docs/M2-Agent-Workflow.md#browser-and-design-review). Keep reviewer requests separate from actual approvals.
+
 ## Task lifecycle (board ↔ code)
 
 1. Tasks are created from the **Task** issue template — every task carries an assignee, deadline, effort estimate and Definition-of-Done checklist (TW-S03, TW-U01).
