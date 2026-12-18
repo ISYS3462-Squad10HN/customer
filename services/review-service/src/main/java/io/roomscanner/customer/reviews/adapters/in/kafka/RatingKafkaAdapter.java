@@ -64,8 +64,9 @@ public final class RatingKafkaAdapter {
         return Optional.empty();
       UUID.fromString(correlation);
       String key = header(record.headers(), "idempotencyKey");
-      if (key.length() < 16
-          || key.length() > 128
+      int keyLength = key.codePointCount(0, key.length());
+      if (keyLength < 16
+          || keyLength > 128
           || !REPLY_TOPIC.equals(header(record.headers(), "replyTo"))) return Optional.empty();
       OffsetDateTime.parse(header(record.headers(), "sentAt"));
     } catch (Exception invalidHeader) {
@@ -118,7 +119,10 @@ public final class RatingKafkaAdapter {
     var ids = new ArrayList<String>();
     for (var id : body.path("providerIds")) {
       if (!id.isString()) throw new IllegalArgumentException();
-      ids.add(id.asString());
+      String providerId = id.asString();
+      if (providerId.codePointCount(0, providerId.length()) > 64)
+        throw new IllegalArgumentException();
+      ids.add(providerId);
     }
     ProviderRatingService.validate(ids);
     if (!ids.getFirst().equals(record.key())) throw new IllegalArgumentException();

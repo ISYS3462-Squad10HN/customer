@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import io.roomscanner.customer.reviews.application.ProviderRatingService;
+import io.roomscanner.customer.reviews.application.RatingCalculator;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.domain.*;
 import java.nio.charset.StandardCharsets;
@@ -81,6 +82,51 @@ class RatingKafkaAdapterTest {
         .add("replyTo", RatingKafkaAdapter.REPLY_TOPIC.getBytes(StandardCharsets.UTF_8));
     record.headers().add("sentAt", "2026-12-01T09:00:00Z".getBytes(StandardCharsets.UTF_8));
     return record;
+  }
+
+  @Test
+  void validatesOpaqueProviderIdLengthInUnicodeCodePoints() {
+    var service = mock(ProviderRatingService.class);
+    var adapter = new RatingKafkaAdapter(service);
+    var id = "𠀀".repeat(64);
+    var acceptedIds = List.of("prv-A", id);
+    var calculator = new RatingCalculator();
+    when(service.statistics(acceptedIds))
+        .thenReturn(
+            List.of(calculator.calculate("prv-A", List.of()), calculator.calculate(id, List.of())));
+    var overlong =
+        request(json.writeValueAsString(Map.of("providerIds", List.of("prv-A", id + "A"))));
+    var reply = adapter.reply(overlong).orElseThrow();
+    var failure = json.readTree(reply.value());
+    assertEquals("ERR_INVALID_REQUEST", failure.path("error").path("errorCode").asString());
+    assertEquals(0, failure.path("providers").size());
+    assertEquals(overlong.key(), reply.key());
+    assertEquals(
+        CORRELATION,
+        new String(reply.headers().lastHeader("correlationId").value(), StandardCharsets.UTF_8));
+    verifyNoInteractions(service);
+
+    var valid = request(json.writeValueAsString(Map.of("providerIds", acceptedIds)));
+    var success = json.readTree(adapter.reply(valid).orElseThrow().value());
+    assertEquals("SUCCESS", success.path("status").asString());
+    assertEquals(id, success.path("providers").get(1).path("providerId").asString());
+    verify(service).statistics(acceptedIds);
+  }
+
+  @Test
+  void validatesIdempotencyKeyLengthInUnicodeCodePoints() {
+    var service = mock(ProviderRatingService.class);
+    var adapter = new RatingKafkaAdapter(service);
+    var request = request("{\"providerIds\":[\"prv-A\"]}");
+    request.headers().remove("idempotencyKey");
+    request.headers().add("idempotencyKey", "𠀀".repeat(15).getBytes(StandardCharsets.UTF_8));
+    assertTrue(adapter.reply(request).isEmpty());
+    verifyNoInteractions(service);
+
+    request.headers().remove("idempotencyKey");
+    request.headers().add("idempotencyKey", "𠀀".repeat(128).getBytes(StandardCharsets.UTF_8));
+    assertTrue(adapter.reply(request).isPresent());
+    verify(service).statistics(List.of("prv-A"));
   }
 
   @Test
