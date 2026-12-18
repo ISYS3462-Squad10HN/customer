@@ -43,6 +43,8 @@ export function ReviewLink({
 export const failureMessages: Record<FailureKind, string> = {
   unauthorized: 'Sign in again to view your reviews.',
   'not-found': 'This review is not available to your account.',
+  'too-large':
+    'This review is too large to send. Your draft is still here. Shorten the comment and try again.',
   validation:
     'The review was not accepted. Check your scores, feedback and booking eligibility. Your draft is retained.',
   'not-yet-allowed':

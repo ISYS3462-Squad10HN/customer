@@ -20,6 +20,7 @@ export type FailureKind =
   | 'unauthorized'
   | 'not-found'
   | 'validation'
+  | 'too-large'
   | 'not-yet-allowed'
   | 'conflict'
   | 'unavailable'
@@ -278,6 +279,11 @@ export function createReviewService(
             if (controller.signal.aborted) throw new ReviewFailure('uncertain');
             throw refusal;
           }
+          if (
+            response.status === 413 &&
+            (method === 'POST' || method === 'PATCH')
+          )
+            throw new ReviewFailure('too-large');
           const error = (
             {
               401: 'unauthorized',

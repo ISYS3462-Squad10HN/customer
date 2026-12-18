@@ -36,6 +36,18 @@ class ApiGatewayApplicationTest {
     assertThat(response.statusCode()).isEqualTo(404);
   }
 
+  @Test
+  void reviewGuardDoesNotEnableReviewWrites() throws Exception {
+    var request =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/reviews"))
+            .timeout(Duration.ofSeconds(5))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("{}"))
+            .build();
+    assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(404);
+  }
+
   private HttpResponse<String> get(String path) throws Exception {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
