@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { afterSignIn, signInHref } from '../../app/routes';
 import { RoomDetailFeedback, RoomDetailsPage } from './RoomDetailsPage';
 import {
+  matchesPreferences,
   fetchRoomDetail,
   parseRoomDetailHref,
   roomDetailApiUrl,
@@ -104,8 +105,8 @@ test('correlates the response with the selected room ID', async () => {
 test('loads the provider name independently from the exact room and cancels both requests on exit', async () => {
   const provider = {
     providerId,
-    providerName: 'Tokyo A Hotel',
     category: 'HOTEL',
+    providerName: 'Tokyo A Hotel',
     rooms: [],
   };
   const fetch = vi
@@ -249,4 +250,101 @@ test('an unavailable room cannot start checkout from its detail page', () => {
     render({ kind: 'detail', room: { ...room, availableQuantity: 2 } }),
   ).not.toContain('Continue to checkout');
   expect(render({ kind: 'unavailable' })).not.toContain('Continue to checkout');
+});
+
+test('preferences survive a fresh link and stay out of lookup and checkout', () => {
+  const href = roomDetailHref(providerId, roomId, {
+    ...stay,
+    q: 'Tokyo A',
+    categories: ['HOTEL'],
+    roomTypes: ['SINGLE_TWIN_BED'],
+    amenities: ['KITCHEN'],
+  })!;
+  const selection = parseRoomDetailHref(href)!;
+  expect(selection.criteria).toMatchObject({
+    q: 'Tokyo A',
+    categories: ['HOTEL'],
+  });
+  expect(selection.criteria.roomTypes).toEqual(['SINGLE_TWIN_BED']);
+  expect(
+    matchesPreferences(
+      { ...room, stockBasis: 'STAY_AVAILABILITY', availableQuantity: 3 },
+      selection.criteria,
+    ),
+  ).toBe(true);
+  expect(
+    matchesPreferences(
+      { ...room, stockBasis: 'STAY_AVAILABILITY', availableQuantity: 2 },
+      selection.criteria,
+    ),
+  ).toBe(false);
+  expect(
+    matchesPreferences(
+      {
+        ...room,
+        stockBasis: 'STAY_AVAILABILITY',
+        availableQuantity: 3,
+        amenities: ['FREE_WIFI'],
+      },
+      selection.criteria,
+    ),
+  ).toBe(false);
+  expect(roomDetailApiUrl(providerId, roomId, selection.criteria)).toBe(api);
+  expect(roomCheckoutHref(selection)).not.toMatch(
+    /roomTypes|amenities|categories|q=/,
+  );
+});
+
+test('branch IDs stay local to room navigation, malformed and repeated IDs are rejected', () => {
+  const href = roomDetailHref(providerId, roomId, stay, roomId)!;
+  const selection = parseRoomDetailHref(href)!;
+  expect(selection.branchId).toBe(roomId);
+  expect(roomCheckoutHref(selection)).not.toContain('branchId');
+  expect(parseRoomDetailHref(href + '&branchId=' + roomId)).toBeUndefined();
+  expect(
+    parseRoomDetailHref(href.replace('branchId=' + roomId, 'branchId=bad')),
+  ).toBeUndefined();
+  expect(roomDetailHref(providerId, roomId, stay, 'bad')).toBeUndefined();
+});
+
+const premium = {
+  policyId: 'summer',
+  packageName: 'Summer',
+  discountPercentage: 15,
+  eligibleMembership: 'PREMIUM',
+};
+test.each([
+  { images: undefined },
+  { branchAddress: null },
+  { branchId: 'invalid' },
+  { images: [' https://cdn.roomscanner.local/rooms/test.jpg '] },
+  { images: ['rooms/twin.jpg'] },
+  { pricePerNight: 12.345 },
+  { discountPolicy: undefined },
+  { discountPolicy: {} },
+  { discountPolicy: { ...premium, discountPercentage: 101 } },
+  { discountPolicy: { ...premium, eligibleMembership: 'STANDARD' } },
+  { listedQuantity: 1 },
+  { providerId: roomId },
+  {
+    stockBasis: 'CATALOGUE',
+    listedQuantity: 1,
+    availableQuantity: undefined,
+    discountPolicy: premium,
+  },
+])('rejects an inconsistent room %o', async (bad) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(Response.json({ ...room, ...bad })),
+  );
+  expect(
+    await fetchRoomDetail(api, roomId, new AbortController().signal),
+  ).toEqual({ kind: 'unavailable' });
+});
+test('accepts a complete dated premium policy and preserves whole cents', async () => {
+  const reply = { ...room, pricePerNight: 12.34, discountPolicy: premium };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(reply)));
+  expect(
+    await fetchRoomDetail(api, roomId, new AbortController().signal),
+  ).toEqual({ kind: 'detail', room: reply });
 });

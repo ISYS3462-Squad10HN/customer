@@ -1,3 +1,9 @@
+import {
+  resourceId as roomResourceId,
+  watchDiscovery,
+  failureInfo,
+  type FailureInfo,
+} from './discoveryRequest';
 import { marketFor } from './destinations';
 import {
   amenities,
@@ -6,9 +12,7 @@ import {
   roomTypes,
   stayKeys,
 } from './searchCriteria';
-import type { StayCriteria } from './searchCriteria';
-
-const roomResourceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+import type { SearchCriteria, StayCriteria } from './searchCriteria';
 
 const lookupKeys = [
   'cityCode',
@@ -17,32 +21,42 @@ const lookupKeys = [
   'roomQuantity',
 ] as const;
 
-function stayParams(stay: StayCriteria) {
+function stayParams(stay: StayCriteria, includePreferences = false) {
   const params = new URLSearchParams({ cityCode: stay.cityCode });
   for (const key of stayKeys) {
     if (stay[key] !== undefined) params.set(key, String(stay[key]));
   }
+  if (includePreferences && stay.q) params.set('q', stay.q);
+  if (includePreferences)
+    for (const key of ['roomTypes', 'categories', 'amenities'] as const) {
+      for (const option of stay[key] ?? []) params.append(key, option);
+    }
   return params;
 }
 
 export function providerRoomsHref(providerId: string, stay: StayCriteria) {
   if (!roomResourceId.test(providerId)) return;
-  return `/providers/${providerId}/rooms?${stayParams(stay)}`;
+  return `/providers/${providerId}/rooms?${stayParams(stay, true)}`;
 }
 
 export function roomDetailHref(
   providerId: string,
   roomId: string,
   stay: StayCriteria,
+  branchId?: string,
 ) {
+  if (branchId !== undefined && !roomResourceId.test(branchId)) return;
   if (!roomResourceId.test(providerId) || !roomResourceId.test(roomId)) return;
-  return `/providers/${providerId}/rooms/${roomId}?${stayParams(stay)}`;
+  const params = stayParams(stay, true);
+  if (branchId) params.set('branchId', branchId);
+  return `/providers/${providerId}/rooms/${roomId}?${params}`;
 }
 
 export function parseRoomListHref(href: string) {
   const url = new URL(href, 'https://roomscanner.invalid');
   const providerId = /^\/providers\/([^/]+)\/rooms\/?$/.exec(url.pathname)?.[1];
   if (!providerId || !roomResourceId.test(providerId)) return;
+  if (url.searchParams.has('branchId')) return;
   const criteria = parseRoomStay(url.searchParams);
   return criteria ? { providerId, criteria } : undefined;
 }
@@ -59,7 +73,12 @@ export function parseRoomDetailHref(href: string) {
   )
     return;
   const criteria = parseRoomStay(url.searchParams);
-  return criteria ? { providerId, roomId, criteria } : undefined;
+  const ids = url.searchParams.getAll('branchId');
+  if (ids.length > 1 || (ids.length === 1 && !roomResourceId.test(ids[0]!)))
+    return;
+  return criteria
+    ? { providerId, roomId, criteria, branchId: ids[0] }
+    : undefined;
 }
 
 function parseRoomStay(search: URLSearchParams) {
@@ -71,7 +90,13 @@ function parseRoomStay(search: URLSearchParams) {
     country: market.country,
     cityCode: market.cityCode,
   });
-  for (const key of stayKeys) {
+  for (const key of [
+    ...stayKeys,
+    'q',
+    'categories',
+    'roomTypes',
+    'amenities',
+  ]) {
     for (const value of search.getAll(key)) params.append(key, value);
   }
   const parsed = parseSearchCriteria(params);
@@ -81,13 +106,8 @@ function parseRoomStay(search: URLSearchParams) {
 export type Room = {
   roomId: string;
   roomName: string;
-  images: string[];
-  discountPolicy: null | {
-    policyId: string;
-    packageName: string;
-    discountPercentage: number;
-    eligibleMembership: 'PREMIUM';
-  };
+  images?: string[];
+  discountPolicy?: unknown;
   branchId?: string;
   branchAddress?: string;
   roomType: (typeof roomTypes)[number];
@@ -98,37 +118,41 @@ export type Room = {
   | { stockBasis: 'CATALOGUE'; listedQuantity: number }
 );
 
-type RoomFailure = { kind: 'invalid' | 'missing' | 'unavailable' };
+export function matchesPreferences(room: Room, criteria: SearchCriteria) {
+  return (
+    (criteria.roomTypes.length > 0 || criteria.amenities.length > 0) &&
+    (!criteria.roomTypes.length ||
+      criteria.roomTypes.includes(room.roomType)) &&
+    criteria.amenities.every((value) => room.amenities.includes(value)) &&
+    (room.stockBasis === 'STAY_AVAILABILITY'
+      ? room.availableQuantity
+      : room.listedQuantity) >= (criteria.roomQuantity ?? 1)
+  );
+}
+
+type RoomFailure = {
+  kind: 'invalid' | 'missing' | 'unavailable';
+} & FailureInfo;
 export type RoomListOutcome =
   { kind: 'results'; providerName: string; rooms: Room[] } | RoomFailure;
-export type RoomDetailOutcome = { kind: 'detail'; room: Room } | RoomFailure;
+export type RoomDetailOutcome =
+  { kind: 'branchChanged' } | { kind: 'detail'; room: Room } | RoomFailure;
 
 function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isImage(value: unknown): value is string {
-  if (typeof value !== 'string' || value.trim() !== value) return false;
-  try {
-    new URL(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isDiscount(value: unknown): boolean {
+function validPolicy(value: unknown) {
   if (value === null) return true;
-  if (typeof value !== 'object') return false;
-  const policy = value as Partial<NonNullable<Room['discountPolicy']>>;
+  if (!value || typeof value !== 'object') return false;
+  const p = value as Record<string, unknown>;
   return (
-    typeof policy.policyId === 'string' &&
-    typeof policy.packageName === 'string' &&
-    typeof policy.discountPercentage === 'number' &&
-    Number.isFinite(policy.discountPercentage) &&
-    policy.discountPercentage > 0 &&
-    policy.discountPercentage <= 100 &&
-    policy.eligibleMembership === 'PREMIUM'
+    typeof p.policyId === 'string' &&
+    typeof p.packageName === 'string' &&
+    p.eligibleMembership === 'PREMIUM' &&
+    typeof p.discountPercentage === 'number' &&
+    p.discountPercentage > 0 &&
+    p.discountPercentage <= 100
   );
 }
 
@@ -142,46 +166,37 @@ function isRoom(value: unknown): value is Room {
     typeof room.roomId === 'string' &&
     roomResourceId.test(room.roomId) &&
     typeof room.roomName === 'string' &&
+    room.roomName.trim().length > 0 &&
     (room.branchId === undefined ||
       (typeof room.branchId === 'string' &&
         roomResourceId.test(room.branchId))) &&
     (room.branchAddress === undefined ||
       typeof room.branchAddress === 'string') &&
     Array.isArray(room.images) &&
-    room.images.every(isImage) &&
-    isDiscount(room.discountPolicy) &&
+    room.images.every(
+      (image) =>
+        typeof image === 'string' &&
+        image.trim() === image &&
+        URL.canParse(image),
+    ) &&
     roomTypes.some((type) => type === room.roomType) &&
     typeof room.pricePerNight === 'number' &&
     Number.isFinite(room.pricePerNight) &&
     room.pricePerNight >= 0 &&
+    Number(room.pricePerNight.toFixed(2)) === room.pricePerNight &&
     Array.isArray(room.amenities) &&
     room.amenities.every((value) =>
       amenities.some((amenity) => amenity === value),
     ) &&
     (room.stockBasis === 'STAY_AVAILABILITY'
-      ? isQuantity(room.availableQuantity) && !('listedQuantity' in room)
+      ? !('listedQuantity' in room) &&
+        validPolicy(room.discountPolicy) &&
+        isQuantity(room.availableQuantity)
       : room.stockBasis === 'CATALOGUE' &&
-        isQuantity(room.listedQuantity) &&
         !('availableQuantity' in room) &&
-        room.discountPolicy === null)
+        room.discountPolicy === null &&
+        isQuantity(room.listedQuantity))
   );
-}
-
-function consistentRooms(rooms: Room[]): boolean {
-  const ids = new Set<string>();
-  const addresses = new Map<string, string>();
-  for (const room of rooms) {
-    const id = room.roomId.toLowerCase();
-    if (ids.has(id)) return false;
-    ids.add(id);
-    if (room.branchId !== undefined && room.branchAddress !== undefined) {
-      const branch = room.branchId.toLowerCase();
-      if (addresses.has(branch) && addresses.get(branch) !== room.branchAddress)
-        return false;
-      addresses.set(branch, room.branchAddress);
-    }
-  }
-  return true;
 }
 
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
@@ -222,14 +237,32 @@ async function fetchRoomResource<T>(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return { kind: 'invalid' };
-    if (response.status === 404) return { kind: 'missing' };
-    if (!response.ok) return { kind: 'unavailable' };
-
+    if (!response.ok)
+      return {
+        kind:
+          response.status === 400
+            ? 'invalid'
+            : response.status === 404
+              ? 'missing'
+              : 'unavailable',
+        ...(await failureInfo(response)),
+      };
     return read(await response.json()) ?? { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
   }
+}
+
+function consistentBranches(rooms: Room[]) {
+  const addresses = new Map<string, string>();
+  for (const room of rooms) {
+    const id = room.branchId?.toLowerCase();
+    const address = room.branchAddress?.trim();
+    if (!id || !address) continue;
+    if (addresses.has(id) && addresses.get(id) !== address) return false;
+    addresses.set(id, address);
+  }
+  return true;
 }
 
 export function fetchRoomList(
@@ -246,12 +279,15 @@ export function fetchRoomList(
       body.providerId.toLowerCase() === providerId.toLowerCase() &&
       'providerName' in body &&
       typeof body.providerName === 'string' &&
+      body.providerName.trim() !== '' &&
       'category' in body &&
-      categories.some((category) => category === body.category) &&
+      categories.some((c) => c === body.category) &&
       'rooms' in body &&
       Array.isArray(body.rooms) &&
       body.rooms.every(isRoom) &&
-      consistentRooms(body.rooms)
+      consistentBranches(body.rooms) &&
+      new Set(body.rooms.map((room) => room.roomId.toLowerCase())).size ===
+        body.rooms.length
     ) {
       return {
         kind: 'results' as const,
@@ -269,21 +305,14 @@ export function fetchRoomDetail(
   signal: AbortSignal,
 ): Promise<RoomDetailOutcome> {
   return fetchRoomResource(url, signal, (body) =>
-    isRoom(body) && body.roomId.toLowerCase() === roomId.toLowerCase()
+    isRoom(body) &&
+    (!('providerId' in body) ||
+      (typeof body.providerId === 'string' &&
+        body.providerId.toLowerCase() === url.split('/')[3]?.toLowerCase())) &&
+    body.roomId.toLowerCase() === roomId.toLowerCase()
       ? { kind: 'detail', room: body }
       : undefined,
   );
-}
-
-export function watchRoomResource<T>(
-  load: (signal: AbortSignal) => Promise<T>,
-  onResponse: (outcome: T) => void,
-) {
-  const request = new AbortController();
-  void load(request.signal).then((outcome) => {
-    if (!request.signal.aborted) onResponse(outcome);
-  });
-  return () => request.abort();
 }
 
 export function watchRoomList(
@@ -291,7 +320,7 @@ export function watchRoomList(
   providerId: string,
   onResponse: (outcome: RoomListOutcome) => void,
 ) {
-  return watchRoomResource(
+  return watchDiscovery(
     (signal) => fetchRoomList(url, providerId, signal),
     onResponse,
   );
@@ -323,18 +352,28 @@ export function roomCheckoutHref({
 }
 
 export function watchRoomSelection(
-  { providerId, roomId, criteria }: RoomSelection,
+  { providerId, roomId, criteria, branchId }: RoomSelection,
   onDetail: (outcome: RoomDetailOutcome) => void,
   onProviderName: (name: string) => void,
 ) {
-  const stopDetail = watchRoomResource(
+  const stopDetail = watchDiscovery(
     (signal) =>
       fetchRoomDetail(
         roomDetailApiUrl(providerId, roomId, criteria),
         roomId,
         signal,
       ),
-    onDetail,
+    (outcome) => {
+      if (
+        outcome.kind === 'detail' &&
+        branchId &&
+        outcome.room.branchId?.toLowerCase() !== branchId.toLowerCase()
+      ) {
+        onDetail({ kind: 'branchChanged' });
+        return;
+      }
+      onDetail(outcome);
+    },
   );
   const providerUrl = roomListApiUrl(providerId, {
     cityCode: criteria.cityCode,

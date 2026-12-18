@@ -11,8 +11,8 @@ const listPath = '/providers/' + providerId + '/rooms';
 const query = '?cityCode=JP-TYO';
 const provider = {
   providerId,
-  providerName: 'Tokyo B Hotel',
   category: 'HOTEL',
+  providerName: 'Tokyo B Hotel',
   rooms: [],
 };
 const room = {

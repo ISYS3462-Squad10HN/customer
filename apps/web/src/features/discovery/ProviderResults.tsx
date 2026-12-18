@@ -1,3 +1,4 @@
+import { recoveryHint } from './discoveryRequest';
 import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
@@ -35,7 +36,7 @@ const gardenHotels = new Set([
   'KR-CJU',
 ]);
 
-function ProviderPhoto({
+export function ProviderPhoto({
   provider,
   cityCode,
   eager,
@@ -62,8 +63,10 @@ function ProviderPhoto({
     RESORT: 'stay-4',
   };
   const file =
-    cityCode === 'JP-TYO' ? 'stay-' + index : samples[provider.category];
-  if (cityCode === 'JP-TYO' && (!index || index > 12)) return null;
+    cityCode === 'JP-TYO' && index > 0 && index <= 12
+      ? 'stay-' + index
+      : samples[provider.category];
+
   return (
     <div className="property-photo">
       <img
@@ -109,6 +112,30 @@ export function ProviderSearchFeedback({
   stay: StayCriteria;
   loadingMore?: boolean;
 }) {
+  const failure =
+    state.kind === 'results'
+      ? state.pageFailure
+      : state.kind === 'loading'
+        ? undefined
+        : state;
+  const deadline = failure?.retryAt;
+  const [now, setNow] = useState(() => Date.now());
+  const limited = deadline !== undefined && deadline > now;
+  useEffect(() => {
+    if (!limited) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(2147483647, Math.max(0, deadline - Date.now())),
+    );
+    return () => clearTimeout(timer);
+  }, [deadline, limited, now]);
+  const invalidMessage =
+    failure?.invalidField === 'cityCode'
+      ? 'Choose a valid destination and search again.'
+      : 'Check your search criteria and try again.';
+  const retryHint = limited
+    ? ' Too many requests. You can retry once the button is available.'
+    : '';
   const retrying = useRef(false);
   const firstNewHeading = useRef<HTMLHeadingElement>(null);
   const resultsStatus = useRef<HTMLParagraphElement>(null);
@@ -175,7 +202,8 @@ export function ProviderSearchFeedback({
         className="rs-status rs-status--error"
         role="alert"
       >
-        Check your search criteria and try again.
+        {invalidMessage}
+        {recoveryHint(state)}
       </p>
     );
   }
@@ -188,9 +216,15 @@ export function ProviderSearchFeedback({
           className="rs-status rs-status--error"
           role="alert"
         >
-          Could not load rooms right now.
+          Could not load rooms right now.{retryHint}
+          {recoveryHint(state)}
         </p>
-        <button className="rs-button" type="button" onClick={restart}>
+        <button
+          className="rs-button"
+          type="button"
+          onClick={restart}
+          disabled={limited}
+        >
           Retry search
         </button>
       </div>
@@ -269,23 +303,47 @@ export function ProviderSearchFeedback({
                 <strong>{prices.format(provider.startingPricePerNight)}</strong>{' '}
                 per night
               </p>
-              {stay.checkInDate && (
-                <p>
-                  {provider.totalAvailableRooms}{' '}
-                  {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
-                  available
-                </p>
+              {provider.stockBasis === 'CATALOGUE' ? (
+                <>
+                  <p>
+                    {provider.listedRoomCount}{' '}
+                    {provider.listedRoomCount === 1 ? 'room' : 'rooms'} listed.{' '}
+                    {provider.sourceSquadId != null
+                      ? 'Booking for shared listings is not available here yet.'
+                      : 'Choose dates to check availability.'}
+                  </p>
+                  {provider.sourceSquadId == null && (
+                    <div className="provider-actions">
+                      <RoomListLink provider={provider} stay={stay} />
+                      <StayDates
+                        stay={stay}
+                        providerId={provider.providerId}
+                        name={provider.providerName}
+                      />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {stay.checkInDate && (
+                    <p>
+                      {provider.totalAvailableRooms}{' '}
+                      {provider.totalAvailableRooms === 1 ? 'room' : 'rooms'}{' '}
+                      available
+                    </p>
+                  )}
+                  <div className="provider-actions">
+                    <RoomListLink provider={provider} stay={stay} />
+                    {!stay.checkInDate && (
+                      <StayDates
+                        stay={stay}
+                        providerId={provider.providerId}
+                        name={provider.providerName}
+                      />
+                    )}
+                  </div>
+                </>
               )}
-              <div className="provider-actions">
-                <RoomListLink provider={provider} stay={stay} />
-                {!stay.checkInDate && (
-                  <StayDates
-                    stay={stay}
-                    providerId={provider.providerId}
-                    name={provider.providerName}
-                  />
-                )}
-              </div>
             </div>
           </li>
         ))}
@@ -294,24 +352,37 @@ export function ProviderSearchFeedback({
         <div className="discovery-search-error">
           <p className="rs-status rs-status--error" role="alert">
             These results can no longer be continued.
+            {state.pageFailure && recoveryHint(state.pageFailure)}
           </p>
-          <button className="rs-button" type="button" onClick={restart}>
+          <button
+            className="rs-button"
+            type="button"
+            onClick={restart}
+            disabled={limited}
+          >
             Start search again
           </button>
         </div>
+      ) : state.pageFailure?.kind === 'invalid' ? (
+        <p role="alert">
+          {invalidMessage}
+          {recoveryHint(state.pageFailure)}
+        </p>
       ) : (
         state.nextCursor !== null && (
           <div className="discovery-search-error">
             {state.continuation === 'failed' && (
               <p className="rs-status rs-status--error" role="alert">
-                Could not load more rooms.
+                Could not load more rooms.{retryHint}
+                {state.pageFailure && recoveryHint(state.pageFailure)}
               </p>
             )}
             {loadingMore && <p role="status">Loading more providers…</p>}
             <button
               className="rs-button"
               type="button"
-              aria-disabled={loadingMore || undefined}
+              disabled={limited}
+              aria-disabled={loadingMore || limited || undefined}
               onClick={loadMore}
             >
               {state.continuation === 'failed'
