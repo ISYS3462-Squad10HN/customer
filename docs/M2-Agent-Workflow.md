@@ -13,6 +13,8 @@ Run these steps in order, even if the issue says a decision is settled. A local 
 5. **Links.** Connect the requirement, decision, task, affected PRs and evidence in both directions. Start a line with `Related #123` for an open task in this repository. Qualify external references with the repository. Use a closing link only when merging completes every condition and check the Development sidebar.
 6. **Board and labels.** Compare [Project 4](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) with the issue and PR. Check stage, status, milestone, deadline, effort, cycle, reviewer and labels. Count each executable task once. Keep a planning target distinct from an owner commitment. Never advance a task based on a PR merge alone.
 
+The checker looks for checklist items under Definition of Done. On older issues without that heading, it uses a checkbox anywhere in the body as a heuristic. Read each item before marking it complete. After a merge, verify the PR and linked task checklists against the evidence, record the merge revision, then reconcile labels and Project 4. Keep unverified staging, deployment and partner checks open. With merge authorization, complete eligible Dependabot merges after checking the current approval, CI and compatibility.
+
 ## Controlled implementation
 
 Check the local branch, worktree and remote base. Preserve unrelated edits. Use an isolated worktree or a short-lived branch named `feature/<issue>-<slug>`, `fix/<issue>-<slug>` or `docs/<slug>`. Read the closest component instructions and agree on allowed paths. Never overwrite an owner’s branch to resolve an overlap. If the approved scope conflicts with a decision, isolate the affected part and ask for that decision only.

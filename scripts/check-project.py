@@ -141,6 +141,19 @@ def cycle_error(issue, card):
     return None
 
 
+def has_checklist(body):
+    """Check explicit completion sections, with a heuristic for unstructured cards."""
+    text = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    text = re.sub(r"(?ms)^ {0,3}(```|~~~).*?^ {0,3}\1[^\n]*", "", text)
+    headings = list(re.finditer(r"(?m)^(#{1,6})[ \t]+(.+)$", text))
+    for heading in headings:
+        if re.match(r"definition of done\b", heading[2].strip("* \r"), re.I):
+            end = next((h.start() for h in headings if h.start() > heading.start()
+                        and len(h[1]) <= len(heading[1])), len(text))
+            return bool(CHECKBOX.search(text[heading.end():end]))
+    return bool(CHECKBOX.search(text))
+
+
 def check_issue(issue, card, stage, cards):
     problems = []
     labels = {label["name"] for label in issue["labels"]}
@@ -160,7 +173,7 @@ def check_issue(issue, card, stage, cards):
     if error:
         problems.append(error)
     problems += [p for p in (size_error(card), cycle_error(issue, card)) if p]
-    if not CHECKBOX.search(issue["body"] or ""):
+    if not has_checklist(issue["body"] or ""):
         problems.append("add a Definition of Done checklist")
     if stage in REVIEW_STAGES and not card.get("peer reviewer"):
         problems.append("set Peer reviewer")
