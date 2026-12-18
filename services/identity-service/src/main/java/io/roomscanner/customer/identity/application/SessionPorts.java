@@ -1,0 +1,108 @@
+package io.roomscanner.customer.identity.application;
+
+import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
+import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
+import io.roomscanner.customer.identity.domain.ShardId;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/** Refresh, sign-out and revocation ports (#82). */
+public final class SessionPorts {
+  private SessionPorts() {}
+
+  /** Starts a session for an identity that has already been authenticated. */
+  @FunctionalInterface
+  public interface SessionOpener {
+    SignedIn open(ShardId shard, SessionIdentity identity, Instant now);
+  }
+
+  /** Inbound port for an existing session, implemented by {@link SessionService}. */
+  public interface Sessions {
+    /**
+     * @throws SessionFailure UNAUTHENTICATED (401) or UNAVAILABLE (503)
+     */
+    SignedIn refresh(String refreshToken);
+
+    /**
+     * Returns only when the session is revoked everywhere.
+     *
+     * @throws SessionFailure UNAUTHENTICATED (401) or UNAVAILABLE (503)
+     */
+    void signOut(String accessToken);
+  }
+
+  /** Finds the shard that holds an account now, so sessions keep working after a shard move. */
+  @FunctionalInterface
+  public interface AccountLocator {
+    Optional<ShardId> shardOf(UUID customerId);
+  }
+
+  /** One stored refresh token. A family is one sign-in and all its rotations. */
+  public record RefreshSession(
+      UUID sessionId, UUID customerId, String tokenHash, UUID familyId, Instant expiresAt) {}
+
+  public enum RotationOutcome {
+    /** The presented token was replaced by the successor. */
+    ROTATED,
+    /** Unknown, expired, just replaced, or the account cannot sign in. Nothing changed. */
+    REJECTED,
+    /** An old token came back. The whole family is now revoked. */
+    REUSED
+  }
+
+  /**
+   * @param identity the account's current identity, only when ROTATED
+   * @param expiresAt when the family ends, only when ROTATED
+   */
+  public record Rotation(RotationOutcome outcome, SessionIdentity identity, Instant expiresAt) {
+    public static Rotation of(RotationOutcome outcome) {
+      return new Rotation(outcome, null, null);
+    }
+  }
+
+  /** Refresh sessions in one account shard. Each method is a single local transaction. */
+  public interface RefreshSessions {
+    void open(RefreshSession session, Instant now);
+
+    /** The family of a stored token, whatever its state. */
+    Optional<UUID> familyOf(UUID customerId, String tokenHash);
+
+    /**
+     * Replaces the presented token with one successor that ends at the same time. Concurrent calls
+     * for one customer take turns, so a token has at most one successor.
+     *
+     * @param grace how long after a rotation the old token is refused without ending the family
+     */
+    Rotation rotate(
+        UUID customerId,
+        String tokenHash,
+        UUID successorId,
+        String successorHash,
+        Instant now,
+        Duration grace);
+
+    /** Revokes every token of the family. Idempotent; takes turns with {@link #rotate}. */
+    void revokeFamily(UUID customerId, UUID familyId, Instant now);
+  }
+
+  @FunctionalInterface
+  public interface RefreshSessionStores {
+    RefreshSessions shard(ShardId id);
+  }
+
+  /**
+   * Revoked access-token and session IDs (CP-LOGIN-M03/M04). Every method throws when the store is
+   * down, so callers fail closed.
+   */
+  public interface RevokedIds {
+    boolean anyRevoked(List<UUID> ids);
+
+    void revoke(List<UUID> ids, Duration lifetime);
+  }
+
+  /** The verified content of an unexpired access token. Revocation is checked separately. */
+  public record AccessClaims(UUID tokenId, UUID sessionId, UUID customerId) {}
+}

@@ -26,9 +26,9 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * The route cache and lockout script on real Redis (#77). CI supplies a disposable instance through
- * IDENTITY_TEST_REDIS_HOST, _PORT and _PASSWORD; without it these tests are skipped. Synthetic
- * data.
+ * The route cache, lockout script and revocations on real Redis (#77, #82). CI supplies a
+ * disposable instance through IDENTITY_TEST_REDIS_HOST, _PORT and _PASSWORD; without it these tests
+ * are skipped. Synthetic data.
  */
 @EnabledIfEnvironmentVariable(named = "IDENTITY_TEST_REDIS_HOST", matches = ".+")
 class RedisSignInStoresTest {
@@ -82,6 +82,23 @@ class RedisSignInStoresTest {
     assertThat(cache.find(Identifier.EMAIL, email)).isEmpty();
     cache.forget(Identifier.EMAIL, email);
     assertThat(redis.hasKey(key)).isFalse();
+  }
+
+  @Test
+  void revokedIdsAreFoundUntilTheyExpire() {
+    var revoked = new RedisRevokedIds(redis);
+    UUID session = UUID.randomUUID();
+    UUID token = UUID.randomUUID();
+    UUID other = UUID.randomUUID();
+    assertThat(revoked.anyRevoked(List.of(session, token))).isFalse();
+
+    revoked.revoke(List.of(session, token), Duration.ofMinutes(16));
+
+    assertThat(revoked.anyRevoked(List.of(session, other))).isTrue();
+    assertThat(revoked.anyRevoked(List.of(other, token))).isTrue();
+    assertThat(revoked.anyRevoked(List.of(other))).isFalse();
+    assertThat(redis.getExpire(RedisRevokedIds.key(session), TimeUnit.SECONDS))
+        .isBetween(900L, 960L);
   }
 
   @Test

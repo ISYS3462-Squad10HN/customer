@@ -45,6 +45,8 @@ class LocalSignInServiceTest {
   List<String> activationTokens;
   boolean directoryDown;
   boolean shardDown;
+  boolean sessionStoreDown;
+  List<ShardId> openedOn;
   LocalRegistrationService registration;
   LocalSignInService signIn;
 
@@ -56,6 +58,7 @@ class LocalSignInServiceTest {
     attempts = new WindowAttempts();
     shardReads = Collections.synchronizedList(new ArrayList<>());
     verified = new ArrayList<>();
+    openedOn = new ArrayList<>();
     activationTokens = new ArrayList<>();
     var random = new SecureRandom();
     registration =
@@ -93,8 +96,16 @@ class LocalSignInServiceTest {
             },
             () -> "decoy-hash",
             attempts,
-            (identity, now) ->
-                new IssuedToken("token-for-" + identity.customerId(), Duration.ofMinutes(15)),
+            (shard, identity, now) -> {
+              if (sessionStoreDown) {
+                throw new IllegalStateException("synthetic session store outage");
+              }
+              openedOn.add(shard);
+              return new LocalSignInService.SignedIn(
+                  new IssuedToken("token-for-" + identity.customerId(), Duration.ofMinutes(15)),
+                  new IssuedToken("refresh-for-" + identity.customerId(), Duration.ofDays(7)),
+                  identity);
+            },
             clock);
   }
 
@@ -125,6 +136,7 @@ class LocalSignInServiceTest {
     assertThat(byEmail.accessToken().value()).isEqualTo("token-for-" + id);
     assertThat(byPhone.identity().customerId()).isEqualTo(id);
     assertThat(shardReads).containsOnly(ShardId.B);
+    assertThat(openedOn).containsExactly(ShardId.B, ShardId.B);
   }
 
   @Test
@@ -246,6 +258,10 @@ class LocalSignInServiceTest {
     shardDown = true;
     assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
     shardDown = false;
+
+    sessionStoreDown = true;
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
+    sessionStoreDown = false;
 
     attempts.down = true;
     assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);

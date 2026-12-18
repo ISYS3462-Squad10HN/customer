@@ -4,6 +4,7 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDir
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountRoute;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Conflict;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.SessionPorts.AccountLocator;
 import io.roomscanner.customer.identity.application.SignInPorts.Route;
 import io.roomscanner.customer.identity.application.SignInPorts.RouteDirectory;
 import io.roomscanner.customer.identity.domain.ShardId;
@@ -18,7 +19,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
 /** The account directory database: routes and login identifiers only, no personal data. */
-public final class JdbcAccountDirectory implements AccountDirectory, RouteDirectory {
+public final class JdbcAccountDirectory
+    implements AccountDirectory, RouteDirectory, AccountLocator {
   // A conflicting owner can disappear between our failed insert and the lookup; retry then.
   private static final int ATTEMPTS = 3;
   private final JdbcClient sql;
@@ -155,6 +157,15 @@ public final class JdbcAccountDirectory implements AccountDirectory, RouteDirect
                     row.getObject("customer_id", UUID.class),
                     ShardId.valueOf(row.getString("shard_id"))))
         .optional();
+  }
+
+  @Override
+  public Optional<ShardId> shardOf(UUID customerId) {
+    return sql.sql("SELECT shard_id FROM account_route WHERE customer_id = :id")
+        .param("id", customerId)
+        .query(String.class)
+        .optional()
+        .map(ShardId::valueOf);
   }
 
   static OffsetDateTime utc(Instant instant) {

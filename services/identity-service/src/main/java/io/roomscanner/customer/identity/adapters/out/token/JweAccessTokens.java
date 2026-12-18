@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.adapters.out.token;
 
+import io.roomscanner.customer.identity.application.SessionPorts.AccessClaims;
 import io.roomscanner.customer.identity.application.SignInPorts.AccessTokens;
 import io.roomscanner.customer.identity.application.SignInPorts.IssuedToken;
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
@@ -25,8 +26,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Access tokens as compact JWE (RFC 7516) with direct AES-256-GCM encryption: {@code alg: dir},
  * {@code enc: A256GCM} (RFC 7518 sections 4.5 and 5.3). The claims are encrypted, so the browser
  * cannot read the identity inside (CP-LOGIN-M01). The protected header is the GCM additional data,
- * so it cannot be altered. Each token has a random 96-bit IV and a random {@code jti} that logout
- * revocation (#19) can key on.
+ * so it cannot be altered. Each token has a random 96-bit IV, a random {@code jti} and the {@code
+ * sid} of its session; sign-out revokes both (#82).
  */
 public final class JweAccessTokens implements AccessTokens {
   public static final String ISSUER = "roomscanner-customer-portal";
@@ -53,7 +54,7 @@ public final class JweAccessTokens implements AccessTokens {
   }
 
   @Override
-  public IssuedToken issue(SessionIdentity identity, Instant now) {
+  public IssuedToken issue(SessionIdentity identity, UUID sessionId, Instant now) {
     Map<String, Object> claims = new LinkedHashMap<>();
     claims.put("iss", ISSUER);
     claims.put("sub", identity.customerId().toString());
@@ -63,6 +64,7 @@ public final class JweAccessTokens implements AccessTokens {
     claims.put("iat", now.getEpochSecond());
     claims.put("exp", now.plus(lifetime).getEpochSecond());
     claims.put("jti", UUID.randomUUID().toString());
+    claims.put("sid", sessionId.toString());
     byte[] iv = new byte[IV_BYTES];
     random.nextBytes(iv);
     byte[] sealed = crypt(Cipher.ENCRYPT_MODE, iv, JSON.writeValueAsBytes(claims));
@@ -80,7 +82,7 @@ public final class JweAccessTokens implements AccessTokens {
 
   /**
    * Decrypts a token issued with this key and returns its claims if it is intact and unexpired at
-   * {@code now}. Revocation is checked separately (#19).
+   * {@code now}. Revocation is checked separately (#82).
    */
   public Optional<Map<String, Object>> open(String token, Instant now) {
     String[] parts = token == null ? new String[0] : token.split("\\.", -1);
@@ -109,6 +111,24 @@ public final class JweAccessTokens implements AccessTokens {
     } catch (IllegalArgumentException | IllegalStateException | JacksonException ex) {
       return Optional.empty();
     }
+  }
+
+  @Override
+  public Optional<AccessClaims> read(String token, Instant now) {
+    return open(token, now)
+        .flatMap(
+            claims -> {
+              try {
+                return Optional.of(
+                    new AccessClaims(id(claims, "jti"), id(claims, "sid"), id(claims, "sub")));
+              } catch (IllegalArgumentException incomplete) {
+                return Optional.empty();
+              }
+            });
+  }
+
+  private static UUID id(Map<String, Object> claims, String name) {
+    return UUID.fromString(String.valueOf(claims.get(name)));
   }
 
   private byte[] crypt(int mode, byte[] iv, byte[] input) {

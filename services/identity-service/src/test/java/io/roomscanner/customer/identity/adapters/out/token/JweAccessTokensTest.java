@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 class JweAccessTokensTest {
   static final Instant NOW = Instant.parse("2026-12-18T03:00:00Z");
   static final UUID ID = UUID.fromString("0194e07e-8a21-7bd0-8c15-1e33cb4d0021");
+  static final UUID SESSION = UUID.fromString("0194e07e-8a21-7bd0-8c15-1e33cb4d0099");
   static final SessionIdentity IDENTITY = new SessionIdentity(ID, "CUSTOMER", "a@example.com");
 
   final byte[] key = key(1);
@@ -31,7 +32,7 @@ class JweAccessTokensTest {
 
   @Test
   void issuesAFivePartCompactJweWhoseClaimsAreEncrypted() {
-    var issued = tokens.issue(IDENTITY, NOW);
+    var issued = tokens.issue(IDENTITY, SESSION, NOW);
     String[] parts = issued.value().split("\\.", -1);
 
     assertThat(issued.lifetime()).isEqualTo(Duration.ofMinutes(15));
@@ -47,7 +48,7 @@ class JweAccessTokensTest {
 
   @Test
   void opensItsOwnTokenWithTheIdentityRoleAndExpiry() {
-    var claims = tokens.open(tokens.issue(IDENTITY, NOW).value(), NOW).orElseThrow();
+    var claims = tokens.open(tokens.issue(IDENTITY, SESSION, NOW).value(), NOW).orElseThrow();
 
     assertThat(claims)
         .containsEntry("iss", JweAccessTokens.ISSUER)
@@ -60,12 +61,27 @@ class JweAccessTokensTest {
         .isEqualTo(NOW.plusSeconds(900).getEpochSecond());
     assertThat(claims.get("jti"))
         .isNotEqualTo(
-            tokens.open(tokens.issue(IDENTITY, NOW).value(), NOW).orElseThrow().get("jti"));
+            tokens
+                .open(tokens.issue(IDENTITY, SESSION, NOW).value(), NOW)
+                .orElseThrow()
+                .get("jti"));
+  }
+
+  @Test
+  void readsTheIdsThatSignOutRevokes() {
+    String token = tokens.issue(IDENTITY, SESSION, NOW).value();
+    var claims = tokens.read(token, NOW).orElseThrow();
+
+    assertThat(claims.customerId()).isEqualTo(ID);
+    assertThat(claims.sessionId()).isEqualTo(SESSION);
+    assertThat(claims.tokenId().toString())
+        .isEqualTo(tokens.open(token, NOW).orElseThrow().get("jti"));
+    assertThat(tokens.read(token, NOW.plusSeconds(900))).isEmpty();
   }
 
   @Test
   void refusesExpiredTamperedForeignAndMalformedTokens() {
-    String token = tokens.issue(IDENTITY, NOW).value();
+    String token = tokens.issue(IDENTITY, SESSION, NOW).value();
     String[] parts = token.split("\\.", -1);
 
     assertThat(tokens.open(token, NOW.plusSeconds(899))).isPresent();

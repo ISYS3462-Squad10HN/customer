@@ -94,8 +94,13 @@ public final class SignInPorts {
     }
   }
 
-  @FunctionalInterface
   public interface AccessTokens {
-    IssuedToken issue(SessionIdentity identity, Instant now);
+    /**
+     * @param sessionId shared by every access token of one sign-in, so sign-out can revoke them all
+     */
+    IssuedToken issue(SessionIdentity identity, UUID sessionId, Instant now);
+
+    /** The claims of an intact, unexpired token. Revocation is checked separately. */
+    Optional<SessionPorts.AccessClaims> read(String token, Instant now);
   }
 }
