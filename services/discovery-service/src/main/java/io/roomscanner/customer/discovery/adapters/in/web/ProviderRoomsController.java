@@ -9,6 +9,7 @@ import io.roomscanner.customer.discovery.application.RoomLookup.Selection;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
+import io.roomscanner.customer.discovery.application.SharedCatalogue;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.DateTimeException;
@@ -32,7 +33,11 @@ class ProviderRoomsController {
   private static final Set<String> FIELDS = Set.of("cityCode", "checkInDate", "checkOutDate");
   private final ObjectProvider<Catalogue> source;
 
-  ProviderRoomsController(ObjectProvider<Catalogue> source) {
+  private final ObjectProvider<SharedCatalogue.Gateway> partner;
+
+  ProviderRoomsController(
+      ObjectProvider<Catalogue> source, ObjectProvider<SharedCatalogue.Gateway> partner) {
+    this.partner = partner;
     this.source = source;
   }
 
@@ -49,7 +54,8 @@ class ProviderRoomsController {
                   key -> !FIELDS.contains(key) && (roomId != null || !key.equals("roomQuantity")))
           || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
       var city = params.getFirst("cityCode");
-      if (city == null || !MARKETS.contains(city)) return invalid();
+      if (city == null || (!MARKETS.contains(city) && SharedCatalogue.owner(city) == null))
+        return invalid();
       var arrival = date(params.getFirst("checkInDate"));
       var departure = date(params.getFirst("checkOutDate"));
       if ((arrival == null) != (departure == null)
@@ -62,7 +68,12 @@ class ProviderRoomsController {
     } catch (IllegalArgumentException | DateTimeException ex) {
       return invalid();
     }
-    var catalogue = source.getIfAvailable();
+    Catalogue catalogue;
+    if (SharedCatalogue.owner(query.cityCode()) != null) {
+      var gateway = partner.getIfAvailable();
+      if (gateway == null) return unavailable();
+      catalogue = new SharedCatalogue(gateway);
+    } else catalogue = source.getIfAvailable();
     if (catalogue == null) return unavailable();
     var lookup = new RoomLookup(catalogue);
     try {
@@ -82,6 +93,9 @@ class ProviderRoomsController {
                           list.category(),
                           list.rooms().stream().map(RoomView::from).toList())))
           .orElseGet(ProviderRoomsController::missing);
+    } catch (
+        io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection unknown) {
+      return invalid();
     } catch (TimeoutException | RoomLookup.InvalidReply ex) {
       return unavailable();
     }

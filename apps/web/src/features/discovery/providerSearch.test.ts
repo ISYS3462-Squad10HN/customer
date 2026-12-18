@@ -136,6 +136,40 @@ test('accepts catalogue counts without treating them as stay availability', asyn
   });
 });
 
+test.each([
+  ['JP', 'SQUAD-9', 'unavailable'],
+  ['KR', null, 'results'],
+  ['VN', null, 'unavailable'],
+  ['TH', 'SQUAD-4', 'unavailable'],
+  ['FR', 'SQUAD-4', 'results'],
+  ['DE', 'SQUAD-10', 'unavailable'],
+  ['US', 'SQUAD-4', 'unavailable'],
+])(
+  'checks the listing owner for %s and %s',
+  async (country, sourceSquadId, expected) => {
+    const { totalAvailableRooms, ...base } = match;
+    const item = {
+      ...base,
+      country,
+      cityCode: country + '-ABC',
+      sourceSquadId,
+      stockBasis: 'CATALOGUE',
+      listedRoomCount: totalAvailableRooms,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ items: [item], hasMore: false, nextCursor: null }),
+        ),
+    );
+    expect(
+      (await fetchProviderSearch('', new AbortController().signal)).kind,
+    ).toBe(expected);
+  },
+);
+
 test('reports a failed connection as unavailable', async () => {
   vi.stubGlobal(
     'fetch',

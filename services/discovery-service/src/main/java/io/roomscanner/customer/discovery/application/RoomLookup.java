@@ -23,7 +23,7 @@ public final class RoomLookup {
     this.source = Objects.requireNonNull(source);
   }
 
-  // Adapters must resolve a single local owner and return only public listing fields.
+  // Adapters must resolve a single validated owner and return only public listing fields.
   public interface Catalogue {
     Optional<Listing> list(Selection selection) throws TimeoutException;
 
