@@ -400,6 +400,23 @@ test('group refusal is session-wide, while unexpected 403 on an owned review rem
     s.update(sampleReview.reviewId, { overall: 4 }, signal()),
   ).rejects.toMatchObject({ kind: 'unauthorized' });
 });
+test('create and edit treat 413 as a definite refusal even with a proxy error page', async () => {
+  const transport = vi
+    .fn<ReviewTransport>()
+    .mockResolvedValueOnce(json({ code: 'PAYLOAD_TOO_LARGE' }, 413))
+    .mockResolvedValueOnce(
+      new Response('<html>Too large</html>', { status: 413 }),
+    );
+  const service = createReviewService(transport);
+  await expect(service.create(input(), signal())).rejects.toMatchObject({
+    kind: 'too-large',
+  });
+  await expect(
+    service.update(sampleReview.reviewId, { comment: 'Shorten me' }, signal()),
+  ).rejects.toMatchObject({ kind: 'too-large' });
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
 test.each([400, 401, 404, 409, 422])(
   'does not classify definitive mutation refusal %s as an unknown success',
   async (status) => {
