@@ -5,6 +5,7 @@ import json
 import math
 import re
 import subprocess
+import time
 
 ORG = "ISYS3462-Squad10HN"
 PROJECT = "4"
@@ -17,10 +18,22 @@ CHECKBOX = re.compile(r"(?m)^[ \t]*[-*]\s+\[[ xX]\]\s+")
 RELATED = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?(?:related|part of|tracks|refs)\b[^\n]*")
 REFERENCE = re.compile(r"(?<![\w/])#(\d+)\b")
 EFFORT = re.compile(r"^Effort (roll-up|included in): (#\d+(?:, #\d+)*)$", re.M)
+# A qualified number such as "PMS #14" or "API Contract #35" belongs to another repository.
+OTHER_REPOSITORY = {
+    "customer": r"PMS|PP|Provider(?: Portal)?|API(?: Contract)?",
+    "api-contract": r"PMS|PP|Provider(?: Portal)?|Customer|CP",
+}
+LINK = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]+)\)")
 
 
 def github(*args):
-    return json.loads(subprocess.check_output(["gh", *args], encoding="utf-8"))
+    for attempt in range(3):
+        try:
+            return json.loads(subprocess.check_output(["gh", *args], encoding="utf-8"))
+        except (subprocess.CalledProcessError, json.JSONDecodeError):
+            if attempt == 2:
+                raise
+            time.sleep(3 * (attempt + 1))
 
 
 def has_estimate(card):
@@ -80,15 +93,57 @@ def check_issue(issue, card, stage, cards):
     return problems
 
 
-def linked_task(pr, open_issues, repo):
-    for link in pr["closingIssuesReferences"]:
-        if link.get("number") in open_issues and link.get("url", "").startswith(
-            f"https://github.com/{repo}/issues/"
-        ):
-            return True
-    body = re.sub(r"<!--.*?-->", "", pr["body"] or "", flags=re.S)
-    return any(int(n) in open_issues for line in RELATED.findall(body)
-               for n in REFERENCE.findall(line))
+def same_repository(text, repo):
+    """Keep links into this repository and drop links and qualifiers that name another one."""
+    this_repository = re.compile(rf"https://github\.com/{re.escape(repo)}/issues/\d+")
+    text = LINK.sub(lambda m: m.group(1) if this_repository.match(m.group(2)) else "", text or "")
+    other = OTHER_REPOSITORY.get(repo.rpartition("/")[2], "PMS")
+    return re.sub(rf"\b(?:{other}) #\d+\b", "", text)
+
+
+def task_links(pr, open_issues, repo):
+    """Open tasks in this repository that the PR names by closing reference or link line."""
+    links = {link["number"] for link in pr["closingIssuesReferences"]
+             if link.get("number") in open_issues
+             and link.get("url", "").startswith(f"https://github.com/{repo}/issues/")}
+    body = visible(same_repository(pr["body"], repo))
+    links.update(int(n) for line in RELATED.findall(body) for n in REFERENCE.findall(line))
+    return links & open_issues
+
+
+def visible(text):
+    return re.sub(r"<!--.*?-->", "", text or "", flags=re.S)
+
+
+def mirror_problems(tag, entry, card):
+    """GitHub feeds milestone, labels and assignees to the Project until one side is edited."""
+    problems = []
+    for name, repository, project in (
+        ("milestone", (entry.get("milestone") or {}).get("title"),
+         (card.get("milestone") or {}).get("title")),
+        ("labels", sorted(label["name"] for label in entry["labels"]), sorted(card.get("labels") or [])),
+        ("assignees", sorted(a["login"] for a in entry.get("assignees") or []),
+         sorted(card.get("assignees") or [])),
+    ):
+        if repository != project:
+            problems.append(f"{tag} {name} differ between GitHub ({repository}) and the Project ({project})")
+    return problems
+
+
+def check_pr(pr, card, tasks, repo):
+    stage = card.get("stage")
+    problems = []
+    if stage in {"Product Backlog", "Sprint Backlog"}:
+        problems.append("an open PR has started; use In-Progress or a later Stage")
+    links = task_links(pr, set(tasks), repo)
+    if not links:
+        problems.append("needs a linked task or an open Related issue")
+    for number in sorted(links):
+        if not re.search(rf"(?<![\w/])#{pr['number']}\b", visible(tasks[number]["body"])):
+            problems.append(f"issue #{number} does not link this PR back")
+    if stage in {"Staging", "Deployment"} and not approved(pr):
+        problems.append(f"needs independent current-head approval before {stage}")
+    return problems
 
 
 def approved(pr):
@@ -121,11 +176,12 @@ def check_repo(repo, items):
     ]
     prs = github(
         "pr", "list", "--repo", repo, "--state", "open", "--limit", ITEM_LIMIT, "--json",
-        "number,url,body,isDraft,closingIssuesReferences,headRefOid,author,reviews,milestone",
+        "number,url,body,isDraft,closingIssuesReferences,headRefOid,author,reviews,milestone,"
+        "labels,assignees",
     )
     if len(prs) == int(ITEM_LIMIT):
         raise SystemExit("The open PR list may be incomplete.")
-    open_issues = {issue["number"] for issue in issues}
+    tasks = {issue["number"]: issue for issue in issues}
     problems = []
     for entry in issues + prs:
         num = entry["number"]
@@ -147,13 +203,11 @@ def check_repo(repo, items):
             problems.append(f"{tag} needs an area label")
         if not entry.get("milestone"):
             problems.append(f"{tag} needs a milestone")
+        problems.extend(mirror_problems(tag, entry, card))
         if "isDraft" not in entry:
             problems.extend(f"{tag}: {p}" for p in check_issue(entry, card, stage, cards))
             continue
-        if not linked_task(entry, open_issues, repo):
-            problems.append(f"{tag} needs a linked task or an open Related issue")
-        if stage in {"Staging", "Deployment"} and not approved(entry):
-            problems.append(f"{tag} needs independent current-head approval before {stage}")
+        problems.extend(f"{tag}: {p}" for p in check_pr(entry, card, tasks, repo))
     for problem in problems:
         print(problem)
     print(f"{repo}: {len(issues)} open issues, {len(prs)} open PRs, {len(problems)} findings")

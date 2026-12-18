@@ -35,17 +35,48 @@ class ProjectChecks(unittest.TestCase):
                 self.assertIsNotNone(audit["effort_error"](1, records))
 
     def test_task_links(self):
-        pr = {"closingIssuesReferences": []}
+        pr = {"number": 9, "closingIssuesReferences": []}
         for line in ("- Related #83, #96", "Refs #83", "Part of #83", "Tracks #83"):
             pr["body"] = line
-            self.assertTrue(audit["linked_task"](pr, {83}, "org/repo"))
+            self.assertIn(83, audit["task_links"](pr, {83}, "org/repo"))
         for line in ("Related owner/other#83", "Unrelated #83", "<!-- Related #83 -->",
                      "Related #99", "Related https://github.com/other/repo/issues/83"):
             pr["body"] = line
-            self.assertFalse(audit["linked_task"](pr, {83}, "org/repo"))
+            self.assertEqual(audit["task_links"](pr, {83}, "org/repo"), set())
         pr["closingIssuesReferences"] = [{"number": 83, "url": "https://github.com/org/repo/issues/83"}]
-        self.assertTrue(audit["linked_task"](pr, {83}, "org/repo"))
-        self.assertFalse(audit["linked_task"](pr, {83}, "another/repo"))
+        self.assertIn(83, audit["task_links"](pr, {83}, "org/repo"))
+        self.assertNotIn(83, audit["task_links"](pr, {83}, "another/repo"))
+
+    def test_other_repositories_are_not_tasks(self):
+        pr = {"number": 9, "closingIssuesReferences": [], "body": (
+            "Related #83 and [#96](https://github.com/org/customer/issues/96). "
+            "[PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) is proposed. "
+            "API Contract #35 is stacked. PMS #16 stays.\n")}
+        self.assertEqual(audit["task_links"](pr, {83, 96, 14, 16, 35}, "org/customer"), {83, 96})
+        api = {"number": 9, "closingIssuesReferences": [], "body": "Tracks API Contract #11 and Customer #98."}
+        self.assertEqual(audit["task_links"](api, {11, 98}, "org/api-contract"), {11})
+
+    def test_open_pr_stage_and_backlink(self):
+        pr = {"number": 9, "body": "Related #83", "closingIssuesReferences": [],
+              "isDraft": True, "author": {"login": "owner"}, "headRefOid": "head", "reviews": []}
+        tasks = {83: {"body": "Working PR: #9"}}
+        self.assertEqual(audit["check_pr"](pr, {"stage": "In-Progress"}, tasks, "org/repo"), [])
+        self.assertIn("later Stage", audit["check_pr"](pr, {"stage": "Sprint Backlog"}, tasks, "org/repo")[0])
+        tasks[83]["body"] = "Working PR: <!-- #9 -->"
+        self.assertEqual(audit["check_pr"](pr, {"stage": "In-Progress"}, tasks, "org/repo"),
+                         ["issue #83 does not link this PR back"])
+        tasks[83]["body"] = ""
+        self.assertIn("before Staging", audit["check_pr"](pr, {"stage": "Staging"}, tasks, "org/repo")[-1])
+
+    def test_board_mirrors_github(self):
+        entry = {"milestone": {"title": "M2"}, "labels": [{"name": "backend"}], "assignees": [{"login": "a"}]}
+        card = {"milestone": {"title": "M2"}, "labels": ["backend"], "assignees": ["a"]}
+        self.assertEqual(audit["mirror_problems"]("org/repo#1", entry, card), [])
+        card.update(labels=[], milestone=None)
+        self.assertEqual(audit["mirror_problems"]("org/repo#1", entry, card), [
+            "org/repo#1 milestone differ between GitHub (M2) and the Project (None)",
+            "org/repo#1 labels differ between GitHub (['backend']) and the Project ([])",
+        ])
 
     def test_review_evidence(self):
         review = {"state": "APPROVED", "author": {"login": "peer"}, "commit": {"oid": "head"}}

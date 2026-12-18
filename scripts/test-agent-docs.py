@@ -27,6 +27,13 @@ class ContributorGuideTest(unittest.TestCase):
         self.files[form] = self.files[form].replace("required: true", "required: false")
         self.assertIn("Missing required issue field: requirement-ids", self.errors())
 
+    def test_superseded_organization_link(self):
+        path = "docs/design/History.md"
+        self.files[path] = "[board](https://github.com/orgs/ISYS3462-Group10HN/projects/4)"
+        self.assertIn(f"{path}: use the current organization name", "\n".join(self.errors()))
+        self.files[path] = self.files[path].replace(rules["SUPERSEDED_ORG"], "ISYS3462-Squad10HN/")
+        self.assertFalse(any(path in error for error in self.errors()))
+
 
 if __name__ == "__main__":
     unittest.main()

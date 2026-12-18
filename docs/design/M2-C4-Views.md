@@ -57,7 +57,7 @@ flowchart TB
 
 | External system | Owner | What CP exchanges with it | CP containers involved | Agreed in |
 |---|---|---|---|---|
-| Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Group10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
+| Provider Portal | Partner team | Search pages, quotes, reservation requests and outcomes, release and refund decisions, event suggestions, review eligibility and statistics | Discovery, Commerce, Regional Engagement, Reviews | [api-contract](https://github.com/ISYS3462-Squad10HN/api-contract), [CP–PP decisions](CP-PP-Integration-Decisions.md) |
 | Shared PMS | Both squads | Proposed partner catalogue search, quote, create, cancellation, replies and booking outcomes; review statistics | Discovery, Commerce, Reviews | Two-squad PMS contract, open in [#31](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Stripe, test mode | Stripe | Hosted card entry, Premium and booking captures, hotel transfers, refunds and transfer reversals, signed webhooks | SPA, ingress, gateway, Commerce | Customer Portal OpenAPI, `/webhooks/payments/stripe`; [payment flow](Payment-and-Refund-Flows.md) |
 | Google Identity | Google | OAuth 2.0 authorization code and OIDC ID token for SSO sign-in and sign-up | SPA, ingress, gateway, Identity | Customer Portal OpenAPI, `/auth/sso/{provider}` |

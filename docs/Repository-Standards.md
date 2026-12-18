@@ -39,6 +39,8 @@ Run `python -I scripts/check-project.py` with read access to the CP repository a
 
 - Put the estimate on each executable issue. A parent that only aggregates work uses a standalone line such as `Effort roll-up: #91, #89`. A decision whose work is already included in another estimate uses `Effort included in: #11`. Use actual same-repository issue numbers. A missing leaf estimate, cycle, duplicate reference or second estimate on the parent needs correction. Count each delivery task once.
 - Start a line with `Related #123` on the PR. A bullet is fine. The checker also accepts Refs, Tracks or Part of and recognizes native closing references to open tasks in this repository. Do not repurpose an unrelated issue to satisfy a check.
+- Link each PR back on the issue it names. An open PR has started, so its card sits in In-Progress or a later Stage. A roll-up issue leaves the backlog when its first child starts.
+- Keep the GitHub milestone, labels and assignees equal to the Project card. The checker reports a difference after either side is edited by hand.
 - Give dependency PRs a triage task and milestone. Use Review when human review has been requested. The maintainer reviews compatibility and CI before deciding whether to proceed. A bot update never authorizes a release.
 - A clean open-item report does not establish TW-U02. Review completed tasks separately for stage history, evidence, feedback resolution, deployment where applicable and all DoD checks. Retain exceptions and the total count. Never mark a missing check complete to improve the ratio.
 
@@ -50,7 +52,7 @@ Run `python -I scripts/check-project.py` with read access to the CP repository a
 - **Architecture decisions.** Use an ADR for a decision that affects a boundary, interface, deployment or quality trade-off. Record context, considered options, decision, consequences, status and related issue. Link a superseding ADR when an accepted decision changes. [Decision record template](decisions/ADR-template.md) · [Michael Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)
 - **Partner contracts.** Document the endpoint or channel, direction, protocol, ownership, auth, typed request and reply, error cases and representative JSON examples. Include correlation, idempotency, timeout and retry behaviour for relevant Kafka exchanges. Link the schema revision and verification evidence to the CP issue. Record whether the evidence exercised a live partner or a contract-compatible mock. Review compatibility with the consuming team before changing a published interface. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0) · [AsyncAPI 3.0](https://www.asyncapi.com/docs/reference/specification/v3.0.0)
 
-Use relative links for files in this repository and full URLs for Project items and cross-repository material. Link reviewed submissions, API versions and test results to the relevant commit or run. Keep contribution evidence attributable to the actual author or reviewer. Preserve the 24-hour publication window in TW-E02.
+Use relative links for files in this repository and full URLs for Project items and cross-repository material. Use the current organization name, `ISYS3462-Squad10HN`, in those URLs. Links to the earlier name redirect for now and fail if another owner claims it. Link reviewed submissions, API versions and test results to the relevant commit or run. Keep contribution evidence attributable to the actual author or reviewer. Preserve the 24-hour publication window in TW-E02.
 
 ## Verification and reconciliation
 

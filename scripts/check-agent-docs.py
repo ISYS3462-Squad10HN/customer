@@ -13,13 +13,23 @@ TEMPLATE = ".github/pull_request_template.md"
 REQUIRED = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md",
             GUIDE, FORM, TEMPLATE)
 ORDER = ["Assignment", "Contracts and decisions", "Issues and tasks", "Ownership", "Links", "Board and labels"]
+SUPERSEDED_ORG = "ISYS3462-Group10HN/"
+TEXT_SUFFIXES = {".md", ".yml", ".yaml", ".json", ".py", ".txt", ".xml", ".properties", ".toml"}
+SELF = {"scripts/check-agent-docs.py", "scripts/test-agent-docs.py"}
+
+
+def superseded_org(files, read):
+    """The organization was renamed. Old links redirect until another owner takes the name."""
+    return [f"{path}: use the current organization name in place of {SUPERSEDED_ORG.rstrip('/')}"
+            for path in sorted(files - SELF)
+            if Path(path).suffix in TEXT_SUFFIXES and SUPERSEDED_ORG in read(path)]
 
 
 def check(files, read):
     missing = set(REQUIRED) - files
     if missing:
         return [f"Missing {path}" for path in sorted(missing)]
-    errors = []
+    errors = superseded_org(files, read)
     for entry in REQUIRED[1:4]:
         if "AGENTS.md" not in read(entry):
             errors.append(f"{entry} must route to AGENTS.md")
@@ -29,7 +39,7 @@ def check(files, read):
     steps = re.findall(r"^\d+\. \*\*(.+?)\.\*\*", workflow, re.M)
     if steps[:len(ORDER)] != ORDER:
         errors.append("Restore the assignment-to-board preflight order")
-    for term in ("Modern Web Guidance", "Taste", "independent reviewer", "rollback"):
+    for term in ("Modern Web Guidance", "Taste", "independent reviewer", "Definition of Done", "rollback"):
         if term not in workflow or term not in read(TEMPLATE):
             errors.append(f"Missing workflow or PR evidence prompt: {term}")
     form = re.split(r"^  - type:", read(FORM), flags=re.M)
@@ -55,7 +65,15 @@ def check(files, read):
 if __name__ == "__main__":
     tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
                   .decode("utf-8").split("\0")) - {""}
-    errors = check(tracked, lambda p: (ROOT / p).read_text(encoding="utf-8"))
+
+    def read(path):
+        try:
+            return (ROOT / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return ""
+
+    errors = check(tracked, read)
     if errors:
         raise SystemExit("\n".join(errors))
-    print("Contributor routing, preflight order, issue fields, review prompts and tracked links passed.")
+    print("Contributor routing, preflight order, issue fields, review prompts, organization name "
+          "and tracked links passed.")

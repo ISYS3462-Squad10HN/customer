@@ -1,6 +1,6 @@
 # Project agent skills
 
-For browser work, [Modern Web Guidance and Taste](../docs/M2-Agent-Workflow.md#browser-and-design-review) have explicit triggers and manual fallbacks. The review evidence travels with the PR. A personal installation does not travel with the repository.
+For browser work, [Modern Web Guidance and Taste](../docs/M2-Agent-Workflow.md#browser-and-design-review) have explicit triggers and manual fallbacks. The review evidence travels with the PR. A personal installation does not travel with the repository, and its local output stays untracked.
 
 The reviewed, vendored [ICM Architect skill](skills/icm-architect/SKILL.md) is available for routing work and maintaining component context. Its [license](skills/icm-architect/LICENSE) travels with it. Start with [the repository entry](../AGENTS.md) and [agent workflow](../docs/M2-Agent-Workflow.md); a normal build does not require an agent or plugin.
 
