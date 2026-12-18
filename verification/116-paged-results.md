@@ -15,7 +15,7 @@ The two common examples are local demonstrations. The business views both use [u
 
 ## Original check on 13 December
 
-From `apps/web` with the locked Node 24 dependencies run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run coverage` and `npx --no-install vite build`. All passed. Vitest ran 192 tests across 21 files. The repository coverage script measured 65/65 changed executable lines against `d486805`.
+From `apps/web` with the locked Node 26 dependencies run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run coverage` and `npx --no-install vite build`. All passed. Vitest ran 192 tests across 21 files. The repository coverage script measured 65/65 changed executable lines against `d486805`.
 
 Start `npm run dev -- --config examples/trips/vite.portal.config.ts`. Repeat at 320, 360 and 1280 CSS pixels. All four checks above passed at all three widths without horizontal page overflow.
 

@@ -4,7 +4,7 @@ This example uses synthetic data only. It does not sign in, capture a payment, c
 
 ## Run
 
-From `apps/web` using the repository's Node 24 and lockfile:
+From `apps/web` using the repository's Node 26 and lockfile:
 
 ```sh
 npm ci
@@ -69,7 +69,7 @@ For the future integration, test customer isolation and absence of payment crede
 
 ## Verification
 
-Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm run coverage` with Node 24. Record the exact tested commit, browser widths and keyboard results. Fixture, static-render, focus-callback and mocked hook tests are not evidence of live Commerce or PP or browser focus. Run the keyboard checklist in a real browser and verify the integrated authenticated route; do not mark #99 Done until the linked acceptance and deployment evidence is complete.
+Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm run coverage` with Node 26. Record the exact tested commit, browser widths and keyboard results. Fixture, static-render, focus-callback and mocked hook tests are not evidence of live Commerce or PP or browser focus. Run the keyboard checklist in a real browser and verify the integrated authenticated route; do not mark #99 Done until the linked acceptance and deployment evidence is complete.
 
 ### Home/Search integration and navigation regression, 13 December 2026
 

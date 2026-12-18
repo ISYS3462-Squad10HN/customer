@@ -1,4 +1,4 @@
-// Node 24. Run from the repository root. See 117-frontend.md.
+// Node 26. Run from the repository root. See 117-frontend.md.
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, basename } from 'node:path';

@@ -4,7 +4,7 @@ Related #26, #88, #100, #99, #101, #115 and #173. This branch builds browser rev
 
 ## Run and review
 
-From `apps/web`, use Node 24 and the repository lockfile:
+From `apps/web`, use Node 26 and the repository lockfile:
 
 ```sh
 npm ci
