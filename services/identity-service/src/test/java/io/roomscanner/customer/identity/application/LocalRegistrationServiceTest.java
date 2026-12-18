@@ -399,6 +399,32 @@ class LocalRegistrationServiceTest {
   }
 
   @Test
+  void aLinkThatExpiresWhileAnEarlierMessageIsSendingIsNotSent() {
+    queueTwoMessages();
+    mail.duringSend = () -> clock.advance(Duration.ofHours(24));
+
+    assertThat(service.retryPendingMail(10)).isOne();
+    assertThat(mail.sent).extracting(SentMail::recipient).containsExactly("first@example.com");
+  }
+
+  @Test
+  void aLinkRemovedWhileAnEarlierMessageIsSendingIsNotSent() {
+    queueTwoMessages();
+    // A replacement deletes the old token; do the same after the batch was read.
+    mail.duringSend =
+        () ->
+            stores
+                .shardSql(ShardId.A)
+                .sql(
+                    "DELETE FROM one_time_token WHERE customer_id ="
+                        + " (SELECT customer_id FROM outbox WHERE recipient = 'second@example.com')")
+                .update();
+
+    assertThat(service.retryPendingMail(10)).isOne();
+    assertThat(mail.sent).extracting(SentMail::recipient).containsExactly("first@example.com");
+  }
+
+  @Test
   void aReplacementRetiresThePreviousLink() {
     var registered = service.register(form("a@example.com", "111", "JP"));
     service.resendActivation("a@example.com");
@@ -460,6 +486,14 @@ class LocalRegistrationServiceTest {
   }
 
   // ---- helpers ----
+
+  private void queueTwoMessages() {
+    mail.failing = true;
+    service.register(form("first@example.com", "111", "JP"));
+    clock.advance(Duration.ofSeconds(1));
+    service.register(form("second@example.com", "222", "JP"));
+    mail.failing = false;
+  }
 
   private byte[] sealedToken() {
     return stores
@@ -593,6 +627,7 @@ class LocalRegistrationServiceTest {
     final List<SentMail> sent = Collections.synchronizedList(new ArrayList<>());
     volatile boolean failing;
     volatile boolean throwing;
+    volatile Runnable duringSend = () -> {};
 
     @Override
     public boolean send(String recipient, String activationToken) {
@@ -603,6 +638,7 @@ class LocalRegistrationServiceTest {
         return false;
       }
       sent.add(new SentMail(recipient, activationToken));
+      duringSend.run();
       return true;
     }
   }
@@ -695,6 +731,11 @@ class LocalRegistrationServiceTest {
     @Override
     public List<PendingMail> pendingMail(int limit, Instant now) {
       return delegate.pendingMail(limit, now);
+    }
+
+    @Override
+    public boolean isDeliverable(UUID messageId, Instant now) {
+      return delegate.isDeliverable(messageId, now);
     }
 
     @Override
