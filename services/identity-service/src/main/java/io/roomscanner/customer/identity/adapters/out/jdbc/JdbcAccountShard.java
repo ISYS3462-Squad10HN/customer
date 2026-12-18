@@ -242,6 +242,21 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore {
   }
 
   @Override
+  public boolean isDeliverable(UUID messageId, Instant now) {
+    return sql.sql(
+                """
+                SELECT COUNT(*) FROM outbox o JOIN one_time_token t ON t.token_hash = o.token_hash
+                WHERE o.message_id = :id AND o.sent_at IS NULL
+                    AND t.used_at IS NULL AND t.expires_at > :now
+                """)
+            .param("id", messageId)
+            .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+            .query(Integer.class)
+            .single()
+        > 0;
+  }
+
+  @Override
   public void markSent(UUID messageId, Instant now) {
     sql.sql(
             """

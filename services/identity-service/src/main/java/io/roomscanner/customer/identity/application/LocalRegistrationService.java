@@ -219,8 +219,13 @@ public final class LocalRegistrationService {
     int delivered = 0;
     for (ShardId shard : ShardId.values()) {
       try {
-        for (PendingMail pending :
-            shards.shard(shard).pendingMail(limitPerShard, clock.instant())) {
+        var store = shards.shard(shard);
+        for (PendingMail pending : store.pendingMail(limitPerShard, clock.instant())) {
+          // Sending the earlier messages takes time, so this link may have expired or been used,
+          // replaced or sent since the batch was read.
+          if (!store.isDeliverable(pending.messageId(), clock.instant())) {
+            continue;
+          }
           String token = sealer.open(pending.sealedToken());
           if (deliver(shard, pending.messageId(), pending.recipient(), token)) {
             delivered++;

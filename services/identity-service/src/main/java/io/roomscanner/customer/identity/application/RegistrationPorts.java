@@ -129,6 +129,9 @@ public final class RegistrationPorts {
     /** Unsent messages whose link still works at the given time. */
     List<PendingMail> pendingMail(int limit, Instant now);
 
+    /** True if this message is still unsent and its link still works at the given time. */
+    boolean isDeliverable(UUID messageId, Instant now);
+
     /** Clears the sealed token so the raw activation token is no longer stored. */
     void markSent(UUID messageId, Instant now);
 
