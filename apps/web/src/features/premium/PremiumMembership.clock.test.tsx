@@ -15,7 +15,10 @@ vi.mock('react', async (importOriginal) => {
     useEffect: (effect: () => void | (() => void)) => {
       clock.effect = effect;
     },
-    useState: (initial: () => number) => [initial(), clock.update],
+    useState: (initial: number | (() => number)) => [
+      typeof initial === 'function' ? initial() : initial,
+      clock.update,
+    ],
   };
 });
 
