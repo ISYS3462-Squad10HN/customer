@@ -103,4 +103,10 @@ jobs:
         run: bash scripts/ci/smoke.sh
       - name: Stop containers and remove runner data
         if: always() && steps.docker.outcome == 'success'
+        # This is a separate step, so match the values exported by scripts/ci/smoke.sh.
+        env:
+          ROOMSCANNER_TLS_DIR: ./.ci-tls
+          ROOMSCANNER_SERVER_NAME: localhost
+          ROOMSCANNER_HTTPS_BIND_IP: 127.0.0.1
+          ROOMSCANNER_HTTPS_PORT: '3443'
         run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml down --volumes --remove-orphans
