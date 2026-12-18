@@ -66,4 +66,14 @@ class PostgresReviewPersistenceTest {
   void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
     PostgresReviewPersistenceChecks.earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence();
   }
+
+  @Test
+  void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
+    PostgresReviewPersistenceChecks.commentMigrationPreservesRowsAndLongFeedbackThroughArchive();
+  }
+
+  @Test
+  void commentMigrationRefusesNonconformingLegacyRows() throws Exception {
+    PostgresReviewPersistenceChecks.commentMigrationRefusesNonconformingLegacyRows();
+  }
 }

@@ -54,4 +54,14 @@ class DiscoveryServiceApplicationTest {
 
     return client.send(request, HttpResponse.BodyHandlers.ofString());
   }
+
+  @Test
+  void roomRoutesDoNotServeFixtureDataWhenTheCatalogueIsAbsent() throws Exception {
+    String list = "/providers/01a1f640-bc00-7cf6-bcad-121d5cd73071/rooms";
+    for (String path : java.util.List.of(list, list + "/01a1f640-bc00-7cf6-bcad-121d5cd73072")) {
+      var reply = get(path + "?cityCode=JP-TYO");
+      assertThat(reply.statusCode()).isEqualTo(503);
+      assertThat(reply.body()).contains("SERVICE_UNAVAILABLE", "traceId").doesNotContain("Tokyo");
+    }
+  }
 }
