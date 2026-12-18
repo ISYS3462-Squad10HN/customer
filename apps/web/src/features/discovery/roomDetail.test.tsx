@@ -102,6 +102,27 @@ test('correlates the response with the selected room ID', async () => {
   });
 });
 
+test('accepts only catalogue stock for an undated room detail', async () => {
+  const { availableQuantity: listedQuantity, ...metadata } = room;
+  const listedRoom = { ...metadata, stockBasis: 'CATALOGUE', listedQuantity };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(room))
+      .mockResolvedValueOnce(Response.json(listedRoom)),
+  );
+  const url = roomDetailApiUrl(providerId, roomId, { cityCode: 'JP-TYO' });
+  const signal = new AbortController().signal;
+  await expect(fetchRoomDetail(url, roomId, signal)).resolves.toEqual({
+    kind: 'unavailable',
+  });
+  await expect(fetchRoomDetail(url, roomId, signal)).resolves.toEqual({
+    kind: 'detail',
+    room: listedRoom,
+  });
+});
+
 test('loads the provider name independently from the exact room and cancels both requests on exit', async () => {
   const provider = {
     providerId,
@@ -316,10 +337,14 @@ const premium = {
 test.each([
   { images: undefined },
   { branchAddress: null },
+  { branchId: 'invalid' },
   { images: [' https://cdn.roomscanner.local/rooms/test.jpg '] },
+  { images: ['rooms/twin.jpg'] },
+  { pricePerNight: 12.345 },
   { discountPolicy: undefined },
   { discountPolicy: {} },
   { discountPolicy: { ...premium, discountPercentage: 101 } },
+  { discountPolicy: { ...premium, eligibleMembership: 'STANDARD' } },
   { listedQuantity: 1 },
   { providerId: roomId },
   {
@@ -337,14 +362,10 @@ test.each([
     await fetchRoomDetail(api, roomId, new AbortController().signal),
   ).toEqual({ kind: 'unavailable' });
 });
-test('accepts a complete dated premium policy', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(Response.json({ ...room, discountPolicy: premium })),
-  );
+test('accepts a complete dated premium policy and preserves whole cents', async () => {
+  const reply = { ...room, pricePerNight: 12.34, discountPolicy: premium };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(reply)));
   expect(
-    (await fetchRoomDetail(api, roomId, new AbortController().signal)).kind,
-  ).toBe('detail');
+    await fetchRoomDetail(api, roomId, new AbortController().signal),
+  ).toEqual({ kind: 'detail', room: reply });
 });

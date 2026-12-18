@@ -219,6 +219,15 @@ class RoomLookupHttpTest {
   }
 
   @Test
+  void malformedDetailIsUnavailableAndAnAbsentRoomIsStillNotFound() throws Exception {
+    when(catalogue.detail(any(), any()))
+        .thenReturn(Optional.of(new Detail("JP-TYO", PROVIDER, null)))
+        .thenReturn(Optional.empty());
+    assertThat(get(DETAIL + MARKET, 503).path("code").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+    assertThat(get(DETAIL + MARKET, 404).path("code").asText()).isEqualTo("NOT_FOUND");
+  }
+
+  @Test
   void missingAndTimeoutAreDistinct() throws Exception {
     when(catalogue.list(any()))
         .thenReturn(Optional.empty())

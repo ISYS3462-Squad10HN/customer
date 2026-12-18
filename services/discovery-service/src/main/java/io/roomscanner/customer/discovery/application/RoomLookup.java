@@ -98,9 +98,11 @@ public final class RoomLookup {
     return source
         .detail(query, roomId)
         .filter(
-            reply ->
-                owns(query, reply.cityCode(), reply.providerId())
-                    && roomId.equals(reply.room().roomId()))
+            reply -> {
+              if (!owns(query, reply.cityCode(), reply.providerId())) return false;
+              if (reply.room() == null || reply.room().roomId() == null) throw new InvalidReply();
+              return roomId.equals(reply.room().roomId());
+            })
         .map(
             reply -> {
               validate(query, reply.room());
