@@ -25,7 +25,7 @@ The fixture returns the optional `branchId` and `branchAddress` fields from the 
 
 ### Reproduce the local demo
 
-Run these PowerShell commands from the customer repository in separate terminals with Java 25 and Node 24. The two failure flags are optional. They apply only to the test application. Restarting the fixture resets its one-time failures.
+Run these PowerShell commands from the customer repository in separate terminals with Java 25 and Node 26. The two failure flags are optional. They apply only to the test application. Restarting the fixture resets its one-time failures.
 
 ```powershell
 mvn -pl services/discovery-service spring-boot:test-run "-Dspring-boot.run.main-class=io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication" "-Dspring-boot.run.arguments=--server.port=18429 --eureka.client.enabled=false --fixture.retry-market=JP-AMX --fixture.outage-market=JP-AAB"
