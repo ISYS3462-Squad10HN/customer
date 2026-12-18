@@ -144,7 +144,20 @@ def cycle_error(issue, card):
 def has_checklist(body):
     """Check explicit completion sections, with a heuristic for unstructured cards."""
     text = re.sub(r"<!--.*?-->", "", body, flags=re.S)
-    text = re.sub(r"(?ms)^ {0,3}(```|~~~).*?^ {0,3}\1[^\n]*", "", text)
+    visible_lines = []
+    fence = None
+    for line in text.splitlines():
+        if fence is not None:
+            if fence.fullmatch(line):
+                fence = None
+            continue
+        opener = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if opener and not (opener[1][0] == "`" and "`" in opener[2]):
+            marker = opener[1]
+            fence = re.compile(r" {0,3}" + marker[0] + "{%d,}" % len(marker) + r"[ \t]*")
+            continue
+        visible_lines.append(line)
+    text = "\n".join(visible_lines)
     headings = list(re.finditer(r"(?m)^(#{1,6})[ \t]+(.+)$", text))
     for heading in headings:
         if re.match(r"definition of done\b", heading[2].strip("* \r"), re.I):
