@@ -8,6 +8,7 @@ import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDirectory;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountRoute;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationOutcome;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
@@ -375,7 +376,98 @@ class LocalRegistrationServiceTest {
         .isInstanceOf(RegistrationPolicy.Invalid.class);
   }
 
+  @Test
+  void mailRestoredAfterExpiryNeverSendsTheDeadLinkAndAResendRecoversTheAccount() {
+    mail.failing = true;
+    var registered = service.register(form("A@example.com", "111", "JP"));
+    clock.advance(Duration.ofHours(24));
+    mail.failing = false;
+
+    assertThat(service.retryPendingMail(10)).isZero();
+    assertThat(mail.sent).isEmpty();
+    // Registering again is not a way out: the customer already owns these identifiers.
+    assertFailure(() -> service.register(form("a@example.com", "111", "JP")), Kind.EMAIL_TAKEN);
+
+    service.resendActivation("a@EXAMPLE.com");
+    assertThat(service.retryPendingMail(10)).isOne();
+    assertThat(mail.sent)
+        .singleElement()
+        .extracting(SentMail::recipient)
+        .isEqualTo("a@example.com");
+    service.activate(mail.sent.getFirst().token());
+    assertThat(status(ShardId.A, registered.customerId())).isEqualTo("ACTIVE");
+  }
+
+  @Test
+  void aReplacementRetiresThePreviousLink() {
+    var registered = service.register(form("a@example.com", "111", "JP"));
+    service.resendActivation("a@example.com");
+    service.retryPendingMail(10);
+
+    assertThat(mail.sent).hasSize(2);
+    assertFailure(() -> service.activate(mail.sent.getFirst().token()), Kind.TOKEN_GONE);
+    service.activate(mail.sent.getLast().token());
+    assertThat(status(ShardId.A, registered.customerId())).isEqualTo("ACTIVE");
+  }
+
+  @Test
+  void concurrentResendsQueueOneMessage() throws Exception {
+    service.register(form("a@example.com", "111", "JP"));
+    race(
+        8,
+        () -> {
+          service.resendActivation("a@example.com");
+          return "OK";
+        });
+    assertThat(service.retryPendingMail(10)).isOne();
+    assertThat(mail.sent).hasSize(2);
+    service.activate(mail.sent.getLast().token());
+  }
+
+  @Test
+  void aResendWhileTheFirstMessageIsStillQueuedKeepsThatLink() {
+    mail.failing = true;
+    service.register(form("a@example.com", "111", "JP"));
+    byte[] queued = sealedToken();
+    service.resendActivation("a@example.com");
+    assertThat(sealedToken()).isEqualTo(queued);
+  }
+
+  @Test
+  void unknownActiveAndReservedEmailsQueueNothing() {
+    service.register(form("a@example.com", "111", "JP"));
+    service.activate(mail.sent.getFirst().token());
+    insertReservation(UUID.randomUUID(), "reserved@example.com", START);
+
+    service.resendActivation("a@example.com");
+    service.resendActivation("reserved@example.com");
+    service.resendActivation("nobody@example.com");
+    assertThat(service.retryPendingMail(10)).isZero();
+    assertThat(count(ShardId.A, "outbox")).isOne();
+  }
+
+  @Test
+  void aShardOutageDuringResendIsNotRevealedAndKeepsThePreviousLink() {
+    service.register(form("a@example.com", "111", "JP"));
+    shardA.failReplace = true;
+    service.resendActivation("a@example.com");
+    service.activate(mail.sent.getFirst().token());
+
+    directory.failLocate = true;
+    assertFailure(() -> service.resendActivation("nobody@example.com"), Kind.UNAVAILABLE);
+    assertThatThrownBy(() -> service.resendActivation("bad"))
+        .isInstanceOf(RegistrationPolicy.Invalid.class);
+  }
+
   // ---- helpers ----
+
+  private byte[] sealedToken() {
+    return stores
+        .shardSql(ShardId.A)
+        .sql("SELECT sealed_token FROM outbox")
+        .query((row, n) -> row.getBytes(1))
+        .single();
+  }
 
   private void insertReservation(UUID customerId, String emailKey, Instant at) {
     var sql = stores.directorySql();
@@ -519,6 +611,7 @@ class LocalRegistrationServiceTest {
     private final AccountDirectory delegate;
     volatile boolean failReserve;
     volatile boolean failCommit;
+    volatile boolean failLocate;
 
     ToggleDirectory(AccountDirectory delegate) {
       this.delegate = delegate;
@@ -531,6 +624,14 @@ class LocalRegistrationServiceTest {
         throw new IllegalStateException("synthetic directory outage");
       }
       return delegate.reserve(customerId, shard, emailKey, phoneKey, now);
+    }
+
+    @Override
+    public Optional<AccountRoute> locate(String emailKey) {
+      if (failLocate) {
+        throw new IllegalStateException("synthetic directory outage");
+      }
+      return delegate.locate(emailKey);
     }
 
     @Override
@@ -552,6 +653,7 @@ class LocalRegistrationServiceTest {
     volatile boolean failCreate;
     volatile boolean loseCreateAcknowledgement;
     volatile boolean failSettle;
+    volatile boolean failReplace;
 
     ToggleShard(AccountShard delegate) {
       this.delegate = delegate;
@@ -582,8 +684,17 @@ class LocalRegistrationServiceTest {
     }
 
     @Override
-    public List<PendingMail> pendingMail(int limit) {
-      return delegate.pendingMail(limit);
+    public boolean replaceActivation(
+        UUID customerId, ActivationToken token, OutboxMail mail, Instant now) {
+      if (failReplace) {
+        throw new IllegalStateException("synthetic shard outage while replacing a link");
+      }
+      return delegate.replaceActivation(customerId, token, mail, now);
+    }
+
+    @Override
+    public List<PendingMail> pendingMail(int limit, Instant now) {
+      return delegate.pendingMail(limit, now);
     }
 
     @Override

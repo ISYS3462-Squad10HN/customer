@@ -3,6 +3,7 @@ package io.roomscanner.customer.identity.application;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDirectory;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountRoute;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShards;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationOutcome;
@@ -172,12 +173,54 @@ public final class LocalRegistrationService {
     }
   }
 
-  /** Retries activation mail left pending by a mail outage. Returns how many were delivered. */
+  /**
+   * Queues a new activation link for a pending account (CP-REG-S03). The caller learns nothing
+   * about the account: unknown, active and pending emails all return normally. Delivery is left to
+   * {@link #retryPendingMail}, so a slow mail provider does not reveal a pending account either.
+   *
+   * @throws RegistrationPolicy.Invalid for an invalid email (400)
+   * @throws RegistrationFailure UNAVAILABLE (503) when the directory is down, which is the same for
+   *     every email
+   */
+  public void resendActivation(String email) {
+    String emailKey = RegistrationPolicy.requireEmailKey(email);
+    Optional<AccountRoute> route;
+    try {
+      route = directory.locate(emailKey);
+    } catch (RuntimeException ex) {
+      throw new RegistrationFailure(Kind.UNAVAILABLE, ex);
+    }
+    if (route.isEmpty()) {
+      return;
+    }
+    ShardId shard = route.get().shard();
+    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    String token = tokens.issue(shard);
+    try {
+      shards
+          .shard(shard)
+          .replaceActivation(
+              route.get().customerId(),
+              new ActivationToken(ActivationTokens.hash(token), now.plus(settings.activationTtl())),
+              new OutboxMail(ids.get(), emailKey, sealer.seal(token)),
+              now);
+    } catch (RuntimeException ex) {
+      // Only a known email reaches a shard, so reporting this outage would reveal the account. The
+      // previous link is unchanged and the customer can ask again.
+      LOG.log(Level.WARNING, "Activation resend was not queued in shard " + shard, ex);
+    }
+  }
+
+  /**
+   * Delivers queued activation mail whose link still works. Returns how many were delivered. An
+   * expired link is never sent; the customer asks for a new one.
+   */
   public int retryPendingMail(int limitPerShard) {
     int delivered = 0;
     for (ShardId shard : ShardId.values()) {
       try {
-        for (PendingMail pending : shards.shard(shard).pendingMail(limitPerShard)) {
+        for (PendingMail pending :
+            shards.shard(shard).pendingMail(limitPerShard, clock.instant())) {
           String token = sealer.open(pending.sealedToken());
           if (deliver(shard, pending.messageId(), pending.recipient(), token)) {
             delivered++;

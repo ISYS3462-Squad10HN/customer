@@ -4,7 +4,7 @@ Use the platform owner's [component release process](../scripts/release/CONTEXT.
 
 ## Rerun
 
-Use Node 24 and the exact release artifact. From the repository root run the following commands. For a local rebuild use `npm ci` followed by `npm run build` in `apps/web` first.
+Use Node 26 and the exact release artifact. From the repository root run the following commands. For a local rebuild use `npm ci` followed by `npm run build` in `apps/web` first.
 
 ```sh
 node --test verification/frontend-smoke.test.mjs

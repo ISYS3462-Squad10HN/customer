@@ -409,4 +409,22 @@ class ProviderSearchHttpTest {
     assertThat(location.path("issue").asText()).isEqualTo("ERR_INVALID_LOCATION");
     assertThat(json.readTree(get(TOKYO + "&roomQuantity=0").body()).has("details")).isFalse();
   }
+
+  @Test
+  void malformedCursorDoesNotHideInvalidSearchCriteria() throws Exception {
+    var wrongLocation = get(TOKYO.replace("country=JP", "country=KR") + "&cursor=");
+    assertError(wrongLocation, 400, "VALIDATION_FAILED");
+    var location = json.readTree(wrongLocation.body()).path("details").get(0);
+    assertThat(location.path("field").asText()).isEqualTo("cityCode");
+    assertThat(location.path("issue").asText()).isEqualTo("ERR_INVALID_LOCATION");
+
+    var wrongFilter = get(TOKYO + "&roomTypes=UNKNOWN&cursor=");
+    assertError(wrongFilter, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(wrongFilter.body()).has("details")).isFalse();
+
+    var cursorOnly = get(TOKYO + "&cursor=");
+    assertError(cursorOnly, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(cursorOnly.body()).path("details").get(0).path("issue").asText())
+        .isEqualTo("ERR_INVALID_CURSOR");
+  }
 }

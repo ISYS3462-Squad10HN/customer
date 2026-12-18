@@ -2,6 +2,7 @@ package io.roomscanner.customer.discovery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -12,7 +13,10 @@ import io.roomscanner.customer.discovery.application.RoomLookup.Discount;
 import io.roomscanner.customer.discovery.application.RoomLookup.Listing;
 import io.roomscanner.customer.discovery.application.RoomLookup.Room;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
+import io.roomscanner.customer.discovery.application.SearchProviders.StockBasis;
+import io.roomscanner.customer.discovery.application.SharedCatalogue.*;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -45,6 +49,7 @@ class RoomLookupHttpTest {
   private static final String MARKET = "?cityCode=JP-TYO";
   private static final String STAY = MARKET + "&checkInDate=2027-01-14&checkOutDate=2027-01-15";
   @MockitoBean Catalogue catalogue;
+  @MockitoBean Gateway gateway;
   @LocalServerPort int port;
   private final JsonMapper json = new JsonMapper();
   private final HttpClient client = HttpClient.newHttpClient();
@@ -59,6 +64,100 @@ class RoomLookupHttpTest {
     var body = json.readTree(res.body());
     if (status != 200) assertThat(body.path("traceId").asText()).isNotBlank();
     return body;
+  }
+
+  @Test
+  void remoteSearchChecksOwnerAndColdDetailWithoutLocalFallback() throws Exception {
+    when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market("VN-HAN", "Hanoi", "SQUAD-9")));
+    var row =
+        new Match(
+            PROVIDER.toString(),
+            "Lotus",
+            Category.HOTEL,
+            "Hanoi",
+            "VN",
+            "VN-HAN",
+            Set.of(RoomType.DOUBLE_BED),
+            Set.of(),
+            StockBasis.CATALOGUE,
+            3,
+            BigDecimal.TEN);
+    var path = "/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN";
+    when(gateway.search(eq("SQUAD-10"), eq(Mode.ALL), any()))
+        .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-9", row)), null))
+        .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-4", row)), null));
+    var item = get(path, 200).path("items").get(0);
+    assertThat(item.path("sourceSquadId").asText()).isEqualTo("SQUAD-9");
+    assertThat(item.path("listedRoomCount").asInt()).isEqualTo(3);
+    assertThat(item.has("totalAvailableRooms")).isFalse();
+    get(path, 503);
+    get("/providers/search?city=Hanoi&country=VN", 400);
+    get("/providers/search?city=New%20York&country=US&cityCode=US-NYC", 400);
+    UUID branch = UUID.randomUUID();
+    when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))
+        .thenReturn(
+            Optional.of(
+                new Provider(
+                    "SQUAD-9",
+                    PROVIDER,
+                    "VN-HAN",
+                    "Lotus",
+                    Category.HOTEL,
+                    List.of(new Branch(branch, "VN-HAN")))));
+    var room =
+        new Room(
+            ROOM,
+            branch,
+            null,
+            "Double",
+            RoomType.DOUBLE_BED,
+            Basis.CATALOGUE,
+            3,
+            BigDecimal.TEN,
+            Set.of(),
+            List.of(URI.create("https://example.org/cover")),
+            null);
+    when(gateway.rooms(new Rooms("SQUAD-10", "VN-HAN", PROVIDER, ROOM, 1, null)))
+        .thenReturn(Optional.of(new Batch<>(List.of(new Owned<>("SQUAD-9", room)), null)))
+        .thenReturn(Optional.empty());
+    assertThat(get(DETAIL + "?cityCode=VN-HAN", 200).path("listedQuantity").asInt()).isEqualTo(3);
+    get(DETAIL + "?cityCode=VN-HAN", 404);
+    verifyNoInteractions(catalogue);
+  }
+
+  @Test
+  void remoteRoomsAndColdDetailRejectBranchesOutsideTheProvider() throws Exception {
+    when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market("VN-HAN", "Hanoi", "SQUAD-9")));
+    when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))
+        .thenReturn(
+            Optional.of(
+                new Provider(
+                    "SQUAD-9",
+                    PROVIDER,
+                    "VN-HAN",
+                    "Lotus",
+                    Category.HOTEL,
+                    List.of(new Branch(UUID.randomUUID(), "VN-HAN")))));
+    var room =
+        new Room(
+            ROOM,
+            UUID.randomUUID(),
+            "Private source detail",
+            "Double",
+            RoomType.DOUBLE_BED,
+            Basis.CATALOGUE,
+            3,
+            BigDecimal.TEN,
+            Set.of(),
+            List.of(URI.create("https://example.org/cover")),
+            null);
+    when(gateway.rooms(any()))
+        .thenReturn(Optional.of(new Batch<>(List.of(new Owned<>("SQUAD-9", room)), null)));
+    for (String path : List.of(LIST, DETAIL)) {
+      assertThat(get(path + "?cityCode=VN-HAN", 503).toString())
+          .doesNotContain("Private source detail");
+    }
+    verifyNoInteractions(catalogue);
   }
 
   private Room room(Basis basis, int count, Discount policy) {
@@ -117,6 +216,15 @@ class RoomLookupHttpTest {
     get(LIST + "/" + UUID.randomUUID() + MARKET, 404);
     when(catalogue.list(any())).thenReturn(Optional.of(listing(room)));
     get(LIST + "?cityCode=KR-SEL", 404);
+  }
+
+  @Test
+  void malformedDetailIsUnavailableAndAnAbsentRoomIsStillNotFound() throws Exception {
+    when(catalogue.detail(any(), any()))
+        .thenReturn(Optional.of(new Detail("JP-TYO", PROVIDER, null)))
+        .thenReturn(Optional.empty());
+    assertThat(get(DETAIL + MARKET, 503).path("code").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+    assertThat(get(DETAIL + MARKET, 404).path("code").asText()).isEqualTo("NOT_FOUND");
   }
 
   @Test

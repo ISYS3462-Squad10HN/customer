@@ -1,0 +1,368 @@
+"""Testing-only pull controller. Install this reviewed copy, never a run's checkout."""
+import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+from zipfile import ZipFile
+
+REPOSITORY = "ISYS3462-Squad10HN/customer"
+REPO_ID = 1464521760
+WORKFLOW = ".github/workflows/main-validation.yml"
+UNITS = ("api-gateway", "commerce-service", "discovery-service", "event-service",
+         "identity-service", "notification-service", "review-service", "service-registry", "web")
+SHA = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+PROOF = re.compile(r"Testing source v2 / (bootstrap|[0-9a-f]{40}) / (0|[1-9][0-9]{0,2})")
+CONFIG = re.compile(r"(?:blobs/sha256/)?([0-9a-f]{64})(?:\.json)?")
+FULL = (1 << len(UNITS)) - 1
+MAX_BYTES = 1_800_000_000
+MAX_HISTORY = 30
+ADAPTER = "/usr/local/libexec/roomscanner-testing-transport"
+
+
+class Refused(RuntimeError):
+    """Invalid or superseded release."""
+
+
+class Pending(Refused):
+    """Release is not ready; retry on next tick."""
+
+
+def insist(value, reason):
+    if not value:
+        raise Refused(reason)
+
+
+def image_hash(p):
+    with p.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+class RejectRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Github:
+    def __init__(self, token):
+        self.token = token
+        self.client = build_opener(ProxyHandler({}), RejectRedirect())
+
+    def request(self, endpoint):
+        insist(endpoint.startswith("/") and not endpoint.startswith("//"), "unsafe REST path")
+        return Request(f"https://api.github.com/repos/{REPOSITORY}{endpoint}",
+                       headers={"Accept": "application/vnd.github+json",
+                                "Authorization": f"Bearer {self.token}",
+                                "User-Agent": "roomscanner-testing-source-v2"})
+
+    def data(self, endpoint):
+        with self.client.open(self.request(endpoint), timeout=25) as result:
+            raw = result.read(12_000_001)
+            insist(len(raw) <= 12_000_000, "REST response exceeds limit")
+            return json.loads(raw)
+
+    def many(self, endpoint, params, field, limit=1):
+        rows = []
+        for page in range(1, limit + 1):
+            payload = self.data(f"{endpoint}?{urlencode({**params, 'per_page': 100, 'page': page})}")
+            results = payload[field]
+            rows.extend(results)
+            if len(results) < 100 or len(rows) >= payload["total_count"]:
+                break
+        else:
+            if field != "workflow_runs":
+                raise Refused(f"too many {field} for bounded verification")
+        return rows
+
+    def workflow_id(self):
+        payload = self.data("/actions/workflows/main-validation.yml")
+        insist(payload["state"] == "active" and payload["path"] == WORKFLOW
+                and type(payload["id"]) is int and payload["id"] > 0, "untrusted workflow definition")
+        return payload["id"]
+
+    def branch(self):
+        branch = self.data("/branches/main")
+        insist(branch["name"] == "main" and branch["protected"] is True
+                and SHA.fullmatch(branch["commit"]["sha"]), "main is not a protected exact ref")
+        return branch["commit"]["sha"]
+
+    def runs(self, workflow, sha):
+        query = {"branch": "main", "event": "push"}
+        if sha:
+            query["head_sha"] = sha
+        return self.many(f"/actions/workflows/{workflow}/runs", query, "workflow_runs")
+
+    def jobs(self, run):
+        return self.many(f"/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs",
+                         {}, "jobs", limit=3)
+
+    def artifacts(self, run):
+        return self.many(f"/actions/runs/{run['id']}/artifacts", {}, "artifacts", limit=3)
+
+    def ancestor(self, base, head):
+        insist(SHA.fullmatch(base) and SHA.fullmatch(head) and base != head, "invalid comparison refs")
+        compare = self.data(f"/compare/{base}...{head}?per_page=1")
+        return compare["merge_base_commit"]["sha"] == base and compare["ahead_by"] > 0
+
+    def download(self, artifact, dest):
+        source = None
+        try:
+            source = self.client.open(self.request(f"/actions/artifacts/{artifact['id']}/zip"), timeout=30)
+        except HTTPError as err:
+            if err.code not in (301, 302, 303, 307, 308):
+                raise
+            try:
+                location = err.headers.get("Location", "")
+                u = urlsplit(location)
+                insist(u.scheme == "https" and not u.username and not u.password and not u.port
+                        and not u.fragment and u.hostname and
+                        u.hostname.endswith((".blob.core.windows.net", ".actions.githubusercontent.com",
+                                             ".githubusercontent.com")),
+                        "artifact redirect is not trusted HTTPS storage")
+            finally:
+                err.close()
+            # No authorisation header follows the signed storage redirect.
+            source = self.client.open(Request(location, headers={"User-Agent": "roomscanner-testing-source-v2"}),
+                                      timeout=60)
+        with source, dest.open("xb") as out:
+            h = hashlib.sha256()
+            total = 0
+            while chunk := source.read(1024 * 1024):
+                total += len(chunk)
+                insist(total <= MAX_BYTES, "artifact is larger than the download limit")
+                h.update(chunk)
+                out.write(chunk)
+        insist(f"sha256:{h.hexdigest()}" == artifact["digest"], "GitHub artifact ZIP digest mismatch")
+
+
+def valid_run(run, workflow):
+    return (type(run["id"]) is int and run["id"] > 0 and type(run["run_attempt"]) is int
+            and run["run_attempt"] > 0 and run["path"] == WORKFLOW and run["workflow_id"] == workflow
+            and run["event"] == "push" and run["head_branch"] == "main"
+            and run["status"] == "completed" and run["conclusion"] == "success"
+            and all(run[key]["id"] == REPO_ID and run[key]["full_name"] == REPOSITORY
+                    for key in ("repository", "head_repository")))
+
+
+def get_proof(api, run, required=True):
+    jobs = api.jobs(run)
+    markers = [(job, PROOF.fullmatch(job["name"])) for job in jobs
+               if job["name"].startswith("Testing source v2 / ")]
+    if not markers and not required:
+        return None
+    insist(len(markers) == 1 and markers[0][1] is not None, "missing or ambiguous testing source proof")
+    job, match = markers[0]
+    if not required and job["conclusion"] != "success":
+        return None
+    step = [x for x in job["steps"] if x["name"] == "Public source-only CI proof"]
+    insist(job["conclusion"] == "success" and len(step) == 1 and step[0]["conclusion"] == "success",
+           "testing source proof did not succeed")
+    base, mask = match[1], int(match[2])
+    insist(mask <= FULL and (base != "bootstrap" or mask == FULL), "invalid source selection proof")
+    return base, mask
+
+
+@dataclass(frozen=True)
+class Release:
+    sha: str
+    current: str
+    runs: tuple
+    images: dict
+
+
+def newest_run(api, workflow, sha):
+    matching = [r for r in api.runs(workflow, sha) if r["head_sha"] == sha]
+    if not matching:
+        raise Pending("exact main has no canonical push run yet")
+    run = max(matching, key=lambda row: row["id"])
+    if not valid_run(run, workflow):
+        raise Pending("latest canonical attempt for this exact main is not green")
+    return run
+
+
+def resolve(api, workflow, sha, current):
+    insist(SHA.fullmatch(sha) and (current == "bootstrap" or SHA.fullmatch(current)), "invalid checkpoint")
+    if sha == current:
+        return Release(sha, current, (), {})
+    tip = sha
+    seen = set()
+    selected = {}
+    chain = []
+    for _ in range(MAX_HISTORY):
+        if tip == current:
+            break
+        insist(tip not in seen, "cycle in source proofs")
+        seen.add(tip)
+        run = newest_run(api, workflow, tip)
+        base, mask = get_proof(api, run)
+        chain.append((tip, run["id"], run["run_attempt"], base, mask))
+        for bit, unit in enumerate(UNITS):
+            if mask & (1 << bit):
+                selected.setdefault(unit, (tip, run))
+        if base == "bootstrap":
+            insist(set(selected) == set(UNITS), "full recovery release incomplete")
+            break
+        insist(api.ancestor(base, tip), "source proof base is not an ancestor")
+        tip = base
+    else:
+        raise Refused("verified ancestry exceeded the bounded history; build a full protected-main recovery")
+    return Release(sha, current, tuple(chain), selected)
+
+
+def select_artifact(api, run, unit):
+    match = [a for a in api.artifacts(run) if a["name"] == f"image-{unit}"]
+    insist(len(match) == 1, f"missing or duplicate image artifact for {unit}")
+    a = match[0]
+    insist(type(a["id"]) is int and a["id"] > 0 and a["expired"] is False
+           and DIGEST.fullmatch(a.get("digest") or ""), f"invalid or expired image artifact for {unit}")
+    return a
+
+
+def materialize(zip_path, bundle, unit):
+    members = {f"{unit}.sha256", f"{unit}.tar.gz"}
+    with ZipFile(zip_path) as z:
+        files = z.infolist()
+        insist(len(files) == 2 and {f.filename for f in files} == members and
+               all(0 < f.file_size <= MAX_BYTES for f in files), "unexpected image artifact entries")
+        meta = z.getinfo(f"{unit}.sha256")
+        insist(meta.file_size <= 256, "oversized image checksum")
+        parts = z.read(meta).decode("ascii").split()
+        insist(len(parts) == 2 and re.fullmatch("[0-9a-f]{64}", parts[0]) and
+               parts[1] == f"ci-images/{unit}.tar.gz", "invalid image checksum record")
+        archive = bundle / f"{unit}.tar.gz"
+        with z.open(f"{unit}.tar.gz") as src, archive.open("xb") as out:
+            shutil.copyfileobj(src, out, 1024 * 1024)
+        insist(image_hash(archive) == parts[0], "image archive checksum mismatch")
+        return archive, parts[0]
+
+
+def image_id(archive, unit, source):
+    """Read bounded Docker metadata in isolation; no Docker daemon or tar extraction."""
+    records = {}
+    manifest = None
+    with tarfile.open(archive, "r|gz") as stream:
+        for count, f in enumerate(stream):
+            insist(count < 80, "too many Docker save records")
+            name = f.name.removeprefix("./")
+            if not f.isfile() or f.size > 1_000_000:
+                continue
+            if name == "manifest.json":
+                insist(manifest is None, "duplicate docker manifest")
+                manifest = json.load(stream.extractfile(f))
+            elif CONFIG.fullmatch(name):
+                insist(name not in records and len(records) < 40, "duplicate/overfull docker metadata")
+                records[name] = stream.extractfile(f).read()
+    insist(isinstance(manifest, list) and len(manifest) == 1, "archive must hold exactly one Docker image")
+    entry = manifest[0]
+    config = entry["Config"].removeprefix("./")
+    check = CONFIG.fullmatch(config)
+    insist(check is not None and config in records and hashlib.sha256(records[config]).hexdigest() == check[1],
+           "Docker config image ID mismatch")
+    insist(entry["RepoTags"] == [f"roomscanner/{unit}:ci-{source}"], "wrong Docker image tag")
+    info = json.loads(records[config])
+    labels = info["config"]["Labels"]
+    insist(info["os"] == "linux" and info["architecture"] == "amd64"
+           and labels["org.opencontainers.image.source"] == f"https://github.com/{REPOSITORY}"
+           and labels["org.opencontainers.image.revision"] == source, "Docker image provenance mismatch")
+    return "sha256:" + check[1]
+
+
+def poll(api, workflow, transport, state, key, sign):
+    insist(api.workflow_id() == workflow, "installed workflow identity no longer matches GitHub")
+    sha = api.branch()
+    current = transport("--current").strip()
+    release = resolve(api, workflow, sha, current)
+    if not release.runs:
+        return "already on exact main"
+    identities = {}
+    with TemporaryDirectory(prefix="candidate-", dir=state) as tmp:
+        bundle = Path(tmp) / sha
+        bundle.mkdir(mode=0o700)
+        images = {}
+        for unit in sorted(release.images):
+            source, run = release.images[unit]
+            artifact = select_artifact(api, run, unit)
+            identities[unit] = (artifact["id"], artifact["digest"])
+            archive_zip = Path(tmp) / f"{unit}.zip"
+            api.download(artifact, archive_zip)
+            archive, compressed_hash = materialize(archive_zip, bundle, unit)
+            archive_zip.unlink()
+            images[unit] = {"sha256": compressed_hash, "source_revision": source,
+                            "id": image_id(archive, unit, source)}
+        manifest = {"schema": 1, "target": "roomscanner-main-testing",
+                    "repository": f"https://github.com/{REPOSITORY}", "ref": "refs/heads/main",
+                    "revision": sha, "base_revision": current, "images": images}
+        data = bundle / "testing-manifest.json"
+        data.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
+        sign(key, data, bundle / "testing-manifest.sig")
+        if api.branch() != sha or transport("--current").strip() != current:
+            raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
+        fresh = resolve(api, workflow, sha, current)
+        if fresh.runs != release.runs or any(
+                (item["id"], item["digest"]) != identities[unit]
+                for unit, (_, run) in fresh.images.items() for item in [select_artifact(api, run, unit)]):
+            raise Pending("another run attempt superseded the release")
+        if api.branch() != sha:
+            raise Pending("main advanced immediately before activation")
+        transport("--source-sha", sha, "--bundle", str(bundle))
+        insist(transport("--current").strip() == sha, "transport returned without verified activation")
+    return f"testing applied {sha} ({len(images)} changed app images)"
+
+
+def sign_manifest(key, data, signature):
+    subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(key),
+                    "-out", str(signature), str(data)], check=True)
+
+
+def transport_cmd(*args):
+    return subprocess.check_output([ADAPTER, *args], timeout=900, text=True,
+                                   env={"PATH": "/usr/bin:/bin"})
+
+
+@contextmanager
+def locked(path):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w"):
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workflow-id", type=int, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    args = parser.parse_args()
+    if os.environ.get("ROOMSCANNER_PUBLIC_SOURCE_AUDITED") != "true":
+        raise SystemExit("controller disabled until existing public artifact content is reviewed")
+    creds = Path(os.environ["CREDENTIALS_DIRECTORY"])
+    token = (creds / "github-read-token").read_text().strip()
+    insist(token and not re.search(r"\s", token), "GitHub read credential unavailable")
+    os.umask(0o077)
+    try:
+        with locked(args.state_dir / "testing.lock"):
+            print(poll(Github(token), args.workflow_id, transport_cmd, args.state_dir,
+                       creds / "testing-signing-key", sign_manifest))
+    except (Pending, BlockingIOError) as error:
+        print(f"waiting: {error}")
+    except (Refused, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        # Do not log authentication headers, signed storage URLs, or adapter output.
+        print("testing rollout refused; the previous successful checkpoint remains authoritative", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

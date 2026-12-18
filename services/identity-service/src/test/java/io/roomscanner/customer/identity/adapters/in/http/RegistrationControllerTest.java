@@ -3,6 +3,7 @@ package io.roomscanner.customer.identity.adapters.in.http;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -61,6 +63,11 @@ class RegistrationControllerTest {
 
   ResultActions activate(String body) throws Exception {
     return mvc.perform(post("/auth/activations").contentType("application/json").content(body));
+  }
+
+  ResultActions resend(String body) throws Exception {
+    return mvc.perform(
+        post("/auth/activations/resend").contentType("application/json").content(body));
   }
 
   @Test
@@ -140,12 +147,39 @@ class RegistrationControllerTest {
   }
 
   @Test
+  void aResendAnswersTheSameForPendingActiveAndUnknownEmails() throws Exception {
+    register(VALID).andExpect(status().isCreated());
+    for (String email : new String[] {"minh_nguyen@example.com", "nobody@example.com"}) {
+      resend("{\"email\":\"" + email + "\"}")
+          .andExpect(status().isAccepted())
+          .andExpect(
+              content()
+                  .json(
+                      "{\"status\":\"ACCEPTED\",\"message\":\"If the account needs activation,"
+                          + " we will send an email.\"}",
+                      JsonCompareMode.STRICT));
+    }
+    for (String bad :
+        new String[] {
+          "{}",
+          "[]",
+          "{\"email\":42}",
+          "{\"email\":\"bad\"}",
+          "{\"email\":\"a@example.com\",\"token\":\"x\"}"
+        }) {
+      resend(bad)
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+  }
+
+  @Test
   void aStoreOutageIsReportedAsUnavailable() throws Exception {
     new org.springframework.jdbc.core.JdbcTemplate(stores.shardSources.get(ShardId.A))
         .execute("DROP TABLE outbox");
     // VN maps to shard A.
     register(VALID)
         .andExpect(status().isServiceUnavailable())
-        .andExpect(jsonPath("$.code").value("UNAVAILABLE"));
+        .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
   }
 }

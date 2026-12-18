@@ -39,6 +39,10 @@ while IFS=$'\t' read -r service image; do
 done <<< "$components"
 
 if (( ${#missing[@]} )); then
+  if [[ "${ROOMSCANNER_REQUIRE_CI_IMAGES:-0}" == 1 ]]; then
+    printf 'Verified image missing for %s\n' "${missing[@]}" >&2
+    exit 1
+  fi
   "${compose[@]}" build "${missing[@]}"
 fi
 
