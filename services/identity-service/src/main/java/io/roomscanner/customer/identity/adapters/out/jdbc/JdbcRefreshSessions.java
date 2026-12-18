@@ -9,9 +9,11 @@ import io.roomscanner.customer.identity.application.SessionPorts.RotationOutcome
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
 import io.roomscanner.customer.identity.domain.AccountStatus;
 import java.sql.Types;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -61,11 +63,13 @@ public final class JdbcRefreshSessions implements RefreshSessions {
       String tokenHash,
       UUID successorId,
       String successorHash,
-      Instant now,
+      Clock clock,
       Duration grace) {
     return transactions.execute(
         status -> {
           Optional<LockedAccount> account = lock(customerId);
+          // Read after the wait: the session may have ended while another request held the lock.
+          Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
           // Read under the lock: a concurrent refresh or sign-out may have revoked it.
           Optional<StoredToken> stored = stored(customerId, tokenHash);
           if (account.isEmpty()
@@ -85,7 +89,8 @@ public final class JdbcRefreshSessions implements RefreshSessions {
           insert(
               new RefreshSession(
                   successorId, customerId, successorHash, token.familyId(), token.expiresAt()));
-          return new Rotation(RotationOutcome.ROTATED, account.get().identity(), token.expiresAt());
+          return new Rotation(
+              RotationOutcome.ROTATED, account.get().identity(), now, token.expiresAt());
         });
   }
 

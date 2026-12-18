@@ -46,8 +46,8 @@ Not yet in this endpoint: the circuit breaker (CP-LOGIN-U06).
 
 `POST /auth/tokens/refresh` (`refreshSession`) and `DELETE /auth/sessions/current` (`revokeCurrentSession`) are enabled together with sign-in and need no extra settings.
 
-- **Refresh token.** Sign-in and refresh set the `rs_refresh` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`, path `/api/auth`). The account shard stores only a SHA-256 hash, in `refresh_session`. A session ends 7 days after sign-in (`roomscanner.identity.session.refresh-ttl`), however often it is refreshed.
-- **Rotation.** Each refresh replaces the token. Refreshes and sign-out for one account take turns on the account row, so a token has at most one successor.
+- **Refresh token.** Sign-in and refresh set the `rs_refresh` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`, path `/api/auth`). The account shard stores only a SHA-256 hash, in `refresh_session`. A session ends 7 days after sign-in (`roomscanner.identity.session.refresh-ttl`), however often it is refreshed. An access token issued near that time expires with the session, and `expiresInSeconds` reports the shorter lifetime.
+- **Rotation.** Each refresh replaces the token. Refreshes and sign-out for one account take turns on the account row, so a token has at most one successor. The system clock (UTC) is read after that wait, so a session that ended in the meantime is not refreshed.
 - **Reuse.** A replaced token that comes back ends the whole session. In the first 10 seconds it only gets a 401, so two tabs refreshing together do not sign the customer out.
 - **Sign-out and revocation (CP-LOGIN-M03/M04).** Every access token of a session carries the same `sid`. Sign-out revokes the refresh tokens, then writes `identity:revoked:<sid>` and `identity:revoked:<jti>` to the Identity Redis for slightly longer than an access token lives.
 - **Outages.** If Redis, the directory or the shard does not answer, both endpoints return 503. A failed refresh does not use up the token unless the response itself is lost. A failed sign-out can be repeated.

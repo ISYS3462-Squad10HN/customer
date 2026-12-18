@@ -35,7 +35,8 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>A refresh token is "{customer ID}.{32 random bytes}". The ID only routes the request
  *       through the directory; the random part is the secret, and only a hash of it is stored.
- *   <li>Every refresh replaces the token. The session still ends at a fixed time after sign-in.
+ *   <li>Every refresh replaces the token. The session still ends at a fixed time after sign-in, and
+ *       no access token outlives it.
  *   <li>A replaced token that comes back ends the whole session, because it may have been stolen.
  *       Within a short grace period it is only refused, so two tabs refreshing together do not sign
  *       the customer out.
@@ -98,7 +99,8 @@ public final class SessionService implements SessionOpener, Sessions {
   public SignedIn open(ShardId shard, SessionIdentity identity, Instant now) {
     UUID family = ids.get();
     String token = refreshToken(identity.customerId());
-    Instant expiresAt = now.truncatedTo(ChronoUnit.MICROS).plus(settings.refreshTtl());
+    // A whole second, like the exp claim, so both can end at exactly the same time.
+    Instant expiresAt = now.plus(settings.refreshTtl()).truncatedTo(ChronoUnit.SECONDS);
     shards
         .shard(shard)
         .open(
@@ -106,15 +108,14 @@ public final class SessionService implements SessionOpener, Sessions {
                 ids.get(), identity.customerId(), ActivationTokens.hash(token), family, expiresAt),
             now);
     return new SignedIn(
-        accessTokens.issue(identity, family, now),
-        new IssuedToken(token, settings.refreshTtl()),
+        accessTokens.issue(identity, family, now, expiresAt),
+        new IssuedToken(token, Duration.between(now, expiresAt)),
         identity);
   }
 
   @Override
   public SignedIn refresh(String refreshToken) {
     UUID customerId = customerOf(refreshToken).orElseThrow(SessionService::unauthenticated);
-    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     String hash = ActivationTokens.hash(refreshToken);
     ShardId shard =
         guarded(() -> directory.shardOf(customerId)).orElseThrow(SessionService::unauthenticated);
@@ -137,13 +138,15 @@ public final class SessionService implements SessionOpener, Sessions {
                         hash,
                         ids.get(),
                         ActivationTokens.hash(successor),
-                        now,
+                        clock,
                         settings.reuseGrace()));
     return switch (rotation.outcome()) {
       case ROTATED ->
           new SignedIn(
-              accessTokens.issue(rotation.identity(), family, now),
-              new IssuedToken(successor, Duration.between(now, rotation.expiresAt())),
+              accessTokens.issue(
+                  rotation.identity(), family, rotation.rotatedAt(), rotation.expiresAt()),
+              new IssuedToken(
+                  successor, Duration.between(rotation.rotatedAt(), rotation.expiresAt())),
               rotation.identity());
       case REJECTED -> throw unauthenticated();
       case REUSED -> {

@@ -97,8 +97,9 @@ public final class SignInPorts {
   public interface AccessTokens {
     /**
      * @param sessionId shared by every access token of one sign-in, so sign-out can revoke them all
+     * @param sessionEnd the token never outlives this, even when its normal lifetime is longer
      */
-    IssuedToken issue(SessionIdentity identity, UUID sessionId, Instant now);
+    IssuedToken issue(SessionIdentity identity, UUID sessionId, Instant now, Instant sessionEnd);
 
     /** The claims of an intact, unexpired token. Revocation is checked separately. */
     Optional<SessionPorts.AccessClaims> read(String token, Instant now);

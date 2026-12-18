@@ -112,7 +112,12 @@ class PostgresRegistrationTest {
         tasks.add(
             () ->
                 sessions.rotate(
-                    id, hash, UUID.randomUUID(), successor, NOW, Duration.ofSeconds(10)));
+                    id,
+                    hash,
+                    UUID.randomUUID(),
+                    successor,
+                    Clock.fixed(NOW, ZoneOffset.UTC),
+                    Duration.ofSeconds(10)));
       }
       if (signOut) {
         tasks.add(

@@ -20,6 +20,8 @@ class JweAccessTokensTest {
   static final UUID SESSION = UUID.fromString("0194e07e-8a21-7bd0-8c15-1e33cb4d0099");
   static final SessionIdentity IDENTITY = new SessionIdentity(ID, "CUSTOMER", "a@example.com");
 
+  static final Instant END = NOW.plus(Duration.ofDays(7));
+
   final byte[] key = key(1);
   final JweAccessTokens tokens =
       new JweAccessTokens(key, Duration.ofMinutes(15), new SecureRandom());
@@ -32,7 +34,7 @@ class JweAccessTokensTest {
 
   @Test
   void issuesAFivePartCompactJweWhoseClaimsAreEncrypted() {
-    var issued = tokens.issue(IDENTITY, SESSION, NOW);
+    var issued = tokens.issue(IDENTITY, SESSION, NOW, END);
     String[] parts = issued.value().split("\\.", -1);
 
     assertThat(issued.lifetime()).isEqualTo(Duration.ofMinutes(15));
@@ -47,8 +49,22 @@ class JweAccessTokensTest {
   }
 
   @Test
+  void aTokenNeverOutlivesItsSession() {
+    var end = NOW.plusSeconds(60);
+    // A fraction of a second must not make the reported lifetime differ from exp.
+    var issued = tokens.issue(IDENTITY, SESSION, NOW.plusMillis(400), end);
+
+    assertThat(issued.lifetime()).isEqualTo(Duration.ofSeconds(60));
+    assertThat(tokens.open(issued.value(), end.minusMillis(1)).orElseThrow())
+        .containsEntry("exp", Math.toIntExact(end.getEpochSecond()));
+    assertThat(tokens.open(issued.value(), end)).isEmpty();
+    assertThatThrownBy(() -> tokens.issue(IDENTITY, SESSION, end, end))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   void opensItsOwnTokenWithTheIdentityRoleAndExpiry() {
-    var claims = tokens.open(tokens.issue(IDENTITY, SESSION, NOW).value(), NOW).orElseThrow();
+    var claims = tokens.open(tokens.issue(IDENTITY, SESSION, NOW, END).value(), NOW).orElseThrow();
 
     assertThat(claims)
         .containsEntry("iss", JweAccessTokens.ISSUER)
@@ -62,14 +78,14 @@ class JweAccessTokensTest {
     assertThat(claims.get("jti"))
         .isNotEqualTo(
             tokens
-                .open(tokens.issue(IDENTITY, SESSION, NOW).value(), NOW)
+                .open(tokens.issue(IDENTITY, SESSION, NOW, END).value(), NOW)
                 .orElseThrow()
                 .get("jti"));
   }
 
   @Test
   void readsTheIdsThatSignOutRevokes() {
-    String token = tokens.issue(IDENTITY, SESSION, NOW).value();
+    String token = tokens.issue(IDENTITY, SESSION, NOW, END).value();
     var claims = tokens.read(token, NOW).orElseThrow();
 
     assertThat(claims.customerId()).isEqualTo(ID);
@@ -81,7 +97,7 @@ class JweAccessTokensTest {
 
   @Test
   void refusesExpiredTamperedForeignAndMalformedTokens() {
-    String token = tokens.issue(IDENTITY, SESSION, NOW).value();
+    String token = tokens.issue(IDENTITY, SESSION, NOW, END).value();
     String[] parts = token.split("\\.", -1);
 
     assertThat(tokens.open(token, NOW.plusSeconds(899))).isPresent();

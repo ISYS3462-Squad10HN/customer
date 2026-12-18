@@ -3,6 +3,7 @@ package io.roomscanner.customer.identity.application;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -55,11 +56,13 @@ public final class SessionPorts {
 
   /**
    * @param identity the account's current identity, only when ROTATED
+   * @param rotatedAt the time read under the lock, only when ROTATED; always before expiresAt
    * @param expiresAt when the family ends, only when ROTATED
    */
-  public record Rotation(RotationOutcome outcome, SessionIdentity identity, Instant expiresAt) {
+  public record Rotation(
+      RotationOutcome outcome, SessionIdentity identity, Instant rotatedAt, Instant expiresAt) {
     public static Rotation of(RotationOutcome outcome) {
-      return new Rotation(outcome, null, null);
+      return new Rotation(outcome, null, null, null);
     }
   }
 
@@ -74,6 +77,7 @@ public final class SessionPorts {
      * Replaces the presented token with one successor that ends at the same time. Concurrent calls
      * for one customer take turns, so a token has at most one successor.
      *
+     * @param clock read once the lock is held, so time spent waiting for it counts
      * @param grace how long after a rotation the old token is refused without ending the family
      */
     Rotation rotate(
@@ -81,7 +85,7 @@ public final class SessionPorts {
         String tokenHash,
         UUID successorId,
         String successorHash,
-        Instant now,
+        Clock clock,
         Duration grace);
 
     /** Revokes every token of the family. Idempotent; takes turns with {@link #rotate}. */

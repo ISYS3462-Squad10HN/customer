@@ -184,6 +184,85 @@ class SessionServiceTest {
   }
 
   @Test
+  void aRefreshJustBeforeTheEndGivesAnAccessTokenThatEndsWithTheSession() {
+    var first = open();
+    clock.advance(REFRESH.minusMinutes(1));
+    var second = sessions.refresh(first.refreshToken().value());
+    assertThat(second.accessToken().lifetime()).isEqualTo(Duration.ofMinutes(1));
+    assertThat(second.refreshToken().lifetime()).isEqualTo(Duration.ofMinutes(1));
+
+    // The contract needs expiresInSeconds to be at least 1, even in the last fraction of a second.
+    clock.advance(Duration.ofMillis(59_999));
+    var last = sessions.refresh(second.refreshToken().value());
+    assertThat(last.accessToken().lifetime()).isEqualTo(Duration.ofSeconds(1));
+    assertThat(accepted(second)).isTrue();
+    assertThat(accepted(last)).isTrue();
+
+    clock.advance(Duration.ofMillis(1));
+    assertThat(accepted(second)).isFalse();
+    assertThat(accepted(last)).isFalse();
+    assertFailure(() -> sessions.refresh(last.refreshToken().value()), Kind.UNAUTHENTICATED);
+  }
+
+  @Test
+  void aSessionOpenedWithinASecondNeverLastsLongerThanItsLifetime() {
+    clock.advance(Duration.ofMillis(700));
+    var session = open();
+    clock.advance(REFRESH.minusMillis(701));
+    var last = sessions.refresh(session.refreshToken().value());
+    clock.advance(Duration.ofMillis(1));
+    assertThat(accepted(last)).isFalse();
+    assertFailure(() -> sessions.refresh(last.refreshToken().value()), Kind.UNAUTHENTICATED);
+  }
+
+  @Test
+  void aRefreshThatCrossesTheEndWhileWaitingForTheLockIsRefused() throws Exception {
+    String token = open().refreshToken().value();
+    clock.advance(REFRESH.minusSeconds(1));
+
+    try (var pool = Executors.newSingleThreadExecutor();
+        var holder = stores.shardSources.get(ShardId.A).getConnection()) {
+      holder.setAutoCommit(false);
+      try (var lock = holder.createStatement()) {
+        lock.executeQuery("SELECT customer_id FROM customer_account FOR UPDATE");
+      }
+      Future<SignedIn> waiting = pool.submit(() -> sessions.refresh(token));
+      awaitBlockedSession();
+      clock.advance(Duration.ofSeconds(1));
+      holder.commit();
+
+      assertThatThrownBy(() -> waiting.get(30, TimeUnit.SECONDS))
+          .cause()
+          .isInstanceOfSatisfying(
+              SessionFailure.class,
+              failure -> assertThat(failure.kind()).isEqualTo(Kind.UNAUTHENTICATED));
+    }
+    // Refused before any change: no successor was stored and the old token was not replaced.
+    assertThat(
+            stores
+                .shardSql(ShardId.A)
+                .sql("SELECT COUNT(*) FROM refresh_session")
+                .query(Integer.class)
+                .single())
+        .isEqualTo(1);
+    assertThat(live()).isEqualTo(1);
+  }
+
+  /** Returns once H2 reports that a connection is waiting for the account row. */
+  private void awaitBlockedSession() throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (stores
+            .shardSql(ShardId.A)
+            .sql("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL")
+            .query(Integer.class)
+            .single()
+        == 0) {
+      assertThat(System.nanoTime()).as("the refresh never waited").isLessThan(deadline);
+      Thread.sleep(10);
+    }
+  }
+
+  @Test
   void aRepeatWithinTheGracePeriodIsRefusedWithoutEndingTheSession() {
     var first = open();
     var second = sessions.refresh(first.refreshToken().value());

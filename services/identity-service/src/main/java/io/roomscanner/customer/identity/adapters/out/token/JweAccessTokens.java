@@ -54,15 +54,22 @@ public final class JweAccessTokens implements AccessTokens {
   }
 
   @Override
-  public IssuedToken issue(SessionIdentity identity, UUID sessionId, Instant now) {
+  public IssuedToken issue(
+      SessionIdentity identity, UUID sessionId, Instant now, Instant sessionEnd) {
+    // Whole seconds, as in the claims, so the reported lifetime always matches exp.
+    long issuedAt = now.getEpochSecond();
+    long expiresAt = Math.min(issuedAt + lifetime.toSeconds(), sessionEnd.getEpochSecond());
+    if (expiresAt <= issuedAt) {
+      throw new IllegalArgumentException("The session has already ended");
+    }
     Map<String, Object> claims = new LinkedHashMap<>();
     claims.put("iss", ISSUER);
     claims.put("sub", identity.customerId().toString());
     claims.put("role", identity.role());
     claims.put("email", identity.email());
     claims.put("amr", "pwd");
-    claims.put("iat", now.getEpochSecond());
-    claims.put("exp", now.plus(lifetime).getEpochSecond());
+    claims.put("iat", issuedAt);
+    claims.put("exp", expiresAt);
     claims.put("jti", UUID.randomUUID().toString());
     claims.put("sid", sessionId.toString());
     byte[] iv = new byte[IV_BYTES];
@@ -77,7 +84,7 @@ public final class JweAccessTokens implements AccessTokens {
             + encode(Arrays.copyOfRange(sealed, 0, split))
             + "."
             + encode(Arrays.copyOfRange(sealed, split, sealed.length));
-    return new IssuedToken(token, lifetime);
+    return new IssuedToken(token, Duration.ofSeconds(expiresAt - issuedAt));
   }
 
   /**
