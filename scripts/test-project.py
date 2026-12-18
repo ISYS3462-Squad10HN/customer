@@ -12,6 +12,25 @@ def issue(body="", hours=None):
 
 
 class ProjectChecks(unittest.TestCase):
+    def test_bad_rows_do_not_stop_later_checks(self):
+        cycle = next(iter(audit["CYCLES"]))
+        cards = {
+            i: {**issue(hours=h), "estimate": 1, "assignees": ["owner"],
+                "deadline": "2026-12-18", "m2 Cycle": label}
+            for i, (h, label) in enumerate([(0.5, cycle), (2, "Renamed sprint"), (1, cycle)], 1)
+        }
+        results = {}
+        for number, card in cards.items():
+            task = {"number": number, "labels": [{"name": "milestone-2"}], "body": "- [ ] Test"}
+            results[number] = audit["check_issue"](task, card, "In-Progress", cards)
+        self.assertIn("at least 1h", " ".join(results[1]))
+        self.assertIn("unknown M2 Cycle Renamed sprint", results[2])
+        self.assertEqual(results[3], [])
+
+    def test_nonfinite_hours_without_an_estimate(self):
+        for value in ("NaN", "inf", "-inf"):
+            self.assertIn("finite", audit["size_error"](issue(hours=value)))
+
     def test_nested_rollup_and_shared_estimate(self):
         cards = {
             1: issue("Effort roll-up: #2, #3\r\n"),

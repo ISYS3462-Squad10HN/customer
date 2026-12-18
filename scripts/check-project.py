@@ -48,7 +48,7 @@ def has_estimate(card):
     for key in ("effort (hours)", "estimate"):
         try:
             hours = float(card.get(key))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(hours) and hours > 0:
             return True
@@ -107,10 +107,14 @@ def started_children(number, cards):
 def size_error(card):
     """Estimate is the largest size that does not exceed the planned hours."""
     try:
-        hours, estimate = float(card.get("effort (hours)")), float(card.get("estimate"))
-    except (TypeError, ValueError):
+        hours = float(card.get("effort (hours)"))
+    except (TypeError, ValueError, OverflowError):
         return None
-    if hours <= 0:
+    if not math.isfinite(hours) or hours < SIZES[0]:
+        return f"planned hours must be finite and at least {SIZES[0]}h (current {hours:g})"
+    try:
+        estimate = float(card.get("estimate"))
+    except (TypeError, ValueError, OverflowError):
         return None
     wanted = max(size for size in SIZES if size <= hours)
     return None if estimate == wanted else f"set estimate {wanted:g} for {hours:g}h (current {estimate:g})"
@@ -126,9 +130,11 @@ def cycle_error(issue, card):
     if not cycle:
         try:
             hours = float(card.get("effort (hours)"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         return "set M2 Cycle from the deadline" if deadline and hours > 0 else None
+    if cycle not in CYCLES:
+        return f"unknown M2 Cycle {cycle}"
     start, end = CYCLES[cycle]
     if deadline and not start <= deadline <= end:
         return f"M2 Cycle {cycle} does not contain deadline {deadline}"
