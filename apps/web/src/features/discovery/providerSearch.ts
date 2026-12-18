@@ -31,6 +31,27 @@ function isRoomCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
+// A country check can reject a forged reply. Only the server resolves the city registry.
+function validOwner(item: Partial<ProviderResult>): boolean {
+  switch (item.country) {
+    case 'JP':
+    case 'KR':
+      return item.sourceSquadId == null;
+    case 'VN':
+    case 'TH':
+      return (
+        item.sourceSquadId === 'SQUAD-9' && item.stockBasis === 'CATALOGUE'
+      );
+    case 'FR':
+    case 'DE':
+      return (
+        item.sourceSquadId === 'SQUAD-4' && item.stockBasis === 'CATALOGUE'
+      );
+    default:
+      return false;
+  }
+}
+
 function isProvider(
   value: unknown,
   params: URLSearchParams,
@@ -48,9 +69,7 @@ function isProvider(
         !('totalAvailableRooms' in item);
   return (
     validStock &&
-    (item.sourceSquadId === undefined ||
-      item.sourceSquadId === null ||
-      typeof item.sourceSquadId === 'string') &&
+    validOwner(item) &&
     typeof item.providerId === 'string' &&
     resourceId.test(item.providerId) &&
     typeof item.providerName === 'string' &&
