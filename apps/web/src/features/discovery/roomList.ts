@@ -156,7 +156,7 @@ function validPolicy(value: unknown) {
   );
 }
 
-function isRoom(value: unknown): value is Room {
+function isRoom(value: unknown, hasStayDates: boolean): value is Room {
   if (typeof value !== 'object' || value === null) return false;
   const room = value as Partial<Room> & {
     availableQuantity?: unknown;
@@ -189,7 +189,8 @@ function isRoom(value: unknown): value is Room {
       amenities.some((amenity) => amenity === value),
     ) &&
     (room.stockBasis === 'STAY_AVAILABILITY'
-      ? !('listedQuantity' in room) &&
+      ? hasStayDates &&
+        !('listedQuantity' in room) &&
         validPolicy(room.discountPolicy) &&
         isQuantity(room.availableQuantity)
       : room.stockBasis === 'CATALOGUE' &&
@@ -230,7 +231,7 @@ function roomLookupUrl(
 async function fetchRoomResource<T>(
   url: string,
   signal: AbortSignal,
-  read: (body: unknown) => T | undefined,
+  read: (body: unknown, hasStayDates: boolean) => T | undefined,
 ): Promise<T | RoomFailure> {
   try {
     const response = await fetch(url, {
@@ -247,7 +248,11 @@ async function fetchRoomResource<T>(
               : 'unavailable',
         ...(await failureInfo(response)),
       };
-    return read(await response.json()) ?? { kind: 'unavailable' };
+    const { searchParams } = new URL(url, 'https://roomscanner.invalid');
+    const hasStayDates = Boolean(
+      searchParams.get('checkInDate') && searchParams.get('checkOutDate'),
+    );
+    return read(await response.json(), hasStayDates) ?? { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
   }
@@ -270,7 +275,7 @@ export function fetchRoomList(
   providerId: string,
   signal: AbortSignal,
 ): Promise<RoomListOutcome> {
-  return fetchRoomResource(url, signal, (body) => {
+  return fetchRoomResource(url, signal, (body, hasStayDates) => {
     if (
       typeof body === 'object' &&
       body !== null &&
@@ -284,7 +289,7 @@ export function fetchRoomList(
       categories.some((c) => c === body.category) &&
       'rooms' in body &&
       Array.isArray(body.rooms) &&
-      body.rooms.every(isRoom) &&
+      body.rooms.every((room) => isRoom(room, hasStayDates)) &&
       consistentBranches(body.rooms) &&
       new Set(body.rooms.map((room) => room.roomId.toLowerCase())).size ===
         body.rooms.length
@@ -304,8 +309,8 @@ export function fetchRoomDetail(
   roomId: string,
   signal: AbortSignal,
 ): Promise<RoomDetailOutcome> {
-  return fetchRoomResource(url, signal, (body) =>
-    isRoom(body) &&
+  return fetchRoomResource(url, signal, (body, hasStayDates) =>
+    isRoom(body, hasStayDates) &&
     (!('providerId' in body) ||
       (typeof body.providerId === 'string' &&
         body.providerId.toLowerCase() === url.split('/')[3]?.toLowerCase())) &&

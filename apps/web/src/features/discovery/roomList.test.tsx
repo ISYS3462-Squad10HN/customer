@@ -112,6 +112,35 @@ test('passes the allowed lookup query and verifies the provider in the response'
   });
 });
 
+test('accepts only catalogue stock for an undated room list', async () => {
+  const { availableQuantity: listedQuantity, ...metadata } = room;
+  const listedRoom = { ...metadata, stockBasis: 'CATALOGUE', listedQuantity };
+  const payload = {
+    providerId: id,
+    category: 'HOTEL',
+    providerName: 'Tokyo B Hotel',
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ...payload, rooms: [room] }))
+      .mockResolvedValueOnce(
+        Response.json({ ...payload, rooms: [listedRoom] }),
+      ),
+  );
+  const url = roomListApiUrl(id, { cityCode: 'JP-TYO' });
+  const signal = new AbortController().signal;
+  await expect(fetchRoomList(url, id, signal)).resolves.toEqual({
+    kind: 'unavailable',
+  });
+  await expect(fetchRoomList(url, id, signal)).resolves.toEqual({
+    kind: 'results',
+    providerName: payload.providerName,
+    rooms: [listedRoom],
+  });
+});
+
 test.each([
   [400, 'invalid'],
   [404, 'missing'],

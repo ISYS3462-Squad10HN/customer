@@ -102,6 +102,27 @@ test('correlates the response with the selected room ID', async () => {
   });
 });
 
+test('accepts only catalogue stock for an undated room detail', async () => {
+  const { availableQuantity: listedQuantity, ...metadata } = room;
+  const listedRoom = { ...metadata, stockBasis: 'CATALOGUE', listedQuantity };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(room))
+      .mockResolvedValueOnce(Response.json(listedRoom)),
+  );
+  const url = roomDetailApiUrl(providerId, roomId, { cityCode: 'JP-TYO' });
+  const signal = new AbortController().signal;
+  await expect(fetchRoomDetail(url, roomId, signal)).resolves.toEqual({
+    kind: 'unavailable',
+  });
+  await expect(fetchRoomDetail(url, roomId, signal)).resolves.toEqual({
+    kind: 'detail',
+    room: listedRoom,
+  });
+});
+
 test('loads the provider name independently from the exact room and cancels both requests on exit', async () => {
   const provider = {
     providerId,
