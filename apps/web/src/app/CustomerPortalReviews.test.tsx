@@ -68,7 +68,11 @@ function bookingSource() {
     recent: vi.fn(async (_signal: AbortSignal): Promise<Booking[]> => []),
   };
 }
-async function render(key = 'first', withReviews = true) {
+async function render(
+  key = 'first',
+  withReviews = true,
+  premiumUntil?: string,
+) {
   await act(async () =>
     root.render(
       <StrictMode>
@@ -79,6 +83,7 @@ async function render(key = 'first', withReviews = true) {
             admin: false,
             premium: true,
             sessionKey: key,
+            ...(premiumUntil ? { premiumUntil } : {}),
             bookings,
             ...(withReviews
               ? {
@@ -296,6 +301,11 @@ test('Reviews refusal clears shared private state even if the session owner call
   expect(refused).toHaveBeenCalledOnce();
   expect(host.textContent).not.toContain('PRIVATE');
   expect(host.querySelector('main a[href^="/sign-in"]')).toBeTruthy();
+  // Refreshing entitlement must not revive this rejected login.
+  await render('first', true, '2099-01-01T00:00:00Z');
+  await route('/inbox');
+  expect(host.querySelector('main a[href^="/sign-in"]')).toBeTruthy();
+  expect(refused).toHaveBeenCalledOnce();
   await route('/trips');
   expect(host.textContent).not.toContain('Private synthetic stay');
 });

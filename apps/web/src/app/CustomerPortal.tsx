@@ -1,3 +1,8 @@
+import { useMembershipTime } from '../features/premium/useMembershipTime';
+import {
+  SuggestionHistory,
+  type SuggestionSource,
+} from '../features/event-suggestions/SuggestionHistory';
 import {
   createContext,
   useCallback,
@@ -46,6 +51,8 @@ export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
+  suggestionSource?: SuggestionSource;
+  premiumUntil?: string | null;
   reviews?: { service: ReviewService; eligibility: EligibilitySource };
 };
 export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
@@ -116,8 +123,9 @@ function Inbox() {
         <h1>Inbox</h1>
       </div>
       {!login?.premium ? (
-        <p>
-          Event suggestions are available with{' '}
+        <p role="status">
+          {!login?.admin && 'Standard membership. '}Event suggestions are
+          available with{' '}
           <a
             href="/account/premium"
             onClick={(event) => followPortalLink(event, '/account/premium')}
@@ -126,6 +134,11 @@ function Inbox() {
           </a>
           .
         </p>
+      ) : login.suggestionSource ? (
+        <SuggestionHistory
+          onSearch={followPortalLink}
+          source={login.suggestionSource}
+        />
       ) : login.suggestions === undefined ? (
         <p role="status">Event suggestions are currently unavailable.</p>
       ) : (
@@ -240,7 +253,9 @@ function SignedInPortal({
     );
   return (
     <TripsProvider service={bookings} sessionKey={login.sessionKey}>
+      {/* Refresh the membership clock without resetting a refused login. */}
       <ReviewPortal
+        key={JSON.stringify([login.premiumUntil])}
         login={login}
         bookings={bookings}
         refuse={refuse}
@@ -262,6 +277,11 @@ function ReviewPortal({
   refuse: () => void;
   retrySession?: () => void;
 }) {
+  const end = Date.parse(login.premiumUntil ?? '');
+  const now = useMembershipTime(end);
+  if (login.premium && login.premiumUntil !== undefined && !(now < end)) {
+    login = { ...login, premium: false };
+  }
   const memory = useTripsMemory(bookings, login.sessionKey);
   const [reviewRevision, refreshTrips] = useState(0);
   const focus = useRef<{ target: HTMLElement; path: string } | null>(null);
