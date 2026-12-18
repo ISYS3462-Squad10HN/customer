@@ -1,6 +1,7 @@
 package io.roomscanner.customer.reviews.adapters.out.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
 import io.roomscanner.customer.reviews.application.ProviderRatingService;
@@ -56,6 +57,148 @@ final class PostgresReviewPersistenceChecks {
           new ReviewScores(5, 4, null, 3),
           List.of(FeedbackOption.SERVICE_CONVENIENT),
           "Synthetic review");
+
+  private static final String COMMENT_MIGRATION = "/db/migration/V3__review_comment_word_limit.sql";
+
+  static void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
+    try (var db = new Fixture(false)) {
+      db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+      var service = new CustomerReviewService(db.shard, CLOCK, UUID::randomUUID);
+      UUID oldOrder = UUID.randomUUID();
+      db.projection.apply(evidence(oldOrder, 1, ReservationStatus.CONFIRMED));
+      var oldReview = service.create(OWNER, oldOrder, CONTENT);
+      String longReview = String.join(" ", java.util.Collections.nCopies(1000, "accommodation"));
+      assertEquals(13999, longReview.length());
+      assertEquals(
+          "23514",
+          assertThrows(
+                  SQLException.class,
+                  () -> updateStoredComment(db, oldReview.reviewId(), longReview))
+              .getSQLState());
+
+      db.shardSource.migrate(COMMENT_MIGRATION);
+      assertEquals(oldReview, service.get(OWNER, oldReview.reviewId()));
+      UUID newOrder = UUID.randomUUID();
+      db.projection.apply(evidence(newOrder, 1, ReservationStatus.CONFIRMED));
+      var created =
+          service.create(
+              OWNER, newOrder, new ReviewContent(CONTENT.scores(), CONTENT.feedback(), longReview));
+      var restarted =
+          new CustomerReviewService(
+              new JdbcReviewShardRepository(db.shardSource), CLOCK, UUID::randomUUID);
+      assertEquals(longReview, restarted.get(OWNER, created.reviewId()).comment());
+
+      String mixed = "đẹp\tclean\n".repeat(499) + "quiet-room\u00a0東京";
+      String tooMany = mixed + "\u3000extra";
+      var edited =
+          restarted.edit(
+              OWNER,
+              created.reviewId(),
+              old -> new ReviewContent(old.scores(), old.feedback(), mixed));
+      assertEquals(mixed, edited.comment());
+      assertEquals(
+          "23514",
+          assertThrows(
+                  SQLException.class, () -> updateStoredComment(db, created.reviewId(), tooMany))
+              .getSQLState());
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              restarted.edit(
+                  OWNER,
+                  created.reviewId(),
+                  old -> new ReviewContent(old.scores(), old.feedback(), tooMany)));
+      assertEquals(edited, restarted.get(OWNER, created.reviewId()));
+      String archivedComment = "静かな宿\u0085" + longReview.substring(longReview.indexOf(' ') + 1);
+      restarted.edit(
+          OWNER,
+          created.reviewId(),
+          old -> new ReviewContent(old.scores(), old.feedback(), archivedComment));
+      restarted.delete(OWNER, created.reviewId());
+      fail(Kind.NOT_FOUND, () -> restarted.get(OWNER, created.reviewId()));
+      var active = db.shard.transaction(tx -> tx.activeForProvider(PROVIDER));
+      assertEquals(List.of(oldReview), active);
+      try (var connection = db.shardSource.getConnection();
+          var query =
+              connection.prepareStatement(
+                  "SELECT snapshot->>'comment' FROM review_archive WHERE review_id = ?")) {
+        query.setObject(1, created.reviewId());
+        try (var result = query.executeQuery()) {
+          check(result.next());
+          assertEquals(archivedComment, result.getString(1));
+        }
+      }
+    }
+  }
+
+  static void commentMigrationRefusesNonconformingLegacyRows() throws Exception {
+    try (var db = new Fixture(false)) {
+      db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var service = new CustomerReviewService(db.shard, CLOCK, UUID::randomUUID);
+      var review = service.create(OWNER, order, CONTENT);
+      // Simulate an old write that bypassed the domain and passed the character cap.
+      updateStoredComment(db, review.reviewId(), "a ".repeat(1001));
+      assertEquals(
+          "23514",
+          assertThrows(SQLException.class, () -> db.shardSource.migrate(COMMENT_MIGRATION))
+              .getSQLState());
+      assertEquals(1, db.scalar("SELECT count(*) FROM review WHERE comment = repeat('a ', 1001)"));
+      assertEquals(
+          "23514",
+          assertThrows(
+                  SQLException.class,
+                  () -> updateStoredComment(db, review.reviewId(), "a".repeat(10001)))
+              .getSQLState());
+    }
+  }
+
+  private static void updateStoredComment(Fixture db, UUID reviewId, String comment)
+      throws SQLException {
+    try (var connection = db.shardSource.getConnection();
+        var update =
+            connection.prepareStatement("UPDATE review SET comment = ? WHERE review_id = ?")) {
+      update.setString(1, comment);
+      update.setObject(2, reviewId);
+      assertEquals(1, update.executeUpdate());
+    }
+  }
+
+  static void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      LocalDate movedDate = LocalDate.of(2027, 1, 14);
+      var moved =
+          new BookingEligibilityEvidence(
+              order,
+              OWNER,
+              PROVIDER,
+              2,
+              ReservationStatus.CONFIRMED,
+              movedDate,
+              ZoneId.of("Asia/Tokyo"));
+      var changedAfterPreflight = afterFirstRead(db.shard, () -> db.projection.apply(moved));
+      var early =
+          assertThrows(
+              ReviewFailure.class,
+              () -> service(changedAfterPreflight).create(OWNER, order, CONTENT));
+      assertEquals(Kind.INELIGIBLE, early.kind());
+      assertEquals(movedDate, early.eligibleFrom().orElseThrow());
+      assertEquals("INELIGIBLE", early.getMessage());
+      check(db.count("review") == 0 && db.count("review_index_change") == 0);
+      var foreign =
+          assertThrows(ReviewFailure.class, () -> service(db.shard).create(OTHER, order, CONTENT));
+      assertEquals(Kind.NOT_FOUND, foreign.kind());
+      check(foreign.eligibleFrom().isEmpty());
+      db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
+      var revoked =
+          assertThrows(ReviewFailure.class, () -> service(db.shard).create(OWNER, order, CONTENT));
+      assertEquals(Kind.INELIGIBLE, revoked.kind());
+      check(revoked.eligibleFrom().isEmpty());
+    }
+  }
 
   static void fullProviderReadIncludesOlderReviewsAndReflectsEditsAndArchives() throws Exception {
     try (var db = new Fixture()) {
@@ -921,7 +1064,10 @@ final class PostgresReviewPersistenceChecks {
       indexSource = new TestSource("rv_index_" + suffix);
       try {
         shardSource.create("/db/migration/V1__review_shard.sql");
-        if (upgrade) shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+        if (upgrade) {
+          shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+          shardSource.migrate(COMMENT_MIGRATION);
+        }
         indexSource.create("/db/index/V1__customer_review_index.sql");
       } catch (Exception failure) {
         try {

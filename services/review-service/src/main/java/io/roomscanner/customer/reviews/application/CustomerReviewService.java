@@ -129,7 +129,9 @@ public final class CustomerReviewService {
       case ELIGIBLE -> {}
       case UNAUTHORIZED -> throw new ReviewFailure(Kind.NOT_FOUND);
       case UNAVAILABLE -> throw new ReviewFailure(Kind.UNAVAILABLE);
-      case TOO_EARLY, NOT_CONFIRMED, REVOKED -> throw new ReviewFailure(Kind.INELIGIBLE);
+      case TOO_EARLY ->
+          throw ReviewFailure.tooEarly(current.orElseThrow().evidence().eligibleFrom());
+      case NOT_CONFIRMED, REVOKED -> throw new ReviewFailure(Kind.INELIGIBLE);
     }
   }
 }

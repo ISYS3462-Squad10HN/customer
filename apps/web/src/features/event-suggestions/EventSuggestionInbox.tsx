@@ -21,6 +21,7 @@ type SuggestedProvider = {
 // Browser notification fields used by this view. Event details are optional in the shared inbox schema.
 export type InboxNotification = {
   notificationId: string;
+  read?: boolean;
   type: string;
   event?: {
     name?: string;
@@ -34,6 +35,7 @@ export type InboxNotification = {
 
 type EventSuggestion = {
   eventName: string;
+  read?: boolean;
   location: string;
   startDate?: string;
   searchHref: string;
@@ -61,7 +63,13 @@ export function EventSuggestionInbox({
 }) {
   // Use the current signed-in inbox snapshot. Replayed or overlapping pages may contain the same ID.
   const suggestions = new Map<string, EventSuggestion>();
-  for (const { notificationId, type, event, topProviders } of notifications) {
+  for (const {
+    notificationId,
+    type,
+    event,
+    topProviders,
+    read,
+  } of notifications) {
     if (type !== 'EVENT_ROOMS_SUGGESTED' || suggestions.has(notificationId)) {
       continue;
     }
@@ -83,6 +91,7 @@ export function EventSuggestionInbox({
     });
     suggestions.set(notificationId, {
       eventName: event.name,
+      read,
       location: event.city + ', ' + event.country,
       startDate: event.startDate,
       searchHref: '/search?' + query,
@@ -104,6 +113,7 @@ export function EventSuggestionInbox({
             <li key={id}>
               <article className="rs-stay-panel event-suggestions__item">
                 <h3 className="rs-stay-title">{item.eventName}</h3>
+                {item.read === false && <strong>Unread</strong>}
                 <p>{item.location}</p>
                 {item.startDate && (
                   <p>

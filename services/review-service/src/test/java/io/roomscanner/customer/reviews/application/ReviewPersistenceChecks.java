@@ -57,17 +57,28 @@ public final class ReviewPersistenceChecks {
     var confirmed = evidence(3, ReservationStatus.CONFIRMED, true);
     projection.apply(confirmed);
     check(projection.apply(confirmed).equals(ReviewEligibility.initial(confirmed)));
-    fails(Kind.NOT_FOUND, () -> service.create(OTHER, ORDER, CONTENT));
-    fails(
-        Kind.INELIGIBLE,
-        () -> service(store, MIDNIGHT.minusNanos(1)).create(OWNER, ORDER, CONTENT));
+    check(
+        fails(
+                Kind.NOT_FOUND,
+                () -> service(store, MIDNIGHT.minusNanos(1)).create(OTHER, ORDER, CONTENT))
+            .eligibleFrom()
+            .isEmpty());
+    var early =
+        fails(
+            Kind.INELIGIBLE,
+            () -> service(store, MIDNIGHT.minusNanos(1)).create(OWNER, ORDER, CONTENT));
+    check(early.eligibleFrom().orElseThrow().equals(confirmed.eligibleFrom()));
+    check(early.getMessage().equals(Kind.INELIGIBLE.name()));
     projection.apply(evidence(3, ReservationStatus.CANCELLED_BY_PROVIDER, false));
     fails(Kind.UNAVAILABLE, () -> service.create(OWNER, ORDER, CONTENT));
     projection.apply(evidence(4, ReservationStatus.CONFIRMED, true));
     // Simulate cancellation after preflight, before the transaction recheck.
     store.afterNextTransaction =
         () -> projection.apply(evidence(5, ReservationStatus.CANCELLED_BY_PROVIDER, false));
-    fails(Kind.INELIGIBLE, () -> service.create(OWNER, ORDER, CONTENT));
+    check(
+        fails(Kind.INELIGIBLE, () -> service.create(OWNER, ORDER, CONTENT))
+            .eligibleFrom()
+            .isEmpty());
     check(store.active.isEmpty());
     check(projection.apply(confirmed).evidence().appliedRevision() == 5);
     fails(Kind.INELIGIBLE, () -> service.create(OWNER, ORDER, CONTENT));
@@ -249,12 +260,13 @@ public final class ReviewPersistenceChecks {
     checks++;
   }
 
-  private void fails(Kind kind, Runnable action) {
+  private ReviewFailure fails(Kind kind, Runnable action) {
     try {
       action.run();
       throw new AssertionError("Expected " + kind);
     } catch (ReviewFailure failure) {
       check(failure.kind() == kind);
+      return failure;
     }
   }
 

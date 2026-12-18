@@ -36,6 +36,12 @@ Codex ran the following checks locally in Chrome 159 at 320, 360 and 1280 CSS pi
 
 Formatting, lint, type checking, 354 tests in 36 files and the production build passed locally. Line coverage was 97.41%. The [issue](https://github.com/ISYS3462-Squad10HN/customer/issues/116) links the reviewed changes and CI runs.
 
+## Node 26 migration check on 18 December 2026
+
+At [2e1f9ee](https://github.com/ISYS3462-Squad10HN/customer/pull/253), Node 26.15.1 and npm 11.21.3 passed a clean install, formatting, lint, type checking and the production build. Vitest passed 670 tests across 47 files with 98.4% line coverage. [Required CI and image verification](https://github.com/ISYS3462-Squad10HN/customer/actions/runs/50318155499) and [Docker smoke](https://github.com/ISYS3462-Squad10HN/customer/actions/runs/50318155466) passed. The builder reported v26.15.1 and nginx served the health endpoint and application HTML.
+
+This run covered the toolchain. The Chrome observations above belong to the original checks.
+
 ## Evidence still needed
 
 For FE-L01–L05, FE-M02 and FE-U01–U02, attach review and deployed evidence to [#116](https://github.com/ISYS3462-Squad10HN/customer/issues/116) and [#117](https://github.com/ISYS3462-Squad10HN/customer/issues/117). The [C4 design](../docs/design/M2-C4-Views.md) also describes automatic paging on scroll. These views retain their explicit keyboard-accessible Load more control. Confirm the automatic trigger with the feature owners before claiming it.
