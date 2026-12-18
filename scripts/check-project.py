@@ -1,39 +1,78 @@
-"""Report Customer Portal Project mismatches using the authenticated GitHub CLI."""
+"""Check active RoomScanner cards without modifying GitHub. Run with Python 3.10+."""
 
+import argparse
 import json
+import math
 import re
 import subprocess
 
-
 ORG = "ISYS3462-Squad10HN"
-REPO = f"{ORG}/customer"
 PROJECT = "4"
 ITEM_LIMIT = "1000"
 REVIEW_STAGES = {"Review", "Staging", "Deployment"}
 OPEN_STAGES = REVIEW_STAGES | {
     "Product Backlog", "Sprint Backlog", "In-Progress", "Documentation",
 }
-CHECKBOX = re.compile(r"(?m)^\s*[-*]\s+\[[ xX]\]\s+")
-RELATED = re.compile(r"(?im)^[ \t]*(?:related|part of|tracks)\b[^\n]*")
-ISSUE_REFERENCE = re.compile(r"(?<![\w/])#(\d+)\b")
+CHECKBOX = re.compile(r"(?m)^[ \t]*[-*]\s+\[[ xX]\]\s+")
+RELATED = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?(?:related|part of|tracks|refs)\b[^\n]*")
+REFERENCE = re.compile(r"(?<![\w/])#(\d+)\b")
+EFFORT = re.compile(r"^Effort (roll-up|included in): (#\d+(?:, #\d+)*)$", re.M)
 
 
 def github(*args):
-    output = subprocess.check_output(["gh", *args], encoding="utf-8")
-    return json.loads(output)
+    return json.loads(subprocess.check_output(["gh", *args], encoding="utf-8"))
 
 
-def check_issue(issue, card, stage):
-    if "standup" in {label["name"] for label in issue["labels"]}:
+def has_estimate(card):
+    for key in ("effort (hours)", "estimate"):
+        try:
+            hours = float(card.get(key))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(hours) and hours > 0:
+            return True
+    return False
+
+
+def effort_error(number, cards, path=()):
+    """A parent cannot bypass estimation by merely calling itself a roll-up."""
+    if number in path:
+        return f"circular effort reference to #{number}"
+    card = cards.get(number)
+    if not card or card["content"]["type"] != "Issue":
+        return f"effort reference #{number} must be an issue on this board in the same repo"
+    body = (card["content"].get("body") or "").replace("\r", "")
+    refs = EFFORT.findall(body)
+    if not refs:
+        return None if has_estimate(card) else f"set effort (hours) or estimate on #{number}"
+    if has_estimate(card) or len(refs) != 1:
+        return f"choose one effort source on #{number} to avoid double counting"
+    kind, targets = refs[0]
+    children = [int(x) for x in REFERENCE.findall(targets)]
+    if len(set(children)) != len(children) or (kind == "included in" and len(children) != 1):
+        return f"invalid effort allocation on #{number}"
+    for child in children:
+        error = effort_error(child, cards, path + (number,))
+        if error:
+            return error
+    return None
+
+
+def check_issue(issue, card, stage, cards):
+    problems = []
+    labels = {label["name"] for label in issue["labels"]}
+    if not labels:
+        problems.append("add an area label")
+    if "standup" in labels:
         return [] if stage == "Documentation" else ["put the stand-up in Documentation"]
     if stage == "Product Backlog":
-        return []
-
-    fields = {name.strip().casefold(): value for name, value in card.items()}
-    missing = [name for name in ("assignees", "deadline") if not fields.get(name)]
-    if not (fields.get("effort (hours)") or fields.get("estimate")):
-        missing.append("effort (hours) or estimate")
-    problems = [f"set {', '.join(missing)}"] if missing else []
+        return problems
+    missing = [name for name in ("assignees", "deadline") if not card.get(name)]
+    if missing:
+        problems.append(f"set {', '.join(missing)}")
+    error = effort_error(issue["number"], cards)
+    if error:
+        problems.append(error)
     if not CHECKBOX.search(issue["body"] or ""):
         problems.append("add a Definition of Done checklist")
     if stage in REVIEW_STAGES and not card.get("peer reviewer"):
@@ -41,77 +80,96 @@ def check_issue(issue, card, stage):
     return problems
 
 
-def main():
-    items = github("project", "item-list", PROJECT, "--owner", ORG, "--limit", ITEM_LIMIT, "--format", "json")
-    if items["totalCount"] > len(items["items"]):
-        raise SystemExit("The Project response was incomplete.")
+def linked_task(pr, open_issues, repo):
+    for link in pr["closingIssuesReferences"]:
+        if link.get("number") in open_issues and link.get("url", "").startswith(
+            f"https://github.com/{repo}/issues/"
+        ):
+            return True
+    body = re.sub(r"<!--.*?-->", "", pr["body"] or "", flags=re.S)
+    return any(int(n) in open_issues for line in RELATED.findall(body)
+               for n in REFERENCE.findall(line))
+
+
+def approved(pr):
+    latest = {}
+    for review in pr["reviews"]:
+        author = review.get("author") or {}
+        login = author.get("login", "")
+        if (not login or login == (pr.get("author") or {}).get("login")
+                or login.startswith("app/") or login.endswith("[bot]")):
+            continue
+        if review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            latest[login] = review
+    return (not pr["isDraft"]
+            and not any(r["state"] == "CHANGES_REQUESTED" for r in latest.values())
+            and any(r["state"] == "APPROVED"
+                    and (r.get("commit") or {}).get("oid") == pr["headRefOid"]
+                    for r in latest.values()))
+
+
+def check_repo(repo, items):
     cards = {
-        item["content"]["number"]: item for item in items["items"]
-        if item.get("repository") == f"https://github.com/{REPO}"
+        item["content"]["number"]: item for item in items
+        if item.get("repository") == f"https://github.com/{repo}"
         and item["content"]["type"] in {"Issue", "PullRequest"}
     }
     issues = [
-        item
-        for page in github("api", f"repos/{REPO}/issues?state=open&per_page=100", "--paginate", "--slurp")
-        for item in page
-        if "pull_request" not in item
+        item for page in github("api", f"repos/{repo}/issues?state=open&per_page=100",
+                                "--paginate", "--slurp")
+        for item in page if "pull_request" not in item
     ]
     prs = github(
-        "pr", "list", "--repo", REPO, "--state", "open", "--limit", ITEM_LIMIT, "--json",
-        "number,url,body,isDraft,closingIssuesReferences,headRefOid,reviews,milestone",
+        "pr", "list", "--repo", repo, "--state", "open", "--limit", ITEM_LIMIT, "--json",
+        "number,url,body,isDraft,closingIssuesReferences,headRefOid,author,reviews,milestone",
     )
     if len(prs) == int(ITEM_LIMIT):
         raise SystemExit("The open PR list may be incomplete.")
     open_issues = {issue["number"] for issue in issues}
     problems = []
     for entry in issues + prs:
-        number = entry["number"]
-        card = cards.get(number)
+        num = entry["number"]
+        tag = f"{repo}#{num}"
+        card = cards.get(num)
         if card is None:
-            problems.append(f"#{number} is missing from Project {PROJECT}")
+            problems.append(f"{tag} missing from Project {PROJECT}")
             continue
         stage = card.get("stage")
         if stage not in OPEN_STAGES:
-            problems.append(f"#{number} needs an open Stage (current: {stage})")
-            continue
-        expected = {"In Progress", "Todo"} if stage == "Documentation" else (
-            {"Todo"} if stage in {"Product Backlog", "Sprint Backlog"} else {"In Progress"}
-        )
-        if card.get("status") not in expected:
-            problems.append(f"#{number} Status disagrees with {stage}")
-        if not entry.get("milestone"):
-            problems.append(f"#{number} needs a milestone")
-        if "isDraft" not in entry:
-            problems.extend(f"#{number}: {problem}" for problem in check_issue(entry, card, stage))
-            continue
-
-        native_links = entry["closingIssuesReferences"]
-        related = {
-            int(reference)
-            for line in RELATED.findall(entry["body"] or "")
-            for reference in ISSUE_REFERENCE.findall(line)
-        }
-        if not native_links and not related.intersection(open_issues):
-            problems.append(f"#{number} needs a linked task or an open Related issue")
-        if stage in {"Staging", "Deployment"}:
-            latest = {
-                review["author"]["login"]: review for review in entry["reviews"]
-                if review["author"] and review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
-            }
-            approved = any(
-                review["state"] == "APPROVED"
-                and (review["commit"] or {}).get("oid") == entry["headRefOid"]
-                for review in latest.values()
+            problems.append(f"{tag} needs an open Stage (current: {stage})")
+        else:
+            expected = {"In Progress", "Todo"} if stage == "Documentation" else (
+                {"Todo"} if stage in {"Product Backlog", "Sprint Backlog"} else {"In Progress"}
             )
-            if entry["isDraft"] or not approved:
-                problems.append(f"#{number} needs approval of the current revision before {stage}")
-
+            if card.get("status") not in expected:
+                problems.append(f"{tag} Status disagrees with {stage}")
+        if not card.get("labels") and "isDraft" in entry:
+            problems.append(f"{tag} needs an area label")
+        if not entry.get("milestone"):
+            problems.append(f"{tag} needs a milestone")
+        if "isDraft" not in entry:
+            problems.extend(f"{tag}: {p}" for p in check_issue(entry, card, stage, cards))
+            continue
+        if not linked_task(entry, open_issues, repo):
+            problems.append(f"{tag} needs a linked task or an open Related issue")
+        if stage in {"Staging", "Deployment"} and not approved(entry):
+            problems.append(f"{tag} needs independent current-head approval before {stage}")
     for problem in problems:
         print(problem)
-    if problems:
-        return 1
-    print(f"Project {PROJECT}: checked {len(issues)} open issues and {len(prs)} open pull requests.")
-    return 0
+    print(f"{repo}: {len(issues)} open issues, {len(prs)} open PRs, {len(problems)} findings")
+    return len(problems)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-api", action="store_true", help="also check api-contract")
+    args = parser.parse_args()
+    items = github("project", "item-list", PROJECT, "--owner", ORG, "--limit", ITEM_LIMIT,
+                   "--format", "json")
+    if items["totalCount"] != len(items["items"]):
+        raise SystemExit("The Project response was incomplete.")
+    repos = ["customer", "api-contract"] if args.include_api else ["customer"]
+    return int(bool(sum(check_repo(f"{ORG}/{name}", items["items"]) for name in repos)))
 
 
 if __name__ == "__main__":

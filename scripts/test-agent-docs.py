@@ -1,0 +1,32 @@
+import runpy
+import unittest
+from pathlib import Path
+
+rules = runpy.run_path(str(Path(__file__).with_name("check-agent-docs.py")))
+
+
+class ContributorGuideTest(unittest.TestCase):
+    def setUp(self):
+        self.files = {p: (rules["ROOT"] / p).read_text(encoding="utf-8") for p in rules["REQUIRED"]}
+
+    def errors(self):
+        return rules["check"](set(self.files), self.files.__getitem__)
+
+    def test_broken_nested_link(self):
+        path = "apps/web/CONTEXT.md"
+        self.files[path] = "[missing](../../broken-example.md)"
+        self.assertTrue(any(path in error for error in self.errors()))
+
+    def test_order(self):
+        guide = rules["GUIDE"]
+        self.files[guide] = self.files[guide].replace("**Assignment.**", "**Scope.**")
+        self.assertIn("Restore the assignment-to-board preflight order", self.errors())
+
+    def test_required_field(self):
+        form = rules["FORM"]
+        self.files[form] = self.files[form].replace("required: true", "required: false")
+        self.assertIn("Missing required issue field: requirement-ids", self.errors())
+
+
+if __name__ == "__main__":
+    unittest.main()
