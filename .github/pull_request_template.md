@@ -11,6 +11,8 @@
 - Contract revision, producer, consumer and decision links
 - Board stage, deadline, milestone, labels and dependencies
 
+<!-- When PP input is needed, mention both @Quang6574 and @giabaoo420 together in the review request. -->
+
 ## Verification and review
 
 - [ ] Record the tested revision, commands, environment, expected and actual result, failure case and exact CI links.

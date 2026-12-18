@@ -42,6 +42,9 @@ def check(files, read):
     for term in ("Modern Web Guidance", "Taste", "independent reviewer", "Definition of Done", "rollback"):
         if term not in workflow or term not in read(TEMPLATE):
             errors.append(f"Missing workflow or PR evidence prompt: {term}")
+    for owner in ("@Quang6574", "@giabaoo420"):
+        if owner not in workflow or owner not in read(TEMPLATE):
+            errors.append(f"Keep both Provider Portal contacts in review instructions: {owner}")
     form = re.split(r"^  - type:", read(FORM), flags=re.M)
     for name in ("requirement-ids", "ownership", "deadline", "effort", "dod"):
         if not any(re.search(rf"(?m)^    id: {name}\s*$", field)

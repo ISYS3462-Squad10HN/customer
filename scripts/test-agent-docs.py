@@ -35,5 +35,11 @@ class ContributorGuideTest(unittest.TestCase):
         self.assertFalse(any(path in error for error in self.errors()))
 
 
+    def test_pp_review_requires_both_contacts(self):
+        for path, owner in ((rules["GUIDE"], "@Quang6574"), (rules["TEMPLATE"], "@giabaoo420")):
+            self.files[path] = self.files[path].replace(owner, "")
+            self.assertIn(f"Keep both Provider Portal contacts in review instructions: {owner}", self.errors())
+
+
 if __name__ == "__main__":
     unittest.main()
