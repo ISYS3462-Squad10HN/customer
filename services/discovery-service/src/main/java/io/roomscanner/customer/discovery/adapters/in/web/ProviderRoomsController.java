@@ -71,7 +71,7 @@ class ProviderRoomsController {
     Catalogue catalogue;
     if (SharedCatalogue.owner(query.cityCode()) != null) {
       var gateway = partner.getIfAvailable();
-      if (gateway == null) return invalid();
+      if (gateway == null) return unavailable();
       catalogue = new SharedCatalogue(gateway);
     } else catalogue = source.getIfAvailable();
     if (catalogue == null) return unavailable();
