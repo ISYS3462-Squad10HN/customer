@@ -1,7 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { useDialog } from '../../shared/headless/useDialog';
-import { marketFor } from './destinations';
 import type { SearchCriteria } from './searchCriteria';
 import { readFilterForm, searchHref } from './searchCriteria';
 import {
@@ -33,7 +32,6 @@ export function SearchFilters({ criteria, onSearch }: FilterProps) {
   const [cleared, setCleared] = useState(false);
   const draft = cleared ? clearFilters(criteria) : criteria;
   const count = activeFilters(criteria).length;
-  const partner = marketFor(criteria.cityCode)?.sourceSquadId;
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,21 +53,8 @@ export function SearchFilters({ criteria, onSearch }: FilterProps) {
         )}
       </div>
       <div key={String(cleared)}>
-        {partner && (
-          <label className="discovery-filters__name">
-            Match
-            <select
-              className="rs-field"
-              name="matchMode"
-              defaultValue={draft.matchMode ?? 'ALL'}
-            >
-              <option value="ALL">All filters · provider name</option>
-              <option value="ANY">Any term · include addresses</option>
-            </select>
-          </label>
-        )}
         <label className="discovery-filters__name">
-          {partner ? 'Provider name or keywords' : 'Provider name'}
+          Provider name
           <input
             className="rs-field"
             name="q"
@@ -78,12 +63,6 @@ export function SearchFilters({ criteria, onSearch }: FilterProps) {
             defaultValue={draft.q ?? ''}
           />
         </label>
-        {partner && (
-          <p className="branch-hint">
-            Choose Any term to search branch names, streets and districts in{' '}
-            {criteria.city}. Other filters also count as matches.
-          </p>
-        )}
         <div className="discovery-filters__choices">
           {filterGroups.map(({ name, label, options }) => (
             <fieldset key={name}>

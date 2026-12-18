@@ -39,7 +39,7 @@ test('fixture markets have distinct codes and resolve consistently from links', 
   }
 });
 test('suggests sample destinations without hiding an exact unseeded city', () => {
-  expect(suggestions('')).toHaveLength(11);
+  expect(suggestions('')).toHaveLength(29);
   expect(
     suggestions('Japan')
       .slice(0, 6)

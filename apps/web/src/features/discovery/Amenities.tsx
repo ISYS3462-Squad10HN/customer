@@ -1,20 +1,17 @@
 import { filterLabels } from './filterCriteria';
-import type { ListingAmenity } from './searchCriteria';
+import type { amenities } from './searchCriteria';
 
-const labels: Record<ListingAmenity, string> = {
-  ...filterLabels,
-  AIR_CONDITIONING: 'Air conditioning',
-  PRIVATE_BATHROOM: 'Private bathroom',
-  DISABLED_FACILITIES: 'Accessible facilities',
-};
-
-export function Amenities({ items }: { items?: readonly ListingAmenity[] }) {
+export function Amenities({
+  items,
+}: {
+  items?: readonly (typeof amenities)[number][];
+}) {
   if (!items?.length) return null;
   return (
     <ul className="stay-amenities" aria-label="Amenities">
       {items.map((item) => (
         <li key={item} data-amenity={item}>
-          {labels[item]}
+          {filterLabels[item]}
         </li>
       ))}
     </ul>

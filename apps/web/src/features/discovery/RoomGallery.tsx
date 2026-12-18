@@ -9,37 +9,29 @@ const demoPhotos = {
   BUNK_BED: ['bunk'],
 };
 
-function approvedPhoto(room: Room, image: string) {
-  if (!room.sourceSquadId)
-    return image.startsWith('https://cdn.roomscanner.local/rooms/');
-  if (room.sourceSquadId !== 'SQUAD-9' || room.stockBasis !== 'CATALOGUE')
-    return false;
-  try {
-    const url = new URL(image);
-    const origins = import.meta.env.VITE_PMS_SQUAD_9_IMAGE_ORIGINS ?? '';
-    return (
-      url.protocol === 'https:' &&
-      !url.username &&
-      !url.password &&
-      origins.split(',').some((origin: string) => origin.trim() === url.origin)
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function roomPhotos(room: Room) {
   if (
     import.meta.env.DEV &&
     import.meta.env.DISCOVERY_FIXTURES &&
-    !room.sourceSquadId &&
     !room.images?.length
   ) {
     return demoPhotos[room.roomType].map(
       (file) => '/src/features/discovery/fixtures/' + file + '.webp',
     );
   }
-  return room.images?.filter((url) => approvedPhoto(room, url)) ?? [];
+  return (
+    room.images?.filter((url) => {
+      if (!URL.canParse(url)) return false;
+      const image = new URL(url);
+      return (
+        image.origin === 'https://cdn.roomscanner.local' &&
+        !image.username &&
+        !image.password &&
+        image.pathname.startsWith('/rooms/') &&
+        !/%2f|%5c/i.test(image.pathname)
+      );
+    }) ?? []
+  );
 }
 
 export function RoomGallery({
@@ -67,7 +59,6 @@ export function RoomGallery({
           <img
             key={src}
             src={src}
-            referrerPolicy="no-referrer"
             loading={thumbnail ? 'lazy' : 'eager'}
             alt={room.roomName + ' · ' + (active + 1) + ' of ' + photos.length}
             onError={() => setFailed((previous) => [...previous, src])}
@@ -135,12 +126,7 @@ export function RoomGallery({
                 Close
               </button>
             </div>
-            <img
-              key={src}
-              src={src}
-              referrerPolicy="no-referrer"
-              alt={room.roomName}
-            />
+            <img key={src} src={src} alt={room.roomName} />
             <div className="viewer-footer">
               {photos.length > 1 && (
                 <button

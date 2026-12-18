@@ -13,24 +13,6 @@ export const amenities = [
   'PETS_ALLOWED',
 ] as const;
 
-// A partner can return more amenities than the common request filters support.
-const catalogueAmenities = [
-  ...amenities,
-  'AIR_CONDITIONING',
-  'PRIVATE_BATHROOM',
-  'DISABLED_FACILITIES',
-] as const;
-export type ListingAmenity = (typeof catalogueAmenities)[number];
-
-export function listedAmenity(
-  value: unknown,
-  partner: boolean,
-): value is ListingAmenity {
-  return (partner ? catalogueAmenities : amenities).some(
-    (key) => key === value,
-  );
-}
-
 type RoomType = (typeof roomTypes)[number];
 type Category = (typeof categories)[number];
 type Amenity = (typeof amenities)[number];
@@ -45,9 +27,6 @@ export type SearchCriteria = {
   adults?: number;
   children?: number;
   q?: string;
-  matchMode?: 'ANY' | 'ALL';
-  // Room navigation only, never a provider-search filter.
-  branchId?: string;
   roomTypes: RoomType[];
   categories: Category[];
   amenities: Amenity[];
@@ -63,7 +42,6 @@ const singleValueKeys = [
   'adults',
   'children',
   'q',
-  'matchMode',
 ] as const;
 
 export const stayKeys = [
@@ -76,8 +54,9 @@ export const stayKeys = [
 
 export type StayCriteria = Pick<
   SearchCriteria,
-  'cityCode' | 'branchId' | (typeof stayKeys)[number]
->;
+  'cityCode' | (typeof stayKeys)[number]
+> &
+  Partial<Pick<SearchCriteria, 'roomTypes' | 'amenities' | 'q' | 'categories'>>;
 
 type InvalidField =
   (typeof singleValueKeys)[number] | 'roomTypes' | 'categories' | 'amenities';
@@ -156,14 +135,6 @@ export function parseSearchCriteria(
   if (roomQuantity === null) return { kind: 'invalid', field: 'roomQuantity' };
   if (adults === null) return { kind: 'invalid', field: 'adults' };
   if (children === null) return { kind: 'invalid', field: 'children' };
-  const matchMode = params.get('matchMode');
-  if (
-    matchMode !== null &&
-    matchMode !== 'ALL' &&
-    (matchMode !== 'ANY' || !marketFor(cityCode)?.sourceSquadId)
-  ) {
-    return { kind: 'invalid', field: 'matchMode' };
-  }
   const q = params.get('q')?.trim();
   if (q && q.length > 100) return { kind: 'invalid', field: 'q' };
 
@@ -186,7 +157,6 @@ export function parseSearchCriteria(
       adults,
       children,
       q: q || undefined,
-      ...(matchMode && { matchMode }),
       roomTypes: selectedRoomTypes,
       categories: selectedCategories,
       amenities: selectedAmenities,
@@ -230,10 +200,6 @@ export function readStayForm(
   if (!city) return { kind: 'invalid', field: 'cityCode' };
 
   const params = initial ? searchParams(initial) : new URLSearchParams();
-  if (city.cityCode !== initial?.cityCode) {
-    if (params.get('matchMode') === 'ANY') params.delete('q');
-    params.delete('matchMode');
-  }
   params.set('city', city.city);
   params.set('country', city.country);
   params.set('cityCode', city.cityCode);
@@ -251,8 +217,6 @@ export function readFilterForm(form: FormData, criteria: SearchCriteria) {
 }
 
 function replaceFilters(params: URLSearchParams, form: FormData) {
-  if (form.has('matchMode'))
-    params.set('matchMode', String(form.get('matchMode')));
   params.set('q', String(form.get('q') ?? ''));
   for (const key of ['roomTypes', 'categories', 'amenities']) {
     params.delete(key);

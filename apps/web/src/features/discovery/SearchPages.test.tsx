@@ -19,13 +19,15 @@ test('Home renders the submitted values from its history entry', () => {
   const markup = renderToStaticMarkup(
     <DiscoveryHome href={`/?${stay}`} navigate={vi.fn()} />,
   );
-  expect(markup).toContain(
-    '<h1>Find a stay in <em>Japan or South Korea</em></h1>',
+  expect(markup.replace(/<[^>]+>/g, '')).toContain(
+    'Find a stay in Japan or South Korea',
   );
   expect(markup).toContain('Search stays');
   expect(markup).toContain('Explore by city</h2>');
   expect(markup).toContain('name="cityCode" value="JP-TYO"');
   expect(markup).toContain('name="checkInDate" value="2027-01-12"');
+  expect(markup).toContain('12/01/2027');
+  expect(markup).toContain('15/01/2027');
   expect(markup).toContain('name="roomQuantity" value="2"');
 });
 

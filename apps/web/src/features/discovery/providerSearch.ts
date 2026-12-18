@@ -1,45 +1,19 @@
-import { badRequest } from './discoveryError';
 import {
-  listedAmenity,
-  type ListingAmenity,
-  categories,
-  roomTypes,
-} from './searchCriteria';
-import { marketFor } from './destinations';
-import { roomResourceId } from './roomList';
-
-export type Branch = { branchId: string; name: string; address: string };
-
-function validBranches(value: unknown): value is Branch[] {
-  if (!Array.isArray(value) || !value.length) return false;
-  const seen = new Set<string>();
-  return value.every((branch) => {
-    if (
-      !branch ||
-      typeof branch.branchId !== 'string' ||
-      !roomResourceId.test(branch.branchId) ||
-      typeof branch.name !== 'string' ||
-      !branch.name.trim() ||
-      typeof branch.address !== 'string' ||
-      !branch.address.trim()
-    )
-      return false;
-    const id = branch.branchId.toLowerCase();
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
-}
+  resourceId,
+  failureInfo,
+  watchDiscovery,
+  type FailureInfo,
+} from './discoveryRequest';
+import { amenities, categories, roomTypes } from './searchCriteria';
 
 export type ProviderResult = {
-  branches?: Branch[];
-  cityCode?: string;
-  country?: string;
   providerId: string;
   providerName: string;
-  amenities?: ListingAmenity[];
+  amenities?: (typeof amenities)[number][];
   offeredRoomTypes?: (typeof roomTypes)[number][];
   city?: string;
+  country?: string;
+  cityCode?: string;
   category: (typeof categories)[number];
   startingPricePerNight: number;
   sourceSquadId?: string | null;
@@ -50,44 +24,43 @@ export type ProviderResult = {
 
 export type ProviderSearchOutcome =
   | { kind: 'results'; providers: ProviderResult[]; nextCursor: string | null }
-  | { kind: 'expired' }
-  | { kind: 'invalid' }
-  | { kind: 'unavailable' };
+  | ({ kind: 'invalid' } & FailureInfo)
+  | ({ kind: 'unavailable' } & FailureInfo);
 
 function isRoomCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
+// A country check can reject a forged reply. Only the server resolves the city registry.
+function validOwner(item: Partial<ProviderResult>): boolean {
+  switch (item.country) {
+    case 'JP':
+    case 'KR':
+      return item.sourceSquadId == null;
+    case 'VN':
+    case 'TH':
+      return (
+        item.sourceSquadId === 'SQUAD-9' && item.stockBasis === 'CATALOGUE'
+      );
+    case 'FR':
+    case 'DE':
+      return (
+        item.sourceSquadId === 'SQUAD-4' && item.stockBasis === 'CATALOGUE'
+      );
+    default:
+      return false;
+  }
+}
+
 function isProvider(
   value: unknown,
-  code: string | null,
+  params: URLSearchParams,
 ): value is ProviderResult {
   if (typeof value !== 'object' || value === null) return false;
   const item = value as Partial<ProviderResult> & {
     totalAvailableRooms?: unknown;
     listedRoomCount?: unknown;
   };
-  const market = marketFor(code ?? '');
-  const owner = market?.sourceSquadId;
-  if (item.stockBasis === 'STAY_AVAILABILITY' && item.sourceSquadId != null)
-    return false;
-  if (code && !market) return false;
-  if (!owner && item.stockBasis === 'CATALOGUE') return false;
-  if (owner || item.branches !== undefined) {
-    if (
-      item.stockBasis !== 'CATALOGUE' ||
-      !validBranches(item.branches) ||
-      !code ||
-      item.cityCode !== code ||
-      item.city !== market?.city ||
-      item.country !== code.slice(0, 2) ||
-      !item.providerId ||
-      !roomResourceId.test(item.providerId) ||
-      !owner ||
-      item.sourceSquadId !== owner
-    )
-      return false;
-  }
   const validStock =
     item.stockBasis === 'STAY_AVAILABILITY'
       ? isRoomCount(item.totalAvailableRooms) && !('listedRoomCount' in item)
@@ -96,21 +69,26 @@ function isProvider(
         !('totalAvailableRooms' in item);
   return (
     validStock &&
-    (item.sourceSquadId === undefined ||
-      item.sourceSquadId === null ||
-      typeof item.sourceSquadId === 'string') &&
+    validOwner(item) &&
     typeof item.providerId === 'string' &&
-    item.providerId.length > 0 &&
+    resourceId.test(item.providerId) &&
     typeof item.providerName === 'string' &&
-    (item.city === undefined || typeof item.city === 'string') &&
+    item.providerName.trim().length > 0 &&
+    typeof item.city === 'string' &&
+    item.city.trim().length > 0 &&
+    typeof item.country === 'string' &&
+    /^[A-Z]{2}$/.test(item.country) &&
+    typeof item.cityCode === 'string' &&
+    /^[A-Z]{2}-[A-Z]{3}$/.test(item.cityCode) &&
+    item.cityCode.startsWith(item.country + '-') &&
+    (['city', 'country', 'cityCode'] as const).every(
+      (key) => !params.has(key) || params.get(key) === item[key],
+    ) &&
     (item.amenities === undefined ||
       (Array.isArray(item.amenities) &&
-        item.amenities.every((value) =>
-          listedAmenity(value, Boolean(owner)),
-        ))) &&
-    (item.offeredRoomTypes === undefined ||
-      (Array.isArray(item.offeredRoomTypes) &&
-        item.offeredRoomTypes.every((value) => roomTypes.includes(value)))) &&
+        item.amenities.every((value) => amenities.includes(value)))) &&
+    Array.isArray(item.offeredRoomTypes) &&
+    item.offeredRoomTypes.every((value) => roomTypes.includes(value)) &&
     categories.some((category) => category === item.category) &&
     typeof item.startingPricePerNight === 'number' &&
     Number.isFinite(item.startingPricePerNight) &&
@@ -131,8 +109,11 @@ export async function fetchProviderSearch(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (response.status === 400) return badRequest(response, cursor !== null);
-    if (!response.ok) return { kind: 'unavailable' };
+    if (!response.ok)
+      return {
+        kind: response.status === 400 ? 'invalid' : 'unavailable',
+        ...(await failureInfo(response)),
+      };
     const body: unknown = await response.json();
     if (
       typeof body === 'object' &&
@@ -146,7 +127,9 @@ export async function fetchProviderSearch(
       body.hasMore === (body.nextCursor !== null) &&
       Array.isArray(body.items) &&
       (!body.hasMore || body.items.length > 0) &&
-      body.items.every((item) => isProvider(item, params.get('cityCode')))
+      body.items.every((value): value is ProviderResult =>
+        isProvider(value, params),
+      )
     ) {
       return {
         kind: 'results',
@@ -165,9 +148,8 @@ export function watchProviderSearch(
   onResponse: (outcome: ProviderSearchOutcome) => void,
   cursor: string | null = null,
 ) {
-  const request = new AbortController();
-  void fetchProviderSearch(query, request.signal, cursor).then((response) => {
-    if (!request.signal.aborted) onResponse(response);
-  });
-  return () => request.abort();
+  return watchDiscovery<ProviderSearchOutcome>(
+    (signal) => fetchProviderSearch(query, signal, cursor),
+    onResponse,
+  );
 }
