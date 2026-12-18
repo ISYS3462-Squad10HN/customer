@@ -22,7 +22,10 @@ public final class H2Stores {
   public static final List<String> DIRECTORY_MIGRATIONS =
       List.of("db/directory/V1__account_directory.sql");
   public static final List<String> SHARD_MIGRATIONS =
-      List.of("db/shard/V1__customer_account.sql", "db/shard/V2__registration_fence.sql");
+      List.of(
+          "db/shard/V1__customer_account.sql",
+          "db/shard/V2__registration_fence.sql",
+          "db/shard/V3__outbox_token.sql");
 
   public final DataSource directorySource;
   public final Map<ShardId, DataSource> shardSources = new EnumMap<>(ShardId.class);

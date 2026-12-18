@@ -10,17 +10,19 @@ Customer identity and accounts bounded context: registration, authentication, se
 
 ## Local registration (#18)
 
-`POST /auth/registrations` and `POST /auth/activations` follow the pinned browser contract. They are off unless `roomscanner.identity.registration.enabled=true`. When enabled, supply from the deployment environment:
+`POST /auth/registrations` and `POST /auth/activations` follow the pinned browser contract. `POST /auth/activations/resend` follows the proposal in [API #32](https://github.com/ISYS3462-Squad10HN/api-contract/pull/32). They are off unless `roomscanner.identity.registration.enabled=true`. When enabled, supply from the deployment environment:
 
 - `roomscanner.identity.directory.{url,username,password}`
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
 - `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
 
-Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1` then `V2`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1`, `V2`, then `V3`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
 
 - `registration_reservation` (directory) marks a route whose account is not confirmed yet.
 - `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
 
 `PostgresRegistrationTest` checks these guarantees on PostgreSQL. It runs when `IDENTITY_TEST_JDBC_URL`, `_USER` and `_PASSWORD` point at a disposable database, which CI provides, and is skipped otherwise.
+
+A resend replaces the link of a pending account and queues one message in the same transaction. The previous link then returns 410. While a message with a usable link is queued, further requests do nothing. Delivery skips links that expired, were used or were replaced. The answer is 202 for every valid email; a shard outage is only logged, because reporting it would reveal that the account exists. Keep the feature off until the gateway rate limit for these routes and a delivery adapter are in place.
 
 Activation messages stay in the shard `outbox` until a delivery adapter exists. Notification owns delivery, and that contract is still to be agreed.

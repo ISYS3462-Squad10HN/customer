@@ -65,28 +65,85 @@ public final class JdbcAccountShard implements AccountShard {
               .param("hash", account.passwordHash())
               .param("createdAt", utc(account.createdAt()), Types.TIMESTAMP_WITH_TIMEZONE)
               .update();
-          sql.sql(
-                  """
-                  INSERT INTO one_time_token (token_hash, customer_id, purpose, expires_at)
-                  VALUES (:hash, :id, 'ACTIVATION', :expiresAt)
-                  """)
-              .param("hash", token.hash())
-              .param("id", account.customerId())
-              .param("expiresAt", utc(token.expiresAt()), Types.TIMESTAMP_WITH_TIMEZONE)
-              .update();
-          sql.sql(
-                  """
-                  INSERT INTO outbox (message_id, customer_id, recipient,
-                      sealed_token, created_at)
-                  VALUES (:messageId, :id, :recipient, :sealed, :createdAt)
-                  """)
-              .param("messageId", mail.messageId())
-              .param("id", account.customerId())
-              .param("recipient", mail.recipient())
-              .param("sealed", mail.sealedToken(), Types.BINARY)
-              .param("createdAt", utc(account.createdAt()), Types.TIMESTAMP_WITH_TIMEZONE)
-              .update();
+          insertActivation(account.customerId(), token, mail, account.createdAt());
         });
+  }
+
+  private void insertActivation(
+      UUID customerId, ActivationToken token, OutboxMail mail, Instant now) {
+    sql.sql(
+            """
+            INSERT INTO one_time_token (token_hash, customer_id, purpose, expires_at)
+            VALUES (:hash, :id, 'ACTIVATION', :expiresAt)
+            """)
+        .param("hash", token.hash())
+        .param("id", customerId)
+        .param("expiresAt", utc(token.expiresAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+        .update();
+    sql.sql(
+            """
+            INSERT INTO outbox (message_id, customer_id, recipient, sealed_token, token_hash,
+                created_at)
+            VALUES (:messageId, :id, :recipient, :sealed, :hash, :createdAt)
+            """)
+        .param("messageId", mail.messageId())
+        .param("id", customerId)
+        .param("recipient", mail.recipient())
+        .param("sealed", mail.sealedToken(), Types.BINARY)
+        .param("hash", token.hash())
+        .param("createdAt", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+        .update();
+  }
+
+  @Override
+  public boolean replaceActivation(
+      UUID customerId, ActivationToken token, OutboxMail mail, Instant now) {
+    return Boolean.TRUE.equals(
+        transactions.execute(
+            status -> {
+              // The account row is the lock shared with activation and with other resends.
+              boolean pending =
+                  sql.sql(
+                          """
+                          SELECT customer_id FROM customer_account
+                          WHERE customer_id = :id AND email = :email AND auth_method = 'LOCAL'
+                              AND status = 'PENDING_ACTIVATION' FOR UPDATE
+                          """)
+                      .param("id", customerId)
+                      .param("email", mail.recipient())
+                      .query(UUID.class)
+                      .optional()
+                      .isPresent();
+              if (!pending || hasUsableQueuedMail(customerId, now)) {
+                return false;
+              }
+              sql.sql("DELETE FROM outbox WHERE customer_id = :id AND sent_at IS NULL")
+                  .param("id", customerId)
+                  .update();
+              sql.sql(
+                      """
+                      DELETE FROM one_time_token
+                      WHERE customer_id = :id AND purpose = 'ACTIVATION' AND used_at IS NULL
+                      """)
+                  .param("id", customerId)
+                  .update();
+              insertActivation(customerId, token, mail, now);
+              return true;
+            }));
+  }
+
+  private boolean hasUsableQueuedMail(UUID customerId, Instant now) {
+    return sql.sql(
+                """
+                SELECT COUNT(*) FROM outbox o JOIN one_time_token t ON t.token_hash = o.token_hash
+                WHERE o.customer_id = :id AND o.sent_at IS NULL
+                    AND t.used_at IS NULL AND t.expires_at > :now
+                """)
+            .param("id", customerId)
+            .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+            .query(Integer.class)
+            .single()
+        > 0;
   }
 
   @Override
@@ -114,8 +171,18 @@ public final class JdbcAccountShard implements AccountShard {
   public ActivationOutcome consumeActivation(String tokenHash, Instant now) {
     return transactions.execute(
         status -> {
-          // The row lock makes concurrent activations of one token take turns; the second sees
-          // used_at and changes nothing.
+          // Lock the account first, as a resend does, so the two take turns without deadlock. The
+          // token is read again under that lock: a concurrent activation or resend may have used or
+          // removed it.
+          sql.sql(
+                  """
+                  SELECT customer_id FROM customer_account WHERE customer_id = (
+                      SELECT customer_id FROM one_time_token
+                      WHERE token_hash = :hash AND purpose = 'ACTIVATION') FOR UPDATE
+                  """)
+              .param("hash", tokenHash)
+              .query(UUID.class)
+              .optional();
           var token =
               sql.sql(
                       """
@@ -149,12 +216,15 @@ public final class JdbcAccountShard implements AccountShard {
   }
 
   @Override
-  public List<PendingMail> pendingMail(int limit) {
+  public List<PendingMail> pendingMail(int limit, Instant now) {
     return sql.sql(
             """
-            SELECT message_id, recipient, sealed_token, attempts FROM outbox
-            WHERE sent_at IS NULL ORDER BY attempts, created_at LIMIT :limit
+            SELECT o.message_id, o.recipient, o.sealed_token, o.attempts
+            FROM outbox o JOIN one_time_token t ON t.token_hash = o.token_hash
+            WHERE o.sent_at IS NULL AND t.used_at IS NULL AND t.expires_at > :now
+            ORDER BY o.attempts, o.created_at LIMIT :limit
             """)
+        .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
         .param("limit", limit)
         .query(
             (row, n) ->

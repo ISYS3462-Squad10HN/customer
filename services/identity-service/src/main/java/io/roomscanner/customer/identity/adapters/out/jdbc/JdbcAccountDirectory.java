@@ -1,6 +1,7 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDirectory;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountRoute;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Conflict;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
 import io.roomscanner.customer.identity.domain.ShardId;
@@ -104,6 +105,12 @@ public final class JdbcAccountDirectory implements AccountDirectory {
                   reservedAt == null ? null : reservedAt.toInstant());
             })
         .optional();
+  }
+
+  @Override
+  public Optional<AccountRoute> locate(String emailKey) {
+    return owner(Identifier.EMAIL, emailKey)
+        .map(owner -> new AccountRoute(owner.ownerId(), owner.ownerShard()));
   }
 
   @Override

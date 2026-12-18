@@ -27,8 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 /**
- * registerLocalCustomer and activateCustomer from the pinned browser contract (2.0.0-draft.1). The
- * gateway serves them under /api; rate limiting (429) is the gateway's job.
+ * registerLocalCustomer and activateCustomer from the pinned browser contract (2.0.0-draft.1), and
+ * the proposed resendCustomerActivation (API #32). The gateway serves them under /api; rate
+ * limiting (429) is the gateway's job.
  */
 @RestController
 @RequestMapping("/auth")
@@ -68,6 +69,25 @@ public final class RegistrationController {
     }
     registration.activate(token.stringValue());
     return new MessageResult("ACTIVATED", "Account activated");
+  }
+
+  /** The answer is the same whether or not the email has a pending account. */
+  @PostMapping(path = "/activations/resend", consumes = "application/json")
+  public ResponseEntity<MessageResult> resend(@RequestBody JsonNode body) {
+    if (!body.isObject()) {
+      throw new RegistrationPolicy.Invalid(List.of(new FieldIssue("", "Expected a JSON object")));
+    }
+    for (String name : body.propertyNames()) {
+      if (!name.equals("email")) {
+        throw new RegistrationPolicy.Invalid(List.of(new FieldIssue(name, "Unknown field")));
+      }
+    }
+    JsonNode email = body.get("email");
+    registration.resendActivation(email != null && email.isTextual() ? email.stringValue() : null);
+    return ResponseEntity.accepted()
+        .body(
+            new MessageResult(
+                "ACCEPTED", "If the account needs activation, we will send an email."));
   }
 
   /**
@@ -171,7 +191,7 @@ public final class RegistrationController {
       case UNAVAILABLE ->
           error(
               HttpStatus.SERVICE_UNAVAILABLE,
-              "UNAVAILABLE",
+              "SERVICE_UNAVAILABLE",
               "Registration is temporarily unavailable. Please try again.",
               null);
     };

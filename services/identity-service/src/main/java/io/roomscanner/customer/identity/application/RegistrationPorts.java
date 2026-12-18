@@ -24,6 +24,9 @@ public final class RegistrationPorts {
       boolean committed,
       Instant reservedAt) {}
 
+  /** Where an account lives. */
+  public record AccountRoute(UUID customerId, ShardId shard) {}
+
   /** The directory that maps login identifiers to account shards. Never stores personal data. */
   public interface AccountDirectory {
     /**
@@ -35,6 +38,12 @@ public final class RegistrationPorts {
 
     /** Removes the reservation once the account exists in the shard. Idempotent. */
     void commit(UUID customerId);
+
+    /**
+     * Finds the shard that may hold this email's account. A reserved route is included, so the
+     * shard must still confirm that the account exists.
+     */
+    Optional<AccountRoute> locate(String emailKey);
 
     /** Deletes the route and its identifiers only while it is still reserved. */
     boolean release(UUID customerId);
@@ -107,7 +116,18 @@ public final class RegistrationPorts {
      */
     ActivationOutcome consumeActivation(String tokenHash, Instant now);
 
-    List<PendingMail> pendingMail(int limit);
+    /**
+     * Replaces the activation link of a pending local account and queues its message, in one
+     * transaction that takes turns with activation. Every earlier unused link stops working. Does
+     * nothing when a message with a usable link is already queued, or when the account is missing,
+     * active or has another email.
+     *
+     * @return true when a new message was queued
+     */
+    boolean replaceActivation(UUID customerId, ActivationToken token, OutboxMail mail, Instant now);
+
+    /** Unsent messages whose link still works at the given time. */
+    List<PendingMail> pendingMail(int limit, Instant now);
 
     /** Clears the sealed token so the raw activation token is no longer stored. */
     void markSent(UUID messageId, Instant now);

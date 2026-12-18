@@ -173,6 +173,49 @@ class PostgresRegistrationTest {
         .isEqualTo(Fate.CREATED);
   }
 
+  @Test
+  void activationAndResendsTakeTurnsWithoutDeadlock() throws Exception {
+    for (int round = 0; round < 20; round++) {
+      List<String> sent = java.util.Collections.synchronizedList(new ArrayList<>());
+      var service = service(Clock.fixed(NOW, ZoneOffset.UTC), sent);
+      String email = "resend" + round + "@example.com";
+      var registered =
+          service.register(
+              new RegistrationForm(
+                  email,
+                  "+84",
+                  String.valueOf(700 + round),
+                  "JP",
+                  "1998-04-12",
+                  null,
+                  "Synthetic1!",
+                  "Synthetic1!"));
+      String first = sent.getFirst();
+      List<Callable<Object>> tasks = new ArrayList<>();
+      tasks.add(
+          () -> {
+            service.activate(first);
+            return "ACTIVATED";
+          });
+      for (int i = 0; i < 7; i++) {
+        tasks.add(
+            () -> {
+              service.resendActivation(email);
+              return "ACCEPTED";
+            });
+      }
+      boolean activated = run(tasks).contains("ACTIVATED");
+      int delivered = service.retryPendingMail(10);
+
+      // Either activation won and nothing is queued, or one replacement was queued and it works.
+      assertThat(delivered).isEqualTo(activated ? 0 : 1);
+      if (!activated) {
+        service.activate(sent.getLast());
+      }
+      assertThat(stores.shards.get(ShardId.A).status(registered.customerId())).isEqualTo("ACTIVE");
+    }
+  }
+
   private Fate settleAgainstOpenWriter(boolean commit) throws Exception {
     UUID id = UUID.randomUUID();
     DataSource source = stores.shardSources.get(ShardId.A);
@@ -213,13 +256,17 @@ class PostgresRegistrationTest {
   }
 
   private LocalRegistrationService service(Clock clock) {
+    return service(clock, new ArrayList<>());
+  }
+
+  private LocalRegistrationService service(Clock clock, List<String> sent) {
     var random = new SecureRandom();
     return new LocalRegistrationService(
         stores.directory,
         stores.shards::get,
         raw -> "test-hash-" + raw.length(),
         new AesGcmSecretSealer(new byte[32], random),
-        (recipient, token) -> true,
+        (recipient, token) -> sent.add(token),
         new ActivationTokens(random),
         UUID::randomUUID,
         clock,

@@ -28,6 +28,10 @@ public final class RegistrationPolicy {
   private static final Pattern PASSWORD =
       Pattern.compile("^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$");
   private static final int EMAIL_MAX = 254;
+  private static final FieldIssue EMAIL_ISSUE =
+      new FieldIssue(
+          "email",
+          "Use one @, a dot in the domain, and only letters, digits, hyphens and underscores");
   private static final int PASSWORD_MAX = 128;
   private static final int PASSPORT_MAX = 64;
   private static final Set<String> COUNTRIES = Set.of(Locale.getISOCountries());
@@ -80,12 +84,8 @@ public final class RegistrationPolicy {
   public static ValidRegistration check(RegistrationForm form, LocalDate latestToday) {
     List<FieldIssue> issues = new ArrayList<>();
     String email = form.email();
-    if (email == null || email.length() > EMAIL_MAX || !EMAIL.matcher(email).matches()) {
-      issues.add(
-          new FieldIssue(
-              "email",
-              "Use one @, a dot in the domain, and only letters, digits, hyphens and"
-                  + " underscores"));
+    if (!isEmail(email)) {
+      issues.add(EMAIL_ISSUE);
     }
     if (form.dialCode() == null || !DIAL_CODE.matcher(form.dialCode()).matches()) {
       issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
@@ -129,6 +129,19 @@ public final class RegistrationPolicy {
         birthday,
         passport,
         password);
+  }
+
+  /** True if the email has the contract's shape, so it could belong to a registered account. */
+  public static boolean isEmail(String email) {
+    return email != null && email.length() <= EMAIL_MAX && EMAIL.matcher(email).matches();
+  }
+
+  /** Returns the uniqueness key of one email, or throws {@link Invalid}. */
+  public static String requireEmailKey(String email) {
+    if (!isEmail(email)) {
+      throw new Invalid(List.of(EMAIL_ISSUE));
+    }
+    return normalizeEmail(email);
   }
 
   /** Email uniqueness ignores letter case (Customer-Data-Model.md, LOGIN_IDENTIFIER). */
