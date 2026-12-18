@@ -41,6 +41,7 @@ Run `python -I scripts/check-project.py` with read access to the CP repository a
 - Start a line with `Related #123` on the PR. A bullet is fine. The checker also accepts Refs, Tracks or Part of and recognizes native closing references to open tasks in this repository. Do not repurpose an unrelated issue to satisfy a check.
 - Link each PR back on the issue it names. An open PR has started, so its card sits in In-Progress or a later Stage. A roll-up issue leaves the backlog when its first child starts.
 - Keep the GitHub milestone, labels and assignees equal to the Project card. The checker reports a difference after either side is edited by hand.
+- An approval covers one revision. GitHub keeps showing Approved after a push, so the checker names each pull request whose approval covers an earlier head until a reviewer approves the current one.
 - Give dependency PRs a triage task and milestone. Use Review when human review has been requested. The maintainer reviews compatibility and CI before deciding whether to proceed. A bot update never authorizes a release.
 - A clean open-item report does not establish TW-U02. Review completed tasks separately for stage history, evidence, feedback resolution, deployment where applicable and all DoD checks. Retain exceptions and the total count. Never mark a missing check complete to improve the ratio.
 

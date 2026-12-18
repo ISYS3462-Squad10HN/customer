@@ -143,24 +143,41 @@ def check_pr(pr, card, tasks, repo):
             problems.append(f"issue #{number} does not link this PR back")
     if stage in {"Staging", "Deployment"} and not approved(pr):
         problems.append(f"needs independent current-head approval before {stage}")
+    stale = stale_approval(pr)
+    if stale:
+        problems.append(f"approval covers {stale}, not head {pr['headRefOid'][:7]}")
     return problems
 
 
-def approved(pr):
+def latest_reviews(pr):
+    """Each human reviewer's latest approval, change request or dismissal. The author and bots do not count."""
+    author = (pr.get("author") or {}).get("login")
     latest = {}
     for review in pr["reviews"]:
-        author = review.get("author") or {}
-        login = author.get("login", "")
-        if (not login or login == (pr.get("author") or {}).get("login")
-                or login.startswith("app/") or login.endswith("[bot]")):
+        login = (review.get("author") or {}).get("login", "")
+        if not login or login == author or login.startswith("app/") or login.endswith("[bot]"):
             continue
         if review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
             latest[login] = review
+    return latest
+
+
+def approved(pr):
+    latest = latest_reviews(pr)
     return (not pr["isDraft"]
             and not any(r["state"] == "CHANGES_REQUESTED" for r in latest.values())
             and any(r["state"] == "APPROVED"
                     and (r.get("commit") or {}).get("oid") == pr["headRefOid"]
                     for r in latest.values()))
+
+
+def stale_approval(pr):
+    """The short revision of a human approval when none covers the head."""
+    revisions = [(r.get("commit") or {}).get("oid") for r in latest_reviews(pr).values()
+                 if r["state"] == "APPROVED"]
+    if pr["headRefOid"] in revisions or not revisions:
+        return ""
+    return (revisions[-1] or "")[:7]
 
 
 def check_repo(repo, items):

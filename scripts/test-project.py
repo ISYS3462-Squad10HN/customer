@@ -89,6 +89,24 @@ class ProjectChecks(unittest.TestCase):
         for state in ("DISMISSED", "CHANGES_REQUESTED"):
             self.assertFalse(audit["approved"]({**pr, "reviews": [review, {**review, "state": state}]}))
 
+    def test_stale_approval(self):
+        def review(login, state, revision):
+            return {"state": state, "author": {"login": login}, "commit": {"oid": revision}}
+
+        pr = {"number": 9, "body": "", "closingIssuesReferences": [], "isDraft": False,
+              "author": {"login": "owner"}, "headRefOid": "abcdef123456",
+              "reviews": [review("peer", "APPROVED", "abcdef123456")]}
+
+        def checks():
+            return audit["check_pr"](pr, {"stage": "Review"}, {}, "org/customer")
+
+        self.assertEqual(checks(), ["needs a linked task or an open Related issue"])
+        pr["reviews"].append(review("other", "CHANGES_REQUESTED", "abcdef123456"))
+        self.assertEqual(checks(), ["needs a linked task or an open Related issue"])
+        pr["headRefOid"] = "0abcdef12345"
+        self.assertEqual(checks(), ["needs a linked task or an open Related issue",
+                                    "approval covers abcdef1, not head 0abcdef"])
+
     def test_active_task_cannot_skip_tracking(self):
         missing = audit["check_issue"]({"number": 1, "body": "", "labels": []}, {}, "Review", {1: issue()})
         self.assertIn("set assignees, deadline", missing)
