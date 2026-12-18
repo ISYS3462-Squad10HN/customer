@@ -6,11 +6,15 @@ on:
   workflow_call:
     inputs:
       component:
-        required: true
+        required: false
         type: string
       base_sha:
         type: string
         default: ''
+    outputs:
+      testing_mask:
+        description: Component bitmask for the testing candidate (no target data)
+        value: ${{ jobs.plan.outputs.testing_mask }}
 
 permissions:
   contents: read
@@ -38,6 +42,7 @@ jobs:
       webTests: ${{ steps.select.outputs.webTests }}
       audit: ${{ steps.select.outputs.audit }}
       plan: ${{ steps.select.outputs.plan }}
+      testing_mask: ${{ steps.testing-mask.outputs.mask }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,9 +54,15 @@ jobs:
           package-manager-cache: false
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
+      - name: Verify the VM deployment rejects untrusted releases
+        run: bash scripts/release/deploy.test.sh
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
+      - id: testing-mask
+        env:
+          CI_PLAN: ${{ steps.select.outputs.plan }}
+        run: python3 -B scripts/ci/testing_source_mask.py
 
   java:
     name: Java / ${{ matrix.name }}
@@ -213,6 +224,8 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > "ci-images/$MODULE.tar.gz"
           sha256sum "ci-images/$MODULE.tar.gz" > "ci-images/$MODULE.sha256"
+      - name: Block credentials before publishing the module image artifact
+        run: bash scripts/ci/check-image-secrets.sh "ci-images/$MODULE.tar.gz"
       - name: Upload this module image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -298,6 +311,9 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
           sha256sum ci-images/web.tar.gz > ci-images/web.sha256
+      - name: Block credentials before publishing the web image artifact
+        if: needs.plan.outputs.web == 'true'
+        run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz
       - name: Smoke the web image in isolation
         if: needs.plan.outputs.web == 'true'
         run: |
@@ -306,6 +322,14 @@ jobs:
           address=$(docker port "$container" 8080/tcp)
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://$address/healthz"
           curl --fail --silent "http://$address/" | grep -F '<title>RoomScanner | Customer Portal</title>'
+          while IFS= read -r -d '' file; do
+            asset=/${file#apps/web/dist/}
+            curl --fail --silent --show-error "http://$address$asset" -o /dev/null
+          done < <(find apps/web/dist -type f \( -name '*.png' -o -name '*.webp' \) -print0)
+          docker exec "$container" sh -ec '
+            test "$(id -u)" = 101
+            test -z "$(find /usr/share/nginx/html -type f \( -name "*.png" -o -name "*.webp" \) ! -perm -004 -print -quit)"
+          '
       - name: Upload web image
         if: needs.plan.outputs.web == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

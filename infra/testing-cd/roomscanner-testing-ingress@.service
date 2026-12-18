@@ -1,0 +1,17 @@
+[Unit]
+Description=Process one authenticated RoomScanner testing handoff
+
+[Service]
+Type=simple
+User=roomscanner-deploy
+Group=roomscanner-deploy
+SupplementaryGroups=docker
+ExecStart=/usr/bin/python3 -B /usr/local/libexec/roomscanner-testing-transport --serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=16min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/roomscanner-testing /srv/roomscanner-feature-test
