@@ -91,10 +91,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      MODULE: ${{ matrix.name }}
-      MODULE_PATH: ${{ matrix.path }}
-    services:
       review-postgres:
         # Empty image disables this service for other modules and package-only jobs.
         image: ${{ matrix.name == 'review-service' && matrix.verify && 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0' || '' }}
@@ -110,6 +106,9 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+    env:
+      MODULE: ${{ matrix.name }}
+      MODULE_PATH: ${{ matrix.path }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
