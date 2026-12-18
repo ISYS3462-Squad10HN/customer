@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { SignInApi, SignInOutcome } from './signInApi';
+import { createSignInFlow } from './signInFlow';
+import { SignInView } from './SignInPage';
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement | undefined;
+afterEach(() => host?.remove());
+
+function mount(outcome: SignInOutcome) {
+  const api: SignInApi = { signIn: vi.fn(async () => outcome) };
+  const session = { signIn: vi.fn(), getGeneration: () => 0 };
+  const flow = createSignInFlow(api, session);
+  host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() => root.render(<SignInView flow={flow} />));
+  const form = host.querySelector('form')!;
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement;
+  const submit = () =>
+    act(async () => {
+      form.requestSubmit();
+    });
+  return { api, session, form, field, submit };
+}
+
+test('CP-LOGIN-S01: signs in with a phone number after switching the method', async () => {
+  const page = mount({
+    kind: 'signed-in',
+    session: {
+      accessToken: '<SYNTHETIC_JWE>',
+      expiresInSeconds: 900,
+      customerId: 'c-1',
+      role: 'CUSTOMER',
+    },
+  });
+  act(() => {
+    page.form.querySelector<HTMLInputElement>('input[value="phone"]')!.click();
+  });
+  expect(page.field('email')).toBeNull();
+  page.field('phone.dialCode').value = '+84';
+  page.field('phone.number').value = '900 000 001';
+  page.field('password').value = 'Synthetic1!';
+  await page.submit();
+  expect(page.api.signIn).toHaveBeenCalledWith(
+    {
+      phone: { dialCode: '+84', number: '900000001' },
+      password: 'Synthetic1!',
+    },
+    expect.any(AbortSignal),
+  );
+  expect(page.session.signIn).toHaveBeenCalledTimes(1);
+  expect(host!.querySelector('h1')?.textContent).toBe('Signed in');
+});
+
+test('CP-LOGIN-S01: focuses the first field to fix before calling Identity', async () => {
+  const page = mount({ kind: 'rejected' });
+  await page.submit();
+  expect(page.api.signIn).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(page.field('email'));
+});
+
+test('CP-LOGIN-M02: keeps the typed identifier after a rejected attempt', async () => {
+  const page = mount({ kind: 'rejected' });
+  page.field('email').value = 'synthetic_user@example.com';
+  page.field('password').value = 'Wrong1!';
+  await page.submit();
+  expect(page.field('email').value).toBe('synthetic_user@example.com');
+  expect(host!.querySelector('[role="alert"]')?.textContent).toBe(
+    'The email, phone number or password is incorrect.',
+  );
+});
