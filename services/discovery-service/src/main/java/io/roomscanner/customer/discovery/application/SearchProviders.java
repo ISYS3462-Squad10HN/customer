@@ -49,6 +49,29 @@ public final class SearchProviders {
   public record Stay(
       LocalDate checkIn, LocalDate checkOut, Integer rooms, Integer adults, Integer children) {}
 
+  public enum StockBasis {
+    CATALOGUE,
+    STAY_AVAILABILITY
+  }
+
+  public static final class InvalidSelection extends IllegalArgumentException {
+    public enum Reason {
+      LOCATION,
+      CURSOR
+    }
+
+    private final Reason reason;
+
+    public InvalidSelection(Reason reason) {
+      super(reason.name());
+      this.reason = reason;
+    }
+
+    public Reason reason() {
+      return reason;
+    }
+  }
+
   public record Match(
       String id,
       String name,
@@ -58,7 +81,8 @@ public final class SearchProviders {
       String cityCode,
       Set<RoomType> roomTypes,
       Set<Amenity> amenities,
-      int availableRooms,
+      StockBasis stockBasis,
+      int quantity,
       BigDecimal fromPrice) {}
 
   /** Application projection only; not the public OpenAPI response DTO. */
@@ -86,25 +110,6 @@ public final class SearchProviders {
     KITCHEN,
     WASHING_MACHINE,
     PETS_ALLOWED
-  }
-
-  /** Stable validation categories for adapters; never infer these from exception text. */
-  public static final class InvalidSearch extends IllegalArgumentException {
-    public enum Reason {
-      CURSOR,
-      LOCATION
-    }
-
-    private final Reason reason;
-
-    public InvalidSearch(Reason reason) {
-      super("Search validation failed");
-      this.reason = Objects.requireNonNull(reason);
-    }
-
-    public Reason reason() {
-      return reason;
-    }
   }
 
   /** A failed search is not a successful page with no results. */

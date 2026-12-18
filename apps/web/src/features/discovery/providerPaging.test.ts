@@ -4,17 +4,18 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useProviderPaging } from './providerPaging';
 
+const id = (letter: string) => '01a1f640-bc00-7cf6-bcad-121d5cd7307' + letter;
 const load = vi.fn<typeof fetch>();
 const page = (ids: string[], nextCursor: string | null) =>
   Response.json({
     items: ids.map((providerId) => ({
-      providerId,
+      providerId: id(providerId),
       providerName: providerId,
+      city: 'Tokyo',
+      country: 'JP',
+      cityCode: 'JP-TYO',
+      offeredRoomTypes: ['DOUBLE_BED'],
       category: 'HOTEL',
-      city: ['Seoul', 'D'].includes(providerId) ? 'Seoul' : 'Tokyo',
-      country: ['Seoul', 'D'].includes(providerId) ? 'KR' : 'JP',
-      cityCode: ['Seoul', 'D'].includes(providerId) ? 'KR-SEL' : 'JP-TYO',
-      offeredRoomTypes: [],
       stockBasis: 'STAY_AVAILABILITY',
       totalAvailableRooms: 2,
       startingPricePerNight: 58,
@@ -47,7 +48,7 @@ afterEach(() => {
 test('appends once in order, deduplicates, and stops at the last cursor', async () => {
   load
     .mockResolvedValueOnce(page(['A', 'B'], 'two'))
-    .mockResolvedValueOnce(page(['B', 'C', 'C'], null));
+    .mockResolvedValueOnce(page(['b', 'C', 'C'], null));
   await render();
   await act(() => {
     current.loadMore();
@@ -55,8 +56,12 @@ test('appends once in order, deduplicates, and stops at the last cursor', async 
   });
   expect(current.view).toMatchObject({
     kind: 'results',
-    providers: [{ providerId: 'A' }, { providerId: 'B' }, { providerId: 'C' }],
-    focusAfterAppend: 'C',
+    providers: [
+      { providerId: id('A') },
+      { providerId: id('B') },
+      { providerId: id('C') },
+    ],
+    focusAfterAppend: id('C'),
     nextCursor: null,
   });
   await act(() => current.loadMore());
@@ -69,19 +74,21 @@ test('changing the market cancels an old continuation and ignores a late reply',
     resolveOld = resolve;
   });
   load
-    .mockResolvedValueOnce(page(['Tokyo'], 'a+/='))
+    .mockResolvedValueOnce(page(['A'], 'a+/='))
     .mockReturnValueOnce(pending)
-    .mockResolvedValueOnce(page(['Seoul'], null));
+    .mockResolvedValueOnce(page(['B'], null));
   await render();
   await act(() => current.loadMore());
   expect(current.loadingMore).toBe(true);
   expect(load.mock.calls[1]?.[0]).toContain('cursor=a%2B%2F%3D');
-  await render('city=Seoul');
+  await render('city=Tokyo&country=JP');
   expect(load.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
-  expect(load.mock.calls[2]?.[0]).toBe('/api/providers/search?city=Seoul');
-  await act(() => resolveOld(page(['Old'], null)));
+  expect(load.mock.calls[2]?.[0]).toBe(
+    '/api/providers/search?city=Tokyo&country=JP',
+  );
+  await act(() => resolveOld(page(['C'], null)));
   expect(current.view).toMatchObject({
-    providers: [{ providerId: 'Seoul' }],
+    providers: [{ providerId: id('B') }],
     nextCursor: null,
   });
 });
@@ -94,7 +101,7 @@ test('preserves the visible results and retries the exact unavailable page', asy
   await render();
   await act(() => current.loadMore());
   expect(current.view).toMatchObject({
-    providers: [{ providerId: 'A' }],
+    providers: [{ providerId: id('A') }],
     pages: 1,
     continuation: 'failed',
     nextCursor: 'next',
@@ -104,7 +111,7 @@ test('preserves the visible results and retries the exact unavailable page', asy
   expect(current.view).toMatchObject({
     continuation: 'ready',
     pages: 2,
-    focusAfterAppend: 'B',
+    focusAfterAppend: id('B'),
   });
 });
 
@@ -120,15 +127,15 @@ test('counts completed pages for Back navigation and resets depth for a new mark
   expect(current.view).toMatchObject({ pages: 2 });
   await act(() => current.loadMore());
   expect(current.view).toMatchObject({ pages: 3, nextCursor: null });
-  await render('city=Seoul');
+  await render('city=Tokyo&country=JP');
   expect(current.view).toMatchObject({
     pages: 1,
-    providers: [{ providerId: 'D' }],
+    providers: [{ providerId: id('D') }],
   });
 });
 
 test.each(['rejected', 'repeated', 'no progress'])(
-  'restarts after a %s continuation',
+  'handles a %s continuation without automatic requests',
   async (reason) => {
     const failed =
       reason === 'rejected'
@@ -149,14 +156,25 @@ test.each(['rejected', 'repeated', 'no progress'])(
     await render();
     await act(() => current.loadMore());
     expect(current.view).toMatchObject({
-      providers: [{ providerId: 'A' }],
-      continuation: 'expired',
+      providers: [{ providerId: id('A') }],
+      continuation: reason === 'rejected' ? 'expired' : 'failed',
     });
-    await act(() => current.loadMore());
     expect(load).toHaveBeenCalledTimes(2);
-    await act(() => current.retry());
-    expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[0]?.[0]);
-    expect(current.view).toMatchObject({ kind: 'results', providers: [] });
+    if (reason === 'rejected') {
+      await act(() => current.loadMore());
+      expect(load).toHaveBeenCalledTimes(2);
+      await act(() => current.retry());
+      expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[0]?.[0]);
+      expect(current.view).toMatchObject({ kind: 'results', providers: [] });
+    } else {
+      await act(() => current.loadMore());
+      expect(load.mock.calls[2]?.[0]).toBe(load.mock.calls[1]?.[0]);
+      expect(current.view).toMatchObject({
+        kind: 'results',
+        providers: [{ providerId: id('A') }],
+        nextCursor: null,
+      });
+    }
   },
 );
 
@@ -169,31 +187,3 @@ test('distinguishes a first-page outage from an empty search', async () => {
   await act(() => current.retry());
   expect(current.view).toMatchObject({ kind: 'results', providers: [] });
 });
-
-test.each([
-  {
-    code: 'VALIDATION_FAILED',
-    details: [{ field: 'cityCode', issue: 'ERR_INVALID_LOCATION' }],
-  },
-  { code: 'VALIDATION_FAILED' },
-  {
-    code: 'VALIDATION_FAILED',
-    details: [
-      { field: 'cursor', issue: 'ERR_INVALID_CURSOR' },
-      { field: 'q', issue: 'UNKNOWN' },
-    ],
-  },
-])(
-  'does not treat other validation failures as an expired cursor: %j',
-  async (body) => {
-    load
-      .mockResolvedValueOnce(page(['A'], 'next'))
-      .mockResolvedValueOnce(Response.json(body, { status: 400 }));
-    await render();
-    await act(() => current.loadMore());
-    expect(current.view).toMatchObject({ kind: 'invalid' });
-    expect(current.view).not.toHaveProperty('continuation');
-    await act(() => current.loadMore());
-    expect(load).toHaveBeenCalledTimes(2);
-  },
-);

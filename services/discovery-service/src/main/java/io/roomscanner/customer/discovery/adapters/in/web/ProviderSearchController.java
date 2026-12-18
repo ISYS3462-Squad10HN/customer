@@ -1,13 +1,16 @@
 package io.roomscanner.customer.discovery.adapters.in.web;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.roomscanner.customer.discovery.application.SearchProviders;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
-import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSearch;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.SourceUnavailable;
+import io.roomscanner.customer.discovery.application.SearchProviders.StockBasis;
 import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.util.List;
@@ -40,19 +43,17 @@ class ProviderSearchController {
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
           .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null));
-    } catch (InvalidSearch invalid) {
-      boolean cursor = invalid.reason() == InvalidSearch.Reason.CURSOR;
-      return ResponseEntity.badRequest()
-          .cacheControl(CacheControl.noStore())
-          .body(
-              new ApiError(
-                  "VALIDATION_FAILED",
-                  "Check your search criteria and try again.",
-                  UUID.randomUUID().toString(),
-                  List.of(
-                      new Detail(
-                          cursor ? "cursor" : "cityCode",
-                          cursor ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION"))));
+    } catch (InvalidSelection invalid) {
+      boolean cursor = invalid.reason() == Reason.CURSOR;
+      var detail =
+          cursor
+              ? new Detail("cursor", "ERR_INVALID_CURSOR")
+              : new Detail("cityCode", "ERR_INVALID_LOCATION");
+      return error(
+          400,
+          "VALIDATION_FAILED",
+          cursor ? "Start the search again." : "Choose a valid destination.",
+          detail);
     } catch (IllegalArgumentException | DateTimeException invalid) {
       return error(400, "VALIDATION_FAILED", "Check your search criteria and try again.");
     } catch (SourceUnavailable timeout) {
@@ -64,18 +65,24 @@ class ProviderSearchController {
     return error(503, "SEARCH_UNAVAILABLE", "Could not load rooms right now. Try again.");
   }
 
-  private static ResponseEntity<ApiError> error(int status, String code, String message) {
+  private static ResponseEntity<ApiError> error(
+      int status, String code, String message, Detail... details) {
     return ResponseEntity.status(status)
         .cacheControl(CacheControl.noStore())
-        .body(new ApiError(code, message, UUID.randomUUID().toString(), List.of()));
+        .body(new ApiError(code, message, UUID.randomUUID().toString(), List.of(details)));
   }
 
   record SearchPage(List<ProviderSummary> items, String nextCursor, boolean hasMore) {}
 
   record Detail(String field, String issue) {}
 
-  record ApiError(String code, String message, String traceId, List<Detail> details) {}
+  record ApiError(
+      String code,
+      String message,
+      String traceId,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Detail> details) {}
 
+  @JsonInclude(JsonInclude.Include.NON_NULL)
   record ProviderSummary(
       String providerId,
       String providerName,
@@ -85,8 +92,9 @@ class ProviderSearchController {
       String cityCode,
       Set<RoomType> offeredRoomTypes,
       Set<Amenity> amenities,
-      String stockBasis,
-      int totalAvailableRooms,
+      StockBasis stockBasis,
+      Integer totalAvailableRooms,
+      Integer listedRoomCount,
       BigDecimal startingPricePerNight) {
     static ProviderSummary from(Match match) {
       return new ProviderSummary(
@@ -98,8 +106,9 @@ class ProviderSearchController {
           match.cityCode(),
           match.roomTypes(),
           match.amenities(),
-          "STAY_AVAILABILITY",
-          match.availableRooms(),
+          match.stockBasis(),
+          match.stockBasis() == StockBasis.STAY_AVAILABILITY ? match.quantity() : null,
+          match.stockBasis() == StockBasis.CATALOGUE ? match.quantity() : null,
           match.fromPrice());
     }
   }

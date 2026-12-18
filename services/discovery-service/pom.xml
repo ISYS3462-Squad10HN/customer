@@ -54,7 +54,10 @@
             </testResource>
             <testResource>
                 <directory>${project.basedir}/../../apps/web/src/features/discovery/fixtures</directory>
-                <includes><include>markets.tsv</include></includes>
+                <includes>
+                    <include>markets.tsv</include>
+                    <include>branches.tsv</include>
+                </includes>
             </testResource>
         </testResources>
         <plugins>
