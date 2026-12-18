@@ -187,6 +187,27 @@ class ProjectChecks(unittest.TestCase):
         self.assertEqual(checks(), ["needs a linked task or an open Related issue",
                                     "approval covers abcdef1, not head 0abcdef"])
 
+    def test_unrelated_checkbox_cannot_satisfy_definition_of_done(self):
+        check = audit["has_checklist"]
+        body = "- [x] setup\n## Definition of Done\n{}\n## Notes\n- [ ] ask owner"
+        self.assertFalse(check(body.format("Pending")))
+        self.assertFalse(check(body.format("<!--\n- [x] template\n-->")))
+        self.assertFalse(check(body.format("```md\n- [x] sample\n```")))
+        self.assertTrue(check(body.format("### Verification\n- [ ] verify on staging")))
+        self.assertTrue(check("- [ ] unstructured legacy issue"))
+
+    def test_fenced_checkboxes_do_not_count(self):
+        check = audit["has_checklist"]
+        heading = "## Definition of Done\n"
+        for marker in ("`", "~"):
+            opening = marker * 4 + "markdown\n"
+            for invalid in (marker * 3, marker * 4 + "text", "    " + marker * 4,
+                            "~" * 5 if marker == "`" else "`" * 5):
+                example = heading + opening + invalid + "\n- [ ] example only\n"
+                self.assertFalse(check(example))
+                self.assertFalse(check(example + marker * 3 + "\n" + marker * 4))
+                self.assertTrue(check(example + "  " + marker * 5 + "  \n- [ ] real work"))
+
     def test_active_task_cannot_skip_tracking(self):
         missing = audit["check_issue"]({"number": 1, "body": "", "labels": []}, {}, "Review", {1: issue()})
         self.assertIn("set assignees, deadline", missing)
