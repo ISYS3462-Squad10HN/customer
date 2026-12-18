@@ -14,6 +14,7 @@ REVIEW_STAGES = {"Review", "Staging", "Deployment"}
 OPEN_STAGES = REVIEW_STAGES | {
     "Product Backlog", "Sprint Backlog", "In-Progress", "Documentation",
 }
+STARTED_STAGES = REVIEW_STAGES | {"In-Progress", "Done"}
 CHECKBOX = re.compile(r"(?m)^[ \t]*[-*]\s+\[[ xX]\]\s+")
 RELATED = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?(?:related|part of|tracks|refs)\b[^\n]*")
 REFERENCE = re.compile(r"(?<![\w/])#(\d+)\b")
@@ -47,8 +48,12 @@ def has_estimate(card):
     return False
 
 
-def effort_error(number, cards, path=()):
-    """A parent cannot bypass estimation by merely calling itself a roll-up."""
+def effort_error(number, cards, path=(), leaves=None, shared=False):
+    """A parent cannot bypass estimation by merely calling itself a roll-up.
+
+    LEAVES records each estimated leaf reached in one roll-up. An "included in" reference shares a leaf
+    that is estimated elsewhere and cannot double count it."""
+    leaves = {} if leaves is None else leaves
     if number in path:
         return f"circular effort reference to #{number}"
     card = cards.get(number)
@@ -56,19 +61,40 @@ def effort_error(number, cards, path=()):
         return f"effort reference #{number} must be an issue on this board in the same repo"
     body = (card["content"].get("body") or "").replace("\r", "")
     refs = EFFORT.findall(body)
-    if not refs:
-        return None if has_estimate(card) else f"set effort (hours) or estimate on #{number}"
-    if has_estimate(card) or len(refs) != 1:
-        return f"choose one effort source on #{number} to avoid double counting"
-    kind, targets = refs[0]
-    children = [int(x) for x in REFERENCE.findall(targets)]
-    if len(set(children)) != len(children) or (kind == "included in" and len(children) != 1):
-        return f"invalid effort allocation on #{number}"
-    for child in children:
-        error = effort_error(child, cards, path + (number,))
-        if error:
-            return error
+    if refs:
+        if has_estimate(card) or len(refs) != 1:
+            return f"choose one effort source on #{number} to avoid double counting"
+        kind, targets = refs[0]
+        children = [int(x) for x in REFERENCE.findall(targets)]
+        if len(set(children)) != len(children) or (kind == "included in" and len(children) != 1):
+            return f"invalid effort allocation on #{number}"
+        for child in children:
+            error = effort_error(child, cards, path + (number,), leaves, kind == "included in")
+            if error:
+                return error
+        return None
+    if not has_estimate(card):
+        return f"set effort (hours) or estimate on #{number}"
+    if shared:
+        leaves.setdefault(number, "shared")
+    elif leaves.get(number) == "claimed":
+        return f"#{number} is counted twice in one roll-up"
+    else:
+        leaves[number] = "claimed"
     return None
+
+
+def rollup_children(number, cards):
+    body = ((cards.get(number) or {}).get("content") or {}).get("body") or ""
+    refs = EFFORT.findall(body.replace("\r", ""))
+    return [int(n) for n in REFERENCE.findall(refs[0][1])] if refs and refs[0][0] == "roll-up" else []
+
+
+def started_children(number, cards):
+    """Children of a roll-up whose work has started."""
+    return [n for n in rollup_children(number, cards)
+            if (cards.get(n) or {}).get("stage") in STARTED_STAGES
+            or (cards.get(n) or {}).get("status") in {"In Progress", "Done"}]
 
 
 def check_issue(issue, card, stage, cards):
@@ -78,6 +104,9 @@ def check_issue(issue, card, stage, cards):
         problems.append("add an area label")
     if "standup" in labels:
         return [] if stage == "Documentation" else ["put the stand-up in Documentation"]
+    if stage in {"Product Backlog", "Sprint Backlog"}:
+        problems.extend(f"roll-up parent is in {stage} while child #{n} has started"
+                        for n in started_children(issue["number"], cards))
     if stage == "Product Backlog":
         return problems
     missing = [name for name in ("assignees", "deadline") if not card.get(name)]
@@ -93,12 +122,21 @@ def check_issue(issue, card, stage, cards):
     return problems
 
 
-def same_repository(text, repo):
-    """Keep links into this repository and drop links and qualifiers that name another one."""
-    this_repository = re.compile(rf"https://github\.com/{re.escape(repo)}/issues/\d+")
-    text = LINK.sub(lambda m: m.group(1) if this_repository.match(m.group(2)) else "", text or "")
+def local_numbers(text, repo, kind):
+    """Numbers of this repository's issues or pull requests that TEXT names.
+
+    A markdown link counts by its target and resource type, never by its caption. A qualified number such
+    as "PMS #14" belongs to another repository. A bare #N is local shorthand."""
+    target = re.compile(rf"https://github\.com/{re.escape(repo)}/(issues|pull)/(\d+)(?:[/#?][^\s]*)?",
+                        re.IGNORECASE)
+
+    def resolve(match):
+        found = target.match(match[2].rstrip(".,;"))
+        return f" #{found[2]} " if found and found[1].lower() == kind else " "
+
+    text = LINK.sub(resolve, text or "")
     other = OTHER_REPOSITORY.get(repo.rpartition("/")[2], "PMS")
-    return re.sub(rf"\b(?:{other}) #\d+\b", "", text)
+    return {int(n) for n in REFERENCE.findall(re.sub(rf"\b(?:{other}) #\d+\b", "", text))}
 
 
 def task_links(pr, open_issues, repo):
@@ -106,8 +144,8 @@ def task_links(pr, open_issues, repo):
     links = {link["number"] for link in pr["closingIssuesReferences"]
              if link.get("number") in open_issues
              and link.get("url", "").startswith(f"https://github.com/{repo}/issues/")}
-    body = visible(same_repository(pr["body"], repo))
-    links.update(int(n) for line in RELATED.findall(body) for n in REFERENCE.findall(line))
+    body = visible(pr["body"])
+    links.update(n for line in RELATED.findall(body) for n in local_numbers(line, repo, "issues"))
     return links & open_issues
 
 
@@ -139,7 +177,7 @@ def check_pr(pr, card, tasks, repo):
     if not links:
         problems.append("needs a linked task or an open Related issue")
     for number in sorted(links):
-        if not re.search(rf"(?<![\w/])#{pr['number']}\b", visible(tasks[number]["body"])):
+        if pr["number"] not in local_numbers(visible(tasks[number]["body"]), repo, "pull"):
             problems.append(f"issue #{number} does not link this PR back")
     if stage in {"Staging", "Deployment"} and not approved(pr):
         problems.append(f"needs independent current-head approval before {stage}")

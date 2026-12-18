@@ -56,6 +56,40 @@ class ProjectChecks(unittest.TestCase):
         api = {"number": 9, "closingIssuesReferences": [], "body": "Tracks API Contract #11 and Customer #98."}
         self.assertEqual(audit["task_links"](api, {11, 98}, "org/api-contract"), {11})
 
+    def test_links_resolve_by_target(self):
+        base = "https://github.com/org/customer/"
+        pr = {"number": 9, "closingIssuesReferences": [], "isDraft": False, "reviews": [],
+              "author": {"login": "owner"}, "headRefOid": "head", "body": (
+                  f"Related [#249]({base}issues/250), [#96]({base}issues/96#issuecomment-1) and #83.\n"
+                  f"Related [#83]({base}pull/83), [#14](https://github.com/org/api-contract/issues/14) "
+                  "and [PMS #16](https://github.com/RMIT/pms-master/pull/16).\n")}
+        self.assertEqual(audit["task_links"](pr, {83, 96, 249, 250, 14, 16}, "org/customer"), {250, 96, 83})
+        tasks = {
+            83: {"body": f"[#9]({base}pull/9) and the [review]({base}pull/9#pullrequestreview-1)"},
+            96: {"body": "[API #9](https://github.com/org/api-contract/pull/9)"},
+            250: {"body": f"[#9]({base}issues/9)"},
+        }
+        self.assertEqual(audit["check_pr"](pr, {"stage": "In-Progress"}, tasks, "org/customer"),
+                         ["issue #96 does not link this PR back", "issue #250 does not link this PR back"])
+
+    def test_a_leaf_counts_once_in_one_rollup(self):
+        cards = {1: issue("Effort roll-up: #2, #3"), 2: issue("Effort roll-up: #4"),
+                 3: issue("Effort roll-up: #4"), 4: issue(hours=5)}
+        self.assertEqual(audit["effort_error"](1, cards), "#4 is counted twice in one roll-up")
+        cards[3]["content"]["body"] = "Effort included in: #4"
+        self.assertIsNone(audit["effort_error"](1, cards))
+
+    def test_rollup_leaves_backlog_with_its_children(self):
+        cards = {1: issue("Effort roll-up: #2, #3"), 2: issue(hours=2), 3: issue(hours=3)}
+        cards[1].update(stage="Product Backlog", status="Todo")
+        cards[2].update(stage="Sprint Backlog", status="Todo")
+        cards[3].update(stage="Product Backlog", status="Todo")
+        entry = {"number": 1, "body": "- [ ] deliver", "labels": [{"name": "backend"}]}
+        self.assertEqual(audit["check_issue"](entry, cards[1], "Product Backlog", cards), [])
+        cards[2].update(stage="In-Progress", status="In Progress")
+        self.assertEqual(audit["check_issue"](entry, cards[1], "Product Backlog", cards),
+                         ["roll-up parent is in Product Backlog while child #2 has started"])
+
     def test_open_pr_stage_and_backlink(self):
         pr = {"number": 9, "body": "Related #83", "closingIssuesReferences": [],
               "isDraft": True, "author": {"login": "owner"}, "headRefOid": "head", "reviews": []}
