@@ -15,7 +15,7 @@ The two common examples are local demonstrations. The business views both use [u
 
 ## Original check on 13 December
 
-From `apps/web` with the locked Node 26 dependencies run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run coverage` and `npx --no-install vite build`. All passed. Vitest ran 192 tests across 21 files. The repository coverage script measured 65/65 changed executable lines against `d486805`.
+From `apps/web` with the locked Node 24 dependencies run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run coverage` and `npx --no-install vite build`. All passed. Vitest ran 192 tests across 21 files. The repository coverage script measured 65/65 changed executable lines against `d486805`.
 
 Start `npm run dev -- --config examples/trips/vite.portal.config.ts`. Repeat at 320, 360 and 1280 CSS pixels. All four checks above passed at all three widths without horizontal page overflow.
 
@@ -35,6 +35,12 @@ Codex ran the following checks locally in Chrome 159 at 320, 360 and 1280 CSS pi
 4. Use the Trips fixture command above. Load more by keyboard. The list grows from six orders to seven and focuses the new order's status button. Replace the synthetic session. The new session starts with six orders. The unauthorized view shows none.
 
 Formatting, lint, type checking, 354 tests in 36 files and the production build passed locally. Line coverage was 97.41%. The [issue](https://github.com/ISYS3462-Squad10HN/customer/issues/116) links the reviewed changes and CI runs.
+
+## Node 26 migration check on 18 December 2026
+
+At [2e1f9ee](https://github.com/ISYS3462-Squad10HN/customer/pull/253), Node 26.15.1 and npm 11.21.3 passed a clean install, formatting, lint, type checking and the production build. Vitest passed 670 tests across 47 files with 98.4% line coverage. [Required CI and image verification](https://github.com/ISYS3462-Squad10HN/customer/actions/runs/50318155499) and [Docker smoke](https://github.com/ISYS3462-Squad10HN/customer/actions/runs/50318155466) passed. The builder reported v26.15.1 and nginx served the health endpoint and application HTML.
+
+This run covered the toolchain. The Chrome observations above belong to the original checks.
 
 ## Evidence still needed
 
