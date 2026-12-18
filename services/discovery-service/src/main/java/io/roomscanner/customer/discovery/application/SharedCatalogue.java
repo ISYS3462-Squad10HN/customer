@@ -35,15 +35,24 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
     }
   }
 
-  public record Provider(String owner, UUID id, String cityCode, String name, Category category) {}
+  public record Branch(UUID id, String cityCode) {}
+
+  public record Provider(
+      String owner,
+      UUID id,
+      String cityCode,
+      String name,
+      Category category,
+      List<Branch> branches) {}
 
   public record Rooms(
       String requester, String cityCode, UUID providerId, UUID roomId, int limit, String cursor) {}
 
   /**
    * Authenticated, correlated PMS-API-01..05 projections. The transport must verify the envelope
-   * and branch market, map listed counts and exact USD, and reject missing cursor metadata. Only a
-   * definitive not-found maps to Optional.empty().
+   * and branch market, map listed counts and exact USD, and reject missing cursor metadata. The
+   * provider projection retains each PMS-API-03 branch's original ID and city. Only a definitive
+   * not-found maps to Optional.empty().
    */
   public interface Gateway {
     List<Market> cities(String requester) throws TimeoutException;
@@ -148,7 +157,16 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
         || p.name().isBlank()
         || p.category() == null
         || !q.providerId().equals(p.id())
-        || !q.cityCode().equals(p.cityCode())) throw new InvalidReply();
+        || !q.cityCode().equals(p.cityCode())
+        || p.branches() == null
+        || p.branches().isEmpty()) throw new InvalidReply();
+    var branchIds = new HashSet<UUID>();
+    for (var branch : p.branches()) {
+      if (branch == null
+          || branch.id() == null
+          || !market.cityCode().equals(branch.cityCode())
+          || !branchIds.add(branch.id())) throw new InvalidReply();
+    }
     var rooms = new ArrayList<Room>();
     var seen = new HashSet<String>();
     var ids = new HashSet<UUID>();
@@ -168,7 +186,7 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
       for (var item : batch.items()) {
         var r = item.value();
         if (!market.owner().equals(item.owner())
-            || r.branchId() == null
+            || !branchIds.contains(r.branchId())
             || (r.branchAddress() != null && r.branchAddress().isBlank())
             || r.images().isEmpty()
             || r.images().size() > 10

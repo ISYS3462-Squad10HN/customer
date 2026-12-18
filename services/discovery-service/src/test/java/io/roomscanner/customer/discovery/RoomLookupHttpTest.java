@@ -93,13 +93,21 @@ class RoomLookupHttpTest {
     get(path, 503);
     get("/providers/search?city=Hanoi&country=VN", 400);
     get("/providers/search?city=New%20York&country=US&cityCode=US-NYC", 400);
+    UUID branch = UUID.randomUUID();
     when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))
         .thenReturn(
-            Optional.of(new Provider("SQUAD-9", PROVIDER, "VN-HAN", "Lotus", Category.HOTEL)));
+            Optional.of(
+                new Provider(
+                    "SQUAD-9",
+                    PROVIDER,
+                    "VN-HAN",
+                    "Lotus",
+                    Category.HOTEL,
+                    List.of(new Branch(branch, "VN-HAN")))));
     var room =
         new Room(
             ROOM,
-            UUID.randomUUID(),
+            branch,
             null,
             "Double",
             RoomType.DOUBLE_BED,
@@ -114,6 +122,41 @@ class RoomLookupHttpTest {
         .thenReturn(Optional.empty());
     assertThat(get(DETAIL + "?cityCode=VN-HAN", 200).path("listedQuantity").asInt()).isEqualTo(3);
     get(DETAIL + "?cityCode=VN-HAN", 404);
+    verifyNoInteractions(catalogue);
+  }
+
+  @Test
+  void remoteRoomsAndColdDetailRejectBranchesOutsideTheProvider() throws Exception {
+    when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market("VN-HAN", "Hanoi", "SQUAD-9")));
+    when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))
+        .thenReturn(
+            Optional.of(
+                new Provider(
+                    "SQUAD-9",
+                    PROVIDER,
+                    "VN-HAN",
+                    "Lotus",
+                    Category.HOTEL,
+                    List.of(new Branch(UUID.randomUUID(), "VN-HAN")))));
+    var room =
+        new Room(
+            ROOM,
+            UUID.randomUUID(),
+            "Private source detail",
+            "Double",
+            RoomType.DOUBLE_BED,
+            Basis.CATALOGUE,
+            3,
+            BigDecimal.TEN,
+            Set.of(),
+            List.of(URI.create("https://example.org/cover")),
+            null);
+    when(gateway.rooms(any()))
+        .thenReturn(Optional.of(new Batch<>(List.of(new Owned<>("SQUAD-9", room)), null)));
+    for (String path : List.of(LIST, DETAIL)) {
+      assertThat(get(path + "?cityCode=VN-HAN", 503).toString())
+          .doesNotContain("Private source detail");
+    }
     verifyNoInteractions(catalogue);
   }
 

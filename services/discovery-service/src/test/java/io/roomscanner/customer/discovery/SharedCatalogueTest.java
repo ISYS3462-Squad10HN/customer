@@ -56,15 +56,26 @@ class SharedCatalogueTest {
     when(api.cities("SQUAD-10")).thenReturn(List.of(market));
     when(api.provider("SQUAD-10", "VN-DAD", provider))
         .thenReturn(
-            Optional.of(new Provider("SQUAD-9", provider, "VN-DAD", "Hotel", Category.HOTEL)));
+            Optional.of(
+                new Provider(
+                    "SQUAD-9",
+                    provider,
+                    "VN-DAD",
+                    "Hotel",
+                    Category.HOTEL,
+                    List.of(new Branch(branch, "VN-DAD")))));
   }
 
   private Owned<Room> room(int i) {
+    return room(i, branch);
+  }
+
+  private Owned<Room> room(int i, UUID branchId) {
     return new Owned<>(
         "SQUAD-9",
         new Room(
             new UUID(0, i),
-            branch,
+            branchId,
             "123 Lakeview Road",
             "Double",
             RoomType.DOUBLE_BED,
@@ -120,6 +131,33 @@ class SharedCatalogueTest {
     for (int i = 0; i < 2; i++)
       assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
     assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(TimeoutException.class);
+  }
+
+  @Test
+  void rejectsAnUnlistedBranchOnALaterPage() throws Exception {
+    var first = new Rooms("SQUAD-10", "VN-DAD", provider, null, 50, null);
+    var next = new Rooms("SQUAD-10", "VN-DAD", provider, null, 50, "next");
+    when(api.rooms(first)).thenReturn(Optional.of(new Batch<>(List.of(room(1)), "next")));
+    when(api.rooms(next))
+        .thenReturn(Optional.of(new Batch<>(List.of(room(2, UUID.randomUUID())), null)));
+    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
+  void malformedProviderBranchesFailBeforeReadingRooms() throws Exception {
+    for (List<Branch> branches :
+        List.of(
+            List.<Branch>of(),
+            List.of(new Branch(branch, "VN-HAN")),
+            List.of(new Branch(branch, "VN-DAD"), new Branch(branch, "VN-DAD")),
+            List.of(new Branch(null, "VN-DAD")))) {
+      when(api.provider("SQUAD-10", "VN-DAD", provider))
+          .thenReturn(
+              Optional.of(
+                  new Provider("SQUAD-9", provider, "VN-DAD", "Hotel", Category.HOTEL, branches)));
+      assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
+    }
+    verify(api, never()).rooms(any());
   }
 
   @Test
