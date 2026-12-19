@@ -40,3 +40,21 @@ For [#113](https://github.com/ISYS3462-Squad10HN/customer/issues/113) use the sa
 4. Under [#108](https://github.com/ISYS3462-Squad10HN/customer/issues/108) compare the same listing at both ends. Preserve dates, party and original IDs through sign-in, verify an owner quote and test an unavailable partner. Disable CP sends before listener rollback.
 
 These scenarios require the gateway, live listeners and owner test data. Local mocks only establish the controller and application behavior.
+
+## Local checkout recovery under review
+
+[API #28](https://github.com/ISYS3462-Squad10HN/api-contract/issues/28) · [decision and broker fixtures #41](https://github.com/ISYS3462-Squad10HN/api-contract/pull/41) · [browser examples #34](https://github.com/ISYS3462-Squad10HN/api-contract/pull/34). CP-BOOK-S01/S02, CP-MONEY-M01/U01/U04 and TW-S06. The adopted revision above stays in force. Team 19 and Team 20 must approve the same revision of each PP-facing PR before merge.
+
+Vinh owns [the quote](https://github.com/ISYS3462-Squad10HN/customer/issues/83) and [capture and recovery](https://github.com/ISYS3462-Squad10HN/customer/issues/96). CP verifies the local processor result. PP checks the authenticated CP evidence against the accepted quote, customer, order, stay, reference, amount and currency. PP owns inventory and the decision. CP executes and reports each authorized settlement once.
+
+| Proposed sandbox case | Evidence required before activation |
+|---|---|
+| Expiry 15:00 UTC, PP receives at 15:00:02 | Verified capture at 14:59:59 permits a stock check. Capture at 15:00:00 or later cannot book. Reconcile the original charge before fresh acceptance. No stock hold or second charge. |
+| Lost response or browser exit | Recover the original intent before validating a new quote. Unknown capture stays RECONCILING_PAYMENT. Verified capture with unconfirmed delivery stays RECONCILING_DISPATCH. Only a definite processor decline gives 402. |
+| No create outcome at 15:05 for the timely example | CP checks status at the later of expiry and capture plus five minutes, even without a browser. FOUND resumes the reservation. UNKNOWN stays open. Elapsed time never authorizes another payment or a refund. |
+| Create races refusal | PP atomically records one reservation or a closed order with a stable revision and refund action. Drop the reply and restart both services. Replay must preserve the same outcome. CP reconciles the original paymentActionId before retry and reports verified recovery with a higher settlementRevision. |
+| Quote cleanup | Proposed minimum of seven days after expiry, extended for unresolved orders. Keep durable decisions for replay. Missing evidence requires reconciliation. |
+
+Use synthetic data first. Record both service commits, the original order, redacted payment evidence, stock counts and settlement count. Keep the route disabled until the sandbox and partner replay checks pass. Roll back to the pinned readers while preserving open attempts and settlement keys.
+
+[Shared PMS checkout](https://github.com/ISYS3462-Squad10HN/customer/issues/203) uses owner collection and the owner's verified paid_at ≤ expiresAt under Part 4. Never send a local token for a shared room. Before changing owners, verify that the original session closed unpaid or reconcile its payment authoritatively. A possible late refund alone cannot unlock another payment.
