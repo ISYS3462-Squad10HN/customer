@@ -6,11 +6,15 @@ on:
   workflow_call:
     inputs:
       component:
-        required: true
+        required: false
         type: string
       base_sha:
         type: string
         default: ''
+    outputs:
+      testing_mask:
+        description: Component bitmask for the testing candidate (no target data)
+        value: ${{ jobs.plan.outputs.testing_mask }}
 
 permissions:
   contents: read
@@ -38,20 +42,27 @@ jobs:
       webTests: ${{ steps.select.outputs.webTests }}
       audit: ${{ steps.select.outputs.audit }}
       plan: ${{ steps.select.outputs.plan }}
+      testing_mask: ${{ steps.testing-mask.outputs.mask }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
+      - name: Verify the VM deployment rejects untrusted releases
+        run: bash scripts/release/deploy.test.sh
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
+      - id: testing-mask
+        env:
+          CI_PLAN: ${{ steps.select.outputs.plan }}
+        run: python3 -B scripts/ci/testing_source_mask.py
 
   java:
     name: Java / ${{ matrix.name }}
@@ -67,30 +78,157 @@ jobs:
     env:
       MODULE: ${{ matrix.name }}
       MODULE_PATH: ${{ matrix.path }}
+    services:
+      review-postgres:
+        # Empty image disables this service for other modules and package-only jobs.
+        image: ${{ matrix.name == 'review-service' && matrix.verify && 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0' || '' }}
+        env:
+          POSTGRES_DB: review_test
+          POSTGRES_USER: review_test
+          # Disposable runner-only credentials; never a deployment secret.
+          POSTGRES_PASSWORD: ${{ format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) }}
+        ports:
+          - '127.0.0.1::5432'
+        options: >-
+          --health-cmd "pg_isready -U review_test -d review_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: java-runtime
         with:
           distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: |
-            pom.xml
-            ${{ matrix.path }}/pom.xml
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+          java-version: '25'
+      - name: Restore Maven dependencies
+        if: github.event_name != 'pull_request'
+        id: maven-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ hashFiles('pom.xml', format('{0}/pom.xml', matrix.path), '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+          restore-keys: |
+            roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-
+            roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
+      - name: Report Maven cache result
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.maven-cache.outputs.cache-hit }}
+          CI_MODULE: ${{ matrix.name }}
+        run: |
+          case "$CACHE_HIT" in
+            true) result='Exact hit' ;;
+            false) result='Fallback restored' ;;
+            *) result='Cold miss' ;;
+          esac
+          printf '### Maven dependencies: %s\n\n%s\n' "$CI_MODULE" "$result" >> "$GITHUB_STEP_SUMMARY"
+      # Separate lookups keep a PR-branch prefix hit from shadowing the
+      # exact default-branch seed. Only the last tier uses a restore prefix.
+      - name: Restore exact verified PR Maven dependencies
+        id: maven-exact
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: roomscanner-maven-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ steps.java-runtime.outputs.version }}-verified-${{ matrix.name }}-${{ hashFiles('pom.xml', format('{0}/pom.xml', matrix.path), '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+      - name: Restore matching formatter-ready main Maven seed
+        id: maven-seed
+        if: github.event_name == 'pull_request' && steps.maven-exact.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          # Same inputs and full key as the formatter-ready main seed recipe.
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd', '.github/workflows/maven-cache.yml') }}
+      - name: Restore matching legacy main Maven seed
+        id: maven-legacy-seed
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.maven-exact.outputs.cache-hit != 'true' &&
+          steps.maven-seed.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          # Prior seed recipe warmed Maven dependencies, not the formatter.
+          key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+      - name: Restore older verified Maven dependencies for this component
+        id: maven-fallback
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.maven-exact.outputs.cache-hit != 'true' &&
+          steps.maven-seed.outputs.cache-hit != 'true' &&
+          steps.maven-legacy-seed.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-exact.outputs.cache-primary-key }}
+          restore-keys: roomscanner-maven-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ steps.java-runtime.outputs.version }}-verified-${{ matrix.name }}-
+      - name: Report PR Maven cache result
+        id: maven-report
+        if: github.event_name == 'pull_request'
+        env:
+          CI_MODULE: ${{ matrix.name }}
+          EXACT_KEY: ${{ steps.maven-exact.outputs.cache-hit == 'true' && steps.maven-exact.outputs.cache-matched-key || '' }}
+          SEED_KEY: ${{ steps.maven-seed.outputs.cache-hit == 'true' && steps.maven-seed.outputs.cache-matched-key || '' }}
+          LEGACY_SEED_KEY: ${{ steps.maven-legacy-seed.outputs.cache-hit == 'true' && steps.maven-legacy-seed.outputs.cache-matched-key || '' }}
+          FALLBACK_KEY: ${{ steps.maven-fallback.outputs.cache-matched-key }}
+        run: |
+          result='Cold miss'
+          key=''
+          if [[ -n "$EXACT_KEY" ]]; then
+            result='Exact verified component'
+            key="$EXACT_KEY"
+          elif [[ -n "$SEED_KEY" ]]; then
+            result='Matching formatter-ready main seed'
+            key="$SEED_KEY"
+          elif [[ -n "$LEGACY_SEED_KEY" ]]; then
+            result='Matching legacy main seed (formatter not prewarmed)'
+            key="$LEGACY_SEED_KEY"
+          elif [[ -n "$FALLBACK_KEY" ]]; then
+            result='Older verified component fallback'
+            key="$FALLBACK_KEY"
+          fi
+          printf '### Maven dependencies: %s\n\n%s\n' "$CI_MODULE" "$result" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$key" ]]; then
+            printf 'Matched cache key: `%s`\n' "$key" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.verify
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
+      - name: Check Java formatting (Spotless)
+        id: maven-format
+        if: github.event_name == 'pull_request' && matrix.verify
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Pengineering-format spotless:check
       - name: Verify selected module
+        id: maven-verify
         if: matrix.verify
+        env:
+          REVIEW_TEST_JDBC_URL: ${{ matrix.name == 'review-service' && format('jdbc:postgresql://127.0.0.1:{0}/review_test', job.services.review-postgres.ports['5432']) || '' }}
+          REVIEW_TEST_JDBC_USER: ${{ matrix.name == 'review-service' && 'review_test' || '' }}
+          REVIEW_TEST_JDBC_PASSWORD: ${{ matrix.name == 'review-service' && format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
       - name: Require 90% coverage on changed executable lines
+        id: maven-coverage
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Save verified PR Maven dependencies
+        id: maven-save
+        if: >-
+          github.event_name == 'pull_request' && matrix.verify &&
+          steps.maven-format.outcome == 'success' &&
+          steps.maven-verify.outcome == 'success' &&
+          steps.maven-coverage.outcome == 'success' &&
+          steps.maven-exact.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-exact.outputs.cache-primary-key }}
       - name: Package for a runtime-only change
         if: '!matrix.verify'
         run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true package
@@ -106,6 +244,8 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > "ci-images/$MODULE.tar.gz"
           sha256sum "ci-images/$MODULE.tar.gz" > "ci-images/$MODULE.sha256"
+      - name: Block credentials before publishing the module image artifact
+        run: bash scripts/ci/check-image-secrets.sh "ci-images/$MODULE.tar.gz"
       - name: Upload this module image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -137,11 +277,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
@@ -155,6 +295,10 @@ jobs:
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
         run: npm ci
+      - name: Check web formatting (Prettier)
+        if: github.event_name == 'pull_request' && needs.plan.outputs.webTests == 'true'
+        working-directory: apps/web
+        run: npm run format:check
       - name: Oxlint and 90% web line coverage
         if: needs.plan.outputs.webTests == 'true'
         working-directory: apps/web
@@ -187,6 +331,9 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
           sha256sum ci-images/web.tar.gz > ci-images/web.sha256
+      - name: Block credentials before publishing the web image artifact
+        if: needs.plan.outputs.web == 'true'
+        run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz
       - name: Smoke the web image in isolation
         if: needs.plan.outputs.web == 'true'
         run: |
@@ -195,6 +342,14 @@ jobs:
           address=$(docker port "$container" 8080/tcp)
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 "http://$address/healthz"
           curl --fail --silent "http://$address/" | grep -F '<title>RoomScanner | Customer Portal</title>'
+          while IFS= read -r -d '' file; do
+            asset=/${file#apps/web/dist/}
+            curl --fail --silent --show-error "http://$address$asset" -o /dev/null
+          done < <(find apps/web/dist -type f \( -name '*.png' -o -name '*.webp' \) -print0)
+          docker exec "$container" sh -ec '
+            test "$(id -u)" = 101
+            test -z "$(find /usr/share/nginx/html -type f \( -name "*.png" -o -name "*.webp" \) ! -perm -004 -print -quit)"
+          '
       - name: Upload web image
         if: needs.plan.outputs.web == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -219,14 +374,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: image-*
           merge-multiple: true
@@ -252,11 +407,12 @@ jobs:
     env:
       CI_PLAN: ${{ needs.plan.outputs.plan }}
       CI_RESULTS: ${{ toJSON(needs) }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false

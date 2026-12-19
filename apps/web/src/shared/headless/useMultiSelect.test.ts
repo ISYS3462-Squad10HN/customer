@@ -13,7 +13,11 @@ test('RS-115-S1: adds and removes options without mutating the controlled select
   const kitchen = getOptionProps('Kitchen');
   const wifi = getOptionProps('Wi-Fi');
 
-  expect(kitchen).toMatchObject({ type: 'checkbox', checked: false, disabled: false });
+  expect(kitchen).toMatchObject({
+    type: 'checkbox',
+    checked: false,
+    disabled: false,
+  });
   expect(wifi.checked).toBe(true);
   kitchen.onChange(checkboxChange(true));
   wifi.onChange(checkboxChange(false));
@@ -55,7 +59,11 @@ test('RS-115-S3: reflects the selection supplied by the caller after a rating ba
   expect(positive.atLimit).toBe(true);
   expect(positive.getOptionProps('Helpful staff').checked).toBe(true);
 
-  const mixed = useMultiSelect<Feedback>({ value: [], onChange, maxSelected: 2 });
+  const mixed = useMultiSelect<Feedback>({
+    value: [],
+    onChange,
+    maxSelected: 2,
+  });
   expect(mixed.atLimit).toBe(false);
   expect(mixed.getOptionProps('Helpful staff').checked).toBe(false);
   const longWait = mixed.getOptionProps('Long wait');

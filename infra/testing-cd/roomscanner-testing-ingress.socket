@@ -1,0 +1,13 @@
+[Unit]
+Description=RoomScanner testing-only deployment mailbox
+
+[Socket]
+ListenStream=/run/roomscanner-testing-ingress.sock
+Accept=yes
+SocketUser=roomscanner-deploy
+SocketGroup=roomscanner-ingest
+SocketMode=0660
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

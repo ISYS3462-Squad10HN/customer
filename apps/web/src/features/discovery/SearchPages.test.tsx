@@ -1,0 +1,162 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, test, vi } from 'vitest';
+import { ProviderSearchFeedback } from './ProviderResults';
+import { DiscoveryHome, DiscoverySearch, openHomeSearch } from './SearchPages';
+
+const stay =
+  'city=Tokyo&country=JP&cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&adults=3&children=0&roomQuantity=2';
+
+test('Home replaces the current stay before adding the Search history entry', () => {
+  const navigate = vi.fn();
+  openHomeSearch(`/search?${stay}`, navigate);
+  expect(navigate.mock.calls).toEqual([
+    [`/?${stay}`, true],
+    [`/search?${stay}`],
+  ]);
+});
+
+test('Home renders the submitted values from its history entry', () => {
+  const markup = renderToStaticMarkup(
+    <DiscoveryHome href={`/?${stay}`} navigate={vi.fn()} />,
+  );
+  expect(markup.replace(/<[^>]+>/g, '')).toContain(
+    'Find a stay in Japan or South Korea',
+  );
+  expect(markup).toContain('Search stays');
+  expect(markup).toContain('Explore by city</h2>');
+  expect(markup).toContain('name="cityCode" value="JP-TYO"');
+  expect(markup).toContain('name="checkInDate" value="2027-01-12"');
+  expect(markup).toContain('12/01/2027');
+  expect(markup).toContain('15/01/2027');
+  expect(markup).toContain('name="roomQuantity" value="2"');
+});
+
+test('Search restores valid details and offers recovery for a mismatched market', () => {
+  const render = (href: string) =>
+    renderToStaticMarkup(<DiscoverySearch href={href} navigate={vi.fn()} />);
+  expect(render(`/search?${stay}`)).toContain('Searching for rooms');
+  expect(render(`/search?${stay.replace('Tokyo', 'Kyoto')}`)).toContain(
+    'This search link has invalid criteria.',
+  );
+  expect(render('/search')).not.toContain('role="alert"');
+});
+
+test('the result view keeps invalid, empty and unavailable outcomes distinct', () => {
+  const retry = vi.fn();
+  const actions = {
+    retry,
+    loadMore: vi.fn(),
+    stay: {
+      cityCode: 'JP-TYO',
+      checkInDate: '2027-01-12',
+      checkOutDate: '2027-01-15',
+      roomQuantity: 2,
+      adults: 3,
+      children: 0,
+    },
+  };
+  const completed = {
+    kind: 'results',
+    pages: 1,
+    nextCursor: null,
+    continuation: 'ready',
+    focusAfterAppend: null,
+  } as const;
+  expect(
+    renderToStaticMarkup(
+      <ProviderSearchFeedback state={{ kind: 'invalid' }} {...actions} />,
+    ),
+  ).toContain('Check your search criteria');
+  expect(
+    renderToStaticMarkup(
+      <ProviderSearchFeedback
+        state={{ ...completed, providers: [] }}
+        {...actions}
+      />,
+    ),
+  ).toContain('No rooms found.');
+  const outage = renderToStaticMarkup(
+    <ProviderSearchFeedback state={{ kind: 'unavailable' }} {...actions} />,
+  );
+  expect(outage).toContain('Could not load rooms right now.');
+  expect(outage).toContain('Retry search');
+  const provider = {
+    providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
+    providerName: 'Tokyo B Hotel',
+    category: 'HOTEL' as const,
+    stockBasis: 'STAY_AVAILABILITY' as const,
+    totalAvailableRooms: 4,
+    startingPricePerNight: 58,
+  };
+  const match = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{ ...completed, providers: [provider] }}
+      {...actions}
+    />,
+  );
+  expect(match).toContain('Tokyo B Hotel');
+  expect(match).toContain('4 rooms available');
+  expect(match).toContain('58.00');
+  expect(match).toContain('aria-label="View rooms at Tokyo B Hotel"');
+  expect(match).toContain(
+    'href="/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"',
+  );
+  expect(match).not.toContain('Load more');
+  const catalogue = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        ...completed,
+        providers: [
+          {
+            providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
+            providerName: 'Hanoi Lotus Hotel',
+            category: 'HOTEL',
+            stockBasis: 'CATALOGUE',
+            listedRoomCount: 4,
+            startingPricePerNight: 50,
+            sourceSquadId: 'SQUAD-9',
+          },
+        ],
+      }}
+      {...actions}
+    />,
+  );
+  expect(catalogue).toContain('4 rooms listed.');
+  expect(catalogue).toContain('Booking for shared listings is not available');
+  expect(catalogue).not.toContain('4 rooms available');
+  expect(catalogue).not.toContain('View rooms at Hanoi Lotus Hotel');
+  const pending = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{ ...completed, providers: [provider], nextCursor: 'next' }}
+      loadingMore
+      {...actions}
+    />,
+  );
+  expect(pending).toContain('aria-disabled="true"');
+  expect(pending).toContain('Loading more providers');
+  const expired = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        ...completed,
+        providers: [provider],
+        nextCursor: 'old',
+        continuation: 'expired',
+      }}
+      {...actions}
+    />,
+  );
+  expect(expired).toContain('Start search again');
+  const failed = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        ...completed,
+        providers: [provider],
+        nextCursor: 'next',
+        continuation: 'failed',
+      }}
+      {...actions}
+    />,
+  );
+  expect(failed).toContain('Retry loading more');
+  expect(failed).toContain('Tokyo B Hotel');
+});

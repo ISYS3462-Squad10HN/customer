@@ -48,6 +48,18 @@
     </dependencies>
     <build>
         <finalName>${project.artifactId}</finalName>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <testResource>
+                <directory>${project.basedir}/../../apps/web/src/features/discovery/fixtures</directory>
+                <includes>
+                    <include>markets.tsv</include>
+                    <include>branches.tsv</include>
+                </includes>
+            </testResource>
+        </testResources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

@@ -1,0 +1,187 @@
+@import '../../shared/ui/stay.css';
+
+/* Account pages: one narrow centred column, full-width actions and a switch link below. */
+.rs-stay.auth {
+  box-sizing: border-box;
+  inline-size: min(100%, 28rem);
+  margin-inline: auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  background: var(--rs-color-surface);
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-card);
+}
+
+.rs-stay.auth h1 {
+  font-family: var(--rs-display);
+  font-size: clamp(2rem, 4vw, 2.6rem);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.012em;
+  margin-block: 0 var(--rs-space-2);
+}
+
+.auth__lead {
+  margin-block: 0 var(--rs-space-6);
+  color: var(--rs-color-muted);
+}
+
+.registration {
+  display: grid;
+  gap: var(--rs-space-4);
+}
+
+.auth .rs-button--primary {
+  inline-size: 100%;
+  min-block-size: 3rem;
+}
+
+.auth__divider {
+  margin-block: var(--rs-space-6) var(--rs-space-4);
+  border: 0;
+  border-block-start: 1px solid var(--rs-line);
+}
+
+.auth__switch {
+  margin: 0;
+  text-align: center;
+}
+
+.auth__switch a,
+.auth__link {
+  color: var(--rs-color-brand);
+  font-weight: 600;
+}
+
+.registration-result > p {
+  margin-block: 0 var(--rs-space-4);
+}
+
+.registration__field {
+  display: grid;
+  align-content: start;
+  gap: var(--rs-space-1);
+  min-inline-size: 0;
+}
+
+.registration__field label,
+.registration__group legend {
+  font-weight: 600;
+}
+
+.registration__group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.registration__group legend {
+  padding: 0;
+}
+
+.registration__phone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--rs-space-4);
+}
+
+.registration__phone label {
+  font-weight: 400;
+}
+
+.registration__hint,
+.registration__error {
+  margin: 0;
+  font-size: var(--rs-text-small);
+}
+
+.registration__hint {
+  color: var(--rs-color-muted);
+}
+
+.registration__error {
+  color: var(--rs-color-error);
+}
+
+.registration .rs-field {
+  min-inline-size: 0;
+}
+
+.registration .rs-field[aria-invalid='true'] {
+  border-color: var(--rs-color-error);
+  box-shadow: inset 0 0 0 1px var(--rs-color-error);
+}
+
+.registration .rs-button[aria-disabled='true'],
+.registration-result .rs-button[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.registration__live {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.registration-result h1:focus-visible {
+  outline: var(--rs-focus-ring);
+  outline-offset: 4px;
+}
+
+.registration-result strong {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 24rem) {
+  .registration__phone {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Sign in: a two-option switch between email and phone, and the recovery link under the password. */
+.auth__methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--rs-space-2);
+}
+
+.auth__methods legend {
+  grid-column: 1 / -1;
+  margin-block-end: var(--rs-space-2);
+}
+
+.auth__method {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rs-space-2);
+  min-block-size: 2.75rem;
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-control);
+  cursor: pointer;
+}
+
+.auth__method:has(input:checked) {
+  border-color: var(--rs-color-brand);
+  box-shadow: inset 0 0 0 1px var(--rs-color-brand);
+  font-weight: 600;
+}
+
+.auth__method:has(input:focus-visible) {
+  outline: var(--rs-focus-ring);
+  outline-offset: 3px;
+}
+
+.auth__method input {
+  accent-color: var(--rs-color-brand);
+}
+
+.registration__field .auth__link {
+  justify-self: end;
+  font-size: var(--rs-text-small);
+}

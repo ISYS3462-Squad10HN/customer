@@ -1,6 +1,8 @@
 # RoomScanner Customer Portal agent entry
 
-This repository contains the Customer Portal web app and independently deployable backend modules. Start with the working area for one task.
+This repository contains the Customer Portal web app and independently deployable backend modules. Start with the [assignment-first workflow](docs/M2-Agent-Workflow.md). Before coding, check assignment requirements, current contracts and owner decisions, issues and tasks, responsibilities, links, board and labels in that order. Then read the nearest AGENTS.md and CONTEXT.md. Review the current head before requesting more feedback.
+
+For browser changes use [Modern Web Guidance and Taste](docs/M2-Agent-Workflow.md#browser-and-design-review) as applicable. Follow the [web standard](docs/M2-Web-Standard.md) and [RoomScanner design guide](apps/web/src/shared/ui/README.md) even without local plugins.
 
 | Task | Read first |
 |---|---|
@@ -8,7 +10,7 @@ This repository contains the Customer Portal web app and independently deployabl
 | Scope a change and identify its review gate | [CONTEXT.md](CONTEXT.md) |
 | Find the folder for a C4 container or component, or review API boundaries and data ownership | [architecture/CONTEXT.md](architecture/CONTEXT.md) |
 | Implement a Java service or migration | [services/CONTEXT.md](services/CONTEXT.md), then the service's AGENTS.md |
-| Implement a React route, hook, or API client | [apps/web/CONTEXT.md](apps/web/CONTEXT.md) |
+| Implement a React route, hook, or API client | [web instructions](apps/web/AGENTS.md) and [web context](apps/web/CONTEXT.md) |
 | Change gateway, discovery, or local containers | [infra/CONTEXT.md](infra/CONTEXT.md) |
 | Change PR checks | [scripts/ci/CONTEXT.md](scripts/ci/CONTEXT.md) |
 | Release a component or configure the deployment target | [scripts/release/CONTEXT.md](scripts/release/CONTEXT.md) |

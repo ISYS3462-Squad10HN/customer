@@ -4,6 +4,10 @@ Use the [repository and documentation standards](docs/Repository-Standards.md) a
 
 For implementation work, also follow the [M2 engineering standard](docs/M2-Engineering-Standard.md).
 
+## Before coding
+
+Use the [assignment-first workflow](docs/M2-Agent-Workflow.md) and [agent routing](AGENTS.md) for human and assisted changes. Start with the requirement, current operation and decision record. Confirm the owner and reviewer, then reconcile the issue links and board. For browser changes include the [web evidence](docs/M2-Agent-Workflow.md#browser-and-design-review). Keep reviewer requests separate from actual approvals.
+
 ## Task lifecycle (board ↔ code)
 
 1. Tasks are created from the **Task** issue template — every task carries an assignee, deadline, effort estimate and Definition-of-Done checklist (TW-S03, TW-U01).
@@ -15,7 +19,7 @@ For implementation work, also follow the [M2 engineering standard](docs/M2-Engin
 
 | Branch | Purpose | Rules |
 |---|---|---|
-| `main` | Integration branch | Use regular merge commits for pull requests with one approving reviewer. |
+| `main` | Integration branch | Use regular merge commits after independent approval and passing `CI required`. |
 | `feature/<issue-number>-<slug>` | Feature or task work | Rebase onto `main` before review |
 | `fix/<issue-number>-<slug>` | Bug fixes | Same as feature branches |
 | `docs/<slug>` | Report, diagrams, charter, contract documentation | Same as feature branches |
@@ -26,7 +30,7 @@ Conventional Commits format: `type(scope): summary` — for example `feat(bookin
 
 ## Pull requests
 
-Use the repository pull-request template. A pull request states the task it closes, the requirement IDs it implements (SRS and Common Requirements IDs), the owner and the reviewer, and the checked Definition-of-Done items. Reviewer feedback and its resolution are recorded on the linked task (TW-M02).
+Use the repository pull-request template. A pull request states the task it supports, the requirement IDs it implements (SRS and Common Requirements IDs), the owner and the reviewer, and the checked Definition-of-Done items. Use `Related #123` for a partial change and make sure `Development` does not list an unfinished issue that the merge would auto-close. Use `Closes #123` only if the merge completes the issue’s checklist. Reviewer feedback and its resolution are recorded on the linked task (TW-M02).
 
 ## Service boundaries (BE-U01…U03)
 

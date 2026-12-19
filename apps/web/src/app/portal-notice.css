@@ -1,0 +1,42 @@
+.portal-main > .rs-stay:not(.portal-notice),
+.portal-main .event-suggestions {
+  background: transparent;
+}
+.portal-shell:has(.portal-main > .rs-stay) {
+  background: #fafaf6;
+}
+.portal-page.portal-notice {
+  margin-inline: auto;
+  padding: clamp(1.25rem, 5vw, 3rem);
+  background: var(--rs-color-surface);
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-card);
+  overflow-wrap: anywhere;
+}
+.portal-page.portal-notice h1 {
+  font: 400 clamp(2.25rem, 7vw, 3.25rem) / 1.08 var(--rs-display);
+  letter-spacing: -0.02em;
+}
+.portal-notice p {
+  color: var(--rs-color-muted);
+}
+.portal-notice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-block-start: var(--rs-space-6);
+}
+.portal-notice-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-weight: 650;
+}
+.portal-notice-actions a:first-child {
+  color: white;
+  background: var(--rs-color-brand);
+  border-radius: var(--rs-radius-control);
+  padding-inline: 1.5rem;
+  text-decoration: none;
+}

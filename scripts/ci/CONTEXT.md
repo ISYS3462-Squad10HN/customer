@@ -4,7 +4,7 @@
 
 - The PR test merge commit and target branch SHA for component CI.
 - The open PR number and suite for [manual PR validation](../../.github/workflows/pr-validation.yml).
-- The requested component and its last successful deployed commit when the release workflow calls component CI.
+- The requested component when the release workflow calls component CI.
 
 ## Component checks
 
@@ -22,19 +22,25 @@
 | Documentation only | Planner tests and the required status |
 | Missing comparison base | Run all component checks |
 
-The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI scans selected images and fails for fixable critical findings.
+The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI checks for credentials before uploading the image archives and fails for fixable critical vulnerabilities in selected images.
+
+Reviews verification provisions a digest-pinned PostgreSQL 17 service on the disposable hosted runner. It uses a dedicated `review_test` database/role, a run-scoped synthetic password and a random loopback port. Only the Reviews verification step receives `REVIEW_TEST_JDBC_*`; other Java modules and package-only jobs do not start this service. The fixture applies the real Reviews migrations to random schemas, exercises independent transactions and removes those schemas. Check the JUnit report for `PostgresReviewPersistenceTest` with zero skips. A local run without the test database is not equivalent and cannot establish the adapter coverage gate. No deployed database, runtime credentials or persistent service volume is used.
+
+## Instruction and project checks
+
+[Documentation CI](../../.github/workflows/documentation.yml) checks the nested context links, contributor workflow and offline Project fixtures. The live [Project check](../../docs/Repository-Standards.md#verify-the-tracking-records) requires a person with read access. It has no deployment or write access requirement. The tests check the presence of review prompts. Humans check the actual evidence and the current head.
 
 ## Pull requests and releases
 
-Use short-lived branches and small PRs into protected main. Use develop as a PR target only if the team already needs a shared integration branch. Direct branch pushes have no separate CI trigger. A push to a branch with an open PR refreshes the PR checks.
+Use short-lived branches and small PRs into protected main. Use develop as a PR target only if the team already needs a shared integration branch. Direct branch pushes have no separate CI trigger. A push to a branch with an open PR refreshes the PR checks. Retargeting a stacked PR to `main` does not by itself start the default PR workflow. Update the branch from `main` or push the next change, then confirm the exact revision has a run.
 
 After **CI required** passes, go to Actions → **Customer Portal PR validation** → **Run workflow**. Select the default branch, enter the open PR number and choose **e2e**. The run matches the current test merge commit to successful component CI evidence, reuses the selected scanned image archives and builds any other images with unit tests disabled. The hosted bootstrap and manual validation jobs share [the Docker preflight](prepare-docker.sh), which checks the active daemon API (1.49+) and Compose (2.36+) before starting containers. The temporary environment runs the same Nginx HTTPS template and web proxy as deployment. It verifies certificate trust, frontend responses and a gateway request to Commerce through the HTTPS endpoint. The Commerce probe is mounted only on the disposable PR stack. The suite also checks Eureka registration and data boundaries. A changed PR revision needs fresh CI and E2E evidence. If an artifact expired, rerun component CI.
 
-To enforce the gate, enable the **CI required** job and the **Cross-service E2E** commit status in the main and develop branch protections. Require branches to be up to date before merging and disable direct pushes. Install the workflow on the default branch and get one successful manual E2E run before making its status required. Each PR then needs an E2E pass on its current test merge commit. Use ordinary PR merges with this policy.
+The active default-branch ruleset requires one PR approval and **CI required**. It does not require branches to be up to date or make **Cross-service E2E** mandatory for all PRs. Use manual E2E for changes that need cross-service evidence; a result is valid only for the tested revision. After starting or rerunning a check, follow the exact run to a terminal result and verify it still applies to the current PR.
 
 The **stress** option is available from the same manual workflow. It runs the bounded k6 profile and uploads its results. Its result has no merge requirement.
 
-The [independent release workflow](../release/CONTEXT.md) runs when a GitHub Release is published for a service tag on main. It compares that service with its last successful deployment and reuses a verified image by digest when available. A required build uses the same checks, scoped to that one service.
+The [independent release workflow](../release/CONTEXT.md) runs when a stable GitHub Release is published for a component tag on main. It runs the same checks for that component, publishes the scanned image and attests its digest. The private guest checks the exact approved commit against its deployment record.
 
 ## Outputs
 
@@ -42,4 +48,12 @@ Component checks attach test, coverage, dependency and image evidence to the PR 
 
 ## Check
 
-Use a single-service PR to confirm that only its component jobs run. After the manual E2E succeeds, push another commit and confirm the older status no longer satisfies the branch rule. Run stress separately and verify that it does not affect merge eligibility.
+Use a single-service PR to confirm that only its component jobs run. After manual E2E succeeds, check that a new PR revision is not reported as tested by the earlier result. Run stress separately and verify that it does not affect merge eligibility.
+
+## Maven dependency caching
+
+Java jobs hash their Maven build inputs. On a miss they can reuse dependencies from an earlier run of the same component or the seed populated on protected main. Only the seed workflow writes the shared main seed, after dependency-definition or seed-recipe changes, or a manual run on main. On a new seed key it resolves build dependencies, runs Spotless to populate its dynamically resolved formatter, and proves it can repeat that formatting check offline before saving. GitHub scopes PR cache writes to the PR merge ref; do not run unreviewed PR code in a privileged main-branch cache job. Only the Maven repository is cached, not `target/`, credentials, test results, or release images. The seed is best effort: Maven still resolves required versions normally and any missing artifact still needs Central.
+
+For a failed run, open the CI summary to see what ran, what was not selected, and which revision was tested. If Central returns HTTP 429 after Maven's own backoff, rerun failed jobs once rather than restarting all successful builds. For the cache rollout, compare cold, fallback and exact restores across two runs and one new PR after the main seed is available. Do not infer runner-minute savings from elapsed time alone.
+
+For PRs, the first lookup is the exact component cache for the current Maven inputs and resolved Java version. On a miss, CI checks the matching protected-main seed in a separate lookup, preferring the formatter-ready recipe when available and then allowing the same-input legacy seed during rollout. Only after those lookups miss can an older verified cache for the same component and Java version be used. This ordering avoids a stale PR-branch cache shadowing the current main seed. The job summary identifies the matched key and tier; the legacy seed does not prove the formatter was prewarmed. Only PR jobs that pass Spotless, Maven verification and changed-line coverage save a verified component cache. Image-only jobs can read these caches but cannot save them. Release jobs retain their existing cache behavior.

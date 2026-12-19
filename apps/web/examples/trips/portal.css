@@ -1,0 +1,19 @@
+.trips-fixture-controls {
+  padding: 1rem;
+  background: var(--rs-color-selected);
+  border-block-end: 1px solid var(--rs-color-border);
+  overflow-wrap: anywhere;
+}
+.trips-fixture-controls > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--rs-space-2);
+}
+.trips-fixture-controls label {
+  display: grid;
+  gap: var(--rs-space-1);
+}
+.trips-fixture-controls p {
+  margin-block: 0.5rem;
+}

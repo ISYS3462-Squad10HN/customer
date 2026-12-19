@@ -4,15 +4,35 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      maven-non-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: npm
     directory: /apps/web
     schedule:
       interval: weekly
+    groups:
+      npm-non-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions-non-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: docker
     directory: /infra/docker
     schedule:
       interval: weekly
+    groups:
+      docker-non-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

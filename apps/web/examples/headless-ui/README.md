@@ -10,7 +10,7 @@
 
 ## Run and verify
 
-From the repository root, run `npm --prefix apps/web ci` and `npm --prefix apps/web run dev` with Node 24. Open `http://localhost:5173/examples/headless-ui/`. Run the web lint, coverage, and build commands in [BOOTSTRAP.md](../../../../BOOTSTRAP.md).
+From the repository root, run `npm --prefix apps/web ci` and `npm --prefix apps/web run dev` with Node 26. Open `http://localhost:5173/examples/headless-ui/`. Run the web lint, coverage, and build commands in [BOOTSTRAP.md](../../../../BOOTSTRAP.md).
 
 | Case | Expected behaviour |
 |---|---|

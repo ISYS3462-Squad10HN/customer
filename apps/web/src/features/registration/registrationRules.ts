@@ -1,0 +1,112 @@
+import { countryCodes } from './countries';
+
+/** Request body of registerLocalCustomer in the pinned browser contract. */
+export type LocalRegistration = {
+  email: string;
+  phone: { dialCode: string; number: string };
+  countryOfResidence: string;
+  birthday: string;
+  passportNumber: string | null;
+  password: string;
+  repeatPassword: string;
+};
+
+// The same names the API uses in ApiError details, in the order the form shows them.
+export const registrationFields = [
+  'email',
+  'phone.dialCode',
+  'phone.number',
+  'countryOfResidence',
+  'birthday',
+  'passportNumber',
+  'password',
+  'repeatPassword',
+] as const;
+export type RegistrationField = (typeof registrationFields)[number];
+export type FieldErrors = Partial<Record<RegistrationField, string>>;
+
+export function isRegistrationField(
+  value: unknown,
+): value is RegistrationField {
+  return registrationFields.some((field) => field === value);
+}
+
+function text(form: FormData, name: RegistrationField) {
+  const value = form.get(name);
+  return typeof value === 'string' ? value : '';
+}
+
+export function readRegistration(form: FormData): LocalRegistration {
+  return {
+    email: text(form, 'email').trim(),
+    phone: {
+      dialCode: text(form, 'phone.dialCode').trim(),
+      // People often group digits. Only spaces are dropped; anything else is an error.
+      number: text(form, 'phone.number').replace(/\s/g, ''),
+    },
+    countryOfResidence: text(form, 'countryOfResidence'),
+    birthday: text(form, 'birthday'),
+    passportNumber: text(form, 'passportNumber').trim() || null,
+    // Passwords are sent exactly as typed.
+    password: text(form, 'password'),
+    repeatPassword: text(form, 'repeatPassword'),
+  };
+}
+
+function isCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value + 'T00:00:00Z');
+  return (
+    Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
+  );
+}
+
+/** Today's date where the customer is, as an ISO date. */
+export function localToday(now = new Date()) {
+  const part = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${part(now.getMonth() + 1)}-${part(now.getDate())}`;
+}
+
+/**
+ * Early feedback for CP-REG-S01, S04 and M01-M04. Identity repeats every check, because a direct
+ * request can skip this form.
+ */
+export function validateRegistration(
+  input: LocalRegistration,
+  today = localToday(),
+): FieldErrors {
+  const errors: FieldErrors = {};
+  if (
+    input.email.length > 254 ||
+    !/^[A-Za-z0-9_-]+@[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/.test(input.email)
+  ) {
+    errors.email =
+      'Enter an email like name@example.com. Before the @, use only letters, numbers, hyphens and underscores.';
+  }
+  if (!/^\+[1-9][0-9]{0,3}$/.test(input.phone.dialCode)) {
+    errors['phone.dialCode'] = 'Enter a country code such as +84.';
+  }
+  if (!/^[0-9]{1,12}$/.test(input.phone.number)) {
+    errors['phone.number'] = 'Enter 1 to 12 digits, without the country code.';
+  }
+  if (!countryCodes.includes(input.countryOfResidence)) {
+    errors.countryOfResidence = 'Select your country of residence.';
+  }
+  if (!isCalendarDate(input.birthday) || input.birthday > today) {
+    errors.birthday = 'Enter a real date that is not in the future.';
+  }
+  if (input.passportNumber && [...input.passportNumber].length > 64) {
+    errors.passportNumber = 'Use at most 64 characters, or leave this empty.';
+  }
+  if (
+    input.password.length > 128 ||
+    !/^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/.test(input.password)
+  ) {
+    errors.password =
+      'Use 8 to 128 characters with an uppercase letter, a number and a special character.';
+  }
+  if (!input.repeatPassword || input.repeatPassword !== input.password) {
+    errors.repeatPassword = 'Enter the same password again.';
+  }
+  return errors;
+}
