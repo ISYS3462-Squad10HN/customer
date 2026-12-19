@@ -576,6 +576,45 @@ test.each([
     expect(host.textContent).not.toContain('Start search again');
   },
 );
+test.each(['initial', 'continuation'] as const)(
+  'a rejected %s destination returns focus to the existing picker without resetting the stay',
+  async (stage) => {
+    const rejected = Response.json(
+      {
+        code: 'VALIDATION_FAILED',
+        details: [{ field: 'cityCode', issue: 'ERR_INVALID_LOCATION' }],
+      },
+      { status: 400 },
+    );
+    const requests = vi.mocked(fetch);
+    if (stage === 'continuation')
+      requests.mockResolvedValueOnce(providerPage('First', 'more'));
+    requests.mockResolvedValueOnce(rejected);
+    await render(stay);
+    if (stage === 'continuation') {
+      await click('.discovery-matches button');
+      expect(host.textContent).toContain('First');
+    }
+    const change = host.querySelector<HTMLButtonElement>(
+      '.discovery-matches button',
+    )!;
+    expect(change.textContent).toBe('Change destination');
+    await click('.discovery-matches button');
+    const picker = host.querySelector<HTMLInputElement>('input[role=combobox]');
+    expect(document.activeElement).toBe(picker);
+    expect(picker?.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      host.querySelector<HTMLInputElement>('input[name=checkInDate]')?.value,
+    ).toBe(
+      new URL(stay, 'https://roomscanner.invalid').searchParams.get(
+        'checkInDate',
+      ),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    expect(requests).toHaveBeenCalledTimes(stage === 'initial' ? 1 : 2);
+  },
+);
+
 test.each(['3', new Date('2026-12-15T03:00:03Z').toUTCString()])(
   'preserves the cursor until Retry-After %s',
   async (value) => {

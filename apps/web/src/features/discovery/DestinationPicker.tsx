@@ -12,7 +12,10 @@ import {
 import type { Destination } from './destinations';
 import './destinationPicker.css';
 
-export type DestinationShortcut = { browse: (market: Destination) => void };
+export type DestinationShortcut = {
+  browse: (market: Destination) => void;
+  focus: () => void;
+};
 
 export function DestinationPicker({
   initialCode,
@@ -70,6 +73,7 @@ export function DestinationPicker({
     input.current?.setCustomValidity('');
   }
   useImperativeHandle(shortcut, () => ({
+    focus: () => input.current?.focus(),
     browse(market) {
       // Commit the selected code before native validation reads the form.
       flushSync(() => choose(market));

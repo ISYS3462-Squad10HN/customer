@@ -141,6 +141,54 @@ test('accepts only catalogue stock for an undated room list', async () => {
   });
 });
 
+const branched = { ...room, branchId: otherId };
+const sibling = { ...branched, roomId: id };
+const publicAddress = '2-3-1 Asakusa, Tokyo';
+
+test.each([
+  [
+    'same public address',
+    [
+      { ...branched, branchAddress: publicAddress },
+      { ...sibling, branchAddress: publicAddress },
+    ],
+    'results',
+  ],
+  ['same withheld address', [branched, sibling], 'results'],
+  [
+    'distinct legacy rooms',
+    [room, { ...room, roomId: id, branchAddress: publicAddress }],
+    'results',
+  ],
+  [
+    'one public and one withheld',
+    [{ ...branched, branchAddress: publicAddress }, sibling],
+    'unavailable',
+  ],
+  [
+    'one withheld and one public',
+    [branched, { ...sibling, branchAddress: publicAddress }],
+    'unavailable',
+  ],
+  ['explicit null', [{ ...room, branchAddress: null }], 'unavailable'],
+  ['blank address', [{ ...room, branchAddress: '  ' }], 'unavailable'],
+] as const)('validates branch addresses: %s', async (_name, rooms, kind) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        providerId: id,
+        category: 'HOTEL',
+        providerName: 'Tokyo B Hotel',
+        rooms,
+      }),
+    ),
+  );
+  const outcome = await fetchRoomList(apiUrl, id, new AbortController().signal);
+  expect(outcome.kind).toBe(kind);
+  if (outcome.kind === 'results') expect(outcome.rooms).toEqual(rooms);
+});
+
 test.each([
   [400, 'invalid'],
   [404, 'missing'],

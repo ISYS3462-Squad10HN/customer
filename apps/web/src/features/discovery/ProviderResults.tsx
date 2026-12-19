@@ -104,12 +104,14 @@ export function ProviderSearchFeedback({
   retry,
   loadMore,
   stay,
+  changeDestination,
   loadingMore = false,
 }: {
   state: SearchView;
   retry: () => void;
   loadMore: () => void;
   stay: StayCriteria;
+  changeDestination?: () => void;
   loadingMore?: boolean;
 }) {
   const failure =
@@ -133,6 +135,12 @@ export function ProviderSearchFeedback({
     failure?.invalidField === 'cityCode'
       ? 'Choose a valid destination and search again.'
       : 'Check your search criteria and try again.';
+  const destinationAction =
+    failure?.invalidField === 'cityCode' && changeDestination ? (
+      <button className="rs-button" type="button" onClick={changeDestination}>
+        Change destination
+      </button>
+    ) : null;
   const retryHint = limited
     ? ' Too many requests. You can retry once the button is available.'
     : '';
@@ -196,15 +204,18 @@ export function ProviderSearchFeedback({
     );
   if (state.kind === 'invalid') {
     return (
-      <p
-        ref={resultsStatus}
-        tabIndex={-1}
-        className="rs-status rs-status--error"
-        role="alert"
-      >
-        {invalidMessage}
-        {recoveryHint(state)}
-      </p>
+      <div className="discovery-search-error">
+        <p
+          ref={resultsStatus}
+          tabIndex={-1}
+          className="rs-status rs-status--error"
+          role="alert"
+        >
+          {invalidMessage}
+          {recoveryHint(state)}
+        </p>
+        {destinationAction}
+      </div>
     );
   }
   if (state.kind === 'unavailable') {
@@ -364,10 +375,13 @@ export function ProviderSearchFeedback({
           </button>
         </div>
       ) : state.pageFailure?.kind === 'invalid' ? (
-        <p role="alert">
-          {invalidMessage}
-          {recoveryHint(state.pageFailure)}
-        </p>
+        <div className="discovery-search-error">
+          <p role="alert">
+            {invalidMessage}
+            {recoveryHint(state.pageFailure)}
+          </p>
+          {destinationAction}
+        </div>
       ) : (
         state.nextCursor !== null && (
           <div className="discovery-search-error">
@@ -416,7 +430,13 @@ function RoomListLink({
   );
 }
 
-export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
+export function ProviderResults({
+  criteria,
+  changeDestination,
+}: {
+  criteria: SearchCriteria;
+  changeDestination: () => void;
+}) {
   const query = searchParams(criteria).toString();
   const { view, retry, loadMore, loadingMore } = useProviderPaging(query);
 
@@ -457,6 +477,7 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
       stay={criteria}
       retry={retry}
       loadMore={loadMore}
+      changeDestination={changeDestination}
       loadingMore={loadingMore}
     />
   );

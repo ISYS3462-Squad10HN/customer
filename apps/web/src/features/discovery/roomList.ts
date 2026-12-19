@@ -171,7 +171,8 @@ function isRoom(value: unknown, hasStayDates: boolean): value is Room {
       (typeof room.branchId === 'string' &&
         roomResourceId.test(room.branchId))) &&
     (room.branchAddress === undefined ||
-      typeof room.branchAddress === 'string') &&
+      (typeof room.branchAddress === 'string' &&
+        room.branchAddress.trim().length > 0)) &&
     Array.isArray(room.images) &&
     room.images.every(
       (image) =>
@@ -259,11 +260,12 @@ async function fetchRoomResource<T>(
 }
 
 function consistentBranches(rooms: Room[]) {
-  const addresses = new Map<string, string>();
+  const addresses = new Map<string, string | undefined>();
   for (const room of rooms) {
     const id = room.branchId?.toLowerCase();
-    const address = room.branchAddress?.trim();
-    if (!id || !address) continue;
+    // Unknown legacy branches cannot be grouped by address.
+    if (!id) continue;
+    const address = room.branchAddress;
     if (addresses.has(id) && addresses.get(id) !== address) return false;
     addresses.set(id, address);
   }
