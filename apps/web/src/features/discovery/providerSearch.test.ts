@@ -32,6 +32,7 @@ test('uses the pinned HTTP path and keeps repeated filters and the cancellation 
     nextCursor: null,
   });
   expect(request).toHaveBeenCalledWith(`/api/providers/search?${query}`, {
+    redirect: 'error',
     signal,
     headers: { Accept: 'application/json' },
   });

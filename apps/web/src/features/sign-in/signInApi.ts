@@ -1,3 +1,4 @@
+import { requestApi } from '../../shared/http';
 import { isSignInField } from './signInRules';
 import type { LocalLogin, SignInErrors } from './signInRules';
 
@@ -80,16 +81,20 @@ export function createSignInApi(
     async signIn(input, signal) {
       let response: Response;
       try {
-        response = await send('/api/auth/sessions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          // The refresh token comes back as a same-origin HttpOnly cookie.
-          credentials: 'same-origin',
-          body: JSON.stringify(input),
-          signal: signal
-            ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-            : AbortSignal.timeout(timeoutMs),
-        });
+        response = await requestApi(
+          '/api/auth/sessions',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            // The refresh token comes back as a same-origin HttpOnly cookie.
+            credentials: 'same-origin',
+            body: JSON.stringify(input),
+            signal: signal
+              ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+              : AbortSignal.timeout(timeoutMs),
+          },
+          send,
+        );
       } catch {
         return { kind: 'unavailable' };
       }

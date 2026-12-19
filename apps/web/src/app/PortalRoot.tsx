@@ -1,3 +1,5 @@
+import { createInboxSource } from '../features/event-suggestions/inboxSource';
+import { authenticatedApi } from '../shared/http';
 import { useSyncExternalStore } from 'react';
 import { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
@@ -11,6 +13,8 @@ import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 
 const get = createAuthenticatedGet(portalSession);
+const request = authenticatedApi(portalSession);
+const suggestionSource = createInboxSource(request);
 const bookings = createBookingService(get);
 
 /** Connects the in-memory sign-in session to the portal shell. */
@@ -30,6 +34,9 @@ export function PortalRoot() {
       ? {
           ...session,
           sessionKey: key,
+          customerId: portalSession.getCustomerId(),
+          request,
+          suggestionSource,
           bookings,
           membership,
           premium:

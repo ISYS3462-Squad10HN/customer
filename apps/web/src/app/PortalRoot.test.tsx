@@ -33,6 +33,8 @@ afterEach(() => {
   portalSession.signOut();
   history.replaceState(null, '', '/');
   send.mockReset();
+  vi.unstubAllEnvs();
+  localStorage.removeItem('roomscanner:premium:a');
   vi.unstubAllGlobals();
 });
 
@@ -86,6 +88,149 @@ const standard = {
   startedAt: null,
   validUntil: null,
 };
+
+const eventId = 'd2f438bd-b0ed-4a8f-bec0-2ac6e27d0003';
+const festival = {
+  eventId,
+  name: 'Festival',
+  city: 'Seoul',
+  country: 'KR',
+  cityCode: 'KR-SEL',
+  timeZone: 'Asia/Seoul',
+  description: 'Spring',
+  startDate: '2027-01-10',
+  endDate: '2027-01-10',
+};
+async function openEvents(path: string, admin = false, active = true) {
+  let saved = false;
+  send.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/memberships/me')
+      return Response.json(active ? member : standard);
+    if (path === '/api/events/' + eventId + '/favorite') {
+      saved = init?.method === 'PUT';
+      return saved
+        ? Response.json({
+            favoriteId: eventId,
+            eventId,
+            notificationStatus: 'REQUESTED',
+            notifyAt: null,
+          })
+        : new Response(null, { status: 204 });
+    }
+    if (init?.method === 'POST')
+      return Response.json(festival, { status: 201 });
+    if (path === '/api/events/' + eventId) return Response.json(festival);
+    return Response.json({
+      items:
+        !saved && path === '/api/events/favorites'
+          ? []
+          : [{ ...festival, isLocked: false, isFavorite: saved }],
+      nextCursor: null,
+    });
+  });
+  history.replaceState(null, '', path);
+  portalSession.signIn({
+    ...customer('a'),
+    role: admin ? 'ADMIN' : 'CUSTOMER',
+  });
+  await act(async () => root.render(<PortalRoot />));
+}
+async function press(text: string) {
+  const button = Array.from(host.querySelectorAll('button')).find(
+    (b) => b.textContent?.trim() === text,
+  );
+  expect(button, host.textContent ?? '').toBeTruthy();
+  await act(async () => button!.click());
+}
+test('CP-EVENT-M01: navigate, save and remove using the signed-in account', async () => {
+  await openEvents('/events');
+  await act(async () =>
+    host
+      .querySelector<HTMLAnchorElement>(
+        'main a[href="/events/' + eventId + '"]',
+      )!
+      .click(),
+  );
+  await press('Save to favourites');
+  await press('Remove from favourites');
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(
+    expect.arrayContaining(['PUT', 'DELETE']),
+  );
+});
+test('CP-EVENT-S01: hide unexpected full details for Standard', async () => {
+  await openEvents('/events', false, false);
+  expect(host.textContent).not.toContain('Festival');
+  expect(send.mock.calls.some(([url]) => url === '/api/events')).toBe(true);
+});
+test('CP-EVENT-S01: recover an unavailable detail and read the saved flag separately', async () => {
+  send
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await openEvents('/events/' + eventId);
+  await press('Retry');
+  expect(host.textContent).toContain('Save to favourites');
+});
+test('CP-EVENT-S01: publish from the admin form and return to the event list', async () => {
+  await openEvents('/admin/events/new', true);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  for (const name of [
+    'name',
+    'description',
+    'cityCode',
+    'startDate',
+    'endDate',
+  ] as const) {
+    (form.elements.namedItem(name) as HTMLInputElement).value = festival[name];
+  }
+  await act(async () => form.requestSubmit());
+  expect(location.pathname, host.textContent ?? '').toBe('/admin/events');
+  expect(host.textContent).toContain('Festival');
+});
+test('CP-EVENT-S01: an uncertain edit requires reloading before another save', async () => {
+  await openEvents('/admin/events/' + eventId + '/edit', true);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  (form.elements.namedItem('name') as HTMLInputElement).value = 'Changed';
+  send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await act(async () => form.requestSubmit());
+  expect(
+    form.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled,
+  ).toBe(true);
+  await press('Reload latest event');
+  expect(host.querySelector<HTMLInputElement>('main [name=name]')?.value).toBe(
+    'Festival',
+  );
+});
+test('CP-SUB-S01: recover an uncertain purchase with the original key only', async () => {
+  vi.stubEnv('VITE_PREMIUM_SANDBOX_ORIGIN', 'https://checkout.example.invalid');
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: async (
+        _: string,
+        _opts: unknown,
+        fn: (lock: object) => Promise<void>,
+      ) => fn({}),
+    },
+  });
+  send
+    .mockResolvedValueOnce(Response.json(standard))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { code: 'PAYMENT_FAILED', declineCode: 'card_declined' },
+        { status: 402 },
+      ),
+    );
+  await openMembership();
+  await press('Buy Premium');
+  await press('Recover original checkout');
+  const keys = send.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(localStorage.getItem('roomscanner:premium:a')).toBeNull();
+});
 const customer = (id: string) => ({
   accessToken: 'synthetic-' + id,
   expiresInSeconds: 900,

@@ -1,3 +1,6 @@
+import { EventRoute } from '../features/regional-events/EventRoutes';
+import type { ApiRequest } from '../shared/http';
+import { HostedMembership } from '../features/premium/HostedMembership';
 import { PremiumMembership } from '../features/premium/PremiumMembership';
 import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
@@ -54,6 +57,8 @@ import type { PortalSession } from './routes';
 // A verified login supplies its own transport and current inbox snapshot.
 export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
+  request?: ApiRequest;
+  customerId?: string;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
@@ -122,8 +127,26 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
 }
 
 function MembershipPage() {
-  const membership = useContext(LoginContext)?.membership;
+  const login = useContext(LoginContext);
+  const membership = login?.membership;
   if (!membership) return <p role="status">Membership is unavailable.</p>;
+  const origin = import.meta.env.VITE_PREMIUM_SANDBOX_ORIGIN;
+  if (
+    login.request &&
+    login.customerId &&
+    typeof origin === 'string' &&
+    /^https:\/\/[^/]+$/.test(origin) &&
+    navigator.locks
+  )
+    return (
+      <HostedMembership
+        key={login.sessionKey}
+        customerId={login.customerId}
+        request={login.request}
+        membership={membership}
+        origin={origin}
+      />
+    );
   return (
     <PremiumMembership
       account={membership.account}
@@ -170,7 +193,31 @@ function Inbox() {
   );
 }
 
+function RegionalEvents({ href }: PortalPageProps) {
+  const login = useContext(LoginContext);
+  if (!login?.request)
+    return <p role="status">Events are currently unavailable.</p>;
+  if (login.membershipCheck && !login.admin) return <MembershipPage />;
+  const path = href.split(/[?#]/)[0]!.replace(/\/$/, '');
+  const premium = !path.startsWith('/admin/') && login.premium;
+  return (
+    <EventRoute
+      key={[path, login.sessionKey, login.admin, premium].join(':')}
+      path={path}
+      request={login.request}
+      premium={premium}
+      admin={login.admin}
+    />
+  );
+}
+
 const pages: PortalPages = {
+  events: RegionalEvents,
+  favourites: RegionalEvents,
+  event: RegionalEvents,
+  adminEvents: RegionalEvents,
+  newEvent: RegionalEvents,
+  editEvent: RegionalEvents,
   home: DiscoveryHome,
   search: DiscoverySearch,
   providerRooms: ProviderRoomsPage,
