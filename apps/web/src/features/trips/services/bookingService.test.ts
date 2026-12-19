@@ -391,12 +391,21 @@ test('checks awaiting-provider payment state on both list and detail reads', asy
       signal,
     });
   const detail = () => service.detail(order.bookingId, signal);
-  for (const read of [list, detail]) {
-    const result = read();
-    await expect(result).rejects.toBeInstanceOf(BookingReadError);
-    await expect(result).rejects.toMatchObject({ kind: 'invalid' });
+  for (const paymentStatus of [
+    'PROCESSING',
+    'REQUIRES_ACTION',
+    'AUTHORIZED',
+    'FAILED',
+  ] as const) {
+    payload = { ...payload, paymentStatus };
+    await expect(list()).rejects.toEqual(new BookingReadError('invalid'));
+    await expect(detail()).rejects.toEqual(new BookingReadError('invalid'));
   }
-  payload = { ...payload, paymentStatus: 'CAPTURED' };
-  await expect(list()).resolves.toMatchObject({ items: [payload] });
-  await expect(detail()).resolves.toMatchObject(payload);
+
+  // Booking reads reflect the current payment, including changes after capture.
+  for (const paymentStatus of ['CAPTURED', 'REFUND_PENDING'] as const) {
+    payload = { ...payload, paymentStatus };
+    await expect(list()).resolves.toMatchObject({ items: [payload] });
+    await expect(detail()).resolves.toMatchObject(payload);
+  }
 });
