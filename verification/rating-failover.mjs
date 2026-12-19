@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const requestTopic = "rs.pp.cp.rating-statistics.request";
+const replyTopic = "rs.cp.pp.rating-statistics.reply";
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function requireEvidence(test, reason) {
+  if (!test) throw new Error(reason);
+}
+
+function hasSameOrder(values, expected) {
+  return (
+    Array.isArray(values) &&
+    values.length === expected.length &&
+    expected.every((value, i) => value === values[i])
+  );
+}
+
+export function verifyRatingsReplay(evidence) {
+  const expected = evidence?.expectedProviders;
+  requireEvidence(
+    Array.isArray(expected) && expected.length === 2,
+    "Record two expected providers",
+  );
+  requireEvidence(
+    expected.every(
+      (provider) =>
+        typeof provider?.providerId === "string" &&
+        provider.providerId.trim() &&
+        Number.isSafeInteger(provider.overallRatingCount) &&
+        provider.overallRatingCount >= 0 &&
+        (provider.overallRatingCount === 0
+          ? provider.overallRating === null
+          : Number.isFinite(provider.overallRating) &&
+            provider.overallRating >= 1 &&
+            provider.overallRating <= 5),
+    ),
+    "Record valid expected counts and averages",
+  );
+  const ids = expected.map((provider) => provider.providerId);
+  requireEvidence(
+    ids[0] !== ids[1] &&
+      expected.some((p) => p.overallRatingCount === 0) &&
+      expected.some((p) => p.overallRatingCount > 0),
+    "Use distinct rated and unrated providers",
+  );
+
+  const { baseline, failover, unavailable, recovery } = evidence;
+  const scenarios = [baseline, failover, unavailable, recovery];
+  requireEvidence(
+    scenarios.every((run) => Array.isArray(run?.requests)),
+    "Record all four replay scenarios",
+  );
+  requireEvidence(
+    scenarios.every(
+      (run) => run.requests.length === (run === failover ? 2 : 1),
+    ),
+    "Record one request per scenario and one resend for failover",
+  );
+
+  for (const run of scenarios) {
+    const first = run.requests[0];
+    requireEvidence(
+      uuid.test(first?.correlationId) &&
+        typeof first.correlationId === "string",
+      "Use a sanitized UUID correlation",
+    );
+    requireEvidence(
+      typeof first.idempotencyKey === "string" &&
+        [...first.idempotencyKey].length >= 16 &&
+        [...first.idempotencyKey].length <= 128,
+      "Use a sanitized idempotency key within the pinned bounds",
+    );
+    for (const request of run.requests) {
+      requireEvidence(
+        request?.topic === requestTopic &&
+          request.key === ids[0] &&
+          request.correlationId === first.correlationId &&
+          request.idempotencyKey === first.idempotencyKey &&
+          hasSameOrder(request.providerIds, ids),
+        "Preserve request topic, keys, correlation and provider order on resend",
+      );
+    }
+    const reply = run.acceptedReply;
+    requireEvidence(
+      run.acceptedReplyCount === 1 &&
+        reply?.topic === replyTopic &&
+        reply.key === first.key &&
+        reply.correlationId === first.correlationId,
+      "Record exactly one accepted reply on the matching topic, key and correlation",
+    );
+    requireEvidence(
+      typeof reply.instance === "string" &&
+        /^[a-z0-9-]{1,32}$/i.test(reply.instance),
+      "Record a synthetic responding-instance alias",
+    );
+
+    if (run === unavailable) {
+      requireEvidence(
+        reply.status === "FAILURE" &&
+          reply.errorCode === "ERR_RATING_SHARD_UNAVAILABLE" &&
+          hasSameOrder(reply.providers, []),
+        "A required shard failure must return no provider statistics",
+      );
+    } else {
+      requireEvidence(
+        reply.status === "SUCCESS" &&
+          reply.errorCode == null &&
+          Array.isArray(reply.providers) &&
+          reply.providers.length === expected.length &&
+          expected.every((provider, i) => {
+            const actual = reply.providers[i];
+            return (
+              actual?.providerId === provider.providerId &&
+              actual.overallRating === provider.overallRating &&
+              actual.overallRatingCount === provider.overallRatingCount
+            );
+          }),
+        "Successful replies must preserve provider order, counts and averages",
+      );
+    }
+  }
+
+  requireEvidence(
+    new Set(scenarios.map((run) => run.requests[0].correlationId.toLowerCase()))
+      .size === scenarios.length,
+    "Use a separate correlation for each logical scenario",
+  );
+  requireEvidence(
+    failover.primaryUnavailableBeforeResend === true &&
+      failover.acceptedReply.instance !== baseline.acceptedReply.instance,
+    "Show primary loss and a reply from the standby",
+  );
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+) {
+  try {
+    if (process.argv.length !== 3)
+      throw new Error(
+        "Usage: node verification/rating-failover.mjs <sanitized-evidence.json>",
+      );
+    let evidence;
+    try {
+      evidence = JSON.parse(readFileSync(process.argv[2], "utf8"));
+    } catch {
+      throw new Error("Could not read the sanitized evidence as JSON");
+    }
+    verifyRatingsReplay(evidence);
+    process.stdout.write(
+      "Ratings replay evidence matches the expected outcomes.\n",
+    );
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  }
+}

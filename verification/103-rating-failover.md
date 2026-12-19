@@ -1,0 +1,24 @@
+# Ratings standby replay
+
+Related [Customer #103](https://github.com/ISYS3462-Squad10HN/customer/issues/103), [#107](https://github.com/ISYS3462-Squad10HN/customer/issues/107) and [Provider #35](https://github.com/ISYS3462-Squad10HN/provider/issues/35). Requirements are CP-RATING-U01/U02 and INT-U01–U03. Use the local PP request and reply at [AsyncAPI `c00d75c`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/c00d75cceb22726cd63342dfa939ef5b5a34ce52/API%20contracts/customer-provider.asyncapi.yaml). The shared PMS ratings proposal has its own acceptance path.
+
+## Staging run
+
+Agree the window with the Customer deployment owner and the Provider caller. Use two Reviews instances on distinct hosts in the same configured consumer group. Verify the broker ACLs, provisioned topics, required shard availability and the mapping of two synthetic providers to their agreed shards. Seed one provider with known aggregate counts and keep the other genuinely unrated. Record the CP, PP and contract revisions, tested build digests and environment. Capture the full selected category and preset results in the staging trace in addition to the overall fields checked below.
+
+1. Send the two-provider request. Record the initial responder alias and the aggregate values accepted by PP.
+2. With required stores still available, interrupt that instance while another request is outstanding and before PP accepts a reply. Record evidence of primary loss and of the standby consuming the resend. PP must resend the same record key, correlation, idempotency key and provider order within its agreed retry bound. The standby returns the expected values. If there are duplicate or late replies, show that PP applies this correlation once.
+3. Make one required shard unavailable while the listener remains running. Request the batch with a new correlation. Expect `FAILURE`, `ERR_RATING_SHARD_UNAVAILABLE` and an empty `providers` array. Check that the healthy shard result is also withheld.
+4. Separately test all instances unavailable. Record the bounded PP timeout/retry result, with no fabricated ratings. Exercise a reply-send failure under #107 and record stopped-listener readiness and recovery. These two outage cases are manual evidence items.
+5. Restore the shard and instances. Repeat the original batch under a fresh correlation, then record the expected counts and averages after recovery.
+
+## Evidence check
+
+Record a sanitized JSON file with `expectedProviders` and four scenarios named `baseline`, `failover`, `unavailable` and `recovery`. Each scenario records `requests`, `acceptedReplyCount`, and `acceptedReply`. Requests contain `topic`, `key`, `correlationId`, `idempotencyKey` and ordered `providerIds`. Accepted replies contain `topic`, `key`, `correlationId`, synthetic `instance` alias, `status`, `providers` and, for failure, `errorCode`. Expected and returned provider entries use `providerId`, `overallRatingCount` and `overallRating`. Set `primaryUnavailableBeforeResend` in `failover` only after observing the failed primary. Use synthetic provider IDs, instance aliases, UUID correlations and idempotency keys, with consistent substitutions across the trace. The unit test builds a complete example.
+
+```sh
+node --test verification/rating-failover.test.mjs
+node verification/rating-failover.mjs path/to/sanitized-evidence.json
+```
+
+The verifier compares the recorded outcomes. It does not connect to Kafka, stop services, inspect ACLs, prove the source of a trace or run the staging scenario. Keep those observations and the independent review with #103 and the wider rehearsal under #81.
