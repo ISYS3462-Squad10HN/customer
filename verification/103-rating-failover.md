@@ -9,15 +9,15 @@ Agree the window with the Customer deployment owner and the Provider caller. Use
 1. Send the two-provider request. Record the initial responder alias and the aggregate values accepted by PP.
 2. With required stores still available, interrupt that instance while another request is outstanding and before PP accepts a reply. Record evidence of primary loss and of the standby consuming the resend. PP must resend the same record key, correlation, idempotency key and provider order within its agreed retry bound. The standby returns the expected values. If there are duplicate or late replies, show that PP applies this correlation once.
 3. Make one required shard unavailable while the listener remains running. Request the batch with a new correlation. Expect `FAILURE`, `ERR_RATING_SHARD_UNAVAILABLE` and an empty `providers` array. Check that the healthy shard result is also withheld.
-4. Separately test all instances unavailable. Record the bounded PP timeout/retry result, with no fabricated ratings. Exercise a reply-send failure under #107 and record stopped-listener readiness and recovery. These two outage cases are manual evidence items.
+4. Separately test all instances unavailable. Record the bounded PP timeout and resends, the unavailable client result, and zero accepted replies. Exercise a reply-send failure separately under #107 and record stopped-listener readiness and recovery.
 5. Restore the shard and instances. Repeat the original batch under a fresh correlation, then record the expected counts and averages after recovery.
 
 ## Evidence check
 
-Record a sanitized JSON file with `expectedProviders` and four scenarios named `baseline`, `failover`, `unavailable` and `recovery`. Each scenario records `requests`, `acceptedReplyCount`, and `acceptedReply`. Requests contain `topic`, `key`, `correlationId`, `idempotencyKey` and ordered `providerIds`. Accepted replies contain `topic`, `key`, `correlationId`, synthetic `instance` alias, `status`, `providers` and, for failure, `errorCode`. Expected and returned provider entries use `providerId`, `overallRatingCount` and `overallRating`. Set `primaryUnavailableBeforeResend` in `failover` only after observing the failed primary. Use synthetic provider IDs, instance aliases, UUID correlations and idempotency keys, with consistent substitutions across the trace. The unit test builds a complete example.
+Record a sanitized JSON file with `expectedProviders` and five scenarios named `baseline`, `failover`, `unavailable`, `allUnavailable` and `recovery`. Each scenario records `requests`, `acceptedReplyCount` and `acceptedReply`. For `allUnavailable`, record `terminalOutcome: "UNAVAILABLE"`, `acceptedReplyCount: 0` and `acceptedReply: null` after the requester ends the exchange. Record the first request and one to three resends for standby failover and all-instance loss, with a separate correlation and idempotency key for every logical scenario. Requests contain `topic`, `key`, `correlationId`, `idempotencyKey` and ordered `providerIds`. Accepted replies contain `topic`, `key`, `correlationId`, synthetic `instance` alias, `status`, `providers` and, for failure, `errorCode`. Expected and returned provider entries use `providerId`, `overallRatingCount` and `overallRating`. Set `primaryUnavailableBeforeResend` in `failover` only after observing the failed primary. Use synthetic provider IDs, instance aliases, UUID correlations and idempotency keys, with consistent substitutions across the trace. The unit test builds a complete example.
 
 ```sh
-node --test verification/rating-failover.test.mjs
+node --test scripts/ci/rating-failover.test.mjs
 node verification/rating-failover.mjs path/to/sanitized-evidence.json
 ```
 

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const maxAttempts = 4;
 const requestTopic = "rs.pp.cp.rating-statistics.request";
 const replyTopic = "rs.cp.pp.rating-statistics.reply";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -47,24 +48,27 @@ export function verifyRatingsReplay(evidence) {
     "Use distinct rated and unrated providers",
   );
 
-  const { baseline, failover, unavailable, recovery } = evidence;
-  const scenarios = [baseline, failover, unavailable, recovery];
+  const { baseline, failover, unavailable, allUnavailable, recovery } =
+    evidence;
+  const scenarios = [baseline, failover, unavailable, allUnavailable, recovery];
   requireEvidence(
     scenarios.every((run) => Array.isArray(run?.requests)),
-    "Record all four replay scenarios",
+    "Record all five replay scenarios",
   );
   requireEvidence(
-    scenarios.every(
-      (run) => run.requests.length === (run === failover ? 2 : 1),
+    scenarios.every((run) =>
+      run === failover || run === allUnavailable
+        ? run.requests.length >= 2 && run.requests.length <= maxAttempts
+        : run.requests.length === 1,
     ),
-    "Record one request per scenario and one resend for failover",
+    "Record one to three resends for outages and one request for each other scenario",
   );
 
   for (const run of scenarios) {
     const first = run.requests[0];
     requireEvidence(
-      uuid.test(first?.correlationId) &&
-        typeof first.correlationId === "string",
+      typeof first?.correlationId === "string" &&
+        uuid.test(first.correlationId),
       "Use a sanitized UUID correlation",
     );
     requireEvidence(
@@ -82,6 +86,15 @@ export function verifyRatingsReplay(evidence) {
           hasSameOrder(request.providerIds, ids),
         "Preserve request topic, keys, correlation and provider order on resend",
       );
+    }
+    if (run === allUnavailable) {
+      requireEvidence(
+        run.acceptedReplyCount === 0 &&
+          run.acceptedReply == null &&
+          run.terminalOutcome === "UNAVAILABLE",
+        "All-instance loss must end unavailable with no accepted reply",
+      );
+      continue;
     }
     const reply = run.acceptedReply;
     requireEvidence(
@@ -127,6 +140,11 @@ export function verifyRatingsReplay(evidence) {
     new Set(scenarios.map((run) => run.requests[0].correlationId.toLowerCase()))
       .size === scenarios.length,
     "Use a separate correlation for each logical scenario",
+  );
+  requireEvidence(
+    new Set(scenarios.map((run) => run.requests[0].idempotencyKey)).size ===
+      scenarios.length,
+    "Use a separate idempotency key for each logical scenario",
   );
   requireEvidence(
     failover.primaryUnavailableBeforeResend === true &&

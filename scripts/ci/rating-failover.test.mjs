@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { verifyRatingsReplay } from "./rating-failover.mjs";
+import { verifyRatingsReplay } from "../../verification/rating-failover.mjs";
 
 const expectedProviders = [
   { providerId: "synthetic-A", overallRatingCount: 2, overallRating: 4.5 },
@@ -36,6 +36,11 @@ function evidence() {
   const failover = scenario(2, "standby");
   const unavailable = scenario(3, "standby");
   const recovery = scenario(4, "standby");
+  const allUnavailable = scenario(5, "standby");
+  allUnavailable.requests.push(structuredClone(allUnavailable.requests[0]));
+  allUnavailable.acceptedReplyCount = 0;
+  allUnavailable.acceptedReply = null;
+  allUnavailable.terminalOutcome = "UNAVAILABLE";
   failover.requests.push(structuredClone(failover.requests[0]));
   failover.primaryUnavailableBeforeResend = true;
   Object.assign(unavailable.acceptedReply, {
@@ -48,6 +53,7 @@ function evidence() {
     baseline,
     failover,
     unavailable,
+    allUnavailable,
     recovery,
   };
 }
@@ -56,7 +62,43 @@ test("accepts one correlated standby reply and distinguishes unrated from unavai
   assert.doesNotThrow(() => verifyRatingsReplay(evidence()));
 });
 
+test("accepts a standby reply after the third permitted resend", () => {
+  const data = evidence();
+  data.failover.requests.push(
+    structuredClone(data.failover.requests[0]),
+    structuredClone(data.failover.requests[0]),
+  );
+  assert.doesNotThrow(() => verifyRatingsReplay(data));
+});
+
 for (const [name, corrupt, error] of [
+  [
+    "a fourth resend",
+    (e) =>
+      e.allUnavailable.requests.push(
+        ...Array.from({ length: 3 }, () =>
+          structuredClone(e.allUnavailable.requests[0]),
+        ),
+      ),
+    /one to three resends/,
+  ],
+  [
+    "a reply accepted with all instances unavailable",
+    (e) => (e.allUnavailable.acceptedReplyCount = 1),
+    /All-instance loss/,
+  ],
+  [
+    "an all-instance outage shown as success",
+    (e) => (e.allUnavailable.terminalOutcome = "SUCCESS"),
+    /All-instance loss/,
+  ],
+  [
+    "idempotency key reused in a new scenario",
+    (e) =>
+      (e.recovery.requests[0].idempotencyKey =
+        e.baseline.requests[0].idempotencyKey),
+    /separate idempotency/,
+  ],
   [
     "changed resend correlation",
     (e) =>
