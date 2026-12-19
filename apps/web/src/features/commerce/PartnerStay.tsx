@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
@@ -250,6 +256,8 @@ export function PartnerOrder({ id }: { id: string }) {
   const online = useOnline();
   const [order, setOrder] = useState<Order>();
   const [accepted, setAccepted] = useState(false);
+  const [needsAcceptance, setNeedsAcceptance] = useState(false);
+  const acceptBox = useRef<HTMLInputElement>(null);
   const [expired, setExpired] = useState(false);
   const [lost, setLost] = useState(false);
   const [cancel, setCancel] = useState(false);
@@ -371,9 +379,13 @@ export function PartnerOrder({ id }: { id: string }) {
                   <>
                     <label className="rs-choice">
                       <input
+                        ref={acceptBox}
                         type="checkbox"
                         checked={accepted}
-                        onChange={(e) => setAccepted(e.target.checked)}
+                        onChange={(e) => {
+                          setNeedsAcceptance(false);
+                          setAccepted(e.target.checked);
+                        }}
                       />
                       I accept the owner’s total and cancellation policy
                     </label>
@@ -387,11 +399,27 @@ export function PartnerOrder({ id }: { id: string }) {
                     </label>
                     <button
                       className="rs-button rs-button--primary"
-                      disabled={disabled || !accepted}
-                      onClick={() => act(lost ? 'LOST_REPLY' : 'OWNER_PAID')}
+                      disabled={disabled}
+                      aria-disabled={!accepted}
+                      aria-describedby={
+                        needsAcceptance ? 'partner-acceptance' : undefined
+                      }
+                      onClick={() => {
+                        if (!accepted) {
+                          setNeedsAcceptance(true);
+                          acceptBox.current?.focus();
+                          return;
+                        }
+                        act(lost ? 'LOST_REPLY' : 'OWNER_PAID');
+                      }}
                     >
                       Simulate payment to owner
                     </button>
+                    {needsAcceptance && (
+                      <p id="partner-acceptance" role="alert">
+                        Tick the box to accept the owner’s total, then pay.
+                      </p>
+                    )}
                   </>
                 )}
                 <button

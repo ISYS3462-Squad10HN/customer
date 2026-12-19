@@ -230,7 +230,7 @@ test('Hanoi checkout recovers a lost reply and shows owner refund separately fro
   const submitted = JSON.parse(String(calls('demo/partner')[0]?.body));
   expect(submitted.stay.cityCode).toBe('VN-HAN');
   expect(location.search).toBe('?partner=' + bookingId);
-  expect(button('Simulate payment').disabled).toBe(true);
+  expect(button('Simulate payment').getAttribute('aria-disabled')).toBe('true');
   await accept();
   await act(async () => {
     host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1]!.click();
@@ -1015,4 +1015,22 @@ test('order actions announce what they are doing while a request is in flight', 
     finish(json({ ...premiumPayment, purpose: 'BOOKING', bookingId })),
   );
   expect(host.textContent).not.toContain('Loading payment details…');
+});
+
+test('paying the owner before accepting the terms explains what is missing and sends nothing', async () => {
+  request.mockImplementation(async (url) =>
+    url === '/api/demo/session' ? json(session) : json(partnerFixture),
+  );
+  await mount('/trips?partner=' + bookingId);
+  const posts = () =>
+    request.mock.calls.filter(([, init]) => init?.method === 'POST').length;
+  const before = posts();
+  await click('Simulate payment to owner');
+  expect(posts()).toBe(before);
+  expect(host.textContent).toContain('Tick the box to accept the owner');
+  expect(document.activeElement).toBe(
+    host.querySelector('input[type="checkbox"]'),
+  );
+  await accept();
+  expect(host.textContent).not.toContain('Tick the box to accept the owner');
 });
