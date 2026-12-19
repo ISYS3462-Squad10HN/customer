@@ -1,6 +1,11 @@
 export type PortalSession =
   | { status: 'checking' | 'signed-out' | 'unavailable' }
-  | { status: 'signed-in'; admin: boolean; premium: boolean };
+  | {
+      status: 'signed-in';
+      admin: boolean;
+      premium: boolean;
+      membershipCheck?: 'loading' | 'unavailable';
+    };
 
 export const primaryNavigation = [
   { id: 'search', label: 'Search', href: '/search' },
@@ -253,6 +258,12 @@ export function routeAccess(route: PortalRoute, session: PortalSession) {
   if (route.access === 'public') return 'allowed';
   if (session.status !== 'signed-in') return session.status;
   if (route.access === 'admin' && !session.admin) return 'forbidden';
+  if (
+    session.membershipCheck &&
+    (route.access === 'premium' ||
+      (route.access === 'premium-or-admin' && !session.admin))
+  )
+    return 'membership-check';
   if (route.access === 'premium' && !session.premium) return 'premium-required';
   if (
     route.access === 'premium-or-admin' &&
@@ -273,11 +284,12 @@ export function afterSignIn(href: string, session: PortalSession) {
     readPortalUrl(href)?.searchParams.get('returnTo') ?? null,
   );
   const route = requested && matchPortalRoute(requested.pathname);
+  const access = route && routeAccess(route, session);
   if (
     requested &&
     route &&
     route.access !== 'public' &&
-    routeAccess(route, session) === 'allowed'
+    (access === 'allowed' || access === 'membership-check')
   ) {
     return requested.pathname + requested.search + requested.hash;
   }

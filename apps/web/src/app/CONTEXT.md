@@ -43,6 +43,8 @@ The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/custom
 | Active Premium | Favourites; event detail also permits an authorized admin |
 | Admin | Admin event list and create/edit routes |
 
+The signed-in shell reads `GET /api/memberships/me` through the same-origin authenticated transport. Pending or failed checks keep Premium routes locked and preserve the requested URL for retry. A changed session discards outstanding membership reads. The account screen displays the verified period and supports a manual refresh. Checkout remains unavailable until Commerce supplies the payment flow (#90). Verify with a signed-in sandbox account before closing #94 or #173.
+
 The Events list and Inbox are available to signed-in customers. Their feature code renders locked entries and filters restricted content according to the server response. The API owns access, entitlement, booking/review eligibility and data boundaries.
 
 Register each feature page with `App` through `pages` keyed by route ID. Nam supplies `home` and `search` in #91. Pages receive the original in-app `href`, including its query, plus `navigate(href)`. They render inside the shared main landmark. Phong’s #14 session provider can pass its verified state as `session` and an optional `retrySession` callback. A successful sign-in resumes a recognized, permitted route from `returnTo` or opens Account.

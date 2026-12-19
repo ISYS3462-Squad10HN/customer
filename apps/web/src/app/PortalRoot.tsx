@@ -1,4 +1,7 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
+import { useMembership } from '../features/premium/useMembership';
+import { useMembershipTime } from '../features/premium/useMembershipTime';
+import { membershipView } from '../features/premium/membership';
 import {
   createAuthenticatedGet,
   portalSession,
@@ -7,7 +10,8 @@ import { createBookingService } from '../features/trips/services/bookingService'
 import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 
-const bookings = createBookingService(createAuthenticatedGet(portalSession));
+const get = createAuthenticatedGet(portalSession);
+const bookings = createBookingService(get);
 
 /** Connects the in-memory sign-in session to the portal shell. */
 export function PortalRoot() {
@@ -16,12 +20,26 @@ export function PortalRoot() {
     portalSession.getSession,
   );
   const key = portalSession.getSessionKey();
-  const login = useMemo<Session>(
-    () =>
-      session.status === 'signed-in'
-        ? { ...session, sessionKey: key ?? 'signed-in', bookings }
-        : session,
-    [session, key],
-  );
+  const membership = useMembership(key, get);
+  const { account } = membership;
+  const ready = account.status === 'ready';
+  const until = ready ? account.membership.validUntil : null;
+  const now = useMembershipTime(Date.parse(until ?? ''));
+  const login: Session =
+    session.status === 'signed-in' && key
+      ? {
+          ...session,
+          sessionKey: key,
+          bookings,
+          membership,
+          premium:
+            ready &&
+            membershipView(account.membership, now)?.allowsEvents === true,
+          premiumUntil: until,
+          membershipCheck: ready ? undefined : account.status,
+        }
+      : session.status === 'signed-in'
+        ? { status: 'signed-out' }
+        : session;
   return <CustomerPortal session={login} />;
 }

@@ -131,6 +131,16 @@ function RouteContent({
   }
 
   const access = routeAccess(route, session);
+  if (access === 'membership-check') {
+    const Membership = pages?.premium;
+    return Membership ? (
+      <Membership href={href} navigate={navigate} requestFocus={requestFocus} />
+    ) : (
+      <PortalNotice title={route.title}>
+        <p role="status">Membership could not be verified.</p>
+      </PortalNotice>
+    );
+  }
   if (access === 'signed-out') {
     return (
       <PortalNotice title={route.title}>

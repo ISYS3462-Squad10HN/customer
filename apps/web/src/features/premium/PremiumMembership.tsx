@@ -13,7 +13,7 @@ type PremiumMembershipProps = {
   account: MembershipState;
   checkout: CheckoutState;
   now?: number;
-  onStartCheckout: () => void;
+  onStartCheckout?: () => void;
   onRecoverCheckout?: () => void;
   onRefreshMembership: () => void;
 };
@@ -130,7 +130,10 @@ export function PremiumMembership({
       </div>
 
       <div className="rs-stay-actions">
-        {membership?.tier !== 'Premium' && (
+        {!onStartCheckout && membership?.tier === 'Standard' && (
+          <p>Checkout is currently unavailable.</p>
+        )}
+        {onStartCheckout && membership?.tier !== 'Premium' && (
           <button
             className="rs-button rs-button--primary"
             type="button"

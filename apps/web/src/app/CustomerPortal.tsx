@@ -1,3 +1,5 @@
+import { PremiumMembership } from '../features/premium/PremiumMembership';
+import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import {
   SuggestionHistory,
@@ -56,6 +58,7 @@ export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
   premiumUntil?: string | null;
+  membership?: ReturnType<typeof useMembership>;
   reviews?: { service: ReviewService; eligibility: EligibilitySource };
 };
 export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
@@ -118,8 +121,21 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
   );
 }
 
+function MembershipPage() {
+  const membership = useContext(LoginContext)?.membership;
+  if (!membership) return <p role="status">Membership is unavailable.</p>;
+  return (
+    <PremiumMembership
+      account={membership.account}
+      checkout="idle"
+      onRefreshMembership={membership.refresh}
+    />
+  );
+}
+
 function Inbox() {
   const login = useContext(LoginContext);
+  if (login?.membershipCheck) return <MembershipPage />;
   return (
     <div className="rs-stay">
       <div className="rs-stay-heading">
@@ -162,6 +178,7 @@ const pages: PortalPages = {
   trips: Trips,
   order: Order,
   inbox: Inbox,
+  premium: MembershipPage,
   register: RegisterPage,
   activate: ActivatePage,
   signIn: SignInPage,

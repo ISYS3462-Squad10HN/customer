@@ -51,7 +51,7 @@ export function createSessionStore(now = () => Date.now()): SessionStore {
         expiresAt: now() + expiresInSeconds * 1000,
         key: `${customerId}:${++count}`,
       };
-      // Premium comes from GET /memberships/me, which this change does not call yet.
+      // PortalRoot grants access only after Commerce confirms this session's membership.
       set({ status: 'signed-in', admin: role === 'ADMIN', premium: false });
     },
     signOut() {
