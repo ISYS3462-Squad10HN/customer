@@ -1,0 +1,105 @@
+package io.roomscanner.customer.identity.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.roomscanner.customer.identity.adapters.in.http.RegistrationController;
+import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
+import io.roomscanner.customer.identity.config.IdentityRegistrationConfiguration.ActivationMailRelay;
+import io.roomscanner.customer.identity.domain.RegistrationForm;
+import io.roomscanner.customer.identity.domain.ShardId;
+import java.util.Base64;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+class IdentityRegistrationConfigurationTest {
+  static final String KEY = Base64.getEncoder().encodeToString(new byte[32]);
+
+  static IdentityRegistrationProperties properties(String key) {
+    return new IdentityRegistrationProperties(null, Map.of(), key, null, null, null);
+  }
+
+  @Test
+  void wiresTheOwnedStoresWithArgon2AndKeepsMailPendingUntilAProviderIsConfigured() {
+    var stores = new H2Stores();
+    var service =
+        IdentityRegistrationConfiguration.create(
+            stores.directorySource, stores.shardSources, properties(KEY));
+
+    var registered =
+        service.register(
+            new RegistrationForm(
+                "a@example.com",
+                "+81",
+                "312345678",
+                "JP",
+                "1990-01-01",
+                null,
+                "Synthetic1!",
+                "Synthetic1!"));
+
+    assertThat(registered.activationEmailSent()).isFalse();
+    assertThat(
+            stores
+                .shardSql(ShardId.A)
+                .sql("SELECT password_hash FROM customer_account")
+                .query(String.class)
+                .single())
+        .startsWith("$argon2id$");
+  }
+
+  @Test
+  void defaultsAndRequiredSettings() {
+    var defaults = properties(KEY);
+    assertThat(defaults.activationTtl()).hasHours(24);
+    assertThat(defaults.staleReservation()).hasMinutes(10);
+    assertThat(defaults.toString()).doesNotContain(KEY);
+
+    var stores = new H2Stores();
+    assertThatThrownBy(
+            () ->
+                IdentityRegistrationConfiguration.create(
+                    stores.directorySource, stores.shardSources, properties(" ")))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> new IdentityRegistrationConfiguration.IdentityDatabases(defaults))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("directory");
+  }
+
+  static ApplicationContextRunner runner() {
+    return new ApplicationContextRunner()
+        .withUserConfiguration(
+            IdentityRegistrationConfiguration.class, RegistrationController.class);
+  }
+
+  @Test
+  void registrationIsOffByDefault() {
+    runner()
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).doesNotHaveBean(RegistrationController.class);
+            });
+  }
+
+  @Test
+  void theEnabledServiceStartsAndTheRelaySurvivesUnavailableShards() {
+    // These databases have no schema, so each shard read fails and must be contained.
+    runner()
+        .withPropertyValues(
+            "roomscanner.identity.registration.enabled=true",
+            "roomscanner.identity.sealing-key=" + KEY,
+            "roomscanner.identity.directory.url=jdbc:h2:mem:wiring-directory",
+            "roomscanner.identity.shards.a.url=jdbc:h2:mem:wiring-a",
+            "roomscanner.identity.shards.b.url=jdbc:h2:mem:wiring-b")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).hasSingleBean(RegistrationController.class);
+              assertThatCode(context.getBean(ActivationMailRelay.class)::retry)
+                  .doesNotThrowAnyException();
+            });
+  }
+}
