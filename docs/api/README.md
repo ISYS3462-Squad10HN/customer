@@ -1,8 +1,21 @@
 # Customer Portal API
 
-This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Squad10HN/api-contract) (TW-S06).
+## M2 integration baseline
 
-For M2 start with [the versioned baseline](https://github.com/ISYS3462-Squad10HN/api-contract/blob/e8b4b69/M2-Contract-Baseline.md), [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11) and [CP #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98). Compare current main and owner decisions before implementation. The tables below preserve the M1 reference. In particular, do not derive current PMS payment or rating behavior from them.
+Pin the local [browser OpenAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/customer-portal.openapi.yaml), [CP–PP AsyncAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/customer-provider.asyncapi.yaml) and [decision register](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/m2-contract-decisions.md) at `9b593e7`. The [shared PMS snapshot](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/bda8dc264a885acca89a66e044625f4c0b3e548a/technical-documents/pms-contract) at `bda8dc2` is a separate wire contract. A merged contract is not joint rollout approval. Track evidence under [CP #202](https://github.com/ISYS3462-Squad10HN/customer/issues/202) and [CP #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203).
+
+| Path | Customer Portal rule | Open acceptance |
+|---|---|---|
+| Local discovery | [API #13](https://github.com/ISYS3462-Squad10HN/api-contract/pull/13) merged. `EXACT` matches the same room, only a typed invalid cursor restarts paging, and an invalid location needs correction. Preserve owner IDs and market; no silent fallback to PMS. | Seeded and existing owner IDs and joint Kafka tests remain open. Branch-aware lookup [API #35](https://github.com/ISYS3462-Squad10HN/api-contract/pull/35) is still a draft. |
+| Shared discovery | [PMS #12](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/12) merged for Squad 4 participation. `ANY` skips withdrawn or expired rooms and scans until the page is full or the snapshot exhausted. A short or empty exhausted page has `nextCursor: null`. Keep source squad and owner IDs; listed stock does not prove stay availability. No mixed local/PMS pages. | Keep the shared route gated pending real paging/expiry cases under [CP #79](https://github.com/ISYS3462-Squad10HN/customer/issues/79) and [CP #104](https://github.com/ISYS3462-Squad10HN/customer/issues/104). |
+| Local checkout | Local CP checkout uses `paymentMethodToken` and retains the original payment/booking attempt while the outcome is uncertain. It is not an owner-collected PMS entry point. | [CP #96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) and [CP #174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) track sandbox and browser acceptance. |
+| PMS checkout and refunds | [PMS #16](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) merged Part 4. For `OWNER_COLLECTED` stays the room owner collects and refunds; CP does neither. A browser return or timeout proves neither payment, booking nor refund. Keep CP order, owner reservation and PMS references separate. | Keep partner checkout off until [CP #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) records approved return origins, replay contacts and reciprocal sandbox evidence. |
+| Reviews and Inbox | Local statistics, shared PMS snapshots and review text are distinct. The private CP review API is not a partner feed. [PMS #19](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/19) remains a separate proposal. | Fixtures do not verify sign-in, live delivery or joint Kafka replay. |
+
+## Historical M1 reference
+
+
+This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Squad10HN/api-contract) (TW-S06).
 
 | Contract file | What it defines | Pinned version |
 |---|---|---|
