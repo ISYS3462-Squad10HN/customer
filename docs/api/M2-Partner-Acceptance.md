@@ -57,4 +57,17 @@ Vinh owns [the quote](https://github.com/ISYS3462-Squad10HN/customer/issues/83) 
 
 Use synthetic data first. Record both service commits, the original order, redacted payment evidence, stock counts and settlement count. Keep the route disabled until the sandbox and partner replay checks pass. Roll back to the pinned readers while preserving open attempts and settlement keys.
 
-[Shared PMS checkout](https://github.com/ISYS3462-Squad10HN/customer/issues/203) uses owner collection and the owner's verified paid_at ≤ expiresAt under Part 4. The difference is intentional. Local capture must be strictly before expiry, while shared PMS payment allows equality. Never send a local token for a shared room. Before changing owners, verify that the original session closed unpaid or reconcile its payment authoritatively. A possible late refund alone cannot unlock another payment.
+## Shared owner changes
+
+[PMS Part 4 §3 at bda8dc264](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bda8dc264/technical-documents/pms-contract/04-payment-operations.md#L77-L81) governs shared stays. The owner collects and refunds. Its verified paid_at may equal expiresAt. The local proposal requires capture strictly before expiry. Never send a local payment token to PMS.
+
+When switching owners, omit replacesOrderId. The switch, old-tab return and recovery job compete for one durable, atomic decision on the original order. Test both orderings with the partner.
+
+| Race winner | Required joint replay |
+|---|---|
+| REPLACED | Return from the old tab after payment and run recovery. No path may enqueue or send the old create. The old owner refunds unused payment. CP displays that order’s FUNDS_UPDATED independently and must not promise that only one charge is possible. |
+| CREATE_QUEUED | Commit the decision and exact create together. Crash before send, restart and recover the original orderId, pmsBookingId, correlationId and payload within the agreed create window. A late replacement response cannot cancel the original booking or authorize another payment. |
+
+After CREATE_QUEUED, show the original order’s current state. Withhold a separate stay’s paymentUrl until the customer explicitly consents to that specific quote. Enforce the stored decision and consent on the server after reload, replay and an old-tab return. Test before and after consent. If the quote expires, obtain a fresh ordinary quote without replacesOrderId and ask again.
+
+[Customer #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) proposes an additional CP rollout guard. Wait for confirmed unpaid closure or authoritative reconciliation of the earlier session before offering another payable session. This proposal is separate from PMS Part 4 and cannot replace the atomic decision or explicit consent. Keep the shared route disabled pending coordinated adoption and joint evidence.
