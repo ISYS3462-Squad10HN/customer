@@ -117,6 +117,12 @@ class ProviderSearchHttpTest {
     String provider = FixtureDiscoveryApplication.ELIGIBLE_ID;
     assertThat(rooms(provider, "").statusCode()).isEqualTo(400);
     assertThat(rooms(provider, "?cityCode=JP-TYO&adults=3").statusCode()).isEqualTo(400);
+    assertError(rooms(provider, "?cityCode=JP-AAB"), 503, "SERVICE_UNAVAILABLE");
+    assertError(
+        rooms(provider, "/8066289a-0909-3279-accb-2793d187e541?cityCode=JP-AAB"),
+        503,
+        "SERVICE_UNAVAILABLE");
+    assertThat(rooms(provider, "?cityCode=JP-TYO").statusCode()).isEqualTo(200);
     assertThat(rooms(provider, "?cityCode=KR-SEL").statusCode()).isEqualTo(404);
     assertThat(rooms("01a1f640-bc00-7cf6-bcad-121d5cd73111", "?cityCode=JP-TYO").statusCode())
         .isEqualTo(404);

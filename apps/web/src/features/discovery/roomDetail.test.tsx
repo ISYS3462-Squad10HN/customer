@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { afterSignIn, signInHref } from '../../app/routes';
 import { RoomDetailFeedback, RoomDetailsPage } from './RoomDetailsPage';
 import {
+  checkoutSelection,
   matchesPreferences,
   fetchRoomDetail,
   parseRoomDetailHref,
@@ -320,7 +321,19 @@ test('branch IDs stay local to room navigation, malformed and repeated IDs are r
   const href = roomDetailHref(providerId, roomId, stay, roomId)!;
   const selection = parseRoomDetailHref(href)!;
   expect(selection.branchId).toBe(roomId);
-  expect(roomCheckoutHref(selection)).not.toContain('branchId');
+  const checkoutHref = roomCheckoutHref(selection)!;
+  expect(checkoutSelection(checkoutHref)?.branchId).toBe(roomId);
+  expect(
+    checkoutSelection(checkoutHref + '&branchId=' + roomId),
+  ).toBeUndefined();
+  expect(
+    checkoutSelection(
+      checkoutHref.replace('branchId=' + roomId, 'branchId=bad'),
+    ),
+  ).toBeUndefined();
+  expect(
+    roomDetailApiUrl(providerId, roomId, selection.criteria),
+  ).not.toContain('branchId');
   expect(parseRoomDetailHref(href + '&branchId=' + roomId)).toBeUndefined();
   expect(
     parseRoomDetailHref(href.replace('branchId=' + roomId, 'branchId=bad')),

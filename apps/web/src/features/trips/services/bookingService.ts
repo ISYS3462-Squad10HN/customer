@@ -80,6 +80,7 @@ export function decodeBooking(value: unknown): Booking {
     b.currency.length !== 3 ||
     !/^[A-Z]{3}$/.test(b.currency) ||
     !integer(b.amountMinor, 0) ||
+    !optional(b.paymentId, id, true) ||
     !optional(b.providerBookingId, id, true) ||
     !optional(b.pmsBookingId, (v) => text(v) && v.length > 0, true) ||
     !optional(b.providerName, text) ||
@@ -103,6 +104,7 @@ export function decodeBooking(value: unknown): Booking {
   // Return the validated fields only; legacy USD values and unknown extensions are never used.
   return {
     bookingId: b.bookingId,
+    paymentId: b.paymentId as Booking['paymentId'],
     providerId: b.providerId,
     roomId: b.roomId,
     checkInDate: b.checkInDate,

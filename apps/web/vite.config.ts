@@ -1,12 +1,34 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 const fixtureTarget = process.env.WEB_DISCOVERY_FIXTURE_TARGET;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'roomscanner-demo-assets',
+      generateBundle() {
+        if (process.env.VITE_COMMERCE_DEMO !== 'true') return;
+        const folder = 'src/features/discovery/fixtures';
+        for (const file of readdirSync(folder).filter((name) =>
+          name.endsWith('.webp'),
+        )) {
+          const fileName = folder + '/' + file;
+          this.emitFile({
+            type: 'asset',
+            fileName,
+            source: readFileSync(fileName),
+          });
+        }
+      },
+    },
+  ],
   define: {
-    'import.meta.env.DISCOVERY_FIXTURES': Boolean(fixtureTarget),
+    'import.meta.env.DISCOVERY_FIXTURES':
+      process.env.VITE_COMMERCE_DEMO === 'true' ||
+      Boolean(fixtureTarget && process.env.NODE_ENV !== 'production'),
   },
   test: {
     coverage: {
