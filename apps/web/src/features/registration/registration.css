@@ -85,8 +85,82 @@
   gap: var(--rs-space-4);
 }
 
+.registration__phone:has(> .registration__field > .dial-code) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .registration__phone label {
   font-weight: 400;
+}
+
+/* The flag sits over the start of the select, and clicks on it still open the list. */
+.dial-code {
+  position: relative;
+}
+
+.dial-code > .dial-code__flag {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--rs-space-3);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.dial-code[data-selected] > select {
+  padding-inline-start: calc(var(--rs-space-3) + 2rem);
+}
+
+/* White flags, such as Japan's, need an edge on a white field. */
+.dial-code__flag {
+  flex: none;
+  inline-size: 1.5rem;
+  block-size: 1.125rem;
+  object-fit: cover;
+  border-radius: 2px;
+  outline: 1px solid rgb(0 0 0 / 15%);
+  outline-offset: -1px;
+}
+
+/* Customizable select: flags inside the list. Other browsers keep their own text list. */
+@supports (appearance: base-select) {
+  .dial-code > select,
+  .dial-code > select::picker(select) {
+    appearance: base-select;
+  }
+
+  .dial-code > select {
+    align-items: center;
+  }
+
+  .dial-code > select::picker-icon {
+    font-size: 0.7em;
+  }
+
+  .dial-code > select::picker(select) {
+    box-sizing: border-box;
+    inline-size: anchor-size(inline);
+    max-block-size: 20rem;
+    margin-block: var(--rs-space-1);
+    padding: var(--rs-space-1);
+    color: var(--rs-color-ink);
+    background: var(--rs-color-surface);
+    border: 1px solid var(--rs-line);
+    border-radius: var(--rs-radius-control);
+  }
+
+  .dial-code option {
+    display: flex;
+    align-items: center;
+    gap: var(--rs-space-2);
+    min-block-size: 2.5rem;
+    padding-inline: var(--rs-space-2);
+    border-radius: var(--rs-radius-control);
+  }
+
+  .dial-code option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+  }
 }
 
 .registration__hint,

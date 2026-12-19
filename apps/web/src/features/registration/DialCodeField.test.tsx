@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { existsSync } from 'node:fs';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { DialCodeField } from './DialCodeField';
+import { countries, dialCountries } from './countries';
+import { readRegistration } from './registrationRules';
+
+let host: HTMLFormElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  host = document.createElement('form');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const select = () => host.querySelector('select')!;
+const flag = () => host.querySelector('.dial-code > img');
+
+async function choose(country: string) {
+  await act(async () => {
+    select().selectedIndex = [...select().options].findIndex(
+      (option) => option.dataset.country === country,
+    );
+    select().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+test('shows the flag of the chosen country and submits its dial code', async () => {
+  const error = vi.spyOn(console, 'error');
+  await act(async () => root.render(<DialCodeField errors={{}} />));
+  expect(flag()).toBeNull();
+  expect(readRegistration(new FormData(host)).phone.dialCode).toBe('');
+
+  await choose('VN');
+  expect(flag()?.getAttribute('src')).toBe('/flags/vn.svg');
+  expect(flag()?.getAttribute('alt')).toBe('');
+  expect(select().selectedOptions[0]?.text).toBe('Vietnam (+84)');
+  expect(readRegistration(new FormData(host)).phone.dialCode).toBe('+84');
+  expect(error).not.toHaveBeenCalled();
+});
+
+test('tells apart countries that share a dial code, also after an error', async () => {
+  await act(async () => root.render(<DialCodeField errors={{}} />));
+  await choose('US');
+  expect(flag()?.getAttribute('src')).toBe('/flags/us.svg');
+  await choose('CA');
+  expect(flag()?.getAttribute('src')).toBe('/flags/ca.svg');
+
+  await act(async () =>
+    root.render(<DialCodeField errors={{ 'phone.dialCode': 'Pick one' }} />),
+  );
+  expect(select().getAttribute('aria-invalid')).toBe('true');
+  expect(
+    document.getElementById(select().getAttribute('aria-describedby')!)
+      ?.textContent,
+  ).toBe('Pick one');
+  expect(select().selectedOptions[0]?.text).toBe('Canada (+1)');
+  expect(flag()?.getAttribute('src')).toBe('/flags/ca.svg');
+});
+
+test('every country has a valid dial code and a flag file', () => {
+  expect(dialCountries).toHaveLength(243);
+  for (const { code, dialCode } of dialCountries) {
+    expect(dialCode).toMatch(/^\+[1-9][0-9]{0,3}$/);
+    expect(existsSync(`public/flags/${code.toLowerCase()}.svg`), code).toBe(
+      true,
+    );
+  }
+  const listed = new Set(dialCountries.map(({ code }) => code));
+  expect(
+    countries.map(({ code }) => code).filter((code) => !listed.has(code)),
+  ).toEqual(expect.arrayContaining(['AQ', 'BV', 'GS', 'HM', 'TF', 'UM']));
+});
