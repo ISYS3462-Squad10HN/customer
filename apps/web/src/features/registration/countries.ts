@@ -21,7 +21,7 @@ export const countries = countryCodes
   .sort((a, b) => a.name.localeCompare(b.name, 'en'));
 
 // ITU-T E.164 country codes. +1 covers North America and the Caribbean, where the area code is part
-// of the number. Territories without residents or phone numbers of their own are left out.
+// of the number. Codes outside this list, such as +247, are typed through "Other country code".
 const dialCodes = new Map(
   `
 1:AG,AI,AS,BB,BM,BS,CA,DM,DO,GD,GU,JM,KN,KY,LC,MP,MS,PR,SX,TC,TT,US,VC,VG,VI
