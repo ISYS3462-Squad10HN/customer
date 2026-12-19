@@ -1,23 +1,37 @@
 import { createInboxSource } from '../features/event-suggestions/inboxSource';
 import { authenticatedApi } from '../shared/http';
-import { useSyncExternalStore } from 'react';
 import { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import { membershipView } from '../features/premium/membership';
 import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
+import {
   createAuthenticatedGet,
   portalSession,
 } from '../features/sign-in/session';
+import { portalKeeper } from '../features/sign-in/sessionKeeper';
 import { createBookingService } from '../features/trips/services/bookingService';
 import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
+import { browserHref, navigate, subscribeToNavigation } from './navigation';
 
-const get = createAuthenticatedGet(portalSession);
-const request = authenticatedApi(portalSession);
+const request = authenticatedApi(
+  portalSession,
+  undefined,
+  10000,
+  portalKeeper.refresh,
+);
 const suggestionSource = createInboxSource(request);
+const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
 const bookings = createBookingService(get);
+const restore = () => void portalKeeper.restore();
 
-/** Connects the in-memory sign-in session to the portal shell. */
+/** Connects the in-memory session to the portal shell and restores it after a page load. */
 export function PortalRoot() {
   const session = useSyncExternalStore(
     portalSession.subscribe,
@@ -48,5 +62,31 @@ export function PortalRoot() {
       : session.status === 'signed-in'
         ? { status: 'signed-out' }
         : session;
-  return <CustomerPortal session={login} />;
+  // Before the first paint, so a returning customer never sees the signed-out page.
+  useLayoutEffect(() => {
+    const stop = portalKeeper.watch();
+    restore();
+    return stop;
+  }, []);
+
+  const left = useRef(false);
+  const signOut = useCallback(async () => {
+    const done = await portalKeeper.signOut();
+    if (done) {
+      left.current = true;
+      navigate('/');
+    }
+    return done;
+  }, []);
+  const href = useSyncExternalStore(subscribeToNavigation, browserHref);
+  useEffect(() => {
+    // The sign-out button is gone, so move focus to the page that replaced it.
+    if (!left.current || session.status === 'signed-in') return;
+    left.current = false;
+    document.getElementById('portal-content')?.focus();
+  }, [session, href]);
+
+  return (
+    <CustomerPortal session={login} retrySession={restore} signOut={signOut} />
+  );
 }

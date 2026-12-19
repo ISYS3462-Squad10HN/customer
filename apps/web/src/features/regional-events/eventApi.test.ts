@@ -21,6 +21,23 @@ const store = {
   getAccessToken: () => 'synthetic',
   getSessionKey: () => 'first',
 };
+test.each(['POST', 'PUT', 'PATCH', 'DELETE'] as const)(
+  'FE-S03: never replay a refused %s after session expiry',
+  async (method) => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 401 }));
+    const refresh = vi.fn(async () => 'refreshed' as const);
+    const request = authenticatedApi(store, send, 10000, refresh);
+    const path =
+      method === 'POST'
+        ? '/api/memberships/premium/checkout'
+        : '/api/events/' + id;
+    expect((await request(path, { method, signal })).status).toBe(401);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
 test('FE-S03: one authenticated transport preserves verbs and patch type and never sends customer identity in a favourite', async () => {
   const send = vi
     .fn<typeof fetch>()

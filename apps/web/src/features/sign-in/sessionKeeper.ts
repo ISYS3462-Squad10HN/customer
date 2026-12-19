@@ -1,0 +1,127 @@
+import { portalSession, sessionHint, sessionHintKey } from './session';
+import type { SessionHint, SessionStore } from './session';
+import { createSessionApi } from './sessionApi';
+import type { SessionApi } from './sessionApi';
+
+/** Runs one session request at a time. */
+export type Exclusive = <T>(work: () => Promise<T>) => Promise<T>;
+
+/**
+ * Tabs share one refresh cookie, so only one tab may replace it at a time: otherwise the slower tab
+ * would send a cookie that has just been used. A browser without Web Locks runs unguarded, and
+ * Identity then refuses the slower request.
+ */
+export const acrossTabs: Exclusive = (work) =>
+  typeof navigator !== 'undefined' && navigator.locks
+    ? navigator.locks.request('roomscanner:session', work)
+    : work();
+
+export type SessionKeeper = {
+  /** Restores the session after a page load or a failed check. */
+  restore: () => Promise<void>;
+  /** Replaces the access token. Calls made together share one request. */
+  refresh: () => Promise<'refreshed' | 'ended' | 'unavailable'>;
+  /** True only once Identity has confirmed that the session is over. */
+  signOut: () => Promise<boolean>;
+  /** Follows a sign-out made in another tab. Returns the cleanup. */
+  watch: () => () => void;
+};
+
+export function createSessionKeeper(
+  store: SessionStore,
+  api: SessionApi,
+  hint: SessionHint,
+  exclusive: Exclusive = acrossTabs,
+): SessionKeeper {
+  let pending: ReturnType<SessionKeeper['refresh']> | undefined;
+
+  async function replace() {
+    const generation = store.getGeneration();
+    const obsolete = () => store.getGeneration() !== generation;
+    try {
+      return await exclusive(async () => {
+        // A sign-in or sign-out that finished first already decided the session.
+        if (obsolete()) return 'ended';
+        const result = await api.refresh();
+        if (obsolete()) return 'ended';
+        if (result.kind === 'refreshed') store.renew(result.session);
+        if (result.kind === 'ended') store.end();
+        return result.kind;
+      });
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  const refresh: SessionKeeper['refresh'] = () => {
+    pending ??= replace().finally(() => {
+      pending = undefined;
+    });
+    return pending;
+  };
+
+  return {
+    refresh,
+    async restore() {
+      const { status } = store.getSession();
+      if (status === 'signed-in' || status === 'checking') return;
+      // A guest has no session to restore, so no request is made.
+      if (!hint.exists()) return;
+      store.setStatus('checking');
+      const result = await refresh();
+      if (
+        result === 'unavailable' &&
+        store.getSession().status === 'checking'
+      ) {
+        store.setStatus('unavailable');
+      }
+    },
+    async signOut() {
+      try {
+        return await exclusive(async () => {
+          let token = store.getAccessToken();
+          // An expired or refused access token is replaced once, because only a valid one can
+          // revoke the session and its refresh cookie.
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const result = token ? await api.signOut(token) : 'refused';
+            if (result === 'unavailable') return false;
+            if (result === 'done') break;
+            if (attempt === 1) return false;
+            const renewed = await api.refresh();
+            if (renewed.kind === 'unavailable') return false;
+            if (renewed.kind === 'ended') break;
+            store.renew(renewed.session);
+            token = renewed.session.accessToken;
+          }
+          store.signOut();
+          return true;
+        });
+      } catch {
+        return false;
+      }
+    },
+    watch() {
+      const storage = (event: StorageEvent) => {
+        // A null key means that all site data was cleared.
+        const ours = event.key === sessionHintKey || event.key === null;
+        if (ours && event.newValue === null) store.signOut();
+      };
+      // A page kept for the Back button receives no storage events while it is hidden.
+      const shown = (event: PageTransitionEvent) => {
+        if (event.persisted && !hint.exists()) store.signOut();
+      };
+      window.addEventListener('storage', storage);
+      window.addEventListener('pageshow', shown);
+      return () => {
+        window.removeEventListener('storage', storage);
+        window.removeEventListener('pageshow', shown);
+      };
+    },
+  };
+}
+
+export const portalKeeper = createSessionKeeper(
+  portalSession,
+  createSessionApi(),
+  sessionHint,
+);
