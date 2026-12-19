@@ -1,0 +1,21 @@
+[Unit]
+Description=Pull reviewed RoomScanner main images for testing only
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=roomscanner-poll
+Group=roomscanner-poll
+StateDirectory=roomscanner-testing-poll
+EnvironmentFile=/etc/roomscanner-testing-controller/poll.env
+LoadCredential=github-read-token:/etc/roomscanner-testing-controller/github-read-token
+LoadCredential=testing-signing-key:/etc/roomscanner-testing-controller/testing-signing-key
+ExecStart=/usr/bin/python3 -B /usr/local/libexec/roomscanner-testing-poll.py --workflow-id ${ROOMSCANNER_WORKFLOW_ID} --state-dir /var/lib/roomscanner-testing-poll
+TimeoutStartSec=45min
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

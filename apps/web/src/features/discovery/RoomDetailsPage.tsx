@@ -1,10 +1,14 @@
+import { RoomLocation } from './RoomLocation';
+import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
-import { StayDates } from './StayDates';
+import { localToday } from './DateRange';
+import { ExpiredStay, StayDates } from './StayDates';
 import { Amenities } from './Amenities';
 import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
 import {
+  matchesPreferences,
   parseRoomDetailHref,
   providerRoomsHref,
   roomCheckoutHref,
@@ -14,6 +18,7 @@ import type { Room, RoomDetailOutcome, RoomSelection } from './roomList';
 import { roomCurrency, roomTypeLabels, StaySummary } from './RoomStaySummary';
 import { searchHref } from './searchCriteria';
 import './searchPages.css';
+import { MoreStays } from './MoreStays';
 
 function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
@@ -51,20 +56,28 @@ export function RoomDetailFeedback({
     case 'invalid':
       return (
         <p className="rs-status rs-status--error" role="alert">
-          Check the room link and stay dates.
+          Check the room link and stay dates.{recoveryHint(state)}
+        </p>
+      );
+    case 'branchChanged':
+      return (
+        <p className="rs-status rs-status--error" role="alert">
+          This room no longer matches the selected branch. Return to the
+          provider’s rooms to check its location.
         </p>
       );
     case 'missing':
       return (
         <p role="status">
           This room could not be found for the selected provider and market.
+          {recoveryHint(state)}
         </p>
       );
     case 'unavailable':
       return (
         <div className="discovery-search-error">
           <p className="rs-status rs-status--error" role="alert">
-            Could not load room details right now.
+            Could not load room details right now.{recoveryHint(state)}
           </p>
           <button className="rs-button" type="button" onClick={retry}>
             Retry room details
@@ -82,21 +95,43 @@ export function RoomDetailFeedback({
       return (
         <div className="room-detail">
           <RoomGallery room={room} />
-          <div className="room-booking">
+          <div
+            className="room-booking"
+            data-match={
+              matchesPreferences(room, selection.criteria) || undefined
+            }
+          >
+            {matchesPreferences(room, selection.criteria) && (
+              <span className="room-match">Matches your filters</span>
+            )}
             <h2>{roomTypeLabels[room.roomType]}</h2>
-            {room.branchAddress && <p>{room.branchAddress}</p>}
+            {room.branchAddress?.trim() && (
+              <a className="jump-location" href="#room-location">
+                View location ↓
+              </a>
+            )}
             <Amenities items={room.amenities} />
             <p className="room-price">
               <strong>{roomCurrency.format(room.pricePerNight)}</strong> per
               night
             </p>
+            {canContinue &&
+              selection.criteria.checkInDate &&
+              selection.criteria.checkOutDate && (
+                <StayEstimate
+                  price={room.pricePerNight}
+                  count={requested}
+                  start={selection.criteria.checkInDate}
+                  end={selection.criteria.checkOutDate}
+                />
+              )}
             <Availability room={room} requested={requested} />
             <p>Final price and availability are confirmed at checkout.</p>
             <StayDates
               stay={selection.criteria}
               providerId={selection.providerId}
               roomId={selection.roomId}
-              branchId={selection.branchId}
+              branchId={room.branchId}
               name={room.roomName}
             />
             {canContinue && (
@@ -124,6 +159,29 @@ export function RoomDetailFeedback({
       );
     }
   }
+}
+
+function StayEstimate({
+  start,
+  end,
+  count,
+  price,
+}: {
+  start: string;
+  end: string;
+  count: number;
+  price: number;
+}) {
+  const nights = (Date.parse(end) - Date.parse(start)) / 86400000;
+  return (
+    <div className="stay-estimate">
+      <span>
+        {nights} {nights === 1 ? 'night' : 'nights'} × {count}{' '}
+        {count === 1 ? 'room' : 'rooms'}
+      </span>
+      <strong>Est. {roomCurrency.format(nights * count * price)}</strong>
+    </div>
+  );
 }
 
 function RoomDetails({ selection }: { selection: RoomSelection }) {
@@ -163,12 +221,23 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
           setAttempt((current) => current + 1);
         }}
       />
+      {state.kind === 'detail' && (
+        <>
+          <RoomLocation room={state.room} selection={selection} />
+          <MoreStays selection={selection} />
+        </>
+      )}
     </section>
   );
 }
 
 export function RoomDetailsPage({ href }: PortalPageProps) {
   const selection = parseRoomDetailHref(href);
+  if (
+    selection?.criteria.checkInDate &&
+    selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
+  )
+    return <ExpiredStay {...selection} />;
   if (selection) return <RoomDetails key={href} selection={selection} />;
   return (
     <section className="portal-page">

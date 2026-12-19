@@ -7,7 +7,6 @@ import java.util.regex.Pattern;
 
 public final class ReviewValidation {
   public static final int MAX_COMMENT_WORDS = 1_000;
-  public static final int MAX_COMMENT_CHARACTERS = 10_000;
   private static final Pattern WORD = Pattern.compile("\\S+", Pattern.UNICODE_CHARACTER_CLASS);
 
   private ReviewValidation() {}
@@ -35,9 +34,6 @@ public final class ReviewValidation {
   public static void validateComment(String comment) {
     if (comment == null) {
       return;
-    }
-    if (comment.codePointCount(0, comment.length()) > MAX_COMMENT_CHARACTERS) {
-      throw new IllegalArgumentException("Comment exceeds 10000 characters");
     }
     var words = WORD.matcher(comment);
     int count = 0;

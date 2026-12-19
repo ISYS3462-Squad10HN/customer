@@ -23,7 +23,7 @@ This Milestone 1 trace links the design to expected results for walkthroughs and
 | TW-S01–S09, TW-M01–M03, TW-U01–U06, TW-E01–E03 | GitHub history records member contributions, stand-ups, sprint evidence and reviewer assignments. Common Requirements v1.1 sets the charter deadline at the M1 submission and includes the charter in the final GitHub ZIP. | #2, #3, #12 |
 | DEP-U01–U06 | M1 design includes five-machine placement with separate frontend. Verify shared Machines 4 and 5 and PP booking-instance failover in M2. Validate Docker Compose first, then target the Kubernetes bonus under DEP-U06. | #5, #13 |
 
-GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3462-Group10HN/customer/issues).
+GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3462-Squad10HN/customer/issues).
 
 ## Bonus scope from the lecturer's announcement
 

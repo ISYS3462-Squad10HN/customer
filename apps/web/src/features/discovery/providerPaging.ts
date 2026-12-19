@@ -1,3 +1,4 @@
+import { watchProviderSearch } from './providerSearch';
 import {
   appendPage,
   usePagedResults,
@@ -10,34 +11,42 @@ import {
 
 type PageOutcome = Extract<ProviderSearchOutcome, { kind: 'results' }>;
 type Failure = Exclude<ProviderSearchOutcome, PageOutcome>;
-type SearchFailure = Failure['kind'] | 'expired';
 
 export type SearchView =
   | Failure
   | { kind: 'loading' }
   | (PageOutcome & {
       pages: number;
-      continuation: 'ready' | 'failed' | 'expired' | 'rejected';
+      continuation: 'ready' | 'failed' | 'expired';
       focusAfterAppend: string | null;
+      pageFailure?: Failure;
     });
 
-class InvalidSearch extends Error {}
-class InvalidCursor extends Error {}
+class SearchFailure extends Error {
+  constructor(readonly outcome: Failure) {
+    super(outcome.kind);
+  }
+}
 
 export function useProviderPaging(query: string) {
-  const page = usePagedResults<ProviderResult, string, SearchFailure>({
+  const page = usePagedResults<ProviderResult, string, Failure>({
     source: fetchProviderSearch,
     query,
     async load(cursor, signal) {
-      const result = await fetchProviderSearch(query, signal, cursor);
-      if (result.kind === 'invalid') {
-        const invalidCursor = result.details?.some(
-          (detail) =>
-            detail.field === 'cursor' && detail.issue === 'ERR_INVALID_CURSOR',
-        );
-        throw invalidCursor ? new InvalidCursor() : new InvalidSearch();
-      }
-      if (result.kind === 'unavailable') throw new Error('Search unavailable');
+      const result = await new Promise<ProviderSearchOutcome>(
+        (resolve, reject) => {
+          const cancel = watchProviderSearch(query, resolve, cursor);
+          signal.addEventListener(
+            'abort',
+            () => {
+              cancel();
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        },
+      );
+      if (result.kind !== 'results') throw new SearchFailure(result);
       return { items: result.providers, nextCursor: result.nextCursor };
     },
     merge: (previous, incoming, cursor, seen) =>
@@ -46,38 +55,28 @@ export function useProviderPaging(query: string) {
         incoming,
         cursor,
         seen,
-        (row) => row.providerId,
-        () => new InvalidCursor(),
+        (row) => row.providerId.toLowerCase(),
+        () => new SearchFailure({ kind: 'unavailable' }),
       ),
-    failure: (cause) => {
-      if (cause instanceof InvalidCursor) return 'expired';
-      return cause instanceof InvalidSearch ? 'invalid' : 'unavailable';
-    },
+    failure: (cause) =>
+      cause instanceof SearchFailure ? cause.outcome : { kind: 'unavailable' },
   });
 
   const appending = page.requestedCursor !== null;
-  const expired = page.error === 'expired';
+  const expired = page.error?.invalidField === 'cursor';
   const view: SearchView =
     !appending && (page.error || page.loading)
-      ? {
-          kind:
-            page.error === 'expired' ? 'invalid' : (page.error ?? 'loading'),
-        }
+      ? (page.error ?? { kind: 'loading' })
       : {
           kind: 'results',
           pages: page.pageCount,
+          pageFailure: page.error,
           providers: page.items,
           nextCursor:
             page.loadingMore || page.error
               ? page.requestedCursor
               : page.nextCursor,
-          continuation: expired
-            ? 'expired'
-            : page.error === 'invalid'
-              ? 'rejected'
-              : page.error
-                ? 'failed'
-                : 'ready',
+          continuation: expired ? 'expired' : page.error ? 'failed' : 'ready',
           focusAfterAppend:
             page.firstAdded?.providerId ??
             (appending &&
@@ -90,6 +89,6 @@ export function useProviderPaging(query: string) {
     view,
     loadingMore: page.loadingMore,
     retry: page.refresh,
-    loadMore: page.error === 'unavailable' ? page.retry : page.loadMore,
+    loadMore: page.error?.kind === 'unavailable' ? page.retry : page.loadMore,
   };
 }

@@ -7,10 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -21,7 +18,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {FixtureDiscoveryApplication.NO_DATABASE, "fixture.outage-market=JP-AAB"})
+    properties = {
+      FixtureDiscoveryApplication.NO_DATABASE,
+      "fixture.outage-market=JP-AAB",
+      "fixture.retry-market=JP-AMX"
+    })
 @Import(FixtureDiscoveryApplication.class)
 class ProviderSearchHttpTest {
   private static final String TOKYO = "?city=Tokyo&country=JP&cityCode=JP-TYO";
@@ -44,8 +45,14 @@ class ProviderSearchHttpTest {
     assertThat(item.path("providerId").asText()).isEqualTo(FixtureDiscoveryApplication.ELIGIBLE_ID);
     assertThat(item.path("totalAvailableRooms").asInt()).isEqualTo(4);
     assertThat(item.path("startingPricePerNight").asInt()).isEqualTo(58);
-    assertThat(page.path("nextCursor").isNull()).isTrue();
-    assertThat(page.path("hasMore").asBoolean()).isFalse();
+    assertThat(page.path("hasMore").asBoolean()).isTrue();
+    var next =
+        json.readTree(
+            get(TOKYO + EXACT + STAY + "&cursor=" + page.path("nextCursor").asText()).body());
+    assertThat(next.path("items").get(0).path("providerName").asText())
+        .isEqualTo("Tokyo Hikari Suites");
+    assertThat(next.path("items").get(0).path("startingPricePerNight").asInt()).isEqualTo(61);
+    assertThat(next.path("items").get(0).path("totalAvailableRooms").asInt()).isEqualTo(2);
   }
 
   @Test
@@ -64,7 +71,7 @@ class ProviderSearchHttpTest {
     String dates = "&checkInDate=" + today.plusDays(1) + "&checkOutDate=" + today.plusDays(2);
     var results =
         json.readTree(get("?city=Seoul&country=KR&cityCode=KR-SEL" + dates).body()).path("items");
-    assertThat(results.size()).isEqualTo(4);
+    assertThat(results.size()).isEqualTo(10);
     for (var result : results) {
       String id = result.path("providerId").asText();
       String market = "?cityCode=KR-SEL" + dates;
@@ -72,13 +79,8 @@ class ProviderSearchHttpTest {
       assertThat(list.path("providerName")).isEqualTo(result.path("providerName"));
       assertThat(list.path("category")).isEqualTo(result.path("category"));
       var room = list.path("rooms").get(0);
-      String roomId = room.path("roomId").asText();
-      String branchId = room.path("branchId").asText();
       assertThat(room.path("availableQuantity").asInt()).isPositive();
-      assertThat(
-              json.readTree(
-                  rooms(id, "/" + roomId + "?branchId=" + branchId + "&cityCode=KR-SEL" + dates)
-                      .body()))
+      assertThat(json.readTree(rooms(id, "/" + room.path("roomId").asText() + market).body()))
           .isEqualTo(room);
       assertError(rooms(id, "?cityCode=KR-PUS" + dates), 404, "NOT_FOUND");
     }
@@ -97,9 +99,6 @@ class ProviderSearchHttpTest {
     assertThat(body.path("rooms").size()).isEqualTo(1);
     var room = body.path("rooms").get(0);
     assertThat(room.path("roomName").asText()).isEqualTo("Twin Room");
-    assertThat(room.path("branchId").asText()).isNotBlank();
-    assertThat(room.has("images")).isTrue();
-    assertThat(room.has("discountPolicy")).isTrue();
     assertThat(room.path("availableQuantity").asInt()).isEqualTo(3);
     assertThat(room.has("listedQuantity")).isFalse();
     assertThat(room.path("discountPolicy").isNull()).isTrue();
@@ -117,7 +116,7 @@ class ProviderSearchHttpTest {
   void roomListDistinguishesInvalidMarketSelectionEmptyStayAndOutage() throws Exception {
     String provider = FixtureDiscoveryApplication.ELIGIBLE_ID;
     assertThat(rooms(provider, "").statusCode()).isEqualTo(400);
-    assertThat(rooms(provider, "?cityCode=JP-TYO&adults=31").statusCode()).isEqualTo(400);
+    assertThat(rooms(provider, "?cityCode=JP-TYO&adults=3").statusCode()).isEqualTo(400);
     assertThat(rooms(provider, "?cityCode=KR-SEL").statusCode()).isEqualTo(404);
     assertThat(rooms("01a1f640-bc00-7cf6-bcad-121d5cd73111", "?cityCode=JP-TYO").statusCode())
         .isEqualTo(404);
@@ -136,82 +135,18 @@ class ProviderSearchHttpTest {
     var list = json.readTree(rooms(provider, market + dates + "&roomQuantity=3").body());
     var selected = list.path("rooms").get(0);
     String roomPath = "/" + selected.path("roomId").asText();
-    String branchId = selected.path("branchId").asText();
-    var detail = rooms(provider, roomPath + "?branchId=" + branchId + "&cityCode=JP-TYO" + dates);
+    var detail = rooms(provider, roomPath + market + dates);
     assertThat(detail.statusCode()).isEqualTo(200);
     assertThat(detail.headers().firstValue("Cache-Control")).contains("no-store");
     assertThat(json.readTree(detail.body())).isEqualTo(selected);
-    var legacy = json.readTree(rooms(provider, roomPath + market + dates).body());
-    assertThat(legacy.path("branchId").asText()).isEqualTo(branchId);
     assertError(
-        rooms(
-            FixtureDiscoveryApplication.ELIGIBLE_ID,
-            roomPath + "?branchId=" + branchId + "&cityCode=JP-TYO"),
-        404,
-        "NOT_FOUND");
-    assertError(
-        rooms(provider, roomPath + "?branchId=" + branchId + "&cityCode=KR-SEL" + dates),
-        404,
-        "NOT_FOUND");
+        rooms(FixtureDiscoveryApplication.ELIGIBLE_ID, roomPath + market), 404, "NOT_FOUND");
+    assertError(rooms(provider, roomPath + "?cityCode=KR-SEL" + dates), 404, "NOT_FOUND");
     assertError(rooms(provider, roomPath), 400, "VALIDATION_FAILED");
-    assertThat(
-            rooms(
-                    provider,
-                    roomPath
-                        + "?branchId="
-                        + branchId
-                        + "&cityCode=JP-TYO"
-                        + dates
-                        + "&roomQuantity=3")
-                .statusCode())
-        .isEqualTo(200);
     assertError(
-        rooms(
-            provider,
-            roomPath + "?branchId=" + branchId + "&cityCode=JP-TYO" + dates + "&adults=31"),
-        400,
-        "VALIDATION_FAILED");
-    assertError(
-        rooms(
-            provider,
-            roomPath + "?branchId=01a1f640-bc00-7b4d-8541-4c11297f4951" + "&cityCode=JP-TYO"),
-        404,
-        "NOT_FOUND");
+        rooms(provider, roomPath + market + dates + "&roomQuantity=3"), 400, "VALIDATION_FAILED");
+    assertError(rooms(provider, roomPath + market + dates + "&adults=4"), 400, "VALIDATION_FAILED");
     assertError(rooms(provider, "/malformed" + market), 400, "VALIDATION_FAILED");
-  }
-
-  @Test
-  void fixtureSeparatesBranchesAndFiltersRoomsByTheRequestedParty() throws Exception {
-    String provider = FixtureDiscoveryApplication.SPLIT_ID;
-    var rooms = json.readTree(rooms(provider, "?cityCode=JP-TYO").body()).path("rooms");
-    assertThat(rooms.size()).isEqualTo(2);
-    assertThat(rooms.get(0).path("branchId").asText())
-        .isNotEqualTo(rooms.get(1).path("branchId").asText());
-    assertThat(
-            List.of(
-                rooms.get(0).path("branchAddress").asText(),
-                rooms.get(1).path("branchAddress").asText()))
-        .contains("Akasaka East, Tokyo");
-    assertThat(
-            rooms.get(0).path("branchAddress").isNull()
-                ^ rooms.get(1).path("branchAddress").isNull())
-        .isTrue();
-
-    var oversizedParty =
-        json.readTree(
-            get("?city=Tokyo&country=JP&cityCode=JP-TYO&roomQuantity=1&adults=30&children=30")
-                .body());
-    assertThat(oversizedParty.path("items")).isEmpty();
-
-    var selected = rooms.get(0);
-    String detailPath = "/" + selected.path("roomId").asText();
-    String query =
-        "?branchId="
-            + selected.path("branchId").asText()
-            + "&cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15"
-            + "&roomQuantity=1&adults=30&children=30";
-    var detail = json.readTree(rooms(provider, detailPath + query).body());
-    assertThat(detail.path("availableQuantity").asInt()).isZero();
   }
 
   @Test
@@ -221,28 +156,18 @@ class ProviderSearchHttpTest {
     var list = json.readTree(rooms(provider, market).body());
     var selected = list.path("rooms").get(0);
     String roomPath = "/" + selected.path("roomId").asText();
-    String branchId = selected.path("branchId").asText();
-    String detailQuery = "?branchId=" + branchId + "&cityCode=JP-TYO";
-    var catalogue = rooms(provider, roomPath + detailQuery);
+    var catalogue = rooms(provider, roomPath + market);
     assertThat(catalogue.statusCode()).isEqualTo(200);
     assertThat(json.readTree(catalogue.body())).isEqualTo(selected);
     var changedStay =
-        rooms(provider, roomPath + detailQuery + "&checkInDate=2099-02-02&checkOutDate=2099-02-04");
+        rooms(provider, roomPath + market + "&checkInDate=2099-02-02&checkOutDate=2099-02-04");
     assertThat(changedStay.statusCode()).isEqualTo(200);
     var stale = json.readTree(changedStay.body());
     assertThat(stale.path("roomId").asText()).isEqualTo(selected.path("roomId").asText());
     assertThat(stale.path("stockBasis").asText()).isEqualTo("STAY_AVAILABILITY");
     assertThat(stale.path("availableQuantity").asInt()).isZero();
     assertError(
-        rooms(
-            "01a1f640-bc00-7cf6-bcad-121d5cd73072",
-            roomPath
-                + "?branchId="
-                + UUID.nameUUIDFromBytes(
-                        "01a1f640-bc00-7cf6-bcad-121d5cd73072/main"
-                            .getBytes(StandardCharsets.UTF_8))
-                    .toString()
-                + "&cityCode=KR-SEL"),
+        rooms("01a1f640-bc00-7cf6-bcad-121d5cd73072", roomPath + "?cityCode=KR-SEL"),
         503,
         "SERVICE_UNAVAILABLE");
   }
@@ -280,16 +205,6 @@ class ProviderSearchHttpTest {
   }
 
   @Test
-  void distinguishesInvalidCursorAndLocationFromOtherValidationErrors() throws Exception {
-    assertErrorDetail(get(TOKYO + "&cursor=invalid"), "cursor", "ERR_INVALID_CURSOR");
-    assertErrorDetail(
-        get("?city=Seoul&country=KR&cityCode=JP-TYO"), "cityCode", "ERR_INVALID_LOCATION");
-    var other = json.readTree(get(TOKYO + "&adults=abc").body());
-    assertThat(other.path("details").isArray()).isTrue();
-    assertThat(other.path("details")).isEmpty();
-  }
-
-  @Test
   void resolvesNewMarketsAndScopesRoomLinksToTheOriginalCity() throws Exception {
     var match =
         json.readTree(get("?city=Kyoto&country=JP&cityCode=JP-KYO").body()).path("items").get(0);
@@ -297,11 +212,8 @@ class ProviderSearchHttpTest {
     var id = match.path("providerId").asText();
     var list = rooms(id, "?cityCode=JP-KYO");
     var room = json.readTree(list.body()).path("rooms").get(0).path("roomId").asText();
-    var branchId = json.readTree(list.body()).path("rooms").get(0).path("branchId").asText();
-    assertThat(rooms(id, "/" + room + "?branchId=" + branchId + "&cityCode=JP-KYO").statusCode())
-        .isEqualTo(200);
-    assertThat(rooms(id, "/" + room + "?branchId=" + branchId + "&cityCode=JP-OSA").statusCode())
-        .isEqualTo(404);
+    assertThat(rooms(id, "/" + room + "?cityCode=JP-KYO").statusCode()).isEqualTo(200);
+    assertThat(rooms(id, "/" + room + "?cityCode=JP-OSA").statusCode()).isEqualTo(404);
     assertThat(get("?city=Busan&country=KR").body()).contains("KR-PUS");
     var empty = get("?city=Abashiri&country=JP&cityCode=JP-AAA");
     assertThat(empty.statusCode()).isEqualTo(200);
@@ -319,7 +231,7 @@ class ProviderSearchHttpTest {
             + "&checkOutDate="
             + today.plusDays(2);
     var items = json.readTree(get(stay).body()).path("items");
-    assertThat(items.size()).isEqualTo(4);
+    assertThat(items.size()).isEqualTo(10);
     assertThat(get(stay + "&categories=HOMESTAY&amenities=PETS_ALLOWED").body())
         .contains("Seoul Maple House")
         .doesNotContain("Seoul Garden Hotel");
@@ -354,14 +266,81 @@ class ProviderSearchHttpTest {
 
   @Test
   void defaultPageLimitOffersAContinuationAndThenEndsTheFixtureResults() throws Exception {
-    var first = json.readTree(get(TOKYO + STAY).body());
+    // A solo traveller can also use the ten single-bunk lodges.
+    String solo = TOKYO + STAY.replace("adults=2", "adults=1");
+    assertThat(json.readTree(get(TOKYO + STAY).body()).path("hasMore").asBoolean()).isFalse();
+    var first = json.readTree(get(solo).body());
     assertThat(first.path("items").size()).isEqualTo(10);
     assertThat(first.path("hasMore").asBoolean()).isTrue();
-    var next =
-        json.readTree(get(TOKYO + STAY + "&cursor=" + first.path("nextCursor").asText()).body());
-    assertThat(next.path("items").size()).isEqualTo(2);
+    var next = json.readTree(get(solo + "&cursor=" + first.path("nextCursor").asText()).body());
+    assertThat(next.path("items").size()).isEqualTo(10);
     assertThat(next.path("hasMore").asBoolean()).isFalse();
     assertThat(next.path("nextCursor").isNull()).isTrue();
+  }
+
+  @Test
+  void sampleInventoryTracksWeekendNightsAndPreservesSoldOutDetails() throws Exception {
+    String search = "?city=Yokohama&country=JP&cityCode=JP-CVZ&q=kUmO";
+    String market = "?cityCode=JP-CVZ";
+    String weekday = "&checkInDate=2027-01-14&checkOutDate=2027-01-15";
+    String weekend = "&checkInDate=2027-01-14&checkOutDate=2027-01-16";
+    var listing = json.readTree(get(search + weekday).body()).path("items").get(0);
+    assertThat(listing.path("providerName").asText()).isEqualTo("Yokohama Kumo House");
+    String id = listing.path("providerId").asText();
+    var room = json.readTree(rooms(id, market + weekday).body()).path("rooms").get(0);
+    assertThat(room.path("availableQuantity").asInt()).isEqualTo(1);
+    assertThat(json.readTree(get(search + weekend).body()).path("items").isEmpty()).isTrue();
+    assertThat(json.readTree(rooms(id, market + weekend).body()).path("rooms").isEmpty()).isTrue();
+    assertThat(
+            json.readTree(rooms(id, "/" + room.path("roomId").asText() + market + weekend).body())
+                .path("availableQuantity")
+                .asInt(-1))
+        .isZero();
+    assertError(rooms(id, "?cityCode=JP-CVY"), 404, "NOT_FOUND");
+  }
+
+  @Test
+  void allFourAmenitiesMustBeOnOneRoom() throws Exception {
+    var result =
+        json.readTree(
+            get("?city=Seoul&country=KR&cityCode=KR-SEL&roomTypes=DOUBLE_BED&amenities=KITCHEN&amenities=PETS_ALLOWED&amenities=FREE_WIFI&amenities=WASHING_MACHINE")
+                .body());
+    assertThat(result.path("items").size()).isEqualTo(2);
+    assertThat(result.toString()).contains("Haneul Suites", "Bom Residence");
+  }
+
+  @Test
+  void optionalRetryScenarioRecoversIndependentlyAtEveryStep() throws Exception {
+    String query = "?city=Hakone&country=JP&cityCode=JP-AMX";
+    assertError(get(query), 503, "SEARCH_UNAVAILABLE");
+    var page = json.readTree(get(query).body());
+    String next = query + "&cursor=" + page.path("nextCursor").asText();
+    assertError(get(next), 503, "SEARCH_UNAVAILABLE");
+    assertThat(get(next).statusCode()).isEqualTo(200);
+    String id = page.path("items").get(0).path("providerId").asText();
+    String market = "?cityCode=JP-AMX";
+    assertError(rooms(id, market), 503, "SERVICE_UNAVAILABLE");
+    var room = json.readTree(rooms(id, market).body()).path("rooms").get(0);
+    String detail = "/" + room.path("roomId").asText() + market;
+    assertError(rooms(id, detail), 503, "SERVICE_UNAVAILABLE");
+    assertThat(json.readTree(rooms(id, detail).body())).isEqualTo(room);
+  }
+
+  @Test
+  void sameProviderUsesDistinctBranchesAndRejectsRoomsFromAnotherMarket() throws Exception {
+    String id = FixtureDiscoveryApplication.ELIGIBLE_ID;
+    var tokyo = json.readTree(rooms(id, "?cityCode=JP-TYO").body()).path("rooms");
+    var yokohama = json.readTree(rooms(id, "?cityCode=JP-CVZ").body()).path("rooms").get(0);
+    assertThat(tokyo.get(0).path("branchId")).isNotEqualTo(tokyo.get(1).path("branchId"));
+    assertThat(yokohama.path("branchAddress").asText()).contains("Yokohama");
+    assertThat(yokohama.path("branchId")).isNotEqualTo(tokyo.get(0).path("branchId"));
+    String detail = "/" + yokohama.path("roomId").asText();
+    assertError(rooms(id, detail + "?cityCode=JP-TYO"), 404, "NOT_FOUND");
+    assertThat(json.readTree(rooms(id, detail + "?cityCode=JP-CVZ").body())).isEqualTo(yokohama);
+    assertError(
+        rooms(id, "?cityCode=JP-TYO&branchId=" + yokohama.path("branchId").asText()),
+        400,
+        "VALIDATION_FAILED");
   }
 
   private void assertError(HttpResponse<String> response, int status, String code)
@@ -372,15 +351,6 @@ class ProviderSearchHttpTest {
     assertThat(error.path("traceId").asText()).isNotBlank();
   }
 
-  private void assertErrorDetail(HttpResponse<String> response, String field, String issue)
-      throws Exception {
-    assertError(response, 400, "VALIDATION_FAILED");
-    var details = json.readTree(response.body()).path("details");
-    assertThat(details).hasSize(1);
-    assertThat(details.get(0).path("field").asText()).isEqualTo(field);
-    assertThat(details.get(0).path("issue").asText()).isEqualTo(issue);
-  }
-
   private HttpResponse<String> get(String query) throws Exception {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/providers/search" + query))
@@ -388,5 +358,73 @@ class ProviderSearchHttpTest {
             .GET()
             .build();
     return client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test
+  void undatedStockIsListedAndAStayUsesOnlyOneEligibleListing() throws Exception {
+    var page = json.readTree(get(TOKYO + EXACT).body());
+    var item = page.path("items").get(0);
+    assertThat(item.path("stockBasis").asText()).isEqualTo("CATALOGUE");
+    assertThat(item.path("listedRoomCount").asInt()).isEqualTo(4);
+    assertThat(item.has("totalAvailableRooms")).isFalse();
+    assertThat(json.readTree(get(TOKYO + EXACT).body())).isEqualTo(page);
+    assertThat(
+            json.readTree(get(TOKYO + "&q=Akasaka&roomQuantity=4").body()).path("items").isEmpty())
+        .isTrue();
+    var impossible = STAY.replace("adults=2&children=0", "adults=30&children=30");
+    assertThat(json.readTree(get(TOKYO + impossible).body()).path("items").isEmpty()).isTrue();
+    assertThat(
+            json.readTree(get(TOKYO + EXACT + STAY.replace("children=0", "children=1")).body())
+                .path("items")
+                .isEmpty())
+        .isTrue();
+    assertThat(
+            json.readTree(
+                    get(TOKYO
+                            + EXACT
+                            + STAY.replace("children=0", "children=1")
+                                .replace("roomQuantity=1", "roomQuantity=2"))
+                        .body())
+                .path("items")
+                .isEmpty())
+        .isFalse();
+  }
+
+  @Test
+  void checkoutOnFridayDoesNotConsumeFridayNight() throws Exception {
+    String thursday = TOKYO + "&q=Hikari&roomQuantity=2&checkInDate=2027-01-14&checkOutDate=";
+    assertThat(json.readTree(get(thursday + "2027-01-15").body()).path("items").isEmpty())
+        .isFalse();
+    assertThat(json.readTree(get(thursday + "2027-01-16").body()).path("items").isEmpty()).isTrue();
+  }
+
+  @Test
+  void invalidLocationAndExpiredCursorNeedDifferentRecovery() throws Exception {
+    var cursor = json.readTree(get(TOKYO + "&cursor=stale").body()).path("details").get(0);
+    assertThat(cursor.path("field").asText()).isEqualTo("cursor");
+    assertThat(cursor.path("issue").asText()).isEqualTo("ERR_INVALID_CURSOR");
+    var location =
+        json.readTree(get(TOKYO.replace("Tokyo", "Kyoto")).body()).path("details").get(0);
+    assertThat(location.path("field").asText()).isEqualTo("cityCode");
+    assertThat(location.path("issue").asText()).isEqualTo("ERR_INVALID_LOCATION");
+    assertThat(json.readTree(get(TOKYO + "&roomQuantity=0").body()).has("details")).isFalse();
+  }
+
+  @Test
+  void malformedCursorDoesNotHideInvalidSearchCriteria() throws Exception {
+    var wrongLocation = get(TOKYO.replace("country=JP", "country=KR") + "&cursor=");
+    assertError(wrongLocation, 400, "VALIDATION_FAILED");
+    var location = json.readTree(wrongLocation.body()).path("details").get(0);
+    assertThat(location.path("field").asText()).isEqualTo("cityCode");
+    assertThat(location.path("issue").asText()).isEqualTo("ERR_INVALID_LOCATION");
+
+    var wrongFilter = get(TOKYO + "&roomTypes=UNKNOWN&cursor=");
+    assertError(wrongFilter, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(wrongFilter.body()).has("details")).isFalse();
+
+    var cursorOnly = get(TOKYO + "&cursor=");
+    assertError(cursorOnly, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(cursorOnly.body()).path("details").get(0).path("issue").asText())
+        .isEqualTo("ERR_INVALID_CURSOR");
   }
 }

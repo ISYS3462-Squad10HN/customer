@@ -1,12 +1,14 @@
 # Customer Portal API
 
-This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Group10HN/api-contract) (TW-S06).
+This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Squad10HN/api-contract) (TW-S06).
+
+For M2 start with [the versioned baseline](https://github.com/ISYS3462-Squad10HN/api-contract/blob/e8b4b69/M2-Contract-Baseline.md), [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11) and [CP #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98). Compare current main and owner decisions before implementation. The tables below preserve the M1 reference. In particular, do not derive current PMS payment or rating behavior from them.
 
 | Contract file | What it defines | Pinned version |
 |---|---|---|
-| [`customer-portal.openapi.yaml`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-portal.openapi.yaml) | Browser → CP gateway REST API. OpenAPI 3.1.0, v1.0.0, 40 operations, 53 schemas | `33a8a90` (2026-11-23) |
-| [`customer-provider.asyncapi.yaml`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-provider.asyncapi.yaml) | CP ↔ Provider Portal (PP) and PMS Kafka topics. AsyncAPI 3.0.0, v1.0.0, 18 channels | `33a8a90` |
-| [`integration-matrix.md`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/integration-matrix.md) | Data ownership, request/reply rules, booking and money flow, mock fallback | `33a8a90` |
+| [`customer-portal.openapi.yaml`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-portal.openapi.yaml) | Browser → CP gateway REST API. OpenAPI 3.1.0, v1.0.0, 40 operations, 53 schemas | `33a8a90` (2026-11-23) |
+| [`customer-provider.asyncapi.yaml`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-provider.asyncapi.yaml) | CP ↔ Provider Portal (PP) and PMS Kafka topics. AsyncAPI 3.0.0, v1.0.0, 18 channels | `33a8a90` |
+| [`integration-matrix.md`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/integration-matrix.md) | Data ownership, request/reply rules, booking and money flow, mock fallback | `33a8a90` |
 
 ## Cross-squad PMS contract (M1)
 
@@ -131,7 +133,7 @@ The full rules are in the integration matrix. In short:
 
 ## Published contract and design differences
 
-This table compares the published contract at `33a8a90` with the [CP design in PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) records the payment decision in the integration matrix. [Contract issue #1](https://github.com/ISYS3462-Group10HN/customer/issues/1) tracks the wire changes.
+This table compares the published contract at `33a8a90` with the [CP design in PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Squad10HN/api-contract/pull/3) records the payment decision in the integration matrix. [Contract issue #1](https://github.com/ISYS3462-Squad10HN/customer/issues/1) tracks the wire changes.
 
 | # | Topic | Contract `33a8a90` | CP design | Interface difference |
 |---|---|---|---|---|
@@ -161,3 +163,5 @@ npx @asyncapi/cli validate "API contracts/customer-provider.asyncapi.yaml"
 ```
 
 Run these from a clone of `api-contract`. Redocly reports two expected warnings: there is no licence field, and the SSO redirect returns 302.
+
+For current revisions, owner boundaries and replay steps, see [M2 partner acceptance](M2-Partner-Acceptance.md).

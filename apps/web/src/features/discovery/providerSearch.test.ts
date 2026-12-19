@@ -25,8 +25,7 @@ test('uses the pinned HTTP path and keeps repeated filters and the cancellation 
       Response.json({ items: [match], nextCursor: null, hasMore: false }),
     );
   vi.stubGlobal('fetch', request);
-  const query =
-    'city=Tokyo&country=JP&cityCode=JP-TYO&amenities=FREE_WIFI&amenities=KITCHEN';
+  const query = 'city=Tokyo&amenities=FREE_WIFI&amenities=KITCHEN';
   expect(await fetchProviderSearch(query, signal)).toEqual({
     kind: 'results',
     providers: [match],
@@ -53,7 +52,7 @@ test.each([
     { items: [], nextCursor: null, hasMore: false },
     { kind: 'results', providers: [], nextCursor: null },
   ],
-  [400, { code: 'VALIDATION_FAILED' }, { kind: 'invalid', details: [] }],
+  [400, { code: 'VALIDATION_FAILED' }, { kind: 'invalid' }],
   [503, { code: 'SEARCH_UNAVAILABLE' }, { kind: 'unavailable' }],
   [
     200,
@@ -138,55 +137,38 @@ test('accepts catalogue counts without treating them as stay availability', asyn
 });
 
 test.each([
-  { ...match, city: 'Seoul', country: 'KR', cityCode: 'KR-SEL' },
-  { ...match, city: undefined },
-  { ...match, country: undefined },
-  { ...match, cityCode: undefined },
-  { ...match, offeredRoomTypes: undefined },
-  { ...match, providerId: 'legacy-prefix-id' },
+  ['JP', 'SQUAD-9', 'unavailable'],
+  ['KR', null, 'results'],
+  ['VN', null, 'unavailable'],
+  ['TH', 'SQUAD-4', 'unavailable'],
+  ['FR', 'SQUAD-4', 'results'],
+  ['DE', 'SQUAD-10', 'unavailable'],
+  ['US', 'SQUAD-4', 'unavailable'],
 ])(
-  'rejects a provider outside the requested complete market',
-  async (provider) => {
+  'checks the listing owner for %s and %s',
+  async (country, sourceSquadId, expected) => {
+    const { totalAvailableRooms, ...base } = match;
+    const item = {
+      ...base,
+      country,
+      cityCode: country + '-ABC',
+      sourceSquadId,
+      stockBasis: 'CATALOGUE',
+      listedRoomCount: totalAvailableRooms,
+    };
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(
-        Response.json({
-          items: [provider],
-          nextCursor: null,
-          hasMore: false,
-        }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ items: [item], hasMore: false, nextCursor: null }),
+        ),
     );
     expect(
-      await fetchProviderSearch(
-        'city=Tokyo&country=JP&cityCode=JP-TYO',
-        new AbortController().signal,
-      ),
-    ).toEqual({ kind: 'unavailable' });
+      (await fetchProviderSearch('', new AbortController().signal)).kind,
+    ).toBe(expected);
   },
 );
-
-test('retains typed validation details so callers can distinguish cursor and location errors', async () => {
-  const details = [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }];
-  vi.stubGlobal(
-    'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        Response.json(
-          { code: 'VALIDATION_FAILED', traceId: 'trace-1', details },
-          { status: 400 },
-        ),
-      ),
-  );
-  expect(
-    await fetchProviderSearch(
-      'city=Tokyo&country=JP&cityCode=JP-TYO',
-      new AbortController().signal,
-      'stale-cursor',
-    ),
-  ).toEqual({ kind: 'invalid', details, traceId: 'trace-1' });
-});
 
 test('reports a failed connection as unavailable', async () => {
   vi.stubGlobal(
@@ -215,12 +197,14 @@ test('a filter change cancels the old continuation and starts a fresh first page
   const received = vi.fn();
   vi.stubGlobal('fetch', request);
   const stopOld = watchProviderSearch('q=old', received, 'cursor+a/=');
+  await Promise.resolve();
   stopOld();
   expect(request.mock.calls[0]?.[1].signal.aborted).toBe(true);
   const stopNew = watchProviderSearch(
     'amenities=FREE_WIFI&amenities=KITCHEN',
     received,
   );
+  await Promise.resolve();
   expect(request.mock.calls[0]?.[0]).toBe(
     '/api/providers/search?q=old&cursor=cursor%2Ba%2F%3D',
   );
@@ -245,3 +229,120 @@ test('a filter change cancels the old continuation and starts a fresh first page
   expect(received).toHaveBeenCalledOnce();
   stopNew();
 });
+
+test('a stalled request expires once and cannot replace a recovered search', async () => {
+  vi.useFakeTimers();
+  try {
+    let reply!: (r: Response) => void;
+    const request = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          reply = resolve;
+        }),
+    );
+    vi.stubGlobal('fetch', request);
+    const received = vi.fn();
+    const stop = watchProviderSearch('city=Tokyo', received);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(received).toHaveBeenCalledExactlyOnceWith({
+      kind: 'unavailable',
+      timedOut: true,
+    });
+    reply(Response.json({ items: [], nextCursor: null, hasMore: false }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(received).toHaveBeenCalledOnce();
+    stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(['bad id', '', null])(
+  'rejects a non-navigable provider ID %s',
+  async (providerId) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          items: [{ ...match, providerId }],
+          hasMore: false,
+          nextCursor: null,
+        }),
+      ),
+    );
+    expect(await fetchProviderSearch('', new AbortController().signal)).toEqual(
+      { kind: 'unavailable' },
+    );
+  },
+);
+
+test('an immediately discarded effect never sends its request', async () => {
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  watchProviderSearch('city=Tokyo', vi.fn())();
+  await Promise.resolve();
+  expect(request).not.toHaveBeenCalled();
+});
+
+test.each([
+  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL' },
+  { city: 'Kyoto' },
+  { cityCode: 'JP-OSA' },
+  { city: undefined },
+  { country: undefined },
+  { cityCode: undefined },
+  { offeredRoomTypes: undefined },
+  { offeredRoomTypes: ['INVALID'] },
+])(
+  'rejects a whole page containing an invalid market or missing room types %o',
+  async (bad) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json({
+          items: [
+            match,
+            {
+              ...match,
+              providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73071',
+              ...bad,
+            },
+          ],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      ),
+    );
+    expect(
+      await fetchProviderSearch(
+        'city=Tokyo&country=JP&cityCode=JP-TYO',
+        new AbortController().signal,
+      ),
+    ).toEqual({ kind: 'unavailable' });
+  },
+);
+
+test.each(['OTHER', undefined])(
+  'a 400 with code %s cannot reset paging from cursor details alone',
+  async (code) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            code,
+            details: [{ field: 'cursor', issue: 'ERR_INVALID_CURSOR' }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    expect(
+      await fetchProviderSearch(
+        'city=Tokyo',
+        new AbortController().signal,
+        'next',
+      ),
+    ).toEqual({ kind: 'invalid' });
+  },
+);

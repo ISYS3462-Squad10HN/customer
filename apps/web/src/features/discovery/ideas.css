@@ -1,0 +1,230 @@
+.stay-ideas {
+  padding-bottom: 3rem;
+}
+.idea-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin: 3rem 0 1.5rem;
+  color: var(--rs-color-muted);
+}
+.discovery-home .idea-heading h2 {
+  color: var(--rs-color-ink);
+  margin: 0;
+}
+.idea-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.idea-tabs button {
+  font: 600 0.91rem var(--rs-font);
+  color: var(--rs-color-brand);
+  min-height: 44px;
+  border-radius: 2rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid #bdcfca;
+  background: transparent;
+  cursor: pointer;
+}
+.idea-tabs button:hover {
+  background: #e2f0ea;
+}
+.idea-tabs button[aria-pressed='true'] {
+  background: var(--rs-color-brand);
+  color: white;
+  border-color: var(--rs-color-brand);
+}
+.idea-scene {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.35rem;
+  background: #173c38;
+  color: white;
+  display: grid;
+  align-items: center;
+  min-height: 21rem;
+}
+.idea-scene img,
+.idea-scene::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+.idea-scene::before {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(90deg, #072829fa, #092a2ae0 34%, #0a262524 80%);
+}
+.idea-scene > div {
+  padding: clamp(1.4rem, 4vw, 3.4rem);
+  max-width: 24rem;
+}
+.idea-scene h3 {
+  font: 400 clamp(2.5rem, 4vw, 3.7rem)/1.02 var(--display);
+  margin: 0;
+  text-wrap: balance;
+}
+.idea-scene p {
+  margin: 1rem 0 1.65rem;
+  text-wrap: pretty;
+}
+.idea-scene button span {
+  margin-left: 0.7rem;
+}
+.room-ideas {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.room-ideas button {
+  --paper: #e2ede5;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.4rem 0.5rem;
+  cursor: pointer;
+  padding: 1.5rem;
+  border: none;
+  text-align: left;
+  color: #174842;
+  background: var(--paper);
+  border-radius: 1.2rem;
+  font: 400 clamp(1.7rem, 2.5vw, 2.2rem)/1.05 var(--display);
+  isolation: isolate;
+  overflow: hidden;
+}
+.room-ideas button:nth-child(2) {
+  --paper: #f6e7d6;
+  color: #653d27;
+}
+.room-ideas button:nth-child(3) {
+  --paper: #e0eaf2;
+  color: #284966;
+}
+.room-ideas svg {
+  grid-column: 1/-1;
+  justify-self: center;
+  width: 60%;
+  max-width: 12rem;
+}
+.room-ideas .city-arrow {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-color: currentColor;
+}
+.discovery-cities button::after,
+.room-ideas button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at 90% 87%,
+    #167d71ed 0%,
+    #063831ad 40%,
+    transparent 78%
+  );
+}
+.room-ideas button::after {
+  background: radial-gradient(ellipse at 90% 87%, #ffffffee, transparent 80%);
+}
+:is(.discovery-cities, .room-ideas) button:is(:hover, :focus-visible)::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.discovery-cities, .room-ideas) button::after {
+    transform: scale(0.2);
+    transform-origin: 90% 87%;
+    transition:
+      opacity 0.45s,
+      transform 0.68s var(--ease);
+  }
+  :is(.discovery-cities, .room-ideas) button:is(:hover, :focus-visible)::after {
+    transform: scale(1.24);
+  }
+  .room-ideas svg {
+    transition: transform 0.55s var(--ease);
+  }
+  .room-ideas button:is(:hover, :focus-visible) svg {
+    transform: translateY(-5px) scale(1.05);
+  }
+  .idea-scene img {
+    animation: arrival 0.65s var(--ease);
+  }
+  .idea-scene > div {
+    animation: unfold 0.42s var(--ease);
+  }
+  .discovery-home .discovery-hero h1 em {
+    animation: none;
+  }
+  .hero-word > span {
+    display: inline-block;
+    animation: ink-rise 0.86s var(--ease) both;
+  }
+  .hero-word:nth-child(2) > span {
+    animation-delay: 0.11s;
+  }
+  .hero-word:nth-child(3) > span {
+    animation-delay: 0.2s;
+  }
+  .hero-word:nth-child(4) > span {
+    animation-delay: 0.29s;
+  }
+}
+@keyframes ink-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.36em) rotate(3deg);
+    filter: blur(6px);
+    clip-path: inset(0 -20% 100%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+    clip-path: inset(-24%);
+  }
+}
+@media (max-width: 48rem) {
+  .room-ideas {
+    grid-template-columns: 1fr;
+    gap: 0.8rem;
+  }
+  .room-ideas button {
+    grid-template-columns: 24% 1fr auto;
+    padding: 1rem;
+    gap: 0.8rem;
+  }
+  .room-ideas svg {
+    grid-column: auto;
+    width: 100%;
+  }
+  .idea-tabs button {
+    font-size: 0.85rem;
+    padding: 0.4rem 0.75rem;
+  }
+  .idea-scene {
+    align-items: end;
+    min-height: 24rem;
+  }
+  .idea-scene::before {
+    background: linear-gradient(
+      0deg,
+      #041b21fa,
+      #05282cd9 45%,
+      transparent 100%
+    );
+  }
+  .idea-heading {
+    margin-top: 2rem;
+  }
+}

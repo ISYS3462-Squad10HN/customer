@@ -1,6 +1,7 @@
 package io.roomscanner.customer.discovery.fixtures;
 
-import io.roomscanner.customer.discovery.adapters.in.web.SearchQueryMapper;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -33,6 +34,10 @@ record FixtureMarkets(String code, String city, int basePrice) {
     return Map.copyOf(entries);
   }
 
+  static java.util.Collection<FixtureMarkets> all() {
+    return MARKETS.values();
+  }
+
   static FixtureMarkets get(String code) {
     return code == null ? null : MARKETS.get(code);
   }
@@ -41,11 +46,11 @@ record FixtureMarkets(String code, String city, int basePrice) {
     if (query.cityCode() != null) {
       var market = get(query.cityCode());
       if (market != null && market.matches(query)) return market;
-      throw SearchQueryMapper.invalidLocation("cityCode");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     var choices =
         MARKETS.values().stream().filter(market -> market.matches(query)).limit(2).toList();
-    if (choices.size() != 1) throw SearchQueryMapper.invalidLocation("city");
+    if (choices.size() != 1) throw new InvalidSelection(Reason.LOCATION);
     return choices.getFirst();
   }
 

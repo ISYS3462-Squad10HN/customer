@@ -2,6 +2,8 @@ package io.roomscanner.customer.discovery.adapters.in.web;
 
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
@@ -54,30 +56,29 @@ public final class SearchQueryMapper {
             integer(params, "adults", 1, 30),
             integer(params, "children", 0, 30));
     String cursor = one(params, "cursor");
+    var query =
+        map(
+            one(params, "city"),
+            one(params, "country"),
+            one(params, "cityCode"),
+            one(params, "q"),
+            params.get("categories"),
+            params.get("roomTypes"),
+            params.get("amenities"),
+            integer(params, "limit", 1, 50),
+            stay,
+            cursor);
+    // Restarting pagination can only help once the other search criteria are valid.
     if (cursor != null && (cursor.isBlank() || cursor.length() > 1024)) {
-      throw invalidCursor();
+      throw new InvalidSelection(Reason.CURSOR);
     }
-    return map(
-        one(params, "city"),
-        one(params, "country"),
-        one(params, "cityCode"),
-        one(params, "q"),
-        params.get("categories"),
-        params.get("roomTypes"),
-        params.get("amenities"),
-        integer(params, "limit", 1, 50),
-        stay,
-        cursor);
+    return query;
   }
 
   private static String one(MultiValueMap<String, String> params, String name) {
     var values = params.get(name);
     if (values == null) return null;
-    if (values.size() != 1) {
-      if (name.equals("cursor")) throw invalidCursor();
-      if (Set.of("city", "country", "cityCode").contains(name)) throw invalidLocation(name);
-      throw new IllegalArgumentException("Repeated " + name);
-    }
+    if (values.size() != 1) throw new IllegalArgumentException("Repeated " + name);
     return values.getFirst();
   }
 
@@ -102,14 +103,14 @@ public final class SearchQueryMapper {
       Stay stay,
       String cursor) {
     if (city == null || city.isBlank() || city.length() > 100) {
-      throw invalidLocation("city");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     if (country == null || !country.matches("[A-Z]{2}")) {
-      throw invalidLocation("country");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     if (cityCode != null
         && (!cityCode.matches("[A-Z]{2}-[A-Z]{3}") || !cityCode.startsWith(country + "-"))) {
-      throw invalidLocation("cityCode");
+      throw new InvalidSelection(Reason.LOCATION);
     }
     if (q != null && q.length() > 100) {
       throw new IllegalArgumentException("Invalid q");
@@ -144,32 +145,5 @@ public final class SearchQueryMapper {
       result.add(Enum.valueOf(type, value));
     }
     return result;
-  }
-
-  public static InvalidSearchParameter invalidCursor() {
-    return new InvalidSearchParameter("cursor", "ERR_INVALID_CURSOR");
-  }
-
-  public static InvalidSearchParameter invalidLocation(String field) {
-    return new InvalidSearchParameter(field, "ERR_INVALID_LOCATION");
-  }
-
-  public static final class InvalidSearchParameter extends IllegalArgumentException {
-    private final String field;
-    private final String issue;
-
-    public InvalidSearchParameter(String field, String issue) {
-      super("Invalid " + field);
-      this.field = field;
-      this.issue = issue;
-    }
-
-    public String field() {
-      return field;
-    }
-
-    public String issue() {
-      return issue;
-    }
   }
 }

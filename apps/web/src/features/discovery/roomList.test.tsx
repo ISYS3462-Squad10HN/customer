@@ -21,19 +21,18 @@ const stay = {
   adults: 3,
   children: 0,
 };
-const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=2&adults=3&children=0`;
+const apiUrl = `/api${path}?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-01-15&roomQuantity=2`;
 const criteria = parseRoomListHref(providerRoomsHref(id, stay)!)!.criteria;
 const room: Room = {
   roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
-  branchId: '01a1f640-bc00-7b4d-8541-4c11297f4950',
-  roomName: 'Double Room',
   images: [],
+  discountPolicy: null,
+  roomName: 'Double Room',
   roomType: 'DOUBLE_BED',
   pricePerNight: 58,
   stockBasis: 'STAY_AVAILABILITY',
   availableQuantity: 4,
   amenities: ['FREE_WIFI'],
-  discountPolicy: null,
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -64,7 +63,7 @@ test('a direct link can open with just the provider and market', () => {
   const selection = parseRoomListHref(href)!;
   expect(selection.criteria.checkInDate).toBeUndefined();
   expect(roomListApiUrl(id, selection.criteria)).toBe(
-    `/api${path}?cityCode=JP-TYO&adults=1&children=1`,
+    `/api${path}?cityCode=JP-TYO`,
   );
   expect(
     renderToStaticMarkup(<ProviderRoomsPage href={href} navigate={vi.fn()} />),
@@ -89,6 +88,7 @@ test.each([
 test('passes the allowed lookup query and verifies the provider in the response', async () => {
   const payload = {
     providerId: id,
+    category: 'HOTEL',
     providerName: 'Tokyo B Hotel',
     rooms: [room],
   };
@@ -112,50 +112,81 @@ test('passes the allowed lookup query and verifies the provider in the response'
   });
 });
 
-test.each([
-  ['mixed stock', [{ ...room, listedQuantity: 4 }]],
-  ['duplicate IDs', [room, { ...room }]],
-  [
-    'conflicting branch addresses',
-    [
-      { ...room, branchAddress: 'Tokyo 1-1' },
-      { ...room, roomId: otherId, branchAddress: 'Tokyo 2-2' },
-    ],
-  ],
-  [
-    'partially withheld branch address',
-    [room, { ...room, roomId: otherId, branchAddress: 'Tokyo 1-1' }],
-  ],
-  ['blank branch address', [{ ...room, branchAddress: '  ' }]],
-  ['missing branch ID', [{ ...room, branchId: undefined }]],
-  ['missing room images', [{ ...room, images: undefined }]],
-  ['missing discount policy field', [{ ...room, discountPolicy: undefined }]],
-  [
-    'invalid discount policy',
-    [
-      {
-        ...room,
-        discountPolicy: {
-          policyId: 'premium',
-          packageName: 'Premium stay',
-          discountPercentage: 101,
-          eligibleMembership: 'PREMIUM',
-        },
-      },
-    ],
-  ],
-])('rejects a room page with %s before display', async (_reason, rooms) => {
+test('accepts only catalogue stock for an undated room list', async () => {
+  const { availableQuantity: listedQuantity, ...metadata } = room;
+  const listedRoom = { ...metadata, stockBasis: 'CATALOGUE', listedQuantity };
+  const payload = {
+    providerId: id,
+    category: 'HOTEL',
+    providerName: 'Tokyo B Hotel',
+  };
   vi.stubGlobal(
     'fetch',
     vi
       .fn()
-      .mockResolvedValue(
-        Response.json({ providerId: id, providerName: 'Tokyo B Hotel', rooms }),
+      .mockResolvedValueOnce(Response.json({ ...payload, rooms: [room] }))
+      .mockResolvedValueOnce(
+        Response.json({ ...payload, rooms: [listedRoom] }),
       ),
   );
-  await expect(
-    fetchRoomList(apiUrl, id, new AbortController().signal),
-  ).resolves.toEqual({ kind: 'unavailable' });
+  const url = roomListApiUrl(id, { cityCode: 'JP-TYO' });
+  const signal = new AbortController().signal;
+  await expect(fetchRoomList(url, id, signal)).resolves.toEqual({
+    kind: 'unavailable',
+  });
+  await expect(fetchRoomList(url, id, signal)).resolves.toEqual({
+    kind: 'results',
+    providerName: payload.providerName,
+    rooms: [listedRoom],
+  });
+});
+
+const branched = { ...room, branchId: otherId };
+const sibling = { ...branched, roomId: id };
+const publicAddress = '2-3-1 Asakusa, Tokyo';
+
+test.each([
+  [
+    'same public address',
+    [
+      { ...branched, branchAddress: publicAddress },
+      { ...sibling, branchAddress: publicAddress },
+    ],
+    'results',
+  ],
+  ['same withheld address', [branched, sibling], 'results'],
+  [
+    'distinct legacy rooms',
+    [room, { ...room, roomId: id, branchAddress: publicAddress }],
+    'results',
+  ],
+  [
+    'one public and one withheld',
+    [{ ...branched, branchAddress: publicAddress }, sibling],
+    'unavailable',
+  ],
+  [
+    'one withheld and one public',
+    [branched, { ...sibling, branchAddress: publicAddress }],
+    'unavailable',
+  ],
+  ['explicit null', [{ ...room, branchAddress: null }], 'unavailable'],
+  ['blank address', [{ ...room, branchAddress: '  ' }], 'unavailable'],
+] as const)('validates branch addresses: %s', async (_name, rooms, kind) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        providerId: id,
+        category: 'HOTEL',
+        providerName: 'Tokyo B Hotel',
+        rooms,
+      }),
+    ),
+  );
+  const outcome = await fetchRoomList(apiUrl, id, new AbortController().signal);
+  expect(outcome.kind).toBe(kind);
+  if (outcome.kind === 'results') expect(outcome.rooms).toEqual(rooms);
 });
 
 test.each([
@@ -194,6 +225,7 @@ test('delivers the current lookup and discards a reply after leaving its room li
   const response = () =>
     Response.json({
       providerId: id,
+      category: 'HOTEL',
       providerName: 'Tokyo B Hotel',
       rooms: [room],
     });
@@ -217,6 +249,7 @@ test('delivers the current lookup and discards a reply after leaving its room li
 
   const ignored = vi.fn();
   const stop = watchRoomList(apiUrl, id, ignored);
+  await Promise.resolve();
   const signal = fetch.mock.calls[1]?.[1].signal as AbortSignal;
   stop();
   expect(signal.aborted).toBe(true);
@@ -242,14 +275,7 @@ test('renders empty, stay availability and catalogue stock separately', () => {
     );
   expect(render([])).toContain('No rooms available for this stay.');
   const listed = {
-    roomId: room.roomId,
-    branchId: room.branchId,
-    roomName: room.roomName,
-    images: room.images,
-    roomType: room.roomType,
-    pricePerNight: room.pricePerNight,
-    amenities: room.amenities,
-    discountPolicy: null,
+    ...room,
     stockBasis: 'CATALOGUE',
     listedQuantity: 4,
   } as const;
@@ -257,7 +283,60 @@ test('renders empty, stay availability and catalogue stock separately', () => {
   expect(match).toContain('Available for this stay: 4');
   expect(match).toContain('aria-label="View details for Double Room"');
   expect(match).toContain(
-    `href="${path}/${room.roomId}?branchId=${room.branchId}&amp;cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"`,
+    `href="${path}/${room.roomId}?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=2&amp;adults=3&amp;children=0"`,
   );
   expect(render([listed])).toContain('Listed rooms: 4');
+});
+
+test('repeated room IDs cannot turn into two bookable results', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        providerId: id,
+        category: 'HOTEL',
+        providerName: 'Tokyo B Hotel',
+        rooms: [room, { ...room, roomId: room.roomId.toUpperCase() }],
+      }),
+    ),
+  );
+  expect(await fetchRoomList(apiUrl, id, new AbortController().signal)).toEqual(
+    { kind: 'unavailable' },
+  );
+});
+
+test.each([
+  { category: undefined },
+  { category: 'bad' },
+  { rooms: [{ ...room, listedQuantity: 3 }] },
+  { rooms: [room, { ...room, roomId: otherId, pricePerNight: 12.345 }] },
+])('rejects inconsistent list metadata %o', async (bad) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        providerId: id,
+        providerName: 'Tokyo B Hotel',
+        category: 'HOTEL',
+        rooms: [room],
+        ...bad,
+      }),
+    ),
+  );
+  expect(
+    (await fetchRoomList(apiUrl, id, new AbortController().signal)).kind,
+  ).toBe('unavailable');
+});
+test('the list link keeps submitted filters on reload', () => {
+  const href = providerRoomsHref(id, {
+    ...stay,
+    q: 'A & B',
+    categories: ['HOTEL', 'RESORT'],
+  })!;
+  const parsed = parseRoomListHref(href)!;
+  expect(parsed.criteria).toMatchObject({
+    q: 'A & B',
+    categories: ['HOTEL', 'RESORT'],
+  });
+  expect(roomListApiUrl(id, parsed.criteria)).toBe(apiUrl);
 });

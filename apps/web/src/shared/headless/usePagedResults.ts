@@ -32,7 +32,7 @@ export function appendPage<T>(
   return [...rows.values()];
 }
 
-type Options<T, Q extends string, E extends string> = {
+type Options<T, Q extends string, E> = {
   source: unknown;
   query: Q;
   memory?: Memory<T, Q>;
@@ -43,7 +43,7 @@ type Options<T, Q extends string, E extends string> = {
 };
 
 // A request captures the feature loader for one source, query and session.
-export function usePagedResults<T, Q extends string, E extends string>(
+export function usePagedResults<T, Q extends string, E>(
   options: Options<T, Q, E>,
 ) {
   const { source, query, memory } = options;

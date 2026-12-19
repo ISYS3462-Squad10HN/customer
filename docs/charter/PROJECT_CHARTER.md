@@ -29,7 +29,7 @@ Integration: Kafka request/reply (INT-U01…U03) for applicable exchanges. Each 
 ## 4. Milestones and schedule
 | Date | Milestone / checkpoint |
 |---|---|
-| 2026-11-20 18:00 | API contract deadline. The baseline [merged at 17:59 ICT](https://github.com/ISYS3462-Group10HN/api-contract/pull/1). |
+| 2026-11-20 18:00 | API contract deadline. The baseline [merged at 17:59 ICT](https://github.com/ISYS3462-Squad10HN/api-contract/pull/1). |
 | weekly | ≥2 stand-ups; sprint reviews/retrospectives (TW-S04/S05) |
 | 2026-12-02 | Internal target for integrated report and contract review |
 | 2026-12-04 18:00 | **Milestone 1** — design report, data model, C4 diagrams, charter, contribution declaration |

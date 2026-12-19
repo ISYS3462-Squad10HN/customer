@@ -10,7 +10,7 @@ Import `stay.css` alongside the base `styles.css` and put `rs-stay` on the page 
 
 ## RoomScanner graphics
 
-Run `npm run dev` in `apps/web` and open `/examples/graphics/` for the [logo comparison and examples](../../examples/graphics/). The previous PNG stays in the gallery for comparison.
+Run `npm run dev` in `apps/web` and open `/examples/graphics/` for the [logo comparison and examples](../../../examples/graphics/). The previous PNG stays in the gallery for comparison.
 
 - Use the [standalone mark or horizontal wordmark](../../../public/brand/) at the original aspect ratio. The suffix describes the background. Use `-light` on white and `-dark` on deep teal. The SVG paths include the lettering and need no font. Use the mark at 16px for the tab and the wordmark at 32px for the header.
 - The Home link supplies the accessible name `RoomScanner home`. Leave its image alt empty and keep the visible keyboard outline and 44px minimum target. Forced colors use live text.
@@ -29,4 +29,4 @@ Run `npm run dev` in `apps/web` and open `/examples/graphics/` for the [logo com
 
 For `empty`, explain how to change the search. For `error`, describe what failed and offer a safe action. Keep payment recovery with Commerce.
 
-Use [FooterCoast](./FooterCoast.tsx) on dark surfaces. Set a responsive width and automatic height. The [gallery CSS](../../examples/graphics/gallery.css) moves the boat on hover only inside `prefers-reduced-motion: no-preference`. Keep both transform and transition inside that query so reduced motion leaves the entire scene still.
+Use [FooterCoast](./FooterCoast.tsx) on dark surfaces. Set a responsive width and automatic height. The [gallery CSS](../../../examples/graphics/gallery.css) moves the boat on hover only inside `prefers-reduced-motion: no-preference`. Keep both transform and transition inside that query so reduced motion leaves the entire scene still.
