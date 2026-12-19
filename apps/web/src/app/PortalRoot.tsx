@@ -33,19 +33,32 @@ export function PortalRoot() {
   const { account } = membership;
   const ready = account.status === 'ready';
   const until = ready ? account.membership.validUntil : null;
-  const now = useMembershipTime(Date.parse(until ?? ''));
+  const start =
+    ready &&
+    account.membership.tier === 'PREMIUM' &&
+    account.membership.status === 'ACTIVE'
+      ? Date.parse(account.membership.startedAt ?? '')
+      : 0;
+  const now = useMembershipTime(Date.parse(until ?? ''), start);
+  const waiting = now < start;
   const login: Session =
     session.status === 'signed-in' && key
       ? {
           ...session,
           sessionKey: key,
           bookings,
-          membership,
+          membership: waiting
+            ? { ...membership, account: { status: 'loading' } }
+            : membership,
           premium:
             ready &&
             membershipView(account.membership, now)?.allowsEvents === true,
           premiumUntil: until,
-          membershipCheck: ready ? undefined : account.status,
+          membershipCheck: waiting
+            ? 'loading'
+            : ready
+              ? undefined
+              : account.status,
         }
       : session.status === 'signed-in'
         ? { status: 'signed-out' }

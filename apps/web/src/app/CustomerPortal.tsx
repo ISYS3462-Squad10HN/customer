@@ -135,13 +135,25 @@ function MembershipPage() {
 
 function Inbox() {
   const login = useContext(LoginContext);
-  if (login?.membershipCheck) return <MembershipPage />;
   return (
     <div className="rs-stay">
       <div className="rs-stay-heading">
         <h1>Inbox</h1>
       </div>
-      {!login?.premium ? (
+      {login?.membershipCheck === 'loading' ? (
+        <p role="status">Checking membership…</p>
+      ) : login?.membershipCheck === 'unavailable' ? (
+        <div>
+          <p role="status">We couldn’t load your membership.</p>
+          <button
+            type="button"
+            className="rs-button"
+            onClick={login.membership?.refresh}
+          >
+            Check membership status
+          </button>
+        </div>
+      ) : !login?.premium ? (
         <p role="status">
           {!login?.admin && 'Standard membership. '}Event suggestions are
           available with{' '}

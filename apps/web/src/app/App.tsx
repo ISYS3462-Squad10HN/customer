@@ -176,7 +176,13 @@ function RouteContent({
   if (access === 'membership-check') {
     const Membership = pages?.premium;
     return Membership ? (
-      <Membership href={href} navigate={navigate} requestFocus={requestFocus} />
+      <PortalNotice title={route.title}>
+        <Membership
+          href={href}
+          navigate={navigate}
+          requestFocus={requestFocus}
+        />
+      </PortalNotice>
     ) : (
       <PortalNotice title={route.title}>
         <p role="status">Membership could not be verified.</p>
@@ -244,6 +250,12 @@ function RouteContent({
   }
 
   const Page = pages?.[route.id];
+  if (route.id === 'premium' && Page)
+    return (
+      <PortalNotice title={route.title}>
+        <Page href={href} navigate={navigate} requestFocus={requestFocus} />
+      </PortalNotice>
+    );
   if (route.id === 'privacy') return <PrivacyPolicy />;
   if (route.id === 'terms') return <TermsOfService />;
   if (Page)

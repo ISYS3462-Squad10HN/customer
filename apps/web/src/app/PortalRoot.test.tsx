@@ -163,8 +163,70 @@ test.each(['2096-02-29T12:00:00Z', '2099-04-30T23:30:00-03:00'])(
     expect(host.textContent).toContain('Premium valid until');
   },
 );
+test('CP-SUB-S02: wait for the local start without granting early or retrying Commerce', async () => {
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    send.mockResolvedValueOnce(
+      Response.json({
+        ...member,
+        startedAt: new Date(now + 60000).toISOString(),
+        validUntil: new Date(now + 120000).toISOString(),
+      }),
+    );
+    await openMembership();
+    expect(host.querySelector('main h1')?.textContent).toBe(
+      'Premium membership',
+    );
+    expect(host.textContent).toContain('Checking membership');
+    await act(async () => {
+      vi.advanceTimersByTime(59999);
+    });
+    expect(host.textContent).not.toContain('Premium valid until');
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(host.textContent).toContain('Premium valid until');
+    await act(async () => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(host.textContent).toContain('Premium ended');
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+test.each([
+  ['/inbox', 'Inbox'],
+  ['/events/favourites', 'Favourites'],
+])(
+  'preserve the heading on %s during a membership outage',
+  async (path, title) => {
+    history.replaceState(null, '', path);
+    portalSession.signIn(customer('a'));
+    await act(async () => root.render(<PortalRoot />));
+    expect(host.querySelectorAll('main h1')).toHaveLength(1);
+    expect(host.querySelector('main h1')?.textContent).toBe(title);
+    expect(host.textContent).toContain('couldn’t load your membership');
+  },
+);
+test('Inbox retries only the membership check without exposing checkout', async () => {
+  history.replaceState(null, '', '/inbox');
+  portalSession.signIn(customer('a'));
+  await act(async () => root.render(<PortalRoot />));
+  expect(host.querySelector('.premium-membership')).toBeNull();
+  send.mockResolvedValueOnce(Response.json(standard));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('main button')!.click(),
+  );
+  expect(host.querySelector('main h1')?.textContent).toBe('Inbox');
+  expect(host.textContent).toContain('Standard membership');
+});
 test.each([
   null,
+  { ...member, validUntil: '2099-01-01T24:00:00Z' },
+  { ...member, validUntil: '2099-01-01T23:60:00Z' },
+  { ...member, validUntil: '2099-01-01T23:59:60Z' },
   { ...member, validUntil: '2099-02-29T00:00:00Z' },
   { ...member, validUntil: '2099-04-31T00:00:00Z' },
   { ...member, startedAt: '2025-02-29T00:30:00+07:00' },
