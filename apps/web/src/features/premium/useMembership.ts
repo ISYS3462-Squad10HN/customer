@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { membershipView, type Membership } from './membership';
+import type { Membership } from './membership';
 
 type Account =
   | { status: 'loading' | 'unavailable' }
@@ -9,7 +9,7 @@ function instant(value: unknown) {
   if (value === null) return true;
   if (
     typeof value !== 'string' ||
-    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
       value,
     )
   )
@@ -35,7 +35,13 @@ function parse(value: unknown): Account {
     instant(value.validUntil)
   ) {
     const membership = value as Membership;
-    if (membershipView(membership, Date.now()))
+    if (
+      (membership.status === 'ACTIVE' || membership.status === 'EXPIRED') &&
+      (membership.tier === 'STANDARD' ||
+        (membership.tier === 'PREMIUM' &&
+          Date.parse(membership.startedAt ?? '') <
+            Date.parse(membership.validUntil ?? '')))
+    )
       return { status: 'ready', membership };
   }
   return { status: 'unavailable' };
