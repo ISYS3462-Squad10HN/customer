@@ -63,14 +63,20 @@ function DemoSignIn() {
       <div className="purchase-actions" aria-busy={busy}>
         <button
           className="rs-button rs-button--primary"
+          disabled={busy}
           onClick={() => switchAccount('a')}
         >
           Sign in as guest A
         </button>
-        <button className="rs-button" onClick={() => switchAccount('b')}>
+        <button
+          className="rs-button"
+          disabled={busy}
+          onClick={() => switchAccount('b')}
+        >
           Sign in as guest B
         </button>
       </div>
+      {busy && <p role="status">Signing in…</p>}
       {error && <p role="alert">{error}</p>}
     </section>
   );

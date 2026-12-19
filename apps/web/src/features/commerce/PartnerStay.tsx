@@ -74,6 +74,7 @@ const link = (id: string) => '/trips?partner=' + id;
 const total = (order: Order) =>
   formatBookingMoney(order.currency, order.amountMinor);
 const path = 'demo/partner';
+const partyLabels = { adults: 'Adults', children: 'Children', rooms: 'Rooms' };
 const room = {
   providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
   roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994',
@@ -165,7 +166,7 @@ export function PartnerStay() {
           <div className="partner-party">
             {(['adults', 'children', 'rooms'] as const).map((name) => (
               <label key={name}>
-                {name}
+                {partyLabels[name]}
                 <input
                   className="rs-field"
                   type="number"
@@ -219,7 +220,12 @@ export function PartnerHistory() {
       </div>
       {busy && <p role="status">Loading stays…</p>}
       {error && <p role="alert">{error}</p>}
-      {orders?.length === 0 && <p>No partner stays yet.</p>}
+      {orders?.length === 0 && (
+        <p>
+          No partner stays yet.{' '}
+          <a href="/checkout?partner=hanoi">Get an owner quote in Hanoi</a>
+        </p>
+      )}
       {orders?.map((order) => (
         <a
           className="partner-row"
@@ -436,7 +442,7 @@ export function PartnerOrder({ id }: { id: string }) {
                     Keep stay
                   </button>
                   <button
-                    className="rs-button"
+                    className="rs-button rs-button--danger"
                     disabled={disabled}
                     onClick={() => act('CANCEL')}
                   >

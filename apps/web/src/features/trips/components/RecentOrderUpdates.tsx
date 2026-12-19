@@ -54,7 +54,7 @@ export function RecentOrderUpdates({
         (value.length ? (
           <TripList bookings={value} onOpen={onOpen} />
         ) : (
-          <p>No recent order updates.</p>
+          <p role="status">No recent order updates.</p>
         ))}
     </section>
   );

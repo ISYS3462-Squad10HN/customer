@@ -172,3 +172,57 @@ test('locks regional events at the exact validity boundary', () => {
   expect(markup).toContain('Regional events require active Premium.');
   expect(markup).toContain('type="button">Buy Premium</button>');
 });
+
+test('announces an unavailable membership as an alert that explains the disabled purchase', () => {
+  const markup = renderMembership({ account: { status: 'unavailable' } });
+
+  expect(markup).toMatch(/role="alert"[^>]*>We couldn’t load your membership/);
+  expect(markup).toContain('Check membership status');
+  expect(markup).not.toMatch(/disabled=""[^>]*>Check membership status/);
+});
+
+test.each(['declined', 'unavailable', 'storage-error'] as const)(
+  'announces the %s checkout failure as an alert',
+  (checkout) => {
+    const markup = renderMembership({ checkout });
+
+    expect(markup).toMatch(/role="alert"/);
+  },
+);
+
+test('does not alert for an idle or pending checkout', () => {
+  expect(renderMembership({ checkout: 'idle' })).not.toContain('role="alert"');
+  expect(renderMembership({ checkout: 'pending' })).not.toContain(
+    'role="alert"',
+  );
+});
+
+test('explains why purchase and status checks are disabled while offline', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  try {
+    act(() => {
+      root.render(
+        <PremiumMembership
+          account={{ status: 'ready', membership: standard }}
+          checkout="unavailable"
+          now={now}
+          onStartCheckout={vi.fn()}
+          onRecoverCheckout={vi.fn()}
+          onRefreshMembership={vi.fn()}
+        />,
+      );
+    });
+    const buttons = Array.from(container.querySelectorAll('button'));
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.every((button) => button.disabled)).toBe(true);
+    expect(container.textContent).toContain('You’re offline');
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

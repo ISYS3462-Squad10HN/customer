@@ -50,7 +50,7 @@ test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)(
     const markup = renderToStaticMarkup(
       <ReadStatus error={error} retry={vi.fn()} />,
     );
-    expect(markup).toContain('role="status"');
+    expect(markup).toContain('role="alert"');
     if (error === 'unauthorized' || error === 'not-found')
       expect(markup).not.toContain('>Retry<');
     else expect(markup).toContain('>Retry<');
