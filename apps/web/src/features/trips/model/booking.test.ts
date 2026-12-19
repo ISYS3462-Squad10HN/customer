@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { formatBookingMoney } from './bookingMoney';
 import { bookingLabels, paymentLabels, reviewStatus } from './bookingStatus';
 import { bookingStatuses, paymentStatuses } from './booking.types';
-import { decodeBooking } from '../services/bookingService';
+import { BookingReadError, decodeBooking } from '../services/bookingService';
 
 const example = {
   bookingId: '019af234-5100-7000-8d00-000000000002',
@@ -78,7 +78,7 @@ test('rejects a currency code containing a trailing newline', () => {
   expect(() => formatBookingMoney('USD\n', 100)).toThrow(RangeError);
 });
 
-test('keeps the local order and price through a lost booking acknowledgement', () => {
+test('decodes captured recovery states without changing the quoted order and price', () => {
   const pending = decodeBooking(example);
   for (const status of ['RECONCILING_DISPATCH', 'AWAITING_PROVIDER']) {
     const paid = decodeBooking({
@@ -96,5 +96,5 @@ test('keeps the local order and price through a lost booking acknowledgement', (
   }
   expect(() =>
     decodeBooking({ ...example, status: 'RECONCILING_DISPATCH' }),
-  ).toThrow();
+  ).toThrow(BookingReadError);
 });
