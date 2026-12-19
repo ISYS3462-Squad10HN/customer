@@ -45,6 +45,7 @@ class LocalSignInServiceTest {
   List<String> activationTokens;
   boolean directoryDown;
   boolean shardDown;
+  Runnable whileVerifying;
   LocalRegistrationService registration;
   LocalSignInService signIn;
 
@@ -89,6 +90,11 @@ class LocalSignInServiceTest {
                     },
             (raw, hash) -> {
               verified.add(hash);
+              if (whileVerifying != null && hash.equals("h:" + raw)) {
+                Runnable overlap = whileVerifying;
+                whileVerifying = null;
+                overlap.run();
+              }
               return hash.equals("h:" + raw);
             },
             () -> "decoy-hash",
@@ -253,9 +259,33 @@ class LocalSignInServiceTest {
   }
 
   @Test
-  void aFailedClearAfterSuccessStillSignsIn() {
+  void aLockThatStartsWhileTheRightPasswordIsVerifiedStillRefusesIt() {
     registerActive("a@example.com", "111", "JP");
-    attempts.failClear = true;
+    // The overlapping failures finish after the first lock check and before the final one.
+    whileVerifying =
+        () -> {
+          for (int i = 0; i < 5; i++) {
+            signInQuietly(SignInRequest.byPhone("+84", "111", "Wrong1!pass"));
+          }
+          clock.advance(Duration.ofSeconds(1));
+        };
+
+    var refused = assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.LOCKED);
+
+    assertThat(whileVerifying).as("the failures overlapped").isNull();
+    assertThat(refused.retryAfter()).contains(Duration.ofMinutes(15).minusSeconds(1));
+    // The refused sign-in left the lock in place.
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.LOCKED);
+    clock.advance(Duration.ofMinutes(15));
+    assertThat(signIn.signIn(SignInRequest.byEmail("a@example.com", PASSWORD))).isNotNull();
+  }
+
+  @Test
+  void anOutageOfTheFinalLockCheckIsUnavailableAndGrantsNothing() {
+    registerActive("a@example.com", "111", "JP");
+    whileVerifying = () -> attempts.down = true;
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
+    attempts.down = false;
     assertThat(signIn.signIn(SignInRequest.byEmail("a@example.com", PASSWORD))).isNotNull();
   }
 
@@ -324,7 +354,6 @@ class LocalSignInServiceTest {
     private final Map<UUID, Deque<Instant>> failures = new HashMap<>();
     private final Map<UUID, Instant> locks = new HashMap<>();
     volatile boolean down;
-    volatile boolean failClear;
 
     @Override
     public Optional<Duration> lockedFor(UUID customerId, Instant now) {
@@ -352,11 +381,12 @@ class LocalSignInServiceTest {
     }
 
     @Override
-    public void clear(UUID customerId) {
-      if (failClear) {
-        throw new IllegalStateException("synthetic clear failure");
+    public Optional<Duration> confirmSuccess(UUID customerId, Instant now) {
+      Optional<Duration> lock = lockedFor(customerId, now);
+      if (lock.isEmpty()) {
+        failures.remove(customerId);
       }
-      failures.remove(customerId);
+      return lock;
     }
 
     private void check() {

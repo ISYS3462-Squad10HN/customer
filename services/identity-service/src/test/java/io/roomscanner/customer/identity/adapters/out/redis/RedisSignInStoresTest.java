@@ -100,17 +100,57 @@ class RedisSignInStoresTest {
   }
 
   @Test
-  void failuresOlderThanTheWindowAreDroppedAndClearResetsTheCount() {
+  void failuresOlderThanTheWindowAreDroppedAndASuccessResetsTheCount() {
     UUID id = UUID.randomUUID();
     for (int i = 0; i < 4; i++) {
       attempts.recordFailure(id, NOW);
     }
     assertThat(attempts.recordFailure(id, NOW.plusSeconds(61))).isEmpty();
 
-    attempts.clear(id);
+    assertThat(attempts.confirmSuccess(id, NOW.plusSeconds(61))).isEmpty();
     for (int i = 0; i < 4; i++) {
       assertThat(attempts.recordFailure(id, NOW.plusSeconds(62))).isEmpty();
     }
+  }
+
+  @Test
+  void aSuccessThatRacesTheLockingFailureEitherResetsTheCountOrSeesTheLock() throws Exception {
+    for (int round = 0; round < 50; round++) {
+      UUID id = UUID.randomUUID();
+      for (int i = 0; i < 4; i++) {
+        attempts.recordFailure(id, NOW);
+      }
+      CountDownLatch start = new CountDownLatch(1);
+      Callable<Optional<Duration>> fifthFailure =
+          () -> {
+            start.await();
+            return attempts.recordFailure(id, NOW);
+          };
+      Callable<Optional<Duration>> success =
+          () -> {
+            start.await();
+            return attempts.confirmSuccess(id, NOW);
+          };
+      var failed = pool.submit(fifthFailure);
+      var confirmed = pool.submit(success);
+      start.countDown();
+
+      boolean locked = failed.get(30, TimeUnit.SECONDS).isPresent();
+      assertThat(confirmed.get(30, TimeUnit.SECONDS).isPresent()).isEqualTo(locked);
+      // A success never removes an active lock.
+      assertThat(attempts.lockedFor(id, NOW).isPresent()).isEqualTo(locked);
+    }
+  }
+
+  @Test
+  void aSuccessLeavesAnActiveLockInPlace() {
+    UUID id = UUID.randomUUID();
+    for (int i = 0; i < 5; i++) {
+      attempts.recordFailure(id, NOW);
+    }
+    assertThat(attempts.confirmSuccess(id, NOW).orElseThrow())
+        .isBetween(Duration.ofMinutes(14), Duration.ofMinutes(15));
+    assertThat(attempts.lockedFor(id, NOW)).isPresent();
   }
 
   @Test

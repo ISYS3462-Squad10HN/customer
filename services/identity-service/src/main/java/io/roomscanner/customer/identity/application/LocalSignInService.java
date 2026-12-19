@@ -29,7 +29,8 @@ import java.util.logging.Logger;
  *       Only the routed shard is queried, and the shard's own identifier must match, so a route
  *       never grants access.
  *   <li>Lockout: five failures within 60 seconds lock the account for 15 minutes, counted per
- *       account across email and phone. A lock blocks even the right password. It ends on its own.
+ *       account across email and phone. A lock blocks even the right password, including one that
+ *       starts while the password is being verified. It ends on its own.
  *   <li>Disclosure: an unknown identifier and a wrong password give the same answer, after the same
  *       password-hash work. Activation status is revealed only after the right password.
  *   <li>Outages: a route-cache outage falls back to the directory. A directory, shard or lockout
@@ -119,7 +120,12 @@ public final class LocalSignInService implements LocalSignIn {
       Optional<Duration> locked = guarded(() -> attempts.recordFailure(account.customerId(), now));
       throw locked.map(SignInFailure::locked).orElseGet(SignInFailure::rejected);
     }
-    clearQuietly(account);
+    // Verifying a password takes time, and concurrent failures may have locked the account since.
+    Optional<Duration> lockedMeanwhile =
+        guarded(() -> attempts.confirmSuccess(account.customerId(), clock.instant()));
+    if (lockedMeanwhile.isPresent()) {
+      throw SignInFailure.locked(lockedMeanwhile.get());
+    }
     if (!account.status().allowsPasswordLogin()) {
       throw SignInFailure.notActivated();
     }
@@ -177,15 +183,6 @@ public final class LocalSignInService implements LocalSignIn {
       cache.forget(type, key);
     } catch (RuntimeException ex) {
       LOG.log(Level.FINE, "Could not drop a stale route", ex);
-    }
-  }
-
-  private void clearQuietly(Credentials account) {
-    try {
-      attempts.clear(account.customerId());
-    } catch (RuntimeException ex) {
-      // Older failures expire on their own within the 60-second window.
-      LOG.log(Level.WARNING, "Could not clear failed sign-in attempts", ex);
     }
   }
 
