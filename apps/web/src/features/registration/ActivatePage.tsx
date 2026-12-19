@@ -8,16 +8,22 @@ import { ResendActivation } from './ResendActivation';
 import './registration.css';
 
 /**
- * Activation links are /activate#token=... . Browsers never send the part after # to a server, so
+ * Emailed links are /activate#token=... and /reset-password#token=... . Browsers never send the part after # to a server, so
  * the token stays out of access logs and Referer headers.
  */
-export function activationToken(href: string): string | null {
+export function linkToken(href: string): string | null {
   const start = href.indexOf('#');
   if (start < 0) return null;
   return new URLSearchParams(href.slice(start + 1)).get('token') || null;
 }
 
-function Result({ title, children }: { title: string; children: ReactNode }) {
+export function Result({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -111,7 +117,7 @@ function Activation({ token }: { token: string | null }) {
 }
 
 export function ActivatePage({ href }: { href: string }) {
-  const token = activationToken(href);
+  const token = linkToken(href);
   // Opening a different link in the same tab starts a fresh activation.
   return <Activation key={token ?? ''} token={token} />;
 }

@@ -23,6 +23,8 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
+import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPage';
+import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
 import { ActivatePage } from '../features/registration/ActivatePage';
 import { RegisterPage } from '../features/registration/RegisterPage';
 import { SignInPage } from '../features/sign-in/SignInPage';
@@ -165,6 +167,8 @@ const pages: PortalPages = {
   register: RegisterPage,
   activate: ActivatePage,
   signIn: SignInPage,
+  forgotPassword: ForgotPasswordPage,
+  resetPassword: ResetPasswordPage,
 };
 
 export function CustomerPortal({

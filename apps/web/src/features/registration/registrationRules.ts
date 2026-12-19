@@ -75,6 +75,22 @@ export function emailError(email: string) {
     : undefined;
 }
 
+/** CP-REG-M01, for registration and password reset. */
+export function newPasswordErrors(password: string, repeatPassword: string) {
+  const errors: Pick<FieldErrors, 'password' | 'repeatPassword'> = {};
+  if (
+    password.length > 128 ||
+    !/^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/.test(password)
+  ) {
+    errors.password =
+      'Use 8 to 128 characters with an uppercase letter, a number and a special character.';
+  }
+  if (!repeatPassword || repeatPassword !== password) {
+    errors.repeatPassword = 'Enter the same password again.';
+  }
+  return errors;
+}
+
 /**
  * Early feedback for CP-REG-S01, S04 and M01-M04. Identity repeats every check, because a direct
  * request can skip this form.
@@ -103,15 +119,8 @@ export function validateRegistration(
   if (input.passportNumber && [...input.passportNumber].length > 64) {
     errors.passportNumber = 'Use at most 64 characters, or leave this empty.';
   }
-  if (
-    input.password.length > 128 ||
-    !/^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/.test(input.password)
-  ) {
-    errors.password =
-      'Use 8 to 128 characters with an uppercase letter, a number and a special character.';
-  }
-  if (!input.repeatPassword || input.repeatPassword !== input.password) {
-    errors.repeatPassword = 'Enter the same password again.';
-  }
-  return errors;
+  return {
+    ...errors,
+    ...newPasswordErrors(input.password, input.repeatPassword),
+  };
 }

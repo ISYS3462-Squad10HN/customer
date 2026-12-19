@@ -1,0 +1,56 @@
+import {
+  createPost,
+  emailRequestOutcome,
+  fieldErrors,
+  limited,
+  readJson,
+} from '../registration/registrationApi';
+import type { Json, ResendOutcome } from '../registration/registrationApi';
+import type { FieldErrors } from '../registration/registrationRules';
+
+export type NewPassword = {
+  token: string;
+  password: string;
+  repeatPassword: string;
+};
+
+export type ResetOutcome =
+  | { kind: 'changed' | 'malformed' | 'gone' | 'unavailable' | 'unknown' }
+  | { kind: 'invalid'; errors: FieldErrors }
+  | { kind: 'limited'; retryAfter?: number };
+
+export type PasswordResetApi = {
+  request: (email: string) => Promise<ResendOutcome>;
+  confirm: (input: NewPassword) => Promise<ResetOutcome>;
+};
+
+function refusesToken(details: unknown) {
+  return (
+    Array.isArray(details) &&
+    details.some((item: Json | null) => item?.field === 'token')
+  );
+}
+
+/** Public password reset operations (#19). They carry no session and are never retried. */
+export function createPasswordResetApi(send?: typeof fetch): PasswordResetApi {
+  const post = createPost(send);
+  return {
+    async request(email) {
+      return emailRequestOutcome(
+        await post('/api/auth/password-resets', { email }),
+      );
+    },
+    async confirm(input) {
+      const response = await post('/api/auth/password-resets/confirm', input);
+      if (!response || response.status === 504) return { kind: 'unknown' };
+      if (response.status === 200) return { kind: 'changed' };
+      if (response.status === 410) return { kind: 'gone' };
+      if (response.status === 429) return limited(response);
+      if (response.status !== 400) return { kind: 'unavailable' };
+      const { details } = await readJson(response);
+      return refusesToken(details)
+        ? { kind: 'malformed' }
+        : { kind: 'invalid', errors: fieldErrors(details) };
+    },
+  };
+}

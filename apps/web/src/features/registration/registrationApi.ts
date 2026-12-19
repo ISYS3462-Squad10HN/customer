@@ -21,9 +21,9 @@ export type RegistrationApi = {
   resendActivation: (email: string) => Promise<ResendOutcome>;
 };
 
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 
-async function readJson(response: Response): Promise<Json> {
+export async function readJson(response: Response): Promise<Json> {
   try {
     const value: unknown = await response.json();
     return typeof value === 'object' && value !== null ? (value as Json) : {};
@@ -32,7 +32,7 @@ async function readJson(response: Response): Promise<Json> {
   }
 }
 
-function limited(response: Response) {
+export function limited(response: Response) {
   const seconds = Number(response.headers.get('Retry-After') ?? NaN);
   return {
     kind: 'limited' as const,
@@ -42,7 +42,7 @@ function limited(response: Response) {
   };
 }
 
-function fieldErrors(details: unknown): FieldErrors {
+export function fieldErrors(details: unknown): FieldErrors {
   const errors: FieldErrors = {};
   if (!Array.isArray(details)) return errors;
   for (const item of details as unknown[]) {
@@ -55,13 +55,12 @@ function fieldErrors(details: unknown): FieldErrors {
   return errors;
 }
 
-/** Public registration operations. They carry no session and must not be retried automatically. */
-export function createRegistrationApi(
+export function createPost(
   send: typeof fetch = (input, init) => fetch(input, init),
   timeoutMs = 20_000,
-): RegistrationApi {
+) {
   // Undefined means no answer arrived, so the request may or may not have been processed.
-  async function post(path: string, body: unknown) {
+  return async (path: string, body: unknown) => {
     try {
       return await send(path, {
         method: 'POST',
@@ -72,7 +71,25 @@ export function createRegistrationApi(
     } catch {
       return undefined;
     }
-  }
+  };
+}
+
+export async function emailRequestOutcome(
+  response: Response | undefined,
+): Promise<ResendOutcome> {
+  if (!response || response.status === 504) return { kind: 'unknown' };
+  if (response.status === 202) return { kind: 'accepted' };
+  if (response.status === 400) return { kind: 'invalid' };
+  if (response.status === 429) return limited(response);
+  return { kind: 'unavailable' };
+}
+
+/** Public registration operations. They carry no session and must not be retried automatically. */
+export function createRegistrationApi(
+  send?: typeof fetch,
+  timeoutMs?: number,
+): RegistrationApi {
+  const post = createPost(send, timeoutMs);
 
   return {
     async register(input) {
@@ -111,12 +128,9 @@ export function createRegistrationApi(
     },
 
     async resendActivation(email) {
-      const response = await post('/api/auth/activations/resend', { email });
-      if (!response || response.status === 504) return { kind: 'unknown' };
-      if (response.status === 202) return { kind: 'accepted' };
-      if (response.status === 400) return { kind: 'invalid' };
-      if (response.status === 429) return limited(response);
-      return { kind: 'unavailable' };
+      return emailRequestOutcome(
+        await post('/api/auth/activations/resend', { email }),
+      );
     },
   };
 }

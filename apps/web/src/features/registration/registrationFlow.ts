@@ -1,4 +1,8 @@
-import type { ActivationOutcome, RegistrationApi } from './registrationApi';
+import type {
+  ActivationOutcome,
+  RegistrationApi,
+  ResendOutcome,
+} from './registrationApi';
 import { emailError, validateRegistration } from './registrationRules';
 import type { FieldErrors, LocalRegistration } from './registrationRules';
 
@@ -8,7 +12,7 @@ export type Flow<State> = {
   subscribe: (listener: () => void) => () => void;
 };
 
-function createState<State>(initial: State) {
+export function createState<State>(initial: State) {
   let state = initial;
   const listeners = new Set<() => void>();
   return {
@@ -169,6 +173,13 @@ export type ResendFlow = Flow<ResendState> & {
 export function createResendFlow(
   api: Pick<RegistrationApi, 'resendActivation'>,
 ): ResendFlow {
+  return createEmailRequestFlow((email) => api.resendActivation(email));
+}
+
+/** Asks for an emailed link. Every valid email gets the same answer. */
+export function createEmailRequestFlow(
+  request: (email: string) => Promise<ResendOutcome>,
+): ResendFlow {
   const store = createState<ResendState>({ status: 'editing' });
 
   return {
@@ -183,7 +194,7 @@ export function createResendFlow(
         return;
       }
       store.set({ status: 'sending' });
-      const outcome = await api.resendActivation(email);
+      const outcome = await request(email);
       switch (outcome.kind) {
         case 'accepted':
           store.set({ status: 'accepted', email });
