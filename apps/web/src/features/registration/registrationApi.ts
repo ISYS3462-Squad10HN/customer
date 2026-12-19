@@ -11,9 +11,14 @@ export type ActivationOutcome =
   | { kind: 'activated' | 'malformed' | 'gone' | 'unavailable' | 'unknown' }
   | { kind: 'limited'; retryAfter?: number };
 
+export type ResendOutcome =
+  | { kind: 'accepted' | 'invalid' | 'unavailable' | 'unknown' }
+  | { kind: 'limited'; retryAfter?: number };
+
 export type RegistrationApi = {
   register: (input: LocalRegistration) => Promise<RegistrationOutcome>;
   activate: (token: string) => Promise<ActivationOutcome>;
+  resendActivation: (email: string) => Promise<ResendOutcome>;
 };
 
 type Json = Record<string, unknown>;
@@ -101,6 +106,15 @@ export function createRegistrationApi(
       if (response.status === 200) return { kind: 'activated' };
       if (response.status === 400) return { kind: 'malformed' };
       if (response.status === 410) return { kind: 'gone' };
+      if (response.status === 429) return limited(response);
+      return { kind: 'unavailable' };
+    },
+
+    async resendActivation(email) {
+      const response = await post('/api/auth/activations/resend', { email });
+      if (!response || response.status === 504) return { kind: 'unknown' };
+      if (response.status === 202) return { kind: 'accepted' };
+      if (response.status === 400) return { kind: 'invalid' };
       if (response.status === 429) return limited(response);
       return { kind: 'unavailable' };
     },
