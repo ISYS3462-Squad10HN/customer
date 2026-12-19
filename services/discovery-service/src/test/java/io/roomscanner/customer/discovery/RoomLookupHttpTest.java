@@ -16,6 +16,7 @@ import io.roomscanner.customer.discovery.application.RoomLookup.Listing;
 import io.roomscanner.customer.discovery.application.RoomLookup.Room;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
+import io.roomscanner.customer.discovery.application.SearchProviders.Page;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.StockBasis;
 import io.roomscanner.customer.discovery.application.SharedCatalogue.*;
@@ -55,6 +56,40 @@ class RoomLookupHttpTest {
   @LocalServerPort int port;
   private final JsonMapper json = new JsonMapper();
   private final HttpClient client = HttpClient.newHttpClient();
+
+  @MockitoBean io.roomscanner.customer.discovery.application.SearchProviders.Catalogue localSearch;
+
+  @Test
+  void rejectsWholeLocalPageForFractionalCentsButAllowsTrailingZeros() throws Exception {
+    var valid = localPrice(PROVIDER, "58.000");
+    var invalid = localPrice(ROOM, "58.001");
+    when(localSearch.findExact(any()))
+        .thenReturn(new Page(List.of(valid, invalid), null))
+        .thenReturn(new Page(List.of(valid), null));
+
+    String path = "/providers/search?city=Tokyo&country=JP&cityCode=JP-TYO";
+    var error = get(path, 503);
+    assertThat(error.path("code").asText()).isEqualTo("SEARCH_UNAVAILABLE");
+    assertThat(error.has("items")).isFalse();
+    var item = get(path, 200).path("items").get(0);
+    assertThat(item.path("startingPricePerNight").decimalValue()).isEqualByComparingTo("58.00");
+    verifyNoInteractions(gateway);
+  }
+
+  private static Match localPrice(UUID id, String price) {
+    return new Match(
+        id.toString(),
+        "Tokyo Bay",
+        Category.HOTEL,
+        "Tokyo",
+        "JP",
+        "JP-TYO",
+        Set.of(RoomType.DOUBLE_BED),
+        Set.of(),
+        StockBasis.CATALOGUE,
+        4,
+        new BigDecimal(price));
+  }
 
   private JsonNode get(String path, int status) throws Exception {
     var res =

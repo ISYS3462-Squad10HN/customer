@@ -47,6 +47,7 @@ public final class SearchProviders {
             || item.quantity() < 0
             || item.fromPrice() == null
             || item.fromPrice().signum() < 0
+            || item.fromPrice().stripTrailingZeros().scale() > 2
             || item.stockBasis() == null
             || (item.stockBasis() == StockBasis.STAY_AVAILABILITY
                 && query.stay().checkIn() == null)) throw new SourceUnavailable();
