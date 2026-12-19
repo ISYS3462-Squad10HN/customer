@@ -5,7 +5,7 @@ One job: trace a change from its C4 element to the folder, contract and data own
 ## Inputs
 
 - Reference: [M2 C4 views](../docs/design/M2-C4-Views.md), [reviewed M1 views](../docs/design/C4-Views.md), [ADR-002 service boundaries](../docs/decisions/ADR-002-customer-service-boundaries.md) and [reviewed M1 data model](../docs/design/Customer-Data-Model.md). The M2 Notification scaffold does not establish a reviewed Notification data model.
-- Reference: [shared API contract repository](https://github.com/ISYS3462-Squad10HN/api-contract). A sibling checkout named api-contract can be used for local drafts. Select the revision before tracing the operation or event.
+- Reference: [shared API contract repository](https://github.com/ISYS3462-Squad10HN/api-contract). A sibling checkout named api-contract can be used for local drafts. Select the revision before tracing the operation or event. Start with [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11) and [CP #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98). Verify current owner replies before using the historical M1 examples.
 - Working: the implementation issue and the affected OpenAPI operation, AsyncAPI channel, C4 view and model section.
 
 Do NOT load: every C4 view, or the whole contract. Open the one view and operation the issue touches.

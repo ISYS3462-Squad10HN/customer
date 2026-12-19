@@ -23,6 +23,9 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
+import { ActivatePage } from '../features/registration/ActivatePage';
+import { RegisterPage } from '../features/registration/RegisterPage';
+import { SignInPage } from '../features/sign-in/SignInPage';
 import {
   TripsProvider,
   useTripsMemory,
@@ -159,6 +162,9 @@ const pages: PortalPages = {
   trips: Trips,
   order: Order,
   inbox: Inbox,
+  register: RegisterPage,
+  activate: ActivatePage,
+  signIn: SignInPage,
 };
 
 export function CustomerPortal({
@@ -253,9 +259,7 @@ function SignedInPortal({
     );
   return (
     <TripsProvider service={bookings} sessionKey={login.sessionKey}>
-      {/* Refresh the membership clock without resetting a refused login. */}
       <ReviewPortal
-        key={JSON.stringify([login.premiumUntil])}
         login={login}
         bookings={bookings}
         refuse={refuse}

@@ -7,7 +7,7 @@ Milestone 1 and the Project Charter are due **4 December 2026 at 18:00 ICT**. [C
 | Customer Portal architecture and design | [Design report](Design-Report.md), [C4 views](C4-Views.md), [CP data model](Customer-Data-Model.md), [requirements coverage](Requirements-Coverage.md) |
 | UX and interview | [Wireframes](UX-Wireframes.md), [interview walkthrough](Interview-Walkthrough.md) |
 | Charter and contribution declaration | [Team charter](../charter/PROJECT_CHARTER.md), [Canvas charter form](https://rmit.instructure.com/courses/181252/files/56376129?wrap=1), [Canvas declaration form](https://rmit.instructure.com/courses/181252/files/56375699?wrap=1) |
-| Squad integration | [Logical data model](Squad-Data-Model.md), [CP–PP contract baseline](https://github.com/ISYS3462-Group10HN/api-contract/pull/1), [PMS coordination record](https://github.com/ISYS3462-Group10HN/customer/issues/31) |
+| Squad integration | [Logical data model](Squad-Data-Model.md), [CP–PP contract baseline](https://github.com/ISYS3462-Squad10HN/api-contract/pull/1), [PMS coordination record](https://github.com/ISYS3462-Squad10HN/customer/issues/31) |
 | Teamwork | [Stand-up records #61–#66](https://github.com/ISYS3462-Squad10HN/customer/issues?q=label%3Astandup) (Project **Documentation**) · [Customer Portal Project](https://github.com/orgs/ISYS3462-Squad10HN/projects/4) |
 
 ## GitHub contribution evidence

@@ -4,6 +4,13 @@ const maxTimeout = 2_147_483_647;
 
 export function useMembershipTime(end: number, start = 0, now?: number) {
   const [liveTime, setLiveTime] = useState(Date.now);
+  const [previousEnd, setPreviousEnd] = useState(end);
+  // Refresh before children can use the old clock for a replacement entitlement.
+  // Object.is also treats two missing or invalid dates (NaN) as unchanged.
+  if (!Object.is(previousEnd, end)) {
+    setPreviousEnd(end);
+    setLiveTime(Date.now);
+  }
   useEffect(() => {
     if (now !== undefined || !Number.isFinite(start) || !(start < end)) return;
 

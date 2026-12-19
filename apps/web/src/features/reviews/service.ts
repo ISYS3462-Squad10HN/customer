@@ -20,6 +20,8 @@ export type FailureKind =
   | 'unauthorized'
   | 'not-found'
   | 'validation'
+  | 'too-large'
+  | 'unsupported-encoding'
   | 'not-yet-allowed'
   | 'conflict'
   | 'unavailable'
@@ -277,6 +279,11 @@ export function createReviewService(
             }
             if (controller.signal.aborted) throw new ReviewFailure('uncertain');
             throw refusal;
+          }
+          if (method === 'POST' || method === 'PATCH') {
+            if (response.status === 413) throw new ReviewFailure('too-large');
+            if (response.status === 415)
+              throw new ReviewFailure('unsupported-encoding');
           }
           const error = (
             {

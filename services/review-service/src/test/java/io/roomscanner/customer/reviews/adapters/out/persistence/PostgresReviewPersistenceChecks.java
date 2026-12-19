@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
+import io.roomscanner.customer.reviews.application.ProviderRatingService;
 import io.roomscanner.customer.reviews.application.RatingCalculator;
 import io.roomscanner.customer.reviews.application.ReviewContent;
 import io.roomscanner.customer.reviews.application.ReviewEditPatch;
@@ -46,6 +47,95 @@ import javax.sql.DataSource;
 
 /** Explicit disposable PostgreSQL acceptance suite. Never target a deployed database. */
 final class PostgresReviewPersistenceChecks {
+  static void ownedUxPatchesAndArchiveReachTheRatingWire() throws Exception {
+    var json = new tools.jackson.databind.json.JsonMapper();
+    Map<?, ?> fixture;
+    try (var input =
+        PostgresReviewPersistenceChecks.class.getResourceAsStream(
+            "/compat/review-ux-patches.json")) {
+      if (input == null) throw new IllegalStateException("Missing UX compatibility fixture");
+      fixture = json.readValue(input, Map.class);
+    }
+    assertEquals("bbc6d18abbf305a4d035733ef4147a72803b1bfc", fixture.get("modelCommit"));
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
+      var customer = service(db.shard);
+      var review = customer.create(OWNER, order, CONTENT);
+      var adapter =
+          new io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter(
+              new ProviderRatingService(Map.of(PROVIDER, List.of(db.shard))));
+      var request =
+          new org.apache.kafka.clients.consumer.ConsumerRecord<String, byte[]>(
+              io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter.REQUEST_TOPIC,
+              0,
+              0,
+              PROVIDER,
+              json.writeValueAsBytes(Map.of("providerIds", List.of(PROVIDER))));
+      String correlation = "0194e08c-8a21-7bd0-8c15-1e33cb4d0007";
+      request.headers().add("correlationId", correlation.getBytes(StandardCharsets.UTF_8));
+      request
+          .headers()
+          .add("idempotencyKey", "rating-compatibility-0001".getBytes(StandardCharsets.UTF_8));
+      request
+          .headers()
+          .add(
+              "replyTo",
+              io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter.REPLY_TOPIC
+                  .getBytes(StandardCharsets.UTF_8));
+      request.headers().add("sentAt", "2026-12-01T09:00:00Z".getBytes(StandardCharsets.UTF_8));
+      assertEquals(
+          5.0,
+          json.readTree(adapter.reply(request).orElseThrow().value())
+              .path("providers")
+              .get(0)
+              .path("overallRating")
+              .asDouble());
+      customer.edit(
+          OWNER, review.reviewId(), ReviewEditPatch.from((Map<?, ?>) fixture.get("edit")));
+      var response = adapter.reply(request).orElseThrow();
+      var provider = json.readTree(response.value()).path("providers").get(0);
+      assertEquals(2.0, provider.path("overallRating").asDouble());
+      assertEquals(1.0, provider.path("subcategories").get(0).path("averageScore").asDouble());
+      assertEquals(
+          100.0,
+          provider
+              .path("subcategories")
+              .get(0)
+              .path("presetOptions")
+              .get(0)
+              .path("percentage")
+              .asDouble());
+      var stored = customer.get(OWNER, review.reviewId());
+      assertEquals(null, stored.comment());
+      assertEquals(3, stored.scores().room());
+      customer.edit(
+          OWNER, review.reviewId(), ReviewEditPatch.from((Map<?, ?>) fixture.get("commentOnly")));
+      assertEquals(2, customer.get(OWNER, review.reviewId()).scores().overall());
+      check(
+          !new String(adapter.reply(request).orElseThrow().value(), StandardCharsets.UTF_8)
+              .contains("Follow-up comment"));
+      customer.delete(OWNER, review.reviewId());
+      var empty =
+          json.readTree(adapter.reply(request).orElseThrow().value()).path("providers").get(0);
+      check(empty.path("overallRating").isNull());
+      assertEquals(0, empty.path("overallRatingCount").asInt());
+      assertEquals(0, empty.path("subcategories").size());
+      try (var connection = db.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE review_feedback RENAME TO missing_feedback");
+      }
+      var failure = json.readTree(adapter.reply(request).orElseThrow().value());
+      assertEquals(
+          "ERR_RATING_SHARD_UNAVAILABLE", failure.path("error").path("errorCode").asString());
+      assertEquals(0, failure.path("providers").size());
+      assertEquals(
+          correlation,
+          new String(
+              response.headers().lastHeader("correlationId").value(), StandardCharsets.UTF_8));
+    }
+  }
+
   private static final UUID OWNER = UUID.fromString("019af234-5100-7000-8d00-000000000002");
   private static final UUID OTHER = UUID.fromString("019af234-5100-7000-8d00-000000000003");
   private static final String PROVIDER = "10b585c2-146d-4be1-aefb-bffe77ba0749";
@@ -245,7 +335,10 @@ final class PostgresReviewPersistenceChecks {
       var active = db.shard.transaction(tx -> tx.activeForProvider(PROVIDER));
       assertEquals(105, active.size());
       check(active.stream().anyMatch(review -> review.customerId().equals(OTHER)));
-      var full = calculator.calculate(PROVIDER, active);
+      var full =
+          new ProviderRatingService(Map.of(PROVIDER, List.of(db.shard)))
+              .statistics(List.of(PROVIDER))
+              .getFirst();
       assertEquals(new RatingCalculator.Score(105, new BigDecimal("4.8")), full.overall());
       assertEquals(
           new RatingCalculator.Score(105, new BigDecimal("3.9")),
@@ -290,8 +383,9 @@ final class PostgresReviewPersistenceChecks {
                   "feedback",
                   Map.of("service", List.of("SERVICE_SLOW")))));
       var edited =
-          calculator.calculate(
-              PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER)));
+          new ProviderRatingService(Map.of(PROVIDER, List.of(restarted)))
+              .statistics(List.of(PROVIDER))
+              .getFirst();
       assertEquals(
           new RatingCalculator.Preset(FeedbackOption.SERVICE_SLOW, 6, 6, new BigDecimal("100.0")),
           preset(edited, FeedbackOption.SERVICE_SLOW));
@@ -305,7 +399,10 @@ final class PostgresReviewPersistenceChecks {
       check(
           afterArchive.stream()
               .noneMatch(review -> review.reviewId().equals(rows.getFirst().reviewId())));
-      var archived = calculator.calculate(PROVIDER, afterArchive);
+      var archived =
+          new ProviderRatingService(Map.of(PROVIDER, List.of(restarted)))
+              .statistics(List.of(PROVIDER))
+              .getFirst();
       assertEquals(
           new RatingCalculator.Score(4, new BigDecimal("1.0")),
           archived.subcategories().get(RatingCategory.FRIENDLINESS).score());
@@ -335,6 +432,57 @@ final class PostgresReviewPersistenceChecks {
           () ->
               calculator.calculate(
                   PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER))));
+    }
+  }
+
+  static void routedBatchReadsTwoShardsAndFailsOnRequiredOutage() throws Exception {
+    try (var a = new Fixture();
+        var b = new Fixture()) {
+      String second = "prv-opaque-second";
+      var routes =
+          Map.of(
+              PROVIDER,
+              List.<ReviewShardRepository>of(a.shard),
+              second,
+              List.<ReviewShardRepository>of(b.shard));
+      UUID firstOrder = UUID.randomUUID();
+      UUID secondOrder = UUID.randomUUID();
+      for (var pair :
+          List.of(
+              Map.entry(a, Map.entry(firstOrder, PROVIDER)),
+              Map.entry(b, Map.entry(secondOrder, second)))) {
+        pair.getKey()
+            .projection
+            .apply(
+                new BookingEligibilityEvidence(
+                    pair.getValue().getKey(),
+                    OWNER,
+                    pair.getValue().getValue(),
+                    1,
+                    ReservationStatus.CONFIRMED,
+                    LocalDate.of(2027, 1, 12),
+                    ZoneId.of("Asia/Tokyo")));
+        service(pair.getKey().shard).create(OWNER, pair.getValue().getKey(), CONTENT);
+      }
+      var reader = new ProviderRatingService(routes);
+      var result = reader.statistics(List.of(second, PROVIDER));
+      assertEquals(
+          List.of(second, PROVIDER),
+          result.stream().map(RatingCalculator.Statistics::providerId).toList());
+      assertEquals(1, result.getFirst().overall().count());
+      assertEquals(1, result.getLast().overall().count());
+      try (var connection = b.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE review_feedback RENAME TO missing_feedback");
+      }
+      fail(Kind.UNAVAILABLE, () -> reader.statistics(List.of(PROVIDER, second)));
+      assertEquals(1, reader.statistics(List.of(PROVIDER)).getFirst().overall().count());
+      try (var connection = b.shardSource.getConnection();
+          var statement = connection.createStatement()) {
+        statement.execute("ALTER TABLE missing_feedback RENAME TO review_feedback");
+      }
+      assertEquals(
+          2, new ProviderRatingService(routes).statistics(List.of(PROVIDER, second)).size());
     }
   }
 

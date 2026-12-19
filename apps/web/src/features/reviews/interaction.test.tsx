@@ -492,6 +492,49 @@ test('edit does not send a no-op patch, then sends only the changed comment', as
   );
   app.unmount();
 });
+test.each(['create', 'edit'])(
+  'size refusal keeps the %s draft editable for an explicit retry',
+  async (mode) => {
+    const next = vi.fn();
+    const save = vi
+      .fn(async () => sampleReview)
+      .mockRejectedValueOnce(new ReviewFailure('too-large'));
+    if (mode === 'edit') runtime.service.update = save;
+    else runtime.service.create = save;
+    const app = driver(() =>
+      ReviewForm({
+        bookingId,
+        ...(mode === 'edit' ? { original: sampleReview } : {}),
+        options: feedbackOptions,
+        eligibility: 'eligible',
+        retryEligibility: vi.fn(),
+        navigate: next,
+      }),
+    );
+    const field = (name: string) => named(app.render() as ReactNode, name);
+    app.render();
+    app.flush();
+    call(field('select'), 'onChange', { currentTarget: { value: '5' } });
+    call(field('textarea'), 'onChange', {
+      currentTarget: { value: 'My retained draft' },
+    });
+    call(field('form'), 'onSubmit', { preventDefault: vi.fn() });
+    await tick();
+    expect(field('textarea').props.value).toBe('My retained draft');
+    expect(field('ReviewError').props.kind).toBe('too-large');
+    expect(save).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+    call(field('textarea'), 'onChange', {
+      currentTarget: { value: 'Shorter' },
+    });
+    call(field('form'), 'onSubmit', { preventDefault: vi.fn() });
+    await tick();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(next).toHaveBeenCalledOnce();
+    app.unmount();
+  },
+);
+
 test('ineligible or pending forms ignore submission and server validation preserves the comment', async () => {
   const props = {
     bookingId,

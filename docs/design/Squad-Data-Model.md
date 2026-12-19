@@ -1,6 +1,6 @@
 # RoomScanner squad conceptual data model
 
-This model describes the logical records that connect Customer Portal (CP) and Provider Portal (PP). Each portal owns its physical storage. Cross-portal references follow the shared API contract. The [squad model and refund-ownership review](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) and the [AsyncAPI proposal](https://github.com/ISYS3462-Group10HN/api-contract/pull/6) record the partner decisions and proposed wire fields.
+This model describes the logical records that connect Customer Portal (CP) and Provider Portal (PP). Each portal owns its physical storage. Cross-portal references follow the shared API contract. The [squad model and refund-ownership review](https://github.com/ISYS3462-Squad10HN/api-contract/pull/3) and the [AsyncAPI proposal](https://github.com/ISYS3462-Squad10HN/api-contract/pull/6) record the partner decisions and proposed wire fields.
 
 ```mermaid
 erDiagram

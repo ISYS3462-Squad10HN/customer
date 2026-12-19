@@ -1,6 +1,6 @@
 # Customer Portal implementation workflow
 
-1. **Scope.** Read the linked issue and identify the actor, required behaviour and owning service.
+1. **Scope.** Follow the [assignment-first workflow](docs/M2-Agent-Workflow.md). Check the required behaviour and contract decisions before the linked issue, service owner and board.
 2. **Design.** Use [architecture](architecture/CONTEXT.md) to identify the contract version, lifecycle invariant and failure cases.
 3. **Build.** Follow the owning [service](services/CONTEXT.md), [web app](apps/web/CONTEXT.md) or [infrastructure](infra/CONTEXT.md) contract.
 4. **Check.** Run the checks from [verification](verification/CONTEXT.md), then record the commit, mode and observed result on the issue or PR.
@@ -9,4 +9,4 @@
 
 The routing and folder contracts follow [ICM Architect](https://github.com/RinDig/icm-architect). Runtime folder names match service or app names; [architecture](architecture/CONTEXT.md) maps them to the C4 names. The ordered workflow applies to individual changes. Superseded files are deleted rather than moved to an `_archive/` folder, on purpose: git keeps the history, and an archive folder would still be read by the CI planner and by agents searching the tree.
 
-Structure check: `python -I .claude/skills/icm-architect/scripts/links.py .` must report no broken links or input paths.
+Structure check: `python -I .claude/skills/icm-architect/scripts/links.py . --skip target --skip dist --skip coverage` must report no broken links or input paths.

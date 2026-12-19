@@ -49,6 +49,7 @@ test('protected links preserve the destination and signed-out visitors can retur
   );
   expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
   await act(async () => navigate('/sign-in'));
+  expect(host.querySelector('main h1')?.textContent).toBe('Sign in');
   expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
 });
 
@@ -147,6 +148,35 @@ test('the entitlement ends at the Commerce instant across Inbox and protected ev
   }
   await act(async () => navigate('/admin/events/new'));
   expect(host.textContent).toContain('Access denied');
+});
+
+test('a changed expiry is checked before the same session can load private history', async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, '', '/inbox');
+  const now = Date.now();
+  const session = {
+    ...login,
+    premiumUntil: new Date(now + 60_000).toISOString(),
+  };
+  await act(async () => root.render(<CustomerPortal session={session} />));
+  vi.setSystemTime(now + 2_000);
+  const source = {
+    load: vi.fn().mockResolvedValue([]),
+    subscribe: vi.fn(() => () => {}),
+  };
+  await act(async () =>
+    root.render(
+      <CustomerPortal
+        session={{
+          ...session,
+          premiumUntil: new Date(now + 1_000).toISOString(),
+          suggestionSource: source,
+        }}
+      />,
+    ),
+  );
+  expect(source.load).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Standard membership');
 });
 
 test('an already expired login cannot start loading history after an idle guest session', async () => {

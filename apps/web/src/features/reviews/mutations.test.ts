@@ -72,6 +72,8 @@ test('ambiguous failures remain blocked across page changes and have no automati
 });
 test.each([
   'validation',
+  'too-large',
+  'unsupported-encoding',
   'unavailable',
   'not-found',
   'conflict',

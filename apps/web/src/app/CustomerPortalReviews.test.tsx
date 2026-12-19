@@ -145,6 +145,54 @@ test('review ports are optional and the owned routes use the supplied login', as
   expect(host.querySelector('textarea')?.value).toBe(sampleReview.comment);
 });
 
+test('renewing Premium in the same session preserves the draft and keyboard focus', async () => {
+  history.replaceState(null, '', '/account/reviews/' + reviewId + '/edit');
+  await render('first', true, '2098-01-01T00:00:00Z');
+  const field = host.querySelector<HTMLSelectElement>('.review-form select')!;
+  expect(field.value).toBe('5');
+  field.focus();
+  await score('1');
+
+  await render('first', true, '2099-01-01T00:00:00Z');
+  expect(
+    host.querySelector<HTMLSelectElement>('.review-form select')?.value,
+  ).toBe('1');
+  expect(document.activeElement).toBe(field);
+  expect(fixture.rows.get(reviewId)?.overall).toBe(5);
+});
+
+test('renewal keeps an in-flight edit mounted and applies its original response once', async () => {
+  const update = fixture.service.update;
+  let finish!: () => Promise<void>;
+  fixture.service.update = vi.fn(
+    (id: string, patch: ReviewPatch, signal: AbortSignal) =>
+      new Promise<Review>((resolve) => {
+        finish = async () => resolve(await update(id, patch, signal));
+      }),
+  );
+  history.replaceState(null, '', `/account/reviews/${reviewId}/edit`);
+  await render('first', true, '2098-01-01T00:00:00Z');
+  await score('2');
+  const editor = host.querySelector('.review-form');
+  await click('Save changes');
+  await render('first', true, '2099-01-01T00:00:00Z');
+  expect(host.querySelector('.review-form')).toBe(editor);
+  expect(
+    host.querySelector<HTMLSelectElement>('.review-form select')?.value,
+  ).toBe('2');
+  expect(fixture.rows.get(reviewId)?.overall).toBe(5);
+  const push = vi.spyOn(window.history, 'pushState');
+  try {
+    await act(async () => finish());
+    expect(location.pathname).toBe(`/account/reviews/${reviewId}`);
+    expect(fixture.rows.get(reviewId)?.overall).toBe(2);
+    expect(fixture.service.update).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledOnce();
+  } finally {
+    push.mockRestore();
+  }
+});
+
 test('owned order hands off through trusted eligibility to the same portal editor', async () => {
   fixture.eligibility = vi.fn(fixture.eligibility);
   history.replaceState(null, '', `/trips/${eligibleBooking}`);
