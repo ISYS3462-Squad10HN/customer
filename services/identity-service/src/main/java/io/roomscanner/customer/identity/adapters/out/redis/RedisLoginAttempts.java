@@ -14,7 +14,8 @@ import org.springframework.data.redis.core.script.RedisScript;
  * Account-level sliding window of failed sign-ins (CP-LOGIN-M02). Keys use the customer ID only, so
  * email and phone attempts count together and no identifier is stored. One Lua script prunes the
  * window, records the failure and sets the lock atomically, so concurrent failures on several
- * instances cannot all slip under the limit.
+ * instances cannot all slip under the limit. A second script confirms a right password: it checks
+ * the lock and resets the window in one step.
  */
 public final class RedisLoginAttempts implements LoginAttempts {
   // KEYS: failures (sorted set of attempt times), lock. ARGV: now ms, window ms, limit, lock ms,
@@ -34,6 +35,17 @@ public final class RedisLoginAttempts implements LoginAttempts {
             redis.call('DEL', KEYS[1])
             return tonumber(ARGV[4])
           end
+          return 0
+          """,
+          Long.class);
+
+  // KEYS: failures, lock. Returns the active lock in ms, or 0 after resetting the failures.
+  private static final RedisScript<Long> CONFIRM_SUCCESS =
+      RedisScript.of(
+          """
+          local lock = redis.call('PTTL', KEYS[2])
+          if lock > 0 then return lock end
+          redis.call('DEL', KEYS[1])
           return 0
           """,
           Long.class);
@@ -77,15 +89,20 @@ public final class RedisLoginAttempts implements LoginAttempts {
             Integer.toString(settings.limit()),
             Long.toString(settings.lock().toMillis()),
             UUID.randomUUID().toString());
+    return result(lock);
+  }
+
+  @Override
+  public Optional<Duration> confirmSuccess(UUID customerId, Instant now) {
+    return result(
+        redis.execute(CONFIRM_SUCCESS, List.of(failuresKey(customerId), lockKey(customerId))));
+  }
+
+  private static Optional<Duration> result(Long lock) {
     if (lock == null) {
       throw new IllegalStateException("Redis returned no lockout result");
     }
     return lock > 0 ? Optional.of(Duration.ofMillis(lock)) : Optional.empty();
-  }
-
-  @Override
-  public void clear(UUID customerId) {
-    redis.delete(failuresKey(customerId));
   }
 
   static String failuresKey(UUID customerId) {

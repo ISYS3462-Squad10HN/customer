@@ -81,7 +81,12 @@ public final class SignInPorts {
     /** Records a failure. Returns the new lock if this failure locked the account. */
     Optional<Duration> recordFailure(UUID customerId, Instant now);
 
-    void clear(UUID customerId);
+    /**
+     * The last check before a right password is accepted. In one atomic step it returns the active
+     * lock and leaves it in place, or, if there is none, resets the failure count. A failure that
+     * locks the account while the password is being verified is therefore never missed.
+     */
+    Optional<Duration> confirmSuccess(UUID customerId, Instant now);
   }
 
   /** Identity carried by an access token (CP-LOGIN-M01). */
