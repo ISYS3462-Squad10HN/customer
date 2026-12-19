@@ -12,12 +12,16 @@ import io.roomscanner.customer.identity.adapters.out.redis.RedisRevokedIds;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRouteCache;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.ActivationTokens;
+import io.roomscanner.customer.identity.application.CircuitBreaker;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
 import io.roomscanner.customer.identity.application.LocalSignInService;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
 import io.roomscanner.customer.identity.application.SessionService;
+import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
 import io.roomscanner.customer.identity.config.IdentityRegistrationProperties.Database;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -28,6 +32,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -53,6 +59,7 @@ class IdentityRegistrationConfiguration {
 
   /** Owns the connection pools and closes them on shutdown. */
   static final class IdentityDatabases implements AutoCloseable {
+    private static final Duration CONNECTION_TIMEOUT = Duration.ofSeconds(3);
     private final List<HikariDataSource> pools = new ArrayList<>();
     final DataSource directory;
     final Map<ShardId, DataSource> shards = new EnumMap<>(ShardId.class);
@@ -71,6 +78,8 @@ class IdentityRegistrationConfiguration {
       pool.setJdbcUrl(database.url());
       pool.setUsername(database.username());
       pool.setPassword(database.password());
+      // The default of 30 seconds would hold every request to a dead database that long.
+      pool.setConnectionTimeout(CONNECTION_TIMEOUT.toMillis());
       pools.add(pool);
       return pool;
     }
@@ -184,6 +193,23 @@ class IdentityRegistrationConfiguration {
             session.accessTtl(), session.refreshTtl(), Duration.ofSeconds(10)));
   }
 
+  private static CircuitBreaker breaker(String destination) {
+    return new CircuitBreaker(destination, CircuitBreaker.Settings.LOGIN, System::nanoTime);
+  }
+
+  /** A key of its own, derived from the access key so that no extra secret is needed. */
+  private static byte[] routeCacheSecret(IdentityRegistrationProperties properties) {
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(
+          new SecretKeySpec(
+              Base64.getDecoder().decode(properties.session().accessKey()), "HmacSHA256"));
+      return mac.doFinal("identity:route-cache:v1".getBytes(StandardCharsets.UTF_8));
+    } catch (GeneralSecurityException ex) {
+      throw new IllegalStateException("HMAC-SHA256 is unavailable", ex);
+    }
+  }
+
   static LocalSignInService createSignIn(
       DataSource directory,
       Map<ShardId, DataSource> shardSources,
@@ -195,11 +221,19 @@ class IdentityRegistrationConfiguration {
     byte[] decoy = new byte[32];
     random.nextBytes(decoy);
     String decoyHash = hasher.hash(Base64.getEncoder().encodeToString(decoy));
-    Map<ShardId, JdbcAccountShard> shards = new EnumMap<>(ShardId.class);
-    shardSources.forEach((id, source) -> shards.put(id, shard(source)));
+    var accounts = new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory));
+    var directoryBreaker = breaker("directory");
+    Map<ShardId, CredentialStore> shards = new EnumMap<>(ShardId.class);
+    shardSources.forEach(
+        (id, source) -> {
+          var shard = shard(source);
+          var breaker = breaker("shard " + id);
+          shards.put(id, customer -> breaker.call(() -> shard.credentials(customer)));
+        });
     return new LocalSignInService(
-        new RedisRouteCache(redis, properties.session().routeCacheTtl()),
-        new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
+        new RedisRouteCache(
+            redis, properties.session().routeCacheTtl(), routeCacheSecret(properties)),
+        (type, key) -> directoryBreaker.call(() -> accounts.find(type, key)),
         shards::get,
         hasher::matches,
         () -> decoyHash,
