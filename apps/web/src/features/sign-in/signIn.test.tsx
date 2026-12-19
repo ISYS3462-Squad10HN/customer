@@ -44,6 +44,9 @@ function apiWith(result: Response | Error) {
   return { send, api: createSignInApi(send) };
 }
 
+// Refresh is covered in sessionKeeper.test.ts.
+const ended = async () => 'ended' as const;
+
 function formOf(values: Record<string, string>) {
   const form = new FormData();
   for (const [name, value] of Object.entries(values)) form.set(name, value);
@@ -346,7 +349,7 @@ test('gives each sign-in its own key and sends the bearer token until it expires
   const store = createSessionStore(() => time);
   expect(store.getSessionKey()).toBeUndefined();
   const send = vi.fn<typeof fetch>(async () => new Response('{}'));
-  const get = createAuthenticatedGet(store, send);
+  const get = createAuthenticatedGet(store, ended, send);
   const signal = new AbortController().signal;
 
   expect((await get('/api/bookings', signal)).status).toBe(401);
@@ -410,7 +413,7 @@ test('refuses a foreign URL before attaching the token', async () => {
   const store = createSessionStore();
   store.signIn(signedIn);
   const send = vi.fn<typeof fetch>();
-  const get = createAuthenticatedGet(store, send);
+  const get = createAuthenticatedGet(store, ended, send);
   await expect(
     get('https://evil.example/api/x', new AbortController().signal),
   ).rejects.toThrow(TypeError);
@@ -430,7 +433,7 @@ test('ends a request at the timeout or when the caller cancels', async () => {
           seen.addEventListener('abort', () => reject(seen!.reason));
         }),
     );
-    const get = createAuthenticatedGet(store, send, 1_000);
+    const get = createAuthenticatedGet(store, ended, send, 1_000);
     const timed = get('/api/bookings', new AbortController().signal);
     const expectTimed = expect(timed).rejects.toBeDefined();
     await vi.advanceTimersByTimeAsync(1_000);
@@ -452,7 +455,9 @@ test('Trips turns a refused redirect or timeout into a caught read error', async
   const send = vi.fn<typeof fetch>(async () => {
     throw new TypeError('redirect mode is set to error');
   });
-  const bookings = createBookingService(createAuthenticatedGet(store, send));
+  const bookings = createBookingService(
+    createAuthenticatedGet(store, ended, send),
+  );
   await expect(
     bookings.list({
       group: 'PAST',
