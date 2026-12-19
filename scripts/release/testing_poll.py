@@ -160,7 +160,8 @@ def valid_run(run, workflow):
 def get_proof(api, run, required=True):
     jobs = api.jobs(run)
     markers = [(job, PROOF.fullmatch(job["name"])) for job in jobs
-               if job["name"].startswith("Testing source v2 / ")]
+               if job["name"].startswith("Testing source v2 / ")
+               and (required or job.get("conclusion") != "skipped")]
     if not markers and not required:
         return None
     insist(len(markers) == 1 and markers[0][1] is not None, "missing or ambiguous testing source proof")
