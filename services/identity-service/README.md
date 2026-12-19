@@ -10,7 +10,7 @@ Customer identity and accounts bounded context: registration, authentication, se
 
 ## Local registration (#18)
 
-`POST /auth/registrations` and `POST /auth/activations` follow the pinned browser contract. `POST /auth/activations/resend` follows the proposal in [API #32](https://github.com/ISYS3462-Squad10HN/api-contract/pull/32). They are off unless `roomscanner.identity.registration.enabled=true`. When enabled, supply from the deployment environment:
+`POST /auth/registrations` and `POST /auth/activations` follow the pinned browser contract. `POST /auth/activations/resend` follows [API #32](https://github.com/ISYS3462-Squad10HN/api-contract/pull/32), merged on 19 December 2026. They are off unless `roomscanner.identity.registration.enabled=true`. When enabled, supply from the deployment environment:
 
 - `roomscanner.identity.directory.{url,username,password}`
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
