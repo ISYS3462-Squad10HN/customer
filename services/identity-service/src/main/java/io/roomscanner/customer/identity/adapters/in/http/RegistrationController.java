@@ -197,7 +197,7 @@ public final class RegistrationController {
     };
   }
 
-  private static ResponseEntity<ApiError> error(
+  static ResponseEntity<ApiError> error(
       HttpStatus status, String code, String message, List<FieldIssue> details) {
     byte[] trace = new byte[8];
     TRACE_IDS.nextBytes(trace);

@@ -70,7 +70,14 @@ public final class RegistrationPorts {
 
   public record OutboxMail(UUID messageId, String recipient, byte[] sealedToken) {}
 
-  public record PendingMail(UUID messageId, String recipient, byte[] sealedToken, int attempts) {}
+  /** Which message a queued link belongs to. The names are the stored token purposes. */
+  public enum MailPurpose {
+    ACTIVATION,
+    PASSWORD_RESET
+  }
+
+  public record PendingMail(
+      UUID messageId, MailPurpose purpose, String recipient, byte[] sealedToken, int attempts) {}
 
   public enum ActivationOutcome {
     ACTIVATED,
@@ -132,7 +139,7 @@ public final class RegistrationPorts {
     /** True if this message is still unsent and its link still works at the given time. */
     boolean isDeliverable(UUID messageId, Instant now);
 
-    /** Clears the sealed token so the raw activation token is no longer stored. */
+    /** Clears the sealed token so the raw token is no longer stored. */
     void markSent(UUID messageId, Instant now);
 
     void recordFailedAttempt(UUID messageId);
@@ -156,13 +163,13 @@ public final class RegistrationPorts {
   }
 
   @FunctionalInterface
-  public interface ActivationMail {
+  public interface AccountMail {
     /**
-     * Hands the activation delivery intent to the delivery channel. Notification owns templates and
-     * channel adapters (architecture/notification-boundary.md). Returns true once accepted.
+     * Hands the delivery intent of one link to the delivery channel. Notification owns templates
+     * and channel adapters (architecture/notification-boundary.md). Returns true once accepted.
      *
      * @return false, or throw, to leave the mail pending for a later retry
      */
-    boolean send(String recipient, String activationToken);
+    boolean send(MailPurpose purpose, String recipient, String token);
   }
 }

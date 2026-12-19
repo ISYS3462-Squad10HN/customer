@@ -623,14 +623,15 @@ class LocalRegistrationServiceTest {
 
   record SentMail(String recipient, String token) {}
 
-  static final class RecordingMail implements RegistrationPorts.ActivationMail {
+  static final class RecordingMail implements RegistrationPorts.AccountMail {
     final List<SentMail> sent = Collections.synchronizedList(new ArrayList<>());
     volatile boolean failing;
     volatile boolean throwing;
     volatile Runnable duringSend = () -> {};
 
     @Override
-    public boolean send(String recipient, String activationToken) {
+    public boolean send(
+        RegistrationPorts.MailPurpose purpose, String recipient, String activationToken) {
       if (throwing) {
         throw new IllegalStateException("synthetic mail provider failure");
       }

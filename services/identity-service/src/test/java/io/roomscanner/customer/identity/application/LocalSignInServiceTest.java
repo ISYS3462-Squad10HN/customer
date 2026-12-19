@@ -46,6 +46,7 @@ class LocalSignInServiceTest {
   boolean directoryDown;
   boolean shardDown;
   boolean sessionStoreDown;
+  boolean passwordChanged;
   List<ShardId> openedOn;
   Runnable whileVerifying;
   LocalRegistrationService registration;
@@ -68,7 +69,7 @@ class LocalSignInServiceTest {
             stores.shards::get,
             raw -> "h:" + raw,
             new AesGcmSecretSealer(new byte[32], random),
-            (recipient, token) -> activationTokens.add(token),
+            (purpose, recipient, token) -> activationTokens.add(token),
             new ActivationTokens(random),
             UUID::randomUUID,
             clock,
@@ -102,7 +103,10 @@ class LocalSignInServiceTest {
             },
             () -> "decoy-hash",
             attempts,
-            (shard, identity, now) -> {
+            (shard, identity, passwordHash, now) -> {
+              if (passwordChanged) {
+                throw new SessionFailure(SessionFailure.Kind.UNAUTHENTICATED, null);
+              }
               if (sessionStoreDown) {
                 throw new IllegalStateException("synthetic session store outage");
               }
@@ -306,6 +310,13 @@ class LocalSignInServiceTest {
   }
 
   @Test
+  void aPasswordChangedWhileItWasBeingVerifiedIsAWrongPassword() {
+    registerActive("a@example.com", "111", "JP");
+    passwordChanged = true;
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.REJECTED);
+  }
+
+  @Test
   void malformedRequestsAreRejectedWithoutTouchingAnyStore() {
     assertFailure(SignInRequest.byEmail("not-an-email", PASSWORD), Kind.REJECTED);
     assertFailure(SignInRequest.byPhone("84", "111", PASSWORD), Kind.REJECTED);
@@ -403,6 +414,13 @@ class LocalSignInServiceTest {
         failures.remove(customerId);
       }
       return lock;
+    }
+
+    @Override
+    public void clear(UUID customerId) {
+      check();
+      failures.remove(customerId);
+      locks.remove(customerId);
     }
 
     private void check() {

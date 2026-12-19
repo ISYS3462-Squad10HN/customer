@@ -85,6 +85,24 @@ class RedisSignInStoresTest {
   }
 
   @Test
+  void aPasswordResetClearsTheLockAndTheCount() {
+    UUID id = UUID.randomUUID();
+    for (int i = 0; i < 5; i++) {
+      attempts.recordFailure(id, NOW);
+    }
+    assertThat(attempts.lockedFor(id, NOW)).isPresent();
+
+    attempts.clear(id);
+
+    assertThat(attempts.lockedFor(id, NOW)).isEmpty();
+    for (int i = 0; i < 4; i++) {
+      assertThat(attempts.recordFailure(id, NOW)).isEmpty();
+    }
+    attempts.clear(id);
+    assertThat(attempts.recordFailure(id, NOW)).isEmpty();
+  }
+
+  @Test
   void revokedIdsAreFoundUntilTheyExpire() {
     var revoked = new RedisRevokedIds(redis);
     UUID session = UUID.randomUUID();

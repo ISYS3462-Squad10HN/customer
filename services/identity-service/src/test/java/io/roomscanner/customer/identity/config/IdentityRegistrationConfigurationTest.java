@@ -89,6 +89,43 @@ class IdentityRegistrationConfigurationTest {
   }
 
   @Test
+  void passwordResetQueuesAnEncryptedLinkForAnActiveAccount() {
+    var stores = new H2Stores();
+    IdentityRegistrationConfiguration.create(
+            stores.directorySource, stores.shardSources, properties(KEY))
+        .register(
+            new RegistrationForm(
+                "a@example.com",
+                "+81",
+                "312345678",
+                "JP",
+                "1990-01-01",
+                null,
+                "Synthetic1!",
+                "Synthetic1!"));
+    var sql = stores.shardSql(ShardId.A);
+    sql.sql("UPDATE customer_account SET status = 'ACTIVE'").update();
+
+    IdentityRegistrationConfiguration.createPasswordResets(
+            stores.directorySource,
+            stores.shardSources,
+            signInProperties(KEY),
+            new StringRedisTemplate())
+        .request("A@example.com");
+
+    assertThat(
+            sql.sql(
+                    """
+                    SELECT COUNT(*) FROM outbox o
+                    JOIN one_time_token t ON t.token_hash = o.token_hash
+                    WHERE t.purpose = 'PASSWORD_RESET' AND o.sealed_token IS NOT NULL
+                    """)
+                .query(Integer.class)
+                .single())
+        .isEqualTo(1);
+  }
+
+  @Test
   void wiresTheOwnedStoresWithArgon2AndKeepsMailPendingUntilAProviderIsConfigured() {
     var stores = new H2Stores();
     var service =

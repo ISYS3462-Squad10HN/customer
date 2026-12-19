@@ -30,18 +30,37 @@ public final class JdbcRefreshSessions implements RefreshSessions {
   }
 
   @Override
-  public void open(RefreshSession session, Instant now) {
-    transactions.executeWithoutResult(
-        status -> {
-          // Same lock order as rotate and revokeFamily: the account first, then its sessions.
-          lock(session.customerId());
-          // Sign-in is a convenient moment to drop this customer's ended sessions.
-          sql.sql("DELETE FROM refresh_session WHERE customer_id = :id AND expires_at <= :now")
-              .param("id", session.customerId())
-              .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
-              .update();
-          insert(session);
-        });
+  public boolean open(RefreshSession session, String passwordHash, Instant now) {
+    return Boolean.TRUE.equals(
+        transactions.execute(
+            status -> {
+              // Same lock order as rotate and revokeFamily: the account first, then its sessions.
+              lock(session.customerId());
+              // A password reset may have finished while the old password was being verified. It
+              // ended
+              // every session that existed then, so a new one must not slip in behind it.
+              boolean current =
+                  sql.sql(
+                              """
+                      SELECT COUNT(*) FROM customer_account
+                      WHERE customer_id = :id AND password_hash = :hash
+                      """)
+                          .param("id", session.customerId())
+                          .param("hash", passwordHash)
+                          .query(Integer.class)
+                          .single()
+                      > 0;
+              if (!current) {
+                return false;
+              }
+              // Sign-in is a convenient moment to drop this customer's ended sessions.
+              sql.sql("DELETE FROM refresh_session WHERE customer_id = :id AND expires_at <= :now")
+                  .param("id", session.customerId())
+                  .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                  .update();
+              insert(session);
+              return true;
+            }));
   }
 
   @Override
