@@ -53,7 +53,7 @@ public final class PasswordResetPorts {
      * other reset links.
      *
      * @param clock read once the account is locked
-     * @param beforeCommit runs while the account is locked; if it throws, nothing is changed
+     * @param beforeCommit runs while the account is locked; if it throws, the shard is unchanged
      * @return false when the link is unknown, used or expired
      */
     boolean complete(
