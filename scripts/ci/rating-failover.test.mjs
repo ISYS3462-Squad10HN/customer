@@ -13,6 +13,7 @@ function scenario(id, instance) {
     requests: [
       {
         topic: "rs.pp.cp.rating-statistics.request",
+        replyTo: "rs.cp.pp.rating-statistics.reply",
         key: "synthetic-A",
         correlationId,
         idempotencyKey: `synthetic-rating-${id}`,
@@ -110,6 +111,26 @@ for (const [name, corrupt, error] of [
     "changed resend idempotency key",
     (e) => (e.failover.requests[1].idempotencyKey = "synthetic-rating-new"),
     /Preserve request/,
+  ],
+  [
+    "changed resend reply topic",
+    (e) => (e.failover.requests[1].replyTo = "rs.cp.pp.other.reply"),
+    /Preserve request and reply topics/,
+  ],
+  [
+    "a missing initial reply topic",
+    (e) => delete e.baseline.requests[0].replyTo,
+    /Preserve request and reply topics/,
+  ],
+  [
+    "an omitted all-instance reply result",
+    (e) => delete e.allUnavailable.acceptedReply,
+    /All-instance loss/,
+  ],
+  [
+    "the original responder under different capitalization",
+    (e) => (e.failover.acceptedReply.instance = "PRIMARY"),
+    /standby/,
   ],
   [
     "reordered request providers",

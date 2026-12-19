@@ -80,17 +80,18 @@ export function verifyRatingsReplay(evidence) {
     for (const request of run.requests) {
       requireEvidence(
         request?.topic === requestTopic &&
+          request.replyTo === replyTopic &&
           request.key === ids[0] &&
           request.correlationId === first.correlationId &&
           request.idempotencyKey === first.idempotencyKey &&
           hasSameOrder(request.providerIds, ids),
-        "Preserve request topic, keys, correlation and provider order on resend",
+        "Preserve request and reply topics, keys, correlation and provider order on resend",
       );
     }
     if (run === allUnavailable) {
       requireEvidence(
         run.acceptedReplyCount === 0 &&
-          run.acceptedReply == null &&
+          run.acceptedReply === null &&
           run.terminalOutcome === "UNAVAILABLE",
         "All-instance loss must end unavailable with no accepted reply",
       );
@@ -148,7 +149,8 @@ export function verifyRatingsReplay(evidence) {
   );
   requireEvidence(
     failover.primaryUnavailableBeforeResend === true &&
-      failover.acceptedReply.instance !== baseline.acceptedReply.instance,
+      failover.acceptedReply.instance.toLowerCase() !==
+        baseline.acceptedReply.instance.toLowerCase(),
     "Show primary loss and a reply from the standby",
   );
 }
