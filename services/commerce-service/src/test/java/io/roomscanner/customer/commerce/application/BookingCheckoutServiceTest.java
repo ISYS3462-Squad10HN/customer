@@ -138,12 +138,58 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void refreshingASupersededReplayStaysOnTheSameUnpaidIntent() {
+    var first = service.quote(customer, KEY, request);
+    var refresh = new QuoteRequest(stay, null, first.quoteId(), false);
+    var lost = service.quote(customer, SECOND, refresh);
+    var latest =
+        service.quote(
+            customer, "second-tab-refresh", new QuoteRequest(stay, null, lost.quoteId(), true));
+    assertThat(service.quote(customer, SECOND, refresh)).isEqualTo(lost);
+    var next =
+        service.quote(
+            customer, "recover-first-tab", new QuoteRequest(stay, null, lost.quoteId(), false));
+    assertThat(next.amountMinor()).isEqualTo(latest.amountMinor());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_intent", Integer.class)).isOne();
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(lost)));
+    var order = service.checkout(customer, SECOND, charge(next));
+    assertThat(service.recover(customer, latest.quoteId())).isEqualTo(order);
+    error("CHECKOUT_IN_PROGRESS", () -> service.quote(customer, "blocked-old-refresh", refresh));
+    verify(payments).capture(order.paymentId(), "demo_success");
+  }
+
+  @Test
+  void restartReleasesOnlyExpiredClaimsThatNeverReachedTheProcessor() {
+    var quote = service.quote(customer, KEY, request);
+    doThrow(new IllegalStateException("restart before send"))
+        .when(payments)
+        .capture(any(), anyString());
+    assertThatThrownBy(() -> service.checkout(customer, KEY, charge(quote)))
+        .isInstanceOf(IllegalStateException.class);
+    var original = service.recover(customer, quote.quoteId());
+    restart(Clock.fixed(quote.expiresAt().minusMillis(1), ZoneOffset.UTC)).expireUnsent();
+    assertThat(service.recover(customer, quote.quoteId())).isEqualTo(original);
+    var restarted = restart(Clock.fixed(quote.expiresAt(), ZoneOffset.UTC));
+    restarted.expireUnsent();
+    restarted.expireUnsent();
+    error("QUOTE_EXPIRED", () -> restarted.checkout(customer, KEY, charge(quote)));
+    error("QUOTE_EXPIRED", () -> restarted.recover(customer, quote.quoteId()));
+    var replacement =
+        restarted.quote(customer, SECOND, new QuoteRequest(stay, null, quote.quoteId(), false));
+    assertThat(replacement.quoteId()).isNotEqualTo(quote.quoteId());
+    verify(payments).capture(original.paymentId(), "demo_success");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_outbox", Integer.class)).isZero();
+  }
+
+  @Test
   void restartAndReplayRecoverWithoutOwnerOrNewCharge() {
     Price price = service.quote(customer, KEY, request);
     Result original = service.checkout(customer, KEY, charge(price));
     assertThat(original.status()).isEqualTo("RECONCILING_PAYMENT");
     assertThat(original.paymentStatus()).isEqualTo("PROCESSING");
     var restarted = restart(Clock.offset(CLOCK, Duration.ofDays(3)));
+    jdbc.update("update commerce_payment set capture_started_at=?", java.sql.Timestamp.from(NOW));
+    restarted.expireUnsent();
     reset(provider);
     assertThat(restarted.checkout(customer, KEY, charge(price))).isEqualTo(original);
     assertThat(restarted.checkout(customer, SECOND, charge(price))).isEqualTo(original);

@@ -2,6 +2,19 @@
 
 Use [RoomScanner on localhost](http://localhost:3000) with **Sign in as guest A** or **Sign in as guest B**. The banner should say **Local demo · No real charges**. The accounts share a persistent fixture database but have separate orders and membership. Keep this build on loopback. Anyone who can reach the demo can switch accounts.
 
+Identity and sign-in belong to Phong. The guest switch here is an existing loopback fixture, not an authentication implementation or evidence of a signed-in deployment. Do not expose it to other users.
+
+## Recovery checks for #83, #90, #96 and #174
+
+Use the [checkout OpenAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/customer-portal.openapi.yaml), [local booking AsyncAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/customer-provider.asyncapi.yaml) and [PMS Part 4](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bda8dc264a885acca89a66e044625f4c0b3e548a/technical-documents/pms-contract/04-payment-operations.md) separately. The Commerce demo does not connect to a payment or partner sandbox.
+
+- Lose a quote refresh response. Retry or reload. The same key and request must retrieve the replacement. Payment stays locked until the customer accepts again.
+- Lose the checkout response. Reload and follow **View order status**. Check the original CP order and one payment request. A `202` alone does not prove capture or reservation.
+- Simulate a restart before the processor send claim. Only an expired, demonstrably unsent attempt can release the intent for a new quote. A sent attempt stays pending on an empty lookup, even after 24 hours. The demo checks up to 50 due attempts every 30 seconds, with at least 60 seconds between lookups. A send marker without a processor record still needs definitive evidence; never resubmit on that basis.
+- For local stays, a verified 14:59:59 capture delivered at 15:05 can dispatch once for a 15:00 expiry. A 15:00 capture cannot. For Premium, missing or future processor time must leave the event retryable and membership unchanged. Verify one activation, no booking command and no additional year on replay.
+
+Run `mvn -B -ntp -pl services/commerce-service verify` and `npm --prefix apps/web run test -- CommercePortal.test.tsx` from the repository root. These exercise the local ledger, embedded PostgreSQL and browser fixtures, not deployed services.
+
 ## What to try
 
 | Customer issue | Browser rehearsal | Simulated dependency |
@@ -14,6 +27,8 @@ Use [RoomScanner on localhost](http://localhost:3000) with **Sign in as guest A*
 | [#76](https://github.com/ISYS3462-Squad10HN/customer/issues/76), [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) | Open the [Hanoi partner stay](http://localhost:3000/checkout?partner=hanoi) and follow the steps below. | One example owner collects payment and handles refunds. No local charge or local discount applies. |
 
 ## Hanoi owner checkout
+
+The owner fixture uses its simulated payment instant for `paid_at`. Unlike local capture, an owner payment exactly at expiry is in time. A later payment is rejected. A manual completion after `REFUND_FAILED` is final across restarts. This is a fixture transition, not a new CP refund. `PartnerCheckoutTest` exercises it directly; the browser does not simulate the operator's manual action.
 
 1. Choose dates and one or two guests per room. The indicative rate is USD 50. Check the owner's USD 55 nightly quote, 15-minute expiry and cancellation policy. A quote does not reserve a room.
 2. Replace the quote. The earlier order remains visible under [Partner stays](http://localhost:3000/trips?partner=all) and cannot be paid. Once paid, a quote cannot be replaced.
@@ -65,7 +80,7 @@ if ($ready -lt 20) { throw 'Check the Commerce and gateway logs before starting 
 1. Open [the web app](http://localhost:3000). Search Tokyo for two adults, one room and a future two-night stay. Open a room, continue by keyboard, sign in as Guest A and reload the returned checkout.
 2. Accept the displayed total and simulate a price change. Check that payment stays disabled until you accept the new total. Verify a second room in Seoul uses whole KRW. These prices and discounts come from local fixtures.
 3. Pay using the successful test option. Copy the CP order ID on the owned Trips detail. Simulate provider confirmation and reload. The same ID, hotel and payment state should remain visible. Submit cancellation, then check for a refund. The provider reservation ID is separate.
-4. Repeat with a lost payment response. Reload Trips, choose **Check payment in Checkout**, and confirm the original test payment there. Return to the same CP order and simulate provider rejection. Check for one capture, one booking command and one refund. Unknown outcomes stay pending. Sign out and open the previous detail as Guest B to verify ownership checks.
+4. Repeat with a lost payment response. Reload Trips. If the ledger lookup has not already recovered the payment, choose **Check payment in Checkout** and confirm the original test payment there. Return to the same CP order and simulate provider rejection. Check for one capture, one booking command and one refund. Unknown outcomes stay pending. Sign out and open the previous detail as Guest B to verify ownership checks.
 5. Open [Premium](http://localhost:3000/account/premium) with a Standard guest for a purchase or a Premium guest to inspect the existing expiry. Verify the active expiry, a single successful membership payment and no extra booking.
 6. To rehearse a market outage set `$env:FIXTURE_OUTAGE_MARKET='JP-TYO'` and run `docker @dc up -d --no-deps discovery-service`. Check Tokyo search and room detail, then Seoul. Clear the override with `Remove-Item Env:FIXTURE_OUTAGE_MARKET` and repeat the command to restore Tokyo.
 

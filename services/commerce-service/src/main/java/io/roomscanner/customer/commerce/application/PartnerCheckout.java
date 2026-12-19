@@ -27,8 +27,8 @@ public class PartnerCheckout {
   private static final String READ =
       """
     select id,quote_id,session_id,relay_id,reservation_id,check_in,check_out,quantity,adults,children,
-    currency,amount_minor,expires_at,policy,status,funds,funds_version,requested_at,replaces
-    from commerce_demo_partner where customer_id=?
+    currency,amount_minor,expires_at,policy,status,funds,funds_version,requested_at,replaces,
+    manual_refund_completed from commerce_demo_partner where customer_id=?
     """;
 
   public PartnerCheckout(JdbcTemplate db, CommerceRepository requests, Clock clock) {
@@ -62,28 +62,37 @@ public class PartnerCheckout {
 
   public record Event(String action, UUID quoteId, UUID paymentSessionId, long version) {}
 
+  private record StoredOrder(Order order, boolean manualRefundCompleted) {}
+
   private static Order read(java.sql.ResultSet row, int index) throws java.sql.SQLException {
+    return readStored(row, index).order();
+  }
+
+  private static StoredOrder readStored(java.sql.ResultSet row, int index)
+      throws java.sql.SQLException {
     Timestamp requested = row.getTimestamp("requested_at");
-    return new Order(
-        row.getObject("id", UUID.class),
-        row.getObject("quote_id", UUID.class),
-        row.getObject("session_id", UUID.class),
-        row.getString("relay_id"),
-        row.getObject("reservation_id", UUID.class),
-        row.getObject("check_in", LocalDate.class),
-        row.getObject("check_out", LocalDate.class),
-        row.getInt("quantity"),
-        row.getInt("adults"),
-        row.getInt("children"),
-        row.getString("currency"),
-        row.getLong("amount_minor"),
-        row.getTimestamp("expires_at").toInstant(),
-        row.getString("policy"),
-        row.getString("status"),
-        row.getString("funds"),
-        row.getLong("funds_version"),
-        requested == null ? null : requested.toInstant(),
-        row.getObject("replaces", UUID.class));
+    Order order =
+        new Order(
+            row.getObject("id", UUID.class),
+            row.getObject("quote_id", UUID.class),
+            row.getObject("session_id", UUID.class),
+            row.getString("relay_id"),
+            row.getObject("reservation_id", UUID.class),
+            row.getObject("check_in", LocalDate.class),
+            row.getObject("check_out", LocalDate.class),
+            row.getInt("quantity"),
+            row.getInt("adults"),
+            row.getInt("children"),
+            row.getString("currency"),
+            row.getLong("amount_minor"),
+            row.getTimestamp("expires_at").toInstant(),
+            row.getString("policy"),
+            row.getString("status"),
+            row.getString("funds"),
+            row.getLong("funds_version"),
+            requested == null ? null : requested.toInstant(),
+            row.getObject("replaces", UUID.class));
+    return new StoredOrder(order, row.getBoolean("manual_refund_completed"));
   }
 
   public List<Order> history(UUID customer) {
@@ -91,7 +100,13 @@ public class PartnerCheckout {
   }
 
   public Order get(UUID customer, UUID id) {
-    return db.query(READ + " and id=? for update", PartnerCheckout::read, customer, id).stream()
+    return getStored(customer, id).order();
+  }
+
+  private StoredOrder getStored(UUID customer, UUID id) {
+    return db
+        .query(READ + " and id=? for update", PartnerCheckout::readStored, customer, id)
+        .stream()
         .findFirst()
         .orElseThrow(
             () -> new CommerceError(404, "NOT_FOUND", "This partner order is unavailable."));
@@ -160,20 +175,27 @@ public class PartnerCheckout {
   @Transactional
   public Order apply(UUID customer, UUID id, String key, Event event) {
     UUID replay = requests.reserveKey(customer, "PARTNER_EVENT", key, id + ":" + event);
-    Order order = get(customer, id);
+    StoredOrder stored = getStored(customer, id);
+    Order order = stored.order();
     if (replay != null) return order;
     if (!order.quoteId().equals(event.quoteId())
         || !order.paymentSessionId().equals(event.paymentSessionId())
         || event.version() != order.fundsVersion()
         || event.action() == null) throw conflict();
+    if (stored.manualRefundCompleted()
+        && List.of("REFUNDED", "REFUND_FAILED").contains(event.action())) {
+      requests.bindKey(customer, "PARTNER_EVENT", key, id);
+      return order;
+    }
     var status = order.status();
     var funds = order.paymentStatus();
+    boolean manualRefundCompleted = stored.manualRefundCompleted();
     var reservation = order.bookingId();
     Instant requested = order.requestedAt();
     switch (event.action()) {
       case "OWNER_PAID", "LOST_REPLY" -> {
         if (!status.equals("QUOTED")) throw conflict();
-        if (!clock.instant().isBefore(order.expiresAt())
+        if (clock.instant().isAfter(order.expiresAt())
             || order.checkInDate().isBefore(LocalDate.now(clock.withZone(HOTEL))))
           throw new CommerceError(
               409, "QUOTE_EXPIRED", "Refresh the quote before paying the owner.");
@@ -207,22 +229,26 @@ public class PartnerCheckout {
         funds = "REFUND_PENDING";
       }
       case "REFUNDED", "REFUND_FAILED" -> {
+        boolean manualCompletion =
+            funds.equals("REFUND_FAILED") && event.action().equals("REFUNDED");
         if (!funds.equals("REFUND_PENDING")
-            && !(funds.equals("REFUNDED") && event.action().equals("REFUND_FAILED")))
-          throw conflict();
+            && !(funds.equals("REFUNDED") && event.action().equals("REFUND_FAILED"))
+            && !manualCompletion) throw conflict();
         funds = event.action();
+        manualRefundCompleted |= manualCompletion;
       }
       default -> throw new IllegalArgumentException();
     }
     db.update(
         """
       update commerce_demo_partner set status=?,funds=?,reservation_id=?,requested_at=?,
-      funds_version=funds_version+? where id=? and customer_id=?
+      manual_refund_completed=?,funds_version=funds_version+? where id=? and customer_id=?
       """,
         status,
         funds,
         reservation,
         requested == null ? null : Timestamp.from(requested),
+        manualRefundCompleted,
         funds.equals(order.paymentStatus()) ? 0 : 1,
         id,
         customer);

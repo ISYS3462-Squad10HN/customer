@@ -6,6 +6,7 @@ import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Currency;
 import java.util.List;
@@ -183,6 +184,31 @@ public class CommerceRepository {
         price.amountMinor());
     jdbc.update(
         "update commerce_intent set booking_id=? where id=?", bookingId, snapshot.intentId());
+  }
+
+  /**
+   * A crash before the send claim leaves no reusable payment token. Never expire a sent attempt.
+   */
+  public void expireUnsent(Instant now) {
+    jdbc.update(
+        """
+        with expired as (
+          update commerce_payment p set status='FAILED', expired_unsent=true
+          from commerce_booking b join commerce_quote q on q.id=b.quote_id
+          where p.booking_id=b.id and p.id=b.payment_id and b.status='RECONCILING_PAYMENT'
+            and p.status='PROCESSING' and p.capture_started_at is null and p.provider_reference is null
+            and not p.reconciliation_capture_seen and q.expires_at<=?
+          returning p.booking_id
+        )
+        update commerce_booking set status='REJECTED'
+        where id in (select booking_id from expired) and status='RECONCILING_PAYMENT'
+        """,
+        Timestamp.from(now));
+  }
+
+  public boolean expiredUnsent(UUID paymentId) {
+    return jdbc.queryForObject(
+        "select expired_unsent from commerce_payment where id=?", Boolean.class, paymentId);
   }
 
   private static final String BOOKINGS =

@@ -4,6 +4,7 @@ import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,6 +51,30 @@ public class FixturePaymentAdapter implements PaymentPort {
     return "demo_lost".equals(token)
         ? new Result("PENDING", null, account(), currency, amount)
         : actual;
+  }
+
+  @Override
+  public Optional<Result> lookup(UUID id, String providerReference) {
+    return db
+        .query(
+            """
+        select reference,state,currency,amount_minor,captured_at from commerce_demo_processor
+        where id=? and reference=coalesce(?,reference)
+          and (operation='CAPTURE' or (operation='AUTHORIZE' and state='DECLINED'))
+        order by operation desc limit 1
+        """,
+            (row, n) ->
+                new Result(
+                    row.getString("state"),
+                    row.getString("reference"),
+                    account(),
+                    row.getString("currency"),
+                    row.getLong("amount_minor"),
+                    captureTime(row)),
+            id,
+            providerReference)
+        .stream()
+        .findFirst();
   }
 
   public Result complete(UUID id, String currency, long amount, boolean startPremium) {

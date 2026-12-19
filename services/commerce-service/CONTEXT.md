@@ -7,6 +7,7 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 ## Inputs
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
+- [Commerce rehearsal and recovery checks](../../verification/commerce-demo.md) for the local fixture and its payment boundaries.
 - Open the operation, event or data invariant affected by the issue. Read its own schema and fixtures.
 
 ## Process

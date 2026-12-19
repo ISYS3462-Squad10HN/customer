@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -113,8 +114,13 @@ public class BookingCheckoutService {
                   "CHECKOUT_IN_PROGRESS",
                   "Check your existing order before requesting another quote.");
             }
-            if (!previous.currentHandle().equals(request.refreshOf())
-                || !previous.quote().stay().equals(stay)) throw changed();
+            if (!previous.quote().stay().equals(stay)) throw changed();
+            // Another tab may have superseded a replayed quote. Refresh from the latest terms
+            // under the same intent lock; never make the stale handle payable again.
+            if (!previous.currentHandle().equals(request.refreshOf())) {
+              previous = repository.lockQuote(customer, previous.currentHandle());
+              if (!previous.quote().stay().equals(stay)) throw changed();
+            }
           } else if (request.reprice()) {
             throw new CommerceError(
                 400, "VALIDATION_FAILED", "Only a refreshed quote can be repriced.");
@@ -205,6 +211,11 @@ public class BookingCheckoutService {
     return new Claim(bookingId, paymentId);
   }
 
+  @Scheduled(fixedDelay = 30000)
+  public void expireUnsent() {
+    repository.expireUnsent(clock.instant());
+  }
+
   public Result recover(UUID customer, UUID handle) {
     UUID bookingId = tx.execute(transaction -> repository.lockQuote(customer, handle).bookingId());
     return result(repository.find(customer, bookingId));
@@ -285,9 +296,10 @@ public class BookingCheckoutService {
     return new Attempt(booking.bookingId(), booking.paymentId(), state);
   }
 
-  private static Result result(Booking booking) {
+  private Result result(Booking booking) {
     // POST returns the asynchronous receipt even if GET has already advanced past dispatch.
     if ("FAILED".equals(booking.paymentStatus())) {
+      if (repository.expiredUnsent(booking.paymentId())) throw expired();
       throw new CommerceError(
           402, "PAYMENT_DECLINED", "Payment declined. Choose another payment method.");
     }

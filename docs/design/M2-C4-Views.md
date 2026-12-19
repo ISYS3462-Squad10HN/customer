@@ -47,7 +47,8 @@ flowchart TB
   PMS -->|"Replies and outcomes · Kafka"| CP
   OPP -->|"Owner replies and outcomes · Kafka"| PMS
   STRIPE -->|"Report payment outcomes · HTTPS signed webhook"| CP
-  CUST -->|"Enter card details in hosted fields · HTTPS"| STRIPE
+  CUST -->|"Pay for local stays and Premium in hosted fields · HTTPS"| STRIPE
+  CUST -->|"Pay for a shared stay on the owner's approved page · HTTPS"| OPP
   CUST -->|"Sign in with Google · HTTPS browser redirect"| GOOGLE
   CP -->|"Exchange the authorization code and verify the ID token · OIDC over HTTPS"| GOOGLE
   CP -->|"Planned transactional email delivery"| MAIL
@@ -141,7 +142,7 @@ flowchart TB
   OK -->|"Deliver requests and proposed rating · Kafka"| OPP
   OPP -->|"Owner replies and outcomes · Kafka"| OK
   OK -->|"Deliver owner replies and outcomes · Kafka"| PMS
-  CO -->|"Handle sandbox payments · HTTPS"| STRIPE
+  CO -->|"Process local stays and Premium only · HTTPS"| STRIPE
   ID -->|"Verify Google identity · OpenID Connect over HTTPS"| GOOGLE
   NOTI -->|"Proposed transactional mail transport · SMTP"| MAIL
 ```
@@ -200,6 +201,7 @@ flowchart TB
   NOTI["Notification service<br/>M2 scaffold"]
   GOOGLE["Google Identity<br/>sign-in page"]
   STRIPE["Stripe Checkout and Elements"]
+  OWNERPAGE["Room owner's payment page · shared checkout gated"]
   CDN["Provider image hosting<br/>room images and logos"]
 
   U -->|"Uses the application in a browser"| SPA
@@ -211,7 +213,9 @@ flowchart TB
   GW -->|"Proposed customer-scoped inbox and live updates · REST/SSE"| NOTI
   SPA -->|"Follow the authorization URL from the gateway · HTTPS browser redirect"| GOOGLE
   GOOGLE -->|"Return the authorization code to the SSO callback · HTTPS browser redirect"| ING
-  SPA -->|"Enter payment details in hosted fields · HTTPS"| STRIPE
+  SPA -->|"Pay for local stays and Premium · HTTPS"| STRIPE
+  SPA -->|"Open approved shared payment link · HTTPS redirect"| OWNERPAGE
+  OWNERPAGE -->|"Return to registered origin, payment unverified · HTTPS redirect"| ING
   STRIPE -->|"Send signed payment webhook · HTTPS"| ING
   SPA -->|"Load room photos and logos · HTTPS GET"| CDN
 ```
@@ -356,8 +360,10 @@ flowchart TB
   CK -->|"Find authoritative quote for cross-squad owner"| PMA
   CK -->|"Persist order and accepted quote"| REPO
   CK -->|"Start persisted payment for local checkout only"| PAY
-  PAY -->|"Commit verified local capture before quote expiry and queue booking atomically"| REPO
-  PAY -->|"Capture, transfer, refund or reverse as permitted"| PA
+  CK -->|"Expire unsent claims only; require fresh acceptance"| REPO
+  PAY -->|"Commit verified pre-expiry capture and queue booking atomically"| REPO
+  PAY -->|"Capture once; look up original attempt on uncertainty"| PA
+  PAY -->|"Transfer, refund or reverse as authorised"| PA
   CN -->|"Request local cancellation"| PPA
   CN -->|"Request cross-squad cancellation"| PMA
   CN -->|"Record cancellation intent"| REPO
@@ -366,8 +372,8 @@ flowchart TB
   EXP -->|"Expire when due"| MS
   PPA -->|"Quote, reserve or cancel · Kafka"| PP
   PP -->|"Correlated replies and booking decisions · Kafka"| PPA
-  PMA -->|"Quote, create or cancel · Kafka"| PMS
-  PMS -->|"Correlated replies and booking outcomes · Kafka"| PMA
+  PMA -->|"Quote, create with owner session or cancel · Kafka"| PMS
+  PMS -->|"Replies, booking decisions and versioned funds outcomes · Kafka"| PMA
   PPA -->|"Map and hand off asynchronous PP decisions"| OH
   PMA -->|"Map and hand off partner outcomes"| OH
   OH -->|"Apply local settlement authorisation only"| PAY
@@ -392,6 +398,8 @@ flowchart TB
 | PremiumMembershipService, MembershipExpiryScheduler | Application and scheduling adapter respectively. Commerce owns entitlement and expiry; the delivery of an expiry message moves to Notification only under the reviewed M2 contract. |
 | ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
 | StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
+
+In the [local rehearsal](../../verification/commerce-demo.md), the processor is a fixture ledger, not Stripe. Commerce checks due attempts oldest first, using the known processor reference or the original attempt ID. An empty lookup does not prove failure. A verified late capture stays on the original order for settlement review. Premium starts at verified capture time, not callback delivery time.
 
 The PMS path is a target design, not proof of a deployed integration. Discovery reads the shared catalogue; Commerce reaches the owning squad through Booking Relay. The merged [owner-collection decision](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) governs payment ownership; the M1 requester-collection proposal is historical. Match the final wire revision, session replacement, refund reconciliation and real partner tests before enabling this route ([#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203)). The current browser contract's requester-payment example must not be used for a partner order.
 
