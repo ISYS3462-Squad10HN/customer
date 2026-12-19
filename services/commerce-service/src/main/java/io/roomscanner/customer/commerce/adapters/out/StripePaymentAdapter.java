@@ -1,0 +1,225 @@
+package io.roomscanner.customer.commerce.adapters.out;
+
+import com.stripe.StripeClient;
+import com.stripe.exception.CardException;
+import com.stripe.exception.StripeException;
+import com.stripe.model.PaymentIntent;
+import com.stripe.net.RequestOptions;
+import com.stripe.param.PaymentIntentConfirmParams;
+import com.stripe.param.PaymentIntentCreateParams;
+import com.stripe.param.PaymentIntentCreateParams.AutomaticPaymentMethods;
+import com.stripe.param.PaymentIntentRetrieveParams;
+import com.stripe.param.PaymentIntentSearchParams;
+import com.stripe.param.RefundCreateParams;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+/**
+ * Charges a Stripe test-mode account instead of the fixture ledger. Active only when a test key is
+ * configured. The demo's payment choices map to Stripe's built-in test cards, so no card form is
+ * needed and no real money moves.
+ */
+@Component
+@Primary
+@Profile("commerce-demo")
+@ConditionalOnExpression("!'${commerce.stripe.secret-key:}'.isBlank()")
+public class StripePaymentAdapter implements DemoPaymentProcessor {
+  private static final String LATEST_CHARGE = "latest_charge";
+  private final StripeClient stripe;
+  private final String account;
+
+  @Autowired
+  public StripePaymentAdapter(@Value("${commerce.stripe.secret-key}") String key) {
+    this(testModeClient(key));
+  }
+
+  StripePaymentAdapter(StripeClient stripe) {
+    this.stripe = stripe;
+    try {
+      this.account = stripe.v1().accounts().retrieveCurrent().getId();
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe account unavailable", unavailable);
+    }
+  }
+
+  private static StripeClient testModeClient(String key) {
+    if (key == null || !key.startsWith("sk_test_"))
+      throw new IllegalArgumentException("Only a Stripe test-mode secret key is allowed");
+    return StripeClient.builder().setApiKey(key).setMaxNetworkRetries(2).build();
+  }
+
+  @Override
+  public String account() {
+    return account;
+  }
+
+  @Override
+  public Result capture(UUID id, String token, String currency, long amount) {
+    var params =
+        PaymentIntentCreateParams.builder()
+            .setAmount(amount)
+            .setCurrency(currency.toLowerCase(Locale.ROOT))
+            .setPaymentMethod(testCard(token))
+            .setConfirm(true)
+            .setAutomaticPaymentMethods(
+                AutomaticPaymentMethods.builder()
+                    .setEnabled(true)
+                    .setAllowRedirects(AutomaticPaymentMethods.AllowRedirects.NEVER)
+                    .build())
+            .putMetadata("attemptId", id.toString())
+            .addExpand(LATEST_CHARGE)
+            .build();
+    PaymentIntent intent;
+    try {
+      intent = stripe.v1().paymentIntents().create(params, idempotent("capture-" + id));
+    } catch (CardException declined) {
+      var failed = declined.getStripeError().getPaymentIntent();
+      return new Result(
+          "DECLINED", failed == null ? null : failed.getId(), account, currency, amount);
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe capture unresolved", unavailable);
+    }
+    // Reproduce a lost reply: Stripe has the charge, the caller has no evidence of it.
+    if ("demo_lost".equals(token)) return new Result("PENDING", null, account, currency, amount);
+    return result(intent);
+  }
+
+  private static String testCard(String token) {
+    return switch (token) {
+      case "demo_success", "demo_lost" -> "pm_card_visa";
+      case "demo_pending" -> "pm_card_authenticationRequired";
+      default -> "pm_card_chargeDeclined";
+    };
+  }
+
+  @Override
+  public Optional<Result> lookup(UUID id, String providerReference) {
+    if (providerReference != null) return Optional.of(result(owned(id, providerReference)));
+    try {
+      var found =
+          stripe
+              .v1()
+              .paymentIntents()
+              .search(
+                  PaymentIntentSearchParams.builder()
+                      .setQuery("metadata['attemptId']:'" + id + "'")
+                      .build());
+      // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a decline.
+      if (found.getData().isEmpty()) return Optional.empty();
+      return Optional.of(result(owned(id, found.getData().getFirst().getId())));
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe lookup unresolved", unavailable);
+    }
+  }
+
+  @Override
+  public Result settle(UUID id, String operation, String original, String currency, long amount) {
+    // ponytail: no connected hotel accounts yet, so provider release and reversal stay pending
+    // instead of being faked. Add Stripe Connect transfers when hotels onboard.
+    if (!"REFUND".equals(operation)) return new Result("PENDING", null, account, currency, amount);
+    try {
+      var refund =
+          stripe
+              .v1()
+              .refunds()
+              .create(
+                  RefundCreateParams.builder().setPaymentIntent(original).setAmount(amount).build(),
+                  idempotent("refund-" + id));
+      var status =
+          switch (refund.getStatus()) {
+            case "succeeded" -> "SUCCESS";
+            case "failed", "canceled" -> "FAILED";
+            default -> "PENDING";
+          };
+      return new Result(
+          status,
+          refund.getId(),
+          account,
+          refund.getCurrency().toUpperCase(Locale.ROOT),
+          refund.getAmount());
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe refund unresolved", unavailable);
+    }
+  }
+
+  @Override
+  public Result complete(
+      UUID id, String reference, String currency, long amount, boolean startPremium) {
+    if (startPremium) return capture(id, "demo_success", currency, amount);
+    if (reference == null) return new Result("PENDING", null, account, currency, amount);
+    var intent = owned(id, reference);
+    if (!"requires_action".equals(intent.getStatus())) return result(intent);
+    try {
+      return result(
+          stripe
+              .v1()
+              .paymentIntents()
+              .confirm(
+                  reference,
+                  PaymentIntentConfirmParams.builder()
+                      .setPaymentMethod("pm_card_visa")
+                      .addExpand(LATEST_CHARGE)
+                      .build(),
+                  idempotent("complete-" + id)));
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe confirmation unresolved", unavailable);
+    }
+  }
+
+  @Override
+  public Instant capturedAt(UUID id, String reference) {
+    try {
+      return result(owned(id, reference)).capturedAt();
+    } catch (IllegalStateException unverified) {
+      return null;
+    }
+  }
+
+  /** Retrieve a payment and prove it belongs to this attempt before trusting it. */
+  private PaymentIntent owned(UUID id, String reference) {
+    PaymentIntent intent;
+    try {
+      intent =
+          stripe
+              .v1()
+              .paymentIntents()
+              .retrieve(
+                  reference, PaymentIntentRetrieveParams.builder().addExpand(LATEST_CHARGE).build());
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe payment unavailable", unavailable);
+    }
+    if (!id.toString().equals(intent.getMetadata().get("attemptId")))
+      throw new IllegalStateException("Stripe payment belongs to another attempt");
+    return intent;
+  }
+
+  private Result result(PaymentIntent intent) {
+    var currency = intent.getCurrency().toUpperCase(Locale.ROOT);
+    var status =
+        switch (intent.getStatus()) {
+          case "succeeded" -> "SUCCESS";
+          case "requires_payment_method", "canceled" -> "DECLINED";
+          default -> "PENDING";
+        };
+    if ("SUCCESS".equals(status) && !intent.getAmount().equals(intent.getAmountReceived()))
+      throw new IllegalStateException("Stripe captured a different amount");
+    var charge = intent.getLatestChargeObject();
+    var capturedAt =
+        "SUCCESS".equals(status) && charge != null && charge.getCreated() != null
+            ? Instant.ofEpochSecond(charge.getCreated())
+            : null;
+    return new Result(status, intent.getId(), account, currency, intent.getAmount(), capturedAt);
+  }
+
+  private static RequestOptions idempotent(String key) {
+    return RequestOptions.builder().setIdempotencyKey(key).build();
+  }
+}

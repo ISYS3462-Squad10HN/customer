@@ -31,3 +31,7 @@ server:
   error:
     include-message: never
     include-stacktrace: never
+commerce:
+  stripe:
+    # Test-mode key only. Blank keeps the fixture ledger; a live key is refused at startup.
+    secret-key: ${STRIPE_SECRET_KEY:}

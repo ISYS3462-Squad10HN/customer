@@ -3,7 +3,7 @@ package io.roomscanner.customer.commerce.adapters.in;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.net.Webhook;
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.adapters.out.FixturePaymentAdapter;
+import io.roomscanner.customer.commerce.adapters.out.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class StripeWebhookController {
   private final String secret;
   private final BookingPaymentService payments;
-  private final FixturePaymentAdapter fixture;
+  private final DemoPaymentProcessor processor;
   private final JdbcTemplate db;
   private final Clock clock;
   private final JsonMapper json = JsonMapper.builder().build();
@@ -32,13 +32,13 @@ public class StripeWebhookController {
   public StripeWebhookController(
       @Value("${commerce.webhook.secret}") String secret,
       BookingPaymentService payments,
-      FixturePaymentAdapter fixture,
+      DemoPaymentProcessor processor,
       JdbcTemplate db,
       Clock clock) {
     if (secret.isBlank()) throw new IllegalArgumentException("Webhook secret required");
     this.secret = secret;
     this.payments = payments;
-    this.fixture = fixture;
+    this.processor = processor;
     this.db = db;
     this.clock = clock;
   }
@@ -76,7 +76,7 @@ public class StripeWebhookController {
             event.path("account").asString(""),
             obj.path("currency").asString("").toUpperCase(Locale.ROOT),
             obj.path("amount_received").asLong(),
-            fixture.capturedAt(attempt, obj.path("id").asString(""))));
+            processor.capturedAt(attempt, obj.path("id").asString(""))));
   }
 
   @PostMapping("/demo/payments/{id}/decline")
@@ -93,7 +93,7 @@ public class StripeWebhookController {
     if ("FAILED".equals(states.getFirst())) return;
     if (!"REQUIRES_ACTION".equals(states.getFirst()))
       throw new CommerceError(409, "PAYMENT_COMPLETED", "Check your membership status.");
-    payments.confirm(id, fixture.capture(id, "demo_decline", "USD", 10000));
+    payments.confirm(id, processor.capture(id, "demo_decline", "USD", 10000));
   }
 
   @PostMapping("/demo/payments/{id}/confirm")
@@ -116,8 +116,12 @@ public class StripeWebhookController {
     var startPremium =
         "PREMIUM".equals(row.get("purpose")) && "REQUIRES_ACTION".equals(row.get("status"));
     var result =
-        fixture.complete(
-            id, (String) row.get("currency"), (Long) row.get("amount_minor"), startPremium);
+        processor.complete(
+            id,
+            (String) row.get("provider_reference"),
+            (String) row.get("currency"),
+            (Long) row.get("amount_minor"),
+            startPremium);
     if (!"SUCCESS".equals(result.status()))
       throw new CommerceError(
           409, "CAPTURE_UNVERIFIED", "Check the current payment before confirming.");

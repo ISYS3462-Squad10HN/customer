@@ -1,6 +1,5 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
-import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -15,7 +14,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Profile("commerce-demo")
-public class FixturePaymentAdapter implements PaymentPort {
+public class FixturePaymentAdapter implements DemoPaymentProcessor {
   private final JdbcTemplate db;
 
   public FixturePaymentAdapter(JdbcTemplate db) {
@@ -77,7 +76,9 @@ public class FixturePaymentAdapter implements PaymentPort {
         .findFirst();
   }
 
-  public Result complete(UUID id, String currency, long amount, boolean startPremium) {
+  @Override
+  public Result complete(
+      UUID id, String reference, String currency, long amount, boolean startPremium) {
     if (startPremium) return capture(id, "demo_success", currency, amount);
     return db.query(
         """
@@ -101,6 +102,7 @@ public class FixturePaymentAdapter implements PaymentPort {
   }
 
   /** Return evidence from the original capture, not when its callback arrived. */
+  @Override
   public Instant capturedAt(UUID id, String reference) {
     return db.query(
         """

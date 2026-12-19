@@ -13,6 +13,8 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: local,commerce-demo
       COMMERCE_WEBHOOK_SECRET: ${COMMERCE_WEBHOOK_SECRET:?set a dedicated local fixture signing key}
+      # Optional Stripe test-mode key. Empty keeps the local fixture ledger.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       COMMERCE_RELAY_ENABLED: "true"
     depends_on:
       discovery-service:

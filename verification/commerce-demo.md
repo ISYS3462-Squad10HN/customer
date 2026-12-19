@@ -39,9 +39,15 @@ The [API contract snapshot](https://github.com/ISYS3462-Squad10HN/api-contract/t
 
 Run from the Customer repository root in PowerShell with Docker Desktop using Linux containers. Allow ports 3000, 8080 and 8761 on loopback. The demo project uses its own database volumes and fixture images. Stop any previous RoomScanner stack using those ports first. Leave other projects alone.
 
+## Stripe test mode (optional)
+
+Without a key, payments use the local fixture ledger. To charge a Stripe **test-mode** account instead, add `STRIPE_SECRET_KEY=sk_test_…` to the ignored `infra/.env.dev`. Commerce refuses live keys. The payment choices map to Stripe test cards: Approved and Lost response use `pm_card_visa`, Declined uses `pm_card_chargeDeclined`, and Pending confirmation uses `pm_card_authenticationRequired` until the provider control confirms it. Refunds go to Stripe. Provider release stays pending because hotels have no connected accounts yet.
+
+To receive Stripe's own webhooks, run `stripe listen --forward-to localhost:8080/api/webhooks/payments/stripe` and set `COMMERCE_WEBHOOK_SECRET` to the `whsec_…` value it prints. That value is an endpoint signing secret, not the account key. With the key exported, `mvn -B -ntp -pl services/commerce-service -Dtest=StripeSandboxTest test` checks capture, decline, completion, refund and idempotency against the sandbox; normal builds skip it.
+
 ## Start and stop
 
-For a new checkout only, generate unique local credentials. Keep the ignored file for subsequent restarts. The signing value below is for synthetic events only. Never use a Stripe account secret here.
+For a new checkout only, generate unique local credentials. Keep the ignored file for subsequent restarts. The signing value below is for synthetic events only. Never put a Stripe account key here; for real Stripe webhooks see Stripe test mode above.
 
 ```powershell
 if (!(Test-Path -LiteralPath infra/.env.dev)) {
