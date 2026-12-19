@@ -1,0 +1,29 @@
+# Opt-in local fixture. Never include this overlay in a release.
+name: roomscanner-commerce-m2
+services:
+  web:
+    image: roomscanner/web-commerce-demo:local
+    build:
+      args:
+        VITE_COMMERCE_DEMO: "true"
+  api-gateway:
+    environment:
+      SPRING_PROFILES_ACTIVE: commerce-demo
+  commerce-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: local,commerce-demo
+      COMMERCE_WEBHOOK_SECRET: ${COMMERCE_WEBHOOK_SECRET:?set a dedicated local fixture signing key}
+      COMMERCE_RELAY_ENABLED: "true"
+    depends_on:
+      discovery-service:
+        condition: service_started
+  discovery-service:
+    image: roomscanner/discovery-fixture:local
+    build:
+      dockerfile: infra/docker/discovery.fixture.Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: default
+      DISCOVERY_ENABLED: "false"
+      FIXTURE_OUTAGE_MARKET: ${FIXTURE_OUTAGE_MARKET:-}
+  kafka-init:
+    cpus: 2

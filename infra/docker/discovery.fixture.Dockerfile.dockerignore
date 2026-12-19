@@ -1,0 +1,8 @@
+**
+!pom.xml
+!services/discovery-service/pom.xml
+!services/discovery-service/src/**
+!apps/web/src/features/discovery/fixtures/markets.tsv
+**/.env*
+**/*.pem
+**/*.key

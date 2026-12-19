@@ -148,6 +148,28 @@ test('a typed destination must resolve and keyboard selection replaces any stale
   );
 });
 
+test('clearing a selected stay updates the display and both ISO form fields', async () => {
+  await act(() =>
+    root.render(
+      <DiscoveryHome
+        href={stay.replace('/search?', '/?')}
+        navigate={navigate}
+      />,
+    ),
+  );
+  const display = host.querySelector('.date-launch span')!;
+  expect(display.textContent).toBe('12/01/2027');
+  const dialog = host.querySelector<HTMLDialogElement>('.range-dialog')!;
+  dialog.showModal = () => dialog.setAttribute('open', '');
+  dialog.close = () => dialog.removeAttribute('open');
+  await click('.date-launch');
+  await click('.clear-range');
+  expect(display.textContent).toBe('dd/mm/yyyy');
+  const data = new FormData(input('checkInDate').form!);
+  expect(data.get('checkInDate')).toBe('');
+  expect(data.get('checkOutDate')).toBe('');
+});
+
 test('Home shortcuts browse the city immediately and preserve entered stay details', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
   await click('[aria-label="Increase adults"]');
