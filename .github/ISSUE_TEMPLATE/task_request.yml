@@ -14,9 +14,16 @@ body:
     id: requirement-ids
     attributes:
       label: Requirement IDs
-      description: Cite applicable SRS or Common Requirements IDs and versions.
+      description: Cite SRS or Common Requirements IDs, version and evidence tier, or explain why none apply.
     validations:
-      required: false
+      required: true
+  - type: textarea
+    id: ownership
+    attributes:
+      label: Contract, decisions and owners
+      description: Link the current revision and decision, parent task and dependencies. Name the implementer, producer, consumer and independent reviewer. For tooling identify the affected workflow.
+    validations:
+      required: true
   - type: input
     id: deadline
     attributes:
@@ -28,13 +35,14 @@ body:
     id: effort
     attributes:
       label: Cost / effort estimate
-      description: "Set the same estimate on the Project card."
+      description: "Set the same estimate on the Project card and enter the planned hours in Effort (hours) there. The size is the largest that does not exceed those hours: 1, 2, 3 for 3 to 4 hours, 5 for 5 to 7 hours and 8 for 8 hours or more. For a parent or shared record use the reference option and a separate line in the description, e.g. Effort roll-up: #91, #89 or Effort included in: #11. Use your own task numbers."
       options:
         - "1 (XS)"
         - "2 (S)"
         - "3 (M)"
         - "5 (L)"
         - "8 (XL)"
+        - "Reference only (effort on linked tasks)"
     validations:
       required: true
   - type: textarea
@@ -45,6 +53,7 @@ body:
       value: |
         - [ ] Link the deliverable and the revision under review.
         - [ ] Verify acceptance and relevant failure cases. Link the results.
+        - [ ] Record browser and visual evidence or explain why it does not apply.
         - [ ] Record peer review and how the owner resolved feedback.
         - [ ] Verify integration and regressions in Staging.
         - [ ] Link affected requirements, design documents or published contract updates.

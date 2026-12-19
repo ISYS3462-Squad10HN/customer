@@ -40,3 +40,4 @@ infra/.ci-tls/
 .claude/settings.local.json
 .claude/skills/ponytail/
 .claude/skills/taste-skill/
+.taste-skill/

@@ -1,19 +1,35 @@
 ## Change
 
-<!-- What changes, and why? -->
+<!-- What outcome changes, which files are in scope, and what stays disabled? -->
 
 ## Task and requirements
 
-<!-- Link the issue, M2 requirement IDs and affected contract revision. Use Closes #123 only if this merge completes the task; use Related #123 when staging, deployment or partner confirmation remains. Check that the Development sidebar won't auto-close an unfinished issue. -->
+<!-- Start a line with Related #123 for a partial change. Use Closes only if every condition is met. Each linked issue names this PR back. -->
+- Assignment IDs and version, or reason out of scope
+- Owner, independent reviewer and linked task
+- Checked Definition of Done items, or where the task records them
+- Contract revision, producer, consumer and decision links
+- Board stage, deadline, milestone, labels and dependencies
+
+<!-- When PP input is needed, mention both @Quang6574 and @giabaoo420 together in the review request. -->
 
 ## Verification and review
 
-<!-- Link the exact check run or tested commit, test environment, and relevant normal/failure cases. Say whether evidence is from fixtures, the local stack, staging or the live partner. Request the peer review on GitHub and record feedback resolution on the issue. -->
+- [ ] Record the tested revision, commands, environment, expected and actual result, failure case and exact CI links.
+- [ ] Distinguish fixtures from integrated results. State missing evidence.
+- [ ] Link independent review and feedback resolution on the task before integration.
+
+## Browser and visual evidence
+
+- Modern Web Guidance guide id or platform source, browser support and fallback
+- Taste or manual critique, phone and desktop evidence, keyboard/focus, zoom, reduced motion and error recovery
+
+<!-- Replace the two prompts with the CP test owner and expected states for contract-only changes, or explain why this section does not apply. -->
 
 ## Documentation and deployment
 
-<!-- Link affected diagrams, ADRs, schemas or migrations. For M2 development, record deployed revision/image digest, target and smoke result on the issue before moving it to Done. Never paste credentials, customer data or signed forms. -->
+<!-- Link contract examples and affected diagrams. Describe compatibility, rollout order, rollback and deployment evidence or why deployment is outside scope. -->
 
-## Review notes (where applicable)
+## Review notes
 
-<!-- List relevant authorization/retry/failure cases checked, and browser/keyboard evidence for UI changes. For agent-assisted work, follow course disclosure rules and list the checks the owner actually ran and any remaining gaps. An AI review does not replace peer review. -->
+<!-- Disclose AI assistance according to course rules. Ask about specific unresolved decisions only. Never paste credentials or personal data. -->

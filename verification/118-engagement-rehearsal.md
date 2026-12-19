@@ -44,3 +44,15 @@ Chrome widths were 320, 360, 768 and 1280 pixels for admin, checkout and favouri
 ## Handoff for M2-P01–P04
 
 Add the deployed commit, image digest, contract revision, redacted run links, reviewer and remaining failures to the shared QA record and link it from [#118](https://github.com/ISYS3462-Squad10HN/customer/issues/118). The browser examples and Java tests do not establish sandbox activation, a real broker exchange, live inbox delivery or a deployed scheduler. Keep those open until witnessed.
+
+## 17 December follow-up · local Inbox
+
+From `apps/web`, run `npx vite --config examples/portal/vite.config.ts` and open `/inbox`. The preview uses a synthetic session and an in-memory change signal. It does not contact Commerce, Kafka or the Provider Portal.
+
+1. Choose Premium. Check the loading status and one unread Seoul event. With no available providers, the city link must still work. Open its address in a fresh tab and check `cityCode=KR-SEL`, `city=Seoul` and `country=KR`.
+2. Choose Offline. Focus Try again and press Enter. The error should return after loading. Choose Reconnect with duplicate and expect one article. Choose Favourite removed and expect none.
+3. Choose Expires in 5 seconds. Leave the tab open. Expect Standard membership and no event details. Repeat with a background tab and check on return. The portal tests also cover an expired login after an idle guest session, a late refresh and a change of account.
+
+Edge at 1280 and 320 CSS pixels with reduced motion showed no horizontal overflow. Keyboard retry, replay, removal, fresh-tab URL and foreground expiry passed. For the separate #117 walkthrough, use the [dialog, multi-select, Discovery and Trips checks](116-paged-results.md). Repeat on the deployed build with keyboard focus and loading announcements.
+
+For #109 record the agreed provider rating source, ties, unrated providers and stay dates before judging the order. Confirm a joint slot with PP. Run one eligible favourite and replay the same correlated reply. Record one delivered item, then test removal and expiry before delivery. Run the two-month scheduling case separately under #114.

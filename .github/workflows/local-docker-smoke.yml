@@ -7,6 +7,7 @@ on:
       - .github/workflows/local-docker-smoke.yml
       - infra/docker/service.local.Dockerfile
       - infra/docker/web.local.Dockerfile
+      - apps/web/.node-version
 
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -43,15 +44,18 @@ jobs:
             docker logs "$name" >&2 || true
             return 1
           }
-          if ! git diff --quiet "$BASE_SHA" HEAD -- infra/docker/web.local.Dockerfile; then
+          if ! git diff --quiet "$BASE_SHA" HEAD -- infra/docker/web.local.Dockerfile apps/web/.node-version .github/workflows/local-docker-smoke.yml; then
             docker build --file infra/docker/web.local.Dockerfile --target dependencies --tag local-smoke-node .
-            docker run --rm local-smoke-node node --version | grep -E '^v24\.'
+            expected="v$(cat apps/web/.node-version)"
+            actual=$(docker run --rm local-smoke-node node --version)
+            echo "Web builder uses $actual (expected $expected)"
+            test "$actual" = "$expected"
             docker build --file infra/docker/web.local.Dockerfile --tag local-smoke-web .
             docker run --detach --name local-smoke-web -p 127.0.0.1:18080:8080 \
               -e ROOMSCANNER_GATEWAY_ENDPOINT=127.0.0.1:18081 local-smoke-web
             wait_http http://127.0.0.1:18080/healthz local-smoke-web
             curl --fail --silent --show-error http://127.0.0.1:18080/ | grep -q 'id="root"'
-            echo 'Local web Dockerfile: Node 24, nginx health and built HTML passed.' >> "$GITHUB_STEP_SUMMARY"
+            echo "Local web Dockerfile: Node $actual, nginx health and built HTML passed." >> "$GITHUB_STEP_SUMMARY"
           fi
           if ! git diff --quiet "$BASE_SHA" HEAD -- infra/docker/service.local.Dockerfile; then
             docker build --file infra/docker/service.local.Dockerfile --target build --tag local-smoke-maven \

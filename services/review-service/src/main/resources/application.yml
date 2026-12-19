@@ -19,6 +19,9 @@ management:
       show-details: never
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,ratingKafka
 eureka:
   instance:
     instance-id: ${spring.application.name}:${HOSTNAME:${random.uuid}}:${server.port}

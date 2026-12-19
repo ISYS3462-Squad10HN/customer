@@ -1,4 +1,4 @@
-FROM node:24.24.0-bookworm-slim AS dependencies
+FROM node:26.15.1-bookworm-slim AS dependencies
 
 WORKDIR /app
 COPY apps/web/package.json apps/web/package-lock.json ./
@@ -22,3 +22,6 @@ ENV ROOMSCANNER_GATEWAY_ENDPOINT=api-gateway:8080 \
     NGINX_ENVSUBST_FILTER=^ROOMSCANNER_GATEWAY_ENDPOINT$
 COPY infra/docker/web.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
+USER root
+RUN chmod -R a+rX /usr/share/nginx/html
+USER 101

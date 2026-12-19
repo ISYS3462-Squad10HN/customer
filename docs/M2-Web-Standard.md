@@ -1,5 +1,7 @@
 # M2 web implementation checklist
 
+Start with the [browser and design workflow](M2-Agent-Workflow.md#browser-and-design-review) and [shared UI guide](../apps/web/src/shared/ui/README.md). Record Modern Web Guidance and Taste decisions or their manual equivalents in the PR. For FE-L01–05 and FE-U01–02, name the reusable hook, its consumers, and which behavior remains specific to the feature.
+
 Use with the [M2 engineering standard](M2-Engineering-Standard.md) and [web context](../apps/web/CONTEXT.md). This is an implementation checklist, not a claim of WCAG conformance or a substitute for the SRS.
 
 - **Platform first.** Use native headings, links, buttons, form labels and inputs. Use a native dialog or the existing accessible primitive for a modal; verify initial focus, Escape, focus return and what happens when the opener is gone. Do not recreate a control solely for appearance. Use [Web Platform Baseline](https://web.dev/baseline) when introducing a web API; for anything not Widely Available, document the tested browsers and fallback or use the older supported option. Consult the team's Modern Web Guidance skill before UI, layout or browser API changes when available; otherwise check the linked platform sources.

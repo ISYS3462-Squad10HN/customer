@@ -4,7 +4,7 @@
 
 - The PR test merge commit and target branch SHA for component CI.
 - The open PR number and suite for [manual PR validation](../../.github/workflows/pr-validation.yml).
-- The requested component and its last successful deployed commit when the release workflow calls component CI.
+- The requested component when the release workflow calls component CI.
 
 ## Component checks
 
@@ -22,7 +22,13 @@
 | Documentation only | Planner tests and the required status |
 | Missing comparison base | Run all component checks |
 
-The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI scans selected images and fails for fixable critical findings.
+The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI checks for credentials before uploading the image archives and fails for fixable critical vulnerabilities in selected images.
+
+Reviews verification provisions a digest-pinned PostgreSQL 17 service on the disposable hosted runner. It uses a dedicated `review_test` database/role, a run-scoped synthetic password and a random loopback port. Only the Reviews verification step receives `REVIEW_TEST_JDBC_*`; other Java modules and package-only jobs do not start this service. The fixture applies the real Reviews migrations to random schemas, exercises independent transactions and removes those schemas. Check the JUnit report for `PostgresReviewPersistenceTest` with zero skips. A local run without the test database is not equivalent and cannot establish the adapter coverage gate. No deployed database, runtime credentials or persistent service volume is used.
+
+## Instruction and project checks
+
+[Documentation CI](../../.github/workflows/documentation.yml) checks the nested context links, contributor workflow and offline Project fixtures. The live [Project check](../../docs/Repository-Standards.md#verify-the-tracking-records) requires a person with read access. It has no deployment or write access requirement. The tests check the presence of review prompts. Humans check the actual evidence and the current head.
 
 ## Pull requests and releases
 
@@ -34,7 +40,7 @@ The active default-branch ruleset requires one PR approval and **CI required**. 
 
 The **stress** option is available from the same manual workflow. It runs the bounded k6 profile and uploads its results. Its result has no merge requirement.
 
-The [independent release workflow](../release/CONTEXT.md) runs when a GitHub Release is published for a service tag on main. It compares that service with its last successful deployment and reuses a verified image by digest when available. A required build uses the same checks, scoped to that one service.
+The [independent release workflow](../release/CONTEXT.md) runs when a stable GitHub Release is published for a component tag on main. It runs the same checks for that component, publishes the scanned image and attests its digest. The private guest checks the exact approved commit against its deployment record.
 
 ## Outputs
 

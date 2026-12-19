@@ -2,26 +2,26 @@
 
 ## M2 integration baseline
 
-Use the [M2 contract starting point](https://github.com/ISYS3462-Squad10HN/api-contract/blob/cb5fcd8d5330337d3d803ba306354237fab3a630/M2-Contract-Baseline.md), not the historical M1 tables below, for new implementation. It pins the browser OpenAPI and local CP–PP AsyncAPI at `c00d75c`. Shared PMS is a separate wire interface. The [shared PMS main snapshot](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/2da90ae1b85894d9a228fd692540a812fa710192/technical-documents/pms-contract) is newer than the archived M1 copy; a merged upstream change is not joint rollout approval.
+Pin the local [browser OpenAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/customer-portal.openapi.yaml), [CP–PP AsyncAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/customer-provider.asyncapi.yaml) and [decision register](https://github.com/ISYS3462-Squad10HN/api-contract/blob/9b593e77e0f1cdddf1d11d3ab44b836abb19a47a/API%20contracts/m2-contract-decisions.md) at `9b593e7`. The [shared PMS snapshot](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/bda8dc264a885acca89a66e044625f4c0b3e548a/technical-documents/pms-contract) at `bda8dc2` is a separate wire contract. A merged contract is not joint rollout approval. Track evidence under [CP #202](https://github.com/ISYS3462-Squad10HN/customer/issues/202) and [CP #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203).
 
 | Path | Customer Portal rule | Open acceptance |
 |---|---|---|
-| Local discovery | Use the local CP–PP adapter for approved local markets. Keep selections and owner IDs tied to the validated market. Never fall back silently to PMS. | [API #13 at `2adb7a1`](https://github.com/ISYS3462-Squad10HN/api-contract/pull/13) is proposed: only a typed invalid cursor restarts paging; invalid location requires correction. Real owner IDs and joint Kafka verification remain open. |
-| Shared discovery | PMS catalogue counts are listed inventory, not availability for a stay. Keep `sourceSquadId` from the validated result; on a fresh link, resolve the original IDs and verify market/owner before quoting. Do not combine PMS and local pages. | [Customer #79](https://github.com/ISYS3462-Squad10HN/customer/issues/79) tracks real partner route checks. [PMS #12 at `1113f6e`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/12) is approved for Team 19 design only. PMS `ANY` stays off until partner agreement and tests cover expiry and a fully withdrawn page with a later eligible result. `ALL` is unchanged. |
-| Local checkout | Keep the local capture, retry and Trips flow separate. The local browser checkout requires `paymentMethodToken`; it is not the entry point for an owner-collected PMS stay. | [Customer #96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) and [#174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) own the signed-in sandbox checks. |
-| PMS checkout and refunds | [PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) removed `PARTNER_COLLECTED` in shared main. The owner takes payment and handles refunds. Do not use the older browser prose that puts partner capture in CP. A browser return or timeout is not proof of payment, booking or refund. Keep CP order, owner reservation and PMS references distinct. | [PMS #16](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) still proposes the exact wire flow. [Customer #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) tracks evidence. Keep partner checkout disabled until the shared revision, return origins, replay contacts and reciprocal sandbox tests are agreed. |
-| Reviews and Inbox | Keep same-squad rating statistics, PMS aggregate snapshots and partner review text separate. The private CP review API is not a partner feed. Fixture Inbox/Trips coverage is not authenticated or live Kafka evidence. | [Customer #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98) and [API #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11) track the shared contract and remaining acceptance. |
+| Local discovery | [API #13](https://github.com/ISYS3462-Squad10HN/api-contract/pull/13) merged. `EXACT` matches the same room, only a typed invalid cursor restarts paging, and an invalid location needs correction. Preserve owner IDs and market; no silent fallback to PMS. | Seeded and existing owner IDs and joint Kafka tests remain open. Branch-aware lookup [API #35](https://github.com/ISYS3462-Squad10HN/api-contract/pull/35) is still a draft. |
+| Shared discovery | [PMS #12](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/12) merged for Squad 4 participation. `ANY` skips withdrawn or expired rooms and scans until the page is full or the snapshot exhausted. A short or empty exhausted page has `nextCursor: null`. Keep source squad and owner IDs; listed stock does not prove stay availability. No mixed local/PMS pages. | Keep the shared route gated pending real paging/expiry cases under [CP #79](https://github.com/ISYS3462-Squad10HN/customer/issues/79) and [CP #104](https://github.com/ISYS3462-Squad10HN/customer/issues/104). |
+| Local checkout | Local CP checkout uses `paymentMethodToken` and retains the original payment/booking attempt while the outcome is uncertain. It is not an owner-collected PMS entry point. | [CP #96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) and [CP #174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) track sandbox and browser acceptance. |
+| PMS checkout and refunds | [PMS #16](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) merged Part 4. For `OWNER_COLLECTED` stays the room owner collects and refunds; CP does neither. A browser return or timeout proves neither payment, booking nor refund. Keep CP order, owner reservation and PMS references separate. | Keep partner checkout off until [CP #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) records approved return origins, replay contacts and reciprocal sandbox evidence. |
+| Reviews and Inbox | Local statistics, shared PMS snapshots and review text are distinct. The private CP review API is not a partner feed. [PMS #19](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/19) remains a separate proposal. | Fixtures do not verify sign-in, live delivery or joint Kafka replay. |
 
 ## Historical M1 reference
 
 
-This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Group10HN/api-contract) (TW-S06).
+This reference maps the published squad API contract to Customer Portal (CP) services. The schemas and payload examples are maintained in the [shared contract repository](https://github.com/ISYS3462-Squad10HN/api-contract) (TW-S06).
 
 | Contract file | What it defines | Pinned version |
 |---|---|---|
-| [`customer-portal.openapi.yaml`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-portal.openapi.yaml) | Browser → CP gateway REST API. OpenAPI 3.1.0, v1.0.0, 40 operations, 53 schemas | `33a8a90` (2026-11-23) |
-| [`customer-provider.asyncapi.yaml`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-provider.asyncapi.yaml) | CP ↔ Provider Portal (PP) and PMS Kafka topics. AsyncAPI 3.0.0, v1.0.0, 18 channels | `33a8a90` |
-| [`integration-matrix.md`](https://github.com/ISYS3462-Group10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/integration-matrix.md) | Data ownership, request/reply rules, booking and money flow, mock fallback | `33a8a90` |
+| [`customer-portal.openapi.yaml`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-portal.openapi.yaml) | Browser → CP gateway REST API. OpenAPI 3.1.0, v1.0.0, 40 operations, 53 schemas | `33a8a90` (2026-11-23) |
+| [`customer-provider.asyncapi.yaml`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/customer-provider.asyncapi.yaml) | CP ↔ Provider Portal (PP) and PMS Kafka topics. AsyncAPI 3.0.0, v1.0.0, 18 channels | `33a8a90` |
+| [`integration-matrix.md`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/33a8a900b74683998b40e4f7a44593baaf496880/API%20contracts/integration-matrix.md) | Data ownership, request/reply rules, booking and money flow, mock fallback | `33a8a90` |
 
 ## Cross-squad PMS contract (M1)
 
@@ -146,7 +146,7 @@ The full rules are in the integration matrix. In short:
 
 ## Published contract and design differences
 
-This table compares the published contract at `33a8a90` with the [CP design in PR #42](https://github.com/ISYS3462-Group10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Group10HN/api-contract/pull/3) records the payment decision in the integration matrix. [Contract issue #1](https://github.com/ISYS3462-Group10HN/customer/issues/1) tracks the wire changes.
+This table compares the published contract at `33a8a90` with the [CP design in PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42). [Contract PR #3](https://github.com/ISYS3462-Squad10HN/api-contract/pull/3) records the payment decision in the integration matrix. [Contract issue #1](https://github.com/ISYS3462-Squad10HN/customer/issues/1) tracks the wire changes.
 
 | # | Topic | Contract `33a8a90` | CP design | Interface difference |
 |---|---|---|---|---|
@@ -176,3 +176,5 @@ npx @asyncapi/cli validate "API contracts/customer-provider.asyncapi.yaml"
 ```
 
 Run these from a clone of `api-contract`. Redocly reports two expected warnings: there is no licence field, and the SSO redirect returns 302.
+
+For current revisions, owner boundaries and replay steps, see [M2 partner acceptance](M2-Partner-Acceptance.md).

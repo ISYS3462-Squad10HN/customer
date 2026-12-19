@@ -1,0 +1,18 @@
+{
+  "modelCommit": "bbc6d18abbf305a4d035733ef4147a72803b1bfc",
+  "edit": {
+    "overall": 2,
+    "subratings": {
+      "service": 1
+    },
+    "feedback": {
+      "service": [
+        "SERVICE_SLOW"
+      ]
+    },
+    "comment": null
+  },
+  "commentOnly": {
+    "comment": "Follow-up comment"
+  }
+}
