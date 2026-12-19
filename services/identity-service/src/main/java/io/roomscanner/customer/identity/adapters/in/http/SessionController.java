@@ -2,6 +2,9 @@ package io.roomscanner.customer.identity.adapters.in.http;
 
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController.ApiError;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
+import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
+import io.roomscanner.customer.identity.application.SessionFailure;
+import io.roomscanner.customer.identity.application.SessionPorts.Sessions;
 import io.roomscanner.customer.identity.application.SignInFailure;
 import io.roomscanner.customer.identity.application.SignInPorts.LocalSignIn;
 import io.roomscanner.customer.identity.domain.FieldIssue;
@@ -17,18 +20,22 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 /**
- * createLocalSession from the pinned browser contract (#77). The gateway serves it under /api and
- * applies the /auth rate limit (429). Refresh cookies and logout belong to the session story (#19).
+ * createLocalSession (#77), refreshSession and revokeCurrentSession (#82) from the pinned browser
+ * contract. The gateway serves them under /api and applies the /auth rate limit (429).
  */
 @RestController
 @RequestMapping("/auth")
@@ -39,18 +46,66 @@ public final class SessionController {
   // Argon2 cost grows with input; no real password is anywhere near this long.
   private static final int PASSWORD_MAX = 1024;
   private static final SecureRandom TRACE_IDS = new SecureRandom();
+  private static final String REFRESH_COOKIE = "rs_refresh";
+  // The path the browser sees: the gateway publishes /auth under /api.
+  private static final String REFRESH_COOKIE_PATH = "/api/auth";
+  private static final String BEARER = "Bearer ";
   private final LocalSignIn signIn;
+  private final Sessions sessions;
 
-  public SessionController(LocalSignIn signIn) {
+  public SessionController(LocalSignIn signIn, Sessions sessions) {
     this.signIn = signIn;
+    this.sessions = sessions;
   }
 
   @PostMapping(path = "/sessions", consumes = "application/json")
   public ResponseEntity<SessionResult> create(@RequestBody JsonNode body) {
-    var signedIn = signIn.signIn(request(body));
+    return session(signIn.signIn(request(body)));
+  }
+
+  /**
+   * The cookie is SameSite=Strict. A browser that also says the request came from another site, or
+   * from a sibling subdomain, is refused before the token is used.
+   */
+  @PostMapping(path = "/tokens/refresh")
+  public ResponseEntity<SessionResult> refresh(
+      @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken,
+      @RequestHeader(name = "Sec-Fetch-Site", required = false) String fetchSite) {
+    if (fetchSite != null && !fetchSite.equals("same-origin")) {
+      throw new SessionFailure(SessionFailure.Kind.UNAUTHENTICATED, null);
+    }
+    return session(sessions.refresh(refreshToken));
+  }
+
+  @DeleteMapping(path = "/sessions/current")
+  public ResponseEntity<Void> revoke(
+      @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+    boolean bearer =
+        authorization != null && authorization.regionMatches(true, 0, BEARER, 0, BEARER.length());
+    sessions.signOut(bearer ? authorization.substring(BEARER.length()).strip() : null);
+    return ResponseEntity.noContent()
+        .cacheControl(CacheControl.noStore())
+        .header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO))
+        .build();
+  }
+
+  private static String refreshCookie(String value, Duration lifetime) {
+    return ResponseCookie.from(REFRESH_COOKIE, value)
+        .secure(true)
+        .httpOnly(true)
+        .sameSite("Strict")
+        .path(REFRESH_COOKIE_PATH)
+        .maxAge(lifetime)
+        .build()
+        .toString();
+  }
+
+  private static ResponseEntity<SessionResult> session(SignedIn signedIn) {
     var identity = signedIn.identity();
+    var refresh = signedIn.refreshToken();
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
+        .header(HttpHeaders.SET_COOKIE, refreshCookie(refresh.value(), refresh.lifetime()))
         .body(
             new SessionResult(
                 signedIn.accessToken().value(),
@@ -170,6 +225,30 @@ public final class SessionController {
               HttpStatus.SERVICE_UNAVAILABLE,
               "SERVICE_UNAVAILABLE",
               "Sign-in is temporarily unavailable. Please try again.",
+              null,
+              null);
+    };
+  }
+
+  /**
+   * A 401 does not clear the cookie: another tab may have just received the next token, and
+   * clearing would remove it.
+   */
+  @ExceptionHandler(SessionFailure.class)
+  ResponseEntity<ApiError> failure(SessionFailure ex) {
+    return switch (ex.kind()) {
+      case UNAUTHENTICATED ->
+          error(
+              HttpStatus.UNAUTHORIZED,
+              "UNAUTHENTICATED",
+              "Your session has ended. Please sign in again.",
+              null,
+              null);
+      case UNAVAILABLE ->
+          error(
+              HttpStatus.SERVICE_UNAVAILABLE,
+              "SERVICE_UNAVAILABLE",
+              "Your session could not be checked. Please try again.",
               null,
               null);
     };

@@ -32,7 +32,7 @@ class IdentityRegistrationConfigurationTest {
         null,
         null,
         null,
-        new IdentityRegistrationProperties.Session(accessKey, null, null));
+        new IdentityRegistrationProperties.Session(accessKey, null, null, null));
   }
 
   @Test
@@ -40,10 +40,11 @@ class IdentityRegistrationConfigurationTest {
     var stores = new H2Stores();
     assertThat(properties(KEY).session().accessTtl()).hasMinutes(15);
     assertThat(properties(KEY).session().routeCacheTtl()).hasHours(24);
+    assertThat(properties(KEY).session().refreshTtl()).hasDays(7);
     assertThat(signInProperties(KEY).session().toString()).doesNotContain(KEY);
     assertThatThrownBy(
             () ->
-                IdentityRegistrationConfiguration.createSignIn(
+                IdentityRegistrationConfiguration.createSessions(
                     stores.directorySource,
                     stores.shardSources,
                     signInProperties(null),
@@ -70,7 +71,12 @@ class IdentityRegistrationConfigurationTest {
             stores.directorySource,
             stores.shardSources,
             signInProperties(KEY),
-            new StringRedisTemplate());
+            new StringRedisTemplate(),
+            IdentityRegistrationConfiguration.createSessions(
+                stores.directorySource,
+                stores.shardSources,
+                signInProperties(KEY),
+                new StringRedisTemplate()));
 
     assertThatThrownBy(() -> signIn.signIn(SignInRequest.byEmail("a@example.com", "Synthetic1!")))
         .isInstanceOfSatisfying(

@@ -1,7 +1,7 @@
 package io.roomscanner.customer.identity.application;
 
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
-import io.roomscanner.customer.identity.application.SignInPorts.AccessTokens;
+import io.roomscanner.customer.identity.application.SessionPorts.SessionOpener;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStores;
 import io.roomscanner.customer.identity.application.SignInPorts.Credentials;
 import io.roomscanner.customer.identity.application.SignInPorts.IssuedToken;
@@ -13,6 +13,7 @@ import io.roomscanner.customer.identity.application.SignInPorts.RouteCache;
 import io.roomscanner.customer.identity.application.SignInPorts.RouteDirectory;
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
+import io.roomscanner.customer.identity.domain.ShardId;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
@@ -56,7 +57,11 @@ public final class LocalSignInService implements LocalSignIn {
     }
   }
 
-  public record SignedIn(IssuedToken accessToken, SessionIdentity identity) {}
+  /** The tokens and identity of a new or refreshed session. */
+  public record SignedIn(
+      IssuedToken accessToken, IssuedToken refreshToken, SessionIdentity identity) {}
+
+  private record Located(ShardId shard, Credentials account) {}
 
   private final RouteCache cache;
   private final RouteDirectory directory;
@@ -64,7 +69,7 @@ public final class LocalSignInService implements LocalSignIn {
   private final PasswordVerifier passwords;
   private final Supplier<String> decoyHash;
   private final LoginAttempts attempts;
-  private final AccessTokens tokens;
+  private final SessionOpener sessions;
   private final Clock clock;
 
   /**
@@ -78,7 +83,7 @@ public final class LocalSignInService implements LocalSignIn {
       PasswordVerifier passwords,
       Supplier<String> decoyHash,
       LoginAttempts attempts,
-      AccessTokens tokens,
+      SessionOpener sessions,
       Clock clock) {
     this.cache = Objects.requireNonNull(cache);
     this.directory = Objects.requireNonNull(directory);
@@ -86,7 +91,7 @@ public final class LocalSignInService implements LocalSignIn {
     this.passwords = Objects.requireNonNull(passwords);
     this.decoyHash = Objects.requireNonNull(decoyHash);
     this.attempts = Objects.requireNonNull(attempts);
-    this.tokens = Objects.requireNonNull(tokens);
+    this.sessions = Objects.requireNonNull(sessions);
     this.clock = Objects.requireNonNull(clock);
   }
 
@@ -109,7 +114,8 @@ public final class LocalSignInService implements LocalSignIn {
       throw SignInFailure.rejected();
     }
 
-    Credentials account = locate(type, key).orElseThrow(() -> rejectAfterDecoy(request.password()));
+    Located located = locate(type, key).orElseThrow(() -> rejectAfterDecoy(request.password()));
+    Credentials account = located.account();
 
     var now = clock.instant();
     Optional<Duration> lock = guarded(() -> attempts.lockedFor(account.customerId(), now));
@@ -130,14 +136,14 @@ public final class LocalSignInService implements LocalSignIn {
       throw SignInFailure.notActivated();
     }
     var identity = new SessionIdentity(account.customerId(), account.role(), account.email());
-    return new SignedIn(tokens.issue(identity, now), identity);
+    return guarded(() -> sessions.open(located.shard(), identity, now));
   }
 
   /** The account for the identifier, read from its routed shard only. */
-  private Optional<Credentials> locate(Identifier type, String key) {
+  private Optional<Located> locate(Identifier type, String key) {
     Optional<Route> cached = cachedRoute(type, key);
     if (cached.isPresent()) {
-      Optional<Credentials> account = read(cached.get(), type, key);
+      Optional<Located> account = read(cached.get(), type, key);
       if (account.isPresent()) {
         return account;
       }
@@ -155,10 +161,11 @@ public final class LocalSignInService implements LocalSignIn {
     return Optional.empty();
   }
 
-  private Optional<Credentials> read(Route route, Identifier type, String key) {
+  private Optional<Located> read(Route route, Identifier type, String key) {
     return guarded(() -> shards.shard(route.shard()).credentials(route.customerId()))
         .filter(
-            account -> key.equals(type == Identifier.EMAIL ? account.email() : account.phoneKey()));
+            account -> key.equals(type == Identifier.EMAIL ? account.email() : account.phoneKey()))
+        .map(account -> new Located(route.shard(), account));
   }
 
   private Optional<Route> cachedRoute(Identifier type, String key) {

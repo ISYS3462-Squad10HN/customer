@@ -40,6 +40,21 @@ Behaviour:
 - **Disclosure.** An unknown identifier and a wrong password both return 401 after the same password-hash work. 403 `ACCOUNT_NOT_ACTIVATED` is returned only after the right password.
 - **Token (CP-LOGIN-M01).** The access token is a compact JWE (`alg: dir`, `enc: A256GCM`) that lasts 15 minutes. It carries the customer ID, role, email and a `jti`.
 
-Not yet in this endpoint: the refresh-token cookie, logout and revocation (#19 session story), and the circuit breaker (CP-LOGIN-U06).
+Not yet in this endpoint: the circuit breaker (CP-LOGIN-U06).
 
-`RedisSignInStoresTest` checks routing and lockout on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.
+## Sessions (#82)
+
+`POST /auth/tokens/refresh` (`refreshSession`) and `DELETE /auth/sessions/current` (`revokeCurrentSession`) are enabled together with sign-in and need no extra settings.
+
+- **Refresh token.** Sign-in and refresh set the `rs_refresh` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`, path `/api/auth`). The account shard stores only a SHA-256 hash, in `refresh_session`. A session ends 7 days after sign-in (`roomscanner.identity.session.refresh-ttl`), however often it is refreshed. An access token issued near that time expires with the session, and `expiresInSeconds` reports the shorter lifetime.
+- **Rotation.** Each refresh replaces the token. Refreshes and sign-out for one account take turns on the account row, so a token has at most one successor. The system clock (UTC) is read after that wait, so a session that ended in the meantime is not refreshed.
+- **Reuse.** A replaced token that comes back ends the whole session. In the first 10 seconds it only gets a 401, so two tabs refreshing together do not sign the customer out.
+- **Sign-out and revocation (CP-LOGIN-M03/M04).** Every access token of a session carries the same `sid`. Sign-out revokes the refresh tokens, then writes `identity:revoked:<sid>` and `identity:revoked:<jti>` to the Identity Redis for slightly longer than an access token lives.
+- **Outages.** If Redis, the directory or the shard does not answer, both endpoints return 503. A failed refresh does not use up the token unless the response itself is lost. A failed sign-out can be repeated.
+- **Cross-site requests.** If the browser sends `Sec-Fetch-Site`, refresh accepts only `same-origin`.
+
+**For the gateway (#19).** A protected route must decrypt the access token, check `exp`, then refuse it if either revocation key exists, and answer 503 if Redis cannot be reached. Until the gateway does this, a signed-out access token is refused only by sign-out itself and works elsewhere until it expires.
+
+Not done yet: SSO sessions (#20), which will open a session through the same `SessionOpener`.
+
+`RedisSignInStoresTest` checks routing, lockout and revocation on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.
