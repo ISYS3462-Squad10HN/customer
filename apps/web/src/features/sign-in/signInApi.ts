@@ -1,3 +1,4 @@
+import type { Exclusive } from './sessionKeeper';
 import { isSignInField } from './signInRules';
 import type { LocalLogin, SignInErrors } from './signInRules';
 
@@ -21,7 +22,7 @@ export type SignInApi = {
 
 type Json = Record<string, unknown>;
 
-async function readJson(response: Response): Promise<Json> {
+export async function readJson(response: Response): Promise<Json> {
   try {
     const value: unknown = await response.json();
     return typeof value === 'object' && value !== null ? (value as Json) : {};
@@ -50,7 +51,7 @@ function fieldErrors(details: unknown): SignInErrors {
   return errors;
 }
 
-function readSession(body: Json): SignedInSession | undefined {
+export function readSession(body: Json): SignedInSession | undefined {
   const customer = body.customer as Json | undefined;
   const { accessToken, expiresInSeconds } = body;
   if (
@@ -75,47 +76,58 @@ function readSession(body: Json): SignedInSession | undefined {
 export function createSignInApi(
   send: typeof fetch = (input, init) => fetch(input, init),
   timeoutMs = 15_000,
+  exclusive: Exclusive = (work) => work(),
 ): SignInApi {
   return {
-    async signIn(input, signal) {
-      let response: Response;
-      try {
-        response = await send('/api/auth/sessions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          // The refresh token comes back as a same-origin HttpOnly cookie.
-          credentials: 'same-origin',
-          body: JSON.stringify(input),
-          signal: signal
-            ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-            : AbortSignal.timeout(timeoutMs),
-        });
-      } catch {
-        return { kind: 'unavailable' };
-      }
-      switch (response.status) {
-        case 200: {
-          const session = readSession(await readJson(response));
-          return session
-            ? { kind: 'signed-in', session }
-            : { kind: 'unavailable' };
-        }
-        case 400:
-          return {
-            kind: 'invalid',
-            errors: fieldErrors((await readJson(response)).details),
-          };
-        case 401:
-          return { kind: 'rejected' };
-        case 403:
-          return { kind: 'not-activated' };
-        case 423:
-          return { kind: 'locked', ...retryAfter(response) };
-        case 429:
-          return { kind: 'limited', ...retryAfter(response) };
-        default:
-          return { kind: 'unavailable' };
-      }
-    },
+    // A refresh that finishes later would replace the cookie set here, so the two take turns.
+    signIn: (input, signal) =>
+      exclusive(() => attempt(input, signal)).catch(() => ({
+        kind: 'unavailable',
+      })),
   };
+
+  async function attempt(
+    input: LocalLogin,
+    signal?: AbortSignal,
+  ): Promise<SignInOutcome> {
+    if (signal?.aborted) return { kind: 'unavailable' };
+    let response: Response;
+    try {
+      response = await send('/api/auth/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // The refresh token comes back as a same-origin HttpOnly cookie.
+        credentials: 'same-origin',
+        body: JSON.stringify(input),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      return { kind: 'unavailable' };
+    }
+    switch (response.status) {
+      case 200: {
+        const session = readSession(await readJson(response));
+        return session
+          ? { kind: 'signed-in', session }
+          : { kind: 'unavailable' };
+      }
+      case 400:
+        return {
+          kind: 'invalid',
+          errors: fieldErrors((await readJson(response)).details),
+        };
+      case 401:
+        return { kind: 'rejected' };
+      case 403:
+        return { kind: 'not-activated' };
+      case 423:
+        return { kind: 'locked', ...retryAfter(response) };
+      case 429:
+        return { kind: 'limited', ...retryAfter(response) };
+      default:
+        return { kind: 'unavailable' };
+    }
+  }
 }
