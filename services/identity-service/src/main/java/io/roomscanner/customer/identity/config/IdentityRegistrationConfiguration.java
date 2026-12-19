@@ -5,14 +5,22 @@ import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.crypto.Argon2PasswordHasher;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountShard;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
 import io.roomscanner.customer.identity.adapters.out.mail.UnconfiguredActivationMail;
+import io.roomscanner.customer.identity.adapters.out.redis.RedisLoginAttempts;
+import io.roomscanner.customer.identity.adapters.out.redis.RedisRevokedIds;
+import io.roomscanner.customer.identity.adapters.out.redis.RedisRouteCache;
+import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
+import io.roomscanner.customer.identity.application.LocalSignInService;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
+import io.roomscanner.customer.identity.application.SessionService;
 import io.roomscanner.customer.identity.config.IdentityRegistrationProperties.Database;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.EnumMap;
@@ -25,6 +33,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -119,6 +128,84 @@ class IdentityRegistrationConfiguration {
 
   private static TransactionTemplate transactions(DataSource source) {
     return new TransactionTemplate(new DataSourceTransactionManager(source));
+  }
+
+  /**
+   * Local sign-in (#77) and its session (#82). Needs the registration databases, so it is only
+   * available when registration is enabled, plus the Identity Redis (spring.data.redis.*) for
+   * routing, lockout and revocation.
+   */
+  @Configuration(proxyBeanMethods = false)
+  @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
+  static class SignIn {
+    @Bean
+    SessionService sessionService(
+        IdentityDatabases databases,
+        IdentityRegistrationProperties properties,
+        StringRedisTemplate redis) {
+      return createSessions(databases.directory, databases.shards, properties, redis);
+    }
+
+    @Bean
+    LocalSignInService localSignInService(
+        IdentityDatabases databases,
+        IdentityRegistrationProperties properties,
+        StringRedisTemplate redis,
+        SessionService sessions) {
+      return createSignIn(databases.directory, databases.shards, properties, redis, sessions);
+    }
+  }
+
+  static SessionService createSessions(
+      DataSource directory,
+      Map<ShardId, DataSource> shardSources,
+      IdentityRegistrationProperties properties,
+      StringRedisTemplate redis) {
+    var session = properties.session();
+    if (session.accessKey() == null || session.accessKey().isBlank()) {
+      throw new IllegalStateException("roomscanner.identity.session.access-key is required");
+    }
+    var random = new SecureRandom();
+    Map<ShardId, JdbcRefreshSessions> shards = new EnumMap<>(ShardId.class);
+    shardSources.forEach(
+        (id, source) ->
+            shards.put(
+                id, new JdbcRefreshSessions(JdbcClient.create(source), transactions(source))));
+    return new SessionService(
+        new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
+        shards::get,
+        new RedisRevokedIds(redis),
+        new JweAccessTokens(
+            Base64.getDecoder().decode(session.accessKey()), session.accessTtl(), random),
+        random,
+        UUID::randomUUID,
+        Clock.systemUTC(),
+        new SessionService.Settings(
+            session.accessTtl(), session.refreshTtl(), Duration.ofSeconds(10)));
+  }
+
+  static LocalSignInService createSignIn(
+      DataSource directory,
+      Map<ShardId, DataSource> shardSources,
+      IdentityRegistrationProperties properties,
+      StringRedisTemplate redis,
+      SessionService sessions) {
+    var random = new SecureRandom();
+    var hasher = new Argon2PasswordHasher();
+    byte[] decoy = new byte[32];
+    random.nextBytes(decoy);
+    String decoyHash = hasher.hash(Base64.getEncoder().encodeToString(decoy));
+    Map<ShardId, JdbcAccountShard> shards = new EnumMap<>(ShardId.class);
+    shardSources.forEach((id, source) -> shards.put(id, shard(source)));
+    return new LocalSignInService(
+        new RedisRouteCache(redis, properties.session().routeCacheTtl()),
+        new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
+        shards::get,
+        hasher::matches,
+        () -> decoyHash,
+        new RedisLoginAttempts(redis, RedisLoginAttempts.Settings.CONTRACT),
+        sessions,
+        Clock.systemUTC());
   }
 
   @Bean
