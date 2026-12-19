@@ -154,7 +154,7 @@ export function isApiPath(path: string) {
  * - the request ends at the caller's cancel or after `timeoutMs`, whichever comes first;
  * - an expired or refused token is refreshed once. 401 means the session is over, and 503 that it
  *   could not be refreshed now. No request leaves without a token;
- * - an answer for one customer is never returned to a page opened by another.
+ * - an answer that arrives after a sign-out or account change is discarded with an AbortError.
  */
 export function createAuthenticatedGet(
   store: Pick<SessionStore, 'getAccessToken' | 'getSessionKey'>,
@@ -167,8 +167,8 @@ export function createAuthenticatedGet(
     const key = store.getSessionKey();
     if (!key) return new Response(null, { status: 401 });
     const limit = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const request = (token: string) =>
-      send(path, {
+    const request = async (token: string) => {
+      const response = await send(path, {
         headers: {
           Accept: 'application/json',
           Authorization: `Bearer ${token}`,
@@ -178,6 +178,12 @@ export function createAuthenticatedGet(
         redirect: 'error',
         signal: limit,
       });
+      // The customer may have signed out or changed while this answer was on its way.
+      if (store.getSessionKey() !== key) {
+        throw new DOMException('The session changed', 'AbortError');
+      }
+      return response;
+    };
 
     const token = store.getAccessToken();
     if (token) {

@@ -208,6 +208,43 @@ test("another customer's answer never reaches a page opened before the change", 
   expect(store.getSessionKey()).not.toBe(key);
 });
 
+test.each([
+  { change: 'a sign-out', path: 'first answer', retried: false },
+  { change: 'an account switch', path: 'first answer', retried: false },
+  { change: 'a sign-out', path: 'retried answer', retried: true },
+  { change: 'an account switch', path: 'retried answer', retried: true },
+])(
+  'CP-LOGIN-U02: $change discards the $path that arrives after it',
+  async ({ change, retried }) => {
+    const { store, api, keeper } = setup();
+    store.signIn(customer('for-a', 'a'));
+    api.refresh.mockResolvedValueOnce(refreshed('for-a-again', 'a'));
+    const send = vi.fn<typeof fetch>();
+    if (retried) {
+      send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    }
+    let answer!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const get = createAuthenticatedGet(store, keeper.refresh, send);
+    const reading = get('/api/bookings', signal());
+    const outcome = expect(reading).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(retried ? 2 : 1));
+
+    if (change === 'a sign-out') store.signOut();
+    else store.signIn(customer('for-b', 'b'));
+    answer(new Response('{"owner":"a"}'));
+    await outcome;
+    expect(send).toHaveBeenCalledTimes(retried ? 2 : 1);
+    expect(api.refresh).toHaveBeenCalledTimes(retried ? 1 : 0);
+  },
+);
+
 test('a cancelled request stops waiting but the refresh completes', async () => {
   const { store, api, keeper, expire } = setup();
   store.signIn(customer('old'));
