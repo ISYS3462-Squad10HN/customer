@@ -135,6 +135,7 @@ case "$1:$2" in
   image:inspect)
     reference=${!#}
     if [[ "$3" == --format ]]; then
+      if [[ "$4" == '{{.Id}}' ]]; then printf '%s\n' "${reference##*@}"; exit; fi
       case "$reference" in
         *@"$INITIAL_DIGEST") printf '%s\n' "$INITIAL_SHA" ;;
         *@"$NEXT_DIGEST") printf '%s\n' "$NEXT_SHA" ;;
@@ -142,6 +143,7 @@ case "$1:$2" in
       esac
     fi
     ;;
+  container:inspect) [[ "$3" == --format && "$4" == '{{.Image}} {{.State.Running}}' ]]; printf '%s true\n' "$(<active-digest)" ;;
   pull:*) touch unexpected-pull; exit 1 ;;
   compose:*)
     [[ "${REGISTRY_PASSWORD:-}" == "$(printf '%048d' 1)" && "${COMMERCE_PASSWORD:-}" == "$(printf '%048d' 2)" ]]
@@ -176,3 +178,245 @@ grep -Fq 'Restoring the last successful target state' check.log
 cmp known-good.json deployed/commerce-service.json
 [[ $(<active-digest) == "$INITIAL_DIGEST" && ! -e unexpected-pull ]]
 echo 'VM deployment records a healthy digest and restores it after a failed readiness check.'
+
+# Production requires an exact compatible approval and verified dependency hooks.
+mkdir -m 700 production-probes
+printf '%s\n' production > deployment-environment
+for dependency in registry postgres redis kafka; do
+  cat > "production-probes/$dependency" <<'PROBE'
+#!/usr/bin/env bash
+set -eu
+[[ $# == 1 && "$1" == commerce-service ]]
+name=$(basename -- "$0")
+printf '%s\n' "$name" >> probe-calls
+[[ "${FAILED_PROBE:-}" != "$name" ]]
+version=v1.2.3
+[[ "${SKEW_PROBE:-}" != "$name" ]] || version=v1.2.4
+printf '{"status":"healthy","kind":"registry-manifest","digest":"sha256:%064d","version":"%s"}\n' 99 "$version"
+PROBE
+  chmod 500 "production-probes/$dependency"
+done
+cat > production-probes/release-smoke <<'SMOKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 7 && "$2" == commerce-service && "$3" =~ ^[0-9]{64}$ && "$5" =~ ^[0-9a-f]{40}$ && "$7" == SMOKE-PLAN-01 ]]
+[[ ! ${GH_TOKEN+x} && ! ${GITHUB_TOKEN+x} && ! ${REGISTRY_PASSWORD+x} ]]
+case "$1" in
+  bootstrap) [[ ! -e deployed/commerce-service.json ]] ;;
+  forward|rollback) cmp -s known-good.json deployed/commerce-service.json ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' "$1" >> smoke-calls
+[[ ! -e "fail-smoke-$1" ]]
+digest=$4
+[[ ! -e wrong-smoke-proof ]] || digest="sha256:$(printf '%064d' 88)"
+jq -nc --arg phase "$1" --arg component "$2" --arg container "$3" --arg digest "$digest" --arg scope "$7" \
+  '{status:"passed",phase:$phase,component:$component,container:$container,digest:$digest,scope:$scope}'
+SMOKE
+chmod 500 production-probes/release-smoke
+new_plan() {
+  local compatibility=$1 ttl=$2 wanted_role=${3:-backend-a}
+  local now registry postgres redis kafka smoke
+  now=$(date -u +%s)
+  registry=$(sha256sum < production-probes/registry)
+  postgres=$(sha256sum < production-probes/postgres)
+  redis=$(sha256sum < production-probes/redis)
+  kafka=$(sha256sum < production-probes/kafka)
+  smoke=$(sha256sum < production-probes/release-smoke)
+  jq -n --arg c "$compatibility" --arg sha "$approved" --arg digest "$digest" --arg tag "$tag" \
+    --arg role "$wanted_role" --argjson expires "$((now + ttl))" \
+    --arg rp "${registry%% *}" --arg pp "${postgres%% *}" --arg dp "${redis%% *}" --arg kp "${kafka%% *}" \
+    --arg smoke "${smoke%% *}" --arg peer "sha256:$(printf '%064d' 99)" '
+    def probe($sha): {kind:"registry-manifest",sha256:$sha,digest:$peer,version:"v1.2.3"};
+    {compatibility:$c,commit:$sha,digest:$digest,expires:$expires,probes:{registry:probe($rp),postgres:probe($pp),redis:probe($dp),kafka:probe($kp)},
+      smoke:{sha256:$smoke,scope:"SMOKE-PLAN-01"},review:"DEMO-REVIEW-01",forwardEvidence:"FORWARD-01",rollbackEvidence:"ROLLBACK-01",rollbackDigest:$digest,role:$role,tag:$tag}' > production-release.json
+}
+rm -f active-digest
+assert_prod_refused() {
+  if "$@" > check.log 2>&1; then echo 'Unsafe Production preflight succeeded.' >&2; exit 1; fi
+  [[ ! -e active-digest ]]
+}
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'Production marker and approval' check.log
+new_plan coordinated 300
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'separate reviewed ordered rollout plan' check.log
+[[ ! -e probe-calls ]]
+new_plan rolling-compatible -1
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'expired or not for this exact release and role' check.log
+new_plan rolling-compatible 300 backend-b
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'expired or not for this exact release and role' check.log
+new_plan rolling-compatible 300
+jq 'del(.probes.kafka)' production-release.json > bad-approval
+mv bad-approval production-release.json
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'missing a required dependency probe' check.log
+[[ ! -e probe-calls ]]
+new_plan rolling-compatible 300
+mv production-probes/kafka production-probes/kafka.real
+ln -s kafka.real production-probes/kafka
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'not provisioned: kafka' check.log
+rm production-probes/kafka
+mv production-probes/kafka.real production-probes/kafka
+new_plan rolling-compatible 300
+chmod 700 production-probes/kafka
+printf '\n' >> production-probes/kafka
+chmod 500 production-probes/kafka
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'differs from approved revision: kafka' check.log
+[[ ! -e probe-calls ]]
+new_plan rolling-compatible 300
+assert_prod_refused env FAILED_PROBE=redis bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'dependency not proven healthy: redis' check.log
+diff -u <(printf '%s\n' registry postgres redis) probe-calls
+rm probe-calls
+assert_prod_refused env SKEW_PROBE=redis bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'image or version differs from approval: redis' check.log
+diff -u <(printf '%s\n' registry postgres redis) probe-calls
+rm probe-calls
+mv production-probes/release-smoke production-probes/release-smoke.real
+ln -s release-smoke.real production-probes/release-smoke
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'cross-service smoke hook is not securely provisioned' check.log
+rm production-probes/release-smoke
+mv production-probes/release-smoke.real production-probes/release-smoke
+chmod 700 production-probes/release-smoke
+printf '\n' >> production-probes/release-smoke
+chmod 500 production-probes/release-smoke
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+grep -Fq 'cross-service smoke hook differs from its approved revision' check.log
+[[ ! -e probe-calls && ! -e smoke-calls ]]
+new_plan rolling-compatible 300
+GH_TOKEN=test GITHUB_TOKEN=test bash "$deploy" manifest.json "$approved" "$tag" > check.log 2>&1
+diff -u <(printf '%s\n' registry postgres redis kafka) probe-calls
+[[ $(<active-digest) == "$INITIAL_DIGEST" ]]
+diff -u <(printf '%s\n' forward) smoke-calls
+rm smoke-calls
+# Forward readiness succeeds but integration fails. Rollback cannot be reported successful until its own smoke passes.
+jq --arg sha "$NEXT_SHA" --arg digest "$NEXT_DIGEST" --arg tag commerce-service/v1.2.4   '.commit=$sha | .digest=$digest | .tag=$tag' production-release.json > candidate-approval
+mv candidate-approval production-release.json
+# In this case both target images satisfy container readiness.
+sed -i 's/if \[\[ $(<active-digest) == "$INITIAL_DIGEST" \]\]; then/if true; then/' bin/docker
+touch fail-smoke-forward
+assert_prod_refused_with_runtime() {
+  if "$@" > check.log 2>&1; then echo 'Failed Production smoke was treated as success.' >&2; exit 1; fi
+  cmp known-good.json deployed/commerce-service.json
+}
+assert_prod_refused_with_runtime bash "$deploy" next.json "$NEXT_SHA" commerce-service/v1.2.4
+diff -u <(printf '%s\n' forward rollback) smoke-calls
+grep -Fq 'cross-service smoke failed (forward)' check.log
+! grep -Fq 'Automatic rollback failed' check.log || exit 1
+[[ $(<active-digest) == "$INITIAL_DIGEST" ]]
+rm smoke-calls
+touch fail-smoke-rollback
+assert_prod_refused_with_runtime bash "$deploy" next.json "$NEXT_SHA" commerce-service/v1.2.4
+diff -u <(printf '%s\n' forward rollback) smoke-calls
+grep -Fq 'cross-service smoke failed (rollback)' check.log
+grep -Fq 'Automatic rollback failed' check.log
+rm smoke-calls fail-smoke-forward fail-smoke-rollback
+echo 'Production requires compatible exact approval and a healthy approved probe set before Compose apply.'
+
+# Bootstrap may replace only the explicitly approved slot. Random old images never become release records.
+rm -f deployed/commerce-service.json active-digest
+export OLD_CONTAINER="$(printf '%064d' 4)" NEW_CONTAINER="$(printf '%064d' 5)" CONFIG_HASH="$(printf '%064d' 6)"
+export NEW_IMAGE="sha256:$(printf '%064d' 7)"
+cat > bin/docker <<'BOOTSTRAP_DOCKER'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1:$2" in
+  image:inspect)
+    if [[ "$3" == --format ]]; then
+      case "$4" in '{{.Id}}') printf '%s\n' "$NEW_IMAGE" ;; *) printf '%s\n' "$INITIAL_SHA" ;; esac
+    fi ;;
+  container:inspect)
+    if [[ "$4" == '{{.Image}} {{.State.Running}}' ]]; then
+      printf '%s true\n' "${WRONG_IMAGE:-$NEW_IMAGE}"
+      exit
+    fi
+    case "${!#}" in
+      "$OLD_CONTAINER") printf '%s roomscanner-customer-deploy commerce-service\n' "$CONFIG_HASH" ;;
+      "$NEW_CONTAINER") printf '%s roomscanner-customer-deploy commerce-service v1.2.3\n' "${WRONG_IMAGE:-$NEW_IMAGE}" ;;
+      *) exit 1 ;;
+    esac ;;
+  container:stop) printf '%s\n' "$3" > stopped ;;
+  compose:*)
+    for arg in "$@"; do
+      case "$arg" in
+        --hash) printf 'commerce-service %s\n' "$CONFIG_HASH"; exit ;;
+        up)
+          [[ " $* " == *" --no-deps "* && " $* " == *" --no-build "* && " $* " == *" --pull never "* ]]
+          touch attempted
+          if [[ "${UP_FAIL_BEFORE_REPLACE:-0}" == 1 ]]; then exit 1; fi
+          printf '%s\n' "$NEW_CONTAINER" > live-container
+          exit ;;
+        ps)
+          if [[ -e swap-after-smoke && -e smoke-calls ]]; then printf '%s\n' "$OLD_CONTAINER"; exit; fi
+          if [[ -s live-container ]]; then cat live-container; fi
+          exit ;;
+      esac
+    done
+    exit 1 ;;
+  run:*) if [[ "${BOOTSTRAP_HEALTHY:-0}" == 1 ]]; then echo '{"status":"UP"}'; else echo '{"status":"DOWN"}'; fi ;;
+  *) exit 1 ;;
+esac
+BOOTSTRAP_DOCKER
+chmod 700 bin/docker
+bootstrap_plan() {
+  new_plan rolling-compatible 300
+  jq --arg target "$1" 'del(.rollbackDigest,.rollbackEvidence) |
+      .compatibility="bootstrap" | .bootstrapPlan="FIRST-RELEASE-PLAN-01" |
+      .bootstrapTarget=$target' production-release.json > candidate-approval
+  mv candidate-approval production-release.json
+}
+printf '%s\n' "$OLD_CONTAINER" > live-container
+bootstrap_plan "$OLD_CONTAINER"
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
+[[ ! -e attempted ]]
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$NEW_CONTAINER"
+[[ ! -e attempted ]]
+bootstrap_plan none
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap none
+grep -Fq 'slot is not empty' check.log
+[[ ! -e attempted ]]
+bootstrap_plan "$OLD_CONTAINER"
+assert_prod_refused env UP_FAIL_BEFORE_REPLACE=1 bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+[[ ! -e stopped && $(<live-container) == "$OLD_CONTAINER" && ! -e deployed/commerce-service.json ]]
+assert_prod_refused env WRONG_IMAGE="sha256:$(printf '%064d' 88)" bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+[[ ! -e stopped && ! -e deployed/commerce-service.json ]]
+printf '%s\n' "$OLD_CONTAINER" > live-container
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+[[ $(<stopped) == "$NEW_CONTAINER" && ! -e deployed/commerce-service.json ]]
+printf '%s\n' "$OLD_CONTAINER" > live-container
+rm stopped
+[[ ! -e smoke-calls ]]
+touch fail-smoke-bootstrap
+assert_prod_refused env BOOTSTRAP_HEALTHY=1 bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+grep -Fq 'cross-service smoke failed (bootstrap)' check.log
+[[ $(<stopped) == "$NEW_CONTAINER" && ! -e deployed/commerce-service.json ]]
+diff -u <(printf '%s\n' bootstrap) smoke-calls
+printf '%s\n' "$OLD_CONTAINER" > live-container
+rm stopped fail-smoke-bootstrap smoke-calls
+touch wrong-smoke-proof
+assert_prod_refused env BOOTSTRAP_HEALTHY=1 bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+grep -Fq 'did not attest the expected target and scope (bootstrap)' check.log
+[[ $(<stopped) == "$NEW_CONTAINER" && ! -e deployed/commerce-service.json ]]
+printf '%s\n' "$OLD_CONTAINER" > live-container
+rm stopped wrong-smoke-proof smoke-calls
+touch swap-after-smoke
+assert_prod_refused env BOOTSTRAP_HEALTHY=1 bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+grep -Fq 'candidate changed during cross-service smoke' check.log
+[[ ! -e stopped && ! -e deployed/commerce-service.json ]]
+printf '%s\n' "$OLD_CONTAINER" > live-container
+rm swap-after-smoke smoke-calls
+BOOTSTRAP_HEALTHY=1 bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER" > check.log 2>&1
+[[ ! -e stopped ]]
+diff -u <(printf '%s\n' bootstrap) smoke-calls
+jq -e --arg digest "$digest" '.digest == $digest' deployed/commerce-service.json >/dev/null
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+grep -Fq 'official release is already recorded' check.log
+new_plan rolling-compatible 300
+BOOTSTRAP_HEALTHY=1 bash "$deploy" manifest.json "$approved" "$tag" > check.log 2>&1
+echo 'Bootstrap exact-target and stop-only-new rules verified; first healthy release establishes the normal baseline.'
