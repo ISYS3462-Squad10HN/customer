@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { createAuthenticatedGet } from '../../sign-in/session';
 import { BookingReadError, createBookingService } from './bookingService';
 import { mergeBookingPage } from '../hooks/paging';
 import type { Booking } from '../model/booking.types';
@@ -312,6 +313,64 @@ test('rejects non-progressing continuation pages without rejecting a valid termi
     mergeBookingPage([order], { items: [order], nextCursor: null }, 'old', []),
   ).toEqual([order]);
 });
+
+test.each(['list', 'detail'] as const)(
+  'validates the %s response after the same session renews',
+  async (operation) => {
+    let token = 'expired-token';
+    const store = {
+      getAccessToken: () => token,
+      getSessionKey: () => 'same-login',
+    };
+    let paymentStatus: Booking['paymentStatus'] = 'PROCESSING';
+    const send = vi.fn<typeof fetch>(async (_url, init) => {
+      if (
+        new Headers(init?.headers).get('Authorization') ===
+        'Bearer expired-token'
+      )
+        return new Response(null, { status: 401 });
+      const record = { ...order, status: 'AWAITING_PROVIDER', paymentStatus };
+      return Response.json(
+        operation === 'list' ? { items: [record], nextCursor: null } : record,
+      );
+    });
+    const refresh = vi.fn(async () => {
+      token = 'renewed-token';
+      return 'refreshed' as const;
+    });
+    const service = createBookingService(
+      createAuthenticatedGet(store, refresh, send),
+    );
+    const read = () =>
+      operation === 'list'
+        ? service.list({
+            group: 'PENDING_AND_ACTIVE',
+            cursor: null,
+            limit: 20,
+            signal,
+          })
+        : service.detail(order.bookingId, signal);
+
+    await expect(read()).rejects.toMatchObject({ kind: 'invalid' });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(
+      send.mock.calls.map(([, init]) =>
+        new Headers(init?.headers).get('Authorization'),
+      ),
+    ).toEqual(['Bearer expired-token', 'Bearer renewed-token']);
+
+    paymentStatus = 'CAPTURED';
+    const expected = {
+      status: 'AWAITING_PROVIDER',
+      paymentStatus,
+      bookingId: order.bookingId,
+    };
+    await expect(read()).resolves.toMatchObject(
+      operation === 'list' ? { items: [expected] } : expected,
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('checks awaiting-provider payment state on both list and detail reads', async () => {
   let payload: Booking = {

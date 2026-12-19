@@ -10,6 +10,7 @@ import { followPortalLink } from '../../app/navigation';
 import { AuthSwitch } from '../registration/RegisterPage';
 import '../registration/registration.css';
 import { portalSession } from './session';
+import { acrossTabs } from './sessionKeeper';
 import { createSignInApi } from './signInApi';
 import { createSignInFlow } from './signInFlow';
 import type { SignInFlow, SignInState } from './signInFlow';
@@ -226,7 +227,7 @@ export function SignInView({ flow }: { flow: SignInFlow }) {
   );
 }
 
-const api = createSignInApi();
+const api = createSignInApi(undefined, undefined, acrossTabs);
 
 export function SignInPage() {
   const [flow] = useState(() => createSignInFlow(api, portalSession));

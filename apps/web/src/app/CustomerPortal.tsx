@@ -170,10 +170,12 @@ const pages: PortalPages = {
 export function CustomerPortal({
   session = { status: 'signed-out' },
   retrySession,
+  signOut,
   onUnauthorized,
 }: {
   session?: Session;
   retrySession?: () => void;
+  signOut?: () => Promise<boolean>;
   onUnauthorized?: () => void;
 }) {
   if (session.status !== 'signed-in')
@@ -183,6 +185,7 @@ export function CustomerPortal({
       key={session.sessionKey}
       login={session}
       retrySession={retrySession}
+      signOut={signOut}
       onUnauthorized={onUnauthorized}
     />
   );
@@ -191,10 +194,12 @@ export function CustomerPortal({
 function SignedInPortal({
   login,
   retrySession,
+  signOut,
   onUnauthorized,
 }: {
   login: Login;
   retrySession?: () => void;
+  signOut?: () => Promise<boolean>;
   onUnauthorized?: () => void;
 }) {
   const [expired, setExpired] = useState(false);
@@ -264,6 +269,7 @@ function SignedInPortal({
         bookings={bookings}
         refuse={refuse}
         retrySession={retrySession}
+        signOut={signOut}
       />
     </TripsProvider>
   );
@@ -275,11 +281,13 @@ function ReviewPortal({
   bookings,
   refuse,
   retrySession,
+  signOut,
 }: {
   login: Login;
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
+  signOut?: () => Promise<boolean>;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');
   const now = useMembershipTime(end);
@@ -317,6 +325,7 @@ function ReviewPortal({
         pages={login.reviews ? pagesWithReviews : pages}
         session={login}
         retrySession={retrySession}
+        signOut={signOut}
       />
     </LoginContext.Provider>
   );
