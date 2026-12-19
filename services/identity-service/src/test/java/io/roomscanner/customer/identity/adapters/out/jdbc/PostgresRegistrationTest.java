@@ -11,6 +11,9 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.Activation
 import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
+import io.roomscanner.customer.identity.application.SessionPorts.RefreshSession;
+import io.roomscanner.customer.identity.application.SessionPorts.Rotation;
+import io.roomscanner.customer.identity.application.SessionPorts.RotationOutcome;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.security.SecureRandom;
@@ -72,6 +75,75 @@ class PostgresRegistrationTest {
     var admin = JdbcClient.create(new DriverManagerDataSource(URL, USER, PASSWORD));
     for (String schema : schemas) {
       admin.sql("DROP SCHEMA IF EXISTS " + schema + " CASCADE").update();
+    }
+  }
+
+  /** #82: a concurrent retry never creates a second successor, and sign-out always wins. */
+  @Test
+  void concurrentRefreshesCreateOneSuccessorAndNoneSurvivesSignOut() throws Exception {
+    UUID id =
+        service(Clock.fixed(NOW, ZoneOffset.UTC))
+            .register(
+                new RegistrationForm(
+                    "session@example.com",
+                    "+81",
+                    "312345678",
+                    "JP",
+                    "1998-04-12",
+                    null,
+                    "Synthetic1!",
+                    "Synthetic1!"))
+            .customerId();
+    var sql = stores.shardSql(ShardId.A);
+    sql.sql("UPDATE customer_account SET status = 'ACTIVE'").update();
+    var source = stores.shardSources.get(ShardId.A);
+    var sessions =
+        new JdbcRefreshSessions(
+            sql, new TransactionTemplate(new DataSourceTransactionManager(source)));
+
+    for (boolean signOut : new boolean[] {false, true}) {
+      UUID family = UUID.randomUUID();
+      String hash = ActivationTokens.hash(family.toString());
+      sessions.open(
+          new RefreshSession(UUID.randomUUID(), id, hash, family, NOW.plusSeconds(3600)), NOW);
+      List<Callable<Object>> tasks = new ArrayList<>();
+      for (int i = 0; i < 12; i++) {
+        String successor = ActivationTokens.hash(family + "." + i);
+        tasks.add(
+            () ->
+                sessions.rotate(
+                    id,
+                    hash,
+                    UUID.randomUUID(),
+                    successor,
+                    Clock.fixed(NOW, ZoneOffset.UTC),
+                    Duration.ofSeconds(10)));
+      }
+      if (signOut) {
+        tasks.add(
+            () -> {
+              sessions.revokeFamily(id, family, NOW);
+              return "signed out";
+            });
+      }
+      long rotated =
+          run(tasks).stream()
+              .filter(Rotation.class::isInstance)
+              .filter(result -> ((Rotation) result).outcome() == RotationOutcome.ROTATED)
+              .count();
+      int live =
+          sql.sql(
+                  "SELECT COUNT(*) FROM refresh_session WHERE family_id = :f AND revoked_at IS NULL")
+              .param("f", family)
+              .query(Integer.class)
+              .single();
+      if (signOut) {
+        assertThat(rotated).isLessThanOrEqualTo(1);
+        assertThat(live).isZero();
+      } else {
+        assertThat(rotated).isEqualTo(1);
+        assertThat(live).isEqualTo(1);
+      }
     }
   }
 
