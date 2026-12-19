@@ -96,7 +96,8 @@ export function decodeBooking(value: unknown): Booking {
         b.providerBookingId != null ||
         b.pmsBookingId != null)) ||
     (b.status === 'RECONCILING_DISPATCH' &&
-      (b.paymentStatus !== 'CAPTURED' || b.providerBookingId != null))
+      (b.paymentStatus !== 'CAPTURED' || b.providerBookingId != null)) ||
+    (b.status === 'AWAITING_PROVIDER' && b.paymentStatus === 'PROCESSING')
   ) {
     throw new BookingReadError('invalid');
   }

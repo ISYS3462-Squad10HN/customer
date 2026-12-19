@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { createBookingService } from './bookingService';
+import { BookingReadError, createBookingService } from './bookingService';
 import { mergeBookingPage } from '../hooks/paging';
 import type { Booking } from '../model/booking.types';
 
@@ -311,4 +311,33 @@ test('rejects non-progressing continuation pages without rejecting a valid termi
   expect(
     mergeBookingPage([order], { items: [order], nextCursor: null }, 'old', []),
   ).toEqual([order]);
+});
+
+test('checks awaiting-provider payment state on both list and detail reads', async () => {
+  let payload: Booking = {
+    ...order,
+    status: 'AWAITING_PROVIDER',
+    paymentStatus: 'PROCESSING',
+  };
+  const service = createBookingService(async (path) =>
+    Response.json(
+      path.includes('?') ? { items: [payload], nextCursor: null } : payload,
+    ),
+  );
+  const list = () =>
+    service.list({
+      group: 'PENDING_AND_ACTIVE',
+      cursor: null,
+      limit: 20,
+      signal,
+    });
+  const detail = () => service.detail(order.bookingId, signal);
+  for (const read of [list, detail]) {
+    const result = read();
+    await expect(result).rejects.toBeInstanceOf(BookingReadError);
+    await expect(result).rejects.toMatchObject({ kind: 'invalid' });
+  }
+  payload = { ...payload, paymentStatus: 'CAPTURED' };
+  await expect(list()).resolves.toMatchObject({ items: [payload] });
+  await expect(detail()).resolves.toMatchObject(payload);
 });
