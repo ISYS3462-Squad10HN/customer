@@ -1,4 +1,4 @@
-import { countryCodes } from './countries';
+import { countryCodes, toDialCode } from './countries';
 
 /** Request body of registerLocalCustomer in the pinned browser contract. */
 export type LocalRegistration = {
@@ -40,7 +40,7 @@ export function readRegistration(form: FormData): LocalRegistration {
   return {
     email: text(form, 'email').trim(),
     phone: {
-      dialCode: text(form, 'phone.dialCode').trim(),
+      dialCode: toDialCode(text(form, 'phone.dialCode')),
       // People often group digits. Only spaces are dropped; anything else is an error.
       number: text(form, 'phone.number').replace(/\s/g, ''),
     },

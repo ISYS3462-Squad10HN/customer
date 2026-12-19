@@ -71,34 +71,68 @@ test('tells apart countries that share a dial code, also after an error', async 
   expect(flag()?.getAttribute('src')).toBe('/flags/ca.svg');
 });
 
-test('submits a typed code that is not in the list unchanged', async () => {
-  expect(dialCountries.some(({ dialCode }) => dialCode === '+247')).toBe(false);
+test.each(['+247', '+383'])(
+  'submits the typed code %s unchanged',
+  async (code) => {
+    expect(dialCountries.some(({ dialCode }) => dialCode === code)).toBe(false);
+    await act(async () => root.render(<DialCodeField errors={{}} />));
+    await choose('VN');
+    await act(async () => {
+      select().value = 'other';
+      select().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(flag()).toBeNull();
+    const submitted = () => new FormData(host).getAll('phone.dialCode');
+    expect(submitted()).toEqual(['']);
+    const input = host.querySelector('input')!;
+    expect(input.labels?.[0]?.textContent).toBe('Other country code');
+    input.value = code;
+    expect(submitted()).toEqual([code]);
+    expect(readRegistration(new FormData(host)).phone.dialCode).toBe(code);
+
+    // The error belongs to the text field, and the form moves focus there.
+    const errors = { 'phone.dialCode': 'Fix it' };
+    await act(async () => root.render(<DialCodeField errors={errors} />));
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(select().hasAttribute('aria-invalid')).toBe(false);
+    focusFirstError(host, errors);
+    expect(document.activeElement).toBe(input);
+
+    await choose('US');
+    expect(host.querySelector('input')).toBeNull();
+    expect(submitted()).toEqual(['+1']);
+  },
+);
+
+test('a shared code from autofill selects its main country, and every choice submits the code', async () => {
   await act(async () => root.render(<DialCodeField errors={{}} />));
-  await choose('VN');
-  await act(async () => {
-    select().value = 'other';
-    select().dispatchEvent(new Event('change', { bubbles: true }));
+  const main = { '+1': 'US', '+7': 'RU', '+44': 'GB', '+212': 'MA' };
+  for (const [value, country] of Object.entries(main)) {
+    await act(async () => {
+      select().value = value;
+      select().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(select().selectedOptions[0]?.dataset.country).toBe(country);
+  }
+  const values = dialCountries.map(({ optionValue }) => optionValue);
+  expect(new Set(values).size).toBe(values.length);
+
+  await choose('CA');
+  expect(readRegistration(new FormData(host)).phone.dialCode).toBe('+1');
+});
+
+test('shows the flag of a choice the browser restored without a change event', async () => {
+  // React sets the default value before the element enters the page; a restore comes after that.
+  const append = host.appendChild.bind(host);
+  vi.spyOn(host, 'appendChild').mockImplementation((node) => {
+    const added = append(node);
+    const restored = host.querySelector('select');
+    if (restored) restored.value = '+84';
+    return added;
   });
-  expect(flag()).toBeNull();
-  const submitted = () => new FormData(host).getAll('phone.dialCode');
-  expect(submitted()).toEqual(['']);
-  const input = host.querySelector('input')!;
-  expect(input.labels?.[0]?.textContent).toBe('Other country code');
-  input.value = '+247';
-  expect(submitted()).toEqual(['+247']);
-  expect(readRegistration(new FormData(host)).phone.dialCode).toBe('+247');
-
-  // The error belongs to the text field, and the form moves focus there.
-  const errors = { 'phone.dialCode': 'Fix it' };
-  await act(async () => root.render(<DialCodeField errors={errors} />));
-  expect(input.getAttribute('aria-invalid')).toBe('true');
-  expect(select().hasAttribute('aria-invalid')).toBe(false);
-  focusFirstError(host, errors);
-  expect(document.activeElement).toBe(input);
-
-  await choose('US');
-  expect(host.querySelector('input')).toBeNull();
-  expect(submitted()).toEqual(['+1']);
+  await act(async () => root.render(<DialCodeField errors={{}} />));
+  expect(select().selectedOptions[0]?.text).toBe('Vietnam (+84)');
+  expect(flag()?.getAttribute('src')).toBe('/flags/vn.svg');
 });
 
 test('every country has a valid dial code and a flag file', () => {

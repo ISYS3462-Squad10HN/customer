@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { FieldShell, describedBy } from './FieldShell';
 import { dialCountries } from './countries';
 import type { FieldErrors } from './registrationRules';
@@ -17,6 +17,13 @@ export function DialCodeField({ errors }: { errors: FieldErrors }) {
   // Countries can share a code, such as +1, so the flag follows the option and not the value.
   const [country, setCountry] = useState<string>();
   const [manual, setManual] = useState(false);
+  const select = useRef<HTMLSelectElement>(null);
+  const follow = () => {
+    setCountry(select.current?.selectedOptions[0]?.dataset.country);
+    setManual(select.current?.value === other);
+  };
+  // The browser may have restored an earlier choice, which raises no change event.
+  useEffect(follow, []);
   const error = errors['phone.dialCode'];
   const listError = manual ? undefined : error;
   const list = (
@@ -26,6 +33,7 @@ export function DialCodeField({ errors }: { errors: FieldErrors }) {
         <select
           className="rs-field"
           id={id}
+          ref={select}
           // Only one of the two controls submits the code and receives focus on an error.
           name={manual ? undefined : 'phone.dialCode'}
           autoComplete="tel-country-code"
@@ -33,16 +41,13 @@ export function DialCodeField({ errors }: { errors: FieldErrors }) {
           required
           aria-invalid={listError ? true : undefined}
           aria-describedby={describedBy(id, undefined, listError)}
-          onChange={(event) => {
-            setCountry(event.target.selectedOptions[0]?.dataset.country);
-            setManual(event.target.value === other);
-          }}
+          onChange={follow}
         >
           <option value="" disabled>
             Select a country code
           </option>
-          {dialCountries.map(({ code, name, dialCode }) => (
-            <option key={code} value={dialCode} data-country={code}>
+          {dialCountries.map(({ code, name, dialCode, optionValue }) => (
+            <option key={code} value={optionValue} data-country={code}>
               <Flag code={code} />
               {`${name} (${dialCode})`}
             </option>
