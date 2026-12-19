@@ -4,6 +4,8 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDir
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountRoute;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Conflict;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.SignInPorts.Route;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteDirectory;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.sql.Types;
 import java.time.Instant;
@@ -16,7 +18,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
 /** The account directory database: routes and login identifiers only, no personal data. */
-public final class JdbcAccountDirectory implements AccountDirectory {
+public final class JdbcAccountDirectory implements AccountDirectory, RouteDirectory {
   // A conflicting owner can disappear between our failed insert and the lookup; retry then.
   private static final int ATTEMPTS = 3;
   private final JdbcClient sql;
@@ -131,6 +133,28 @@ public final class JdbcAccountDirectory implements AccountDirectory {
             .param("id", customerId)
             .update()
         > 0;
+  }
+
+  /**
+   * Includes reserved routes: the shard decides whether the account exists, so a route whose commit
+   * was lost still signs in, and a route still being registered finds no account.
+   */
+  @Override
+  public Optional<Route> find(Identifier type, String key) {
+    return sql.sql(
+            """
+            SELECT r.customer_id, r.shard_id FROM login_identifier i
+            JOIN account_route r ON r.customer_id = i.customer_id
+            WHERE i.identifier_type = :type AND i.normalized_value = :value
+            """)
+        .param("type", type.name())
+        .param("value", key)
+        .query(
+            (row, n) ->
+                new Route(
+                    row.getObject("customer_id", UUID.class),
+                    ShardId.valueOf(row.getString("shard_id"))))
+        .optional();
   }
 
   static OffsetDateTime utc(Instant instant) {
