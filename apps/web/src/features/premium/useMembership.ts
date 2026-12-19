@@ -6,13 +6,22 @@ type Account =
   | { status: 'ready'; membership: Membership };
 
 function instant(value: unknown) {
+  if (value === null) return true;
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(
+      value,
+    )
+  )
+    return false;
+  // Date.parse can roll an impossible day into the next month. Compare the
+  // written date before the offset can legitimately move it across midnight.
+  const date = value.slice(0, 10);
+  const midnight = Date.parse(date + 'T00:00:00Z');
   return (
-    value === null ||
-    (typeof value === 'string' &&
-      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(
-        value,
-      ) &&
-      Number.isFinite(Date.parse(value)))
+    Number.isFinite(midnight) &&
+    new Date(midnight).toISOString().slice(0, 10) === date &&
+    Number.isFinite(Date.parse(value))
   );
 }
 

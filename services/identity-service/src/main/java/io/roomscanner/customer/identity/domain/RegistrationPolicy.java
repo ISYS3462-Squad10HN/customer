@@ -136,6 +136,14 @@ public final class RegistrationPolicy {
     return email != null && email.length() <= EMAIL_MAX && EMAIL.matcher(email).matches();
   }
 
+  /** True if the phone has the contract's shape, so it could belong to a registered account. */
+  public static boolean isPhone(String dialCode, String number) {
+    return dialCode != null
+        && number != null
+        && DIAL_CODE.matcher(dialCode).matches()
+        && PHONE_NUMBER.matcher(number).matches();
+  }
+
   /** Returns the uniqueness key of one email, or throws {@link Invalid}. */
   public static String requireEmailKey(String email) {
     if (!isEmail(email)) {

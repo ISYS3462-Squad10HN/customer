@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ComponentType, ReactNode, Ref } from 'react';
 import {
   browserHref,
@@ -37,6 +43,8 @@ type AppProps = {
   pages?: PortalPages;
   session?: PortalSession;
   retrySession?: () => void;
+  /** Resolves to false when the server did not confirm the sign-out. */
+  signOut?: () => Promise<boolean>;
 };
 type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 
@@ -71,7 +79,39 @@ function PortalBrand() {
   );
 }
 
-function AccountLinks({ admin }: { admin: boolean }) {
+function SignOut({ signOut }: { signOut: () => Promise<boolean> }) {
+  const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle');
+  return (
+    <>
+      <button
+        className="rs-button"
+        type="button"
+        // Stays focusable, so a failure is announced next to the focused control.
+        aria-disabled={state === 'pending'}
+        onClick={async () => {
+          if (state === 'pending') return;
+          setState('pending');
+          if (!(await signOut())) setState('failed');
+        }}
+      >
+        {state === 'pending' ? 'Signing out…' : 'Sign out'}
+      </button>
+      {state === 'failed' && (
+        <p role="alert">
+          We could not sign you out, so you are still signed in. Try again.
+        </p>
+      )}
+    </>
+  );
+}
+
+function AccountLinks({
+  admin,
+  signOut,
+}: {
+  admin: boolean;
+  signOut?: () => Promise<boolean>;
+}) {
   return (
     <section className="portal-page">
       <h1>Account</h1>
@@ -91,6 +131,7 @@ function AccountLinks({ admin }: { admin: boolean }) {
           </li>
         )}
       </ul>
+      {signOut && <SignOut signOut={signOut} />}
     </section>
   );
 }
@@ -116,6 +157,7 @@ function RouteContent({
   pages,
   session,
   retrySession,
+  signOut,
   requestFocus,
 }: AppProps &
   PageFocus & { route?: PortalRoute; href: string; session: PortalSession }) {
@@ -207,7 +249,7 @@ function RouteContent({
   if (Page)
     return <Page href={href} navigate={navigate} requestFocus={requestFocus} />;
   if (route.id === 'account' && session.status === 'signed-in') {
-    return <AccountLinks admin={session.admin} />;
+    return <AccountLinks admin={session.admin} signOut={signOut} />;
   }
   if (route.id === 'home') {
     return (
@@ -320,6 +362,7 @@ export function PortalLayout({
   session = guest,
   pages,
   retrySession,
+  signOut,
   requestFocus,
 }: AppProps &
   PageFocus & {
@@ -379,6 +422,7 @@ export function PortalLayout({
           pages={pages}
           session={session}
           retrySession={retrySession}
+          signOut={signOut}
           requestFocus={requestFocus}
         />
       </main>
@@ -387,7 +431,12 @@ export function PortalLayout({
   );
 }
 
-export function App({ pages, session = guest, retrySession }: AppProps = {}) {
+export function App({
+  pages,
+  session = guest,
+  retrySession,
+  signOut,
+}: AppProps = {}) {
   const href = useSyncExternalStore(
     subscribeToNavigation,
     browserHref,
@@ -431,6 +480,7 @@ export function App({ pages, session = guest, retrySession }: AppProps = {}) {
       pages={pages}
       session={session}
       retrySession={retrySession}
+      signOut={signOut}
       requestFocus={requestFocus}
     />
   );

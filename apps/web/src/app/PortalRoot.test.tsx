@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { portalSession } from '../features/sign-in/session';
+import { portalSession, sessionHint } from '../features/sign-in/session';
 import { PortalRoot } from './PortalRoot';
 
 // Fixture transport only: no Identity service, gateway or live session is involved.
@@ -151,15 +151,118 @@ test('CP-EVENT-M01: a protected return keeps its query and fragment through a me
       .click(),
   );
   expect(host.textContent).toContain('Favourites');
+  expect(location.pathname + location.search + location.hash).toBe(target);
   expect(host.textContent).not.toContain('requires active Premium');
 });
 
+test.each(['2096-02-29T12:00:00Z', '2099-04-30T23:30:00-03:00'])(
+  'accepts a real local calendar date (%s)',
+  async (validUntil) => {
+    send.mockResolvedValueOnce(Response.json({ ...member, validUntil }));
+    await openMembership();
+    expect(host.textContent).toContain('Premium valid until');
+  },
+);
 test.each([
   null,
+  { ...member, validUntil: '2099-02-29T00:00:00Z' },
+  { ...member, validUntil: '2099-04-31T00:00:00Z' },
+  { ...member, startedAt: '2025-02-29T00:30:00+07:00' },
   { ...member, validUntil: '2099-01-01' },
   { ...member, startedAt: null },
 ])('invalid membership fails closed (%j)', async (payload) => {
   send.mockResolvedValueOnce(Response.json(payload));
   await openMembership();
   expect(host.textContent).toContain('couldn’t load your membership');
+});
+const session = () =>
+  Response.json({
+    accessToken: '<SYNTHETIC_JWE>',
+    tokenType: 'Bearer',
+    expiresInSeconds: 900,
+    customer: { customerId: 'c-1', role: 'CUSTOMER', email: null },
+  });
+
+test('CP-LOGIN-U02: restore the protected URL and retry a refused membership GET once', async () => {
+  const target = '/account/premium?src=inbox#status';
+  sessionHint.remember();
+  history.replaceState(null, '', target);
+  send
+    .mockResolvedValueOnce(session())
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(session())
+    .mockResolvedValueOnce(Response.json(member));
+  await act(async () => root.render(<PortalRoot />));
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    '/api/auth/tokens/refresh',
+    '/api/memberships/me',
+    '/api/auth/tokens/refresh',
+    '/api/memberships/me',
+  ]);
+  expect(location.pathname + location.search + location.hash).toBe(target);
+  expect(host.textContent).toContain('Premium valid until');
+});
+
+test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the page', async () => {
+  sessionHint.remember();
+  history.replaceState(null, '', '/account');
+  let answer!: (response: Response) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  await act(async () => root.render(<PortalRoot />));
+  expect(host.querySelector('main')?.textContent).toContain(
+    'Checking your session',
+  );
+  await act(async () => answer(new Response(null, { status: 503 })));
+  const retry = host.querySelector<HTMLButtonElement>('main button')!;
+  expect(retry.textContent).toBe('Retry session check');
+
+  send.mockImplementationOnce(async () => session());
+  await act(async () => retry.click());
+  expect(host.querySelector('main')?.textContent).toContain('My reviews');
+  expect(location.pathname).toBe('/account');
+});
+
+test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', async () => {
+  await signInFrom('/sign-in');
+  const button = () =>
+    [...host.querySelectorAll<HTMLButtonElement>('main button')].find((item) =>
+      /Sign(ing)? out/.test(item.textContent ?? ''),
+    )!;
+  button().focus();
+  await act(async () => button().click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    'you are still signed in',
+  );
+  expect(document.activeElement).toBe(button());
+
+  let answer!: (response: Response) => void;
+  send.mockClear();
+  send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  await act(async () => button().click());
+  expect(button().getAttribute('aria-disabled')).toBe('true');
+  await act(async () => button().click());
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => answer(new Response(null, { status: 204 })));
+
+  expect(location.pathname).toBe('/');
+  expect(portalSession.getSession()).toEqual({ status: 'signed-out' });
+  expect(document.activeElement).toBe(
+    document.getElementById('portal-content'),
+  );
+  await act(async () =>
+    host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
+  );
+  expect(host.querySelector('main')?.textContent).toContain(
+    'Sign in to continue',
+  );
 });
