@@ -24,6 +24,7 @@ export function TripDetails({
   onUnauthorized,
   renderReviewEntry,
   focusOnMount = true,
+  requestFocus,
 }: {
   id: string;
   service: BookingService;
@@ -31,17 +32,27 @@ export function TripDetails({
   onUnauthorized: () => void;
   renderReviewEntry?: (booking: Booking) => ReactNode;
   focusOnMount?: boolean;
+  requestFocus?: (target: HTMLElement) => void;
 }) {
   const load = useCallback(
     (signal: AbortSignal) => service.detail(id, signal),
     [service, id],
   );
-  const { value: booking, loading, error, retry } = useBookingRead(load);
+  const {
+    value: booking,
+    retainedValue,
+    loading,
+    error,
+    retry,
+  } = useBookingRead(load);
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   useEffect(() => {
-    if (focusOnMount) heading.current?.focus();
-  }, [focusOnMount]);
+    const target = heading.current;
+    if (!focusOnMount || !target) return;
+    if (requestFocus) requestFocus(target);
+    else target.focus();
+  }, [focusOnMount, requestFocus]);
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
@@ -61,6 +72,19 @@ export function TripDetails({
       </div>
       {loading && <p role="status">Checking latest order status…</p>}
       {error && <ReadStatus error={error} retry={refresh} />}
+      {retainedValue && (
+        <div className="trips-retained-details">
+          <p>Showing the last valid order status.</p>
+          <h3>{retainedValue.providerName || 'Accommodation'}</h3>
+          <BookingStates booking={retainedValue} />
+          <p>
+            {formatBookingMoney(
+              retainedValue.currency,
+              retainedValue.amountMinor,
+            )}
+          </p>
+        </div>
+      )}
       {booking && (
         <>
           <h3>{booking.providerName || 'Accommodation'}</h3>
