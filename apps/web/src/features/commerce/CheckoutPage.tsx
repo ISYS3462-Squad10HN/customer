@@ -5,6 +5,7 @@ import {
   checkoutSelection,
   roomDetailHref,
   watchRoomSelection,
+  type RoomDetailOutcome,
   type RoomSelection,
   type Room,
 } from '../discovery/roomList';
@@ -26,6 +27,31 @@ import { useOnline } from './session';
 
 const money = (q: Quote) => formatBookingMoney(q.currency, q.amountMinor);
 const orderLink = (id: string) => '/trips/' + id;
+
+type QuoteRequest = {
+  key: string;
+  refreshOf?: string;
+  reprice: boolean;
+};
+
+function readRefreshAttempt(storageKey: string): QuoteRequest | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    if (
+      isId(saved?.key) &&
+      isId(saved.refreshOf) &&
+      typeof saved.reprice === 'boolean'
+    )
+      return {
+        key: saved.key,
+        refreshOf: saved.refreshOf,
+        reprice: saved.reprice,
+      };
+  } catch {
+    // An unreadable value cannot identify a previous request.
+  }
+  return undefined;
+}
 
 export function PaymentRecovery({
   bookingId,
@@ -93,12 +119,15 @@ export function PaymentRecovery({
   );
 }
 
+/** Outcome of checking the selected room against Discovery; undefined while checking. */
+type RoomCheck = RoomDetailOutcome['kind'] | undefined;
+
 function StayOverview({
   selection,
-  setBranchVerified,
+  onRoomCheck,
 }: {
   selection: RoomSelection;
-  setBranchVerified: (verified: boolean) => void;
+  onRoomCheck: (outcome: RoomCheck) => void;
 }) {
   const [room, setRoom] = useState<Room>();
   const [name, setName] = useState<string>();
@@ -108,11 +137,11 @@ function StayOverview({
         selection,
         (state) => {
           if (state.kind === 'detail') setRoom(state.room);
-          if (selection.branchId) setBranchVerified(state.kind === 'detail');
+          onRoomCheck(state.kind);
         },
         setName,
       ),
-    [selection, setBranchVerified],
+    [selection, onRoomCheck],
   );
   const { criteria, roomId, providerId, branchId } = selection;
   const photo = room && roomPhotos(room)[0];
@@ -139,7 +168,9 @@ export function CheckoutPage({
   customer: string;
 }) {
   const [selection] = useState(() => checkoutSelection(href));
-  const [branchVerified, setBranchVerified] = useState(false);
+  const [roomCheck, setRoomCheck] = useState<RoomCheck>();
+  // Discovery answers once per watch; a new key starts a fresh check.
+  const [checkAttempt, setCheckAttempt] = useState(0);
   return (
     <section className="rs-stay purchase-page">
       <h1>
@@ -148,16 +179,25 @@ export function CheckoutPage({
       {selection ? (
         <div className="purchase-layout">
           <StayOverview
+            key={checkAttempt}
             selection={selection}
-            setBranchVerified={setBranchVerified}
+            onRoomCheck={setRoomCheck}
           />
-          {!selection.branchId || branchVerified ? (
-            <QuoteReview selection={selection} customer={customer} />
-          ) : (
-            <p role="status">
-              Checkout is available after the selected branch is confirmed.
-            </p>
-          )}
+          <QuoteReview
+            selection={selection}
+            customer={customer}
+            branchCheck={
+              selection.branchId && roomCheck !== 'detail' ? (
+                <BranchCheck
+                  outcome={roomCheck}
+                  onRetry={() => {
+                    setRoomCheck(undefined);
+                    setCheckAttempt((attempt) => attempt + 1);
+                  }}
+                />
+              ) : null
+            }
+          />
         </div>
       ) : (
         <p role="alert">
@@ -169,30 +209,75 @@ export function CheckoutPage({
   );
 }
 
+/** A branch-scoped stay can only be priced once Discovery confirms the room is still there. */
+function BranchCheck({
+  outcome,
+  onRetry,
+}: {
+  outcome: RoomCheck;
+  onRetry: () => void;
+}) {
+  if (outcome === undefined)
+    return (
+      <section className="purchase-summary" aria-busy="true">
+        <p role="status">Confirming the selected branch…</p>
+      </section>
+    );
+  if (outcome === 'unavailable')
+    return (
+      <section className="purchase-summary">
+        <p role="alert">We couldn’t confirm this room right now.</p>
+        <button className="rs-button" type="button" onClick={onRetry}>
+          Check the room again
+        </button>
+      </section>
+    );
+  return (
+    <section className="purchase-summary">
+      <p role="alert">
+        {outcome === 'branchChanged'
+          ? 'This room is now listed under another branch. Choose it again to see its current price.'
+          : 'This room is no longer available for these dates.'}
+      </p>
+      <a className="rs-button rs-button--primary" href="/search">
+        Find a room
+      </a>
+    </section>
+  );
+}
+
 function QuoteReview({
   selection,
   customer,
+  branchCheck,
 }: {
   selection: RoomSelection;
   customer: string;
+  branchCheck: React.ReactElement | null;
 }) {
+  const canQuote = !branchCheck;
+  const [waitingForBranch, setWaitingForBranch] = useState(false);
   const storage =
     'roomscanner:stay:' +
     customer +
     ':' +
     JSON.stringify(stayRequest(selection));
+  const refreshStorage = storage + ':refresh';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
   const [quote, setQuote] = useState<Quote>();
   const [previous, setPrevious] = useState<Quote>();
   const [accepted, setAccepted] = useState<string>();
+  const acceptBox = useRef<HTMLInputElement>(null);
   const [expired, setExpired] = useState(false);
+  const [quoteUnverified, setQuoteUnverified] = useState(false);
   const [token, setToken] = useState('demo_success');
   const [pending, setPending] = useState(false);
   const [booking, setBooking] = useState<string>();
   const [message, setMessage] = useState('');
+  const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const initialKey = useRef(crypto.randomUUID());
+  const quoteRequest = useRef<QuoteRequest | null>(null);
 
   useEffect(() => {
     if (!quote) return;
@@ -227,25 +312,64 @@ function QuoteReview({
         if (saved) {
           try {
             await recover(saved, signal);
+            sessionStorage.removeItem(refreshStorage);
             return;
           } catch (cause) {
             if (!(
               cause instanceof CheckoutError &&
-              [402, 404].includes(cause.status)
+              ([402, 404].includes(cause.status) ||
+                (cause.status === 409 && cause.code === 'QUOTE_EXPIRED'))
             ))
               throw cause;
             if (cause.status === 402) setMessage(cause.message);
           }
         }
+        // Discovery gates fresh prices, never an existing payment lookup.
+        if (!canQuote) {
+          setWaitingForBranch(true);
+          return;
+        }
         // An interrupted request can still claim the intent after a 404. Refresh
         // under the original handle so the server serializes the two operations.
-        const replacement = await quoteStay(
-          selection,
-          quote || saved ? crypto.randomUUID() : initialKey.current,
-          signal,
-          saved ?? quote?.quoteId,
+        const attempt = (quoteRequest.current ??= readRefreshAttempt(
+          refreshStorage,
+        ) ?? {
+          key: crypto.randomUUID(),
+          refreshOf: saved ?? quote?.quoteId,
           reprice,
-        );
+        });
+        if (attempt.refreshOf)
+          sessionStorage.setItem(refreshStorage, JSON.stringify(attempt));
+        setQuoteUnverified(true);
+        let replacement: Quote;
+        try {
+          replacement = await quoteStay(
+            selection,
+            attempt.key,
+            signal,
+            attempt.refreshOf,
+            attempt.reprice,
+          );
+        } catch (cause) {
+          if (
+            !saved &&
+            attempt.refreshOf &&
+            cause instanceof CheckoutError &&
+            cause.status === 409 &&
+            cause.code === 'CHECKOUT_IN_PROGRESS'
+          ) {
+            // Another tab claimed this intent. Recover it instead of refreshing again.
+            sessionStorage.setItem(storage, attempt.refreshOf);
+            sessionStorage.removeItem(refreshStorage);
+            quoteRequest.current = null;
+            await recover(attempt.refreshOf, signal);
+            return;
+          }
+          throw cause;
+        }
+        if (attempt.refreshOf) sessionStorage.removeItem(refreshStorage);
+        quoteRequest.current = null;
+        setQuoteUnverified(false);
         if (saved) {
           sessionStorage.removeItem(storage);
           setPending(false);
@@ -255,15 +379,22 @@ function QuoteReview({
         setExpired(false);
       });
     },
-    [run, selection, storage],
+    [run, selection, storage, refreshStorage, canQuote],
   );
   useEffect(() => {
-    load();
-  }, [load]);
+    if (online && !quote && !booking && (!waitingForBranch || canQuote)) load();
+  }, [load, online, quote, booking, waitingForBranch, canQuote]);
 
   function submit() {
+    if (quote && !busy && !quoteUnverified && accepted !== quote.quoteId) {
+      setNeedsAcceptance(true);
+      acceptBox.current?.focus();
+      return;
+    }
     if (
       !quote ||
+      busy ||
+      quoteUnverified ||
       accepted !== quote.quoteId ||
       Date.parse(quote.expiresAt) <= Date.now() ||
       pending ||
@@ -309,6 +440,7 @@ function QuoteReview({
     });
   }
 
+  if (waitingForBranch && branchCheck) return branchCheck;
   return (
     <section className="purchase-summary" aria-busy={busy}>
       <h2 tabIndex={-1} ref={heading}>
@@ -366,7 +498,13 @@ function QuoteReview({
             </div>
           </dl>
           <p role="status">
-            {expired ? (
+            {quoteUnverified ? (
+              busy ? (
+                'Checking for an updated quote…'
+              ) : (
+                'Refresh to verify the latest price before paying.'
+              )
+            ) : expired ? (
               'Refresh to check availability and review the latest price.'
             ) : (
               <>
@@ -382,14 +520,16 @@ function QuoteReview({
             <>
               <label className="rs-choice">
                 <input
+                  ref={acceptBox}
                   type="checkbox"
                   checked={accepted === quote.quoteId}
-                  disabled={busy}
-                  onChange={(event) =>
+                  disabled={busy || quoteUnverified}
+                  onChange={(event) => {
+                    setNeedsAcceptance(false);
                     setAccepted(
                       event.target.checked ? quote.quoteId : undefined,
-                    )
-                  }
+                    );
+                  }}
                 />
                 {previous ? 'Accept new total' : 'I accept this total'} ·{' '}
                 {money(quote)}
@@ -409,12 +549,20 @@ function QuoteReview({
               </label>
               <button
                 className="rs-button rs-button--primary"
-                aria-disabled={!accepted || busy || !online}
+                aria-disabled={!accepted || busy || !online || quoteUnverified}
+                aria-describedby={
+                  needsAcceptance ? 'checkout-acceptance' : undefined
+                }
                 type="button"
                 onClick={submit}
               >
                 Pay {money(quote)}
               </button>
+              {needsAcceptance && (
+                <p id="checkout-acceptance" role="alert">
+                  Tick the box to accept the total, then pay.
+                </p>
+              )}
             </>
           )}
           <div className="purchase-actions">
@@ -429,7 +577,7 @@ function QuoteReview({
             <button
               className="purchase-link"
               type="button"
-              disabled={busy || !online}
+              disabled={busy || !online || quoteUnverified}
               onClick={() => load(quote, true)}
             >
               Simulate price change
@@ -438,8 +586,15 @@ function QuoteReview({
         </>
       ) : busy ? (
         <p role="status">Checking availability and price…</p>
+      ) : !online ? (
+        <p role="status">You’re offline. Reconnect to see the latest price.</p>
       ) : (
-        <button className="rs-button" type="button" onClick={() => load()}>
+        <button
+          className="rs-button"
+          type="button"
+          disabled={!online}
+          onClick={() => load()}
+        >
           Retry quote
         </button>
       )}

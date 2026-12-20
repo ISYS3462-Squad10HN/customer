@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { useMembershipTime } from './useMembershipTime';
+import { useOnline } from '../../shared/headless/useOnline';
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 import type { CheckoutState } from './premiumCheckout';
@@ -30,6 +31,12 @@ const paymentMessages: Record<CheckoutState, string> = {
   'storage-error':
     'Checkout is paused. Another tab may have updated the payment, or browser storage may be unavailable. Reload and check your membership before trying again.',
 };
+
+const failedCheckouts: ReadonlySet<CheckoutState> = new Set([
+  'declined',
+  'unavailable',
+  'storage-error',
+]);
 
 const dateTime = new Intl.DateTimeFormat('en', {
   dateStyle: 'medium',
@@ -69,8 +76,10 @@ export function PremiumMembership({
     account.status === 'ready'
       ? membershipView(account.membership, observedTime)
       : null;
+  const online = useOnline();
   const busy = checkout === 'starting';
   const canStart =
+    online &&
     membership?.tier === 'Standard' &&
     !busy &&
     checkout !== 'pending' &&
@@ -79,6 +88,7 @@ export function PremiumMembership({
   const paymentMessage = membership?.allowsEvents
     ? ''
     : paymentMessages[checkout];
+  const paymentFailed = failedCheckouts.has(checkout) && paymentMessage;
 
   return (
     <section
@@ -121,10 +131,10 @@ export function PremiumMembership({
             </p>
           </>
         ) : (
-          <p>
+          <p role={account.status === 'loading' ? undefined : 'alert'}>
             {account.status === 'loading'
               ? 'Checking membership…'
-              : 'We couldn’t load your membership.'}
+              : 'We couldn’t load your membership. Use Check membership status to try again.'}
           </p>
         )}
       </div>
@@ -150,6 +160,7 @@ export function PremiumMembership({
               className="rs-button"
               type="button"
               onClick={() => runAction(onRecoverCheckout)}
+              disabled={!online}
             >
               Recover original checkout
             </button>
@@ -158,14 +169,24 @@ export function PremiumMembership({
           className="rs-button"
           type="button"
           onClick={() => runAction(onRefreshMembership)}
-          disabled={account.status === 'loading' || busy}
+          disabled={!online || account.status === 'loading' || busy}
         >
           Check membership status
         </button>
       </div>
+      {!online && (
+        <p className="premium-membership__feedback" role="status">
+          You’re offline. Reconnect to buy Premium or check your membership.
+        </p>
+      )}
       <p className="premium-membership__feedback" role="status">
-        {paymentMessage}
+        {paymentFailed ? '' : paymentMessage}
       </p>
+      {paymentFailed && (
+        <p className="premium-membership__feedback" role="alert">
+          {paymentMessage}
+        </p>
+      )}
     </section>
   );
 }

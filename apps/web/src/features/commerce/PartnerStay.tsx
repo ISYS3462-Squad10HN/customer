@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import { api, isId } from './commerceService';
-import { useOnline } from './session';
+import { useCommerce, useOnline } from './session';
 
 const states = {
   QUOTED: 'Review your quote',
@@ -40,6 +46,20 @@ type Order = {
   fundsVersion: number;
 };
 
+function validFunds(order: Order) {
+  switch (order.status) {
+    case 'QUOTED':
+    case 'SUPERSEDED':
+      return order.paymentStatus === 'UNPAID';
+    case 'CANCELLED':
+      return ['REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED'].includes(
+        order.paymentStatus,
+      );
+    default:
+      return order.paymentStatus === 'PAID';
+  }
+}
+
 function verified(order: Order, id: string) {
   if (
     !order ||
@@ -49,6 +69,7 @@ function verified(order: Order, id: string) {
     !isId(order.paymentSessionId) ||
     !Object.hasOwn(states, order.status) ||
     !Object.hasOwn(payments, order.paymentStatus) ||
+    !validFunds(order) ||
     !Number.isSafeInteger(order.amountMinor) ||
     order.amountMinor <= 0 ||
     order.currency !== 'USD' ||
@@ -64,8 +85,10 @@ function verified(order: Order, id: string) {
     order.children < 0 ||
     !Number.isSafeInteger(order.roomQuantity) ||
     order.roomQuantity < 1 ||
-    !order.pmsBookingId ||
-    !Number.isSafeInteger(order.fundsVersion)
+    typeof order.pmsBookingId !== 'string' ||
+    !order.pmsBookingId.trim() ||
+    !Number.isSafeInteger(order.fundsVersion) ||
+    order.fundsVersion < 0
   )
     throw new Error('The partner response could not be verified. Check Trips.');
   return order;
@@ -74,6 +97,7 @@ const link = (id: string) => '/trips?partner=' + id;
 const total = (order: Order) =>
   formatBookingMoney(order.currency, order.amountMinor);
 const path = 'demo/partner';
+const partyLabels = { adults: 'Adults', children: 'Children', rooms: 'Rooms' };
 const room = {
   providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
   roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994',
@@ -88,10 +112,10 @@ function day(offset: number) {
 
 export function PartnerStay() {
   const online = useOnline();
+  const customer = useCommerce()!.login.customerId;
   const { run, busy, error } = useAsyncAction();
   const [checkIn, setCheckIn] = useState(day(7));
   const [checkOut, setCheckOut] = useState(day(8));
-  const [key, setKey] = useState(() => crypto.randomUUID());
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -109,8 +133,26 @@ export function PartnerStay() {
       const guests = stay.adults + stay.children;
       if (guests < stay.roomQuantity || guests > 2 * stay.roomQuantity)
         throw new Error('Choose one or two guests per room.');
+      const storage =
+        'roomscanner:partner-quote:' + customer + ':' + JSON.stringify(stay);
+      let key: string;
+      try {
+        const saved = sessionStorage.getItem(storage);
+        key = saved && isId(saved) ? saved : crypto.randomUUID();
+        sessionStorage.setItem(storage, key);
+      } catch {
+        throw new Error(
+          'Allow tab storage to recover your quote, or check Partner stays in Trips.',
+        );
+      }
       const quote = await api<Order>(path, signal, { stay }, key);
-      navigate(link(verified(quote, quote.orderId).orderId));
+      const order = verified(quote, quote.orderId);
+      try {
+        sessionStorage.removeItem(storage);
+      } catch {
+        // The verified order is still accessible in Trips.
+      }
+      navigate(link(order.orderId));
     });
   }
   return (
@@ -134,11 +176,7 @@ export function PartnerStay() {
             <a href={link('all')}>View partner stays in Trips</a>
           </div>
         </div>
-        <form
-          className="purchase-summary"
-          onSubmit={submit}
-          onChange={() => setKey(crypto.randomUUID())}
-        >
+        <form className="purchase-summary" onSubmit={submit}>
           <h2>Check your dates</h2>
           <label>
             Check-in
@@ -165,7 +203,7 @@ export function PartnerStay() {
           <div className="partner-party">
             {(['adults', 'children', 'rooms'] as const).map((name) => (
               <label key={name}>
-                {name}
+                {partyLabels[name]}
                 <input
                   className="rs-field"
                   type="number"
@@ -201,10 +239,16 @@ export function PartnerHistory() {
   const load = useCallback(() => {
     void run(async (signal) => {
       const data = await api<Order[]>(path, signal);
-      setOrders(data.map((order) => verified(order, order.orderId)));
+      if (!Array.isArray(data))
+        throw new Error(
+          'Couldn’t load your partner stays. Refresh to try again.',
+        );
+      setOrders(data.map((order) => verified(order, order?.orderId)));
     });
   }, [run]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (online) load();
+  }, [load, online]);
   return (
     <section className="rs-stay purchase-page">
       <h1>
@@ -217,9 +261,19 @@ export function PartnerHistory() {
           Refresh stays
         </button>
       </div>
-      {busy && <p role="status">Loading stays…</p>}
+      {!online && (
+        <p role="status">
+          You’re offline. Partner stays will refresh when you reconnect.
+        </p>
+      )}
+      {busy && online && <p role="status">Loading stays…</p>}
       {error && <p role="alert">{error}</p>}
-      {orders?.length === 0 && <p>No partner stays yet.</p>}
+      {orders?.length === 0 && !error && !busy && online && (
+        <p role="status">
+          No partner stays yet.{' '}
+          <a href="/checkout?partner=hanoi">Get an owner quote in Hanoi</a>
+        </p>
+      )}
       {orders?.map((order) => (
         <a
           className="partner-row"
@@ -244,6 +298,8 @@ export function PartnerOrder({ id }: { id: string }) {
   const online = useOnline();
   const [order, setOrder] = useState<Order>();
   const [accepted, setAccepted] = useState(false);
+  const [needsAcceptance, setNeedsAcceptance] = useState(false);
+  const acceptBox = useRef<HTMLInputElement>(null);
   const [expired, setExpired] = useState(false);
   const [lost, setLost] = useState(false);
   const [cancel, setCancel] = useState(false);
@@ -302,6 +358,16 @@ export function PartnerOrder({ id }: { id: string }) {
         { action, quoteId, paymentSessionId, version: fundsVersion },
         [id, action, fundsVersion].join('-'),
       );
+      if (
+        result.quoteId !== quoteId ||
+        result.paymentSessionId !== paymentSessionId ||
+        result.fundsVersion < fundsVersion ||
+        result.amountMinor !== order.amountMinor
+      ) {
+        throw new Error(
+          'The owner response did not match this order. Refresh status before continuing.',
+        );
+      }
       setOrder(verified(result, id));
     });
   }
@@ -365,9 +431,13 @@ export function PartnerOrder({ id }: { id: string }) {
                   <>
                     <label className="rs-choice">
                       <input
+                        ref={acceptBox}
                         type="checkbox"
                         checked={accepted}
-                        onChange={(e) => setAccepted(e.target.checked)}
+                        onChange={(e) => {
+                          setNeedsAcceptance(false);
+                          setAccepted(e.target.checked);
+                        }}
                       />
                       I accept the owner’s total and cancellation policy
                     </label>
@@ -381,11 +451,27 @@ export function PartnerOrder({ id }: { id: string }) {
                     </label>
                     <button
                       className="rs-button rs-button--primary"
-                      disabled={disabled || !accepted}
-                      onClick={() => act(lost ? 'LOST_REPLY' : 'OWNER_PAID')}
+                      disabled={disabled}
+                      aria-disabled={!accepted}
+                      aria-describedby={
+                        needsAcceptance ? 'partner-acceptance' : undefined
+                      }
+                      onClick={() => {
+                        if (!accepted) {
+                          setNeedsAcceptance(true);
+                          acceptBox.current?.focus();
+                          return;
+                        }
+                        act(lost ? 'LOST_REPLY' : 'OWNER_PAID');
+                      }}
                     >
                       Simulate payment to owner
                     </button>
+                    {needsAcceptance && (
+                      <p id="partner-acceptance" role="alert">
+                        Tick the box to accept the owner’s total, then pay.
+                      </p>
+                    )}
                   </>
                 )}
                 <button
@@ -436,7 +522,7 @@ export function PartnerOrder({ id }: { id: string }) {
                     Keep stay
                   </button>
                   <button
-                    className="rs-button"
+                    className="rs-button rs-button--danger"
                     disabled={disabled}
                     onClick={() => act('CANCEL')}
                   >

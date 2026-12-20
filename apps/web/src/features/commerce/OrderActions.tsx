@@ -64,6 +64,8 @@ function OwnedActions({
   const { bookingId, paymentId, status } = booking;
   const { run, busy, error } = useAsyncAction();
   const [notice, setNotice] = useState('');
+  // Names the request in flight, so a disabled control is never left unexplained.
+  const [working, setWorking] = useState('');
   const [payment, setPayment] = useState<Payment>();
   const online = useOnline();
   const pending = [
@@ -74,6 +76,7 @@ function OwnedActions({
 
   const panel = document.getElementById('demo-outcomes');
   function showPayment() {
+    setWorking('Loading payment details…');
     void run(async (signal) => {
       const result = await api<Payment>('payments/' + paymentId, signal);
       if (
@@ -94,8 +97,10 @@ function OwnedActions({
     });
   }
   function simulate(outcome: string) {
+    setWorking('Sending the provider response…');
     void run(async (signal) => {
       await api('demo/bookings/' + bookingId + '/outcome', signal, { outcome });
+      setWorking('');
       setNotice('Provider response sent. Checking order status…');
       await new Promise((resolve) => setTimeout(resolve, 2100));
       if (!signal.aborted) refresh();
@@ -199,6 +204,7 @@ function OwnedActions({
             type="button"
             onClick={() => {
               closeDialog();
+              setWorking('Sending your cancellation request…');
               void run(async (signal) => {
                 const key = 'roomscanner:cancel:' + bookingId;
                 const attempt =
@@ -232,7 +238,11 @@ function OwnedActions({
           </button>
         </div>
       </dialog>
-      {notice && <p role="status">{notice}</p>}
+      {busy && working ? (
+        <p role="status">{working}</p>
+      ) : (
+        notice && <p role="status">{notice}</p>
+      )}
       {error && <p role="alert">{error}</p>}
       {pending && (
         <p role="status">Waiting for the provider. Refresh to check again.</p>

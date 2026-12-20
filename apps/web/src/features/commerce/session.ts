@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useContext } from 'react';
 
 export type Login = {
   sessionKey: string | null;
@@ -17,18 +17,4 @@ export const session = createContext<{
 export function useCommerce() {
   return useContext(session);
 }
-function subscribeNetwork(change: () => void) {
-  window.addEventListener('online', change);
-  window.addEventListener('offline', change);
-  return () => {
-    window.removeEventListener('online', change);
-    window.removeEventListener('offline', change);
-  };
-}
-export function useOnline() {
-  return useSyncExternalStore(
-    subscribeNetwork,
-    () => navigator.onLine,
-    () => true,
-  );
-}
+export { useOnline } from '../../shared/headless/useOnline';
