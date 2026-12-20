@@ -14,8 +14,10 @@ export type SuggestionSource = {
 
 type HistoryState =
   | { status: 'loading' }
-  | { status: 'failed' }
-  | { status: 'ready' | 'refreshing'; items: readonly InboxNotification[] };
+  | {
+      status: 'ready' | 'refreshing' | 'failed';
+      items: readonly InboxNotification[];
+    };
 
 const titles = new Map([
   ['BOOKING_CONFIRMED', 'Booking confirmed'],
@@ -36,6 +38,7 @@ export function SuggestionHistory({
   const [history, setHistory] = useState<HistoryState>({ status: 'loading' });
   const region = useRef<HTMLDivElement>(null);
   const [attempt, retry] = useState(0);
+  const previousSource = useRef<SuggestionSource | null>(null);
   useEffect(() => {
     let disposed = false;
     let request: AbortController | undefined;
@@ -57,13 +60,19 @@ export function SuggestionHistory({
         const items = await source.load(controller.signal);
         if (!controller.signal.aborted) setHistory({ status: 'ready', items });
       } catch {
-        if (!controller.signal.aborted) setHistory({ status: 'failed' });
+        if (!controller.signal.aborted) {
+          setHistory((previous) => ({
+            status: 'failed',
+            items: previous.status === 'refreshing' ? previous.items : [],
+          }));
+        }
       }
     }
     const unsubscribe = source.subscribe(() => {
       void refresh(true);
     });
-    void refresh();
+    void refresh(previousSource.current === source);
+    previousSource.current = source;
     return () => {
       disposed = true;
       request?.abort();
@@ -88,20 +97,6 @@ export function SuggestionHistory({
             ? 'Checking event suggestions and updates…'
             : 'Checking for updates…'}
         </p>
-      ) : history.status === 'failed' ? (
-        <div>
-          <p role="alert">Could not refresh your Inbox.</p>
-          <button
-            className="rs-button"
-            type="button"
-            onClick={() => {
-              region.current?.focus();
-              retry((n) => n + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
       ) : (
         <>
           <section
@@ -132,7 +127,21 @@ export function SuggestionHistory({
               );
             })}
           </section>
-          {history.status === 'refreshing' ? (
+          {history.status === 'failed' ? (
+            <div>
+              <p role="alert">Could not refresh your Inbox.</p>
+              <button
+                className="rs-button"
+                type="button"
+                onClick={() => {
+                  region.current?.focus();
+                  retry((n) => n + 1);
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          ) : history.status === 'refreshing' ? (
             <p role="status">Refreshing Inbox…</p>
           ) : (
             premium && (

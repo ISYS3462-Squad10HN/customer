@@ -308,6 +308,55 @@ test('Inbox refresh preserves View Trips focus while clearing restricted suggest
   expect(host.textContent).not.toContain('Booking cancelled');
 });
 
+test('failed Inbox refresh retains the focused booking through retry and hides suggestions', async () => {
+  history.replaceState(null, '', '/inbox');
+  let invalidate!: () => void;
+  const booking = { type: 'BOOKING_CANCELLED', notificationId: 'cancel' };
+  let recover!: (items: InboxNotification[]) => void;
+  const inboxSource = {
+    load: vi
+      .fn()
+      .mockResolvedValueOnce([booking, ...suggestions])
+      .mockRejectedValueOnce(new Error('503'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InboxNotification[]>((resolve) => {
+            recover = resolve;
+          }),
+      ),
+    subscribe: (notify: () => void) => {
+      invalidate = notify;
+      return () => {};
+    },
+  };
+  await act(async () =>
+    root.render(<CustomerPortal session={{ ...login, inboxSource }} />),
+  );
+  const link = host.querySelector<HTMLAnchorElement>(
+    'article a[href="/trips"]',
+  )!;
+  link.focus();
+  await act(async () => invalidate());
+  expect(document.activeElement).toBe(link);
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(host.textContent).toContain('Could not refresh');
+  const retry = host.querySelector<HTMLButtonElement>(
+    '[aria-label="Inbox history"] button',
+  )!;
+  retry.focus();
+  act(() => retry.click());
+  expect(document.activeElement).toBe(
+    host.querySelector('[aria-label="Inbox history"]'),
+  );
+  expect(link.isConnected).toBe(true);
+  expect(host.textContent).not.toContain('Seoul festival');
+  link.focus();
+  await act(async () => recover([booking, ...suggestions]));
+  expect(document.activeElement).toBe(link);
+  expect(host.textContent).toContain('Seoul festival');
+  expect(host.textContent).not.toContain('Could not refresh');
+});
+
 test('reconnect replaces history, drops late replies and isolates the next signed-in customer', async () => {
   history.replaceState(null, '', '/inbox');
   const pending: Array<(items: InboxNotification[]) => void> = [];
