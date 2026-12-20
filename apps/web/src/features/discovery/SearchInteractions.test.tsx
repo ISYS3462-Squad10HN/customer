@@ -42,6 +42,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   navigate.mockClear();
   vi.useRealTimers();
 });
@@ -636,3 +637,27 @@ test.each([
     expect(host.textContent).toContain('Second');
   },
 );
+
+test('full-text is opt-in and applying filters starts a new ranked search', async () => {
+  vi.stubEnv('VITE_PP_FULL_TEXT', 'false');
+  await render(stay);
+  expect(input('matchMode')).toBeNull();
+  vi.stubEnv('VITE_PP_FULL_TEXT', 'true');
+  await render(stay + '&q=old');
+  input('q').value = 'Single Bed Free WiFi Homestay';
+  await click('[name=matchMode]');
+  await click('[value=FREE_WIFI]');
+  await click('.discovery-filters button[type=submit]');
+  const href = navigate.mock.calls.at(-1)![0] as string;
+  const params = new URL(href, 'https://example.test').searchParams;
+  expect(params.get('q')).toBe('Single Bed Free WiFi Homestay');
+  expect(params.get('matchMode')).toBe('FULL_TEXT_V1');
+  expect(params.get('amenities')).toBe('FREE_WIFI');
+  expect(params.get('adults')).toBe('3');
+  expect(params.has('cursor')).toBe(false);
+  await render(href);
+  expect(input('matchMode').checked).toBe(true);
+  await click('[name=matchMode]');
+  await click('.discovery-filters button[type=submit]');
+  expect(navigate.mock.calls.at(-1)![0]).not.toContain('matchMode');
+});

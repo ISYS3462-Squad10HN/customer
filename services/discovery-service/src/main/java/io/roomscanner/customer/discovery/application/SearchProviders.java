@@ -19,40 +19,66 @@ public final class SearchProviders {
 
   public Page search(Query query) {
     try {
-      var page = catalogue.findExact(query);
-      if (page == null || page.matches().size() > query.limit()) throw new SourceUnavailable();
-      String next = page.nextCursor();
-      if (next != null
-          && (next.isBlank()
-              || next.length() > 1024
-              || next.equals(query.cursor())
-              || page.matches().isEmpty())) throw new SourceUnavailable();
+      return validate(query, catalogue.findExact(query));
+    } catch (TimeoutException timeout) {
+      throw new SourceUnavailable(timeout);
+    }
+  }
 
-      // Reject a bad page as a unit. Filtering it here would corrupt the owner's cursor.
-      var seen = new HashSet<UUID>();
-      for (var item : page.matches()) {
-        if (item.id() == null
-            || !item.id().matches("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")
-            || !seen.add(UUID.fromString(item.id()))
-            || item.name() == null
-            || item.name().isBlank()
-            || item.category() == null
-            || item.roomTypes() == null
-            || !query.country().equals(item.country())
-            || !query.city().equalsIgnoreCase(item.city())
-            || item.cityCode() == null
-            || !item.cityCode().matches("[A-Z]{2}-[A-Z]{3}")
-            || !item.cityCode().startsWith(query.country() + "-")
-            || (query.cityCode() != null && !query.cityCode().equals(item.cityCode()))
-            || item.quantity() < 0
-            || item.fromPrice() == null
-            || item.fromPrice().signum() < 0
-            || item.fromPrice().stripTrailingZeros().scale() > 2
-            || item.stockBasis() == null
-            || (item.stockBasis() == StockBasis.STAY_AVAILABILITY
-                && query.stay().checkIn() == null)) throw new SourceUnavailable();
-      }
-      return page;
+  private static Page validate(Query query, Page page) {
+    if (page == null || page.matches().size() > query.limit()) throw new SourceUnavailable();
+    String next = page.nextCursor();
+    if (next != null
+        && (next.isBlank()
+            || next.length() > 1024
+            || next.equals(query.cursor())
+            || page.matches().isEmpty())) throw new SourceUnavailable();
+
+    // Reject a bad page as a unit. Filtering it here would corrupt the owner's cursor.
+    var seen = new HashSet<UUID>();
+    for (var item : page.matches()) {
+      if (item.id() == null
+          || !item.id().matches("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+          || !seen.add(UUID.fromString(item.id()))
+          || item.name() == null
+          || item.name().isBlank()
+          || item.category() == null
+          || item.roomTypes() == null
+          || !query.country().equals(item.country())
+          || !query.city().equalsIgnoreCase(item.city())
+          || item.cityCode() == null
+          || !item.cityCode().matches("[A-Z]{2}-[A-Z]{3}")
+          || !item.cityCode().startsWith(query.country() + "-")
+          || (query.cityCode() != null && !query.cityCode().equals(item.cityCode()))
+          || item.quantity() < 0
+          || item.fromPrice() == null
+          || item.fromPrice().signum() < 0
+          || item.fromPrice().stripTrailingZeros().scale() > 2
+          || item.stockBasis() == null
+          || (item.stockBasis() == StockBasis.STAY_AVAILABILITY && query.stay().checkIn() == null))
+        throw new SourceUnavailable();
+    }
+    return page;
+  }
+
+  public static final String FULL_TEXT = "FULL_TEXT_V1";
+
+  /** A dedicated PP port. An exact-only reader must never serve this request. */
+  @FunctionalInterface
+  public interface FullText {
+    RankedReply search(Query query) throws TimeoutException;
+  }
+
+  public record RankedReply(String matchMode, Page page) {}
+
+  public static Page searchFullText(Query query, FullText provider) {
+    if (!Set.of("JP", "KR").contains(query.country()) || query.cityCode() == null)
+      throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+    if (provider == null) throw new SourceUnavailable();
+    try {
+      var reply = provider.search(query);
+      if (reply == null || !FULL_TEXT.equals(reply.matchMode())) throw new SourceUnavailable();
+      return validate(query, reply.page());
     } catch (TimeoutException timeout) {
       throw new SourceUnavailable(timeout);
     }

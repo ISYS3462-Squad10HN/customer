@@ -2,7 +2,15 @@
 
 [Customer #104](https://github.com/ISYS3462-Squad10HN/customer/issues/104) · [Provider #117](https://github.com/ISYS3462-Squad10HN/provider/issues/117) · [API #22](https://github.com/ISYS3462-Squad10HN/api-contract/issues/22)
 
-CP-SEARCH-M01 and PP-SEARCH-M01 call for OR matching. Their example also describes a homestay offering the requested bed and service. The cases below distinguish the interpretations. This is a proposal for both teams to review before choosing a versioned transport. It adds no mode to the browser or Kafka schema.
+CP-SEARCH-M01 and PP-SEARCH-M01 call for OR matching. Their example also describes a homestay offering the requested bed and service. The cases below distinguish the interpretations. The M1 bonus amendment does not remove this Medium requirement from M2. Team 19 confirmed these examples. The versioned API and PP implementation still need joint review.
+
+## Customer reader
+
+The default browser build keeps the control off. For a local test build set VITE_PP_FULL_TEXT=true before starting Vite. In Tokyo or Seoul, use Filters, select “Search beyond provider names” and apply. The query carries matchMode=FULL_TEXT_V1. Clear filters or uncheck the box to return to provider-name matching. Changing the mode starts a fresh page. Room links retain the search context.
+
+The local Discovery controller routes this mode only to SearchProviders.FullText. A provider adapter must map Query.providerName to q, supply FULL_TEXT_V1 and the full stay, party, filters, cursor and limit, authenticate and correlate the PP reply, and return its unchanged mode and ordered page. A missing adapter, timeout, missing echo or incompatible reply fails closed. The existing exact reader cannot service this mode. The test adapter uses synthetic rows. No live broker is connected.
+
+Upgrade both readers and run the cases below with PP before enabling the browser flag. Disable browser sends first on rollback. Keep the reader until in-flight requests drain.
 
 ## Proposed local behavior
 
