@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Exercise the bootstrap selector entry point against fake GitHub transport."""
+
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+SELECTOR = pathlib.Path(__file__).with_name("verify-bootstrap-set.py")
+REPO = "ISYS3462-Squad10HN/customer"
+REPO_ID = 1464521760
+SHA = "a" * 40
+OTHER_SHA = "b" * 40
+COMPONENTS = [
+    "service-registry", "api-gateway", "identity-service", "discovery-service",
+    "commerce-service", "event-service", "notification-service", "review-service", "web",
+]
+GH_STUB = """#!/usr/bin/env python3
+import json
+import os
+import sys
+import base64
+
+if sys.argv[1] == "api":
+    assert sys.argv[2:6] == ["--hostname", "github.com", "--method", "GET"]
+    payload = json.load(open(os.environ["FAKE_GH_API"])).get(sys.argv[-1])
+    if payload is None:
+        sys.exit(1)
+    if "bytes_base64" in payload:
+        sys.stdout.buffer.write(base64.b64decode(payload["bytes_base64"]))
+    else:
+        print(json.dumps(payload))
+elif sys.argv[1:3] == ["attestation", "verify"]:
+    assert os.environ["GH_PROMPT_DISABLED"] == "1"
+    uri, *opts = sys.argv[3:]
+    with open(os.environ["FAKE_GH_TRACE"], "a") as trace:
+        trace.write(json.dumps([uri, *opts]) + "\\n")
+    if (expected := json.load(open(os.environ["FAKE_GH_PROVENANCE"])).get(uri)) != opts:
+        sys.exit(1)
+else:
+    sys.exit(1)
+"""
+
+
+class EntryPointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = pathlib.Path(self.tmp.name)
+        gh = self.directory / "gh"
+        gh.write_text(GH_STUB)
+        gh.chmod(0o700)
+        self.trace = self.directory / "trace"
+        self.api_file = self.directory / "api.json"
+        self.provenance_file = self.directory / "provenance.json"
+        self.policy_file = self.directory / "policy.json"
+        self.env = {
+            **os.environ, "PATH": str(self.directory) + os.pathsep + os.environ["PATH"],
+            "FAKE_GH_API": str(self.api_file), "FAKE_GH_TRACE": str(self.trace),
+            "FAKE_GH_PROVENANCE": str(self.provenance_file),
+        }
+        self.policy = {
+            "schema": 1, "repository": REPO, "commit": SHA,
+            "expires_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "components": {},
+        }
+        self.api = {
+            self.key(f"compare/{SHA}...main?per_page=1"): {
+                "status": "ahead", "merge_base_commit": {"sha": SHA}
+            },
+        }
+        self.provenance = {}
+        for i, component in enumerate(COMPONENTS, 1):
+            digest = "sha256:" + format(i, "064x")
+            tag = f"{component}/v0.0.2"
+            uri = f"oci://ghcr.io/{REPO.lower()}-{component}@{digest}"
+            self.policy["components"][component] = {
+                "digest": digest, "version": "v0.0.2", "run_id": 10 + i, "artifact_id": 50 + i,
+            }
+            self.api[self.key(f"releases/tags/{tag.replace('/', '%2F')}")] = {
+                "tag_name": tag, "draft": False, "prerelease": False, "published_at": "2026-12-19T00:00:00Z",
+            }
+            self.api[self.key(f"git/ref/tags/{tag}")] = {
+                "ref": "refs/tags/" + tag, "object": {"type": "commit", "sha": SHA},
+            }
+            self.api[self.key(f"actions/runs/{10 + i}")] = {
+                "id": 10 + i, "head_sha": SHA, "event": "release", "path": ".github/workflows/release.yml",
+                "status": "completed", "conclusion": "success",
+                "repository": {"id": REPO_ID}, "head_repository": {"id": REPO_ID},
+            }
+            self.api[self.key(f"actions/artifacts/{50 + i}")] = {
+                "id": 50 + i, "name": "release-" + component, "expired": False,
+                "workflow_run": {"id": 10 + i, "head_sha": SHA, "repository_id": REPO_ID, "head_repository_id": REPO_ID},
+            }
+            self.archive(50 + i, "component-release.json", {
+                "component": component, "version": "v0.0.2", "commit": SHA,
+                "image": f"ghcr.io/{REPO.lower()}-{component}", "digest": digest,
+            })
+            self.provenance[uri] = [
+                "--repo", REPO.lower(), "--signer-workflow", REPO.lower() + "/.github/workflows/release.yml",
+                "--deny-self-hosted-runners", "--source-digest", SHA, "--source-ref", "refs/tags/" + tag,
+            ]
+
+    @staticmethod
+    def key(path):
+        return f"repos/{REPO}/{path}"
+
+    def archive(self, num, name, content):
+        import base64
+        got = io.BytesIO()
+        with zipfile.ZipFile(got, "w", compression=zipfile.ZIP_DEFLATED) as target:
+            target.writestr(name, json.dumps(content))
+        raw = got.getvalue()
+        self.api[self.key(f"actions/artifacts/{num}/zip")] = {"bytes_base64": base64.b64encode(raw).decode()}
+        self.api[self.key(f"actions/artifacts/{num}")].update(
+            size_in_bytes=len(raw), digest="sha256:" + hashlib.sha256(raw).hexdigest()
+        )
+
+    def run_cli(self, mode=0o600):
+        for path, data in (
+            (self.policy_file, self.policy), (self.api_file, self.api), (self.provenance_file, self.provenance)
+        ):
+            path.write_text(json.dumps(data))
+        self.policy_file.chmod(mode)
+        return subprocess.run(
+            [sys.executable, str(SELECTOR), str(self.policy_file)], env=self.env, text=True,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=120
+        )
+
+    def refused(self, evidence, **kwargs):
+        result = self.run_cli(**kwargs)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertEqual(result.stdout, "", result)
+        self.assertIn(evidence, result.stderr)
+
+    def test_complete_annotated_and_lightweight_set(self):
+        tag = "service-registry/v0.0.2"
+        tag_sha = "c" * 40
+        self.api[self.key("git/ref/tags/" + tag)]["object"] = {"type": "tag", "sha": tag_sha}
+        self.api[self.key("git/tags/" + tag_sha)] = {"sha": tag_sha, "object": {"type": "commit", "sha": SHA}}
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result)
+        receipt = json.loads(result.stdout)
+        self.assertIs(receipt["apply_authorized"], False)
+        self.assertEqual(receipt["commit"], SHA)
+        self.assertEqual([part["component"] for part in receipt["records"]], COMPONENTS)
+        self.assertEqual(receipt["records"][2]["roles"], ["backend-a", "backend-b"])
+        self.assertEqual(receipt["records"][7]["roles"], ["backend-a", "backend-b"])
+        self.assertEqual(len(self.trace.read_text().splitlines()), 9)
+
+    def test_incomplete_policy_never_calls_api(self):
+        del self.policy["components"]["web"]
+        self.refused("exactly all nine")
+        self.assertFalse(self.trace.exists())
+
+    def test_policy_permissions(self):
+        self.refused("owner-only", mode=0o644)
+
+    def test_expired_policy(self):
+        self.policy["expires_at"] = "1990-01-01T00:00:00Z"
+        self.refused("policy expired")
+
+    def test_not_on_main(self):
+        self.api[self.key(f"compare/{SHA}...main?per_page=1")]["status"] = "diverged"
+        self.refused("not on main")
+
+    def test_git_tag_retargeted(self):
+        self.api[self.key("git/ref/tags/api-gateway/v0.0.2")]["object"]["sha"] = OTHER_SHA
+        self.refused("release tag does not resolve")
+
+    def test_prerelease_is_not_stable(self):
+        self.api[self.key("releases/tags/api-gateway%2Fv0.0.2")]["prerelease"] = True
+        self.refused("not a published stable release")
+
+    def test_wrong_workflow(self):
+        self.api[self.key("actions/runs/11")]["path"] = ".github/workflows/ci.yml"
+        self.refused("not a successful matching")
+
+    def test_wrong_source_run(self):
+        self.api[self.key("actions/runs/11")]["head_sha"] = OTHER_SHA
+        self.refused("not a successful matching")
+
+    def test_unfinished_run(self):
+        self.api[self.key("actions/runs/11")]["status"] = "in_progress"
+        self.refused("not a successful matching")
+
+    def test_wrong_artifact_run(self):
+        self.api[self.key("actions/artifacts/51")]["workflow_run"]["id"] = 99
+        self.refused("not pinned")
+
+    def test_expired_artifact(self):
+        self.api[self.key("actions/artifacts/51")]["expired"] = True
+        self.refused("not pinned")
+
+    def test_archive_integrity(self):
+        self.api[self.key("actions/artifacts/51")]["digest"] = "sha256:" + "f" * 64
+        self.refused("checksum mismatch")
+
+    def test_archive_member_must_be_exact(self):
+        self.archive(51, "../component-release.json", {})
+        self.refused("invalid release-record archive")
+
+    def test_record_digest_mismatch(self):
+        self.archive(51, "component-release.json", {
+            "component": "service-registry", "version": "v0.0.2", "commit": SHA,
+            "image": f"ghcr.io/{REPO.lower()}-service-registry", "digest": "sha256:" + "f" * 64,
+        })
+        self.refused("does not match its reviewed pin")
+
+    def test_last_record_oci_failure_does_not_yield_partial_receipt(self):
+        denied = next(uri for uri in self.provenance if "-web@" in uri)
+        del self.provenance[denied]
+        self.refused("OCI provenance check for web/v0.0.2 failed")
+        self.assertEqual(len(self.trace.read_text().splitlines()), 9)
+
+    def test_duplicate_run_pins(self):
+        self.policy["components"]["web"]["run_id"] = self.policy["components"]["api-gateway"]["run_id"]
+        self.refused("duplicate component run_id")
+
+
+if __name__ == "__main__":
+    unittest.main()
