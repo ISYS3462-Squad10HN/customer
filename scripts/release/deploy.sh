@@ -343,25 +343,57 @@ production_smoke() {
     { echo 'Production candidate changed during cross-service smoke.' >&2; return 1; }
 }
 
-apply_image() {
-  local digest=$1 revision=$2 version=$3 phase=$4 id body
-  printf 'services:\n  %s:\n    image: "%s@%s"\n    labels:\n      io.roomscanner.release.version: "%s"\n' \
-    "$COMPONENT" "$IMAGE_REPO" "$digest" "$version" > "$override" || return 1
-  # The digest is immutable. Keep the known-good local image usable during a registry outage.
-  docker image inspect "$IMAGE_REPO@$digest" >/dev/null 2>&1 || docker pull "$IMAGE_REPO@$digest" || return 1
-  [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REPO@$digest") == "$revision" ]] || return 1
-  "${compose[@]}" -f "$override" up --detach --no-deps --no-build --pull never --wait --wait-timeout 45 "$COMPONENT" || return 1
-  id=$("${compose[@]}" -f "$override" ps -q "$COMPONENT") || return 1
-  [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+check_readiness() {
+  local id=$1 retries=$2 body
   if [[ "$COMPONENT" == web ]]; then
     body=$(docker run --rm --pull never --network "container:$id" --security-opt no-new-privileges --cap-drop ALL "$probe_image" --fail --silent --show-error \
-      --max-time 3 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/healthz") || return 1
+      --max-time 3 --retry "$retries" --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/healthz") || return 1
     [[ "$body" == ok ]] || return 1
   else
     body=$(docker run --rm --pull never --network "container:$id" --security-opt no-new-privileges --cap-drop ALL "$probe_image" --fail --silent --show-error \
-      --max-time 3 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/actuator/health/readiness") || return 1
+      --max-time 3 --retry "$retries" --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/actuator/health/readiness") || return 1
     jq -e '.status == "UP"' <<< "$body" >/dev/null || return 1
   fi
+}
+
+stage_image() {
+  local digest=$1 revision=$2
+  # Keep a known-good local image usable during a registry outage.
+  docker image inspect "$IMAGE_REPO@$digest" >/dev/null 2>&1 || docker pull "$IMAGE_REPO@$digest" || return 1
+  [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REPO@$digest") == "$revision" ]]
+}
+
+baseline_matches() {
+  local id=$1 expected active
+  [[ $("${compose[@]}" ps -q "$COMPONENT") == "$id" ]] || return 1
+  expected=$(docker image inspect --format '{{.Id}}' "$IMAGE_REPO@$previous_digest") || return 1
+  [[ "$expected" =~ $digest_pattern ]] || return 1
+  active=$(docker container inspect --format '{{.Image}} {{.State.Running}}' "$id") || return 1
+  [[ "$active" == "$expected true" ]]
+}
+
+production_baseline() {
+  local id=$1
+  [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] ||
+    { echo 'Pre-existing Production baseline is not running.' >&2; return 1; }
+  baseline_matches "$id" &&
+    [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REPO@$previous_digest") == "$base" ]] ||
+    { echo 'Pre-existing Production baseline image or revision drifted.' >&2; return 1; }
+  check_readiness "$id" 0 ||
+    { echo 'Pre-existing Production baseline is not ready.' >&2; return 1; }
+  baseline_matches "$id" ||
+    { echo 'Pre-existing Production baseline changed during readiness check.' >&2; return 1; }
+}
+
+apply_image() {
+  local digest=$1 revision=$2 version=$3 phase=$4 id
+  printf 'services:\n  %s:\n    image: "%s@%s"\n    labels:\n      io.roomscanner.release.version: "%s"\n' \
+    "$COMPONENT" "$IMAGE_REPO" "$digest" "$version" > "$override" || return 1
+  if [[ "${5:-}" != staged ]]; then stage_image "$digest" "$revision" || return 1; fi
+  "${compose[@]}" -f "$override" up --detach --no-deps --no-build --pull never --wait --wait-timeout 45 "$COMPONENT" || return 1
+  id=$("${compose[@]}" -f "$override" ps -q "$COMPONENT") || return 1
+  [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+  check_readiness "$id" 12 || return 1
   production_smoke "$phase" "$digest" "$revision" "$version" "$id"
 }
 
@@ -389,7 +421,7 @@ if [[ -z "$base" ]]; then
     echo 'There is a running component without a local record. Reconcile it before replacing it.' >&2
     exit 1
   fi
-elif ! docker image inspect "$IMAGE_REPO@$previous_digest" >/dev/null 2>&1; then
+elif [[ -z "$production_smoke_sha" ]] && ! docker image inspect "$IMAGE_REPO@$previous_digest" >/dev/null 2>&1; then
   # Stage the rollback image before changing the running component.
   docker pull "$IMAGE_REPO@$previous_digest"
 fi
@@ -406,8 +438,18 @@ if [[ -n "$bootstrap_container" ]]; then
 fi
 
 phase=forward
+incoming=
 [[ -z "$bootstrap_container" ]] || phase=bootstrap
-if apply_image "$IMAGE_DIGEST" "$RELEASE_SHA" "$VERSION" "$phase" && mv -f -- "$temp_dir/next.json" "$record"; then
+if [[ -n "$production_smoke_sha" && -n "$base" ]]; then
+  # Abort outside apply/rollback for problems that predate this release.
+  live_baseline=$("${compose[@]}" ps -q "$COMPONENT")
+  production_baseline "$live_baseline"
+  stage_image "$IMAGE_DIGEST" "$RELEASE_SHA" ||
+    { echo 'Could not stage the new Production image; current target unchanged.' >&2; exit 1; }
+  production_baseline "$live_baseline"
+  incoming=staged
+fi
+if apply_image "$IMAGE_DIGEST" "$RELEASE_SHA" "$VERSION" "$phase" "$incoming" && mv -f -- "$temp_dir/next.json" "$record"; then
   printf 'Deployed %s %s at %s.\n' "$COMPONENT" "$VERSION" "$IMAGE_DIGEST"
   exit 0
 fi

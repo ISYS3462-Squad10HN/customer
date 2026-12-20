@@ -150,7 +150,7 @@ case "$1:$2" in
     for arg in "$@"; do
       case "$arg" in
         */image.yml) override="$arg" ;;
-        up) sed -nE 's/.*@(sha256:[a-f0-9]{64})".*/\1/p' "$override" > active-digest; exit ;;
+        up) touch compose-mutation; sed -nE 's/.*@(sha256:[a-f0-9]{64})".*/\1/p' "$override" > active-digest; exit ;;
         ps)
           if [[ -s active-digest ]]; then printf '%064d\n' 1; fi
           exit 0 ;;
@@ -162,6 +162,7 @@ case "$1:$2" in
       [[ " $* " == *" --pull never --network none "* && ! -e fail-readiness-helper ]] || exit 1
       exit 0
     fi
+    if [[ -e unhealthy-baseline ]]; then echo '{"status":"DOWN"}'; exit; fi
     if [[ $(<active-digest) == "$INITIAL_DIGEST" ]]; then
       printf '%s\n' '{"status":"UP"}'
     else
@@ -294,6 +295,25 @@ assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag"
 grep -Fq 'cross-service smoke hook differs from its approved revision' check.log
 [[ ! -e probe-calls && ! -e smoke-calls ]]
 new_plan rolling-compatible 300
+rm -f compose-mutation
+assert_baseline_refused() {
+  if bash "$deploy" manifest.json "$approved" "$tag" > check.log 2>&1; then
+    echo 'Unsafe Production baseline passed.' >&2; exit 1
+  fi
+  grep -Fq "$1" check.log
+  [[ ! -e compose-mutation && ! -e unexpected-pull && ! -e smoke-calls ]]
+  cmp known-good.json deployed/commerce-service.json
+  rm -f probe-calls
+}
+assert_baseline_refused 'Pre-existing Production baseline is not running'
+printf '%s
+' "$NEXT_DIGEST" > active-digest
+assert_baseline_refused 'Pre-existing Production baseline image or revision drifted'
+printf '%s
+' "$INITIAL_DIGEST" > active-digest
+touch unhealthy-baseline
+assert_baseline_refused 'Pre-existing Production baseline is not ready'
+rm unhealthy-baseline
 GH_TOKEN=test GITHUB_TOKEN=test bash "$deploy" manifest.json "$approved" "$tag" > check.log 2>&1
 diff -u <(printf '%s\n' registry postgres redis kafka) probe-calls
 [[ $(<active-digest) == "$INITIAL_DIGEST" ]]
