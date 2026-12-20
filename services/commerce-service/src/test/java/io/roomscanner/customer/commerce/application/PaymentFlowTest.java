@@ -14,6 +14,7 @@ import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -112,6 +113,106 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .isInstanceOf(CommerceError.class);
     assertThatThrownBy(() -> payments.read(Ids.next(), payment)).isInstanceOf(CommerceError.class);
     assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+  }
+
+  private BookingPaymentService at(Instant time) {
+    return new BookingPaymentService(jdbc, tx, port, outbox, Clock.fixed(time, ZoneOffset.UTC));
+  }
+
+  @Test
+  void aLateUnknownReplyCannotInvalidateAnAlreadyRecoveredCapture() {
+    when(port.lookup(payment, null)).thenReturn(Optional.of(success("pi_recovered")));
+    when(port.capture(payment, "test", "USD", 11475))
+        .thenAnswer(
+            ignored -> {
+              at(now.plusSeconds(60)).reconcileStale();
+              return new PaymentPort.Result("PENDING", null, "platform", "USD", 11475);
+            });
+    payments.capture(payment, "test");
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+    verify(outbox)
+        .enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), contains("pi_recovered"));
+    verifyNoMoreInteractions(outbox);
+  }
+
+  @Test
+  void lostCaptureReplyIsRecoveredByLookupAt1505WithoutResubmission() {
+    var expiry = Instant.parse("2026-12-16T15:00:00Z");
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(expiry));
+    when(port.capture(payment, "test", "USD", 11475)).thenThrow(new IllegalStateException());
+    at(expiry.minusSeconds(2)).capture(payment, "test");
+    when(port.lookup(payment, null))
+        .thenReturn(Optional.of(captured("pi", expiry.minusSeconds(1))));
+    at(expiry.plusSeconds(57)).reconcileStale();
+    verify(port, never()).lookup(any(), any());
+    at(expiry.plusSeconds(300)).reconcileStale();
+    at(expiry.plusSeconds(400)).reconcileStale();
+    verify(port).lookup(payment, null);
+    verify(port).capture(payment, "test", "USD", 11475);
+    var payload = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), payload.capture());
+    var proof =
+        new tools.jackson.databind.json.JsonMapper().readTree(payload.getValue()).path("payment");
+    assertThat(Instant.parse(proof.path("capturedAt").asString()))
+        .isEqualTo(expiry.minusSeconds(1));
+    verifyNoMoreInteractions(outbox);
+  }
+
+  @Test
+  void emptySearchPastRetryWindowStaysUnknownThenUsesKnownReference() {
+    when(port.capture(payment, "test", "USD", 11475)).thenThrow(new IllegalStateException());
+    payments.capture(payment, "test");
+    when(port.lookup(payment, null))
+        .thenReturn(Optional.empty())
+        .thenThrow(new IllegalStateException());
+    at(now.plus(Duration.ofHours(25))).reconcileStale();
+    at(now.plus(Duration.ofHours(26))).reconcileStale();
+    verify(port, times(2)).lookup(payment, null);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+    payments.confirm(payment, new PaymentPort.Result("PENDING", "pi", "platform", "USD", 11475));
+    when(port.lookup(payment, "pi")).thenReturn(Optional.of(success("pi")));
+    at(now.plus(Duration.ofHours(27))).reconcileStale();
+    verify(port).lookup(payment, "pi");
+    verify(port).capture(payment, "test", "USD", 11475);
+    verify(port, never()).settle(any(), any(), any(), any(), anyLong());
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void anOlderRetryIsNotStarvedByFiftyNewAttempts() {
+    jdbc.update("update commerce_payment set capture_started_at=?", Timestamp.from(now));
+    at(now.plusSeconds(60)).reconcileStale();
+    for (int i = 0; i < 50; i++) {
+      var other = Ids.next();
+      var attempt = Ids.next();
+      jdbc.update(
+          """
+          insert into commerce_booking(id,customer_id,payment_id,quote_id,provider_id,room_id,city_code,check_in,check_out,
+          room_quantity,adults,children,room_name,currency,amount_minor,discount_amount_minor,status)
+          select ?,customer_id,?,quote_id,provider_id,room_id,city_code,check_in,check_out,
+          room_quantity,adults,children,room_name,currency,amount_minor,discount_amount_minor,status
+          from commerce_booking where id=?
+          """,
+          other,
+          attempt,
+          booking);
+      jdbc.update(
+          """
+          insert into commerce_payment(id,customer_id,booking_id,purpose,status,currency,amount_minor,capture_started_at)
+          values(?,?,?,'BOOKING','PROCESSING','USD',11475,?)
+          """,
+          attempt,
+          customer,
+          other,
+          Timestamp.from(now.plusSeconds(61)));
+    }
+    at(now.plusSeconds(121)).reconcileStale();
+    verify(port, times(2)).lookup(payment, null);
+    verify(port, times(51)).lookup(any(), isNull());
+    at(now.plusSeconds(122)).reconcileStale();
+    verify(port, times(52)).lookup(any(), isNull());
+    verifyNoInteractions(outbox);
   }
 
   @Test
@@ -359,7 +460,15 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     assertThat(api.checkout(customer, key, body)).isEqualTo(checkout);
     assertThat(api.checkout(customer, key + "2", body)).isEqualTo(checkout);
     assertThat(service.active(customer)).isFalse();
-    var paid = new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000);
+    for (var unverified : new Instant[] {null, now.plusSeconds(1)}) {
+      var event =
+          new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000, unverified);
+      assertThatThrownBy(() -> payments.confirm(checkout.paymentId(), event))
+          .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
+      assertThat(service.active(customer)).isFalse();
+      verifyNoInteractions(outbox);
+    }
+    var paid = new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000, now);
     payments.confirm(checkout.paymentId(), paid);
     payments.confirm(checkout.paymentId(), paid);
     assertThatThrownBy(() -> api.checkout(customer, key + "3", body))

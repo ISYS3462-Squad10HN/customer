@@ -8,6 +8,7 @@ import com.stripe.net.Webhook;
 import com.sun.net.httpserver.HttpServer;
 import io.roomscanner.customer.commerce.adapters.out.CommerceOutboxKafkaAdapter;
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
+import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -41,6 +42,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
   @LocalServerPort int port;
   @Autowired FixtureOwnerService owner;
   @Autowired BookingOutcomeService outcomes;
+  @Autowired BookingPaymentService payments;
 
   @DynamicPropertySource
   static void configure(DynamicPropertyRegistry properties) throws IOException {
@@ -322,6 +324,27 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void lostReplyCanBeReconciledWithoutTheBrowserOrWebhook() throws Exception {
+    login("a");
+    var order = book("demo_lost", 202);
+    var payment = order.get("paymentId").asString();
+    jdbc.update("update commerce_payment set capture_started_at=now()-interval '25 hours'");
+    payments.reconcileStale();
+    payments.reconcileStale();
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("CAPTURED");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_demo_processor where operation='CAPTURE'",
+                Integer.class))
+        .isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
+  }
+
+  @Test
   void pendingCaptureAndPremiumRequireVerifiedEvents() throws Exception {
     login("a");
     var order = book("demo_lost", 202);
@@ -354,6 +377,43 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + premium + "/confirm", Map.of("purpose", "PREMIUM"), 204);
     assertThat(call("/memberships/me", null, 200)).isEqualTo(active);
     assertThat(jdbc.queryForObject("select count(*) from commerce_booking", Integer.class)).isOne();
+  }
+
+  @Test
+  void premiumWebhookRetriesTheSameEventWhenCaptureTimeWasUnavailable() throws Exception {
+    login("a");
+    var checkout =
+        post("/memberships/premium/checkout", Map.of("returnPath", "/account/premium"), 201);
+    var id = checkout.get("paymentId").asString();
+    var event =
+        """
+        {"type":"payment_intent.succeeded","livemode":false,"account":"acct_roomscanner_fixture",
+         "id":"evt_%1$s","data":{"object":{"id":"pi_%1$s","status":"succeeded","amount_received":10000,
+         "currency":"usd","metadata":{"attemptId":"%1$s"}}}}
+        """
+            .formatted(id);
+    call(
+        "/webhooks/payments/stripe",
+        event,
+        503,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='stripe'", Integer.class))
+        .isZero();
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("STANDARD");
+    // Fixture confirmation records the processor time and redelivers evt_<paymentId>.
+    post("/demo/payments/" + id + "/confirm", Map.of("purpose", "PREMIUM"), 204);
+    call(
+        "/webhooks/payments/stripe",
+        event,
+        204,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("PREMIUM");
+    assertThat(jdbc.queryForList("select kind from commerce_outbox", String.class))
+        .containsExactly("MEMBERSHIP_ACTIVATED");
   }
 
   @Test
@@ -423,13 +483,15 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
         .isEqualTo("PROCESSING");
     post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 204);
     var corrected = event.replace("wrong", "acct_roomscanner_fixture");
-    call(
-        path,
-        corrected,
-        204,
-        "Stripe-Signature",
-        Webhook.Signature.generateSignatureHeader(
-            corrected, SECRET, Instant.now().getEpochSecond()));
+    for (var payload : List.of(corrected, corrected, corrected.replace("evt_1", "evt_2"))) {
+      call(
+          path,
+          payload,
+          204,
+          "Stripe-Signature",
+          Webhook.Signature.generateSignatureHeader(
+              payload, SECRET, Instant.now().getEpochSecond()));
+    }
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))

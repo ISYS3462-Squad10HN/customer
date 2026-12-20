@@ -9,6 +9,7 @@ spring:
         - classpath:db/commerce/V4__provider_name.sql
         - classpath:db/commerce/V5__partner_fixture.sql
         - classpath:db/commerce/V6__capture_time.sql
+        - classpath:db/commerce/V7__capture_recovery.sql
   kafka:
     producer:
       acks: all
