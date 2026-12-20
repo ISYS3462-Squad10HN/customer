@@ -1,4 +1,4 @@
-import { countryCodes } from './countries';
+import { countryCodes, toDialCode } from './countries';
 
 /** Request body of registerLocalCustomer in the pinned browser contract. */
 export type LocalRegistration = {
@@ -40,7 +40,7 @@ export function readRegistration(form: FormData): LocalRegistration {
   return {
     email: text(form, 'email').trim(),
     phone: {
-      dialCode: text(form, 'phone.dialCode').trim(),
+      dialCode: toDialCode(text(form, 'phone.dialCode')),
       // People often group digits. Only spaces are dropped; anything else is an error.
       number: text(form, 'phone.number').replace(/\s/g, ''),
     },
@@ -84,7 +84,9 @@ export function validateRegistration(
       'Enter an email like name@example.com. Before the @, use only letters, numbers, hyphens and underscores.';
   }
   if (!/^\+[1-9][0-9]{0,3}$/.test(input.phone.dialCode)) {
-    errors['phone.dialCode'] = 'Enter a country code such as +84.';
+    errors['phone.dialCode'] = input.phone.dialCode
+      ? 'Enter a country code like +247: a + and 1 to 4 digits.'
+      : 'Choose or enter your phone’s country code.';
   }
   if (!/^[0-9]{1,12}$/.test(input.phone.number)) {
     errors['phone.number'] = 'Enter 1 to 12 digits, without the country code.';
