@@ -1,3 +1,5 @@
+import { authenticatedApi } from '../../shared/http';
+export { isApiPath } from '../../shared/http';
 import type { PortalSession } from '../../app/routes';
 import type { SignedInSession } from './signInApi';
 
@@ -5,6 +7,7 @@ export type SessionStore = {
   getSession: () => PortalSession;
   /** Changes on every sign-in, so per-customer caches start empty for the next customer. */
   getSessionKey: () => string | undefined;
+  getCustomerId: () => string | undefined;
   /** The JWE for an Authorization header, or undefined when signed out or expired. */
   getAccessToken: () => string | undefined;
   /** Increases on every sign-in and sign-out, so an older attempt can tell it is obsolete. */
@@ -110,6 +113,7 @@ export function createSessionStore(
   return {
     getSession: () => session,
     getSessionKey: () => current?.key,
+    getCustomerId: () => current?.customerId,
     getGeneration: () => generation,
     getAccessToken() {
       return current && now() < current.expiresAt ? current.token : undefined;
@@ -139,14 +143,6 @@ export function createSessionStore(
 
 export const portalSession = createSessionStore(undefined, sessionHint);
 
-/** True for a same-origin `/api/` path that stays under `/api/` once the URL is normalised. */
-export function isApiPath(path: string) {
-  if (!path.startsWith('/api/') || /[\\\s]/.test(path)) return false;
-  const base = 'https://portal.invalid';
-  const url = new URL(path, base);
-  return url.origin === base && url.pathname.startsWith('/api/');
-}
-
 /**
  * AuthenticatedGet for feature services (the Trips transport contract):
  * - only same-origin `/api/` paths receive the bearer token, so it can never reach another host;
@@ -162,57 +158,6 @@ export function createAuthenticatedGet(
   send: typeof fetch = (input, init) => fetch(input, init),
   timeoutMs = 10_000,
 ) {
-  return async (path: string, signal: AbortSignal): Promise<Response> => {
-    if (!isApiPath(path)) throw new TypeError('Not a same-origin API path');
-    const key = store.getSessionKey();
-    if (!key) return new Response(null, { status: 401 });
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const request = async (token: string) => {
-      const response = await send(path, {
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        redirect: 'error',
-        signal: limit,
-      });
-      // The customer may have signed out or changed while this answer was on its way.
-      if (store.getSessionKey() !== key) {
-        throw new DOMException('The session changed', 'AbortError');
-      }
-      return response;
-    };
-
-    const token = store.getAccessToken();
-    if (token) {
-      const response = await request(token);
-      if (response.status !== 401) return response;
-    }
-    // Another request may have replaced the refused token already.
-    if (store.getSessionKey() === key && store.getAccessToken() === token) {
-      const result = await unlessAborted(refresh(), limit);
-      if (result !== 'refreshed') {
-        return new Response(null, { status: result === 'ended' ? 401 : 503 });
-      }
-    }
-    const next = store.getAccessToken();
-    if (store.getSessionKey() !== key || !next) {
-      throw new DOMException('The session changed', 'AbortError');
-    }
-    return request(next);
-  };
-}
-
-/** Stops waiting on abort. The refresh itself continues, because it replaces the shared cookie. */
-function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) abort();
-    signal.addEventListener('abort', abort, { once: true });
-    work
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener('abort', abort));
-  });
+  const request = authenticatedApi(store, send, timeoutMs, refresh);
+  return (path: string, signal: AbortSignal) => request(path, { signal });
 }

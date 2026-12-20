@@ -105,6 +105,7 @@ test('passes the allowed lookup query and verifies the provider in the response'
   });
   expect(fetch).toHaveBeenCalledWith(apiUrl, {
     signal,
+    redirect: 'error',
     headers: { Accept: 'application/json' },
   });
   await expect(fetchRoomList(apiUrl, id, signal)).resolves.toEqual({

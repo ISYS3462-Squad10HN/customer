@@ -1,3 +1,5 @@
+import { createInboxSource } from '../features/event-suggestions/inboxSource';
+import { authenticatedApi } from '../shared/http';
 import { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import { membershipView } from '../features/premium/membership';
@@ -18,6 +20,13 @@ import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 import { browserHref, navigate, subscribeToNavigation } from './navigation';
 
+const request = authenticatedApi(
+  portalSession,
+  undefined,
+  10000,
+  portalKeeper.refresh,
+);
+const suggestionSource = createInboxSource(request);
 const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
 const bookings = createBookingService(get);
 const restore = () => void portalKeeper.restore();
@@ -46,6 +55,9 @@ export function PortalRoot() {
       ? {
           ...session,
           sessionKey: key,
+          customerId: portalSession.getCustomerId(),
+          request,
+          suggestionSource,
           bookings,
           membership: waiting
             ? { ...membership, account: { status: 'loading' } }
