@@ -62,6 +62,7 @@ export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
+  inboxSource?: SuggestionSource;
   premiumUntil?: string | null;
   membership?: ReturnType<typeof useMembership>;
   reviews?: { service: ReviewService; eligibility: EligibilitySource };
@@ -188,7 +189,7 @@ function Inbox() {
           </a>
           .
         </p>
-      ) : login.suggestionSource ? (
+      ) : login.inboxSource ? null : login.suggestionSource ? (
         <SuggestionHistory
           onSearch={followPortalLink}
           source={login.suggestionSource}
@@ -199,6 +200,14 @@ function Inbox() {
         <EventSuggestionInbox
           notifications={login.suggestions}
           onSearch={followPortalLink}
+        />
+      )}
+      {login?.inboxSource && !login.admin && (
+        <SuggestionHistory
+          key={login.sessionKey + String(login.premium)}
+          source={login.inboxSource}
+          onSearch={followPortalLink}
+          premium={login.premium && !login.membershipCheck}
         />
       )}
     </div>

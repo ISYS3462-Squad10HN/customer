@@ -1,0 +1,110 @@
+package io.roomscanner.customer.notification.adapters.in;
+
+import io.roomscanner.customer.notification.adapters.out.NotificationStore;
+import io.roomscanner.customer.notification.application.Delivery.Page;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+/** Gateway strips /api. Disabled until the verified session and eligibility ports are wired. */
+@RestController
+@RequestMapping("/notifications")
+@ConditionalOnProperty(name = "notification.inbox.enabled", havingValue = "true")
+public class NotificationController {
+  public interface Sessions {
+    /**
+     * Resolve from verified credentials on the request thread. Recheck expiry/revocation on each
+     * poll.
+     */
+    Supplier<UUID> current();
+  }
+
+  private final Sessions sessions;
+  private final NotificationStore store;
+
+  public NotificationController(Sessions sessions, NotificationStore store) {
+    this.sessions = sessions;
+    this.store = store;
+  }
+
+  private static UUID requireCustomer(Supplier<UUID> session) {
+    UUID id = session.get();
+    if (id == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+    return id;
+  }
+
+  @GetMapping
+  public ResponseEntity<Page> list(
+      @RequestParam(required = false) UUID cursor, @RequestParam(defaultValue = "10") int limit) {
+    var user = requireCustomer(sessions.current());
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(store.inbox(user, cursor, limit));
+  }
+
+  @GetMapping(value = "/stream", produces = "text/event-stream")
+  public ResponseEntity<SseEmitter> stream(
+      @RequestHeader(value = "Last-Event-ID", required = false) UUID last) {
+    var session = sessions.current();
+    UUID user = requireCustomer(session);
+    final long after;
+    try {
+      after = last == null ? store.latest(user) : store.position(user, last);
+    } catch (IllegalArgumentException unknownCursor) {
+      throw new ResponseStatusException(HttpStatus.GONE);
+    }
+    var stream = new SseEmitter(60000L);
+    AtomicBoolean closed = new AtomicBoolean();
+    stream.onCompletion(() -> closed.set(true));
+    stream.onTimeout(() -> closed.set(true));
+    stream.onError(error -> closed.set(true));
+    Thread.startVirtualThread(
+        () -> {
+          long cursor = after;
+          try {
+            if (last == null) stream.send(SseEmitter.event().comment("ready"));
+            for (int tick = 0; tick < 55 && !closed.get() && user.equals(session.get()); tick++) {
+              cursor =
+                  store.push(
+                      user,
+                      cursor,
+                      hint -> {
+                        if (closed.get() || !user.equals(session.get()))
+                          throw new IllegalStateException("Session ended");
+                        try {
+                          stream.send(
+                              SseEmitter.event()
+                                  .name("notification")
+                                  .id(hint.notificationId().toString())
+                                  .data(hint));
+                        } catch (IOException error) {
+                          throw new UncheckedIOException(error);
+                        }
+                      });
+              if (tick % 15 == 0) stream.send(SseEmitter.event().comment("keepalive"));
+              Thread.sleep(1000);
+            }
+          } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+          } catch (IOException
+              | RuntimeException disconnected) { // Close without publishing private error details.
+          } finally {
+            stream.complete();
+          }
+        });
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(stream);
+  }
+
+  @ExceptionHandler(IllegalArgumentException.class)
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  void invalidCursor() {}
+}

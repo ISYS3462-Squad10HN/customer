@@ -26,7 +26,7 @@ const request = authenticatedApi(
   10000,
   portalKeeper.refresh,
 );
-const suggestionSource = createInboxSource(request);
+const inboxSource = createInboxSource(request);
 const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
 const bookings = createBookingService(get);
 const restore = () => void portalKeeper.restore();
@@ -57,7 +57,7 @@ export function PortalRoot() {
           sessionKey: key,
           customerId: portalSession.getCustomerId(),
           request,
-          suggestionSource,
+          inboxSource,
           bookings,
           membership: waiting
             ? { ...membership, account: { status: 'loading' } }

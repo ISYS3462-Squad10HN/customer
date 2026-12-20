@@ -41,6 +41,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test('Inbox pushes a cancellation once even without Premium and keeps event details private', async () => {
+  history.replaceState(null, '', '/inbox');
+  let refresh!: () => void;
+  const cancel = {
+    type: 'BOOKING_CANCELLED',
+    notificationId: 'cancel',
+    read: false,
+    createdAt: '2026-12-01T10:00:00Z',
+  };
+  const inboxSource = {
+    load: vi
+      .fn()
+      .mockResolvedValueOnce(suggestions)
+      .mockResolvedValue([
+        ...suggestions,
+        cancel,
+        cancel,
+        { type: 'MEMBERSHIP_EXPIRED', notificationId: 'expiry' },
+      ]),
+    subscribe: (notify: () => void) => {
+      refresh = notify;
+      return () => {};
+    },
+  };
+  await act(async () =>
+    root.render(
+      <CustomerPortal session={{ ...login, premium: false, inboxSource }} />,
+    ),
+  );
+  expect(host.textContent).toContain('No updates yet');
+  await act(async () => refresh());
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(host.querySelectorAll('article')).toHaveLength(2);
+  expect(host.querySelector('article a')?.getAttribute('href')).toBe('/trips');
+  expect(host.textContent).toContain('Booking cancelled');
+  expect(host.textContent).toContain('Premium membership expired');
+});
+
 test('protected links preserve the destination and signed-out visitors can return to Search', async () => {
   history.replaceState(null, '', '/trips/123?source=inbox');
   await act(async () => root.render(<CustomerPortal />));

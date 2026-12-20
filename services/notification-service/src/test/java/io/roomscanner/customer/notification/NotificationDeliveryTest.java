@@ -1,0 +1,213 @@
+package io.roomscanner.customer.notification;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import io.roomscanner.customer.notification.adapters.in.NotificationController;
+import io.roomscanner.customer.notification.adapters.out.NotificationStore;
+import io.roomscanner.customer.notification.application.Delivery.*;
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.atomic.*;
+import org.junit.jupiter.api.*;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.web.server.ResponseStatusException;
+
+class NotificationDeliveryTest {
+  final UUID alice = UUID.randomUUID(), bob = UUID.randomUUID(), booking = UUID.randomUUID();
+  final AtomicBoolean eligible = new AtomicBoolean(true);
+  final Clock clock = Clock.fixed(Instant.parse("2026-12-20T00:00:00Z"), ZoneOffset.UTC);
+  JdbcTemplate db;
+  NotificationStore store;
+  final Event event =
+      new Event(UUID.randomUUID(), "Festival", "Seoul", "KR", "KR-SEL", LocalDate.of(2027, 1, 2));
+  final Provider hotel =
+      new Provider(
+          UUID.randomUUID(),
+          "Example",
+          "Seoul Hotel",
+          "HOTEL",
+          null,
+          new BigDecimal("19.99"),
+          new BigDecimal("4.5"));
+
+  @BeforeEach
+  void setUp() {
+    var source =
+        new DriverManagerDataSource(
+            "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
+    new ResourceDatabasePopulator(
+            new ClassPathResource("db/migration/V1__notification_delivery.sql"))
+        .execute(source);
+    db = new JdbcTemplate(source);
+    store =
+        new NotificationStore(
+            db, clock, (user, id) -> eligible.get() && id.equals(event.eventId()));
+  }
+
+  Intent booking(Kind kind) {
+    return new Intent(alice, UUID.randomUUID(), kind, booking, null, List.of());
+  }
+
+  Intent suggestion() {
+    return new Intent(
+        alice, UUID.randomUUID(), Kind.EVENT_ROOMS_SUGGESTED, null, event, List.of(hotel));
+  }
+
+  @Test
+  void emailOnlyActivationAndSingleConfirmedMailAcrossRestart() {
+    var activation = new Intent(alice, UUID.randomUUID(), Kind.ACTIVATION, null, null, List.of());
+    var confirmed = booking(Kind.BOOKING_CONFIRMED);
+    store.accept(activation);
+    var id = store.accept(confirmed).orElseThrow();
+    var relay = mock(Relay.class);
+    when(relay.send(any(), any(), any(), any())).thenReturn(MailResult.ACCEPTED);
+    store.deliverDue(relay);
+    var restart = new NotificationStore(db, clock, (u, e) -> false);
+    assertThat(restart.accept(confirmed)).contains(id);
+    restart.deliverDue(relay);
+    verify(relay).send(alice, activation.intentId(), Kind.ACTIVATION, null);
+    verify(relay).send(alice, confirmed.intentId(), Kind.BOOKING_CONFIRMED, booking);
+    verifyNoMoreInteractions(relay);
+    assertThat(store.inbox(alice, null, 10).items())
+        .extracting(Item::notificationId)
+        .containsExactly(id);
+    assertThatThrownBy(
+            () ->
+                store.accept(
+                    new Intent(
+                        alice,
+                        confirmed.intentId(),
+                        Kind.BOOKING_CANCELLED,
+                        booking,
+                        null,
+                        List.of())))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void resumeOnlyOwnedRowsAndKeepOrdering() {
+    var first = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
+    var second = store.accept(booking(Kind.REFUND_COMPLETED)).orElseThrow();
+    assertThat(store.markRead(bob, first)).isFalse();
+    assertThat(store.markRead(alice, first)).isTrue();
+    var page = store.inbox(alice, null, 1);
+    assertThat(page.nextCursor()).isEqualTo(second);
+    assertThat(store.inbox(alice, second, 1).items().getFirst().read()).isTrue();
+    assertThatThrownBy(() -> store.inbox(bob, second, 1))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> store.inbox(alice, null, 51))
+        .isInstanceOf(IllegalArgumentException.class);
+    List<Hint> hints = new ArrayList<>();
+    var cursor = store.push(alice, store.position(alice, first), hints::add);
+    store.push(alice, cursor, hints::add);
+    store.push(bob, 0, hints::add);
+    assertThat(hints).containsExactly(new Hint(second, Kind.REFUND_COMPLETED));
+    store.deliverDue(
+        (u, i, t, b) -> {
+          throw new AssertionError("Unexpected email");
+        });
+  }
+
+  @Test
+  void recheckEventBeforeStoreListAndPush() {
+    var intent = suggestion();
+    var id = store.accept(intent).orElseThrow();
+    assertThat(store.accept(intent)).contains(id);
+    assertThat(store.inbox(alice, null, 10).items().getFirst().topProviders())
+        .containsExactly(hotel);
+    eligible.set(false);
+    assertThat(store.accept(suggestion())).isEmpty();
+    assertThat(store.inbox(alice, null, 10).items()).isEmpty();
+    store.push(
+        alice,
+        0,
+        h -> {
+          throw new AssertionError("Leaked hint");
+        });
+    assertThatThrownBy(
+            () ->
+                new Intent(
+                    alice,
+                    UUID.randomUUID(),
+                    Kind.EVENT_ROOMS_SUGGESTED,
+                    null,
+                    event,
+                    List.of(hotel, hotel)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                new Provider(
+                    UUID.randomUUID(),
+                    "Example",
+                    "Hotel",
+                    "HOTEL",
+                    null,
+                    new BigDecimal("58.001"),
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void boundedRetriesSurviveRestarts() {
+    store.accept(
+        new Intent(alice, UUID.randomUUID(), Kind.MEMBERSHIP_EXPIRED, null, null, List.of()));
+    AtomicInteger sends = new AtomicInteger();
+    Relay offline =
+        (u, k, t, b) -> {
+          sends.incrementAndGet();
+          throw new IllegalStateException();
+        };
+    for (int second : new int[] {0, 1, 29, 30, 89, 90, 500}) {
+      new NotificationStore(db, Clock.offset(clock, Duration.ofSeconds(second)), (u, e) -> false)
+          .deliverDue(offline);
+    }
+    assertThat(sends.get()).isEqualTo(3);
+    assertThat(db.queryForObject("SELECT mail_state FROM notification_delivery", String.class))
+        .isEqualTo("FAILED");
+  }
+
+  @Test
+  void rejectConflictingReplayAndRespectMailLease() {
+    var intent = booking(Kind.BOOKING_CONFIRMED);
+    store.accept(intent);
+    var conflict =
+        new Intent(alice, intent.intentId(), Kind.BOOKING_CANCELLED, booking, null, List.of());
+    assertThatThrownBy(() -> store.accept(conflict)).hasMessage("Conflicting replay");
+    var other = mock(Relay.class);
+    store.deliverDue(
+        (u, i, t, b) -> {
+          store.deliverDue(other);
+          return MailResult.ACCEPTED;
+        });
+    verifyNoInteractions(other);
+  }
+
+  @Test
+  void verifiedCustomerRequiredForListAndStream() {
+    var config = new DeliveryConfiguration();
+    assertThat(config.notificationStore(db, (u, e) -> false)).isNotNull();
+    var controller = new NotificationController(() -> () -> null, store);
+    assertThatThrownBy(() -> controller.list(null, 10)).isInstanceOf(ResponseStatusException.class);
+    assertThatThrownBy(() -> controller.stream(null)).isInstanceOf(ResponseStatusException.class);
+    var user = new AtomicReference<>(alice);
+    var reader = new NotificationController(() -> user::get, store);
+    var id = store.accept(booking(Kind.BOOKING_CONFIRMED)).orElseThrow();
+    assertThat(reader.list(null, 10).getBody().items()).hasSize(1);
+    assertThat(reader.stream(null).getHeaders().getCacheControl()).contains("no-store");
+    user.set(bob);
+    assertThat(store.latest(bob)).isZero();
+    assertThat(store.latest(alice)).isEqualTo(store.position(alice, id));
+    assertThatThrownBy(() -> reader.stream(id))
+        .isInstanceOf(ResponseStatusException.class)
+        .hasMessageContaining("410");
+    assertThatThrownBy(() -> reader.list(null, 51)).isInstanceOf(IllegalArgumentException.class);
+    config.mailWorker(store, (u, i, k, b) -> MailResult.FAILED).send();
+    assertThat(db.queryForObject("SELECT mail_state FROM notification_delivery", String.class))
+        .isEqualTo("FAILED");
+  }
+}

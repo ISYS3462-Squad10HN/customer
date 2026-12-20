@@ -17,10 +17,19 @@ type HistoryState =
   | { status: 'failed' }
   | { status: 'ready'; items: readonly InboxNotification[] };
 
+const titles = new Map([
+  ['BOOKING_CONFIRMED', 'Booking confirmed'],
+  ['BOOKING_CANCELLED', 'Booking cancelled'],
+  ['REFUND_COMPLETED', 'Refund completed'],
+  ['MEMBERSHIP_EXPIRED', 'Premium membership expired'],
+]);
+
 export function SuggestionHistory({
+  premium = true,
   source,
   onSearch,
 }: {
+  premium?: boolean;
   source: SuggestionSource;
   onSearch: ComponentProps<typeof EventSuggestionInbox>['onSearch'];
 }) {
@@ -53,18 +62,27 @@ export function SuggestionHistory({
       unsubscribe();
     };
   }, [source, attempt]);
+  const updates =
+    history.status === 'ready'
+      ? Array.from(
+          new Map(
+            history.items
+              .filter((item) => titles.has(item.type))
+              .map((item) => [item.notificationId, item]),
+          ).values(),
+        )
+      : [];
   return (
-    <div
-      ref={region}
-      tabIndex={-1}
-      aria-label="Suggestion history"
-      role="region"
-    >
+    <div ref={region} tabIndex={-1} aria-label="Inbox history" role="region">
       {history.status === 'loading' ? (
-        <p role="status">Checking event suggestions…</p>
+        <p role="status">
+          {premium
+            ? 'Checking event suggestions and updates…'
+            : 'Checking for updates…'}
+        </p>
       ) : history.status === 'failed' ? (
         <div>
-          <p role="alert">Could not refresh event suggestions.</p>
+          <p role="alert">Could not refresh your Inbox.</p>
           <button
             className="rs-button"
             type="button"
@@ -77,10 +95,40 @@ export function SuggestionHistory({
           </button>
         </div>
       ) : (
-        <EventSuggestionInbox
-          notifications={history.items}
-          onSearch={onSearch}
-        />
+        <>
+          <section
+            aria-live="polite"
+            aria-label="Booking and membership updates"
+          >
+            {!updates.length && !premium && <p>No updates yet.</p>}
+            {updates.map((item) => {
+              const expiry = item.type === 'MEMBERSHIP_EXPIRED';
+              const href = expiry ? '/account/premium' : '/trips';
+              return (
+                <article key={item.notificationId} className="rs-stay-panel">
+                  <h2>{titles.get(item.type)}</h2>
+                  {item.read === false && <span>Unread </span>}
+                  {item.createdAt && (
+                    <time dateTime={item.createdAt}>
+                      {new Date(item.createdAt).toLocaleString()}
+                    </time>
+                  )}
+                  <p>
+                    <a href={href} onClick={(event) => onSearch?.(event, href)}>
+                      {expiry ? 'View membership' : 'View Trips'}
+                    </a>
+                  </p>
+                </article>
+              );
+            })}
+          </section>
+          {premium && (
+            <EventSuggestionInbox
+              notifications={history.items}
+              onSearch={onSearch}
+            />
+          )}
+        </>
       )}
     </div>
   );

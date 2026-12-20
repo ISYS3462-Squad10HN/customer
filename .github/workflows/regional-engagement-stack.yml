@@ -3,6 +3,7 @@ name: Regional Engagement stack CI
 on:
   pull_request:
     branches:
+      - feature/173-event-integration
       - feature/25-admin-regional-events
       - feature/105-event-favourites
 
@@ -23,3 +24,11 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       component: event-service
+
+  notification-delivery:
+    name: Notification delivery and Inbox
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.base_ref == 'feature/173-event-integration' &&
+      github.head_ref == 'feature/281-notification-delivery'
+    uses: ./.github/workflows/ci.yml
