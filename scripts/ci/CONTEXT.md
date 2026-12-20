@@ -6,6 +6,14 @@
 - The open PR number and suite for [manual PR validation](../../.github/workflows/pr-validation.yml).
 - The requested component when the release workflow calls component CI.
 
+## Web dependency evidence (DEP-M02)
+
+For a web release, open the Actions run for its release tag and select **Verify and scan the selected component → Frontend / web**. In the run summary download `sbom-web-<revision>-<run ID>-<attempt>` within seven days. For a PR use its Component CI run and tested merge SHA. Retain the artifact with release evidence before it expires. On a partial rerun use the attempt that built the web image.
+
+- `web.cdx.json` is a CycloneDX 1.5 inventory of unique locked npm packages. Required entries cover production dependencies. Optional entries are development-only tools such as Vite, TypeScript and Vitest. Platform-specific packages are included even when the runner skips installation. This is a pre-build inventory, not a list of files shipped in nginx. The separate image scan covers the container.
+- `build.json` records the Git revision, run, attempt, lockfile SHA-256 and SHA-256 of the compressed `image-web` archive. Compare the latter with `web.sha256` in the same run. The archive checksum differs from a published registry digest.
+- Every selected web image must pass the existing smoke test and inventory verification. The verifier checks the expected CycloneDX fields, locked versions and integrity, direct dependencies and graph references. It rejects credential indicators and publishes only selected fields. The raw npm output stays on the runner. Unrelated service changes skip web generation. Run `node --test scripts/ci/web-sbom.test.mjs` to exercise the rejection and routing cases.
+
 ## Component checks
 
 [Component CI](../../.github/workflows/ci.yml) runs when a pull request to main or develop opens, reopens or receives new commits. It compares the target branch SHA with the PR test merge commit. The planner tests and the **CI required** check run on every supported PR.
