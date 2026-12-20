@@ -46,7 +46,12 @@ test.each<[Response | Error, ResetOutcome]>([
   [new Response('', { status: 400 }), { kind: 'invalid', errors: {} }],
   [reply(410), { kind: 'gone' }],
   [reply(429, {}, { 'Retry-After': '9' }), { kind: 'limited', retryAfter: 9 }],
-  [reply(503), { kind: 'unavailable' }],
+  [reply(503, { code: 'PASSWORD_NOT_CHANGED' }), { kind: 'unchanged' }],
+  // The change may have been saved before any of these.
+  [reply(503, { code: 'SERVICE_UNAVAILABLE' }), { kind: 'unknown' }],
+  [new Response('', { status: 503 }), { kind: 'unknown' }],
+  [reply(500, { code: 'PASSWORD_NOT_CHANGED' }), { kind: 'unknown' }],
+  [reply(502), { kind: 'unknown' }],
   [reply(504), { kind: 'unknown' }],
   [new TypeError('offline'), { kind: 'unknown' }],
 ])('maps confirmation reply %#', async (answer, outcome) => {
@@ -103,10 +108,7 @@ test.each<[ResetOutcome, object]>([
     { message: expect.stringContaining('in 5 seconds') },
   ],
   [{ kind: 'unknown' }, { message: expect.stringContaining('could not') }],
-  [
-    { kind: 'unavailable' },
-    { message: expect.stringContaining('still works') },
-  ],
+  [{ kind: 'unchanged' }, { message: expect.stringContaining('still works') }],
 ])('explains %j and keeps the local session', async (outcome, state) => {
   const onChanged = vi.fn();
   const flow = createResetFlow(
@@ -116,6 +118,20 @@ test.each<[ResetOutcome, object]>([
   );
   await flow.submit(password, password);
   expect(flow.getState()).toMatchObject(state);
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+test('an ambiguous 503 never promises that the link or password is unchanged', async () => {
+  const { api } = apiWith(reply(503, { code: 'SERVICE_UNAVAILABLE' }));
+  const onChanged = vi.fn();
+  const flow = createResetFlow(api, token, onChanged);
+  await flow.submit(password, password);
+  expect(flow.getState()).toEqual({
+    status: 'editing',
+    errors: {},
+    message:
+      'We could not confirm the change. Try signing in with your new password before you try again here.',
+  });
   expect(onChanged).not.toHaveBeenCalled();
 });
 

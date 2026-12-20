@@ -65,10 +65,10 @@ export function createResetFlow(
             'We could not confirm the change. Try signing in with your new password before you try again here.',
           );
           return;
-        case 'unavailable':
+        case 'unchanged':
           edit(
             {},
-            'We cannot change your password right now. Your link still works, so try again shortly.',
+            'Your password was not changed. Your link still works, so try again shortly.',
           );
       }
     },

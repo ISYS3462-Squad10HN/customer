@@ -15,7 +15,7 @@ export type NewPassword = {
 };
 
 export type ResetOutcome =
-  | { kind: 'changed' | 'malformed' | 'gone' | 'unavailable' | 'unknown' }
+  | { kind: 'changed' | 'malformed' | 'gone' | 'unchanged' | 'unknown' }
   | { kind: 'invalid'; errors: FieldErrors }
   | { kind: 'limited'; retryAfter?: number };
 
@@ -42,12 +42,16 @@ export function createPasswordResetApi(send?: typeof fetch): PasswordResetApi {
     },
     async confirm(input) {
       const response = await post('/api/auth/password-resets/confirm', input);
-      if (!response || response.status === 504) return { kind: 'unknown' };
+      if (!response) return { kind: 'unknown' };
       if (response.status === 200) return { kind: 'changed' };
       if (response.status === 410) return { kind: 'gone' };
       if (response.status === 429) return limited(response);
-      if (response.status !== 400) return { kind: 'unavailable' };
-      const { details } = await readJson(response);
+      const { code, details } = await readJson(response);
+      // Identity alone knows that nothing was saved, and only this code says so. Any other
+      // failure, from Identity or the gateway, may follow a saved change.
+      if (response.status === 503 && code === 'PASSWORD_NOT_CHANGED')
+        return { kind: 'unchanged' };
+      if (response.status !== 400) return { kind: 'unknown' };
       return refusesToken(details)
         ? { kind: 'malformed' }
         : { kind: 'invalid', errors: fieldErrors(details) };
