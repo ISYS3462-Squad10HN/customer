@@ -40,8 +40,8 @@ public final class PasswordResetPorts {
     private final boolean unchanged;
 
     /**
-     * @param unchanged true only if the commit was never sent, so the old password and the link
-     *     still stand; false if the password may or may not have changed
+     * @param unchanged true only if the link was found valid and the commit was never sent, so the
+     *     old password and the link still stand; false if either is uncertain
      */
     public ConfirmFailure(boolean unchanged, Throwable cause) {
       super(unchanged ? "Password not changed" : "Password change outcome unknown", cause);

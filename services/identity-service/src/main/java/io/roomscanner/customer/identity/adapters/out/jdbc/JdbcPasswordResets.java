@@ -90,13 +90,14 @@ public final class JdbcPasswordResets implements PasswordResets {
   @Override
   public boolean complete(
       String tokenHash, String passwordHash, Clock clock, Consumer<PasswordChange> beforeCommit) {
-    // Set when only the commit is left. From there an error does not tell whether the database
-    // committed: the acknowledgement may be what was lost.
-    var committing = new AtomicBoolean();
+    // True from the moment the link proves valid until only the commit is left. Before that, the
+    // link may be spent, perhaps by an earlier attempt whose answer was lost. After it, the
+    // database may have committed and only the acknowledgement may be missing.
+    var unchanged = new AtomicBoolean();
     try {
-      return change(tokenHash, passwordHash, clock, beforeCommit, committing);
+      return change(tokenHash, passwordHash, clock, beforeCommit, unchanged);
     } catch (RuntimeException ex) {
-      throw new ConfirmFailure(!committing.get(), ex);
+      throw new ConfirmFailure(unchanged.get(), ex);
     }
   }
 
@@ -105,7 +106,7 @@ public final class JdbcPasswordResets implements PasswordResets {
       String passwordHash,
       Clock clock,
       Consumer<PasswordChange> beforeCommit,
-      AtomicBoolean committing) {
+      AtomicBoolean unchanged) {
     return Boolean.TRUE.equals(
         transactions.execute(
             status -> {
@@ -139,6 +140,7 @@ public final class JdbcPasswordResets implements PasswordResets {
               if (used == 0) {
                 return false;
               }
+              unchanged.set(true);
               // One reset ends every other link, sent or still queued.
               sql.sql(
                       """
@@ -175,7 +177,7 @@ public final class JdbcPasswordResets implements PasswordResets {
                   .param("id", customerId)
                   .update();
               beforeCommit.accept(new PasswordChange(customerId, sessions));
-              committing.set(true);
+              unchanged.set(false);
               return true;
             }));
   }

@@ -213,6 +213,10 @@ class PasswordResetServiceTest {
     assertThat(storedHash()).isEqualTo("h:" + NEW);
 
     commitFault = CommitFault.NONE;
+    // A repeat that cannot reach the shard must not deny the change that was saved.
+    shardDown = true;
+    assertConfirmFails(token, false);
+    shardDown = false;
     assertFailure(token, Kind.TOKEN_GONE);
   }
 
@@ -331,7 +335,8 @@ class PasswordResetServiceTest {
     shardDown = true;
     resets.request(EMAIL);
     resets.request("nobody@example.com");
-    assertConfirmFails(token, true);
+    // The link was not checked, so nothing can be promised about it.
+    assertConfirmFails(token, false);
     shardDown = false;
     directoryDown = true;
     for (String email : List.of(EMAIL, "nobody@example.com")) {
