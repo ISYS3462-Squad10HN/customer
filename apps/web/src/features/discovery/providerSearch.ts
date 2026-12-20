@@ -1,3 +1,4 @@
+import { requestApi } from '../../shared/http';
 import {
   resourceId,
   failureInfo,
@@ -105,7 +106,7 @@ export async function fetchProviderSearch(
     const params = new URLSearchParams(query);
     params.delete('cursor');
     if (cursor !== null) params.set('cursor', cursor);
-    const response = await fetch(`/api/providers/search?${params}`, {
+    const response = await requestApi(`/api/providers/search?${params}`, {
       signal,
       headers: { Accept: 'application/json' },
     });

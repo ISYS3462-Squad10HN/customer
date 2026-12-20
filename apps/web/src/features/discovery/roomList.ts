@@ -1,3 +1,4 @@
+import { requestApi } from '../../shared/http';
 import {
   resourceId as roomResourceId,
   watchDiscovery,
@@ -234,7 +235,7 @@ async function fetchRoomResource<T>(
   read: (body: unknown, hasStayDates: boolean) => T | undefined,
 ): Promise<T | RoomFailure> {
   try {
-    const response = await fetch(url, {
+    const response = await requestApi(url, {
       signal,
       headers: { Accept: 'application/json' },
     });
