@@ -1,0 +1,317 @@
+package io.roomscanner.customer.commerce.adapters.out;
+
+import static org.assertj.core.api.Assertions.*;
+
+import com.stripe.StripeClient;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** Runs the adapter against a local stand-in for the Stripe API. Nothing leaves the machine. */
+class StripePaymentAdapterTest {
+  record Call(String method, String path, String body, String idempotencyKey) {}
+
+  private final UUID attempt = UUID.randomUUID();
+  private final List<Call> calls = new ArrayList<>();
+  private final Map<String, String[]> replies = new HashMap<>();
+  private HttpServer server;
+  private StripePaymentAdapter adapter;
+
+  @BeforeEach
+  void start() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          try (exchange) {
+            var body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            var path = exchange.getRequestURI().getPath();
+            var method = exchange.getRequestMethod();
+            calls.add(
+                new Call(
+                    method,
+                    path,
+                    URLDecoder.decode(body, StandardCharsets.UTF_8),
+                    exchange.getRequestHeaders().getFirst("Idempotency-Key")));
+            var reply = replies.getOrDefault(method + " " + path, new String[] {"404", "{}"});
+            var bytes = reply[1].getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(Integer.parseInt(reply[0]), bytes.length);
+            exchange.getResponseBody().write(bytes);
+          }
+        });
+    server.start();
+    reply("GET /v1/account", 200, "{\"id\":\"acct_test_1\",\"object\":\"account\"}");
+    adapter =
+        new StripePaymentAdapter(
+            StripeClient.builder()
+                .setApiKey("sk_test_local")
+                .setApiBase("http://127.0.0.1:" + server.getAddress().getPort())
+                .setMaxNetworkRetries(0)
+                .build());
+  }
+
+  @AfterEach
+  void stop() {
+    server.stop(0);
+  }
+
+  private void reply(String route, int status, String json) {
+    replies.put(route, new String[] {String.valueOf(status), json});
+  }
+
+  private String intent(String id, String status, UUID owner) {
+    return """
+        {"id":"%s","object":"payment_intent","status":"%s","amount":25950,"amount_received":25950,
+         "currency":"usd","metadata":{"attemptId":"%s"},
+         "latest_charge":{"id":"ch_1","object":"charge","created":1797699900,"captured":true,
+           "balance_transaction":{"id":"txn_1","object":"balance_transaction","created":1797700000}}}"""
+        .formatted(id, status, owner);
+  }
+
+  private Call last(String method, String path) {
+    return calls.stream()
+        .filter(c -> c.method().equals(method) && c.path().equals(path))
+        .reduce((a, b) -> b)
+        .orElseThrow(() -> new AssertionError(method + " " + path + " not called: " + calls));
+  }
+
+  @Test
+  void liveKeysAreRefusedSoTheDemoCannotMoveRealMoney() {
+    assertThatThrownBy(() -> new StripePaymentAdapter("sk_live_123"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageNotContaining("sk_live_123");
+  }
+
+  @Test
+  void accountComesFromTheConfiguredStripeKey() {
+    assertThat(adapter.account()).isEqualTo("acct_test_1");
+  }
+
+  @Test
+  void approvedTestCardCapturesOnceWithTheAttemptAsIdempotencyKey() {
+    reply("POST /v1/payment_intents", 200, intent("pi_ok", "succeeded", attempt));
+
+    var result = adapter.capture(attempt, "demo_success", "USD", 25950);
+
+    var call = last("POST", "/v1/payment_intents");
+    assertThat(call.idempotencyKey()).isEqualTo("capture-" + attempt);
+    assertThat(call.body())
+        .contains("amount=25950", "currency=usd", "confirm=true")
+        .contains("payment_method=pm_card_visa")
+        .contains("metadata[attemptId]=" + attempt)
+        .contains("automatic_payment_methods[allow_redirects]=never");
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(result.reference()).isEqualTo("pi_ok");
+    assertThat(result.account()).isEqualTo("acct_test_1");
+    assertThat(result.currency()).isEqualTo("USD");
+    assertThat(result.amountMinor()).isEqualTo(25950);
+    assertThat(result.capturedAt()).isEqualTo(Instant.ofEpochSecond(1797700000));
+  }
+
+  @Test
+  void wholeWonAmountsAreSentUnchanged() {
+    reply(
+        "POST /v1/payment_intents",
+        200,
+        intent("pi_krw", "succeeded", attempt).replace("\"usd\"", "\"krw\""));
+
+    var result = adapter.capture(attempt, "demo_success", "KRW", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body()).contains("amount=25950", "currency=krw");
+    assertThat(result.currency()).isEqualTo("KRW");
+  }
+
+  @Test
+  void declinedTestCardIsADeclineWithItsReference() {
+    reply(
+        "POST /v1/payment_intents",
+        402,
+        """
+        {"error":{"type":"card_error","code":"card_declined","message":"Your card was declined.",
+         "payment_intent":%s}}"""
+            .formatted(intent("pi_no", "requires_payment_method", attempt)));
+
+    var result = adapter.capture(attempt, "demo_decline", "USD", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body())
+        .contains("payment_method=pm_card_chargeDeclined");
+    assertThat(result.status()).isEqualTo("DECLINED");
+    assertThat(result.reference()).isEqualTo("pi_no");
+  }
+
+  @Test
+  void authenticationRequiredStaysPending() {
+    reply("POST /v1/payment_intents", 200, intent("pi_3ds", "requires_action", attempt));
+
+    var result = adapter.capture(attempt, "demo_pending", "USD", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body())
+        .contains("payment_method=pm_card_authenticationRequired");
+    assertThat(result.status()).isEqualTo("PENDING");
+    assertThat(result.reference()).isEqualTo("pi_3ds");
+    assertThat(result.capturedAt()).isNull();
+  }
+
+  @Test
+  void lostResponseChargesStripeButReportsNoEvidence() {
+    reply("POST /v1/payment_intents", 200, intent("pi_lost", "succeeded", attempt));
+
+    var result = adapter.capture(attempt, "demo_lost", "USD", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body()).contains("pm_card_visa");
+    assertThat(result.status()).isEqualTo("PENDING");
+    assertThat(result.reference()).isNull();
+  }
+
+  @Test
+  void unreachableStripeIsNotADecline() {
+    reply("POST /v1/payment_intents", 500, "{\"error\":{\"type\":\"api_error\"}}");
+
+    assertThatThrownBy(() -> adapter.capture(attempt, "demo_success", "USD", 25950))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void lookupByReferenceRejectsAnotherAttemptsPayment() {
+    reply("GET /v1/payment_intents/pi_other", 200, intent("pi_other", "succeeded", UUID.randomUUID()));
+
+    assertThatThrownBy(() -> adapter.lookup(attempt, "pi_other"))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void anAuthorizationAloneCannotProveTheTimeOfCapture() {
+    reply(
+        "GET /v1/payment_intents/pi_ok",
+        200,
+        intent("pi_ok", "succeeded", attempt).replace("\"captured\":true", "\"captured\":false"));
+
+    assertThat(adapter.lookup(attempt, "pi_ok").orElseThrow().capturedAt()).isNull();
+  }
+
+  @Test
+  void lookupByReferenceReturnsTheCapture() {
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "succeeded", attempt));
+
+    var result = adapter.lookup(attempt, "pi_ok").orElseThrow();
+
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(result.capturedAt()).isEqualTo(Instant.ofEpochSecond(1797700000));
+  }
+
+  @Test
+  void lookupWithoutReferenceSearchesByAttemptAndTreatsAbsenceAsUnknown() {
+    reply("GET /v1/payment_intents/search", 200, "{\"object\":\"search_result\",\"data\":[]}");
+
+    assertThat(adapter.lookup(attempt, null)).isEmpty();
+    assertThat(calls.getLast().path()).isEqualTo("/v1/payment_intents/search");
+  }
+
+  @Test
+  void lookupWithoutReferenceFindsTheLostCapture() {
+    reply(
+        "GET /v1/payment_intents/search",
+        200,
+        "{\"object\":\"search_result\",\"data\":[" + intent("pi_lost", "succeeded", attempt) + "]}");
+    reply("GET /v1/payment_intents/pi_lost", 200, intent("pi_lost", "succeeded", attempt));
+
+    var result = adapter.lookup(attempt, null).orElseThrow();
+
+    assertThat(result.reference()).isEqualTo("pi_lost");
+    assertThat(result.status()).isEqualTo("SUCCESS");
+  }
+
+  @Test
+  void refundIsIdempotentPerAction() {
+    var action = UUID.randomUUID();
+    reply(
+        "POST /v1/refunds",
+        200,
+        """
+        {"id":"re_1","object":"refund","status":"succeeded","amount":25950,"currency":"usd",
+         "payment_intent":"pi_ok"}""");
+
+    var result = adapter.settle(action, "REFUND", "pi_ok", "USD", 25950);
+
+    var call = last("POST", "/v1/refunds");
+    assertThat(call.body()).contains("metadata[actionId]=" + action);
+    assertThat(call.idempotencyKey()).isEqualTo("refund-" + action);
+    assertThat(call.body()).contains("payment_intent=pi_ok", "amount=25950");
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(result.reference()).isEqualTo("re_1");
+    assertThat(result.currency()).isEqualTo("USD");
+  }
+
+  @Test
+  void pendingRefundStaysPending() {
+    reply(
+        "POST /v1/refunds",
+        200,
+        """
+        {"id":"re_2","object":"refund","status":"pending","amount":25950,"currency":"usd"}""");
+
+    assertThat(adapter.settle(UUID.randomUUID(), "REFUND", "pi_ok", "USD", 25950).status())
+        .isEqualTo("PENDING");
+  }
+
+  @Test
+  void providerReleaseIsNotFakedWithoutConnectedAccounts() {
+    var result = adapter.settle(UUID.randomUUID(), "RELEASE", "pi_ok", "USD", 25950);
+
+    assertThat(result.status()).isEqualTo("PENDING");
+    assertThat(result.reference()).isNull();
+    assertThat(calls).extracting(Call::path).containsExactly("/v1/account");
+  }
+
+  @Test
+  void completingAPendingPaymentConfirmsItWithAnApprovedTestCard() {
+    reply("POST /v1/payment_intents/pi_3ds/confirm", 200, intent("pi_3ds", "succeeded", attempt));
+    reply("GET /v1/payment_intents/pi_3ds", 200, intent("pi_3ds", "requires_action", attempt));
+
+    var result = adapter.complete(attempt, "pi_3ds", "USD", 25950, false);
+
+    var call = last("POST", "/v1/payment_intents/pi_3ds/confirm");
+    assertThat(call.body()).contains("payment_method=pm_card_visa");
+    assertThat(call.idempotencyKey()).isEqualTo("complete-" + attempt);
+    assertThat(result.status()).isEqualTo("SUCCESS");
+  }
+
+  @Test
+  void completingWithoutAKnownPaymentStaysPending() {
+    assertThat(adapter.complete(attempt, null, "USD", 25950, false).status()).isEqualTo("PENDING");
+  }
+
+  @Test
+  void startingPremiumCapturesWithAnApprovedTestCard() {
+    reply("POST /v1/payment_intents", 200, intent("pi_prem", "succeeded", attempt));
+
+    assertThat(adapter.complete(attempt, null, "USD", 10000, true).status()).isEqualTo("SUCCESS");
+    assertThat(last("POST", "/v1/payment_intents").body()).contains("pm_card_visa");
+  }
+
+  @Test
+  void captureTimeIsReadFromStripeNotFromTheCallback() {
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "succeeded", attempt));
+
+    assertThat(adapter.capturedAt(attempt, "pi_ok")).isEqualTo(Instant.ofEpochSecond(1797700000));
+  }
+
+  @Test
+  void captureTimeIsUnknownForAnotherAttemptsPayment() {
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "succeeded", UUID.randomUUID()));
+
+    assertThat(adapter.capturedAt(attempt, "pi_ok")).isNull();
+  }
+}

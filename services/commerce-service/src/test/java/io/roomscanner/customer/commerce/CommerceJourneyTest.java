@@ -85,6 +85,8 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     properties.add(
         "commerce.catalogue", () -> "http://127.0.0.1:" + catalogue.getAddress().getPort());
     properties.add("commerce.webhook.secret", () -> SECRET);
+    properties.add("commerce.stripe.secret-key", () -> "");
+    properties.add("commerce.stripe.publishable-key", () -> "");
     properties.add(
         "spring.datasource.url",
         () -> "jdbc:postgresql://127.0.0.1:" + POSTGRES.getPort() + "/postgres");
@@ -384,6 +386,42 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + next + "/confirm", Map.of("purpose", "PREMIUM"), 204);
     post("/demo/payments/" + next + "/decline", Map.of(), 409);
     assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("PREMIUM");
+  }
+
+  @Test
+  void directAccountWebhookRecoversOnlyTheVerifiedOriginalCharge() throws Exception {
+    login("a");
+    var payment = book("demo_lost", 202).get("paymentId").asString();
+    var event =
+        """
+        {"type":"payment_intent.succeeded","livemode":false,"id":"evt_direct",
+         "data":{"object":{"id":"pi_%1$s","status":"succeeded","amount_received":10000,
+         "currency":"usd","metadata":{"attemptId":"%1$s"}}}}
+        """
+            .formatted(payment);
+    var path = "/webhooks/payments/stripe";
+    var unrelated = event.replace("pi_" + payment, "pi_unrelated");
+    call(
+        path,
+        unrelated,
+        503,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(
+            unrelated, SECRET, Instant.now().getEpochSecond()));
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("PROCESSING");
+    for (int delivery = 0; delivery < 2; delivery++) {
+      call(
+          path,
+          event,
+          204,
+          "Stripe-Signature",
+          Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    }
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("CAPTURED");
+    assertThat(jdbc.queryForList("select kind from commerce_outbox", String.class))
+        .containsExactly("BOOKING_CREATE");
   }
 
   @Test

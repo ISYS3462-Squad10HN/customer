@@ -231,6 +231,14 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void wholeSecondCaptureCannotProveItBeatAFractionalExpiryInTheSameSecond() {
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now.plusMillis(500)));
+    at(now.plusSeconds(1)).confirm(payment, captured("pi_boundary", now));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
   void equalityAndLaterCaptureStayWithTheOriginalAttemptAndDoNotDispatch() {
     jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now));
     payments.confirm(payment, captured("pi_equal", now));

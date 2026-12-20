@@ -1,0 +1,10 @@
+# Add after compose.commerce-demo.yml only for a local Stripe sandbox.
+services:
+  commerce-service:
+    environment:
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?set a Stripe test key}
+    networks:
+      stripe-test:
+        interface_name: eth3
+networks:
+  stripe-test: {}

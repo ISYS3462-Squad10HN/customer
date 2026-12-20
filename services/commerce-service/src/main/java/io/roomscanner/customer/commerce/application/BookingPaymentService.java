@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce.application;
 import io.roomscanner.customer.commerce.CommerceError;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
@@ -127,6 +128,20 @@ public class BookingPaymentService {
     }
   }
 
+  private Instant quoteExpiry(UUID bookingId, UUID paymentId) {
+    var expiresAt =
+        jdbc.queryForObject(
+            """
+        select q.expires_at from commerce_booking b join commerce_quote q on q.id=b.quote_id
+        where b.id=? and b.payment_id=?
+        """,
+            Timestamp.class,
+            bookingId,
+            paymentId);
+    if (expiresAt == null) throw mismatch();
+    return expiresAt.toInstant();
+  }
+
   private void apply(UUID paymentId, PaymentPort.Result result) {
     var rows = jdbc.queryForList("select * from commerce_payment where id=? for update", paymentId);
     if (rows.isEmpty()) throw missing();
@@ -174,19 +189,15 @@ public class BookingPaymentService {
       throw new CommerceError(503, "SERVICE_UNAVAILABLE", "Premium payment time is unverified.");
     }
     if (bookingId != null) {
-      var expiresAt =
-          jdbc.queryForObject(
-              """
-              select q.expires_at from commerce_booking b join commerce_quote q on q.id=b.quote_id
-              where b.id=? and b.payment_id=?
-              """,
-              Timestamp.class,
-              bookingId,
-              paymentId);
-      if (expiresAt == null) throw mismatch();
-      if (capturedAt == null
-          || capturedAt.isAfter(clock.instant())
-          || !capturedAt.isBefore(expiresAt.toInstant())) {
+      var expiresAt = quoteExpiry(bookingId, paymentId);
+      // A whole-second processor timestamp cannot prove capture before a fractional cutoff in that
+      // second.
+      boolean onTime =
+          capturedAt != null
+              && capturedAt.isBefore(expiresAt)
+              && (capturedAt.getNano() != 0
+                  || capturedAt.getEpochSecond() < expiresAt.getEpochSecond());
+      if (capturedAt == null || capturedAt.isAfter(clock.instant()) || !onTime) {
         // Retain evidence without requesting a reservation, a new charge or a refund.
         jdbc.update(
             """
@@ -196,9 +207,7 @@ public class BookingPaymentService {
             """,
             result.account(),
             result.reference(),
-            capturedAt == null || capturedAt.isBefore(expiresAt.toInstant())
-                ? null
-                : Timestamp.from(capturedAt),
+            capturedAt == null || onTime ? null : Timestamp.from(capturedAt),
             paymentId);
         return;
       }
