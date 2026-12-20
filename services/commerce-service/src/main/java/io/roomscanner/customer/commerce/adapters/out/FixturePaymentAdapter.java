@@ -1,5 +1,6 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
+import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -24,6 +25,16 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
   @Override
   public String account() {
     return "acct_roomscanner_fixture";
+  }
+
+  @Override
+  public boolean acceptsCardTokens() {
+    return false;
+  }
+
+  @Override
+  public Optional<String> nextActionSecret(UUID id, String reference) {
+    return Optional.empty();
   }
 
   @Override

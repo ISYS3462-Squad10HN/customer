@@ -8,8 +8,10 @@ import static org.mockito.Mockito.*;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
+import io.roomscanner.customer.commerce.adapters.in.CardPaymentController;
 import io.roomscanner.customer.commerce.adapters.in.MembershipController;
 import io.roomscanner.customer.commerce.adapters.in.PaymentController;
+import io.roomscanner.customer.commerce.adapters.in.StripeWebhookController;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.sql.Timestamp;
 import java.time.*;
@@ -26,7 +28,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   final UUID reservation = Ids.next();
   final Instant now = Instant.parse("2026-12-16T00:00:00Z");
   final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
-  final PaymentPort port = mock(PaymentPort.class);
+  final DemoPaymentProcessor port = mock(DemoPaymentProcessor.class);
   final CommerceOutbox outbox = mock(CommerceOutbox.class);
   final CommerceRepository repository = new CommerceRepository(jdbc);
   final String key = "local-idempotency-key";
@@ -86,6 +88,48 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         payment,
         customer,
         booking);
+  }
+
+  @Test
+  void refusedTokenFailsTheBookingWithoutResubmission() {
+    when(port.capture(payment, "ctoken_old", "USD", 11475))
+        .thenThrow(new PaymentPort.NotCharged("token expired"));
+    assertThatThrownBy(() -> payments.capture(payment, "ctoken_old"))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(402));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "FAILED");
+    assertThat(repository.find(customer, booking).status()).isEqualTo("REJECTED");
+    payments.capture(payment, "ctoken_fresh");
+    verify(port, times(1)).capture(any(), any(), any(), anyLong());
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void expiredQuoteOnlyAllowsRecoveryOfAnExistingCapture() throws Exception {
+    var demo = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    var card = new CardPaymentController(port, payments, jdbc, "pk_test_public");
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now));
+    jdbc.update("update commerce_payment set provider_reference='pi'");
+    assertThatThrownBy(() -> demo.complete(customer, payment, Map.of("purpose", "BOOKING")))
+        .isInstanceOfSatisfying(
+            CommerceError.class, e -> assertThat(e.code()).isEqualTo("QUOTE_EXPIRED"));
+    assertThat(card.nextAction(customer, payment)).isEmpty();
+    verify(port, never()).nextActionSecret(any(), any());
+    when(port.lookup(payment, "pi")).thenReturn(Optional.of(success("pi")));
+    demo.complete(customer, payment, Map.of("purpose", "BOOKING"));
+    verify(port, never()).complete(any(), any(), any(), anyLong(), anyBoolean());
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void bookingCardCannotBeReplacedWithSimulatedPayment() {
+    when(port.capture(payment, "ctoken_card", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("PENDING", "pi", "platform", "USD", 11475));
+    payments.capture(payment, "ctoken_card");
+    var demo = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    assertThatThrownBy(() -> demo.complete(customer, payment, Map.of("purpose", "BOOKING")))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
+    verify(port, never()).complete(any(), any(), any(), anyLong(), anyBoolean());
+    verifyNoInteractions(outbox);
   }
 
   @Test

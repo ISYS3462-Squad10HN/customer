@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.stripe.StripeClient;
 import com.sun.net.httpserver.HttpServer;
+import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -156,6 +157,44 @@ class StripePaymentAdapterTest {
   }
 
   @Test
+  void cardFormTokenIsConfirmedAsAConfirmationToken() {
+    reply("POST /v1/payment_intents", 200, intent("pi_card", "succeeded", attempt));
+
+    var result = adapter.capture(attempt, "ctoken_card1", "USD", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body())
+        .contains("confirmation_token=ctoken_card1", "confirm=true")
+        .doesNotContain("payment_method=");
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(adapter.acceptsCardTokens()).isTrue();
+  }
+
+  @Test
+  void bankChallengeSecretIsOfferedOnlyWhileTheBankWaitsForTheCustomer() {
+    reply(
+        "GET /v1/payment_intents/pi_3ds",
+        200,
+        intent("pi_3ds", "requires_action", attempt)
+            .replace("\"object\":\"payment_intent\"", "\"object\":\"payment_intent\",\"client_secret\":\"pi_3ds_secret_x\""));
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "succeeded", attempt));
+
+    assertThat(adapter.nextActionSecret(attempt, "pi_3ds")).contains("pi_3ds_secret_x");
+    assertThat(adapter.nextActionSecret(attempt, "pi_ok")).isEmpty();
+  }
+
+  @Test
+  void bankChallengeSecretIsNeverOfferedForAnotherAttempt() {
+    reply(
+        "GET /v1/payment_intents/pi_3ds",
+        200,
+        intent("pi_3ds", "requires_action", UUID.randomUUID())
+            .replace("\"object\":\"payment_intent\"", "\"object\":\"payment_intent\",\"client_secret\":\"pi_3ds_secret_x\""));
+
+    assertThatThrownBy(() -> adapter.nextActionSecret(attempt, "pi_3ds"))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
   void wholeWonAmountsAreSentUnchanged() {
     reply(
         "POST /v1/payment_intents",
@@ -215,6 +254,50 @@ class StripePaymentAdapterTest {
     reply("POST /v1/payment_intents", 500, "{\"error\":{\"type\":\"api_error\"}}");
 
     assertThatThrownBy(() -> adapter.capture(attempt, "demo_success", "USD", 25950))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void cardDetailsStripeRefusesBeforeAnyPaymentAreNotACharge() {
+    reply(
+        "POST /v1/payment_intents",
+        400,
+        "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"resource_missing\"}}");
+
+    assertThatThrownBy(() -> adapter.capture(attempt, "ctoken_expired", "USD", 25950))
+        .isInstanceOf(PaymentPort.NotCharged.class);
+  }
+
+  @Test
+  void firstCardAttemptSharesTheAttemptKeySoAnEarlierChargeCannotRepeat() {
+    reply("POST /v1/payment_intents", 200, intent("pi_card", "succeeded", attempt));
+
+    adapter.capture(attempt, "ctoken_first", "USD", 25950, 1);
+
+    assertThat(last("POST", "/v1/payment_intents").idempotencyKey())
+        .isEqualTo("capture-" + attempt);
+  }
+
+  @Test
+  void cardAttemptAfterAProvenRefusalGetsItsOwnKey() {
+    reply("POST /v1/payment_intents", 200, intent("pi_card", "succeeded", attempt));
+
+    adapter.capture(attempt, "ctoken_fresh", "USD", 25950, 2);
+
+    assertThat(last("POST", "/v1/payment_intents").idempotencyKey())
+        .isEqualTo("capture-" + attempt + "-2");
+  }
+
+  @Test
+  void refusalAfterStripeCreatedThePaymentStaysUnresolved() {
+    reply(
+        "POST /v1/payment_intents",
+        400,
+        "{\"error\":{\"type\":\"invalid_request_error\",\"payment_intent\":"
+            + intent("pi_made", "requires_payment_method", attempt)
+            + "}}");
+
+    assertThatThrownBy(() -> adapter.capture(attempt, "ctoken_x", "USD", 25950))
         .isInstanceOf(IllegalStateException.class);
   }
 
@@ -326,6 +409,29 @@ class StripePaymentAdapterTest {
     assertThat(call.body()).contains("payment_method=pm_card_visa");
     assertThat(call.idempotencyKey()).isEqualTo("complete-" + attempt);
     assertThat(result.status()).isEqualTo("SUCCESS");
+  }
+
+  @Test
+  void aCustomersCardIsMarkedSoNoTestCardCanReplaceIt() {
+    reply("POST /v1/payment_intents", 200, intent("pi_card", "requires_action", attempt));
+
+    adapter.capture(attempt, "ctoken_card1", "USD", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body()).contains("metadata[entry]=card");
+  }
+
+  @Test
+  void completingACustomersCardPaymentNeverSubstitutesATestCard() {
+    reply(
+        "GET /v1/payment_intents/pi_card",
+        200,
+        intent("pi_card", "requires_action", attempt)
+            .replace("\"metadata\":{", "\"metadata\":{\"entry\":\"card\","));
+
+    var result = adapter.complete(attempt, "pi_card", "USD", 25950, false);
+
+    assertThat(result.status()).isEqualTo("PENDING");
+    assertThat(calls).noneMatch(call -> call.path().endsWith("/confirm"));
   }
 
   @Test

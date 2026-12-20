@@ -10,15 +10,21 @@ import org.junit.jupiter.api.Test;
 
 /** Hexagonal rule from the C4: the core depends on ports, never on adapters. */
 class LayerRulesTest {
+  private static final String PACKAGE = "io.roomscanner.customer.commerce.";
   private static final Path ROOT = Path.of("src/main/java/io/roomscanner/customer/commerce");
+
+  /** A missing folder fails loudly: renaming a layer must not silently switch a rule off. */
+  private static Stream<Path> javaFiles(String layer) throws IOException {
+    var dir = ROOT.resolve(layer);
+    assertThat(dir).isDirectory();
+    return Files.walk(dir).filter(file -> file.toString().endsWith(".java"));
+  }
 
   @Test
   void applicationAndDomainNeverImportAdapters() throws IOException {
-    try (Stream<Path> files =
-        Stream.concat(Files.walk(ROOT.resolve("application")), Files.walk(ROOT.resolve("domain")))) {
+    try (Stream<Path> files = Stream.concat(javaFiles("application"), javaFiles("domain"))) {
       var offenders =
           files
-              .filter(file -> file.toString().endsWith(".java"))
               .filter(LayerRulesTest::importsAdapters)
               .map(Path::getFileName)
               .toList();
@@ -27,19 +33,27 @@ class LayerRulesTest {
   }
 
   @Test
+  void inboundAdaptersReachOutboundOnesOnlyThroughPorts() throws IOException {
+    try (Stream<Path> files = javaFiles("adapters/in")) {
+      assertThat(files.filter(file -> read(file).contains(PACKAGE + "adapters.out.")).map(Path::getFileName))
+          .isEmpty();
+    }
+  }
+
+  @Test
   void domainHasNoFrameworkImports() throws IOException {
-    try (Stream<Path> files = Files.walk(ROOT.resolve("domain"))) {
-      assertThat(files.filter(file -> file.toString().endsWith(".java")).filter(LayerRulesTest::importsSpring))
+    try (Stream<Path> files = javaFiles("domain")) {
+      assertThat(files.filter(LayerRulesTest::importsSpring))
           .isEmpty();
     }
   }
 
   private static boolean importsAdapters(Path file) {
-    return read(file).contains("import io.roomscanner.customer.commerce.adapters.");
+    return read(file).contains(PACKAGE + "adapters.");
   }
 
   private static boolean importsSpring(Path file) {
-    return read(file).contains("import org.springframework.");
+    return read(file).contains("org.springframework.");
   }
 
   private static String read(Path file) {

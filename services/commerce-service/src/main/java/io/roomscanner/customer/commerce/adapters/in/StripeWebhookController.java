@@ -3,8 +3,8 @@ package io.roomscanner.customer.commerce.adapters.in;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.net.Webhook;
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.adapters.out.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.BookingPaymentService;
+import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -107,11 +107,15 @@ public class StripeWebhookController {
   public void declinePremium(@RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
     var states =
         db.queryForList(
-            "select status from commerce_payment where id=? and customer_id=? and purpose='PREMIUM' for update",
+            """
+            select case when card_attempts = 0 then status else 'CARD_STARTED' end
+            from commerce_payment where id=? and customer_id=? and purpose='PREMIUM' for update
+            """,
             String.class,
             id,
             customer);
     if (states.isEmpty()) throw new CommerceError(404, "NOT_FOUND", "Unknown Premium payment.");
+    if ("CARD_STARTED".equals(states.getFirst())) throw cardAttemptStarted();
     if ("FAILED".equals(states.getFirst())) return;
     if (!"REQUIRES_ACTION".equals(states.getFirst()))
       throw new CommerceError(409, "PAYMENT_COMPLETED", "Check your membership status.");
@@ -135,6 +139,19 @@ public class StripeWebhookController {
       throw new CommerceError(409, "PAYMENT_PURPOSE_MISMATCH", "Check the selected payment.");
     if ("FAILED".equals(row.get("status")))
       throw new CommerceError(409, "PAYMENT_DECLINED", "This payment was declined.");
+    if (((Number) row.get("card_attempts")).intValue() > 0) throw cardAttemptStarted();
+    if (payments.quoteExpired((UUID) row.get("booking_id"), id)) {
+      var existing =
+          processor
+              .lookup(id, (String) row.get("provider_reference"))
+              .filter(r -> "SUCCESS".equals(r.status()) && r.capturedAt() != null)
+              .orElseThrow(
+                  () ->
+                      new CommerceError(
+                          409, "QUOTE_EXPIRED", "The quote expired. Check the payment status."));
+      payments.confirm(id, existing);
+      return;
+    }
     var startPremium =
         "PREMIUM".equals(row.get("purpose")) && "REQUIRES_ACTION".equals(row.get("status"));
     var result =
@@ -176,5 +193,11 @@ public class StripeWebhookController {
         payload.getBytes(StandardCharsets.UTF_8),
         Webhook.Signature.generateSignatureHeader(
             payload, secret, clock.instant().getEpochSecond()));
+  }
+
+  /** A card payment that reached Stripe is settled only by Stripe, never by the simulator. */
+  private static CommerceError cardAttemptStarted() {
+    return new CommerceError(
+        409, "CARD_PAYMENT_STARTED", "This card payment is with the bank. Check its status.");
   }
 }

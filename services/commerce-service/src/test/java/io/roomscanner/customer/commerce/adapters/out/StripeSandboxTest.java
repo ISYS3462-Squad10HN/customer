@@ -2,6 +2,9 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.stripe.StripeClient;
+import com.stripe.exception.StripeException;
+import com.stripe.param.ConfirmationTokenCreateParams;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -12,6 +15,34 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 class StripeSandboxTest {
   private final StripePaymentAdapter stripe =
       new StripePaymentAdapter(System.getenv("STRIPE_SECRET_KEY"));
+
+  /** Stands in for the browser's Payment Element: a test-mode confirmation token for a card. */
+  private static String cardToken(String testCard) throws StripeException {
+    return new StripeClient(System.getenv("STRIPE_SECRET_KEY"))
+        .v1()
+        .testHelpers()
+        .confirmationTokens()
+        .create(ConfirmationTokenCreateParams.builder().setPaymentMethod(testCard).build())
+        .getId();
+  }
+
+  @Test
+  void customersCardTokenIsCharged() throws StripeException {
+    var paid = stripe.capture(UUID.randomUUID(), cardToken("pm_card_visa"), "USD", 10000);
+    assertThat(paid.status()).isEqualTo("SUCCESS");
+    assertThat(paid.capturedAt()).isNotNull();
+  }
+
+  @Test
+  void customersBankCheckIsOfferedAndNeverFinishedWithATestCard() throws StripeException {
+    var attempt = UUID.randomUUID();
+    var pending =
+        stripe.capture(attempt, cardToken("pm_card_authenticationRequired"), "USD", 10000);
+    assertThat(pending.status()).isEqualTo("PENDING");
+    assertThat(stripe.nextActionSecret(attempt, pending.reference())).isPresent();
+    assertThat(stripe.complete(attempt, pending.reference(), "USD", 10000, false).status())
+        .isEqualTo("PENDING");
+  }
 
   @Test
   void approvedUsdPaymentIsCapturedAndRefunded() {

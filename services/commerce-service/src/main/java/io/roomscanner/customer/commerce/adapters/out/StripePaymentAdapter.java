@@ -2,6 +2,7 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import com.stripe.StripeClient;
 import com.stripe.exception.CardException;
+import com.stripe.exception.InvalidRequestException;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.Refund;
@@ -13,6 +14,7 @@ import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PaymentIntentSearchParams;
 import com.stripe.param.RefundCreateParams;
 import com.stripe.param.RefundListParams;
+import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
@@ -36,6 +38,8 @@ import org.springframework.stereotype.Component;
 @ConditionalOnExpression("!'${commerce.stripe.secret-key:}'.isBlank()")
 public class StripePaymentAdapter implements DemoPaymentProcessor {
   private static final String LATEST_CHARGE = "latest_charge.balance_transaction";
+  private static final String ENTRY = "entry";
+  private static final String CUSTOMER_CARD = "card";
   private final StripeClient stripe;
   private final String account;
 
@@ -65,12 +69,29 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
   }
 
   @Override
+  public boolean acceptsCardTokens() {
+    return true;
+  }
+
+  @Override
+  public Optional<String> nextActionSecret(UUID id, String reference) {
+    var intent = owned(id, reference);
+    return "requires_action".equals(intent.getStatus())
+        ? Optional.ofNullable(intent.getClientSecret())
+        : Optional.empty();
+  }
+
+  @Override
   public Result capture(UUID id, String token, String currency, long amount) {
+    return capture(id, token, currency, amount, 1);
+  }
+
+  @Override
+  public Result capture(UUID id, String token, String currency, long amount, int attempt) {
     var params =
         PaymentIntentCreateParams.builder()
             .setAmount(amount)
             .setCurrency(currency.toLowerCase(Locale.ROOT))
-            .setPaymentMethod(testCard(token))
             .setConfirm(true)
             .setCaptureMethod(PaymentIntentCreateParams.CaptureMethod.AUTOMATIC)
             .setAutomaticPaymentMethods(
@@ -79,15 +100,24 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
                     .setAllowRedirects(AutomaticPaymentMethods.AllowRedirects.NEVER)
                     .build())
             .putMetadata("attemptId", id.toString())
-            .addExpand(LATEST_CHARGE)
-            .build();
+            .addExpand(LATEST_CHARGE);
+    // A card-form token carries the customer's card; the demo choices map to Stripe test cards.
+    if (token.startsWith("ctoken_"))
+      params.setConfirmationToken(token).putMetadata(ENTRY, CUSTOMER_CARD);
+    else params.setPaymentMethod(testCard(token));
+    // Sharing the key makes Stripe refuse a second charge for the same payment.
+    var key = "capture-" + id + (attempt > 1 ? "-" + attempt : "");
     PaymentIntent intent;
     try {
-      intent = stripe.v1().paymentIntents().create(params, idempotent("capture-" + id));
+      intent = stripe.v1().paymentIntents().create(params.build(), idempotent(key));
     } catch (CardException declined) {
       var failed = declined.getStripeError().getPaymentIntent();
       return new Result(
           "DECLINED", failed == null ? null : failed.getId(), account, currency, amount);
+    } catch (InvalidRequestException refused) {
+      if (refused.getStripeError() == null || refused.getStripeError().getPaymentIntent() == null)
+        throw new NotCharged("Stripe refused the payment request");
+      throw new IllegalStateException("Stripe capture unresolved", refused);
     } catch (StripeException unavailable) {
       throw new IllegalStateException("Stripe capture unresolved", unavailable);
     }
@@ -192,7 +222,9 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     if (startPremium) return capture(id, "demo_success", currency, amount);
     if (reference == null) return new Result("PENDING", null, account, currency, amount);
     var intent = owned(id, reference);
-    if (!"requires_action".equals(intent.getStatus())) return result(intent);
+    // Only the customer's own bank check can finish a card-form payment; never swap in a test card.
+    if (!"requires_action".equals(intent.getStatus())
+        || CUSTOMER_CARD.equals(intent.getMetadata().get(ENTRY))) return result(intent);
     try {
       return result(
           stripe

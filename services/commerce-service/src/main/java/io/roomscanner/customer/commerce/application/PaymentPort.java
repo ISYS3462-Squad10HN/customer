@@ -18,6 +18,19 @@ public interface PaymentPort {
     }
   }
 
+  /** The processor refused the request before any payment existed: nothing was charged. */
+  final class NotCharged extends RuntimeException {
+    public NotCharged(String message) {
+      super(message);
+    }
+  }
+
+  /**
+   * Charge once per attempt.
+   *
+   * @throws NotCharged when the processor proves it created no payment
+   * @throws IllegalStateException when the outcome is unknown
+   */
   Result capture(UUID paymentId, String token, String currency, long amountMinor);
 
   /** Read the known object, or search by original attempt. Absence is not a decline. */

@@ -45,7 +45,7 @@ public class BookingPaymentService {
     var claim =
         jdbc.query(
             """
-      update commerce_payment set capture_started_at=?, processor_account=?
+      update commerce_payment set capture_started_at=?, processor_account=?, card_attempts=?
       where id=? and purpose='BOOKING' and status='PROCESSING' and capture_started_at is null
         and not reconciliation_capture_seen
         and exists (select 1 from commerce_booking b join commerce_quote q on q.id=b.quote_id
@@ -56,6 +56,7 @@ public class BookingPaymentService {
             (r, n) -> new Amount(r.getString(1), r.getLong(2)),
             sentAt,
             processor.account(),
+            token.startsWith("ctoken_") ? 1 : 0,
             paymentId,
             sentAt);
     if (claim.isEmpty()) return;
@@ -63,6 +64,10 @@ public class BookingPaymentService {
     PaymentPort.Result result;
     try {
       result = processor.capture(paymentId, token, amount.currency(), amount.minor());
+    } catch (PaymentPort.NotCharged refused) {
+      result =
+          new PaymentPort.Result(
+              "DECLINED", null, processor.account(), amount.currency(), amount.minor());
     } catch (RuntimeException unavailable) {
       // The external operation may have succeeded. Keep the persisted attempt processing.
       return;
@@ -140,6 +145,10 @@ public class BookingPaymentService {
             paymentId);
     if (expiresAt == null) throw mismatch();
     return expiresAt.toInstant();
+  }
+
+  public boolean quoteExpired(UUID bookingId, UUID paymentId) {
+    return bookingId != null && !clock.instant().isBefore(quoteExpiry(bookingId, paymentId));
   }
 
   private void apply(UUID paymentId, PaymentPort.Result result) {
@@ -273,6 +282,7 @@ public class BookingPaymentService {
       select id as "paymentId", purpose, booking_id as "bookingId",status,currency,amount_minor as "amountMinor",
         case when refunded_at is null then 0 else amount_minor end as "refundedAmountMinor",
         case when purpose='PREMIUM' then 100 end as "amountUsd",
+        case when purpose='PREMIUM' then status='REQUIRES_ACTION' and capture_started_at is not null end as "cardAttemptPending",
         captured_at as "capturedAt",released_at as "releasedAt",refunded_at as "refundedAt",
         (select state from commerce_demo_processor d where d.id=commerce_payment.id
           and d.operation='AUTHORIZE') as "demoAuthorization"

@@ -3,6 +3,7 @@ services:
   commerce-service:
     environment:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?set a Stripe test key}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
     networks:
       stripe-test:
         interface_name: eth3

@@ -15,7 +15,7 @@ spring:
             - id: demo-commerce
               uri: lb://commerce-service
               predicates:
-                - Path=/api/demo/**,/api/booking-quotes,/api/bookings,/api/bookings/**,/api/memberships/**,/api/payments/*,/api/webhooks/payments/stripe
+                - Path=/api/demo/**,/api/booking-quotes,/api/bookings,/api/bookings/**,/api/memberships/**,/api/payments/*,/api/payments/*/card,/api/payments/*/next-action,/api/payments/*/verify,/api/webhooks/payments/stripe
                 - Method=GET,POST
               filters:
                 - StripPrefix=1
