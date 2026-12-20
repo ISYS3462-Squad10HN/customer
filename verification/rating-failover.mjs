@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const maxAttempts = 4;
+const categories = new Set(["SERVICE", "FRIENDLINESS", "ROOM"]);
+const starGroups = new Set(["1_2_STARS", "3_STARS", "4_5_STARS"]);
 const requestTopic = "rs.pp.cp.rating-statistics.request";
 const replyTopic = "rs.cp.pp.rating-statistics.reply";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -17,6 +20,50 @@ function hasSameOrder(values, expected) {
     values.length === expected.length &&
     expected.every((value, i) => value === values[i])
   );
+}
+
+function snapshotSubcategories(values) {
+  requireEvidence(Array.isArray(values), "Record a subcategories array");
+  const byCategory = new Map();
+  for (const entry of values) {
+    requireEvidence(
+      categories.has(entry?.category) &&
+        !byCategory.has(entry.category) &&
+        Number.isSafeInteger(entry.ratingCount) &&
+        entry.ratingCount >= 0 &&
+        (entry.ratingCount === 0
+          ? entry.averageScore === null
+          : Number.isFinite(entry.averageScore) &&
+            entry.averageScore >= 1 &&
+            entry.averageScore <= 5) &&
+        Array.isArray(entry.presetOptions),
+      "Record valid, distinct rating subcategories",
+    );
+    const byOption = new Map();
+    for (const option of entry.presetOptions) {
+      const key = `${option?.starGroup}/${option?.optionCode}`;
+      requireEvidence(
+        starGroups.has(option?.starGroup) &&
+          typeof option.optionCode === "string" &&
+          option.optionCode.trim() &&
+          typeof option.label === "string" &&
+          option.label.trim() &&
+          !byOption.has(key) &&
+          Number.isSafeInteger(option.selectionCount) &&
+          option.selectionCount >= 0 &&
+          option.selectionCount <= entry.ratingCount &&
+          Number.isFinite(option.percentage) &&
+          option.percentage >= 0 &&
+          option.percentage <= 100,
+        "Record valid, distinct preset statistics",
+      );
+      const { label, selectionCount, percentage } = option;
+      byOption.set(key, { label, selectionCount, percentage });
+    }
+    const { averageScore, ratingCount } = entry;
+    byCategory.set(entry.category, { averageScore, ratingCount, byOption });
+  }
+  return byCategory;
 }
 
 export function verifyRatingsReplay(evidence) {
@@ -47,6 +94,19 @@ export function verifyRatingsReplay(evidence) {
       expected.some((p) => p.overallRatingCount > 0),
     "Use distinct rated and unrated providers",
   );
+
+  const expectedBreakdowns = expected.map((provider) => {
+    const breakdown = snapshotSubcategories(provider.subcategories);
+    requireEvidence(
+      provider.overallRatingCount === 0
+        ? breakdown.size === 0
+        : [...breakdown.values()].some(({ byOption }) =>
+            [...byOption.values()].some((option) => option.selectionCount > 0),
+          ),
+      "Seed a selected preset for the rated provider and use an empty breakdown for the unrated provider",
+    );
+    return breakdown;
+  });
 
   const { baseline, failover, unavailable, allUnavailable, recovery } =
     evidence;
@@ -133,6 +193,15 @@ export function verifyRatingsReplay(evidence) {
             );
           }),
         "Successful replies must preserve provider order, counts and averages",
+      );
+      requireEvidence(
+        reply.providers.every((provider, i) =>
+          isDeepStrictEqual(
+            snapshotSubcategories(provider.subcategories),
+            expectedBreakdowns[i],
+          ),
+        ),
+        "Successful replies must match the expected category and preset statistics",
       );
     }
   }

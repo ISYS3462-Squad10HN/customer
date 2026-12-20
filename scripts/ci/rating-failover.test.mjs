@@ -3,8 +3,41 @@ import test from "node:test";
 import { verifyRatingsReplay } from "../../verification/rating-failover.mjs";
 
 const expectedProviders = [
-  { providerId: "synthetic-A", overallRatingCount: 2, overallRating: 4.5 },
-  { providerId: "synthetic-B", overallRatingCount: 0, overallRating: null },
+  {
+    providerId: "synthetic-A",
+    overallRatingCount: 2,
+    overallRating: 4.5,
+    subcategories: [
+      {
+        category: "SERVICE",
+        averageScore: 4.5,
+        ratingCount: 2,
+        presetOptions: [
+          {
+            starGroup: "4_5_STARS",
+            optionCode: "SERVICE_FOOD_DELICIOUS",
+            label: "The food is delicious",
+            selectionCount: 1,
+            percentage: 50,
+          },
+          {
+            starGroup: "4_5_STARS",
+            optionCode: "SERVICE_CONVENIENT",
+            label: "The services are highly convenient and efficient",
+            selectionCount: 1,
+            percentage: 50,
+          },
+        ],
+      },
+      { category: "ROOM", averageScore: 4, ratingCount: 1, presetOptions: [] },
+    ],
+  },
+  {
+    providerId: "synthetic-B",
+    overallRatingCount: 0,
+    overallRating: null,
+    subcategories: [],
+  },
 ];
 
 function scenario(id, instance) {
@@ -69,6 +102,14 @@ test("accepts a standby reply after the third permitted resend", () => {
     structuredClone(data.failover.requests[0]),
     structuredClone(data.failover.requests[0]),
   );
+  assert.doesNotThrow(() => verifyRatingsReplay(data));
+});
+
+test("accepts category and preset arrays in a different order", () => {
+  const data = evidence();
+  const categories = data.failover.acceptedReply.providers[0].subcategories;
+  categories[0].presetOptions.reverse();
+  categories.reverse();
   assert.doesNotThrow(() => verifyRatingsReplay(data));
 });
 
@@ -161,6 +202,39 @@ for (const [name, corrupt, error] of [
     "unavailable shard returned a false zero",
     (e) => (e.unavailable.acceptedReply.providers = [expectedProviders[1]]),
     /no provider statistics/,
+  ],
+  [
+    "a success reply without its subcategories",
+    (e) => delete e.baseline.acceptedReply.providers[0].subcategories,
+    /subcategories array/,
+  ],
+  [
+    "a changed category average after failover",
+    (e) => {
+      e.failover.acceptedReply.providers[0].subcategories[0].averageScore = 4;
+    },
+    /category and preset statistics/,
+  ],
+  [
+    "a changed preset percentage after recovery",
+    (e) => {
+      const [category] = e.recovery.acceptedReply.providers[0].subcategories;
+      category.presetOptions[0].percentage = 40;
+    },
+    /category and preset statistics/,
+  ],
+  [
+    "duplicated preset statistics",
+    (e) => {
+      const [category] = e.failover.acceptedReply.providers[0].subcategories;
+      category.presetOptions.push(structuredClone(category.presetOptions[0]));
+    },
+    /distinct preset statistics/,
+  ],
+  [
+    "a rated seed with no selected preset",
+    (e) => (e.expectedProviders[0].subcategories[0].presetOptions = []),
+    /Seed a selected preset/,
   ],
   [
     "wrong recovery counts",
