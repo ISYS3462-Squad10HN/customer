@@ -56,6 +56,18 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void fullTextNeverFallsBackToExactOrPms() throws Exception {
+    assertError(get(TOKYO + "&matchMode=FULL_TEXT_V1&q=Tokyo"), 503, "SEARCH_UNAVAILABLE");
+    assertError(get(TOKYO + "&matchMode=ANY"), 400, "VALIDATION_FAILED");
+    assertError(
+        get(TOKYO + "&matchMode=FULL_TEXT_V1&matchMode=FULL_TEXT_V1"), 400, "VALIDATION_FAILED");
+    assertError(
+        get("?city=Hanoi&country=VN&cityCode=VN-HAN&matchMode=FULL_TEXT_V1"),
+        400,
+        "VALIDATION_FAILED");
+  }
+
+  @Test
   void emptyResultIsSuccessful() throws Exception {
     var response = get(TOKYO + STAY + "&q=nonexistent");
     assertThat(response.statusCode()).isEqualTo(200);
