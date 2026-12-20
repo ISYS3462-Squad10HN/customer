@@ -94,6 +94,7 @@ export function PaymentRecovery({
         await api('demo/payments/' + id + '/confirm', signal, {
           purpose: 'BOOKING',
         });
+      signal.throwIfAborted();
       navigate(orderLink(bookingId), true);
     });
   }
@@ -429,6 +430,7 @@ function QuoteReview({
     void run(async (signal) => {
       // Card details are checked by Stripe before anything is sent; a rejection charges nothing.
       const paymentMethodToken = card ? await card.token() : token;
+      signal.throwIfAborted();
       // Save only the opaque quote handle before sending. Never persist the payment method.
       sessionStorage.setItem(storage, quote.quoteId);
       setPending(true);
@@ -455,6 +457,7 @@ function QuoteReview({
             result.paymentId,
             signal,
           ).catch(() => undefined);
+        signal.throwIfAborted();
         navigate(orderLink(result.bookingId));
       } catch (cause) {
         if (

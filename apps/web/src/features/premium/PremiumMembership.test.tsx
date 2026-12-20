@@ -181,14 +181,17 @@ test('announces an unavailable membership as an alert that explains the disabled
   expect(markup).not.toMatch(/disabled=""[^>]*>Check membership status/);
 });
 
-test.each(['declined', 'unavailable', 'storage-error'] as const)(
-  'announces the %s checkout failure as an alert',
-  (checkout) => {
-    const markup = renderMembership({ checkout });
+test.each([
+  'declined',
+  'expired-card',
+  'insufficient-funds',
+  'unavailable',
+  'storage-error',
+] as const)('announces the %s checkout failure as an alert', (checkout) => {
+  const markup = renderMembership({ checkout });
 
-    expect(markup).toMatch(/role="alert"/);
-  },
-);
+  expect(markup).toMatch(/role="alert"/);
+});
 
 test('does not alert for an idle or pending checkout', () => {
   expect(renderMembership({ checkout: 'idle' })).not.toContain('role="alert"');

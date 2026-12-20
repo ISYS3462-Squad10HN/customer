@@ -70,6 +70,10 @@ export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
 const LoginContext = createContext<(Login & { reviewRevision: number }) | null>(
   null,
 );
+/** The signed-in customer's portal state, for pages a feature adds to the shell. */
+export function useLogin() {
+  return useContext(LoginContext);
+}
 
 export function Trips(props: PortalPageProps) {
   const login = useContext(LoginContext);
@@ -356,8 +360,8 @@ function SignedInPortal({
         bookings={bookings}
         refuse={refuse}
         retrySession={retrySession}
-        extensions={extensions}
         signOut={signOut}
+        extensions={extensions}
       />
     </TripsProvider>
   );
@@ -369,15 +373,15 @@ function ReviewPortal({
   bookings,
   refuse,
   retrySession,
-  extensions,
   signOut,
+  extensions,
 }: {
   login: Login;
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
-  extensions?: PortalPages;
   signOut?: () => Promise<boolean>;
+  extensions?: PortalPages;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');
   const now = useMembershipTime(end);

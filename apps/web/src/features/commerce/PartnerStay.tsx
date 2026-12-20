@@ -112,7 +112,7 @@ function day(offset: number) {
 
 export function PartnerStay() {
   const online = useOnline();
-  const customer = useCommerce()!.login.customerId;
+  const customer = useCommerce()!.customerId;
   const { run, busy, error } = useAsyncAction();
   const [checkIn, setCheckIn] = useState(day(7));
   const [checkOut, setCheckOut] = useState(day(8));

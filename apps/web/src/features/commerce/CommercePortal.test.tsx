@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CommercePortal } from './CommercePortal';
 import { navigate } from '../../app/navigation';
+import { portalSession } from '../sign-in/session';
 
 const stay = {
   providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73071',
@@ -47,8 +48,21 @@ const partnerFixture = {
   paymentStatus: 'UNPAID',
   fundsVersion: 0,
 };
-const session = { customerId: 'guest-a', name: 'Avery', sessionKey: 'first' };
-const signedOut = { customerId: null, name: null, sessionKey: null };
+// Identity's sign-in reply (fixture only). The form below decides who signs in next.
+let nextCustomer = 'guest-b';
+const identityReply = () => ({
+  accessToken: 'token-' + nextCustomer,
+  tokenType: 'Bearer',
+  expiresInSeconds: 3600,
+  customer: { customerId: nextCustomer, role: 'CUSTOMER', email: null },
+});
+const signInAs = (customerId: string) =>
+  portalSession.signIn({
+    accessToken: 'token-' + customerId,
+    expiresInSeconds: 3600,
+    customerId,
+    role: 'CUSTOMER',
+  });
 const quote = {
   quoteId,
   amountMinor: 25950,
@@ -109,6 +123,21 @@ const accept = () =>
   act(async () => {
     host.querySelector<HTMLInputElement>('[type=checkbox]')!.click();
   });
+/** Signs in through main's real sign-in form, as Identity would answer. */
+async function signInThroughForm(customerId: string) {
+  nextCustomer = customerId;
+  const form = host.querySelector('form')!;
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement;
+  field('email').value = 'synthetic_user@example.com';
+  field('password').value = 'Synthetic1!';
+  await act(async () => form.requestSubmit());
+}
+/** Signs out from Account, where main's portal offers it. */
+const signOutOf = async () => {
+  await act(async () => navigate('/account'));
+  await click('Sign out');
+};
 const mount = async (path: string) => {
   history.replaceState(null, '', path);
   await act(async () =>
@@ -124,8 +153,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
   vi.stubGlobal('fetch', request);
+  signInAs('guest-a');
+  nextCustomer = 'guest-b';
   request.mockReset().mockImplementation(async (url) => {
-    if (url === '/api/demo/session') return json(session);
+    if (url === '/api/auth/sessions') return json(identityReply());
+    if (url === '/api/auth/sessions/current')
+      return new Response(null, { status: 204 });
     if (url === '/api/payments/config') return json({ publishableKey: null });
     if (url === '/api/booking-quotes') return json(quote);
     if (url === '/api/bookings') return json(receipt, 202);
@@ -155,6 +188,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  portalSession.signOut();
   sessionStorage.clear();
   localStorage.clear();
   vi.useRealTimers();
@@ -201,7 +235,6 @@ test('Hanoi checkout recovers a lost reply and shows owner refund separately fro
   let current = { ...partnerFixture };
   const actions: string[] = [];
   request.mockImplementation(async (url, init) => {
-    if (url === '/api/demo/session') return json(session);
     if (url === '/api/demo/partner')
       return init.method === 'POST' ? json(current) : json([current]);
     if (url !== '/api/demo/partner/' + bookingId)
@@ -262,8 +295,7 @@ test('Hanoi checkout recovers a lost reply and shows owner refund separately fro
 
 test('a lost Hanoi quote keeps the same request key on reload and clears it on success', async () => {
   let lost = true;
-  request.mockImplementation(async (url, init) => {
-    if (url === '/api/demo/session') return json(session);
+  request.mockImplementation(async (_url, init) => {
     if (init.method === 'POST' && lost) {
       lost = false;
       throw new TypeError('Reply lost');
@@ -297,10 +329,8 @@ test('a lost Hanoi quote keeps the same request key on reload and clears it on s
 });
 
 test('a paid partner quote never offers a second payment', async () => {
-  request.mockImplementation(async (url) =>
-    url === '/api/demo/session'
-      ? json(session)
-      : json({ ...partnerFixture, paymentStatus: 'PAID' }),
+  request.mockImplementation(async () =>
+    json({ ...partnerFixture, paymentStatus: 'PAID' }),
   );
   await mount('/trips?partner=' + bookingId);
   expect(host.querySelector('[role=alert]')?.textContent).toContain(
@@ -312,7 +342,6 @@ test('a paid partner quote never offers a second payment', async () => {
 test('partner quotes expire, require new acceptance and reject malformed owner totals', async () => {
   const next = '019af234-5100-7000-8d00-000000000099';
   request.mockImplementation(async (url, init) => {
-    if (url === '/api/demo/session') return json(session);
     if (url === '/api/demo/partner' && init.method === 'POST') {
       expect(JSON.parse(String(init.body)).replacesOrderId).toEqual(bookingId);
       return json({ ...partnerFixture, orderId: next });
@@ -333,9 +362,10 @@ test('partner quotes expire, require new acceptance and reject malformed owner t
 });
 
 test('a signed-out stay returns through the shell and only its explicitly accepted replacement can be charged', async () => {
-  request.mockResolvedValueOnce(json(signedOut));
+  portalSession.signOut();
   await mount('/sign-in?returnTo=' + encodeURIComponent(checkout));
-  await click('Sign in as guest A');
+  await signInThroughForm('guest-a');
+  expect(location.pathname).toBe('/checkout');
   expect(JSON.parse(calls('booking-quotes')[0]!.body as string)).toEqual(stay);
   expect(host.textContent).toMatch(/USD\s259.50/);
   await click('Pay');
@@ -506,11 +536,7 @@ test('a lost payment response only recovers the original order, including after 
   await act(async () => navigate('/trips'));
   expect(host.textContent).toContain('Tokyo Double');
   request.mockImplementation(async (url) =>
-    url === '/api/demo/session'
-      ? json(session)
-      : url.startsWith('/api/demo/recover')
-        ? json(receipt)
-        : json({}, 503),
+    url.startsWith('/api/demo/recover') ? json(receipt) : json({}, 503),
   );
   await act(async () => navigate(checkout));
   expect(calls('demo/recover?quoteId=' + quoteId)).toHaveLength(2);
@@ -724,7 +750,6 @@ test.each([
   { status: 'CAPTURED' },
 ])('Premium refuses a mismatched payment link %j', async (changed) => {
   request.mockImplementation(async (url) => {
-    if (url === '/api/demo/session') return json(session);
     if (url === '/api/memberships/me') return json(standard);
     if (url === '/api/payments/' + paymentId)
       return json({ ...premiumPayment, ...changed });
@@ -739,7 +764,7 @@ test.each([
 
 test('a Premium attempt from another tab blocks a second purchase and recovers the original', async () => {
   await mount('/account/premium');
-  const key = 'roomscanner:demo:premium:' + session.customerId;
+  const key = 'roomscanner:demo:premium:guest-a';
   localStorage.setItem(key, quoteId);
   await act(async () => {
     window.dispatchEvent(
@@ -749,9 +774,11 @@ test('a Premium attempt from another tab blocks a second purchase and recovers t
   expect(button('Buy Premium').disabled).toBe(true);
   expect(calls('memberships/premium/checkout')).toHaveLength(0);
   await click('Recover original checkout');
-  expect(calls('memberships/premium/checkout')[0]?.headers).toMatchObject({
-    'Idempotency-Key': quoteId,
-  });
+  expect(
+    new Headers(calls('memberships/premium/checkout')[0]?.headers).get(
+      'Idempotency-Key',
+    ),
+  ).toBe(quoteId);
   expect(location.search).toContain(paymentId);
   const base = request.getMockImplementation()!;
   request.mockImplementation(async (url, init) =>
@@ -801,8 +828,9 @@ test('Premium starts one purchase and only activates after verification', async 
   request.mockImplementation(async (url) => {
     if (url === '/api/demo/payments/' + paymentId + '/confirm')
       return new Response(null, { status: 204 });
-    if (url === '/api/demo/session')
-      return json({ ...session, premiumUntil: premium.validUntil });
+    if (url === '/api/auth/sessions') return json(identityReply());
+    if (url === '/api/auth/sessions/current')
+      return new Response(null, { status: 204 });
     if (url === '/api/memberships/me') return json(premium);
     return json({}, 503);
   });
@@ -818,52 +846,34 @@ test('Premium starts one purchase and only activates after verification', async 
   expect(calls('bookings')).toHaveLength(0);
   await act(async () => navigate('/events/favourites'));
   expect(host.textContent).toContain('Saved events');
-  request.mockResolvedValueOnce(json(signedOut));
-  await click('Sign out');
-  await act(async () => navigate('/sign-in?returnTo=%2Fevents%2Ffavourites'));
-  request.mockResolvedValueOnce(
-    json({
-      ...session,
-      customerId: 'guest-b',
-      sessionKey: 'second',
-      premiumUntil: null,
-    }),
+  await signOutOf();
+  // Guest B has no Premium: the membership check answers Standard for the new session.
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url === '/api/memberships/me' ? json(standard) : base(url, init),
   );
-  await click('Sign in as guest B');
-  expect(location.pathname).toBe('/account');
-  await act(async () => navigate('/events/favourites'));
+  await act(async () => navigate('/sign-in?returnTo=%2Fevents%2Ffavourites'));
+  await signInThroughForm('guest-b');
+  expect(location.pathname).toBe('/events/favourites');
   expect(host.textContent).toContain('requires active Premium');
   expect(host.textContent).not.toContain('Saved events');
 });
 
 test('Premium access expires in an open tab without depending on a reload or an active network', async () => {
-  request.mockResolvedValueOnce(
-    json({ ...session, premiumUntil: '2026-12-14T03:00:02Z' }),
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url === '/api/memberships/me'
+      ? json({ ...premium, validUntil: '2026-12-14T03:00:02Z' })
+      : base(url, init),
   );
   await mount('/events/favourites');
   expect(host.textContent).toContain('Saved events');
+  // Expiry is decided from validUntil in the tab: it makes no new request.
+  const before = request.mock.calls.length;
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(host.textContent).toContain('requires active Premium');
   expect(host.textContent).not.toContain('Saved events');
-  expect(calls('demo/session')).toHaveLength(1);
-});
-
-test('a newer focus during a session lookup discards the old account and performs a fresh lookup', async () => {
-  let finish!: (response: Response) => void;
-  request.mockReturnValueOnce(
-    new Promise<Response>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  await mount(order);
-  request.mockResolvedValueOnce(json(signedOut));
-  act(() => {
-    window.dispatchEvent(new Event('focus'));
-  });
-  await act(async () => finish(json(session)));
-  expect(calls('demo/session')).toHaveLength(2);
-  expect(calls('bookings/' + bookingId)).toHaveLength(0);
-  expect(host.textContent).not.toContain('Avery');
+  expect(request.mock.calls).toHaveLength(before);
 });
 
 test('a session change clears the previous user’s delayed order and offline prevents payment', async () => {
@@ -871,25 +881,21 @@ test('a session change clears the previous user’s delayed order and offline pr
   const delayed = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  request.mockResolvedValueOnce(json(session)).mockReturnValueOnce(delayed);
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url === '/api/bookings/' + bookingId ? delayed : base(url, init),
+  );
   await mount(order);
-  request.mockResolvedValueOnce(json(signedOut));
-  await click('Sign out');
+  // The session ends while the order is still loading (e.g. signed out in another tab).
+  act(() => portalSession.signOut());
   await act(async () => finish(json(booking)));
   expect(host.textContent).not.toContain('Tokyo Double');
   expect(host.textContent).not.toContain(bookingId);
   await act(async () =>
     navigate('/sign-in?returnTo=' + encodeURIComponent(checkout)),
   );
-  request.mockResolvedValueOnce(
-    json({
-      ...session,
-      customerId: 'guest-b',
-      sessionKey: 'other',
-      name: 'Blair',
-    }),
-  );
-  await click('Sign in as guest B');
+  await signInThroughForm('guest-b');
+  expect(location.pathname).toBe('/checkout');
   await accept();
   vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
   act(() => {
@@ -919,22 +925,26 @@ test('Trips links to Checkout and only Checkout confirms the original pending pa
     status: 'RECONCILING_PAYMENT',
     paymentStatus: 'PROCESSING',
   };
-  request
-    .mockResolvedValueOnce(json(session))
-    .mockResolvedValueOnce(json(pending));
+  let confirmed = false;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/demo/payments/' + paymentId + '/confirm') {
+      confirmed = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url === '/api/bookings/' + bookingId)
+      return json(confirmed ? booking : pending);
+    return base(url, init);
+  });
   await mount(order);
   expect(host.textContent).not.toContain('Confirm test payment');
   expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
-  request
-    .mockResolvedValueOnce(json({ publishableKey: null }))
-    .mockResolvedValueOnce(json(pending));
   await act(async () =>
     host
       .querySelector<HTMLAnchorElement>('a[href^="/checkout?reconcile="]')!
       .click(),
   );
   expect(location.pathname).toBe('/checkout');
-  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   await click('Confirm test payment');
   expect(
     JSON.parse(
@@ -953,10 +963,8 @@ test('a resolved order in Checkout cannot be confirmed again', async () => {
 });
 
 test('pending dispatch retries only the original read and stops automatically', async () => {
-  request.mockImplementation(async (url) =>
-    url === '/api/demo/session'
-      ? json(session)
-      : json({ ...booking, status: 'RECONCILING_DISPATCH' }),
+  request.mockImplementation(async () =>
+    json({ ...booking, status: 'RECONCILING_DISPATCH' }),
   );
   await mount(order);
   const path = 'bookings/' + bookingId;
@@ -1076,9 +1084,7 @@ test('order actions announce what they are doing while a request is in flight', 
 });
 
 test('paying the owner before accepting the terms explains what is missing and sends nothing', async () => {
-  request.mockImplementation(async (url) =>
-    url === '/api/demo/session' ? json(session) : json(partnerFixture),
-  );
+  request.mockImplementation(async () => json(partnerFixture));
   await mount('/trips?partner=' + bookingId);
   const posts = () =>
     request.mock.calls.filter(([, init]) => init?.method === 'POST').length;
@@ -1091,4 +1097,54 @@ test('paying the owner before accepting the terms explains what is missing and s
   );
   await accept();
   expect(host.textContent).not.toContain('Tick the box to accept the owner');
+});
+
+test('a signed-out visitor to Checkout is sent to sign in and Commerce is never called', async () => {
+  portalSession.signOut();
+  await mount(checkout);
+  const link = host.querySelector<HTMLAnchorElement>('a[href^="/sign-in"]');
+  expect(link?.getAttribute('href')).toBe(
+    '/sign-in?returnTo=' + encodeURIComponent(checkout),
+  );
+  expect(calls('booking-quotes')).toHaveLength(0);
+});
+
+test('Commerce calls carry the Identity token and never a customer identity from the browser', async () => {
+  await mount(checkout);
+  const headers = calls('booking-quotes')[0]!.headers as Record<string, string>;
+  expect(headers.Authorization).toBe('Bearer token-guest-a');
+  // The gateway sets the customer from the verified token; the browser cannot claim one.
+  expect(
+    Object.keys(headers).some((name) => name.toLowerCase() === 'x-customer-id'),
+  ).toBe(false);
+});
+
+test('a session Identity no longer accepts ends checkout and asks the customer to sign in again', async () => {
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url === '/api/booking-quotes' || url === '/api/auth/tokens/refresh'
+      ? json({ message: 'Unauthorized' }, 401)
+      : base(url, init),
+  );
+  await mount(checkout);
+  expect(calls('auth/tokens/refresh')).toHaveLength(1);
+  expect(host.textContent).toContain('Sign in to continue');
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('a refused booking stays in recovery after Identity renews the session without replaying the payment', async () => {
+  nextCustomer = 'guest-a';
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/bookings') return json({}, 401);
+    if (url === '/api/auth/tokens/refresh') return json(identityReply());
+    return base(url, init);
+  });
+  await mount(checkout);
+  await accept();
+  await click('Pay');
+  expect(calls('auth/tokens/refresh')).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(1);
+  expect(button('Recover original order').disabled).toBe(false);
+  expect(host.textContent).not.toContain('Your session ended');
 });

@@ -1,5 +1,4 @@
 import { createInboxSource } from '../features/event-suggestions/inboxSource';
-import { authenticatedApi } from '../shared/http';
 import { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import { membershipView } from '../features/premium/membership';
@@ -14,25 +13,23 @@ import {
   createAuthenticatedGet,
   portalSession,
 } from '../features/sign-in/session';
-import { portalKeeper } from '../features/sign-in/sessionKeeper';
+import {
+  portalKeeper,
+  portalRequest as request,
+} from '../features/sign-in/sessionKeeper';
 import { createBookingService } from '../features/trips/services/bookingService';
 import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
+import type { PortalPages } from './App';
 import { browserHref, navigate, subscribeToNavigation } from './navigation';
 
-const request = authenticatedApi(
-  portalSession,
-  undefined,
-  10000,
-  portalKeeper.refresh,
-);
 const suggestionSource = createInboxSource(request);
 const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
 const bookings = createBookingService(get);
 const restore = () => void portalKeeper.restore();
 
 /** Connects the in-memory session to the portal shell and restores it after a page load. */
-export function PortalRoot() {
+export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
   const session = useSyncExternalStore(
     portalSession.subscribe,
     portalSession.getSession,
@@ -100,6 +97,11 @@ export function PortalRoot() {
   }, [session, href]);
 
   return (
-    <CustomerPortal session={login} retrySession={restore} signOut={signOut} />
+    <CustomerPortal
+      pages={pages}
+      session={login}
+      retrySession={restore}
+      signOut={signOut}
+    />
   );
 }

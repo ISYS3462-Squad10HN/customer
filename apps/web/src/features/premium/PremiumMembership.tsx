@@ -37,6 +37,8 @@ const paymentMessages: Record<CheckoutState, string> = {
 
 const failedCheckouts: ReadonlySet<CheckoutState> = new Set([
   'declined',
+  'expired-card',
+  'insufficient-funds',
   'unavailable',
   'storage-error',
 ]);

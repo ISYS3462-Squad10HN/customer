@@ -2,7 +2,9 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { navigate } from '../../app/navigation';
 import { CommercePortal } from './CommercePortal';
+import { portalSession } from '../sign-in/session';
 import { bankCheck, mountCard, type Card } from './stripeCard';
 
 vi.mock('./stripeCard', () => ({ mountCard: vi.fn(), bankCheck: vi.fn() }));
@@ -101,14 +103,19 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
   vi.stubGlobal('fetch', request);
+  // Signed in as Identity would leave it: the token lives in memory only.
+  portalSession.signIn({
+    accessToken: 'token-guest-a',
+    expiresInSeconds: 3600,
+    customerId: 'guest-a',
+    role: 'CUSTOMER',
+  });
   card.token.mockReset().mockResolvedValue('ctoken_card1');
   card.challenge.mockReset().mockResolvedValue();
   card.destroy.mockReset();
   vi.mocked(mountCard).mockReset().mockResolvedValue(card);
   vi.mocked(bankCheck).mockReset().mockResolvedValue();
   routes = {
-    '/api/demo/session': () =>
-      json({ customerId: 'guest-a', name: 'Avery', sessionKey: 'first' }),
     '/api/payments/config': () => json({ publishableKey: 'pk_test_room' }),
     '/api/booking-quotes': () => json(quote),
     '/api/bookings': () => json(receipt, 202),
@@ -139,6 +146,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  portalSession.signOut();
   sessionStorage.clear();
   localStorage.clear();
   vi.useRealTimers();
@@ -197,6 +205,43 @@ test('a card the form rejects is explained and nothing is sent', async () => {
     'Your card number is incomplete.',
   );
   expect(calls('bookings')).toHaveLength(0);
+});
+
+test('leaving checkout before tokenization finishes saves no attempt and sends no booking', async () => {
+  let finish!: (token: string) => void;
+  card.token.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await acceptQuote();
+  await click('Pay');
+  expect(card.token).toHaveBeenCalledOnce();
+  await act(async () => navigate('/account/premium'));
+  await act(async () => finish('ctoken_late'));
+  expect(sessionStorage.length).toBe(0);
+  expect(calls('bookings')).toHaveLength(0);
+  expect(location.pathname).toBe('/account/premium');
+});
+
+test('finishing a bank check after leaving checkout preserves the route and original attempt', async () => {
+  let finish!: () => void;
+  card.challenge.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'challenge' });
+  await acceptQuote();
+  await click('Pay');
+  expect(card.challenge).toHaveBeenCalledOnce();
+  await act(async () => navigate('/account/premium'));
+  await act(async () => finish());
+  expect(location.pathname).toBe('/account/premium');
+  expect(Object.values(sessionStorage)).toEqual([quoteId]);
+  expect(calls('bookings')).toHaveLength(1);
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(0);
 });
 
 test('the card form failing to load offers a retry and charges nothing', async () => {

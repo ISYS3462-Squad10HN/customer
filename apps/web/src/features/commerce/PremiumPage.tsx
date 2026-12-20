@@ -15,8 +15,7 @@ import { bankCheck, type Card } from './stripeCard';
 import { useCommerce, useOnline } from './session';
 
 export function PremiumPage(props: PortalPageProps) {
-  const storageKey =
-    'roomscanner:demo:premium:' + useCommerce()!.login.customerId;
+  const storageKey = 'roomscanner:demo:premium:' + useCommerce()!.customerId;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     // Discard stale requests and verify the payment again when another tab changes attempts.
