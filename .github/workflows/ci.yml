@@ -53,7 +53,7 @@ jobs:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
       - name: Test change routing and required check
-        run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
+        run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs verification/discovery-latency.test.mjs
       - name: Verify the VM deployment rejects untrusted releases
         run: bash scripts/release/deploy.test.sh
       - name: Calculate an affected-component plan
