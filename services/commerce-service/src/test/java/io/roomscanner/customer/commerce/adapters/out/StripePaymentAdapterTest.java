@@ -48,8 +48,14 @@ class StripePaymentAdapterTest {
             var route = method + " " + path;
             var query = exchange.getRequestURI().getQuery();
             // A later page of a Stripe list is the same route with a cursor.
-            var nextPage = query != null && query.contains("starting_after") ? replies.get(route + "?next") : null;
-            var reply = nextPage != null ? nextPage : replies.getOrDefault(route, new String[] {"404", "{}"});
+            var nextPage =
+                query != null && query.contains("starting_after")
+                    ? replies.get(route + "?next")
+                    : null;
+            var reply =
+                nextPage != null
+                    ? nextPage
+                    : replies.getOrDefault(route, new String[] {"404", "{}"});
             var bytes = reply[1].getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(Integer.parseInt(reply[0]), bytes.length);
@@ -175,7 +181,9 @@ class StripePaymentAdapterTest {
         "GET /v1/payment_intents/pi_3ds",
         200,
         intent("pi_3ds", "requires_action", attempt)
-            .replace("\"object\":\"payment_intent\"", "\"object\":\"payment_intent\",\"client_secret\":\"pi_3ds_secret_x\""));
+            .replace(
+                "\"object\":\"payment_intent\"",
+                "\"object\":\"payment_intent\",\"client_secret\":\"pi_3ds_secret_x\""));
     reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "succeeded", attempt));
 
     assertThat(adapter.nextActionSecret(attempt, "pi_3ds")).contains("pi_3ds_secret_x");
@@ -188,7 +196,9 @@ class StripePaymentAdapterTest {
         "GET /v1/payment_intents/pi_3ds",
         200,
         intent("pi_3ds", "requires_action", UUID.randomUUID())
-            .replace("\"object\":\"payment_intent\"", "\"object\":\"payment_intent\",\"client_secret\":\"pi_3ds_secret_x\""));
+            .replace(
+                "\"object\":\"payment_intent\"",
+                "\"object\":\"payment_intent\",\"client_secret\":\"pi_3ds_secret_x\""));
 
     assertThatThrownBy(() -> adapter.nextActionSecret(attempt, "pi_3ds"))
         .isInstanceOf(IllegalStateException.class);

@@ -87,10 +87,10 @@ public class StripeWebhookController {
           || !currency.equals(capture.currency())
           || amount != capture.amountMinor())
         throw new CommerceError(409, "PAYMENT_MISMATCH", "Payment details do not match.");
-      payments.confirm(attempt, capture);
+      payments.confirmSignedWebhook(attempt, capture);
       return;
     }
-    payments.confirm(
+    payments.confirmSignedWebhook(
         attempt,
         new PaymentPort.Result(
             "SUCCESS",

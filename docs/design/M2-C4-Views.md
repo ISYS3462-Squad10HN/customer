@@ -311,6 +311,8 @@ The direct arrows to Provider Portal in the component views are logical publishe
 
 Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. For a local booking, Commerce captures the customer's payment before requesting the reservation. Local PP holds inventory while awaiting receptionist approval and authorises the release or refund. Commerce executes the authorised action, including any eligible Stripe transfer or reversal, and reports the customer refund and provider recovery outcomes separately. For a partner PMS booking, the booking owner alone collects payment and executes any customer refund. The requesting CP stores the correlation and projects the owner's status into Trips. It can relay an authorised cancellation request, but never captures, refunds, transfers or reverses funds for that partner order. `OUTCOME_UNKNOWN` remains pending. This ownership boundary is set by [PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14); [PMS Part 4 (#16)](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) merged at `bda8dc2` and defines the wire protocol and recovery. Reciprocal runtime integration is not yet verified.
 
+**Premium activation.** Commerce records a successful card response against the original attempt. Only the verified payment success webhook grants the annual entitlement. Duplicate callbacks use the inbox receipt and payment state to prevent a second activation.
+
 **Key:** The outline is the Commerce container. Kafka partner arrows represent logical exchanges through the squad broker.
 
 ```mermaid

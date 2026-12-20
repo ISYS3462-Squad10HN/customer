@@ -29,8 +29,7 @@ class ReplyCacheRedisAdapterTest {
   void storesTheReplyUnderTheCorrelationIdFor120Seconds() {
     cache.put("c-1", "{\"status\":200}");
 
-    verify(values)
-        .set("commerce:reply:c-1", "{\"status\":200}", Duration.ofSeconds(120));
+    verify(values).set("commerce:reply:c-1", "{\"status\":200}", Duration.ofSeconds(120));
     assertThat(ReplyCache.TTL).isEqualTo(Duration.ofSeconds(120));
   }
 
