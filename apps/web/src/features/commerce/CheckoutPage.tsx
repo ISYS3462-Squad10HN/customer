@@ -3,14 +3,16 @@ import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import {
   checkoutSelection,
-  roomDetailHref,
-  watchRoomSelection,
   type RoomDetailOutcome,
   type RoomSelection,
-  type Room,
 } from '../discovery/roomList';
-import { StaySummary } from '../discovery/RoomStaySummary';
-import { roomPhotos } from '../discovery/RoomGallery';
+import {
+  CheckoutProgress,
+  GuestDetails,
+  PriceSummary,
+  StayOverview,
+} from './CheckoutSummary';
+import './checkout.css';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import type { Booking } from '../trips/model/booking.types';
 import type { BookingService } from '../trips/services/bookingService';
@@ -35,6 +37,12 @@ import type { Card } from './stripeCard';
 
 const money = (q: Quote) => formatBookingMoney(q.currency, q.amountMinor);
 const orderLink = (id: string) => '/trips/' + id;
+const demoOutcomes: Record<string, string> = {
+  demo_success: 'Approved',
+  demo_decline: 'Declined',
+  demo_pending: 'Pending confirmation',
+  demo_lost: 'Lost response',
+};
 
 type QuoteRequest = {
   key: string;
@@ -144,44 +152,6 @@ export function PaymentRecovery({
 /** Outcome of checking the selected room against Discovery; undefined while checking. */
 type RoomCheck = RoomDetailOutcome['kind'] | undefined;
 
-function StayOverview({
-  selection,
-  onRoomCheck,
-}: {
-  selection: RoomSelection;
-  onRoomCheck: (outcome: RoomCheck) => void;
-}) {
-  const [room, setRoom] = useState<Room>();
-  const [name, setName] = useState<string>();
-  useEffect(
-    () =>
-      watchRoomSelection(
-        selection,
-        (state) => {
-          if (state.kind === 'detail') setRoom(state.room);
-          onRoomCheck(state.kind);
-        },
-        setName,
-      ),
-    [selection, onRoomCheck],
-  );
-  const { criteria, roomId, providerId, branchId } = selection;
-  const photo = room && roomPhotos(room)[0];
-  return (
-    <section className="stay-overview">
-      {photo && <img src={photo} alt={room.roomName} />}
-      <div>
-        <h2>{name || criteria.city}</h2>
-        <p>{room?.roomName || 'Selected room'}</p>
-        <StaySummary stay={criteria} />
-        <a href={roomDetailHref(providerId, roomId, criteria, branchId)}>
-          Review room details
-        </a>
-      </div>
-    </section>
-  );
-}
-
 export function CheckoutPage({
   href,
   customer,
@@ -194,12 +164,15 @@ export function CheckoutPage({
   // Discovery answers once per watch; a new key starts a fresh check.
   const [checkAttempt, setCheckAttempt] = useState(0);
   return (
-    <section className="rs-stay purchase-page">
-      <h1>
-        Review your <em>stay</em>
-      </h1>
+    <section className="rs-stay purchase-page stay-checkout">
+      <header className="checkout-heading">
+        <h1>
+          Review your <em>stay</em>
+        </h1>
+        {selection && <CheckoutProgress />}
+      </header>
       {selection ? (
-        <div className="purchase-layout">
+        <div className="checkout-layout">
           <StayOverview
             key={checkAttempt}
             selection={selection}
@@ -332,6 +305,7 @@ function QuoteReview({
     (quote?: Quote, reprice = false) => {
       void run(async (signal) => {
         setAccepted(undefined);
+        setNeedsAcceptance(false);
         setMessage('');
         const saved = sessionStorage.getItem(storage);
         if (saved) {
@@ -478,62 +452,22 @@ function QuoteReview({
   }
 
   if (waitingForBranch && branchCheck) return branchCheck;
+  const mustRefresh = expired || quoteUnverified;
+  const refresh = quote && !booking && !pending && (
+    <button
+      className={mustRefresh ? 'rs-button rs-button--primary' : 'purchase-link'}
+      disabled={busy || !online}
+      type="button"
+      onClick={() => load(quote)}
+    >
+      Refresh quote
+    </button>
+  );
+
   return (
-    <section className="purchase-summary" aria-busy={busy}>
-      <h2 tabIndex={-1} ref={heading}>
-        {booking
-          ? 'Your order'
-          : pending
-            ? 'Checking your payment'
-            : previous
-              ? 'Review the new total'
-              : 'Price summary'}
-      </h2>
-      {booking ? (
-        <>
-          <p>
-            This stay has an existing order. Check its payment and booking
-            status in Trips.
-          </p>
-          <a className="rs-button rs-button--primary" href={orderLink(booking)}>
-            View order status
-          </a>
-        </>
-      ) : pending ? (
-        <>
-          <p role="status">
-            Payment may still be processing. Check this order before taking
-            another action.
-          </p>
-          <button
-            type="button"
-            className="rs-button"
-            disabled={busy || !online}
-            onClick={() => load(quote)}
-          >
-            Recover original order
-          </button>
-        </>
-      ) : quote ? (
-        <>
-          <dl className="purchase-prices">
-            {previous && (
-              <div>
-                <dt>Previous total</dt>
-                <dd>{money(previous)}</dd>
-              </div>
-            )}
-            <div>
-              <dt>Discount included</dt>
-              <dd>
-                {formatBookingMoney(quote.currency, quote.discountAmountMinor)}
-              </dd>
-            </div>
-            <div>
-              <dt>Total</dt>
-              <dd>{money(quote)}</dd>
-            </div>
-          </dl>
+    <>
+      {quote && !booking && !pending && (
+        <PriceSummary quote={quote} previous={previous} heading={heading}>
           <p role="status">
             {quoteUnverified ? (
               busy ? (
@@ -553,24 +487,49 @@ function QuoteReview({
               </>
             )}
           </p>
-          {!expired && (
+          {!mustRefresh && refresh}
+        </PriceSummary>
+      )}
+      <div className="checkout-main">
+        <GuestDetails selection={selection} />
+        <section className="purchase-summary checkout-payment" aria-busy={busy}>
+          <h2>
+            {booking
+              ? 'Your order'
+              : pending
+                ? 'Checking your payment'
+                : 'Payment'}
+          </h2>
+          {booking ? (
             <>
-              <label className="rs-choice">
-                <input
-                  ref={acceptBox}
-                  type="checkbox"
-                  checked={accepted === quote.quoteId}
-                  disabled={busy || quoteUnverified}
-                  onChange={(event) => {
-                    setNeedsAcceptance(false);
-                    setAccepted(
-                      event.target.checked ? quote.quoteId : undefined,
-                    );
-                  }}
-                />
-                {previous ? 'Accept new total' : 'I accept this total'} ·{' '}
-                {money(quote)}
-              </label>
+              <p>
+                This stay has an existing order. Check its payment and booking
+                status in Trips.
+              </p>
+              <a
+                className="rs-button rs-button--primary"
+                href={orderLink(booking)}
+              >
+                View order status
+              </a>
+            </>
+          ) : pending ? (
+            <>
+              <p role="status">
+                Payment may still be processing. Check this order before taking
+                another action.
+              </p>
+              <button
+                type="button"
+                className="rs-button"
+                disabled={busy || !online}
+                onClick={() => load(quote)}
+              >
+                Recover original order
+              </button>
+            </>
+          ) : quote && expired ? null : quote ? (
+            <>
               {publishableKey === undefined ? (
                 <PaymentOptionsStatus config={paymentConfig} />
               ) : publishableKey ? (
@@ -581,79 +540,114 @@ function QuoteReview({
                   onCard={setCard}
                 />
               ) : (
-                <label>
-                  Simulated payment
-                  <select
-                    className="rs-field"
-                    value={token}
-                    onChange={(event) => setToken(event.target.value)}
-                  >
-                    <option value="demo_success">Approved</option>
-                    <option value="demo_decline">Declined</option>
-                    <option value="demo_pending">Pending confirmation</option>
-                    <option value="demo_lost">Lost response</option>
-                  </select>
-                </label>
+                <p>Simulated payment · No real charge</p>
               )}
-              <button
-                className="rs-button rs-button--primary"
-                aria-disabled={
-                  !accepted ||
-                  busy ||
-                  !online ||
-                  quoteUnverified ||
-                  (publishableKey !== null && !card)
-                }
-                aria-describedby={
-                  needsAcceptance ? 'checkout-acceptance' : undefined
-                }
-                type="button"
-                onClick={submit}
-              >
-                Pay {money(quote)}
-              </button>
+              <details className="checkout-demo">
+                <summary>
+                  Demo options
+                  {publishableKey === null && ` · ${demoOutcomes[token]}`}
+                </summary>
+                {publishableKey === null && (
+                  <label>
+                    Payment outcome
+                    <select
+                      className="rs-field"
+                      value={token}
+                      onChange={(event) => setToken(event.target.value)}
+                    >
+                      {Object.entries(demoOutcomes).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  className="purchase-link"
+                  type="button"
+                  disabled={busy || !online || quoteUnverified}
+                  onClick={() => load(quote, true)}
+                >
+                  Simulate price change
+                </button>
+              </details>
+              <div className="checkout-terms">
+                <strong>Booking and cancellation</strong>
+                <p>
+                  Payment does not guarantee confirmation. The hotel must
+                  approve your stay. Check Trips for cancellation options.
+                </p>
+              </div>
+              <label className="rs-choice">
+                <input
+                  ref={acceptBox}
+                  type="checkbox"
+                  checked={accepted === quote.quoteId}
+                  disabled={busy || quoteUnverified}
+                  aria-invalid={needsAcceptance || undefined}
+                  aria-describedby={
+                    needsAcceptance ? 'checkout-acceptance' : undefined
+                  }
+                  onChange={(event) => {
+                    setNeedsAcceptance(false);
+                    setAccepted(
+                      event.target.checked ? quote.quoteId : undefined,
+                    );
+                  }}
+                />
+                {previous ? 'Accept new total' : 'I accept this total'} ·{' '}
+                {money(quote)}
+              </label>
               {needsAcceptance && (
                 <p id="checkout-acceptance" role="alert">
                   Tick the box to accept the total, then pay.
                 </p>
               )}
+              {!online && (
+                <p role="status">You’re offline. Reconnect before paying.</p>
+              )}
+              <div className="checkout-submit">
+                <button
+                  className="rs-button rs-button--primary"
+                  aria-disabled={
+                    accepted !== quote.quoteId ||
+                    busy ||
+                    !online ||
+                    quoteUnverified ||
+                    (publishableKey !== null && !card)
+                  }
+                  aria-describedby={
+                    needsAcceptance ? 'checkout-acceptance' : undefined
+                  }
+                  type="button"
+                  onClick={submit}
+                >
+                  Pay {money(quote)}
+                </button>
+              </div>
             </>
-          )}
-          <div className="purchase-actions">
+          ) : busy ? (
+            <p role="status">Checking availability and price…</p>
+          ) : !online ? (
+            <p role="status">
+              You’re offline. Reconnect to see the latest price.
+            </p>
+          ) : (
             <button
               className="rs-button"
-              disabled={busy || !online}
               type="button"
-              onClick={() => load(quote)}
+              disabled={!online}
+              onClick={() => load()}
             >
-              Refresh quote
+              Retry quote
             </button>
-            <button
-              className="purchase-link"
-              type="button"
-              disabled={busy || !online || quoteUnverified}
-              onClick={() => load(quote, true)}
-            >
-              Simulate price change
-            </button>
-          </div>
-        </>
-      ) : busy ? (
-        <p role="status">Checking availability and price…</p>
-      ) : !online ? (
-        <p role="status">You’re offline. Reconnect to see the latest price.</p>
-      ) : (
-        <button
-          className="rs-button"
-          type="button"
-          disabled={!online}
-          onClick={() => load()}
-        >
-          Retry quote
-        </button>
-      )}
-      {message && <p role="alert">{message}</p>}
-      {error && <p role="alert">{error}</p>}
-    </section>
+          )}
+          {message && !pending && !booking && <p role="alert">{message}</p>}
+          {error && <p role="alert">{error}</p>}
+          {mustRefresh && refresh}
+        </section>
+      </div>
+    </>
   );
 }

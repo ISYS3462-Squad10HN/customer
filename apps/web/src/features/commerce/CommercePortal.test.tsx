@@ -438,6 +438,7 @@ test.each(['same-page retry', 'reload'])(
     expect(new Headers(refresh.headers).get('X-Demo-Reprice')).toBe('true');
     expect(new Headers(refresh.headers).get('Idempotency-Key')).toBeTruthy();
     expect(host.textContent).toContain('Connection interrupted');
+    expect(button('Refresh quote').closest('.checkout-payment')).not.toBeNull();
     expect(
       host.querySelector<HTMLInputElement>('[type=checkbox]')?.disabled,
     ).toBe(true);
@@ -499,6 +500,7 @@ test('a dropped 202 recovers the same booking even if Discovery is down on reloa
   expect(host.textContent).toContain('Payment may still be processing');
   expect(host.textContent).not.toContain('Your order');
   expect(host.querySelector('select')).toBeNull();
+  expect(host.textContent).toContain('2 adults');
   expect(Object.values(sessionStorage)).toEqual([quoteId]);
 
   act(() => root.unmount());
@@ -643,6 +645,7 @@ test('an expired quote clears acceptance, and a verified decline can be reviewed
   await act(async () => vi.advanceTimersByTimeAsync(600000));
   expect(host.textContent).toContain('expired');
   expect(host.querySelector('[type=checkbox]')).toBeNull();
+  expect(button('Refresh quote').closest('.checkout-payment')).not.toBeNull();
   request.mockResolvedValueOnce(
     json({
       ...quote,
@@ -668,6 +671,9 @@ test('an expired quote clears acceptance, and a verified decline can be reviewed
   );
   await click('Pay');
   expect(host.textContent).toContain('Declined by test processor');
+  expect(host.querySelector('.checkout-demo summary')?.textContent).toContain(
+    'Declined',
+  );
   expect(sessionStorage.length).toBe(0);
   expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
 });
@@ -1035,6 +1041,51 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
   await click('Check the room again');
   expect(host.textContent).toContain('Double');
   expect(host.querySelector('[type=checkbox]')).not.toBeNull();
+});
+
+test('one-page checkout shows stay, quoted savings and payment in reading order without collecting identity again', async () => {
+  await mount(checkout);
+  const page = host.querySelector('.stay-checkout')!;
+  expect(page.querySelector('[aria-current="step"]')?.textContent).toContain(
+    'Payment',
+  );
+  const selection = page.querySelector('[aria-label="Your selection"]')!;
+  expect(selection.textContent).toContain('Check-in');
+  expect(selection.textContent).toContain('Check-out');
+  expect(selection.textContent).toContain('3 nights');
+  expect(selection.querySelectorAll('time')).toHaveLength(2);
+  const price = page.querySelector('[aria-label="Price summary"]')!;
+  expect(price.textContent).toMatch(/USD\s269\.50.*−USD\s10\.00.*USD\s259\.50/);
+  expect(page.textContent).toContain('2 adults');
+  expect(page.textContent).toContain('Payment does not guarantee confirmation');
+  expect(page.textContent).not.toContain('guest-a');
+  expect(page.querySelector('input:not([type=checkbox])')).toBeNull();
+  expect(button('Pay').textContent).toMatch(/Pay USD\s259\.50/);
+  expect(button('Simulate price change').closest('details')?.open).toBe(false);
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('one night in KRW keeps the quoted whole amount and omits a zero discount', async () => {
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url === '/api/booking-quotes'
+      ? json({
+          ...quote,
+          currency: 'KRW',
+          amountMinor: 129000,
+          discountAmountMinor: 0,
+        })
+      : base(url, init),
+  );
+  await mount(
+    checkout.replace('2027-01-15', '2027-01-13').replace('JP-TYO', 'KR-SEL'),
+  );
+  expect(host.textContent).toContain('1 night');
+  expect(host.textContent).not.toContain('1 nights');
+  expect(
+    host.querySelector('[aria-label="Price summary"]')?.textContent,
+  ).not.toContain('Discount');
+  expect(button('Pay').textContent).toMatch(/Pay KRW\s129,000$/);
 });
 
 test('paying before accepting the total says what is missing and sends nothing', async () => {
