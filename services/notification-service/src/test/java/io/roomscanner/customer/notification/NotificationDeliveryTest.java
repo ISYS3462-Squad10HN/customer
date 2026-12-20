@@ -41,7 +41,8 @@ class NotificationDeliveryTest {
         new DriverManagerDataSource(
             "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
     new ResourceDatabasePopulator(
-            new ClassPathResource("db/migration/V1__notification_delivery.sql"))
+            new ClassPathResource("db/migration/V1__notification_delivery.sql"),
+            new ClassPathResource("db/migration/V2__recipient_order.sql"))
         .execute(source);
     db = new JdbcTemplate(source);
     store =

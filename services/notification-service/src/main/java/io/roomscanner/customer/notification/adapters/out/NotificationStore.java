@@ -4,8 +4,10 @@ import io.roomscanner.customer.notification.application.Delivery.*;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.*;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** One append commits both the inbox entry and the mail task. No cross-service reads. */
@@ -13,12 +15,16 @@ public final class NotificationStore {
   private final JdbcTemplate db;
   private final Clock clock;
   private final Eligibility eligibility;
+  private final TransactionTemplate transaction;
   private final JsonMapper mapper = JsonMapper.builder().build();
 
   public NotificationStore(JdbcTemplate db, Clock clock, Eligibility eligibility) {
     this.db = db;
     this.clock = clock;
     this.eligibility = eligibility;
+    transaction =
+        new TransactionTemplate(
+            new DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource())));
   }
 
   private boolean allowed(Intent intent) {
@@ -37,35 +43,47 @@ public final class NotificationStore {
 
   public Optional<UUID> accept(Intent intent) {
     if (!allowed(intent)) return Optional.empty();
+    return transaction.execute(status -> append(intent));
+  }
+
+  private Optional<UUID> append(Intent intent) {
+    // A sequence can advance before its transaction commits. Serialize only this recipient,
+    // including the first concurrent delivery, before allocating a new sequence number.
+    db.update(
+        "INSERT INTO notification_recipient_lock(recipient) VALUES (?) ON CONFLICT DO NOTHING",
+        intent.recipient());
+    db.queryForObject(
+        "SELECT recipient FROM notification_recipient_lock WHERE recipient=? FOR UPDATE",
+        UUID.class,
+        intent.recipient());
+    var existing =
+        db.query(
+            "SELECT notification_id,payload FROM notification_delivery WHERE recipient=? AND"
+                + " intent_id=?",
+            (rs, row) -> {
+              if (!mapper.readValue(rs.getString("payload"), Intent.class).equals(intent))
+                throw new IllegalArgumentException("Conflicting replay");
+              return rs.getObject("notification_id", UUID.class);
+            },
+            intent.recipient(),
+            intent.intentId());
+    if (!existing.isEmpty()) return Optional.of(existing.getFirst());
     UUID id = UUID.randomUUID();
     var now = Timestamp.from(clock.instant());
-    try {
-      db.update(
-          "INSERT INTO"
-              + " notification_delivery(notification_id,recipient,intent_id,kind,payload,created_at,in_inbox,mail_state,retry_at)"
-              + " VALUES(?,?,?,?,?,?,?,?,?)",
-          id,
-          intent.recipient(),
-          intent.intentId(),
-          intent.kind().name(),
-          mapper.writeValueAsString(intent),
-          now,
-          intent.kind().inbox,
-          intent.needsMail() ? "PENDING" : "NONE",
-          intent.needsMail() ? now : null);
-      return Optional.of(id);
-    } catch (DuplicateKeyException duplicate) {
-      return db.queryForObject(
-          "SELECT notification_id,payload FROM notification_delivery WHERE recipient=? AND"
-              + " intent_id=?",
-          (rs, row) -> {
-            if (!mapper.readValue(rs.getString("payload"), Intent.class).equals(intent))
-              throw new IllegalArgumentException("Conflicting replay");
-            return Optional.of(rs.getObject("notification_id", UUID.class));
-          },
-          intent.recipient(),
-          intent.intentId());
-    }
+    db.update(
+        "INSERT INTO"
+            + " notification_delivery(notification_id,recipient,intent_id,kind,payload,created_at,in_inbox,mail_state,retry_at)"
+            + " VALUES(?,?,?,?,?,?,?,?,?)",
+        id,
+        intent.recipient(),
+        intent.intentId(),
+        intent.kind().name(),
+        mapper.writeValueAsString(intent),
+        now,
+        intent.kind().inbox,
+        intent.needsMail() ? "PENDING" : "NONE",
+        intent.needsMail() ? now : null);
+    return Optional.of(id);
   }
 
   public Page inbox(UUID recipient, UUID cursor, int limit) {
@@ -163,18 +181,34 @@ public final class NotificationStore {
             UUID.class,
             Timestamp.from(now));
     for (var id : ids) {
+      // Named generated columns give PostgreSQL UPDATE ... RETURNING in the claim itself.
+      var claim = new GeneratedKeyHolder();
       if (db.update(
-              "UPDATE notification_delivery SET attempts=attempts+1,retry_at=? WHERE"
-                  + " notification_id=? AND mail_state='PENDING' AND retry_at<=?",
-              Timestamp.from(now.plusSeconds(120)),
-              id,
-              Timestamp.from(now))
+              connection -> {
+                var statement =
+                    connection.prepareStatement(
+                        "UPDATE notification_delivery SET attempts=attempts+1,retry_at=? WHERE"
+                            + " notification_id=? AND mail_state='PENDING' AND retry_at<=?",
+                        new String[] {"payload", "attempts", "retry_at"});
+                var start = clock.instant();
+                statement.setTimestamp(1, Timestamp.from(start.plusSeconds(120)));
+                statement.setObject(2, id);
+                statement.setTimestamp(3, Timestamp.from(start));
+                return statement;
+              },
+              claim)
           != 1) continue;
-      var row =
-          db.queryForMap(
-              "SELECT payload,attempts FROM notification_delivery WHERE notification_id=?", id);
+      var row = Objects.requireNonNull(claim.getKeys());
       var i = mapper.readValue((String) row.get("payload"), Intent.class);
       int attempt = (Integer) row.get("attempts");
+      if (!Boolean.TRUE.equals(
+          db.queryForObject(
+              "SELECT EXISTS(SELECT 1 FROM notification_delivery WHERE notification_id=? AND"
+                  + " attempts=? AND mail_state='PENDING' AND retry_at>?)",
+              Boolean.class,
+              id,
+              attempt,
+              Timestamp.from(clock.instant())))) continue;
       MailResult result = MailResult.FAILED;
       if (attempt <= 3) {
         try {
@@ -189,11 +223,12 @@ public final class NotificationStore {
       String state = again ? "PENDING" : result == MailResult.ACCEPTED ? "ACCEPTED" : "FAILED";
       db.update(
           "UPDATE notification_delivery SET mail_state=?,retry_at=? WHERE notification_id=? AND"
-              + " attempts=?",
+              + " attempts=? AND mail_state='PENDING' AND retry_at>?",
           state,
           again ? Timestamp.from(clock.instant().plusSeconds(30L * attempt)) : null,
           id,
-          attempt);
+          attempt,
+          Timestamp.from(clock.instant()));
     }
   }
 }

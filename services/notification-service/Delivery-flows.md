@@ -24,6 +24,12 @@ Login, SSO, favourites, checkout declines and payment retries use inline status.
 - The gateway must verify routing and strip the API prefix. GET /api/notifications reads a recipient-scoped page. GET /api/notifications/stream carries only an ID and type. The client refreshes the authorised list on a hint or reconnect. Last-Event-ID is scoped to that customer. An unknown position restarts from a fresh snapshot. No customer ID is trusted from a query parameter.
 - Wire verified Sessions, current Eligibility and the private Relay before enabling notification.delivery.enabled, notification.inbox.enabled or notification.mail.enabled. Disable the corresponding switches to roll back. Retain rows for replay and stop the previous sender before cutover.
 
+## Concurrent delivery
+
+Apply V1 and V2 in order while delivery is disabled. V2 adds a lock row for each recipient on their first write. All writers must use the updated store before enabling delivery. A write takes that recipient's row lock before allocating a sequence number and holds it through commit. An open stream and a reconnect can therefore advance past a committed row without skipping a slower write for the same customer. Keep lock rows for as long as writers can target the recipient. On rollback stop writers before reverting the application and leave both tables in place.
+
+Each mail claim returns its own payload and attempt number in the same update. A worker checks that the lease is still current before calling the relay. A late result can only change its own pending, unexpired attempt. The relay still needs the stable intent key because a lease can expire during an external send.
+
 ## Database and HTTP verification
 
 NotificationPostgresTest runs the migration in a unique schema on PostgreSQL 17. It starts the service on a random loopback port. The test submits concurrent copies of one confirmation, races two mail workers, reads the Inbox over HTTP, checks pagination and account isolation, and verifies cancellation hints on a new connection and on reconnect. The test supplies the session, eligibility and relay adapters. The enabled service checks for the expected table columns at startup.

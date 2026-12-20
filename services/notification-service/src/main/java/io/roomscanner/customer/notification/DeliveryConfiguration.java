@@ -18,6 +18,7 @@ class DeliveryConfiguration {
   @Bean
   NotificationStore notificationStore(JdbcTemplate jdbc, Eligibility eligibility) {
     // Do not start a consumer or a worker against an unmigrated database.
+    jdbc.execute("SELECT recipient FROM notification_recipient_lock WHERE false");
     jdbc.execute(
         "SELECT"
             + " seq,notification_id,recipient,intent_id,kind,payload,created_at,in_inbox,is_read,mail_state,attempts,retry_at"

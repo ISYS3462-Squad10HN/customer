@@ -62,7 +62,8 @@ class NotificationPostgresTest {
       new JdbcTemplate(source).execute("CREATE SCHEMA " + SCHEMA);
       source.setUrl(url + "?currentSchema=" + SCHEMA);
       new ResourceDatabasePopulator(
-              new ClassPathResource("db/migration/V1__notification_delivery.sql"))
+              new ClassPathResource("db/migration/V1__notification_delivery.sql"),
+              new ClassPathResource("db/migration/V2__recipient_order.sql"))
           .execute(source);
       return source;
     }
@@ -86,6 +87,158 @@ class NotificationPostgresTest {
             };
         return () -> owner;
       };
+    }
+  }
+
+  @Test
+  void resumedWorkerCannotBorrowTheNextAttemptOrUndoAcceptance() {
+    var now =
+        java.time.Clock.fixed(
+            java.time.Instant.parse("2030-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
+    var first = new NotificationStore(jdbc, now, (u, e) -> false);
+    var second =
+        new NotificationStore(
+            jdbc, java.time.Clock.offset(now, Duration.ofSeconds(121)), (u, e) -> false);
+    var key = UUID.randomUUID();
+    var id =
+        first
+            .accept(
+                new Intent(
+                    UUID.randomUUID(),
+                    key,
+                    Kind.BOOKING_CONFIRMED,
+                    UUID.randomUUID(),
+                    null,
+                    List.of()))
+            .orElseThrow();
+    var sends = new AtomicInteger();
+    // Suspend A exactly after its UPDATE commits and before it examines the returned values.
+    var paused =
+        new JdbcTemplate(Objects.requireNonNull(jdbc.getDataSource())) {
+          @Override
+          public int update(
+              org.springframework.jdbc.core.PreparedStatementCreator sql,
+              org.springframework.jdbc.support.KeyHolder keys) {
+            int result = super.update(sql, keys);
+            second.deliverDue(
+                (u, k, t, b) -> {
+                  assertThat(k).isEqualTo(key);
+                  sends.incrementAndGet();
+                  return MailResult.ACCEPTED;
+                });
+            return result;
+          }
+        };
+    new NotificationStore(paused, now, (u, e) -> false)
+        .deliverDue(
+            (u, k, t, b) -> {
+              sends.incrementAndGet();
+              return MailResult.RETRY;
+            });
+    assertThat(sends.get()).isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT attempts FROM notification_delivery WHERE notification_id=?",
+                Integer.class,
+                id))
+        .isEqualTo(2);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT mail_state FROM notification_delivery WHERE notification_id=?",
+                String.class,
+                id))
+        .isEqualTo("ACCEPTED");
+  }
+
+  @Test
+  void delayedRelayResultCannotReopenAnAcceptedMessage() {
+    var now =
+        java.time.Clock.fixed(
+            java.time.Instant.parse("2030-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
+    var a = new NotificationStore(jdbc, now, (u, e) -> false);
+    var b =
+        new NotificationStore(
+            jdbc, java.time.Clock.offset(now, Duration.ofSeconds(121)), (u, e) -> false);
+    var id =
+        a.accept(
+                new Intent(
+                    UUID.randomUUID(), UUID.randomUUID(), Kind.ACTIVATION, null, null, List.of()))
+            .orElseThrow();
+    a.deliverDue(
+        (user, key, kind, booking) -> {
+          b.deliverDue(
+              (u, k, t, order) -> {
+                assertThat(k).isEqualTo(key);
+                return MailResult.ACCEPTED;
+              });
+          return MailResult.RETRY;
+        });
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT mail_state FROM notification_delivery WHERE notification_id=?",
+                String.class,
+                id))
+        .isEqualTo("ACCEPTED");
+  }
+
+  private Intent cancellation(UUID user) {
+    return new Intent(
+        user, UUID.randomUUID(), Kind.BOOKING_CANCELLED, UUID.randomUUID(), null, List.of());
+  }
+
+  @Test
+  void uncommittedWriteCannotBeOvertakenOnLivePollOrLastEventIdReplay() throws Exception {
+    var recipient = UUID.randomUUID();
+    var baseline = store.accept(cancellation(recipient)).orElseThrow();
+    long cursor = store.position(recipient, baseline);
+    var tx =
+        new org.springframework.transaction.support.TransactionTemplate(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                Objects.requireNonNull(jdbc.getDataSource())));
+    var pending = new CompletableFuture<UUID>();
+    var pid = new CompletableFuture<Integer>();
+    var release = new CompletableFuture<Void>();
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var writer =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        pid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        pending.complete(store.accept(cancellation(recipient)).orElseThrow());
+                        release.orTimeout(20, TimeUnit.SECONDS).join();
+                      }));
+      Future<UUID> following;
+      UUID first;
+      var live = new ArrayList<Hint>();
+      try {
+        first = pending.get(8, TimeUnit.SECONDS);
+        following = pool.submit(() -> store.accept(cancellation(recipient)).orElseThrow());
+        // Observe a real wait on the first transaction instead of assuming a thread schedule.
+        org.awaitility.Awaitility.await()
+            .atMost(Duration.ofSeconds(8))
+            .until(
+                () ->
+                    Boolean.TRUE.equals(
+                        jdbc.queryForObject(
+                            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE ? ="
+                                + " ANY(pg_blocking_pids(pid)))",
+                            Boolean.class,
+                            pid.join())));
+        assertThat(store.push(recipient, cursor, live::add)).isEqualTo(cursor);
+        assertThat(live).isEmpty();
+        assertThat(store.accept(cancellation(UUID.randomUUID()))).isPresent();
+      } finally {
+        release.complete(null);
+      }
+      writer.get(8, TimeUnit.SECONDS);
+      UUID second = following.get(8, TimeUnit.SECONDS);
+      long last = store.push(recipient, cursor, live::add);
+      store.push(recipient, last, live::add);
+      assertThat(live).extracting(Hint::notificationId).containsExactly(first, second);
+      var replay = new ArrayList<Hint>();
+      store.push(recipient, store.position(recipient, first), replay::add);
+      assertThat(replay).extracting(Hint::notificationId).containsExactly(second);
     }
   }
 
