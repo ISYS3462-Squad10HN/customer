@@ -1,9 +1,24 @@
-# Public catalogue fixture and the local Commerce session boundary only.
+# Public catalogue fixture, Identity sessions and the signed-in Commerce boundary only.
+roomscanner:
+  gateway:
+    # Same base64 32-byte key as identity-service roomscanner.identity.session.access-key.
+    access-key: ${ROOMSCANNER_IDENTITY_ACCESS_KEY:}
 spring:
+  data:
+    redis:
+      # Read-only ACL user on the Identity session Redis: EXISTS on identity:revoked:* only.
+      host: ${IDENTITY_REDIS_HOST:redis-identity}
+      username: ${IDENTITY_REDIS_USER:gateway}
+      password: ${GATEWAY_REDIS_PASSWORD:}
+      timeout: 1s
+      connect-timeout: 1s
   cloud:
     gateway:
       server:
         webflux:
+          default-filters:
+            - RemoveRequestHeader=X-Commerce-Gateway
+            - RemoveRequestHeader=X-Customer-Id
           routes:
             - id: demo-catalogue
               uri: http://discovery-service:8082
@@ -12,12 +27,30 @@ spring:
                 - Method=GET
               filters:
                 - StripPrefix=1
+            - id: demo-identity-sessions
+              uri: lb://identity-service
+              predicates:
+                - Path=/api/auth/sessions,/api/auth/sessions/current,/api/auth/tokens/refresh
+                - Method=POST,DELETE
+              filters:
+                - StripPrefix=1
+                - RequestSize=16KB
+            # Stripe authenticates with its signature, checked by Commerce; no customer session.
+            - id: demo-commerce-webhook
+              uri: lb://commerce-service
+              predicates:
+                - Path=/api/webhooks/payments/stripe
+                - Method=POST
+              filters:
+                - StripPrefix=1
+                - RequestSize=64KB
             - id: demo-commerce
               uri: lb://commerce-service
               predicates:
-                - Path=/api/demo/**,/api/booking-quotes,/api/bookings,/api/bookings/**,/api/memberships/**,/api/payments/*,/api/payments/*/card,/api/payments/*/next-action,/api/payments/*/verify,/api/webhooks/payments/stripe
+                - Path=/api/demo/**,/api/booking-quotes,/api/bookings,/api/bookings/**,/api/memberships/**,/api/payments/*,/api/payments/*/card,/api/payments/*/next-action,/api/payments/*/verify
                 - Method=GET,POST
               filters:
                 - StripPrefix=1
-                - RemoveRequestHeader=X-Customer-Id
+                - IdentitySession
+                - SetRequestHeader=X-Commerce-Gateway, ${GATEWAY_COMMERCE_SECRET}
                 - RequestSize=64KB

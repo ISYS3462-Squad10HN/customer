@@ -24,6 +24,11 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
 management:
+  health:
+    redis:
+      # Redis only serves the revocation check; its outage answers 503 on protected routes
+      # and must not take the public routes out of rotation.
+      enabled: false
   endpoints:
     web:
       exposure:
