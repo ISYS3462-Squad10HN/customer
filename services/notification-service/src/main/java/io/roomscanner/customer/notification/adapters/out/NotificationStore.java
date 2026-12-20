@@ -51,8 +51,8 @@ public final class NotificationStore {
           mapper.writeValueAsString(intent),
           now,
           intent.kind().inbox,
-          intent.kind().mail ? "PENDING" : "NONE",
-          intent.kind().mail ? now : null);
+          intent.needsMail() ? "PENDING" : "NONE",
+          intent.needsMail() ? now : null);
       return Optional.of(id);
     } catch (DuplicateKeyException duplicate) {
       return db.queryForObject(

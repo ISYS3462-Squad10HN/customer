@@ -17,6 +17,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 class DeliveryConfiguration {
   @Bean
   NotificationStore notificationStore(JdbcTemplate jdbc, Eligibility eligibility) {
+    // Do not start a consumer or a worker against an unmigrated database.
+    jdbc.execute(
+        "SELECT"
+            + " seq,notification_id,recipient,intent_id,kind,payload,created_at,in_inbox,is_read,mail_state,attempts,retry_at"
+            + " FROM notification_delivery WHERE false");
     return new NotificationStore(jdbc, Clock.systemUTC(), eligibility);
   }
 

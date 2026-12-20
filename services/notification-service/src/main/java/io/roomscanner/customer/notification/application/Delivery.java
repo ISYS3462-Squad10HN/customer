@@ -16,7 +16,7 @@ public final class Delivery {
     BOOKING_CONFIRMED(true, true, "Your booking is confirmed"),
     BOOKING_CANCELLED(true, false, "Your booking was cancelled"),
     REFUND_COMPLETED(true, false, "Your refund is complete"),
-    MEMBERSHIP_EXPIRED(true, true, "Your Premium membership has expired"),
+    MEMBERSHIP_EXPIRED(true, false, "Your Premium membership has expired"),
     EVENT_ROOMS_SUGGESTED(true, false, "Stays near your saved event");
     public final boolean inbox, mail;
     public final String title;
@@ -74,8 +74,28 @@ public final class Delivery {
       Kind kind,
       UUID bookingId,
       Event event,
-      List<Provider> topProviders) {
+      List<Provider> topProviders,
+      Boolean expiryEmailEnabled) {
+    public Intent(
+        UUID recipient,
+        UUID intentId,
+        Kind kind,
+        UUID bookingId,
+        Event event,
+        List<Provider> topProviders) {
+      this(recipient, intentId, kind, bookingId, event, topProviders, null);
+    }
+
+    /** Commerce supplies the expiry email preference. Missing consent never queues extra mail. */
+    public boolean needsMail() {
+      return kind.mail || Boolean.TRUE.equals(expiryEmailEnabled);
+    }
+
     public Intent {
+      if (expiryEmailEnabled != null && kind != Kind.MEMBERSHIP_EXPIRED)
+        throw new IllegalArgumentException("Expiry preference on unrelated notification");
+      if (kind == Kind.MEMBERSHIP_EXPIRED)
+        expiryEmailEnabled = Boolean.TRUE.equals(expiryEmailEnabled);
       Objects.requireNonNull(recipient);
       Objects.requireNonNull(intentId);
       Objects.requireNonNull(kind);

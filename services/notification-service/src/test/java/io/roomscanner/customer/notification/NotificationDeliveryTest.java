@@ -180,7 +180,7 @@ class NotificationDeliveryTest {
   @Test
   void boundedRetriesSurviveRestarts() {
     store.accept(
-        new Intent(alice, UUID.randomUUID(), Kind.MEMBERSHIP_EXPIRED, null, null, List.of()));
+        new Intent(alice, UUID.randomUUID(), Kind.MEMBERSHIP_EXPIRED, null, null, List.of(), true));
     AtomicInteger sends = new AtomicInteger();
     Relay offline =
         (u, k, t, b) -> {
@@ -259,6 +259,20 @@ class NotificationDeliveryTest {
                 .getResponse()
                 .getStatus())
         .isEqualTo(400);
+  }
+
+  @Test
+  void expiryAlwaysReachesInboxButMailRequiresAnExplicitPreference() {
+    var key = UUID.randomUUID();
+    store.accept(new Intent(alice, key, Kind.MEMBERSHIP_EXPIRED, null, null, List.of()));
+    store.accept(new Intent(alice, key, Kind.MEMBERSHIP_EXPIRED, null, null, List.of(), false));
+    var relay = mock(Relay.class);
+    store.deliverDue(relay);
+    verifyNoInteractions(relay);
+    assertThat(store.inbox(alice, null, 10).items()).hasSize(1);
+    assertThatThrownBy(
+            () -> new Intent(alice, key, Kind.BOOKING_CANCELLED, booking, null, List.of(), true))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

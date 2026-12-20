@@ -102,6 +102,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      notification-postgres:
+        # Empty image disables this service for other modules and package-only jobs.
+        image: ${{ matrix.name == 'notification-service' && matrix.verify && 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0' || '' }}
+        env:
+          POSTGRES_DB: notification_test
+          POSTGRES_USER: notification_test
+          # Disposable runner-only credentials; never a deployment secret.
+          POSTGRES_PASSWORD: ${{ format('notification-fixture-{0}-{1}', github.run_id, github.run_attempt) }}
+        ports:
+          - '127.0.0.1::5432'
+        options: >-
+          --health-cmd "pg_isready -U notification_test -d notification_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
       review-postgres:
         # Empty image disables this service for other modules and package-only jobs.
         image: ${{ matrix.name == 'review-service' && matrix.verify && 'postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0' || '' }}
@@ -241,6 +256,9 @@ jobs:
           IDENTITY_TEST_JDBC_PASSWORD: ${{ matrix.name == 'identity-service' && format('identity-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
           IDENTITY_TEST_REDIS_HOST: ${{ matrix.name == 'identity-service' && '127.0.0.1' || '' }}
           IDENTITY_TEST_REDIS_PORT: ${{ matrix.name == 'identity-service' && job.services.identity-redis.ports['6379'] || '' }}
+          NOTIFICATION_TEST_JDBC_URL: ${{ matrix.name == 'notification-service' && format('jdbc:postgresql://127.0.0.1:{0}/notification_test', job.services.notification-postgres.ports['5432']) || '' }}
+          NOTIFICATION_TEST_JDBC_USER: ${{ matrix.name == 'notification-service' && 'notification_test' || '' }}
+          NOTIFICATION_TEST_JDBC_PASSWORD: ${{ matrix.name == 'notification-service' && format('notification-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
           REVIEW_TEST_JDBC_URL: ${{ matrix.name == 'review-service' && format('jdbc:postgresql://127.0.0.1:{0}/review_test', job.services.review-postgres.ports['5432']) || '' }}
           REVIEW_TEST_JDBC_USER: ${{ matrix.name == 'review-service' && 'review_test' || '' }}
           REVIEW_TEST_JDBC_PASSWORD: ${{ matrix.name == 'review-service' && format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}

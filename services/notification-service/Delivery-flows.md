@@ -10,7 +10,7 @@ This map separates the Customer Portal SRS v1.2 triggers from extra channels pro
 | Commerce receives authoritative booking confirmation (CP-MONEY-S01, #93) | Confirmation | BOOKING_CONFIRMED, additional channel | Capture, pending, timeouts and unknown results cannot confirm a stay. |
 | Commerce receives successful cancellation (CP-MONEY-M02) | No | BOOKING_CANCELLED, including Standard customers | A request alone cannot announce success or a refund. |
 | Commerce confirms money was returned | No | REFUND_COMPLETED, additional notice | Wait for the final payment result, even after cancellation. |
-| Commerce confirms Premium expired (CP-SUB-S02, #94) | Expiry reminder when configured | MEMBERSHIP_EXPIRED, additional notice | Commerce verifies expiry and any renewal before emitting the intent. This slice accepts the configured email flow only. |
+| Commerce confirms Premium expired (CP-SUB-S02, #94) | Only with an explicit expiry email preference | MEMBERSHIP_EXPIRED, additional notice | Commerce verifies expiry and renewal before emitting the intent. A missing or disabled email preference keeps the Inbox update and queues no email. |
 | Regional Engagement releases eligible suggestions (CP-EVENT-M01–03/U01–03, #109, #111, #114) | No | EVENT_ROOMS_SUGGESTED with city Search and up to two ranked providers | The producer owns the immediate or two-month schedule. Recheck active Premium, favourite and event at acceptance, read and push. Retry unavailable checks. |
 
 Login, SSO, favourites, checkout declines and payment retries use inline status. A notification cannot charge a card, change entitlement or settle a booking.
@@ -23,6 +23,12 @@ Login, SSO, favourites, checkout declines and payment retries use inline status.
 - The gateway must verify routing and strip the API prefix. GET /api/notifications reads a recipient-scoped page. GET /api/notifications/stream carries only an ID and type. The client refreshes the authorised list on a hint or reconnect. Last-Event-ID is scoped to that customer. An unknown position restarts from a fresh snapshot. No customer ID is trusted from a query parameter.
 - Wire verified Sessions, current Eligibility and the private Relay before enabling notification.delivery.enabled, notification.inbox.enabled or notification.mail.enabled. Disable the corresponding switches to roll back. Retain rows for replay and stop the previous sender before cutover.
 
+## Database and HTTP verification
+
+NotificationPostgresTest runs the migration in a unique schema on PostgreSQL 17. It starts the service on a random loopback port. The test submits concurrent copies of one confirmation, races two mail workers, reads the Inbox over HTTP, checks pagination and account isolation, and verifies cancellation hints on a new connection and on reconnect. The test supplies the session, eligibility and relay adapters. The enabled service checks for the expected table columns at startup.
+
+The notification-service verification job supplies a disposable database. To run locally, set NOTIFICATION_TEST_JDBC_URL to jdbc:postgresql://127.0.0.1:PORT/notification_test with a numeric port and set NOTIFICATION_TEST_JDBC_USER and NOTIFICATION_TEST_JDBC_PASSWORD for a disposable role that can create schemas. Run `mvn -pl services/notification-service -am verify`. The PostgreSQL tests skip when the URL is absent. They refuse other database names and remote hosts.
+
 ## Evidence still needed
 
-Run the SQL on PostgreSQL, test a real gateway session and revocation, and confirm Kafka and the sandbox mailbox. In Seoul, favourite one event, replay the same reply, check one item and its city link, then remove the favourite. Repeat cancellation on a Standard account and reconnect after a missed update. Verify an unrelated account sees nothing. Record desktop and phone evidence. H2 and browser fixtures cannot prove partner, relay or deployment readiness.
+Test a real gateway session and revocation, and confirm Kafka and the sandbox mailbox. In Seoul, favourite one event, replay the same reply, check one item and its city link, then remove the favourite. Repeat cancellation on a Standard account and reconnect after a missed update. Verify an unrelated account sees nothing. Record desktop and phone evidence. Direct service tests cannot prove partner, relay or deployment readiness.

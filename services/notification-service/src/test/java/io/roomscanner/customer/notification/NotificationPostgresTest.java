@@ -1,0 +1,212 @@
+package io.roomscanner.customer.notification;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.roomscanner.customer.notification.adapters.in.NotificationController.Sessions;
+import io.roomscanner.customer.notification.adapters.out.NotificationStore;
+import io.roomscanner.customer.notification.application.Delivery.*;
+import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {
+      "notification.delivery.enabled=true",
+      "notification.inbox.enabled=true",
+      "spring.main.banner-mode=off"
+    })
+@EnabledIfEnvironmentVariable(named = "NOTIFICATION_TEST_JDBC_URL", matches = ".+")
+class NotificationPostgresTest {
+  private static final UUID LIVE = UUID.randomUUID();
+  private static final UUID ALICE = UUID.randomUUID(), BOB = UUID.randomUUID();
+  private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
+  @LocalServerPort int port;
+  @Autowired NotificationStore store;
+  @Autowired JdbcTemplate jdbc;
+  final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
+
+  @TestConfiguration(proxyBeanMethods = false)
+  static class Fixtures {
+    @Bean
+    DataSource testDataSource() {
+      String url = System.getenv("NOTIFICATION_TEST_JDBC_URL");
+      if (!url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/notification_test"))
+        throw new IllegalArgumentException(
+            "Use a disposable notification_test database on loopback");
+      var source =
+          new DriverManagerDataSource(
+              url,
+              System.getenv("NOTIFICATION_TEST_JDBC_USER"),
+              System.getenv("NOTIFICATION_TEST_JDBC_PASSWORD"));
+      new JdbcTemplate(source).execute("CREATE SCHEMA " + SCHEMA);
+      source.setUrl(url + "?currentSchema=" + SCHEMA);
+      new ResourceDatabasePopulator(
+              new ClassPathResource("db/migration/V1__notification_delivery.sql"))
+          .execute(source);
+      return source;
+    }
+
+    @Bean
+    Eligibility eligibility() {
+      return (recipient, event) -> false;
+    }
+
+    @Bean
+    Sessions sessions(HttpServletRequest request) {
+      return () -> {
+        var owner =
+            switch (request.getHeader("Authorization")) {
+              case "Bearer test-alice" -> ALICE;
+              case "Bearer test-live" -> LIVE;
+              case "Bearer test-bob" -> BOB;
+              case null, default -> null;
+            };
+        return () -> owner;
+      };
+    }
+  }
+
+  @AfterAll
+  static void clean(@Autowired JdbcTemplate db) {
+    db.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+  }
+
+  HttpRequest.Builder request(String path) {
+    return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/notifications" + path))
+        .timeout(Duration.ofSeconds(8));
+  }
+
+  @Test
+  void openStreamPushesNewCancellationWithoutAnotherPageRequest() throws Exception {
+    var response =
+        client.send(
+            request("/stream").header("Authorization", "Bearer test-live").build(),
+            HttpResponse.BodyHandlers.ofLines());
+    try (var lines = response.body()) {
+      assertThat(response.statusCode()).isEqualTo(200);
+      var iter = lines.iterator();
+      assertThat(iter.next()).isEqualTo(":ready");
+      UUID booking = UUID.randomUUID();
+      UUID id =
+          store
+              .accept(
+                  new Intent(
+                      LIVE, UUID.randomUUID(), Kind.BOOKING_CANCELLED, booking, null, List.of()))
+              .orElseThrow();
+      try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+        var next =
+            pool.submit(
+                () -> {
+                  while (iter.hasNext()) {
+                    String line = iter.next();
+                    if (line.startsWith("data:")) return line.substring(5);
+                  }
+                  throw new AssertionError("Stream closed without a hint");
+                });
+        try {
+          var payload = next.get(8, TimeUnit.SECONDS);
+          assertThat(JsonMapper.builder().build().readValue(payload, Hint.class))
+              .isEqualTo(new Hint(id, Kind.BOOKING_CANCELLED));
+          assertThat(payload).doesNotContain(booking.toString(), LIVE.toString(), "title");
+        } finally {
+          next.cancel(true);
+        }
+      }
+    }
+  }
+
+  @Test
+  void concurrentReplaysCreateOneEmailAndOnePrivateSnapshot() throws Exception {
+    var booking = UUID.randomUUID();
+    var intent =
+        new Intent(ALICE, UUID.randomUUID(), Kind.BOOKING_CONFIRMED, booking, null, List.of());
+    UUID id;
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var tasks = new ArrayList<Future<UUID>>();
+      for (int i = 0; i < 4; i++) tasks.add(pool.submit(() -> store.accept(intent).orElseThrow()));
+      id = tasks.getFirst().get(10, TimeUnit.SECONDS);
+      for (var result : tasks) assertThat(result.get(10, TimeUnit.SECONDS)).isEqualTo(id);
+      var count = new AtomicInteger();
+      Relay relay =
+          (u, key, kind, b) -> {
+            assertThat(u).isEqualTo(ALICE);
+            assertThat(key).isEqualTo(intent.intentId());
+            count.incrementAndGet();
+            return MailResult.ACCEPTED;
+          };
+      var first = pool.submit(() -> store.deliverDue(relay));
+      var second = pool.submit(() -> store.deliverDue(relay));
+      first.get(10, TimeUnit.SECONDS);
+      second.get(10, TimeUnit.SECONDS);
+      assertThat(count.get()).isEqualTo(1);
+    }
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT mail_state FROM notification_delivery WHERE notification_id=?",
+                String.class,
+                id))
+        .isEqualTo("ACCEPTED");
+    var string = HttpResponse.BodyHandlers.ofString();
+    assertThat(client.send(request("").build(), string).statusCode()).isEqualTo(401);
+    var bob = client.send(request("").header("Authorization", "Bearer test-bob").build(), string);
+    assertThat(bob.statusCode()).isEqualTo(200);
+    assertThat(bob.body()).contains("\"items\":[]").doesNotContain(id.toString());
+    var cancelled =
+        store
+            .accept(
+                new Intent(
+                    ALICE, UUID.randomUUID(), Kind.BOOKING_CANCELLED, booking, null, List.of()))
+            .orElseThrow();
+    var mapper = JsonMapper.builder().build();
+    var alice =
+        client.send(
+            request("?limit=1").header("Authorization", "Bearer test-alice").build(), string);
+    assertThat(alice.statusCode()).isEqualTo(200);
+    assertThat(alice.headers().firstValue("Cache-Control")).contains("no-store");
+    var page = mapper.readValue(alice.body(), Page.class);
+    assertThat(page.nextCursor()).isEqualTo(cancelled);
+    assertThat(page.items().getFirst().type()).isEqualTo(Kind.BOOKING_CANCELLED);
+    var next =
+        client.send(
+            request("?limit=1&cursor=" + page.nextCursor())
+                .header("Authorization", "Bearer test-alice")
+                .build(),
+            string);
+    assertThat(mapper.readValue(next.body(), Page.class).items())
+        .extracting(Item::notificationId)
+        .containsExactly(id);
+    var stream =
+        client.send(
+            request("/stream")
+                .header("Authorization", "Bearer test-alice")
+                .header("Last-Event-ID", id.toString())
+                .build(),
+            HttpResponse.BodyHandlers.ofLines());
+    try (var lines = stream.body()) {
+      assertThat(stream.statusCode()).isEqualTo(200);
+      String frame =
+          lines.takeWhile(s -> !s.isEmpty()).collect(java.util.stream.Collectors.joining("\n"));
+      assertThat(frame)
+          .contains("event:notification", cancelled.toString(), "BOOKING_CANCELLED")
+          .doesNotContain(ALICE.toString(), booking.toString(), id.toString());
+    }
+  }
+}
