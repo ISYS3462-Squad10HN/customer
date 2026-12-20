@@ -114,20 +114,33 @@ esac
 state_dir="$root/deployed"
 mkdir -p "$state_dir"
 record="$state_dir/$COMPONENT.json"
+if [[ "$role" == infra ]]; then
+  exec 8>"$state_dir/infra-bootstrap.lock"
+  flock -s -w 90 8
+fi
 exec 9>"$state_dir/$COMPONENT.lock"
 flock -w 90 9
 
 base=
 previous_digest=
 previous_version=
+previous_record=
+pair="$state_dir/infra-first-pair.json"
 if [[ -e "$record" || -L "$record" ]]; then
+  previous_record=$(jq -ce . "$record")
+elif [[ "$role" == infra && ( -e "$pair" || -L "$pair" ) ]]; then
+  [[ -f "$pair" && ! -L "$pair" && -O "$pair" && $(stat -c %a -- "$pair") == 600 ]]
+  case "$COMPONENT" in service-registry) pair_key=serviceRegistry ;; api-gateway) pair_key=apiGateway ;; *) exit 1 ;; esac
+  previous_record=$(jq -ce --arg k "$pair_key" 'select(.schema==1) | .release[$k] | objects' "$pair")
+fi
+if [[ -n "$previous_record" ]]; then
   [[ -z "$bootstrap_container" ]] || { echo 'An official release is already recorded; bootstrap refused.' >&2; exit 1; }
-  base=$(jq -er '.commit' "$record")
-  previous_digest=$(jq -er '.digest' "$record")
-  previous_version=$(jq -er '.version' "$record")
+  base=$(jq -er '.commit' <<< "$previous_record")
+  previous_digest=$(jq -er '.digest' <<< "$previous_record")
+  previous_version=$(jq -er '.version' <<< "$previous_record")
   [[ "$base" =~ $sha_pattern && "$previous_digest" =~ $digest_pattern && "$previous_version" =~ $version_pattern ]]
   jq -e --arg component "$COMPONENT" --arg image "$IMAGE_REPO" \
-    '.component == $component and .image == $image' "$record" >/dev/null
+    '.component == $component and .image == $image' >/dev/null <<< "$previous_record"
   if [[ "$VERSION" == "$previous_version" ]]; then
     [[ "$RELEASE_SHA" == "$base" && "$IMAGE_DIGEST" == "$previous_digest" ]] ||
       { echo 'This deployed version already identifies a different commit or digest.' >&2; exit 1; }
