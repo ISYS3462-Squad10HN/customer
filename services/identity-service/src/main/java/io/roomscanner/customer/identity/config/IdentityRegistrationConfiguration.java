@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
@@ -60,6 +61,9 @@ class IdentityRegistrationConfiguration {
   /** Owns the connection pools and closes them on shutdown. */
   static final class IdentityDatabases implements AutoCloseable {
     private static final Duration CONNECTION_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration VALIDATION_TIMEOUT = Duration.ofSeconds(2);
+    private static final Duration STATEMENT_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration SOCKET_TIMEOUT = Duration.ofSeconds(4);
     private final List<HikariDataSource> pools = new ArrayList<>();
     final DataSource directory;
     final Map<ShardId, DataSource> shards = new EnumMap<>(ShardId.class);
@@ -80,6 +84,16 @@ class IdentityRegistrationConfiguration {
       pool.setPassword(database.password());
       // The default of 30 seconds would hold every request to a dead database that long.
       pool.setConnectionTimeout(CONNECTION_TIMEOUT.toMillis());
+      pool.setValidationTimeout(VALIDATION_TIMEOUT.toMillis());
+      if (database.url().startsWith("jdbc:postgresql:")) {
+        // The limits above end once a connection is handed out. A slow query is cancelled by the
+        // server; a server that stops answering is cut off by the socket timeout, a little later
+        // so that the server's own answer wins when there is one. Without it a stalled query would
+        // hold a circuit breaker's only probe forever.
+        pool.addDataSourceProperty(
+            "options", "-c statement_timeout=" + STATEMENT_TIMEOUT.toMillis());
+        pool.addDataSourceProperty("socketTimeout", Long.toString(SOCKET_TIMEOUT.toSeconds()));
+      }
       pools.add(pool);
       return pool;
     }
@@ -193,8 +207,21 @@ class IdentityRegistrationConfiguration {
             session.accessTtl(), session.refreshTtl(), Duration.ofSeconds(10)));
   }
 
-  private static CircuitBreaker breaker(String destination) {
-    return new CircuitBreaker(destination, CircuitBreaker.Settings.LOGIN, System::nanoTime);
+  private static CircuitBreaker breaker(String destination, LongSupplier nanoTime) {
+    return new CircuitBreaker(destination, CircuitBreaker.Settings.LOGIN, nanoTime);
+  }
+
+  /** Login reads of each shard, each behind its own breaker. */
+  static Map<ShardId, CredentialStore> credentialStores(
+      Map<ShardId, DataSource> shardSources, LongSupplier nanoTime) {
+    Map<ShardId, CredentialStore> stores = new EnumMap<>(ShardId.class);
+    shardSources.forEach(
+        (id, source) -> {
+          var shard = shard(source);
+          var breaker = breaker("shard " + id, nanoTime);
+          stores.put(id, customer -> breaker.call(() -> shard.credentials(customer)));
+        });
+    return stores;
   }
 
   /** A key of its own, derived from the access key so that no extra secret is needed. */
@@ -222,14 +249,8 @@ class IdentityRegistrationConfiguration {
     random.nextBytes(decoy);
     String decoyHash = hasher.hash(Base64.getEncoder().encodeToString(decoy));
     var accounts = new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory));
-    var directoryBreaker = breaker("directory");
-    Map<ShardId, CredentialStore> shards = new EnumMap<>(ShardId.class);
-    shardSources.forEach(
-        (id, source) -> {
-          var shard = shard(source);
-          var breaker = breaker("shard " + id);
-          shards.put(id, customer -> breaker.call(() -> shard.credentials(customer)));
-        });
+    var directoryBreaker = breaker("directory", System::nanoTime);
+    var shards = credentialStores(shardSources, System::nanoTime);
     return new LocalSignInService(
         new RedisRouteCache(
             redis, properties.session().routeCacheTtl(), routeCacheSecret(properties)),
