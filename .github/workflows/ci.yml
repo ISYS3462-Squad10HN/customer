@@ -54,8 +54,11 @@ jobs:
           package-manager-cache: false
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
-      - name: Verify the VM deployment rejects untrusted releases
-        run: bash scripts/release/deploy.test.sh
+      - name: Verify VM release gates
+        run: |
+          bash scripts/release/deploy.test.sh
+          bash scripts/release/deploy-infra-policy.test.sh
+          python3 -B scripts/release/test-verify-bootstrap-set.py -v
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
