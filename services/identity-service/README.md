@@ -7,3 +7,54 @@ Customer identity and accounts bounded context: registration, authentication, se
 - **Sessions:** application JWE for local and SSO sessions containing provider-derived identity, application user ID and role (CP-LOGIN-U01); short-lived access tokens and longer-lived refresh tokens (CP-LOGIN-U02); lockout after five combined email/phone failures within 60 s (CP-LOGIN-M02); Redis-backed revocation checked during validation (CP-LOGIN-M03/M04).
 - **Resilience:** circuit breaker on login destinations with controlled unavailability, distinguishing invalid credentials from service unavailability (CP-LOGIN-U06).
 - **Data stores:** account shards (per-shard connection strings), Redis routing map (email/phone → shard) and revocation keys, avatar storage (CP-PROFILE-M01).
+
+## Local registration (#18)
+
+`POST /auth/registrations` and `POST /auth/activations` follow the pinned browser contract. `POST /auth/activations/resend` follows the proposal in [API #32](https://github.com/ISYS3462-Squad10HN/api-contract/pull/32). They are off unless `roomscanner.identity.registration.enabled=true`. When enabled, supply from the deployment environment:
+
+- `roomscanner.identity.directory.{url,username,password}`
+- `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
+- `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
+
+Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1`, `V2`, then `V3`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+
+- `registration_reservation` (directory) marks a route whose account is not confirmed yet.
+- `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
+
+`PostgresRegistrationTest` checks these guarantees on PostgreSQL. It runs when `IDENTITY_TEST_JDBC_URL`, `_USER` and `_PASSWORD` point at a disposable database, which CI provides, and is skipped otherwise.
+
+A resend replaces the link of a pending account and queues one message in the same transaction. The previous link then returns 410. While a message with a usable link is queued, further requests do nothing. Delivery skips links that expired, were used or were replaced. The answer is 202 for every valid email; a shard outage is only logged, because reporting it would reveal that the account exists. Keep the feature off until the gateway rate limit for these routes and a delivery adapter are in place.
+
+Activation messages stay in the shard `outbox` until a delivery adapter exists. Notification owns delivery, and that contract is still to be agreed.
+
+## Local sign-in (#77)
+
+`POST /auth/sessions` follows `createLocalSession` in the pinned browser contract. It is off unless `roomscanner.identity.sign-in.enabled=true`. It also needs registration enabled (it uses the same directory and shards) and the Identity Redis (`spring.data.redis.*`; locally this is `redis-identity`). Supply from the deployment environment:
+
+- `roomscanner.identity.session.access-key`: base64 of 32 random bytes, used to encrypt the access token
+
+Behaviour:
+
+- **Routing (CP-LOGIN-U03/U04).** The email or phone is looked up in Redis (`identity:route:<type>:<sha256>`, so no identifier is stored in clear), then in the directory on a miss. Only that one shard is read. The account's own email or phone must match, so a route never signs anyone in. If Redis is down, sign-in uses the directory.
+- **Lockout (CP-LOGIN-M02).** Five failed attempts within 60 seconds, counted per account across email and phone, lock the account for 15 minutes. A lock also refuses the right password, including a lock that starts while that password is being verified: one Redis script makes the final lock check and resets the failure count. It ends on its own after 15 minutes; password reset (#203) will be able to end it early. If Redis cannot be reached, sign-in answers 503 instead of skipping the lock.
+- **Disclosure.** An unknown identifier and a wrong password both return 401 after the same password-hash work. 403 `ACCOUNT_NOT_ACTIVATED` is returned only after the right password.
+- **Token (CP-LOGIN-M01).** The access token is a compact JWE (`alg: dir`, `enc: A256GCM`) that lasts 15 minutes. It carries the customer ID, role, email and a `jti`.
+
+Not yet in this endpoint: the circuit breaker (CP-LOGIN-U06).
+
+## Sessions (#82)
+
+`POST /auth/tokens/refresh` (`refreshSession`) and `DELETE /auth/sessions/current` (`revokeCurrentSession`) are enabled together with sign-in and need no extra settings.
+
+- **Refresh token.** Sign-in and refresh set the `rs_refresh` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`, path `/api/auth`). The account shard stores only a SHA-256 hash, in `refresh_session`. A session ends 7 days after sign-in (`roomscanner.identity.session.refresh-ttl`), however often it is refreshed. An access token issued near that time expires with the session, and `expiresInSeconds` reports the shorter lifetime.
+- **Rotation.** Each refresh replaces the token. Refreshes and sign-out for one account take turns on the account row, so a token has at most one successor. The system clock (UTC) is read after that wait, so a session that ended in the meantime is not refreshed.
+- **Reuse.** A replaced token that comes back ends the whole session. In the first 10 seconds it only gets a 401, so two tabs refreshing together do not sign the customer out.
+- **Sign-out and revocation (CP-LOGIN-M03/M04).** Every access token of a session carries the same `sid`. Sign-out revokes the refresh tokens, then writes `identity:revoked:<sid>` and `identity:revoked:<jti>` to the Identity Redis for slightly longer than an access token lives.
+- **Outages.** If Redis, the directory or the shard does not answer, both endpoints return 503. A failed refresh does not use up the token unless the response itself is lost. A failed sign-out can be repeated.
+- **Cross-site requests.** If the browser sends `Sec-Fetch-Site`, refresh accepts only `same-origin`.
+
+**For the gateway (#19).** A protected route must decrypt the access token, check `exp`, then refuse it if either revocation key exists, and answer 503 if Redis cannot be reached. Until the gateway does this, a signed-out access token is refused only by sign-out itself and works elsewhere until it expires.
+
+Not done yet: SSO sessions (#20), which will open a session through the same `SessionOpener`.
+
+`RedisSignInStoresTest` checks routing, lockout and revocation on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.

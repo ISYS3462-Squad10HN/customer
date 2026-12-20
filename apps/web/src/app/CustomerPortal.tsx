@@ -1,3 +1,5 @@
+import { PremiumMembership } from '../features/premium/PremiumMembership';
+import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import {
   SuggestionHistory,
@@ -56,6 +58,7 @@ export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
   premiumUntil?: string | null;
+  membership?: ReturnType<typeof useMembership>;
   reviews?: { service: ReviewService; eligibility: EligibilitySource };
 };
 export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
@@ -118,6 +121,18 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
   );
 }
 
+function MembershipPage() {
+  const membership = useContext(LoginContext)?.membership;
+  if (!membership) return <p role="status">Membership is unavailable.</p>;
+  return (
+    <PremiumMembership
+      account={membership.account}
+      checkout="idle"
+      onRefreshMembership={membership.refresh}
+    />
+  );
+}
+
 function Inbox() {
   const login = useContext(LoginContext);
   return (
@@ -125,7 +140,20 @@ function Inbox() {
       <div className="rs-stay-heading">
         <h1>Inbox</h1>
       </div>
-      {!login?.premium ? (
+      {login?.membershipCheck === 'loading' ? (
+        <p role="status">Checking membership…</p>
+      ) : login?.membershipCheck === 'unavailable' ? (
+        <div>
+          <p role="status">We couldn’t load your membership.</p>
+          <button
+            type="button"
+            className="rs-button"
+            onClick={login.membership?.refresh}
+          >
+            Check membership status
+          </button>
+        </div>
+      ) : !login?.premium ? (
         <p role="status">
           {!login?.admin && 'Standard membership. '}Event suggestions are
           available with{' '}
@@ -162,6 +190,7 @@ const pages: PortalPages = {
   trips: Trips,
   order: Order,
   inbox: Inbox,
+  premium: MembershipPage,
   register: RegisterPage,
   activate: ActivatePage,
   signIn: SignInPage,
@@ -170,11 +199,13 @@ const pages: PortalPages = {
 export function CustomerPortal({
   session = { status: 'signed-out' },
   retrySession,
+  signOut,
   onUnauthorized,
   pages: extensions,
 }: {
   session?: Session;
   retrySession?: () => void;
+  signOut?: () => Promise<boolean>;
   onUnauthorized?: () => void;
   pages?: PortalPages;
 }) {
@@ -191,6 +222,7 @@ export function CustomerPortal({
       key={session.sessionKey}
       login={session}
       retrySession={retrySession}
+      signOut={signOut}
       onUnauthorized={onUnauthorized}
       extensions={extensions}
     />
@@ -200,11 +232,13 @@ export function CustomerPortal({
 function SignedInPortal({
   login,
   retrySession,
+  signOut,
   onUnauthorized,
   extensions,
 }: {
   login: Login;
   retrySession?: () => void;
+  signOut?: () => Promise<boolean>;
   onUnauthorized?: () => void;
   extensions?: PortalPages;
 }) {
@@ -276,6 +310,7 @@ function SignedInPortal({
         refuse={refuse}
         retrySession={retrySession}
         extensions={extensions}
+        signOut={signOut}
       />
     </TripsProvider>
   );
@@ -288,12 +323,14 @@ function ReviewPortal({
   refuse,
   retrySession,
   extensions,
+  signOut,
 }: {
   login: Login;
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
   extensions?: PortalPages;
+  signOut?: () => Promise<boolean>;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');
   const now = useMembershipTime(end);
@@ -332,6 +369,7 @@ function ReviewPortal({
         pages={extensions ? { ...routePages, ...extensions } : routePages}
         session={login}
         retrySession={retrySession}
+        signOut={signOut}
       />
     </LoginContext.Provider>
   );

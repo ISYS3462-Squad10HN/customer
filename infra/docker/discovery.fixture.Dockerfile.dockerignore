@@ -3,6 +3,7 @@
 !services/discovery-service/pom.xml
 !services/discovery-service/src/**
 !apps/web/src/features/discovery/fixtures/markets.tsv
+!apps/web/src/features/discovery/fixtures/branches.tsv
 **/.env*
 **/*.pem
 **/*.key

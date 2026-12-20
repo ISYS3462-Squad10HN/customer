@@ -43,8 +43,12 @@ The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/custom
 | Active Premium | Favourites; event detail also permits an authorized admin |
 | Admin | Admin event list and create/edit routes |
 
+The signed-in shell reads `GET /api/memberships/me` through the same-origin authenticated transport. Pending or failed checks keep Premium routes locked and preserve the requested URL for retry. A changed session discards outstanding membership reads. The account screen displays the verified period and supports a manual refresh. Checkout remains unavailable until Commerce supplies the payment flow (#90). Verify with a signed-in sandbox account before closing #94 or #173.
+
 The Events list and Inbox are available to signed-in customers. Their feature code renders locked entries and filters restricted content according to the server response. The API owns access, entitlement, booking/review eligibility and data boundaries.
 
 Register each feature page with `App` through `pages` keyed by route ID. Nam supplies `home` and `search` in #91. Pages receive the original in-app `href`, including its query, plus `navigate(href)`. They render inside the shared main landmark. Phong’s #14 session provider can pass its verified state as `session` and an optional `retrySession` callback. A successful sign-in resumes a recognized, permitted route from `returnTo` or opens Account.
+
+`PortalRoot` restores the session after a page load (#82) through `features/sign-in/sessionKeeper.ts`. It asks Identity only if this browser has signed in before; a `localStorage` marker records that, and holds no token or identity. An expired or refused access token is refreshed once and the request repeated, so pages keep their state. One tab refreshes at a time (Web Locks), and a sign-out closes the session in the other tabs. Sign-out is on the Account page and reports success only after Identity confirms it.
 
 Check the shell at 360 px and 1280 px, including a direct provider-room URL with its market query, reload and back/forward, keyboard skip and tab order, and a forbidden and missing route. Add real signed-in and partner evidence through the relevant feature PRs and [#117](https://github.com/ISYS3462-Squad10HN/customer/issues/117).
