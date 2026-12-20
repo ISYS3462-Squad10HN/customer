@@ -1,7 +1,13 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { fetchProviderSearch, watchProviderSearch } from './providerSearch';
 
-afterEach(() => vi.unstubAllGlobals());
+import { parseRoomListHref, providerRoomsHref } from './roomList';
+import { parseSearchCriteria } from './searchCriteria';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 const match = {
   providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
@@ -374,4 +380,29 @@ test('preserves full-text ranking and cursor, refusing an old reply without an e
   });
   expect(request.mock.calls[1]![0]).toContain(query + '&cursor=rank-2');
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('room links retain the ranked query and disabled builds reject the mode', () => {
+  const stay = {
+    cityCode: 'JP-TYO',
+    q: 'Single Bed',
+    matchMode: 'FULL_TEXT_V1' as const,
+  };
+  const href = providerRoomsHref(match.providerId, stay)!;
+  expect(href).toContain('matchMode=FULL_TEXT_V1');
+  vi.stubEnv('VITE_PP_FULL_TEXT', 'true');
+  expect(parseRoomListHref(href)?.criteria).toMatchObject(stay);
+  const params = new URLSearchParams(
+    'city=Tokyo&country=JP&cityCode=JP-TYO&matchMode=ANY',
+  );
+  expect(parseSearchCriteria(params)).toEqual({
+    kind: 'invalid',
+    field: 'matchMode',
+  });
+  vi.stubEnv('VITE_PP_FULL_TEXT', 'false');
+  params.set('matchMode', 'FULL_TEXT_V1');
+  expect(parseSearchCriteria(params)).toEqual({
+    kind: 'invalid',
+    field: 'matchMode',
+  });
 });
