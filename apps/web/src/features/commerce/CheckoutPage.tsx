@@ -24,6 +24,14 @@ import {
   type Quote,
 } from './commerceService';
 import { useOnline } from './session';
+import {
+  CardForm,
+  PaymentOptionsStatus,
+  finishCardPayment,
+  usePaymentConfig,
+} from './CardForm';
+import { bankCheck } from './stripeCard';
+import type { Card } from './stripeCard';
 
 const money = (q: Quote) => formatBookingMoney(q.currency, q.amountMinor);
 const orderLink = (id: string) => '/trips/' + id;
@@ -63,6 +71,8 @@ export function PaymentRecovery({
   const { busy, error, run } = useAsyncAction();
   const [order, setOrder] = useState<Booking>();
   const online = useOnline();
+  const paymentConfig = usePaymentConfig();
+  const publishableKey = paymentConfig.key;
   useEffect(() => {
     void run(async (signal) => {
       const current = await service.detail(bookingId, signal);
@@ -71,11 +81,19 @@ export function PaymentRecovery({
   }, [bookingId, service, run]);
   function confirm() {
     const id = order?.paymentId;
-    if (!isId(id)) return;
+    if (!isId(id) || publishableKey === undefined) return;
     void run(async (signal) => {
-      await api('demo/payments/' + id + '/confirm', signal, {
-        purpose: 'BOOKING',
-      });
+      // A card-form payment resumes the customer's own bank check; only the simulator is confirmed.
+      if (publishableKey)
+        await finishCardPayment(
+          (secret) => bankCheck(publishableKey, secret),
+          id,
+          signal,
+        );
+      else
+        await api('demo/payments/' + id + '/confirm', signal, {
+          purpose: 'BOOKING',
+        });
       navigate(orderLink(bookingId), true);
     });
   }
@@ -96,14 +114,17 @@ export function PaymentRecovery({
         order.paymentStatus === 'PROCESSING' &&
         isId(order.paymentId) ? (
           <div className="purchase-actions">
-            <button
-              type="button"
-              className="rs-button rs-button--primary"
-              disabled={!online || busy}
-              onClick={confirm}
-            >
-              Confirm test payment
-            </button>
+            <PaymentOptionsStatus config={paymentConfig} />
+            {publishableKey !== undefined && (
+              <button
+                type="button"
+                className="rs-button rs-button--primary"
+                disabled={!online || busy}
+                onClick={confirm}
+              >
+                {publishableKey ? 'Finish bank check' : 'Confirm test payment'}
+              </button>
+            )}
           </div>
         ) : (
           <p>This order no longer needs payment confirmation.</p>
@@ -272,6 +293,9 @@ function QuoteReview({
   const [expired, setExpired] = useState(false);
   const [quoteUnverified, setQuoteUnverified] = useState(false);
   const [token, setToken] = useState('demo_success');
+  const paymentConfig = usePaymentConfig();
+  const publishableKey = paymentConfig.key;
+  const [card, setCard] = useState<Card>();
   const [pending, setPending] = useState(false);
   const [booking, setBooking] = useState<string>();
   const [message, setMessage] = useState('');
@@ -401,7 +425,10 @@ function QuoteReview({
       !online
     )
       return;
+    if (publishableKey !== null && !card) return;
     void run(async (signal) => {
+      // Card details are checked by Stripe before anything is sent; a rejection charges nothing.
+      const paymentMethodToken = card ? await card.token() : token;
       // Save only the opaque quote handle before sending. Never persist the payment method.
       sessionStorage.setItem(storage, quote.quoteId);
       setPending(true);
@@ -413,7 +440,7 @@ function QuoteReview({
           {
             ...stayRequest(selection),
             acceptedQuoteId: quote.quoteId,
-            paymentMethodToken: token,
+            paymentMethodToken,
           },
           crypto.randomUUID(),
         );
@@ -421,6 +448,13 @@ function QuoteReview({
           throw new Error(
             'Order confirmation is incomplete. Check the original payment.',
           );
+        // The order page shows the status the server recorded, including an unfinished bank check.
+        if (card)
+          await finishCardPayment(
+            card.challenge,
+            result.paymentId,
+            signal,
+          ).catch(() => undefined);
         navigate(orderLink(result.bookingId));
       } catch (cause) {
         if (
@@ -534,22 +568,39 @@ function QuoteReview({
                 {previous ? 'Accept new total' : 'I accept this total'} ·{' '}
                 {money(quote)}
               </label>
-              <label>
-                Simulated payment
-                <select
-                  className="rs-field"
-                  value={token}
-                  onChange={(event) => setToken(event.target.value)}
-                >
-                  <option value="demo_success">Approved</option>
-                  <option value="demo_decline">Declined</option>
-                  <option value="demo_pending">Pending confirmation</option>
-                  <option value="demo_lost">Lost response</option>
-                </select>
-              </label>
+              {publishableKey === undefined ? (
+                <PaymentOptionsStatus config={paymentConfig} />
+              ) : publishableKey ? (
+                <CardForm
+                  publishableKey={publishableKey}
+                  amountMinor={quote.amountMinor}
+                  currency={quote.currency}
+                  onCard={setCard}
+                />
+              ) : (
+                <label>
+                  Simulated payment
+                  <select
+                    className="rs-field"
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                  >
+                    <option value="demo_success">Approved</option>
+                    <option value="demo_decline">Declined</option>
+                    <option value="demo_pending">Pending confirmation</option>
+                    <option value="demo_lost">Lost response</option>
+                  </select>
+                </label>
+              )}
               <button
                 className="rs-button rs-button--primary"
-                aria-disabled={!accepted || busy || !online || quoteUnverified}
+                aria-disabled={
+                  !accepted ||
+                  busy ||
+                  !online ||
+                  quoteUnverified ||
+                  (publishableKey !== null && !card)
+                }
                 aria-describedby={
                   needsAcceptance ? 'checkout-acceptance' : undefined
                 }

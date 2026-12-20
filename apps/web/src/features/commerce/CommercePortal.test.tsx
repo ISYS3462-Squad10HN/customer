@@ -30,6 +30,7 @@ const premiumPayment = {
   amountMinor: 10000,
   amountUsd: 100,
   status: 'REQUIRES_ACTION',
+  cardAttemptPending: false,
 };
 const order = '/trips/' + bookingId;
 const partnerFixture = {
@@ -125,6 +126,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', request);
   request.mockReset().mockImplementation(async (url) => {
     if (url === '/api/demo/session') return json(session);
+    if (url === '/api/payments/config') return json({ publishableKey: null });
     if (url === '/api/booking-quotes') return json(quote);
     if (url === '/api/bookings') return json(receipt, 202);
     if (url.startsWith('/api/bookings?'))
@@ -923,7 +925,9 @@ test('Trips links to Checkout and only Checkout confirms the original pending pa
   await mount(order);
   expect(host.textContent).not.toContain('Confirm test payment');
   expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
-  request.mockResolvedValueOnce(json(pending));
+  request
+    .mockResolvedValueOnce(json({ publishableKey: null }))
+    .mockResolvedValueOnce(json(pending));
   await act(async () =>
     host
       .querySelector<HTMLAnchorElement>('a[href^="/checkout?reconcile="]')!
