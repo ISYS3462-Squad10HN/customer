@@ -260,6 +260,54 @@ test('invalid entitlement never opens protected suggestions, including after a s
   }
 });
 
+test('Inbox refresh preserves View Trips focus while clearing restricted suggestions', async () => {
+  history.replaceState(null, '', '/inbox');
+  const pending: Array<(items: InboxNotification[]) => void> = [];
+  let invalidate!: () => void;
+  const inboxSource = {
+    load: () =>
+      new Promise<InboxNotification[]>((resolve) => pending.push(resolve)),
+    subscribe: (notify: () => void) => {
+      invalidate = notify;
+      return () => {};
+    },
+  };
+  await act(async () =>
+    root.render(<CustomerPortal session={{ ...login, inboxSource }} />),
+  );
+  const booking = { type: 'BOOKING_CANCELLED', notificationId: 'cancel' };
+  await act(async () => pending[0]!([booking, ...suggestions]));
+  const link = host.querySelector<HTMLAnchorElement>(
+    'article a[href="/trips"]',
+  )!;
+  expect(host.textContent).toContain('Seoul festival');
+  link.focus();
+  act(() => invalidate());
+  expect(document.activeElement).toBe(link);
+  expect(host.textContent).not.toContain('Seoul festival');
+  act(() => invalidate());
+  await act(async () => pending[1]!(suggestions));
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(document.activeElement).toBe(link);
+  await act(async () =>
+    pending[2]!([
+      { type: 'REFUND_COMPLETED', notificationId: 'refund' },
+      booking,
+    ]),
+  );
+  expect(host.textContent).toContain('Refund completed');
+  expect(document.activeElement).toBe(link);
+  act(() => invalidate());
+  act(() =>
+    root.render(
+      <CustomerPortal
+        session={{ ...login, sessionKey: 'second', inboxSource }}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain('Booking cancelled');
+});
+
 test('reconnect replaces history, drops late replies and isolates the next signed-in customer', async () => {
   history.replaceState(null, '', '/inbox');
   const pending: Array<(items: InboxNotification[]) => void> = [];

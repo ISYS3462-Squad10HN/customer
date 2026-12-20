@@ -15,7 +15,7 @@ export type SuggestionSource = {
 type HistoryState =
   | { status: 'loading' }
   | { status: 'failed' }
-  | { status: 'ready'; items: readonly InboxNotification[] };
+  | { status: 'ready' | 'refreshing'; items: readonly InboxNotification[] };
 
 const titles = new Map([
   ['BOOKING_CONFIRMED', 'Booking confirmed'],
@@ -39,12 +39,20 @@ export function SuggestionHistory({
   useEffect(() => {
     let disposed = false;
     let request: AbortController | undefined;
-    async function refresh() {
+    async function refresh(background = false) {
       if (disposed) return;
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      setHistory({ status: 'loading' });
+      // Keep ordinary links mounted, but recheck eligibility before showing suggestions.
+      setHistory((previous) =>
+        background && 'items' in previous
+          ? {
+              status: 'refreshing',
+              items: previous.items.filter((item) => titles.has(item.type)),
+            }
+          : { status: 'loading' },
+      );
       try {
         const items = await source.load(controller.signal);
         if (!controller.signal.aborted) setHistory({ status: 'ready', items });
@@ -53,7 +61,7 @@ export function SuggestionHistory({
       }
     }
     const unsubscribe = source.subscribe(() => {
-      void refresh();
+      void refresh(true);
     });
     void refresh();
     return () => {
@@ -63,7 +71,7 @@ export function SuggestionHistory({
     };
   }, [source, attempt]);
   const updates =
-    history.status === 'ready'
+    'items' in history
       ? Array.from(
           new Map(
             history.items
@@ -100,7 +108,9 @@ export function SuggestionHistory({
             aria-live="polite"
             aria-label="Booking and membership updates"
           >
-            {!updates.length && !premium && <p>No updates yet.</p>}
+            {history.status === 'ready' && !updates.length && !premium && (
+              <p>No updates yet.</p>
+            )}
             {updates.map((item) => {
               const expiry = item.type === 'MEMBERSHIP_EXPIRED';
               const href = expiry ? '/account/premium' : '/trips';
@@ -122,11 +132,15 @@ export function SuggestionHistory({
               );
             })}
           </section>
-          {premium && (
-            <EventSuggestionInbox
-              notifications={history.items}
-              onSearch={onSearch}
-            />
+          {history.status === 'refreshing' ? (
+            <p role="status">Refreshing Inbox…</p>
+          ) : (
+            premium && (
+              <EventSuggestionInbox
+                notifications={history.items}
+                onSearch={onSearch}
+              />
+            )
           )}
         </>
       )}
