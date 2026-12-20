@@ -26,6 +26,15 @@ public final class NotificationStore {
         || eligibility.eligible(intent.recipient(), intent.event().eventId());
   }
 
+  private boolean visible(Intent intent) {
+    try {
+      return allowed(intent);
+    } catch (EligibilityUnavailable unavailable) {
+      // Defer private suggestions to the next authorised snapshot. Never hide a cancellation.
+      return false;
+    }
+  }
+
   public Optional<UUID> accept(Intent intent) {
     if (!allowed(intent)) return Optional.empty();
     UUID id = UUID.randomUUID();
@@ -69,7 +78,7 @@ public final class NotificationStore {
       for (var row : rows) {
         before = row.seq();
         var i = row.intent();
-        if (!allowed(i)) continue;
+        if (!visible(i)) continue;
         if (items.size() == limit)
           return new Page(List.copyOf(items), items.getLast().notificationId());
         items.add(
@@ -129,7 +138,7 @@ public final class NotificationStore {
 
   public long push(UUID recipient, long after, java.util.function.Consumer<Hint> emit) {
     for (var row : rows(recipient, after, true, 50)) {
-      if (allowed(row.intent())) emit.accept(new Hint(row.id(), row.intent().kind()));
+      if (visible(row.intent())) emit.accept(new Hint(row.id(), row.intent().kind()));
       after = row.seq();
     }
     return after;

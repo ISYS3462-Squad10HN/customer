@@ -107,10 +107,12 @@ public final class Delivery {
 
   public record Hint(UUID notificationId, Kind type) {}
 
+  public static final class EligibilityUnavailable extends RuntimeException {}
+
   public interface Eligibility {
     /**
      * Recheck current membership, favourite and event status. Throw when verification is
-     * unavailable.
+     * unavailable using EligibilityUnavailable so unrelated booking updates can still be read.
      */
     boolean eligible(UUID recipient, UUID eventId);
   }

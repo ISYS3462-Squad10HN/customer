@@ -153,6 +153,31 @@ class NotificationDeliveryTest {
   }
 
   @Test
+  void eligibilityOutageDefersSuggestionsWithoutBlockingCancellations() {
+    store.accept(suggestion());
+    var cancelled = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
+    var outage =
+        new NotificationStore(
+            db,
+            clock,
+            (u, e) -> {
+              throw new EligibilityUnavailable();
+            });
+    assertThatThrownBy(() -> outage.accept(suggestion()))
+        .isInstanceOf(EligibilityUnavailable.class);
+    assertThat(outage.inbox(alice, null, 10).items())
+        .extracting(Item::notificationId)
+        .containsExactly(cancelled);
+    var hints = new ArrayList<Hint>();
+    outage.push(alice, 0, hints::add);
+    assertThat(hints).containsExactly(new Hint(cancelled, Kind.BOOKING_CANCELLED));
+    assertThat(store.inbox(alice, null, 10).items()).hasSize(2);
+    var owner = new AtomicReference<>(alice);
+    var reader = new NotificationController(() -> () -> owner.getAndSet(bob), store);
+    assertThatThrownBy(() -> reader.list(null, 10)).isInstanceOf(ResponseStatusException.class);
+  }
+
+  @Test
   void boundedRetriesSurviveRestarts() {
     store.accept(
         new Intent(alice, UUID.randomUUID(), Kind.MEMBERSHIP_EXPIRED, null, null, List.of()));

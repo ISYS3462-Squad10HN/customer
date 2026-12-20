@@ -45,10 +45,11 @@ public class NotificationController {
   @GetMapping
   public ResponseEntity<Page> list(
       @RequestParam(required = false) UUID cursor, @RequestParam(defaultValue = "10") int limit) {
-    var user = requireCustomer(sessions.current());
-    return ResponseEntity.ok()
-        .cacheControl(CacheControl.noStore())
-        .body(store.inbox(user, cursor, limit));
+    var session = sessions.current();
+    var user = requireCustomer(session);
+    var page = store.inbox(user, cursor, limit);
+    if (!user.equals(session.get())) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
   }
 
   @GetMapping(value = "/stream", produces = "text/event-stream")
@@ -103,6 +104,10 @@ public class NotificationController {
         });
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(stream);
   }
+
+  @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+  @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+  void unavailable() {}
 
   @ExceptionHandler(IllegalArgumentException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
