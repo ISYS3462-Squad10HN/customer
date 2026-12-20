@@ -52,6 +52,11 @@
   font-weight: 600;
 }
 
+.registration__subheading {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
 .registration-result > p {
   margin-block: 0 var(--rs-space-4);
 }
