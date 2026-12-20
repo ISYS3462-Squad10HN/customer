@@ -65,6 +65,9 @@ public final class Delivery {
               && (overallRating.compareTo(BigDecimal.ONE) < 0
                   || overallRating.compareTo(BigDecimal.valueOf(5)) > 0)))
         throw new IllegalArgumentException("Invalid provider");
+      // JSON producers can change decimal scale on replay. Preserve exact values and rank.
+      pricePerNight = pricePerNight.stripTrailingZeros();
+      if (overallRating != null) overallRating = overallRating.stripTrailingZeros();
     }
   }
 

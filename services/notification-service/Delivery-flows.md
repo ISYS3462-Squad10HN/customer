@@ -7,6 +7,7 @@ This map separates the Customer Portal SRS v1.2 triggers from extra channels pro
 | Producer and trigger | Email | Inbox and live push | When to hold delivery |
 | --- | --- | --- | --- |
 | Identity grants an activation challenge (CP-REG-S03, #18) | Activation link | No | Keep the existing Identity sender until an agreed cutover. Never send through both paths. |
+| Identity accepts a password reset request (#19, proposed in #279) | Private recovery link through Identity | No | Keep reset tokens and account existence out of shared delivery. Notification has no reset sender. |
 | Commerce receives authoritative booking confirmation (CP-MONEY-S01, #93) | Confirmation | BOOKING_CONFIRMED, additional channel | Capture, pending, timeouts and unknown results cannot confirm a stay. |
 | Commerce receives successful cancellation (CP-MONEY-M02) | No | BOOKING_CANCELLED, including Standard customers | A request alone cannot announce success or a refund. |
 | Commerce confirms money was returned | No | REFUND_COMPLETED, additional notice | Wait for the final payment result, even after cancellation. |
@@ -28,6 +29,12 @@ Login, SSO, favourites, checkout declines and payment retries use inline status.
 NotificationPostgresTest runs the migration in a unique schema on PostgreSQL 17. It starts the service on a random loopback port. The test submits concurrent copies of one confirmation, races two mail workers, reads the Inbox over HTTP, checks pagination and account isolation, and verifies cancellation hints on a new connection and on reconnect. The test supplies the session, eligibility and relay adapters. The enabled service checks for the expected table columns at startup.
 
 The notification-service verification job supplies a disposable database. To run locally, set NOTIFICATION_TEST_JDBC_URL to jdbc:postgresql://127.0.0.1:PORT/notification_test with a numeric port and set NOTIFICATION_TEST_JDBC_USER and NOTIFICATION_TEST_JDBC_PASSWORD for a disposable role that can create schemas. Run `mvn -pl services/notification-service -am verify`. The PostgreSQL tests skip when the URL is absent. They refuse other database names and remote hosts.
+
+## Seoul replay
+
+The [Team 20 decision](https://github.com/ISYS3462-Squad10HN/api-contract/pull/41#issuecomment-7879725912) covers the nights of 10 and 11 January 2027, with checkout on 12 January in Seoul. A single-day event needs one night. Provider Portal excludes second-night sellouts. A ratings outage retries with the same correlation within budget. Only a successful empty lookup means no providers.
+
+NotificationPostgresTest starts after ranking. It preserves both providers in partner order. Replaying 52.00 as 52 and 4.90 as 4.9 returns the existing item. A changed cent or reversed ranking conflicts. Losing eligibility hides the item from both history and live hints. These checks do not exercise the partner lookup.
 
 ## Evidence still needed
 

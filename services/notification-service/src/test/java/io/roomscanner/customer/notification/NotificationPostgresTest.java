@@ -35,6 +35,9 @@ import tools.jackson.databind.json.JsonMapper;
     })
 @EnabledIfEnvironmentVariable(named = "NOTIFICATION_TEST_JDBC_URL", matches = ".+")
 class NotificationPostgresTest {
+  private static final UUID SEOUL_USER = UUID.randomUUID(), FESTIVAL = UUID.randomUUID();
+  private static final java.util.concurrent.atomic.AtomicBoolean eligible =
+      new java.util.concurrent.atomic.AtomicBoolean(true);
   private static final UUID LIVE = UUID.randomUUID();
   private static final UUID ALICE = UUID.randomUUID(), BOB = UUID.randomUUID();
   private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
@@ -66,7 +69,8 @@ class NotificationPostgresTest {
 
     @Bean
     Eligibility eligibility() {
-      return (recipient, event) -> false;
+      return (recipient, event) ->
+          recipient.equals(SEOUL_USER) && event.equals(FESTIVAL) && eligible.get();
     }
 
     @Bean
@@ -75,6 +79,7 @@ class NotificationPostgresTest {
         var owner =
             switch (request.getHeader("Authorization")) {
               case "Bearer test-alice" -> ALICE;
+              case "Bearer test-seoul" -> SEOUL_USER;
               case "Bearer test-live" -> LIVE;
               case "Bearer test-bob" -> BOB;
               case null, default -> null;
@@ -92,6 +97,87 @@ class NotificationPostgresTest {
   HttpRequest.Builder request(String path) {
     return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/notifications" + path))
         .timeout(Duration.ofSeconds(8));
+  }
+
+  private Provider hotel(UUID id, String name, String amount, String rating) {
+    return new Provider(
+        id,
+        "Seoul Stays",
+        name,
+        "HOTEL",
+        null,
+        new java.math.BigDecimal(amount),
+        new java.math.BigDecimal(rating));
+  }
+
+  @Test
+  void seoulReplayKeepsPartnerRankAndHidesWithdrawnSuggestions() throws Exception {
+    var event =
+        new Event(
+            FESTIVAL,
+            "Seoul winter festival",
+            "Seoul",
+            "KR",
+            "KR-SEL",
+            java.time.LocalDate.of(2027, 1, 10));
+    var first = hotel(UUID.randomUUID(), "Riverside", "52.00", "4.90");
+    var second = hotel(UUID.randomUUID(), "Market", "49.99", "4.8");
+    var key = UUID.randomUUID();
+    var intent =
+        new Intent(
+            SEOUL_USER, key, Kind.EVENT_ROOMS_SUGGESTED, null, event, List.of(first, second));
+    var id = store.accept(intent).orElseThrow();
+    var replay =
+        new Intent(
+            SEOUL_USER,
+            key,
+            Kind.EVENT_ROOMS_SUGGESTED,
+            null,
+            event,
+            List.of(hotel(first.providerId(), first.name(), "52", "4.9"), second));
+    assertThat(store.accept(replay)).contains(id);
+    var changed =
+        new Intent(
+            SEOUL_USER,
+            key,
+            Kind.EVENT_ROOMS_SUGGESTED,
+            null,
+            event,
+            List.of(hotel(first.providerId(), first.name(), "52.01", "4.9"), second));
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.accept(changed))
+        .hasMessage("Conflicting replay");
+    var reordered =
+        new Intent(
+            SEOUL_USER, key, Kind.EVENT_ROOMS_SUGGESTED, null, event, List.of(second, first));
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.accept(reordered))
+        .hasMessage("Conflicting replay");
+    var get = request("").header("Authorization", "Bearer test-seoul").build();
+    var mapper = JsonMapper.builder().build();
+    var page =
+        mapper.readValue(client.send(get, HttpResponse.BodyHandlers.ofString()).body(), Page.class);
+    assertThat(page.items()).hasSize(1);
+    var item = page.items().getFirst();
+    assertThat(item.notificationId()).isEqualTo(id);
+    assertThat(item.event()).isEqualTo(event);
+    assertThat(item.topProviders())
+        .extracting(Provider::providerId)
+        .containsExactly(first.providerId(), second.providerId());
+    assertThat(item.topProviders().getFirst().pricePerNight()).isEqualByComparingTo("52.00");
+    eligible.set(false);
+    try {
+      assertThat(store.accept(replay)).isEmpty();
+      assertThat(
+              mapper
+                  .readValue(
+                      client.send(get, HttpResponse.BodyHandlers.ofString()).body(), Page.class)
+                  .items())
+          .isEmpty();
+      var hints = new ArrayList<Hint>();
+      store.push(SEOUL_USER, 0, hints::add);
+      assertThat(hints).isEmpty();
+    } finally {
+      eligible.set(true);
+    }
   }
 
   @Test
