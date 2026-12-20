@@ -199,15 +199,16 @@ export function createBookingService(get: AuthenticatedGet): BookingService {
     },
     async detail(bookingId, signal) {
       if (!id(bookingId)) throw new BookingReadError('invalid');
+      const requestedId = bookingId.toLowerCase();
       const booking = decodeBooking(
         await read(
           get,
-          `/api/bookings/${encodeURIComponent(bookingId)}`,
+          `/api/bookings/${encodeURIComponent(requestedId)}`,
           signal,
           'not-found',
         ),
       );
-      if (booking.bookingId !== bookingId)
+      if (booking.bookingId.toLowerCase() !== requestedId)
         throw new BookingReadError('invalid');
       return booking;
     },

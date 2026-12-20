@@ -53,6 +53,15 @@ test('loads details using CP order identity even with no provider reference', as
     createBookingService(get).detail('../other', signal),
   ).rejects.toMatchObject({ kind: 'invalid' });
 });
+test('looks up the same owned order from a mixed-case UUID link', async () => {
+  const get = vi.fn(async () => Response.json(order));
+  const booking = await createBookingService(get).detail(
+    '019aF234-5100-7000-8D00-000000000002',
+    signal,
+  );
+  expect(booking.bookingId).toBe(order.bookingId);
+  expect(get).toHaveBeenCalledWith(`/api/bookings/${order.bookingId}`, signal);
+});
 test.each([
   [400, 'invalid'],
   [401, 'unauthorized'],
