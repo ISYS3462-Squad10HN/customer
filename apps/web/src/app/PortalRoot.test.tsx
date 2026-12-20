@@ -201,36 +201,52 @@ test('CP-EVENT-S01: an uncertain edit requires reloading before another save', a
     'Festival',
   );
 });
-test('CP-SUB-S01: recover an uncertain purchase with the original key only', async () => {
-  vi.stubEnv('VITE_PREMIUM_SANDBOX_ORIGIN', 'https://checkout.example.invalid');
-  vi.stubGlobal('navigator', {
-    locks: {
-      request: async (
-        _: string,
-        _opts: unknown,
-        fn: (lock: object) => Promise<void>,
-      ) => fn({}),
-    },
-  });
-  send
-    .mockResolvedValueOnce(Response.json(standard))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(
-      Response.json(
-        { code: 'PAYMENT_FAILED', declineCode: 'card_declined' },
-        { status: 402 },
-      ),
+test.each([
+  ['card_declined', 'The payment was declined.'],
+  ['expired_card', 'Your card has expired.'],
+  ['insufficient_funds', 'Your card has insufficient funds.'],
+])(
+  'CP-SUB-S01: recover the same attempt and show the safe cause for %s',
+  async (declineCode, message) => {
+    vi.stubEnv(
+      'VITE_PREMIUM_SANDBOX_ORIGIN',
+      'https://checkout.example.invalid',
     );
-  await openMembership();
-  await press('Buy Premium');
-  await press('Recover original checkout');
-  const keys = send.mock.calls
-    .filter(([, init]) => init?.method === 'POST')
-    .map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
-  expect(keys[0]).toBeTruthy();
-  expect(keys).toEqual([keys[0], keys[0]]);
-  expect(localStorage.getItem('roomscanner:premium:a')).toBeNull();
-});
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (
+          _: string,
+          _opts: unknown,
+          fn: (lock: object) => Promise<void>,
+        ) => fn({}),
+      },
+    });
+    send
+      .mockResolvedValueOnce(Response.json(standard))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: 'PAYMENT_FAILED',
+            declineCode,
+            providerMessage: 'processor detail',
+          },
+          { status: 402 },
+        ),
+      );
+    await openMembership();
+    await press('Buy Premium');
+    await press('Recover original checkout');
+    expect(host.textContent).toContain(message);
+    expect(host.textContent).not.toContain('processor detail');
+    const keys = send.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(localStorage.getItem('roomscanner:premium:a')).toBeNull();
+  },
+);
 const customer = (id: string) => ({
   accessToken: 'synthetic-' + id,
   expiresInSeconds: 900,

@@ -21,12 +21,18 @@ export async function openSandbox(
   const data = await response.json();
   signal.throwIfAborted();
   if (response.status === 402) {
-    return data?.code === 'PAYMENT_FAILED' &&
-      ['expired_card', 'insufficient_funds', 'card_declined'].includes(
-        data.declineCode,
-      )
-      ? 'declined'
-      : 'unavailable';
+    if (data?.code !== 'PAYMENT_FAILED') return 'unavailable';
+    // Render only portal-authored messages. Unknown outcomes retain the key.
+    switch (data.declineCode) {
+      case 'expired_card':
+        return 'expired-card';
+      case 'insufficient_funds':
+        return 'insufficient-funds';
+      case 'card_declined':
+        return 'declined';
+      default:
+        return 'unavailable';
+    }
   }
   if (
     data?.amountUsd !== 100 ||

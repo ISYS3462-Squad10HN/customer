@@ -191,6 +191,6 @@ test.each([undefined, 'CARD_EXPIRED'])(
         signal,
         vi.fn(),
       ),
-    ).toBe('declined');
+    ).toBe('expired-card');
   },
 );
