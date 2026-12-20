@@ -2,7 +2,6 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.sql.Timestamp;
 import java.time.*;
@@ -19,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Profile("commerce-demo")
 public class PartnerCheckout {
   private final JdbcTemplate db;
-  private final CommerceRepository requests;
+  private final CommerceStore requests;
   private final Clock clock;
   private static final ZoneId HOTEL = ZoneId.of("Asia/Ho_Chi_Minh");
   private static final String POLICY =
@@ -31,7 +30,7 @@ public class PartnerCheckout {
     manual_refund_completed from commerce_demo_partner where customer_id=?
     """;
 
-  public PartnerCheckout(JdbcTemplate db, CommerceRepository requests, Clock clock) {
+  public PartnerCheckout(JdbcTemplate db, CommerceStore requests, Clock clock) {
     this.db = db;
     this.requests = requests;
     this.clock = clock;

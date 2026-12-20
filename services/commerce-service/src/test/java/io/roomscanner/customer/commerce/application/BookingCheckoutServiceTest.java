@@ -10,7 +10,7 @@ import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.adapters.in.BookingController;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter;
-import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter.Offer;
+import io.roomscanner.customer.commerce.application.OwnerQuotes.Offer;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.*;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;

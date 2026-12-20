@@ -2,9 +2,7 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository.Booking;
-import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter;
+import io.roomscanner.customer.commerce.application.CommerceStore.Booking;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import io.roomscanner.customer.commerce.domain.booking.CheckoutClaimPolicy;
@@ -33,16 +31,16 @@ public class BookingCheckoutService {
   private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final JsonMapper JSON = new JsonMapper();
-  private final CommerceRepository repository;
-  private final ProviderQuoteAdapter provider;
+  private final CommerceStore repository;
+  private final OwnerQuotes provider;
   private final PremiumMembershipService membership;
   private final BookingPaymentService payments;
   private final TransactionTemplate tx;
   private final Clock clock;
 
   public BookingCheckoutService(
-      CommerceRepository repository,
-      ProviderQuoteAdapter provider,
+      CommerceStore repository,
+      OwnerQuotes provider,
       PremiumMembershipService membership,
       BookingPaymentService payments,
       TransactionTemplate tx,

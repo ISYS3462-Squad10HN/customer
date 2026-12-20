@@ -2,6 +2,7 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.Snapshot;
+import io.roomscanner.customer.commerce.application.CommerceStore;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 @Profile("commerce-demo")
-public class CommerceRepository {
+public class CommerceRepository implements CommerceStore {
   private final JdbcTemplate jdbc;
 
   public CommerceRepository(JdbcTemplate jdbc) {
@@ -285,27 +286,4 @@ public class CommerceRepository {
         "CONFIRMED".equals(status) ? stay.checkInDate() : null,
         row.getObject("review_id", UUID.class));
   }
-
-  public record Booking(
-      UUID bookingId,
-      UUID paymentId,
-      UUID providerBookingId,
-      UUID providerId,
-      UUID roomId,
-      @com.fasterxml.jackson.annotation.JsonInclude(
-              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-          String providerName,
-      String roomName,
-      LocalDate checkInDate,
-      LocalDate checkOutDate,
-      int roomQuantity,
-      int adults,
-      int children,
-      String status,
-      String paymentStatus,
-      String currency,
-      long amountMinor,
-      long discountAmountMinor,
-      LocalDate reviewEligibleFrom,
-      UUID reviewId) {}
 }

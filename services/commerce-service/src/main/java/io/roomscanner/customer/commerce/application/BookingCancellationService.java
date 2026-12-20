@@ -1,7 +1,6 @@
 package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -16,13 +15,13 @@ public class BookingCancellationService {
       Set.of("RECONCILING_DISPATCH", "AWAITING_PROVIDER", "PENDING_APPROVAL", "CONFIRMED");
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
-  private final CommerceRepository repository;
+  private final CommerceStore repository;
   private final CommerceOutbox outbox;
 
   public BookingCancellationService(
       JdbcTemplate jdbc,
       TransactionTemplate tx,
-      CommerceRepository repository,
+      CommerceStore repository,
       CommerceOutbox outbox) {
     this.jdbc = jdbc;
     this.tx = tx;
