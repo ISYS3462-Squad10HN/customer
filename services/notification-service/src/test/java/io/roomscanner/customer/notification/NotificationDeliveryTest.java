@@ -188,6 +188,55 @@ class NotificationDeliveryTest {
   }
 
   @Test
+  void streamReplaysOnlyOwnedHintsAndClosesWhenSessionChanges() throws Exception {
+    var user = new AtomicReference<>(alice);
+    var reader = new NotificationController(() -> user::get, store);
+    var mvc =
+        org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(reader).build();
+    var previous = store.accept(booking(Kind.BOOKING_CONFIRMED)).orElseThrow();
+    var cancelled = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
+    var other =
+        store
+            .accept(
+                new Intent(bob, UUID.randomUUID(), Kind.MEMBERSHIP_EXPIRED, null, null, List.of()))
+            .orElseThrow();
+    var result =
+        mvc.perform(
+                org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                        "/notifications/stream")
+                    .header("Last-Event-ID", previous.toString()))
+            .andReturn();
+    try {
+      org.awaitility.Awaitility.await()
+          .atMost(Duration.ofSeconds(5))
+          .untilAsserted(
+              () ->
+                  assertThat(result.getResponse().getContentAsString())
+                      .contains("event:notification", "id:" + cancelled, "BOOKING_CANCELLED")
+                      .doesNotContain(
+                          previous.toString(),
+                          other.toString(),
+                          booking.toString(),
+                          alice.toString(),
+                          "recipient",
+                          "title"));
+    } finally {
+      user.set(bob);
+    }
+    assertThat(result.getAsyncResult(5000)).isNull();
+    assertThat(result.getResponse().getContentAsString()).doesNotContain(other.toString());
+    assertThat(
+            mvc.perform(
+                    org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                            "/notifications")
+                        .param("limit", "51"))
+                .andReturn()
+                .getResponse()
+                .getStatus())
+        .isEqualTo(400);
+  }
+
+  @Test
   void verifiedCustomerRequiredForListAndStream() {
     var config = new DeliveryConfiguration();
     assertThat(config.notificationStore(db, (u, e) -> false)).isNotNull();
