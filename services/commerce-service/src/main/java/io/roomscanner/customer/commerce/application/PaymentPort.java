@@ -23,6 +23,8 @@ public interface PaymentPort {
   /** Read the known object, or search by original attempt. Absence is not a decline. */
   Optional<Result> lookup(UUID paymentId, String providerReference);
 
+  Optional<Result> lookupRefund(UUID actionId, String originalReference);
+
   Result settle(
       UUID actionId, String operation, String originalReference, String currency, long amountMinor);
 

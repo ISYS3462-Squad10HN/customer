@@ -114,6 +114,26 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
         reference);
   }
 
+  @Override
+  public Optional<Result> lookupRefund(UUID actionId, String original) {
+    return db
+        .query(
+            """
+        select state,reference,currency,amount_minor from commerce_demo_processor
+        where operation='REFUND' and id=? and original=?""",
+            (row, n) ->
+                new Result(
+                    row.getString(1),
+                    row.getString(2),
+                    account(),
+                    row.getString(3),
+                    row.getLong(4)),
+            actionId,
+            original)
+        .stream()
+        .findFirst();
+  }
+
   private static Instant captureTime(ResultSet rs) throws SQLException {
     var timestamp = rs.getTimestamp("captured_at");
     return timestamp == null ? null : timestamp.toInstant();

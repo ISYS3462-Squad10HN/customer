@@ -44,7 +44,11 @@ class StripePaymentAdapterTest {
                     path,
                     URLDecoder.decode(body, StandardCharsets.UTF_8),
                     exchange.getRequestHeaders().getFirst("Idempotency-Key")));
-            var reply = replies.getOrDefault(method + " " + path, new String[] {"404", "{}"});
+            var route = method + " " + path;
+            var query = exchange.getRequestURI().getQuery();
+            // A later page of a Stripe list is the same route with a cursor.
+            var nextPage = query != null && query.contains("starting_after") ? replies.get(route + "?next") : null;
+            var reply = nextPage != null ? nextPage : replies.getOrDefault(route, new String[] {"404", "{}"});
             var bytes = reply[1].getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(Integer.parseInt(reply[0]), bytes.length);
@@ -71,6 +75,22 @@ class StripePaymentAdapterTest {
     replies.put(route, new String[] {String.valueOf(status), json});
   }
 
+  @Test
+  void recoversOnlyTheOriginalRefundAndNeverPostsAnother() {
+    reply(
+        "GET /v1/refunds",
+        200,
+        """
+        {"object":"list","has_more":false,"data":[{"id":"re_1","object":"refund","status":"succeeded",
+        "amount":25950,"currency":"usd","payment_intent":"pi_ok","metadata":{"actionId":"%s"}}]}
+        """
+            .formatted(attempt));
+    assertThat(adapter.lookupRefund(attempt, "pi_other")).isEmpty();
+    assertThat(adapter.lookupRefund(UUID.randomUUID(), "pi_ok")).isEmpty();
+    assertThat(adapter.lookupRefund(attempt, "pi_ok").orElseThrow().reference()).isEqualTo("re_1");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
   private String intent(String id, String status, UUID owner) {
     return """
         {"id":"%s","object":"payment_intent","status":"%s","amount":25950,"amount_received":25950,
@@ -85,6 +105,21 @@ class StripePaymentAdapterTest {
         .filter(c -> c.method().equals(method) && c.path().equals(path))
         .reduce((a, b) -> b)
         .orElseThrow(() -> new AssertionError(method + " " + path + " not called: " + calls));
+  }
+
+  @Test
+  void refundPageThatFailsLaterIsUnavailableNotACrash() {
+    reply(
+        "GET /v1/refunds",
+        200,
+        """
+        {"object":"list","has_more":true,"data":[{"id":"re_other","object":"refund",
+        "status":"succeeded","amount":1,"currency":"usd","payment_intent":"pi_ok","metadata":{}}]}
+        """);
+    reply("GET /v1/refunds?next", 500, "{\"error\":{\"type\":\"api_error\"}}");
+
+    assertThatThrownBy(() -> adapter.lookupRefund(attempt, "pi_ok"))
+        .isInstanceOf(IllegalStateException.class);
   }
 
   @Test
@@ -185,7 +220,10 @@ class StripePaymentAdapterTest {
 
   @Test
   void lookupByReferenceRejectsAnotherAttemptsPayment() {
-    reply("GET /v1/payment_intents/pi_other", 200, intent("pi_other", "succeeded", UUID.randomUUID()));
+    reply(
+        "GET /v1/payment_intents/pi_other",
+        200,
+        intent("pi_other", "succeeded", UUID.randomUUID()));
 
     assertThatThrownBy(() -> adapter.lookup(attempt, "pi_other"))
         .isInstanceOf(IllegalStateException.class);
@@ -224,7 +262,9 @@ class StripePaymentAdapterTest {
     reply(
         "GET /v1/payment_intents/search",
         200,
-        "{\"object\":\"search_result\",\"data\":[" + intent("pi_lost", "succeeded", attempt) + "]}");
+        "{\"object\":\"search_result\",\"data\":["
+            + intent("pi_lost", "succeeded", attempt)
+            + "]}");
     reply("GET /v1/payment_intents/pi_lost", 200, intent("pi_lost", "succeeded", attempt));
 
     var result = adapter.lookup(attempt, null).orElseThrow();

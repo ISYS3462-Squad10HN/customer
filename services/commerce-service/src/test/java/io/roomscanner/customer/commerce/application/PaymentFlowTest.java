@@ -297,6 +297,37 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void refundChecksAreBoundedAndEveryPendingRefundGetsItsTurn() {
+    var actions = new java.util.ArrayList<UUID>();
+    for (int i = 0; i < 60; i++) {
+      UUID premium = Ids.next(), action = Ids.next();
+      jdbc.update(
+          """
+          insert into commerce_payment(id,customer_id,purpose,status,currency,amount_minor,processor_account)
+          values(?,?,'PREMIUM','REFUND_PENDING','USD',10000,'platform')
+          """,
+          premium,
+          customer);
+      jdbc.update(
+          """
+          insert into commerce_settlement(action_id,operation,payment_id,original_reference,status)
+          values(?,'REFUND',?,?,'PENDING')
+          """,
+          action,
+          premium,
+          "pi_" + i);
+      actions.add(action);
+    }
+
+    settlement.reconcileRefunds();
+    verify(port, times(50)).lookupRefund(any(), any());
+
+    settlement.reconcileRefunds();
+    for (int i = 0; i < actions.size(); i++)
+      verify(port, atLeastOnce()).lookupRefund(actions.get(i), "pi_" + i);
+  }
+
+  @Test
   void paidRejectionWithoutAnOwnerIdRequiresADefinitiveOutcome() {
     payments.confirm(payment, success("pi"));
     outcomes.apply(booking, 1, "OUTCOME_UNKNOWN", null, null);
@@ -309,6 +340,17 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
     outcomes.apply(booking, 3, "REJECTED", null, refund);
     settlement.resume();
+    when(port.lookupRefund(refund, "pi"))
+        .thenThrow(new IllegalStateException("unavailable"))
+        .thenReturn(Optional.empty())
+        .thenReturn(Optional.of(success("re")));
+    settlement.reconcileRefunds();
+    settlement.reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+    settlement.reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    settlement.reconcileRefunds();
+    verify(port, times(3)).lookupRefund(refund, "pi");
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     settlement.resolve(refund, "REFUND", success("re"));
     settlement.resolve(refund, "REFUND", success("re"));

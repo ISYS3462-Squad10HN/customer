@@ -4,6 +4,7 @@ import com.stripe.StripeClient;
 import com.stripe.exception.CardException;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
+import com.stripe.model.Refund;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentConfirmParams;
 import com.stripe.param.PaymentIntentCreateParams;
@@ -11,10 +12,12 @@ import com.stripe.param.PaymentIntentCreateParams.AutomaticPaymentMethods;
 import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PaymentIntentSearchParams;
 import com.stripe.param.RefundCreateParams;
+import com.stripe.param.RefundListParams;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -113,7 +116,8 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
                   PaymentIntentSearchParams.builder()
                       .setQuery("metadata['attemptId']:'" + id + "'")
                       .build());
-      // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a decline.
+      // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a
+      // decline.
       if (found.getData().isEmpty()) return Optional.empty();
       return Optional.of(result(owned(id, found.getData().getFirst().getId())));
     } catch (StripeException unavailable) {
@@ -138,21 +142,48 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
                       .putMetadata("actionId", id.toString())
                       .build(),
                   idempotent("refund-" + id));
-      var status =
-          switch (refund.getStatus()) {
-            case "succeeded" -> "SUCCESS";
-            case "failed", "canceled" -> "FAILED";
-            default -> "PENDING";
-          };
-      return new Result(
-          status,
-          refund.getId(),
-          account,
-          refund.getCurrency().toUpperCase(Locale.ROOT),
-          refund.getAmount());
+      return refundResult(refund);
     } catch (StripeException unavailable) {
       throw new IllegalStateException("Stripe refund unresolved", unavailable);
     }
+  }
+
+  @Override
+  public Optional<Result> lookupRefund(UUID actionId, String original) {
+    try {
+      var refunds =
+          stripe
+              .v1()
+              .refunds()
+              .list(RefundListParams.builder().setPaymentIntent(original).setLimit(100L).build());
+      // Read every page: a payment may carry more refunds than one page holds.
+      return StreamSupport.stream(refunds.autoPagingIterable().spliterator(), false)
+          .filter(refund -> original.equals(refund.getPaymentIntent()))
+          .filter(
+              refund ->
+                  refund.getMetadata() != null
+                      && actionId.toString().equals(refund.getMetadata().get("actionId")))
+          .findFirst()
+          .map(this::refundResult);
+    } catch (StripeException | RuntimeException unavailable) {
+      // Paging wraps a later page's StripeException in a RuntimeException.
+      throw new IllegalStateException("Stripe refund lookup unavailable", unavailable);
+    }
+  }
+
+  private Result refundResult(Refund refund) {
+    var status =
+        switch (refund.getStatus()) {
+          case "succeeded" -> "SUCCESS";
+          case "failed", "canceled" -> "FAILED";
+          default -> "PENDING";
+        };
+    return new Result(
+        status,
+        refund.getId(),
+        account,
+        refund.getCurrency().toUpperCase(Locale.ROOT),
+        refund.getAmount());
   }
 
   @Override
@@ -197,7 +228,8 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
               .v1()
               .paymentIntents()
               .retrieve(
-                  reference, PaymentIntentRetrieveParams.builder().addExpand(LATEST_CHARGE).build());
+                  reference,
+                  PaymentIntentRetrieveParams.builder().addExpand(LATEST_CHARGE).build());
     } catch (StripeException unavailable) {
       throw new IllegalStateException("Stripe payment unavailable", unavailable);
     }

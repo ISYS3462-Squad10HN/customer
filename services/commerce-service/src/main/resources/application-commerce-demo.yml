@@ -11,6 +11,7 @@ spring:
         - classpath:db/commerce/V6__capture_time.sql
         - classpath:db/commerce/V7__capture_recovery.sql
         - classpath:db/commerce/V8__partner_manual_finality.sql
+        - classpath:db/commerce/V9__refund_check_order.sql
   kafka:
     producer:
       acks: all

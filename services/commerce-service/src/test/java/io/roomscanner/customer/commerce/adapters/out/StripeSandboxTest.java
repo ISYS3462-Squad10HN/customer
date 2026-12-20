@@ -19,12 +19,16 @@ class StripeSandboxTest {
     var paid = stripe.capture(attempt, "demo_success", "USD", 25950);
     assertThat(paid.status()).isEqualTo("SUCCESS");
     assertThat(paid.capturedAt()).isNotNull();
-    assertThat(stripe.lookup(attempt, paid.reference()).orElseThrow().status()).isEqualTo("SUCCESS");
+    assertThat(stripe.lookup(attempt, paid.reference()).orElseThrow().status())
+        .isEqualTo("SUCCESS");
     assertThat(stripe.capturedAt(attempt, paid.reference())).isEqualTo(paid.capturedAt());
 
-    var refund = stripe.settle(UUID.randomUUID(), "REFUND", paid.reference(), "USD", 25950);
+    var action = UUID.randomUUID();
+    var refund = stripe.settle(action, "REFUND", paid.reference(), "USD", 25950);
     assertThat(refund.status()).isIn("SUCCESS", "PENDING");
     assertThat(refund.reference()).startsWith("re_");
+    assertThat(stripe.lookupRefund(action, paid.reference()).orElseThrow().reference())
+        .isEqualTo(refund.reference());
   }
 
   @Test
