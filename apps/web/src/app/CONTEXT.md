@@ -47,7 +47,7 @@ The signed-in shell reads `GET /api/memberships/me` through the same-origin auth
 
 Premium checkout is disabled by default. For a sandbox build, set `VITE_PREMIUM_SANDBOX_ORIGIN` to the reviewed HTTPS checkout origin with no trailing slash. Web Locks coordinate attempts across tabs. The browser keeps the attempt key per customer and reuses it after an unknown outcome. Returning from checkout never grants Premium. Verify purchase, decline, retry and expiry with Commerce (#90) before closing #94 or #173.
 
-The event editor supports Seoul and Tokyo. Event detail lacks a saved flag, so Premium customers read it from the paged favourites list. While Inbox is open, authenticated stream hints trigger a fresh notifications read. Verify persistence and authorization against Event Service and live delivery against Provider Portal before claiming end-to-end coverage.
+The event editor supports Seoul and Tokyo. Event detail lacks a saved flag, so Premium customers read it from the paged favourites list. While Inbox is open, authenticated stream hints trigger a fresh notifications read. Standard customers can see booking, refund and expiry updates. Only verified Premium customers can see event suggestions. Trips owns booking details and actions. See the [delivery map](../../../../services/notification-service/Delivery-flows.md). Verify live gateway, Notification, Event and Provider integration before claiming end-to-end coverage.
 
 The Events list and Inbox are available to signed-in customers. Their feature code renders locked entries and filters restricted content according to the server response. The API owns access, entitlement, booking/review eligibility and data boundaries.
 
