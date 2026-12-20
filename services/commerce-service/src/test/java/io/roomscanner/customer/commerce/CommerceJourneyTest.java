@@ -10,6 +10,7 @@ import io.roomscanner.customer.commerce.adapters.out.CommerceOutboxKafkaAdapter;
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
 import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
+import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -31,6 +32,10 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("commerce-demo")
 class CommerceJourneyTest extends CommerceDatabaseTest {
+  // The HTTP journey runs without Redis; the cache adapter has its own tests.
+  @org.springframework.test.context.bean.override.mockito.MockitoBean
+  io.roomscanner.customer.commerce.application.ReplyCache replyCache;
+
   private static final String SECRET = UUID.randomUUID().toString();
   private static final JsonMapper JSON = new JsonMapper();
   private static final UUID ROOM = UUID.randomUUID();
@@ -43,6 +48,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
   @Autowired FixtureOwnerService owner;
   @Autowired BookingOutcomeService outcomes;
   @Autowired BookingPaymentService payments;
+  @Autowired PartnerFixtureRelay partner;
 
   @DynamicPropertySource
   static void configure(DynamicPropertyRegistry properties) throws IOException {
@@ -101,7 +107,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
               sent.add(call.getArgument(2, String.class));
               return CompletableFuture.completedFuture(null);
             });
-    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes);
+    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes, partner);
   }
 
   void deliver() throws Exception {
@@ -125,7 +131,14 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
           .POST(
               HttpRequest.BodyPublishers.ofString(
                   body instanceof String s ? s : JSON.writeValueAsString(body)));
-    var response = browser.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    var pending = browser.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString());
+    if (path.startsWith("/demo/partner") && body != null) {
+      while (!pending.isDone()) {
+        deliver();
+        Thread.sleep(10);
+      }
+    }
+    var response = pending.get();
     assertThat(response.statusCode()).as("%s %s", path, response.body()).isEqualTo(status);
     response.headers().firstValue("Set-Cookie").ifPresent(c -> cookie = c.split(";")[0]);
     return response.body().isEmpty() ? null : JSON.readTree(response.body());
@@ -167,6 +180,16 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     var key = UUID.randomUUID().toString();
     var quote = call(path, Map.of("stay", stay), 200, "Idempotency-Key", key);
     assertThat(call(path, Map.of("stay", stay), 200, "Idempotency-Key", key)).isEqualTo(quote);
+    assertThat(
+            jdbc.queryForList(
+                """
+        select o.kind from commerce_outbox o join commerce_inbox i
+        on i.source='local' and i.event_id=o.id::text order by o.id""",
+                String.class))
+        .containsExactly("PMS_QUOTE", "PMS_REPLY");
+    var changed = new HashMap<>(stay);
+    changed.put("adults", 1);
+    call(path, Map.of("stay", changed), 409, "Idempotency-Key", key);
     assertThat(quote.get("amountMinor").asLong()).isEqualTo(11000);
     var id = quote.get("orderId").asString();
     var url = path + "/" + id;
@@ -186,6 +209,9 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post(url, event(cancelled, "REFUND_FAILED"), 409);
     var failed = post(url, event(refunded, "REFUND_FAILED"), 200);
     assertThat(failed.get("status").asString()).isEqualTo("CANCELLED");
+    assertThat(jdbc.queryForList("select kind from commerce_outbox", String.class))
+        .contains("PMS_CREATE", "PMS_CANCEL", "PMS_OUTCOME", "PMS_PAYMENT");
+    assertThat(call(url, lost, 200, "Idempotency-Key", key)).isEqualTo(failed);
     assertThat(call(path, null, 200).get(0)).isEqualTo(failed);
     assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
         .isZero();
@@ -195,6 +221,43 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     call(url, null, 404);
     post(url, event(failed, "CANCEL"), 404);
     assertThat(call(path, null, 200).size()).isZero();
+  }
+
+  @Test
+  void pendingPartnerRequestCanResumeAfterTheCallerIsGone() throws Exception {
+    login("a");
+    var key = UUID.randomUUID().toString();
+    var request = Map.of("stay", partnerStay());
+    var response =
+        browser.send(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/demo/partner"))
+                .timeout(Duration.ofSeconds(20))
+                .header("Cookie", cookie)
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(request)))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).isEqualTo(503);
+    assertThat(JSON.readTree(response.body()).get("code").asString()).isEqualTo("PARTNER_PENDING");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_partner", Integer.class))
+        .isZero();
+    deliver();
+    var original = jdbc.queryForObject("select id from commerce_demo_partner", UUID.class);
+    // Lose the receipt after the owner has committed. Redelivery must find the same order and
+    // reply.
+    jdbc.update("delete from commerce_inbox where source='local'");
+    wireBroker();
+    relay.receive(
+        jdbc.queryForObject(
+            "select id::text from commerce_outbox where kind='PMS_QUOTE'", String.class));
+    deliver();
+    var recovered = call("/demo/partner", request, 200, "Idempotency-Key", key);
+    assertThat(recovered.get("orderId").asString()).isEqualTo(original.toString());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_partner", Integer.class))
+        .isOne();
+    assertThat(jdbc.queryForObject("select count(*) from commerce_outbox", Integer.class))
+        .isEqualTo(2);
   }
 
   @Test

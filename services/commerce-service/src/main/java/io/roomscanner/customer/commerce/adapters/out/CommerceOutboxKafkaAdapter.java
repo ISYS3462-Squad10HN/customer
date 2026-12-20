@@ -2,6 +2,7 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
+import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,16 +23,19 @@ public class CommerceOutboxKafkaAdapter {
   private final KafkaTemplate<String, String> kafka;
   private final FixtureOwnerService owner;
   private final BookingOutcomeService outcomes;
+  private final PartnerFixtureRelay partner;
 
   public CommerceOutboxKafkaAdapter(
       JdbcTemplate jdbc,
       KafkaTemplate<String, String> kafka,
       FixtureOwnerService owner,
-      BookingOutcomeService outcomes) {
+      BookingOutcomeService outcomes,
+      PartnerFixtureRelay partner) {
     this.jdbc = jdbc;
     this.kafka = kafka;
     this.owner = owner;
     this.outcomes = outcomes;
+    this.partner = partner;
   }
 
   @Scheduled(fixedDelay = 400)
@@ -55,7 +59,7 @@ public class CommerceOutboxKafkaAdapter {
     var rows =
         jdbc.queryForList(
             """
-      select kind,aggregate_id,payload->>'revision' as revision,payload->>'status' as status,
+      select kind,aggregate_id,dedup_key,payload::text as body,payload->>'revision' as revision,payload->>'status' as status,
              (payload->>'reservation')::uuid as reservation,(payload->>'actionId')::uuid as action_id
         from commerce_outbox where id=?
         and not exists(select 1 from commerce_inbox where source='local' and event_id=?)""",
@@ -65,6 +69,14 @@ public class CommerceOutboxKafkaAdapter {
     var row = rows.getFirst();
     var id = (UUID) row.get("aggregate_id");
     switch ((String) row.get("kind")) {
+      case "PMS_QUOTE", "PMS_CREATE", "PMS_CANCEL", "PMS_OUTCOME", "PMS_PAYMENT" -> {
+        partner.receive(event, id, (String) row.get("dedup_key"), (String) row.get("body"));
+        return; // The fixture commits its own receipt with the reply.
+      }
+      case "PMS_REPLY" -> {
+        partner.receiveReply(event, (String) row.get("dedup_key"), (String) row.get("body"));
+        return;
+      }
       case "BOOKING_CREATE" -> owner.request(id, false);
       case "BOOKING_CANCEL" -> owner.request(id, true);
       case "FIXTURE_OUTCOME" ->
