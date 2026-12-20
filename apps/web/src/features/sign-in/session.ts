@@ -92,7 +92,7 @@ export function createSessionStore(
     const admin = role === 'ADMIN';
     // An unchanged session keeps its identity, so a refresh does not render the portal again.
     if (session.status === 'signed-in' && session.admin === admin) return;
-    // Premium comes from GET /memberships/me, which this change does not call yet.
+    // PortalRoot checks GET /memberships/me for this session before granting Premium.
     set({ status: 'signed-in', admin, premium: false });
   };
   const start = (next: SignedInSession) => {
