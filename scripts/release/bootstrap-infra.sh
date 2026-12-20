@@ -97,6 +97,9 @@ check_targets() {
 }
 check_targets
 probe=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
+docker image inspect "$probe" >/dev/null 2>&1 || die 'Pinned readiness image is not staged on this Production target.'
+timeout --kill-after=2s 15s docker run --rm --pull never --network none --security-opt no-new-privileges --cap-drop ALL "$probe" --version >/dev/null ||
+  die 'Pinned readiness image cannot run offline on this Production target.'
 for i in 0 1; do
   ref="${images[i]}@${digests[i]}"
   timeout --kill-after=5s 90s gh attestation verify "oci://$ref" --repo ISYS3462-Squad10HN/customer \
@@ -109,7 +112,6 @@ for i in 0 1; do
   [[ "$id" =~ ^sha256:[a-f0-9]{64}$ ]]
   ids+=("$id")
 done
-docker image inspect "$probe" >/dev/null 2>&1 || timeout --kill-after=5s 90s docker pull "$probe" >/dev/null
 check_targets
 check_hook || die 'Cold-pair smoke hook changed during preflight.'
 (( $(date -u +%s) < $(jq -r .expires <<< "$plan") )) || die 'Cold-pair approval expired before mutation.'

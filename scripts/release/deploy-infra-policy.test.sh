@@ -29,6 +29,7 @@ cat > bin/docker <<'STUB'
 set -euo pipefail
 case "$1:$2" in
   image:inspect)
+    if [[ ${!#} == curlimages/curl:* && -e missing-readiness-helper ]]; then exit 1; fi
     if [[ "$3" == --format ]]; then
       if [[ "$4" == '{{.Id}}' ]]; then reference=${!#}; printf '%s\n' "${reference##*@}"
       else printf '%s\n' "$DEPLOY_TEST_SHA"; fi
@@ -72,10 +73,15 @@ case "$1:$2" in
     done
     exit 1 ;;
   run:*)
+    if [[ ${!#} == --version ]]; then
+      [[ " $* " == *" --pull never --network none "* && ! -e fail-readiness-helper ]] || exit 1
+      exit 0
+    fi
     case "${!#}" in
       *:8080/*) [[ ! -e fail-gateway-readiness ]] || exit 1 ;;
     esac
     echo '{"status":"UP"}' ;;
+  pull:*) touch unexpected-pull; exit 1 ;;
   *) exit 1 ;;
 esac
 STUB
@@ -184,6 +190,14 @@ jq -n --slurpfile registry registry.json --slurpfile gateway gateway.json \
 run_pair() { bash "$pair_deploy" registry.json gateway.json "$DEPLOY_TEST_SHA" pair-approval.json > cold.log 2>&1; }
 fail_pair() { if run_pair; then echo 'Unsafe cold bootstrap succeeded'; exit 1; fi; grep -F -- "$1" cold.log; }
 cp pair-approval.json pair-approval-good.json
+touch missing-readiness-helper
+fail_pair 'Pinned readiness image is not staged'
+[[ ! -e applied && ! -e unexpected-pull && ! -e deployed/infra-first-pair.json ]]
+rm missing-readiness-helper
+touch fail-readiness-helper
+fail_pair 'Pinned readiness image cannot run offline'
+[[ ! -e applied && ! -e unexpected-pull && ! -e deployed/infra-first-pair.json ]]
+rm fail-readiness-helper
 jq '.targets["api-gateway"].composeHash = ("1"*64)' pair-approval-good.json > pair-approval.json
 fail_pair 'Pinned Compose configuration differs'
 [[ ! -e applied ]]

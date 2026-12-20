@@ -33,6 +33,8 @@ afterEach(() => {
   portalSession.signOut();
   history.replaceState(null, '', '/');
   send.mockReset();
+  vi.unstubAllEnvs();
+  localStorage.removeItem('roomscanner:premium:a');
   vi.unstubAllGlobals();
 });
 
@@ -48,9 +50,10 @@ async function signInFrom(href: string) {
 }
 
 test('CP-LOGIN-S01: a successful sign-in returns to the protected URL with its query', async () => {
-  const order = '/trips/ab004e2e-8a21-7bd0-8c15-1e33cb4d1002?source=inbox';
+  const order =
+    '/trips/ab004e2e-8a21-7bd0-8c15-1e33cb4d1002?source=inbox#receipt';
   await signInFrom('/sign-in?' + new URLSearchParams({ returnTo: order }));
-  expect(location.pathname + location.search).toBe(order);
+  expect(location.pathname + location.search + location.hash).toBe(order);
   // Trips reads through the authenticated transport with the new token.
   const bookingCall = send.mock.calls.find(([input]) =>
     String(input).startsWith('/api/bookings'),
@@ -73,6 +76,328 @@ test('a guest can leave sign-in for Search', async () => {
   expect(location.pathname).toBe('/search');
 });
 
+const member = {
+  tier: 'PREMIUM',
+  status: 'ACTIVE',
+  startedAt: '2020-01-01T00:00:00Z',
+  validUntil: '2099-01-01T00:00:00Z',
+};
+const standard = {
+  tier: 'STANDARD',
+  status: 'ACTIVE',
+  startedAt: null,
+  validUntil: null,
+};
+
+const eventId = 'd2f438bd-b0ed-4a8f-bec0-2ac6e27d0003';
+const festival = {
+  eventId,
+  name: 'Festival',
+  city: 'Seoul',
+  country: 'KR',
+  cityCode: 'KR-SEL',
+  timeZone: 'Asia/Seoul',
+  description: 'Spring',
+  startDate: '2027-01-10',
+  endDate: '2027-01-10',
+};
+async function openEvents(path: string, admin = false, active = true) {
+  let saved = false;
+  send.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/memberships/me')
+      return Response.json(active ? member : standard);
+    if (path === '/api/events/' + eventId + '/favorite') {
+      saved = init?.method === 'PUT';
+      return saved
+        ? Response.json({
+            favoriteId: eventId,
+            eventId,
+            notificationStatus: 'REQUESTED',
+            notifyAt: null,
+          })
+        : new Response(null, { status: 204 });
+    }
+    if (init?.method === 'POST')
+      return Response.json(festival, { status: 201 });
+    if (path === '/api/events/' + eventId) return Response.json(festival);
+    return Response.json({
+      items:
+        !saved && path === '/api/events/favorites'
+          ? []
+          : [{ ...festival, isLocked: false, isFavorite: saved }],
+      nextCursor: null,
+    });
+  });
+  history.replaceState(null, '', path);
+  portalSession.signIn({
+    ...customer('a'),
+    role: admin ? 'ADMIN' : 'CUSTOMER',
+  });
+  await act(async () => root.render(<PortalRoot />));
+}
+async function press(text: string) {
+  const button = Array.from(host.querySelectorAll('button')).find(
+    (b) => b.textContent?.trim() === text,
+  );
+  expect(button, host.textContent ?? '').toBeTruthy();
+  await act(async () => button!.click());
+}
+test('CP-EVENT-M01: navigate, save and remove using the signed-in account', async () => {
+  await openEvents('/events');
+  await act(async () =>
+    host
+      .querySelector<HTMLAnchorElement>(
+        'main a[href="/events/' + eventId + '"]',
+      )!
+      .click(),
+  );
+  await press('Save to favourites');
+  await press('Remove from favourites');
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(
+    expect.arrayContaining(['PUT', 'DELETE']),
+  );
+});
+test('CP-EVENT-S01: hide unexpected full details for Standard', async () => {
+  await openEvents('/events', false, false);
+  expect(host.textContent).not.toContain('Festival');
+  expect(send.mock.calls.some(([url]) => url === '/api/events')).toBe(true);
+});
+test('CP-EVENT-S01: recover an unavailable detail and read the saved flag separately', async () => {
+  send
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await openEvents('/events/' + eventId);
+  await press('Retry');
+  expect(host.textContent).toContain('Save to favourites');
+});
+test('CP-EVENT-S01: publish from the admin form and return to the event list', async () => {
+  await openEvents('/admin/events/new', true);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  for (const name of [
+    'name',
+    'description',
+    'cityCode',
+    'startDate',
+    'endDate',
+  ] as const) {
+    (form.elements.namedItem(name) as HTMLInputElement).value = festival[name];
+  }
+  await act(async () => form.requestSubmit());
+  expect(location.pathname, host.textContent ?? '').toBe('/admin/events');
+  expect(host.textContent).toContain('Festival');
+});
+test('CP-EVENT-S01: an uncertain edit requires reloading before another save', async () => {
+  await openEvents('/admin/events/' + eventId + '/edit', true);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  (form.elements.namedItem('name') as HTMLInputElement).value = 'Changed';
+  send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await act(async () => form.requestSubmit());
+  expect(
+    form.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled,
+  ).toBe(true);
+  await press('Reload latest event');
+  expect(host.querySelector<HTMLInputElement>('main [name=name]')?.value).toBe(
+    'Festival',
+  );
+});
+test.each([
+  ['card_declined', 'The payment was declined.'],
+  ['expired_card', 'Your card has expired.'],
+  ['insufficient_funds', 'Your card has insufficient funds.'],
+])(
+  'CP-SUB-S01: recover the same attempt and show the safe cause for %s',
+  async (declineCode, message) => {
+    vi.stubEnv(
+      'VITE_PREMIUM_SANDBOX_ORIGIN',
+      'https://checkout.example.invalid',
+    );
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (
+          _: string,
+          _opts: unknown,
+          fn: (lock: object) => Promise<void>,
+        ) => fn({}),
+      },
+    });
+    send
+      .mockResolvedValueOnce(Response.json(standard))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: 'PAYMENT_FAILED',
+            declineCode,
+            providerMessage: 'processor detail',
+          },
+          { status: 402 },
+        ),
+      );
+    await openMembership();
+    await press('Buy Premium');
+    await press('Recover original checkout');
+    expect(host.textContent).toContain(message);
+    expect(host.textContent).not.toContain('processor detail');
+    const keys = send.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(localStorage.getItem('roomscanner:premium:a')).toBeNull();
+  },
+);
+const customer = (id: string) => ({
+  accessToken: 'synthetic-' + id,
+  expiresInSeconds: 900,
+  customerId: id,
+  role: 'CUSTOMER' as const,
+});
+async function openMembership() {
+  history.replaceState(null, '', '/account/premium');
+  portalSession.signIn(customer('a'));
+  await act(async () => root.render(<PortalRoot />));
+}
+
+test('CP-SUB-S01: reads the authenticated membership without exposing a mock payment', async () => {
+  send.mockResolvedValueOnce(Response.json(standard));
+  await openMembership();
+  expect(send).toHaveBeenCalledWith(
+    '/api/memberships/me',
+    expect.objectContaining({
+      cache: 'no-store',
+      headers: expect.objectContaining({ Authorization: 'Bearer synthetic-a' }),
+    }),
+  );
+  expect(host.textContent).toContain('Standard membership');
+  expect(host.textContent).not.toContain('Buy Premium');
+  send.mockResolvedValueOnce(Response.json(member));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('.premium-membership button')!
+      .click(),
+  );
+  expect(host.textContent).toContain('Premium valid until');
+});
+
+test('CP-SUB-S02: a late result cannot grant Premium after account replacement or sign-out', async () => {
+  let finish!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  send
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce(Response.json(standard));
+  await openMembership();
+  expect(host.textContent).toContain('Checking membership');
+  await act(async () => portalSession.signIn(customer('b')));
+  expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  await act(async () => finish(Response.json(member)));
+  expect(host.textContent).toContain('Standard membership');
+  await act(async () => portalSession.signOut());
+  expect(host.textContent).not.toContain('Standard membership');
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('CP-EVENT-M01: a protected return keeps its query and fragment through a membership outage and retry', async () => {
+  const target = '/events/favourites?city=Seoul#saved';
+  await signInFrom('/sign-in?' + new URLSearchParams({ returnTo: target }));
+  expect(location.pathname + location.search + location.hash).toBe(target);
+  expect(host.textContent).toContain('couldn’t load your membership');
+  expect(host.textContent).not.toContain('Standard membership');
+  send.mockResolvedValueOnce(Response.json(member));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('.premium-membership button')!
+      .click(),
+  );
+  expect(host.textContent).toContain('Favourites');
+  expect(location.pathname + location.search + location.hash).toBe(target);
+  expect(host.textContent).not.toContain('requires active Premium');
+});
+
+test.each(['2096-02-29T12:00:00Z', '2099-04-30T23:30:00-03:00'])(
+  'accepts a real local calendar date (%s)',
+  async (validUntil) => {
+    send.mockResolvedValueOnce(Response.json({ ...member, validUntil }));
+    await openMembership();
+    expect(host.textContent).toContain('Premium valid until');
+  },
+);
+test('CP-SUB-S02: wait for the local start without granting early or retrying Commerce', async () => {
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    send.mockResolvedValueOnce(
+      Response.json({
+        ...member,
+        startedAt: new Date(now + 60000).toISOString(),
+        validUntil: new Date(now + 120000).toISOString(),
+      }),
+    );
+    await openMembership();
+    expect(host.querySelector('main h1')?.textContent).toBe(
+      'Premium membership',
+    );
+    expect(host.textContent).toContain('Checking membership');
+    await act(async () => {
+      vi.advanceTimersByTime(59999);
+    });
+    expect(host.textContent).not.toContain('Premium valid until');
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(host.textContent).toContain('Premium valid until');
+    await act(async () => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(host.textContent).toContain('Premium ended');
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+test.each([
+  ['/inbox', 'Inbox'],
+  ['/events/favourites', 'Favourites'],
+])(
+  'preserve the heading on %s during a membership outage',
+  async (path, title) => {
+    history.replaceState(null, '', path);
+    portalSession.signIn(customer('a'));
+    await act(async () => root.render(<PortalRoot />));
+    expect(host.querySelectorAll('main h1')).toHaveLength(1);
+    expect(host.querySelector('main h1')?.textContent).toBe(title);
+    expect(host.textContent).toContain('couldn’t load your membership');
+  },
+);
+test('Inbox retries only the membership check without exposing checkout', async () => {
+  history.replaceState(null, '', '/inbox');
+  portalSession.signIn(customer('a'));
+  await act(async () => root.render(<PortalRoot />));
+  expect(host.querySelector('.premium-membership')).toBeNull();
+  send.mockResolvedValueOnce(Response.json(standard));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('main button')!.click(),
+  );
+  expect(host.querySelector('main h1')?.textContent).toBe('Inbox');
+  expect(host.textContent).toContain('Standard membership');
+});
+test.each([
+  null,
+  { ...member, validUntil: '2099-01-01T24:00:00Z' },
+  { ...member, validUntil: '2099-01-01T23:60:00Z' },
+  { ...member, validUntil: '2099-01-01T23:59:60Z' },
+  { ...member, validUntil: '2099-02-29T00:00:00Z' },
+  { ...member, validUntil: '2099-04-31T00:00:00Z' },
+  { ...member, startedAt: '2025-02-29T00:30:00+07:00' },
+  { ...member, validUntil: '2099-01-01' },
+  { ...member, startedAt: null },
+])('invalid membership fails closed (%j)', async (payload) => {
+  send.mockResolvedValueOnce(Response.json(payload));
+  await openMembership();
+  expect(host.textContent).toContain('couldn’t load your membership');
+});
 const session = () =>
   Response.json({
     accessToken: '<SYNTHETIC_JWE>',
@@ -80,6 +405,26 @@ const session = () =>
     expiresInSeconds: 900,
     customer: { customerId: 'c-1', role: 'CUSTOMER', email: null },
   });
+
+test('CP-LOGIN-U02: restore the protected URL and retry a refused membership GET once', async () => {
+  const target = '/account/premium?src=inbox#status';
+  sessionHint.remember();
+  history.replaceState(null, '', target);
+  send
+    .mockResolvedValueOnce(session())
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(session())
+    .mockResolvedValueOnce(Response.json(member));
+  await act(async () => root.render(<PortalRoot />));
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    '/api/auth/tokens/refresh',
+    '/api/memberships/me',
+    '/api/auth/tokens/refresh',
+    '/api/memberships/me',
+  ]);
+  expect(location.pathname + location.search + location.hash).toBe(target);
+  expect(host.textContent).toContain('Premium valid until');
+});
 
 test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the page', async () => {
   sessionHint.remember();

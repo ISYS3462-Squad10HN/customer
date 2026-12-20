@@ -1,8 +1,12 @@
+import { createInboxSource } from '../features/event-suggestions/inboxSource';
+import { authenticatedApi } from '../shared/http';
+import { useMembership } from '../features/premium/useMembership';
+import { useMembershipTime } from '../features/premium/useMembershipTime';
+import { membershipView } from '../features/premium/membership';
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useSyncExternalStore,
 } from 'react';
@@ -16,9 +20,15 @@ import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 import { browserHref, navigate, subscribeToNavigation } from './navigation';
 
-const bookings = createBookingService(
-  createAuthenticatedGet(portalSession, portalKeeper.refresh),
+const request = authenticatedApi(
+  portalSession,
+  undefined,
+  10000,
+  portalKeeper.refresh,
 );
+const suggestionSource = createInboxSource(request);
+const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
+const bookings = createBookingService(get);
 const restore = () => void portalKeeper.restore();
 
 /** Connects the in-memory session to the portal shell and restores it after a page load. */
@@ -28,13 +38,43 @@ export function PortalRoot() {
     portalSession.getSession,
   );
   const key = portalSession.getSessionKey();
-  const login = useMemo<Session>(
-    () =>
-      session.status === 'signed-in'
-        ? { ...session, sessionKey: key ?? 'signed-in', bookings }
-        : session,
-    [session, key],
-  );
+  const membership = useMembership(key, get);
+  const { account } = membership;
+  const ready = account.status === 'ready';
+  const until = ready ? account.membership.validUntil : null;
+  const start =
+    ready &&
+    account.membership.tier === 'PREMIUM' &&
+    account.membership.status === 'ACTIVE'
+      ? Date.parse(account.membership.startedAt ?? '')
+      : 0;
+  const now = useMembershipTime(Date.parse(until ?? ''), start);
+  const waiting = now < start;
+  const login: Session =
+    session.status === 'signed-in' && key
+      ? {
+          ...session,
+          sessionKey: key,
+          customerId: portalSession.getCustomerId(),
+          request,
+          suggestionSource,
+          bookings,
+          membership: waiting
+            ? { ...membership, account: { status: 'loading' } }
+            : membership,
+          premium:
+            ready &&
+            membershipView(account.membership, now)?.allowsEvents === true,
+          premiumUntil: until,
+          membershipCheck: waiting
+            ? 'loading'
+            : ready
+              ? undefined
+              : account.status,
+        }
+      : session.status === 'signed-in'
+        ? { status: 'signed-out' }
+        : session;
   // Before the first paint, so a returning customer never sees the signed-out page.
   useLayoutEffect(() => {
     const stop = portalKeeper.watch();

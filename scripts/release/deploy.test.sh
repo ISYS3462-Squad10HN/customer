@@ -158,6 +158,10 @@ case "$1:$2" in
     done
     exit 1 ;;
   run:*)
+    if [[ ${!#} == --version ]]; then
+      [[ " $* " == *" --pull never --network none "* && ! -e fail-readiness-helper ]] || exit 1
+      exit 0
+    fi
     if [[ $(<active-digest) == "$INITIAL_DIGEST" ]]; then
       printf '%s\n' '{"status":"UP"}'
     else
@@ -328,6 +332,7 @@ cat > bin/docker <<'BOOTSTRAP_DOCKER'
 set -euo pipefail
 case "$1:$2" in
   image:inspect)
+    if [[ ${!#} == curlimages/curl:* && -e missing-readiness-helper ]]; then exit 1; fi
     if [[ "$3" == --format ]]; then
       case "$4" in '{{.Id}}') printf '%s\n' "$NEW_IMAGE" ;; *) printf '%s\n' "$INITIAL_SHA" ;; esac
     fi ;;
@@ -359,7 +364,11 @@ case "$1:$2" in
       esac
     done
     exit 1 ;;
-  run:*) if [[ "${BOOTSTRAP_HEALTHY:-0}" == 1 ]]; then echo '{"status":"UP"}'; else echo '{"status":"DOWN"}'; fi ;;
+  run:*)
+    if [[ ${!#} == --version ]]; then
+      [[ " $* " == *" --pull never --network none "* && ! -e fail-readiness-helper ]] || exit 1
+    elif [[ "${BOOTSTRAP_HEALTHY:-0}" == 1 ]]; then echo '{"status":"UP"}'; else echo '{"status":"DOWN"}'; fi ;;
+  pull:*) touch unexpected-pull; exit 1 ;;
   *) exit 1 ;;
 esac
 BOOTSTRAP_DOCKER
@@ -382,6 +391,16 @@ assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap 
 grep -Fq 'slot is not empty' check.log
 [[ ! -e attempted ]]
 bootstrap_plan "$OLD_CONTAINER"
+touch missing-readiness-helper
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+grep -Fq 'Pinned readiness image is not staged' check.log
+[[ ! -e attempted && ! -e unexpected-pull && ! -e deployed/commerce-service.json ]]
+rm missing-readiness-helper
+touch fail-readiness-helper
+assert_prod_refused bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
+grep -Fq 'Pinned readiness image cannot run offline' check.log
+[[ ! -e attempted && ! -e unexpected-pull && ! -e deployed/commerce-service.json ]]
+rm fail-readiness-helper
 assert_prod_refused env UP_FAIL_BEFORE_REPLACE=1 bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"
 [[ ! -e stopped && $(<live-container) == "$OLD_CONTAINER" && ! -e deployed/commerce-service.json ]]
 assert_prod_refused env WRONG_IMAGE="sha256:$(printf '%064d' 88)" bash "$deploy" manifest.json "$approved" "$tag" --bootstrap "$OLD_CONTAINER"

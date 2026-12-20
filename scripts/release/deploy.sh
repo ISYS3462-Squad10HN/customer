@@ -365,7 +365,15 @@ apply_image() {
   production_smoke "$phase" "$digest" "$revision" "$version" "$id"
 }
 
-docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
+if [[ -n "$production_smoke_sha" ]]; then
+  # Production targets must not reach the public registry just to run readiness.
+  docker image inspect "$probe_image" >/dev/null 2>&1 ||
+    { echo 'Pinned readiness image is not staged on this Production target.' >&2; exit 1; }
+  timeout --kill-after=2s 15s docker run --rm --pull never --network none --security-opt no-new-privileges --cap-drop ALL "$probe_image" --version >/dev/null ||
+    { echo 'Pinned readiness image cannot run offline on this Production target.' >&2; exit 1; }
+else
+  docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
+fi
 if [[ -z "$base" ]]; then
   existing=$("${compose[@]}" ps --all -q "$COMPONENT")
   if [[ "$bootstrap_container" == none ]]; then

@@ -7,3 +7,13 @@ Every Production approval (bootstrap or normal upgrade) also requires "smoke": {
 The local script receives seven arguments: phase (bootstrap, forward, rollback), component, exact running Compose container ID, OCI manifest digest, full commit, version, and approved scope label. It receives an otherwise empty environment except PATH/HOME, no arguments containing secrets, and wall-time bounded to 45s plus 2s hard kill (stdout capped at 4096). Read private test configuration locally with operating-system ownership/modes; never print it. Success means exit 0 with exactly one JSON object containing status "passed" and keys component, container, digest, phase, scope, status matching those args. Conditional readiness or public route health alone is not an integration test: the hook must connect the exact deployed candidate to the authoritative private route and exercise its reviewed non-destructive cross-service flow, including actual route/service attribution and authenticated read-only scope appropriate for the component. Implement and review that hook for the actual host before enablement. No real route, credentials, or host smoke were exercised by these local mock tests. Do not use an echo-only fixture outside tests.
 
 Production independently checks the candidate container ID/running flag and exact local image ID corresponding to the approved OCI digest immediately around the smoke test. Only after readiness AND smoke pass is the canonical record atomically replaced. A bootstrap failure never writes the record and only the exact proved new failing target may be stopped. Rolling forward failure restores the recorded official target and independently checks its readiness and rollback smoke; if the rollback smoke fails, the script reports automatic rollback failed and the old record remains unchanged. Real cross-host dependency and route health are host-specific prerequisites; keep the timer disabled until end-to-end rehearsals pass.
+
+### Offline readiness helper
+
+Before approving a rollout, stage the digest-pinned curl readiness image on
+each of the four Production VMs through the authorized private image path. It
+is an operational dependency, not one of the nine Customer release images.
+Run the actual deploy principal’s offline preflight on each target. Both
+Production entry points refuse a missing or unusable helper before replacing
+any service, without fetching the helper from a public registry. This
+preflight does not authorize installing or validating Customer image bytes.

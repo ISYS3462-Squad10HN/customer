@@ -13,7 +13,7 @@ type PremiumMembershipProps = {
   account: MembershipState;
   checkout: CheckoutState;
   now?: number;
-  onStartCheckout: () => void;
+  onStartCheckout?: () => void;
   onRecoverCheckout?: () => void;
   onRefreshMembership: () => void;
 };
@@ -24,6 +24,9 @@ const paymentMessages: Record<CheckoutState, string> = {
   pending:
     'Waiting for payment confirmation. Check your membership status before paying again.',
   declined: 'The payment was declined. You can try again when you’re ready.',
+  'expired-card': 'Your card has expired. Please use another card.',
+  'insufficient-funds':
+    'Your card has insufficient funds. Please use another card or check your balance.',
   cancelled: 'Checkout was cancelled. You can start again when you’re ready.',
   unavailable:
     'We couldn’t verify checkout. Check your membership status before paying again.',
@@ -130,7 +133,10 @@ export function PremiumMembership({
       </div>
 
       <div className="rs-stay-actions">
-        {membership?.tier !== 'Premium' && (
+        {!onStartCheckout && membership?.tier === 'Standard' && (
+          <p>Checkout is currently unavailable.</p>
+        )}
+        {onStartCheckout && membership?.tier !== 'Premium' && (
           <button
             className="rs-button rs-button--primary"
             type="button"
