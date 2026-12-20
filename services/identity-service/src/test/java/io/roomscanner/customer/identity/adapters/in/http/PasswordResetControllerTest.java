@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordReset;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
@@ -101,10 +102,15 @@ class PasswordResetControllerTest {
     send("/confirm", CONFIRM)
         .andExpect(status().isGone())
         .andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
-    failure = new RegistrationFailure(Kind.UNAVAILABLE);
+    failure = new ConfirmFailure(true, null);
+    send("/confirm", CONFIRM)
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("PASSWORD_NOT_CHANGED"));
+    failure = new ConfirmFailure(false, null);
     send("/confirm", CONFIRM)
         .andExpect(status().isServiceUnavailable())
         .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+    failure = new RegistrationFailure(Kind.UNAVAILABLE);
     send("", REQUEST).andExpect(status().isServiceUnavailable());
   }
 }

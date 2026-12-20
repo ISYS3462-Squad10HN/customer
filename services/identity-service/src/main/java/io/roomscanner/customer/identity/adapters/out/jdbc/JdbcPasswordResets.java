@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
+import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordChange;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordResets;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
@@ -12,6 +13,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
@@ -88,6 +90,22 @@ public final class JdbcPasswordResets implements PasswordResets {
   @Override
   public boolean complete(
       String tokenHash, String passwordHash, Clock clock, Consumer<PasswordChange> beforeCommit) {
+    // Set when only the commit is left. From there an error does not tell whether the database
+    // committed: the acknowledgement may be what was lost.
+    var committing = new AtomicBoolean();
+    try {
+      return change(tokenHash, passwordHash, clock, beforeCommit, committing);
+    } catch (RuntimeException ex) {
+      throw new ConfirmFailure(!committing.get(), ex);
+    }
+  }
+
+  private boolean change(
+      String tokenHash,
+      String passwordHash,
+      Clock clock,
+      Consumer<PasswordChange> beforeCommit,
+      AtomicBoolean committing) {
     return Boolean.TRUE.equals(
         transactions.execute(
             status -> {
@@ -157,6 +175,7 @@ public final class JdbcPasswordResets implements PasswordResets {
                   .param("id", customerId)
                   .update();
               beforeCommit.accept(new PasswordChange(customerId, sessions));
+              committing.set(true);
               return true;
             }));
   }

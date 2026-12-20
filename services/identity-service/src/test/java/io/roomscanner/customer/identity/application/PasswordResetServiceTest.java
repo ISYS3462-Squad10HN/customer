@@ -11,6 +11,7 @@ import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.LocalRegistrationServiceTest.MutableClock;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
 import io.roomscanner.customer.identity.application.LocalSignInServiceTest.WindowAttempts;
+import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
 import io.roomscanner.customer.identity.application.RegistrationPorts.MailPurpose;
 import io.roomscanner.customer.identity.application.SessionServiceTest.MapRevokedIds;
@@ -28,6 +29,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Password reset (#19) on the owned H2 stores. The Redis stores are in-memory fakes. */
@@ -36,6 +40,13 @@ class PasswordResetServiceTest {
   static final String EMAIL = "a@example.com";
   static final String OLD = "Synthetic1!";
   static final String NEW = "Synthetic2!";
+
+  /** What happens when the transaction reaches its commit. Both faults throw the same error. */
+  enum CommitFault {
+    NONE,
+    ROLLED_BACK,
+    ACKNOWLEDGEMENT_LOST
+  }
 
   record Sent(MailPurpose purpose, String recipient, String token) {}
 
@@ -50,6 +61,7 @@ class PasswordResetServiceTest {
   PasswordResetService resets;
   boolean directoryDown;
   boolean shardDown;
+  CommitFault commitFault = CommitFault.NONE;
   UUID id;
 
   @BeforeEach
@@ -92,12 +104,7 @@ class PasswordResetServiceTest {
               }
               return stores.directory.locate(email);
             },
-            shard -> {
-              if (shardDown) {
-                throw new IllegalStateException("synthetic shard outage");
-              }
-              return new JdbcPasswordResets(stores.shardSql(shard), transactions(shard));
-            },
+            shard -> new JdbcPasswordResets(stores.shardSql(shard), faultyCommits(shard)),
             raw -> "h:" + raw,
             sealer,
             new ActivationTokens(random),
@@ -114,6 +121,31 @@ class PasswordResetServiceTest {
   TransactionTemplate transactions(ShardId shard) {
     return new TransactionTemplate(
         new DataSourceTransactionManager(stores.shardSources.get(shard)));
+  }
+
+  TransactionOperations faultyCommits(ShardId shard) {
+    return new TransactionOperations() {
+      @Override
+      public <T> T execute(TransactionCallback<T> action) {
+        if (shardDown) {
+          throw new IllegalStateException("synthetic shard outage");
+        }
+        T result =
+            transactions(shard)
+                .execute(
+                    status -> {
+                      T value = action.doInTransaction(status);
+                      if (commitFault == CommitFault.ROLLED_BACK) {
+                        status.setRollbackOnly();
+                      }
+                      return value;
+                    });
+        if (commitFault != CommitFault.NONE) {
+          throw new TransactionSystemException("synthetic commit error");
+        }
+        return result;
+      }
+    };
   }
 
   UUID register(String email, String number) {
@@ -155,6 +187,33 @@ class PasswordResetServiceTest {
     assertThatThrownBy(() -> resets.confirm(token, NEW, NEW))
         .isInstanceOfSatisfying(
             RegistrationFailure.class, failure -> assertThat(failure.kind()).isEqualTo(kind));
+  }
+
+  void assertConfirmFails(String token, boolean unchanged) {
+    assertThatThrownBy(() -> resets.confirm(token, NEW, NEW))
+        .isInstanceOfSatisfying(
+            ConfirmFailure.class, failure -> assertThat(failure.unchanged()).isEqualTo(unchanged));
+  }
+
+  @Test
+  void aCommitErrorIsReportedAsUnknownWhetherOrNotThePasswordChanged() {
+    var session = signIn("h:" + OLD);
+    lock();
+    String token = requestLink();
+
+    commitFault = CommitFault.ROLLED_BACK;
+    assertConfirmFails(token, false);
+    assertThat(storedHash()).isEqualTo("h:" + OLD);
+    // Redis was written first and is not undone.
+    assertThat(accepted(session)).isFalse();
+    assertThat(attempts.lockedFor(id, clock.instant())).isEmpty();
+
+    commitFault = CommitFault.ACKNOWLEDGEMENT_LOST;
+    assertConfirmFails(token, false);
+    assertThat(storedHash()).isEqualTo("h:" + NEW);
+
+    commitFault = CommitFault.NONE;
+    assertFailure(token, Kind.TOKEN_GONE);
   }
 
   @Test
@@ -245,18 +304,21 @@ class PasswordResetServiceTest {
   }
 
   @Test
-  void aRedisOutageChangesNothingAndTheLinkStillWorks() {
+  void aRedisOutageKeepsThePasswordAndTheLinkButCanAlreadyEndSessions() {
     var session = signIn("h:" + OLD);
     lock();
     String token = requestLink();
 
     revoked.failWrites = true;
-    assertFailure(token, Kind.UNAVAILABLE);
+    assertConfirmFails(token, true);
+    assertThat(accepted(session)).isTrue();
     revoked.failWrites = false;
     attempts.down = true;
-    assertFailure(token, Kind.UNAVAILABLE);
+    assertConfirmFails(token, true);
     attempts.down = false;
     assertThat(storedHash()).isEqualTo("h:" + OLD);
+    assertThat(accepted(session)).isFalse();
+    assertThat(attempts.lockedFor(id, clock.instant())).isPresent();
 
     resets.confirm(token, NEW, NEW);
     assertThat(storedHash()).isEqualTo("h:" + NEW);
@@ -269,7 +331,7 @@ class PasswordResetServiceTest {
     shardDown = true;
     resets.request(EMAIL);
     resets.request("nobody@example.com");
-    assertFailure(token, Kind.UNAVAILABLE);
+    assertConfirmFails(token, true);
     shardDown = false;
     directoryDown = true;
     for (String email : List.of(EMAIL, "nobody@example.com")) {

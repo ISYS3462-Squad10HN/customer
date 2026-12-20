@@ -3,6 +3,7 @@ package io.roomscanner.customer.identity.application;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.io.Serial;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -27,10 +28,29 @@ public final class PasswordResetPorts {
      * Sets the password, clears a lockout and ends every session.
      *
      * @throws io.roomscanner.customer.identity.domain.RegistrationPolicy.Invalid (400)
-     * @throws RegistrationFailure TOKEN_GONE (410) or UNAVAILABLE (503); the link still works after
-     *     UNAVAILABLE
+     * @throws RegistrationFailure TOKEN_GONE (410)
+     * @throws ConfirmFailure (503) says whether the password is known to be unchanged
      */
     void confirm(String token, String password, String repeatPassword);
+  }
+
+  /** A confirmation that failed. Old sessions may have ended and a lock may be gone either way. */
+  public static final class ConfirmFailure extends RuntimeException {
+    @Serial private static final long serialVersionUID = 1L;
+    private final boolean unchanged;
+
+    /**
+     * @param unchanged true only if the commit was never sent, so the old password and the link
+     *     still stand; false if the password may or may not have changed
+     */
+    public ConfirmFailure(boolean unchanged, Throwable cause) {
+      super(unchanged ? "Password not changed" : "Password change outcome unknown", cause);
+      this.unchanged = unchanged;
+    }
+
+    public boolean unchanged() {
+      return unchanged;
+    }
   }
 
   /**
@@ -55,6 +75,7 @@ public final class PasswordResetPorts {
      * @param clock read once the account is locked
      * @param beforeCommit runs while the account is locked; if it throws, the shard is unchanged
      * @return false when the link is unknown, used or expired
+     * @throws ConfirmFailure for every failure
      */
     boolean complete(
         String tokenHash, String passwordHash, Clock clock, Consumer<PasswordChange> beforeCommit);

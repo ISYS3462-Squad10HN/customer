@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.application;
 
+import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordReset;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordResetStores;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
@@ -137,7 +138,8 @@ public final class PasswordResetService implements PasswordReset {
                   clock,
                   change -> {
                     // Both before the commit: if Redis is down the link is not used up, and the
-                    // customer is never told that old sessions ended while they still work.
+                    // customer is never told that old sessions ended while they still work. A
+                    // failure after either write keeps its effect; neither write is undone.
                     if (!change.sessions().isEmpty()) {
                       revoked.revoke(
                           change.sessions(),
@@ -145,8 +147,9 @@ public final class PasswordResetService implements PasswordReset {
                     }
                     attempts.clear(change.customerId());
                   });
-    } catch (RuntimeException ex) {
-      throw new RegistrationFailure(Kind.UNAVAILABLE, ex);
+    } catch (ConfirmFailure ex) {
+      LOG.log(Level.WARNING, "Password reset failed in shard " + shard.get(), ex);
+      throw ex;
     }
     if (!changed) {
       throw new RegistrationFailure(Kind.TOKEN_GONE);

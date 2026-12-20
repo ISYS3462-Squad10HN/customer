@@ -2,6 +2,7 @@ package io.roomscanner.customer.identity.adapters.in.http;
 
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController.ApiError;
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController.MessageResult;
+import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordReset;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
@@ -20,11 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
-/**
- * requestPasswordReset and confirmPasswordReset (#19). The contract does not list 400 or 503 for
- * the first operation, or 503 for the second; both follow the activation operations instead of
- * claiming success.
- */
+/** requestPasswordReset and confirmPasswordReset (#19, api-contract #42). */
 @RestController
 @RequestMapping("/auth/password-resets")
 @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
@@ -78,6 +75,22 @@ public final class PasswordResetController {
   ResponseEntity<ApiError> unreadable() {
     return RegistrationController.error(
         HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "The request body is not valid JSON", null);
+  }
+
+  /** Only PASSWORD_NOT_CHANGED promises that the link still works. */
+  @ExceptionHandler(ConfirmFailure.class)
+  ResponseEntity<ApiError> notConfirmed(ConfirmFailure ex) {
+    return ex.unchanged()
+        ? RegistrationController.error(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "PASSWORD_NOT_CHANGED",
+            "Your password was not changed. Please try again with the same link.",
+            null)
+        : RegistrationController.error(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "We could not confirm whether your password changed. Try the new password first.",
+            null);
   }
 
   @ExceptionHandler(RegistrationFailure.class)
