@@ -159,13 +159,23 @@ def valid_run(run, workflow):
 
 def get_proof(api, run, required=True):
     jobs = api.jobs(run)
-    markers = [(job, PROOF.fullmatch(job["name"])) for job in jobs
-               if job["name"].startswith("Testing source v2 / ")
-               and (required or job.get("conclusion") != "skipped")]
-    if not markers and not required:
+    markers = [job for job in jobs if job["name"].startswith("Testing source v2 / ")]
+    # A skipped proof alone also occurs when delivery is disabled. Only the
+    # selector's successful step on this exact run attempt explains a docs skip.
+    reports = [(job["conclusion"], step["conclusion"])
+               for job in jobs if job["name"] == "base"
+               for step in job.get("steps", []) if step["name"] == "Report documentation-only push"]
+    if reports and reports != [("success", "skipped")]:
+        insist(reports == [("success", "success")]
+               and len(markers) == 1 and markers[0]["conclusion"] == "skipped",
+               "ambiguous or unsuccessful documentation-only report")
         return None
-    insist(len(markers) == 1 and markers[0][1] is not None, "missing or ambiguous testing source proof")
-    job, match = markers[0]
+    if not required and (not markers or all(job["conclusion"] == "skipped" for job in markers)):
+        return None
+    insist(len(markers) == 1, "missing or ambiguous testing source proof")
+    job = markers[0]
+    match = PROOF.fullmatch(job["name"])
+    insist(match is not None, "missing or ambiguous testing source proof")
     if not required and job["conclusion"] != "success":
         return None
     step = [x for x in job["steps"] if x["name"] == "Public source-only CI proof"]
@@ -208,7 +218,11 @@ def resolve(api, workflow, sha, current):
         insist(tip not in seen, "cycle in source proofs")
         seen.add(tip)
         run = newest_run(api, workflow, tip)
-        base, mask = get_proof(api, run)
+        proof = get_proof(api, run)
+        if proof is None:
+            insist(tip == sha, "runtime proof references a documentation-only base")
+            raise Pending("documentation-only main push; Testing checkpoint unchanged")
+        base, mask = proof
         chain.append((tip, run["id"], run["run_attempt"], base, mask))
         for bit, unit in enumerate(UNITS):
             if mask & (1 << bit):

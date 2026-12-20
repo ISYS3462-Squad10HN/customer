@@ -52,6 +52,11 @@ jobs:
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
+      - name: Check Testing routing and deployment proofs
+        run: |
+          python3 -B scripts/ci/select_testing_base_test.py
+          python3 -B scripts/ci/test_select_testing_base.py
+          python3 -B scripts/release/test_testing_poll.py
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs
       - name: Verify the VM deployment rejects untrusted releases

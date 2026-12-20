@@ -7,7 +7,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from testing_poll import (FULL, Pending, Refused, REPOSITORY, REPO_ID, WORKFLOW,
@@ -109,6 +109,63 @@ class PollTests(unittest.TestCase):
     def test_already_current_does_not_fetch(self):
         self.current = C
         self.assertIn("already", self.poll())
+
+    def docs_jobs(self, conclusion="success"):
+        return [{"name": "base", "conclusion": "success", "steps": [
+                    {"name": "Report documentation-only push", "conclusion": conclusion}]},
+                {"name": "Testing source v2 / bootstrap / ", "conclusion": "skipped"}]
+
+    def test_docs_tip_waits_without_signing_or_advancing(self):
+        self.current = B
+        self.api.add(C, B, 0, 11)
+        sign = Mock()
+        with patch.object(self.api, "jobs", return_value=self.docs_jobs()):
+            with self.assertRaisesRegex(Pending, "documentation-only"):
+                poll(self.api, ID, self.transport, self.path, self.path / "key", sign)
+        sign.assert_not_called()
+        self.assertEqual((self.current, self.received, self.api.requests), (B, [], []))
+
+    def test_runtime_after_docs_includes_unshipped_ancestor(self):
+        self.api.add(B, A, COMMERCE, 10)
+        self.api.add(C, B, 0, 11)
+        self.api.add(D, B, WEB, 12)
+        jobs = self.api.jobs
+
+        def attempt_jobs(run):
+            if run["head_sha"] == C:
+                return self.docs_jobs()
+            return [self.docs_jobs("skipped")[0], *jobs(run)]
+
+        with patch.object(self.api, "jobs", attempt_jobs):
+            with self.assertRaises(Pending):
+                self.poll()
+            self.api.tip = D
+            self.assertIn("(2 changed", self.poll())
+        self.assertEqual(self.api.requests, [("commerce-service", B), ("web", D)])
+        self.assertEqual([(m["base_revision"], m["revision"]) for m in self.received], [(A, D)])
+
+    def test_missing_failed_or_ambiguous_proof_is_not_a_docs_skip(self):
+        self.api.add(C, A, WEB, 10)
+        proof = self.api.jobs(self.api.runs(ID, C)[0])[0]
+        base, skipped = self.docs_jobs()
+        for jobs in ([], [skipped], self.docs_jobs("skipped"), self.docs_jobs("failure"),
+                     [dict(proof, conclusion="failure")], [proof, proof],
+                     [dict(base, conclusion="failure"), skipped], [base, skipped, proof],
+                     [base, base, skipped], [base, proof]):
+            with self.subTest(jobs=jobs), patch.object(self.api, "jobs", return_value=jobs):
+                with self.assertRaises(Refused) as error:
+                    self.poll()
+                self.assertNotIsInstance(error.exception, Pending)
+        self.assertEqual((self.current, self.received, self.api.requests), (A, [], []))
+
+    def test_docs_report_cannot_replace_a_required_runtime_ancestor(self):
+        self.api.add(B, A, 0, 10)
+        self.api.add(C, B, WEB, 11)
+        jobs = self.api.jobs
+        with patch.object(self.api, "jobs", lambda run: self.docs_jobs() if run["head_sha"] == B else jobs(run)):
+            with self.assertRaisesRegex(Refused, "documentation-only base"):
+                self.poll()
+        self.assertEqual((self.current, self.received, self.api.requests), (A, [], []))
 
     def test_changes_released_according_to_deployed_ancestor(self):
         self.api.add(B, A, COMMERCE, 10)
