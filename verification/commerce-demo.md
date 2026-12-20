@@ -1,8 +1,10 @@
 # Commerce local rehearsal
 
-Use [RoomScanner on localhost](http://localhost:3000) with **Sign in as guest A** or **Sign in as guest B**. The banner should say **Local demo · No real charges**. The accounts share a persistent fixture database but have separate orders and membership. Keep this build on loopback. Anyone who can reach the demo can switch accounts.
+Use [RoomScanner on localhost](http://localhost:3000) and sign in with a local Identity account. The banner should say **Local demo · No real charges**. Use two accounts to check that orders and membership stay separate. Keep this build on loopback.
 
-Identity and sign-in belong to Phong. The guest switch here is an existing loopback fixture, not an authentication implementation or evidence of a signed-in deployment. Do not expose it to other users.
+The demo uses Phong’s [Identity service](../services/identity-service/README.md) unchanged. The gateway checks the Identity token’s issuer, expiry, customer role and Redis revocation. It replaces incoming customer and gateway headers and removes the bearer token before forwarding to Commerce. Commerce requires one canonical customer ID and the private gateway credential. If Redis cannot verify a session, the gateway returns 503.
+
+Keep these routes on loopback. Registration and activation stay internal. Before any deployment, enable HTTPS and authentication rate limits at ingress, including the pinned 429 response. The local fixture does not exercise those controls or send activation email.
 
 ## Recovery checks for #83, #90, #96 and #174
 
@@ -23,7 +25,7 @@ Run `mvn -B -ntp -pl services/commerce-service verify` and `npm --prefix apps/we
 | [#96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) | Choose Approved, Declined, Pending confirmation or Lost response. Recover the existing order from [Trips](http://localhost:3000/trips). | A local ledger records authorization and capture separately. Only capture verified strictly before quote expiry starts the booking. A late callback for an on-time capture recovers the original order; late or unknown capture timing leaves it pending without a new charge, reservation or automatic refund. |
 | [#93](https://github.com/ISYS3462-Squad10HN/customer/issues/93) | Use the demo controls to confirm, reject or cancel on behalf of the provider. Send a guest cancellation from order details. | The simulated provider accepts eligible guest cancellations. The browser has no real receptionist privileges. |
 | [#80](https://github.com/ISYS3462-Squad10HN/customer/issues/80), [#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78) | Open **View payment details** before approval, after approval and after cancellation. Compare the payment ID, amount captured, provider release and customer refund. | Provider recovery has its own ledger entry. Bank payouts are unsupported. |
-| [#90](https://github.com/ISYS3462-Squad10HN/customer/issues/90) | In [Premium](http://localhost:3000/account/premium) choose **Buy Premium**, simulate a decline, retry and confirm the USD 100 annual purchase. | Signed local success events activate membership. No auto-renewal. Keep a Standard guest available if you want to repeat the decline demo. |
+| [#90](https://github.com/ISYS3462-Squad10HN/customer/issues/90) | In [Premium](http://localhost:3000/account/premium) choose **Buy Premium**, simulate a decline, retry and confirm the USD 100 annual purchase. | Signed local success events activate membership. No auto-renewal. Keep a Standard account available if you want to repeat the decline demo. |
 | [#76](https://github.com/ISYS3462-Squad10HN/customer/issues/76), [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) | Open the [Hanoi partner stay](http://localhost:3000/checkout?partner=hanoi) and follow the steps below. | One example owner collects payment and handles refunds. No local charge or local discount applies. |
 
 ## Hanoi owner checkout
@@ -33,7 +35,7 @@ The owner fixture uses its simulated payment instant for `paid_at`. Unlike local
 1. Choose dates and one or two guests per room. The indicative rate is USD 50. Check the owner's USD 55 nightly quote, 15-minute expiry and cancellation policy. A quote does not reserve a room.
 2. Replace the quote. The earlier order remains visible under [Partner stays](http://localhost:3000/trips?partner=all) and cannot be paid. Once paid, a quote cannot be replaced.
 3. Accept the new terms, select **Simulate a lost booking reply** and simulate payment. Reload the page. The status should show payment received with the reservation still unverified. Use **Simulate booking reply**, then **Simulate owner confirmation**.
-4. Expand **Booking references** to compare the original order, partner relay and owner reservation. Cancel before check-in. Check that the reservation shows cancelled while the owner refund is pending. Simulate a refund or failure and reload. Sign in as the other guest to check that the order stays private.
+4. Expand **Booking references** to compare the original order, partner relay and owner reservation. Cancel before check-in. Check that the reservation shows cancelled while the owner refund is pending. Simulate a refund or failure and reload. Sign in as the other account to check that the order stays private.
 
 The [API contract snapshot](https://github.com/ISYS3462-Squad10HN/api-contract/tree/cb5fcd8) and [PMS decision #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) inform this rehearsal. [PMS Part 4 (#16)](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) merged at `bda8dc2`; reciprocal runtime behavior is not yet verified. The local `/api/demo/partner` routes and replacement rules are fixture choices. They do not publish a new shared contract. Before connecting a real owner, both sides must verify payment and re-quote races, status recovery and refund reconciliation against the merged contract.
 
@@ -58,7 +60,7 @@ WHERE q.kind <> 'PMS_REPLY' AND r.payload->>'orderId' = '<order-id>'
 ORDER BY q.id;
 ```
 
-An unanswered request returns `PARTNER_PENDING` after ten seconds. Check Partner stays before retrying. The same guest, key and request recover the same command. The mock uses local durable redelivery. The external PMS envelope, retry schedule and operator replay remain separate integration checks.
+An unanswered request returns `PARTNER_PENDING` after ten seconds. Check Partner stays before retrying. The same account, key and request recover the same command. The mock uses local durable redelivery. The external PMS envelope, retry schedule and operator replay remain separate integration checks.
 
 ## Stripe test mode (optional)
 
@@ -72,54 +74,35 @@ To receive Stripe's own webhooks, run `stripe listen --events payment_intent.suc
 
 ## Start and stop
 
-For a new checkout only, generate unique local credentials. Keep the ignored file for subsequent restarts. The signing value below is for synthetic events only. Never put a Stripe account key here; for real Stripe webhooks see Stripe test mode above.
+Use PowerShell 7.4 or newer from the repository root. [Generate local settings](commerce-env.ps1) once per checkout. This appends missing keys to the ignored `infra/.env.dev` and preserves existing values. Keep that file private. Use independent random values for the Identity sealing and access keys, Redis reader, gateway credential and webhook key. The generated webhook key only signs fixture events.
 
 ```powershell
-if (!(Test-Path -LiteralPath infra/.env.dev)) {
-  $keys = 'REGISTRY_PASSWORD','DATA_ADMIN_PASSWORD','IDENTITY_PASSWORD','DISCOVERY_PASSWORD',
-    'COMMERCE_PASSWORD','EVENT_PASSWORD','NOTIFICATION_PASSWORD','REVIEW_PASSWORD','COMMERCE_WEBHOOK_SECRET'
-  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-  try {
-    $lines = foreach ($key in $keys) {
-      $bytes = [byte[]]::new(24)
-      $rng.GetBytes($bytes)
-      "$key=" + [BitConverter]::ToString($bytes).Replace('-','').ToLowerInvariant()
-    }
-    $lines + 'ROOMSCANNER_IMAGE_TAG=commerce-demo' | Set-Content -Encoding ascii infra/.env.dev
-  } finally { $rng.Dispose() }
-}
+pwsh -NoProfile -File verification/commerce-env.ps1
 $dc = @('compose','--env-file','infra/.env.dev','-f','infra/compose.dev.yml','-f','infra/compose.commerce-demo.yml')
 # Only for Stripe test mode, uncomment the next line before starting the demo.
 # $dc += @('-f','infra/compose.stripe-test.yml')
 docker @dc config --quiet
-docker @dc up -d --build web commerce-service
+docker @dc up -d --build web identity-service commerce-service api-gateway
 docker @dc ps -a
-```
-
-If the file already exists, ensure it has a unique COMMERCE_WEBHOOK_SECRET before starting. Wait for Kafka initialization to exit successfully, the registry to discover Commerce and the gateway to refresh. A gateway request can succeed briefly during a restart, then return 503 while the registry refreshes. Check for a minute of consecutive successful signed-out reads before rehearsing. Use `docker @dc stop` to pause the project without removing its data.
-
-```powershell
-$ready = 0
-for ($i = 0; $i -lt 90 -and $ready -lt 20; $i++) {
-  $status = curl.exe -s --max-time 3 -o NUL -w "%{http_code}" http://localhost:3000/api/demo/session
-  if ($status -eq '200') { $ready++ } else { $ready = 0 }
-  if ($ready -lt 20) { Start-Sleep -Seconds 3 }
-}
-if ($ready -lt 20) { throw 'Check the Commerce and gateway logs before starting the demo.' }
+pwsh -NoProfile -File verification/commerce-accounts.ps1
 pwsh -NoProfile -File verification/commerce-data.ps1
 ```
 
-The [data smoke check](commerce-data.ps1) targets the loopback web port of `roomscanner-commerce-m2`. For an isolated rehearsal, pass `-Project <compose-project>`. It checks Kafka TLS and bootstrap completion, PostgreSQL login and database isolation, and authenticated Redis access with the cache eviction policy. It signs into a fresh guest A session, requests one unpaid Hanoi quote, retries with the same key and confirms one published and consumed Kafka exchange with no CP charge. The quote remains in guest A's history. The check signs out its own session and leaves the browser session alone.
+The `identity-db` job creates two private shard databases and runs the Identity migrations for the directory and shards. The [account check](commerce-accounts.ps1) waits for Commerce and the gateway’s Identity route. It registers two synthetic accounts through the private Identity endpoint. Since local Identity has no mail delivery, the check marks each newly registered fixture active in its own shard, consumes its activation record and removes its pending email. It leaves existing accounts and passwords unchanged.
+
+Sign in as `guest-a@example.test` (Japan, shard A) or `guest-b@example.test` (Korea, shard B). Find the matching `DEMO_PASSWORD_A` or `DEMO_PASSWORD_B` in the ignored file. Use localhost in the browser so the Secure refresh cookie works. The script signs in through the gateway, reads the customer’s membership, signs out and checks that the same bearer now gets 401. If Eureka is still discovering services, wait for registration and rerun the check.
+
+The [data smoke check](commerce-data.ps1) uses guest A by default. Set both `DEMO_EMAIL` and `DEMO_PASSWORD` in the shell environment to use another activated fixture. Both checks accept `-Project <compose-project>` for an isolated rehearsal with the same environment file. The smoke check verifies Kafka TLS and bootstrap, PostgreSQL isolation from the Identity directory and shards, and authenticated Redis access with the cache eviction policy. It checks anonymous requests and forged customer headers, signs in, requests an unpaid Hanoi quote twice with the same key and verifies one Kafka exchange with no CP charge. The quote remains in the customer’s history. The check signs out only its own session. Use `docker @dc stop` to pause the project without removing data.
 
 Compose checks the Kafka certificate before starting the bootstrap job. Commerce waits for the bootstrap job to exit successfully, PostgreSQL and its Redis instance to become healthy, then reports its own readiness through `/actuator/health/readiness`. Keep the original ignored environment and Kafka TLS directory with existing volumes. An empty replacement environment can invalidate database and broker access.
 
 ## Local booking walkthrough
 
-1. Open [the web app](http://localhost:3000). Search Tokyo for two adults, one room and a future two-night stay. Open a room, continue by keyboard, sign in as Guest A and reload the returned checkout.
+1. Open [the web app](http://localhost:3000). Search Tokyo for two adults, one room and a future two-night stay. Open a room, continue by keyboard, sign in with the first account and reload the returned checkout.
 2. Accept the displayed total and simulate a price change. Check that payment stays disabled until you accept the new total. Verify a second room in Seoul uses whole KRW. These prices and discounts come from local fixtures.
 3. Pay using the successful test option. Copy the CP order ID on the owned Trips detail. Simulate provider confirmation and reload. The same ID, hotel and payment state should remain visible. Submit cancellation, then check for a refund. The provider reservation ID is separate.
 4. Repeat with a lost payment response. Reload Trips. If the ledger lookup has not already recovered the payment, choose **Check payment in Checkout** and confirm the original test payment there. Return to the same CP order and simulate provider rejection. Check for one capture, one booking command and one refund. Unknown outcomes stay pending. Sign out and open the previous detail as Guest B to verify ownership checks.
-5. Open [Premium](http://localhost:3000/account/premium) with a Standard guest for a purchase or a Premium guest to inspect the existing expiry. Verify the active expiry, a single successful membership payment and no extra booking.
+5. Open [Premium](http://localhost:3000/account/premium) with a Standard account for a purchase or a Premium account to inspect the existing expiry. Verify the active expiry, a single successful membership payment and no extra booking.
 6. To rehearse a market outage set `$env:FIXTURE_OUTAGE_MARKET='JP-TYO'` and run `docker @dc up -d --no-deps discovery-service`. Check Tokyo search and room detail, then Seoul. Clear the override with `Remove-Item Env:FIXTURE_OUTAGE_MARKET` and repeat the command to restore Tokyo.
 
 ## Repeatable checks
@@ -174,6 +157,6 @@ Browser checks against the local Docker stack used Chromium at 1280 × 920, 390 
 
 The 14 Dec 2026 local run used the uncommitted integration worktree based on `ec206be63433e7d5739cda0082990563902a5865`. The build passed 48 Commerce, 31 Discovery and 3 gateway Java tests, and 301 frontend tests in each build mode. Browser checks covered keyboard sign-in, refreshed quote acceptance, history, account change, a room outage, mobile KRW display and Premium activation. The final Checkout recovery run kept CP order `01a273d7-5666-70d4-b734-99a96c238612` through reload and refund. PostgreSQL showed one capture, one booking command, one simulated owner order and one refund. A separate restart and broker pause confirmed the original attempt could be recovered and the queued booking dispatched after Kafka resumed.
 
-That historical run used a local browser session, a Discovery test catalogue, a synthetic payment ledger, signed fixture callbacks and a simulated provider. The current demo can also use Stripe test mode. Notification records stay local. Email and hotel payouts remain unverified. Keep demo user switching and simulated outcomes confined to this overlay.
+That historical run used a local browser session, a Discovery test catalogue, a synthetic payment ledger, signed fixture callbacks and a simulated provider. The current demo can also use Stripe test mode. Notification records stay local. Email and hotel payouts remain unverified. Keep simulated outcomes confined to this overlay.
 
 For sandbox or staging evidence, record the exact reviewed revisions, identity integration, test processor account, signature verification, matching amount and currency, recovery after response loss and a single provider-side booking or refund. Premium proof is separate. Real partner acceptance requires the agreed contract revision, onboarding and a coordinated run with the partner. Live PMS traffic stays disabled. The pinned Proposed 0.1 files remain unchanged.

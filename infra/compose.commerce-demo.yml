@@ -9,6 +9,54 @@ services:
   api-gateway:
     environment:
       SPRING_PROFILES_ACTIVE: commerce-demo
+      GATEWAY_COMMERCE_SECRET: ${GATEWAY_COMMERCE_SECRET:?set a separate internal gateway secret}
+      # Same key as identity-service roomscanner.identity.session.access-key.
+      ROOMSCANNER_IDENTITY_ACCESS_KEY: ${ROOMSCANNER_IDENTITY_ACCESS_KEY:?set the Identity access-token key, base64 of 32 random bytes}
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set the gateway's read-only password for redis-identity}
+    networks:
+      cache-identity:
+        interface_name: eth2
+    depends_on:
+      identity-service:
+        condition: service_started
+      redis-identity:
+        condition: service_healthy
+  identity-db:
+    image: postgres:17-alpine
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DATA_ADMIN_PASSWORD:?set a local database administrator password}
+    volumes:
+      - ./data/commerce-identity.sql:/bootstrap.sql:ro
+      - ./data/commerce-shard.sql:/shard.sql:ro
+      - ../services/identity-service/src/main/resources/db:/identity:ro
+    command: [psql, -X, -h, postgres, -U, postgres, -f, /bootstrap.sql]
+  identity-service:
+    depends_on:
+      identity-db:
+        condition: service_completed_successfully
+    environment:
+      roomscanner.identity.registration.enabled: "true"
+      roomscanner.identity.sign-in.enabled: "true"
+      roomscanner.identity.sealing-key: ${ROOMSCANNER_IDENTITY_SEALING_KEY:?set a separate 32-byte base64 sealing key}
+      roomscanner.identity.session.access-key: ${ROOMSCANNER_IDENTITY_ACCESS_KEY:?set the Identity access-token key, base64 of 32 random bytes}
+      roomscanner.identity.directory.url: jdbc:postgresql://postgres:5432/identity
+      roomscanner.identity.directory.username: identity
+      roomscanner.identity.directory.password: ${IDENTITY_PASSWORD:?set a local Identity password}
+      roomscanner.identity.shards.a.url: jdbc:postgresql://postgres:5432/identity_a
+      roomscanner.identity.shards.a.username: identity
+      roomscanner.identity.shards.a.password: ${IDENTITY_PASSWORD:?set a local Identity password}
+      roomscanner.identity.shards.b.url: jdbc:postgresql://postgres:5432/identity_b
+      roomscanner.identity.shards.b.username: identity
+      roomscanner.identity.shards.b.password: ${IDENTITY_PASSWORD:?set a local Identity password}
+  redis-identity:
+    # Adds a gateway ACL user that may only run EXISTS on revocation keys (CP-LOGIN-M04).
+    command: [sh, -ec, 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD" --user gateway on ">$$GATEWAY_REDIS_PASSWORD" "~identity:revoked:*" resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"']
+    environment:
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set the gateway's read-only password for redis-identity}
   commerce-service:
     healthcheck:
       test:
@@ -26,6 +74,7 @@ services:
       retries: 6
     environment:
       SPRING_PROFILES_ACTIVE: local,commerce-demo
+      GATEWAY_COMMERCE_SECRET: ${GATEWAY_COMMERCE_SECRET:?set a separate internal gateway secret}
       COMMERCE_WEBHOOK_SECRET: ${COMMERCE_WEBHOOK_SECRET:?set a dedicated local fixture signing key}
       COMMERCE_RELAY_ENABLED: "true"
     depends_on:
