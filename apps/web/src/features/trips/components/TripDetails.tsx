@@ -14,6 +14,7 @@ import { formatBookingMoney } from '../model/bookingMoney';
 import { reviewStatus } from '../model/bookingStatus';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
+import { LoadingState } from '../../../shared/ui/StateView';
 
 // A read-only portal does not load the Commerce demo or its simulator.
 export type TripActionProps = {
@@ -87,7 +88,7 @@ export function TripDetails({
           Close details
         </button>
       </div>
-      {loading && <p role="status">Checking latest order status…</p>}
+      {loading && <LoadingState label="Checking latest order status…" />}
       {error && <ReadStatus error={error} retry={refresh} />}
       {retainedValue && (
         <div className="trips-retained-details">

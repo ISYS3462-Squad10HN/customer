@@ -8,6 +8,13 @@ import { TripList } from '../components/TripList';
 import { focusBeforeRefresh, TripDetails } from '../components/TripDetails';
 import { RecentOrderUpdates } from '../components/RecentOrderUpdates';
 import { ReadStatus } from '../components/ReadStatus';
+import {
+  EmptyState,
+  LoadingState,
+  OfflineState,
+} from '../../../shared/ui/StateView';
+import { useOnline } from '../../../shared/headless/useOnline';
+import { followPortalLink } from '../../../app/navigation';
 import '../styles/trips.css';
 import '../../../shared/ui/stay.css';
 import { useTripsMemory } from './TripsProvider';
@@ -25,6 +32,11 @@ export function finishPageFocus(
     if (firstNew) firstNew.focus();
     else if (!hasMore) fallback?.focus();
   }
+}
+
+// Its own component, so the page keeps no network subscription of its own.
+function OfflineNotice() {
+  return useOnline() ? null : <OfflineState />;
 }
 
 function GroupBookings({
@@ -123,9 +135,22 @@ function GroupBookings({
         <p>Showing bookings from the last successful read.</p>
       )}
       {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
-      {loading && <p role="status">Loading bookings…</p>}
+      {loading && <LoadingState label="Loading bookings…" />}
       {!loading && !error && !items.length && (
-        <p role="status">No bookings in this group.</p>
+        <EmptyState
+          title="No bookings in this group."
+          action={
+            <a
+              className="rs-button rs-button--primary"
+              href="/search"
+              onClick={(event) => followPortalLink(event, '/search')}
+            >
+              Find a room
+            </a>
+          }
+        >
+          Stays appear here after you book.
+        </EmptyState>
       )}
       {(hasMore || loadingMore) && (
         <button
@@ -269,6 +294,7 @@ function TripsSession({
         </h1>
         <p>View your reservations, payment status and review history.</p>
       </header>
+      <OfflineNotice />
       {unauthorized ? (
         <ReadStatus error="unauthorized" retry={() => undefined} />
       ) : (

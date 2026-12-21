@@ -38,7 +38,8 @@
 }
 .review-panel,
 .review-category {
-  padding: var(--rs-space-4);
+  padding: var(--rs-space-4) var(--rs-space-6);
+  box-shadow: var(--rs-shadow-layered);
   background: var(--rs-color-surface);
   border: 1px solid var(--rs-color-border);
   border-radius: var(--rs-radius-card, var(--rs-radius));
@@ -111,6 +112,9 @@
 .reviews-page button:disabled {
   opacity: 0.65;
   cursor: default;
+}
+.reviews-page .rs-morph > [data-label]::before {
+  content: attr(data-label);
 }
 .review-dialog {
   box-sizing: border-box;
