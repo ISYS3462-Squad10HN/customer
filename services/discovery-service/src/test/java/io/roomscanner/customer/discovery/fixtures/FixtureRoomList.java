@@ -24,16 +24,16 @@ final class FixtureRoomList {
 
   private FixtureRoomList() {}
 
-  static ServerResponse list(ServerRequest request) {
-    return lookup(request, null);
+  static ServerResponse list(ServerRequest request, String outageMarket) {
+    return lookup(request, null, outageMarket);
   }
 
-  static ServerResponse detail(ServerRequest request) {
+  static ServerResponse detail(ServerRequest request, String outageMarket) {
     String roomId = request.pathVariable("roomId");
-    return roomId.matches(RESOURCE_ID) ? lookup(request, roomId) : invalid();
+    return roomId.matches(RESOURCE_ID) ? lookup(request, roomId, outageMarket) : invalid();
   }
 
-  private static ServerResponse lookup(ServerRequest request, String roomId) {
+  private static ServerResponse lookup(ServerRequest request, String roomId, String outageMarket) {
     var params = request.params();
     if (params.keySet().stream()
             .anyMatch(
@@ -56,7 +56,8 @@ final class FixtureRoomList {
       int quantity = count == null ? 1 : Integer.parseInt(count);
       if (quantity < 1) return invalid();
 
-      if ("KR-SEL".equals(cityCode) && SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id)) {
+      if (cityCode.equals(outageMarket)
+          || ("KR-SEL".equals(cityCode) && SEOUL_UNAVAILABLE_ID.equalsIgnoreCase(id))) {
         return unavailable();
       }
       boolean withinStay = FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut);

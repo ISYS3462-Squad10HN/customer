@@ -1,0 +1,11 @@
+**
+!pom.xml
+!services/*/pom.xml
+!services/*/src/main/**
+!infra/api-gateway/pom.xml
+!infra/api-gateway/src/main/**
+!infra/service-registry/pom.xml
+!infra/service-registry/src/main/**
+**/.env*
+**/*.pem
+**/*.key

@@ -46,8 +46,7 @@ export function ProviderPhoto({
   eager: boolean;
 }) {
   const [failed, setFailed] = useState(false);
-  if (failed || !import.meta.env.DEV || !import.meta.env.DISCOVERY_FIXTURES)
-    return null;
+  if (failed || !import.meta.env.DISCOVERY_FIXTURES) return null;
   // Keep fixture art attached to the same provider across filtering and paging.
   const ids = [
     '01a1f640-bc00-7cf6-bcad-121d5cd73071',

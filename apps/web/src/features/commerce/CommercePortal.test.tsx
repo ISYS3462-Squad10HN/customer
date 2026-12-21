@@ -1,0 +1,751 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { CommercePortal } from './CommercePortal';
+import { navigate } from '../../app/navigation';
+
+const stay = {
+  providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73071',
+  roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
+  cityCode: 'JP-TYO',
+  checkInDate: '2027-01-12',
+  checkOutDate: '2027-01-15',
+  roomQuantity: 1,
+  adults: 2,
+  children: 0,
+};
+const checkout =
+  '/checkout?' +
+  new URLSearchParams(
+    Object.entries(stay).map(([name, value]) => [name, String(value)]),
+  );
+const quoteId = '019af234-5000-7000-8d00-000000000001';
+const bookingId = '019af234-5100-7000-8d00-000000000001';
+const paymentId = '019af234-5100-7000-8d00-000000000002';
+const premiumPayment = {
+  paymentId,
+  purpose: 'PREMIUM',
+  currency: 'USD',
+  amountMinor: 10000,
+  amountUsd: 100,
+  status: 'REQUIRES_ACTION',
+};
+const order = '/trips/' + bookingId;
+const partnerFixture = {
+  ...stay,
+  quoteId,
+  currency: 'USD',
+  amountMinor: 5500,
+  expiresAt: '2026-12-14T03:10:00Z',
+  orderId: bookingId,
+  paymentSessionId: paymentId,
+  pmsBookingId: 'demo-relay',
+  cancellationPolicy: 'Full refund before check-in.',
+  status: 'QUOTED',
+  paymentStatus: 'UNPAID',
+  fundsVersion: 0,
+};
+const session = { customerId: 'guest-a', name: 'Avery', sessionKey: 'first' };
+const signedOut = { customerId: null, name: null, sessionKey: null };
+const quote = {
+  quoteId,
+  amountMinor: 25950,
+  discountAmountMinor: 1000,
+  currency: 'USD',
+  expiresAt: '2026-12-14T03:10:00Z',
+};
+const receipt = {
+  bookingId,
+  paymentId,
+  status: 'RECONCILING_DISPATCH',
+  paymentStatus: 'CAPTURED',
+};
+const booking = {
+  ...stay,
+  ...receipt,
+  roomName: 'Tokyo Double',
+  currency: 'USD',
+  amountMinor: 25950,
+  status: 'PENDING_APPROVAL',
+};
+const standard = {
+  tier: 'STANDARD',
+  status: 'ACTIVE',
+  startedAt: null,
+  validUntil: null,
+};
+const premium = {
+  tier: 'PREMIUM',
+  status: 'ACTIVE',
+  startedAt: '2026-12-14T03:00:00Z',
+  validUntil: '2027-12-14T03:00:00Z',
+};
+const host = document.createElement('div');
+let root: ReturnType<typeof createRoot>;
+const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+const calls = (path: string) =>
+  request.mock.calls
+    .filter(([url]) => url === '/api/' + path)
+    .map(([, init]) => init);
+function button(text: string) {
+  const el = Array.from(host.querySelectorAll('button')).find((b) =>
+    b.textContent?.trim().startsWith(text),
+  );
+  if (!el) throw new Error(text + ' not found in ' + host.textContent);
+  return el;
+}
+const click = (text: string) =>
+  act(async () => {
+    button(text).click();
+  });
+const accept = () =>
+  act(async () => {
+    host.querySelector<HTMLInputElement>('[type=checkbox]')!.click();
+  });
+const mount = async (path: string) => {
+  history.replaceState(null, '', path);
+  await act(async () =>
+    root.render(
+      <CommercePortal pages={{ favourites: () => <h1>Saved events</h1> }} />,
+    ),
+  );
+};
+beforeEach(() => {
+  document.body.append(host);
+  root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
+  vi.stubGlobal('fetch', request);
+  request.mockReset().mockImplementation(async (url) => {
+    if (url === '/api/demo/session') return json(session);
+    if (url === '/api/booking-quotes') return json(quote);
+    if (url === '/api/bookings') return json(receipt, 202);
+    if (url.startsWith('/api/bookings?'))
+      return json({ items: [booking], nextCursor: null });
+    if (url === '/api/bookings/' + bookingId) return json(booking);
+    if (url.startsWith('/api/providers/'))
+      return json({
+        roomId: stay.roomId,
+        roomName: 'Double',
+        roomType: 'DOUBLE_BED',
+        stockBasis: 'STAY_AVAILABILITY',
+        amenities: [],
+        pricePerNight: 95,
+        availableQuantity: 3,
+      });
+    if (url === '/api/memberships/me') return json(standard);
+    if (url === '/api/payments/' + paymentId) return json(premiumPayment);
+    if (url === '/api/memberships/premium/checkout')
+      return json(
+        { paymentId, status: 'REQUIRES_ACTION', amountUsd: 100 },
+        201,
+      );
+    return json({ message: 'Unexpected request' }, 503);
+  });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test('Trips only shows the matching booking payment and refund', async () => {
+  const base = request.getMockImplementation()!;
+  const refunded = {
+    ...booking,
+    status: 'REJECTED',
+    paymentStatus: 'REFUNDED',
+  };
+  let matching = false;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/bookings/' + bookingId) return json(refunded);
+    if (url === '/api/payments/' + paymentId)
+      return json({
+        ...refunded,
+        purpose: 'BOOKING',
+        status: 'REFUNDED',
+        bookingId: matching ? bookingId : quoteId,
+        capturedAt: '2026-12-14T03:00:00Z',
+        refundedAt: '2026-12-14T03:01:00Z',
+        refundedAmountMinor: refunded.amountMinor,
+      });
+    return base(url, init);
+  });
+  await mount(order);
+  await click('View payment details');
+  expect(host.textContent).toContain('Payment details do not match');
+  expect(host.textContent).not.toContain('Amount refunded');
+  matching = true;
+  await click('View payment details');
+  const details = host.querySelector('[aria-label="Payment details"]')!;
+  expect(details.textContent).toContain(paymentId);
+  expect(details.textContent?.match(/259\.50/g)).toHaveLength(2);
+  await click('Hide payment details');
+  expect(host.textContent).not.toContain('Amount refunded');
+});
+
+test('Hanoi checkout recovers a lost reply and shows owner refund separately from the booking', async () => {
+  let current = { ...partnerFixture };
+  const actions: string[] = [];
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/demo/session') return json(session);
+    if (url === '/api/demo/partner')
+      return init.method === 'POST' ? json(current) : json([current]);
+    if (url !== '/api/demo/partner/' + bookingId)
+      throw new Error('Unexpected CP payment');
+    if (init.method === 'POST') {
+      const event = JSON.parse(String(init.body));
+      expect(event.paymentSessionId).toBe(paymentId);
+      expect(event.quoteId).toBe(quoteId);
+      actions.push(event.action);
+      const next: Record<string, string[]> = {
+        LOST_REPLY: ['OUTCOME_UNKNOWN', 'PAID'],
+        CREATE_RESOLVED: ['PENDING_APPROVAL', 'PAID'],
+        BOOKING_CONFIRMED: ['CONFIRMED', 'PAID'],
+        CANCEL: ['CANCELLED', 'REFUND_PENDING'],
+        REFUNDED: ['CANCELLED', 'REFUNDED'],
+      };
+      const [status, paymentStatus] = next[event.action]!;
+      current = { ...current, status: status!, paymentStatus: paymentStatus! };
+    }
+    return json(current);
+  });
+  await mount('/checkout?partner=hanoi');
+  await act(async () => {
+    host
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  const submitted = JSON.parse(String(calls('demo/partner')[0]?.body));
+  expect(submitted.stay.cityCode).toBe('VN-HAN');
+  expect(location.search).toBe('?partner=' + bookingId);
+  expect(button('Simulate payment').disabled).toBe(true);
+  await accept();
+  await act(async () => {
+    host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1]!.click();
+  });
+  await click('Simulate payment');
+  expect(host.textContent).toContain('Do not pay again');
+  await click('Refresh status');
+  await click('Simulate booking reply');
+  await click('Simulate owner confirmation');
+  await click('Cancel stay');
+  await click('Keep stay');
+  await click('Cancel stay');
+  await click('Confirm cancellation');
+  expect(host.textContent).toContain('Owner refund pending');
+  await click('Simulate owner refund');
+  expect(actions).toEqual([
+    'LOST_REPLY',
+    'CREATE_RESOLVED',
+    'BOOKING_CONFIRMED',
+    'CANCEL',
+    'REFUNDED',
+  ]);
+  await act(async () => navigate('/trips?partner=all'));
+  expect(host.textContent).toContain('Cancelled · Refunded by owner');
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('partner quotes expire, require new acceptance and reject malformed owner totals', async () => {
+  const next = '019af234-5100-7000-8d00-000000000099';
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/demo/session') return json(session);
+    if (url === '/api/demo/partner' && init.method === 'POST') {
+      expect(JSON.parse(String(init.body)).replacesOrderId).toEqual(bookingId);
+      return json({ ...partnerFixture, orderId: next });
+    }
+    if (url.endsWith(next))
+      return json({ ...partnerFixture, orderId: next, amountMinor: -1 });
+    return json(partnerFixture);
+  });
+  await mount('/trips?partner=' + bookingId);
+  await accept();
+  await act(async () => {
+    vi.advanceTimersByTime(600000);
+  });
+  expect(host.textContent).toContain('Quote expired');
+  await click('Replace quote');
+  expect(host.textContent).toContain('could not be verified');
+  expect(host.textContent).not.toContain('Simulate payment');
+});
+
+test('a signed-out stay returns through the shell and only its explicitly accepted replacement can be charged', async () => {
+  request.mockResolvedValueOnce(json(signedOut));
+  await mount('/sign-in?returnTo=' + encodeURIComponent(checkout));
+  await click('Sign in as guest A');
+  expect(JSON.parse(calls('booking-quotes')[0]!.body as string)).toEqual(stay);
+  expect(host.textContent).toMatch(/USD\s259.50/);
+  await click('Pay');
+  expect(calls('bookings')).toHaveLength(0);
+  await accept();
+  const replacement = crypto.randomUUID();
+  request.mockResolvedValueOnce(
+    json({ ...quote, quoteId: replacement, amountMinor: 27450 }),
+  );
+  await click('Simulate price change');
+  expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
+    quoteId,
+  );
+  expect(document.activeElement?.textContent).toBe('Review the new total');
+  expect(host.textContent).toMatch(/USD\s274.50/);
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+  await accept();
+  await act(async () => {
+    const pay = button('Pay');
+    pay.click();
+    pay.click();
+  });
+  expect(calls('bookings')).toHaveLength(1);
+  expect(JSON.parse(calls('bookings')[0]!.body as string).acceptedQuoteId).toBe(
+    replacement,
+  );
+  expect(location.pathname).toBe(order);
+  expect(host.textContent).toContain(bookingId);
+  expect(host.textContent).toContain('Captured');
+  expect(host.textContent).toContain('Awaiting provider approval');
+});
+
+test('a lost payment response only recovers the original order, including after reload', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockRejectedValueOnce(new Error('lost response'));
+  await click('Pay');
+  expect(host.textContent).toContain('Payment may still be processing');
+  expect(JSON.stringify(sessionStorage)).not.toContain('demo_success');
+  request.mockResolvedValueOnce(json(receipt));
+  await click('Recover original order');
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  await act(async () => navigate('/trips'));
+  expect(host.textContent).toContain('Tokyo Double');
+  request.mockImplementation(async (url) =>
+    url === '/api/demo/session'
+      ? json(session)
+      : url.startsWith('/api/demo/recover')
+        ? json(receipt)
+        : json({}, 503),
+  );
+  await act(async () => navigate(checkout));
+  expect(calls('demo/recover?quoteId=' + quoteId)).toHaveLength(2);
+  expect(calls('bookings')).toHaveLength(1);
+  expect(calls('booking-quotes')).toHaveLength(1);
+});
+
+test('a missing attempt refreshes the same intent; a late claim keeps payment locked', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockRejectedValueOnce(new Error('connection lost'));
+  await click('Pay');
+  request
+    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ code: 'CHECKOUT_IN_PROGRESS' }, 409));
+  await click('Recover original order');
+  expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
+    quoteId,
+  );
+  expect(host.textContent).toContain('Payment may still be processing');
+  request.mockResolvedValueOnce(json(receipt));
+  await click('Recover original order');
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  expect(calls('bookings')).toHaveLength(1);
+});
+
+test('an unsuccessful request before claim can recover with a new explicit acceptance', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockRejectedValueOnce(new Error('connection lost'));
+  await click('Pay');
+  request
+    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ ...quote, quoteId: crypto.randomUUID() }));
+  await click('Recover original order');
+  expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
+    quoteId,
+  );
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+  expect(sessionStorage.length).toBe(0);
+  expect(calls('bookings')).toHaveLength(1);
+});
+
+test('an expired quote clears acceptance, and a verified decline can be reviewed and retried', async () => {
+  await mount(checkout);
+  await accept();
+  await act(async () => vi.advanceTimersByTimeAsync(600000));
+  expect(host.textContent).toContain('expired');
+  expect(host.querySelector('[type=checkbox]')).toBeNull();
+  request.mockResolvedValueOnce(
+    json({
+      ...quote,
+      quoteId: crypto.randomUUID(),
+      amountMinor: 165000,
+      currency: 'KRW',
+      expiresAt: '2026-12-14T03:20:00Z',
+    }),
+  );
+  await click('Refresh quote');
+  expect(host.textContent).toMatch(/KRW\s165,000/);
+  await accept();
+  const select = host.querySelector('select')!;
+  act(() => {
+    select.value = 'demo_decline';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  request.mockResolvedValueOnce(
+    json(
+      { code: 'PAYMENT_DECLINED', message: 'Declined by test processor' },
+      402,
+    ),
+  );
+  await click('Pay');
+  expect(host.textContent).toContain('Declined by test processor');
+  expect(sessionStorage.length).toBe(0);
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+});
+
+test('the same Trips ID refreshes after a provider outcome and posts an isolated cancellation request', async () => {
+  await mount(order);
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await click('Provider confirms');
+  request.mockResolvedValueOnce(json({ ...booking, status: 'CONFIRMED' }));
+  await act(async () => vi.advanceTimersByTimeAsync(2200));
+  expect(host.textContent).toContain('Confirmed');
+  const dialog = host.querySelector('dialog')!;
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  dialog.close = () => {
+    dialog.open = false;
+  };
+  await click('Request cancellation');
+  expect(dialog.open).toBe(true);
+  request
+    .mockResolvedValueOnce(
+      json({ bookingId, status: 'CANCELLATION_REQUESTED' }, 202),
+    )
+    .mockResolvedValueOnce(
+      json({ ...booking, status: 'CANCELLATION_REQUESTED' }),
+    );
+  await click('Send request');
+  expect(host.textContent).toContain('Waiting for the provider');
+  request.mockResolvedValueOnce(
+    json({
+      ...booking,
+      status: 'CANCELLED_BY_CUSTOMER',
+      paymentStatus: 'REFUNDED',
+    }),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(2100));
+  expect(host.textContent).toContain('Refunded');
+  expect(
+    calls('bookings/' + bookingId + '/cancellation-requests'),
+  ).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('a lost cancellation response reuses its key until accepted, then a new request gets a new key', async () => {
+  await mount(order);
+  const path = 'bookings/' + bookingId + '/cancellation-requests';
+  async function send() {
+    const dialog = host.querySelector('dialog')!;
+    dialog.showModal = () => {
+      dialog.open = true;
+    };
+    dialog.close = () => {
+      dialog.open = false;
+    };
+    await click('Request cancellation');
+    await click('Send request');
+    return new Headers(calls(path).at(-1)!.headers).get('Idempotency-Key');
+  }
+  request.mockRejectedValueOnce(new Error('response lost'));
+  const original = await send();
+  expect(original).toBeTruthy();
+  const accepted = () =>
+    json({ bookingId, status: 'CANCELLATION_REQUESTED' }, 202);
+  request
+    .mockResolvedValueOnce(accepted())
+    .mockResolvedValueOnce(json({ ...booking, status: 'CONFIRMED' }));
+  expect(await send()).toBe(original);
+  request.mockResolvedValueOnce(accepted());
+  expect(await send()).not.toBe(original);
+  expect(calls(path)).toHaveLength(3);
+});
+
+test.each([
+  { purpose: 'BOOKING' },
+  { currency: 'KRW' },
+  { amountMinor: 9999 },
+  { amountUsd: 99 },
+  { paymentId: bookingId },
+  { status: 'CAPTURED' },
+])('Premium refuses a mismatched payment link %j', async (changed) => {
+  request.mockImplementation(async (url) => {
+    if (url === '/api/demo/session') return json(session);
+    if (url === '/api/memberships/me') return json(standard);
+    if (url === '/api/payments/' + paymentId)
+      return json({ ...premiumPayment, ...changed });
+    return json({}, 503);
+  });
+  await mount('/account/premium?paymentId=' + paymentId);
+  expect(calls('payments/' + paymentId)).toHaveLength(1);
+  expect(host.textContent).not.toContain('Confirm USD 100');
+  expect(host.textContent).toContain('could not be verified');
+  expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
+});
+
+test('a Premium attempt from another tab blocks a second purchase and recovers the original', async () => {
+  await mount('/account/premium');
+  const key = 'roomscanner:demo:premium:' + session.customerId;
+  localStorage.setItem(key, quoteId);
+  await act(async () => {
+    window.dispatchEvent(
+      new StorageEvent('storage', { key, newValue: quoteId }),
+    );
+  });
+  expect(button('Buy Premium').disabled).toBe(true);
+  expect(calls('memberships/premium/checkout')).toHaveLength(0);
+  await click('Recover original checkout');
+  expect(calls('memberships/premium/checkout')[0]?.headers).toMatchObject({
+    'Idempotency-Key': quoteId,
+  });
+  expect(location.search).toContain(paymentId);
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url === '/api/payments/' + paymentId
+      ? json({ ...premiumPayment, status: 'FAILED' })
+      : base(url, init),
+  );
+  localStorage.removeItem(key + ':payment');
+  localStorage.removeItem(key);
+  await act(async () => {
+    window.dispatchEvent(
+      new StorageEvent('storage', { key, oldValue: quoteId }),
+    );
+  });
+  expect(host.textContent).toContain('payment was declined');
+  expect(button('Buy Premium').disabled).toBe(false);
+  expect(calls('memberships/premium/checkout')).toHaveLength(1);
+});
+
+test('a verified Premium decline releases only the failed checkout for retry', async () => {
+  await mount('/account/premium');
+  await click('Buy Premium');
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/demo/payments/' + paymentId + '/decline')
+      return new Response(null, { status: 204 });
+    if (url === '/api/payments/' + paymentId)
+      return json({ ...premiumPayment, status: 'FAILED' });
+    return base(url, init);
+  });
+  await click('Simulate declined payment');
+  expect(host.textContent).toContain('payment was declined');
+  expect(host.textContent).not.toContain('Confirm USD 100');
+  expect(button('Buy Premium').disabled).toBe(false);
+  await click('Buy Premium');
+  const purchases = calls('memberships/premium/checkout');
+  expect(purchases).toHaveLength(2);
+  expect(purchases[0]!.headers).not.toEqual(purchases[1]!.headers);
+});
+
+test('Premium starts one purchase and only activates after verification', async () => {
+  await mount('/account/premium');
+  await click('Buy Premium');
+  expect(location.search).toContain(paymentId);
+  expect(host.textContent).toContain('Waiting for payment confirmation');
+  expect(calls('payments/' + paymentId)).toHaveLength(1);
+  request.mockImplementation(async (url) => {
+    if (url === '/api/demo/payments/' + paymentId + '/confirm')
+      return new Response(null, { status: 204 });
+    if (url === '/api/demo/session')
+      return json({ ...session, premiumUntil: premium.validUntil });
+    if (url === '/api/memberships/me') return json(premium);
+    return json({}, 503);
+  });
+  await click('Confirm USD 100');
+  expect(
+    JSON.parse(
+      calls('demo/payments/' + paymentId + '/confirm')[0]!.body as string,
+    ),
+  ).toEqual({ purpose: 'PREMIUM' });
+  expect(host.textContent).toContain('Premium valid until');
+  expect(location.search).toBe('');
+  expect(calls('memberships/premium/checkout')).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(0);
+  await act(async () => navigate('/events/favourites'));
+  expect(host.textContent).toContain('Saved events');
+  request.mockResolvedValueOnce(json(signedOut));
+  await click('Sign out');
+  await act(async () => navigate('/sign-in?returnTo=%2Fevents%2Ffavourites'));
+  request.mockResolvedValueOnce(
+    json({
+      ...session,
+      customerId: 'guest-b',
+      sessionKey: 'second',
+      premiumUntil: null,
+    }),
+  );
+  await click('Sign in as guest B');
+  expect(location.pathname).toBe('/account');
+  await act(async () => navigate('/events/favourites'));
+  expect(host.textContent).toContain('requires active Premium');
+  expect(host.textContent).not.toContain('Saved events');
+});
+
+test('Premium access expires in an open tab without depending on a reload or an active network', async () => {
+  request.mockResolvedValueOnce(
+    json({ ...session, premiumUntil: '2026-12-14T03:00:02Z' }),
+  );
+  await mount('/events/favourites');
+  expect(host.textContent).toContain('Saved events');
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(host.textContent).toContain('requires active Premium');
+  expect(host.textContent).not.toContain('Saved events');
+  expect(calls('demo/session')).toHaveLength(1);
+});
+
+test('a newer focus during a session lookup discards the old account and performs a fresh lookup', async () => {
+  let finish!: (response: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise<Response>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await mount(order);
+  request.mockResolvedValueOnce(json(signedOut));
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  await act(async () => finish(json(session)));
+  expect(calls('demo/session')).toHaveLength(2);
+  expect(calls('bookings/' + bookingId)).toHaveLength(0);
+  expect(host.textContent).not.toContain('Avery');
+});
+
+test('a session change clears the previous user’s delayed order and offline prevents payment', async () => {
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  request.mockResolvedValueOnce(json(session)).mockReturnValueOnce(delayed);
+  await mount(order);
+  request.mockResolvedValueOnce(json(signedOut));
+  await click('Sign out');
+  await act(async () => finish(json(booking)));
+  expect(host.textContent).not.toContain('Tokyo Double');
+  expect(host.textContent).not.toContain(bookingId);
+  await act(async () =>
+    navigate('/sign-in?returnTo=' + encodeURIComponent(checkout)),
+  );
+  request.mockResolvedValueOnce(
+    json({
+      ...session,
+      customerId: 'guest-b',
+      sessionKey: 'other',
+      name: 'Blair',
+    }),
+  );
+  await click('Sign in as guest B');
+  await accept();
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  act(() => {
+    window.dispatchEvent(new Event('offline'));
+  });
+  expect(host.textContent).toContain('Offline');
+  await click('Pay');
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('a provider refusal before capture permits a fresh quote but never reuses acceptance', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockResolvedValueOnce(
+    json({ code: 'ROOM_UNAVAILABLE', message: 'Stay unavailable' }, 422),
+  );
+  await click('Pay');
+  expect(sessionStorage.length).toBe(0);
+  expect(host.textContent).toContain('Stay unavailable');
+  await click('Refresh quote');
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+});
+
+test('Trips links to Checkout and only Checkout confirms the original pending payment', async () => {
+  const pending = {
+    ...booking,
+    status: 'RECONCILING_PAYMENT',
+    paymentStatus: 'PROCESSING',
+  };
+  request
+    .mockResolvedValueOnce(json(session))
+    .mockResolvedValueOnce(json(pending));
+  await mount(order);
+  expect(host.textContent).not.toContain('Confirm test payment');
+  expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
+  request.mockResolvedValueOnce(json(pending));
+  await act(async () =>
+    host
+      .querySelector<HTMLAnchorElement>('a[href^="/checkout?reconcile="]')!
+      .click(),
+  );
+  expect(location.pathname).toBe('/checkout');
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await click('Confirm test payment');
+  expect(
+    JSON.parse(
+      calls('demo/payments/' + paymentId + '/confirm')[0]!.body as string,
+    ),
+  ).toEqual({ purpose: 'BOOKING' });
+  expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(0);
+  expect(host.textContent).toContain('Awaiting provider approval');
+});
+
+test('a resolved order in Checkout cannot be confirmed again', async () => {
+  await mount('/checkout?reconcile=' + bookingId);
+  expect(host.textContent).toContain('no longer needs');
+  expect(host.textContent).not.toContain('Confirm test payment');
+});
+
+test('pending dispatch retries only the original read and stops automatically', async () => {
+  request.mockImplementation(async (url) =>
+    url === '/api/demo/session'
+      ? json(session)
+      : json({ ...booking, status: 'RECONCILING_DISPATCH' }),
+  );
+  await mount(order);
+  const path = 'bookings/' + bookingId;
+  expect(calls(path)).toHaveLength(1);
+  for (let retry = 0; retry < 6; retry++) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+  }
+  expect(calls(path)).toHaveLength(5);
+  expect(calls('bookings')).toHaveLength(0);
+  expect(host.textContent).toContain('Waiting for the provider');
+});
+
+test('invalid stay rejected locally and a malformed quote cannot be accepted', async () => {
+  await mount(checkout + '&children=-1');
+  expect(host.textContent).toContain('Choose valid dates');
+  expect(calls('booking-quotes')).toHaveLength(0);
+  request
+    .mockResolvedValueOnce(json({}))
+    .mockResolvedValueOnce(json({}))
+    .mockResolvedValueOnce(json({ ...quote, amountMinor: -1 }));
+  await act(async () => navigate(checkout));
+  expect(host.textContent).toContain('The price could not be verified');
+  await click('Retry quote');
+  expect(host.querySelector('[type=checkbox]')).not.toBeNull();
+});

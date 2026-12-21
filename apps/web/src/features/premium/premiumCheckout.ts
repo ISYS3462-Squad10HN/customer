@@ -11,7 +11,7 @@ export type CheckoutState =
 type CheckoutOptions = {
   readKey: () => string | null;
   saveKey: (key: string | null) => void;
-  request: (key: string) => Promise<PaymentOutcome>;
+  request: (key: string, signal?: AbortSignal) => Promise<PaymentOutcome>;
 };
 
 export function createPremiumCheckout({
@@ -61,11 +61,11 @@ export function createPremiumCheckout({
     update(next);
   }
 
-  async function submit(attempt: string) {
+  async function submit(attempt: string, ...args: [signal?: AbortSignal]) {
     update('starting');
     let outcome: PaymentOutcome;
     try {
-      outcome = await request(attempt);
+      outcome = await request(attempt, ...args);
     } catch {
       outcome = 'unavailable';
     }
@@ -91,7 +91,7 @@ export function createPremiumCheckout({
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    start() {
+    start(...args: [signal?: AbortSignal]) {
       if (key || state === 'storage-error' || !matchesStoredAttempt()) return;
       try {
         const attempt = crypto.randomUUID();
@@ -102,11 +102,11 @@ export function createPremiumCheckout({
         return;
       }
       if (!matchesStoredAttempt()) return;
-      return submit(key);
+      return submit(key, ...args);
     },
-    recover() {
+    recover(...args: [signal?: AbortSignal]) {
       if (!key || state !== 'unavailable' || !matchesStoredAttempt()) return;
-      return submit(key);
+      return submit(key, ...args);
     },
     paymentFailed(attempt: string, result: 'declined' | 'cancelled') {
       if (key === attempt) finish(result);

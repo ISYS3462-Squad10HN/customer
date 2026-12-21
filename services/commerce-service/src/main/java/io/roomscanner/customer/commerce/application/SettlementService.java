@@ -1,0 +1,255 @@
+package io.roomscanner.customer.commerce.application;
+
+import io.roomscanner.customer.commerce.CommerceError;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.util.UUID;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Full, owner-authorized demo settlements. Refund and transfer reversal are separate actions. */
+@Service
+@Profile("commerce-demo")
+public class SettlementService {
+  private final JdbcTemplate jdbc;
+  private final TransactionTemplate tx;
+  private final PaymentPort processor;
+  private final CommerceOutbox outbox;
+  private final Clock clock;
+
+  public SettlementService(
+      JdbcTemplate jdbc,
+      TransactionTemplate tx,
+      PaymentPort processor,
+      CommerceOutbox outbox,
+      Clock clock) {
+    this.jdbc = jdbc;
+    this.tx = tx;
+    this.processor = processor;
+    this.outbox = outbox;
+    this.clock = clock;
+  }
+
+  void authorize(UUID payment, String operation, UUID action) {
+    if (action == null) throw conflict();
+    int created =
+        jdbc.update(
+            """
+      insert into commerce_settlement(action_id,operation,payment_id,original_reference)
+        select ?,?,id,provider_reference from commerce_payment
+        where id=? and captured_at is not null and processor_account=? and purpose='BOOKING'
+        on conflict do nothing
+      """,
+            action,
+            operation,
+            payment,
+            processor.account());
+    if (created == 0) {
+      var matches =
+          jdbc.queryForObject(
+              """
+        select exists(select 1 from commerce_settlement where action_id=? and operation=? and payment_id=?)
+        """,
+              Boolean.class,
+              action,
+              operation,
+              payment);
+      if (!matches) throw conflict();
+      return;
+    }
+    if ("REFUND".equals(operation)) {
+      jdbc.update("update commerce_payment set status='REFUND_PENDING' where id=?", payment);
+      jdbc.update(
+          "update commerce_settlement set status='FAILED' where payment_id=? and operation='RELEASE' and status='READY'",
+          payment);
+      reserveReversal(payment);
+    }
+  }
+
+  private void reserveReversal(UUID payment) {
+    jdbc.update(
+        """
+      insert into commerce_settlement(action_id,operation,payment_id,original_reference)
+        select refund.action_id,'REVERSAL',refund.payment_id,transfer.result_reference
+        from commerce_settlement refund join commerce_settlement transfer using(payment_id)
+        where refund.payment_id=? and refund.operation='REFUND' and transfer.operation='RELEASE'
+          and transfer.status='SUCCEEDED' on conflict do nothing
+      """,
+        payment);
+  }
+
+  private record Action(
+      UUID action, String operation, String original, String currency, long amount) {}
+
+  @Scheduled(fixedDelay = 5000)
+  public void resume() {
+    var work =
+        jdbc.queryForList(
+            """
+      select distinct payment_id from commerce_settlement where status='READY' limit 25
+      """,
+            UUID.class);
+    work.forEach(this::execute);
+  }
+
+  /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
+  void execute(UUID payment) {
+    var work =
+        tx.execute(
+            ignored ->
+                jdbc.query(
+                    """
+      update commerce_settlement a set status='PENDING'
+      from commerce_payment p join commerce_booking b on p.booking_id=b.id
+      where a.payment_id=p.id and p.id=? and a.status='READY' and p.processor_account=?
+        and (a.operation<>'RELEASE' or b.status='CONFIRMED')
+      returning a.action_id,a.operation,a.original_reference,p.currency,p.amount_minor
+      """,
+                    (r, n) ->
+                        new Action(
+                            r.getObject(1, UUID.class),
+                            r.getString(2),
+                            r.getString(3),
+                            r.getString(4),
+                            r.getLong(5)),
+                    payment,
+                    processor.account()));
+    for (var command : work) {
+      PaymentPort.Result result;
+      try {
+        result =
+            processor.settle(
+                command.action(),
+                command.operation(),
+                command.original(),
+                command.currency(),
+                command.amount());
+      } catch (RuntimeException unavailable) {
+        result =
+            new PaymentPort.Result(
+                "PENDING", null, processor.account(), command.currency(), command.amount());
+      }
+      resolve(command.action(), command.operation(), result);
+    }
+  }
+
+  public void resolve(UUID action, String operation, PaymentPort.Result result) {
+    UUID payment =
+        tx.execute(
+            ignored -> {
+              var actions =
+                  jdbc.queryForList(
+                      """
+        select p.id,p.booking_id,p.processor_account,p.currency,p.amount_minor,a.status,a.result_reference,b.status as booking_status
+          from commerce_settlement a join commerce_payment p on a.payment_id=p.id
+          join commerce_booking b on b.id=p.booking_id where a.action_id=? and a.operation=?
+          for update of b,p,a
+        """,
+                      action,
+                      operation);
+              if (actions.isEmpty()) throw conflict();
+              var row = actions.getFirst();
+              if (!"PENDING".equals(row.get("status"))) return null;
+              if (result == null
+                  || !processor.account().equals(result.account())
+                  || !result.account().equals(row.get("processor_account"))
+                  || !row.get("currency").equals(result.currency())
+                  || !row.get("amount_minor").equals(result.amountMinor())
+                  || row.get("result_reference") != null
+                      && !row.get("result_reference").equals(result.reference())) throw conflict();
+              String status =
+                  switch (result.status()) {
+                    case "SUCCESS" -> "SUCCEEDED";
+                    case "FAILED", "DECLINED" -> "FAILED";
+                    case "PENDING" -> "PENDING";
+                    default -> throw conflict();
+                  };
+              boolean success = status.equals("SUCCEEDED");
+              if (success && (result.reference() == null || result.reference().isBlank()))
+                throw conflict();
+              jdbc.update(
+                  "update commerce_settlement set status=?,result_reference=? where action_id=? and operation=?",
+                  status,
+                  result.reference(),
+                  action,
+                  operation);
+              UUID id = (UUID) row.get("id");
+              UUID booking = (UUID) row.get("booking_id");
+              if ("RELEASE".equals(operation)) {
+                if (success) {
+                  jdbc.update(
+                      """
+            update commerce_payment set released_at=?,status=case when status='CAPTURED' then 'RELEASED' else status end where id=?
+            """,
+                      Timestamp.from(clock.instant()),
+                      id);
+                  reserveReversal(id);
+                  if ("CONFIRMED".equals(row.get("booking_status"))) notifyConfirmation(booking);
+                }
+                publish(id, booking, "RELEASE");
+              } else if ("REFUND".equals(operation) && !status.equals("PENDING")) {
+                jdbc.update(
+                    "update commerce_payment set status=?,refunded_at=? where id=?",
+                    success ? "REFUNDED" : "REFUND_FAILED",
+                    success ? Timestamp.from(clock.instant()) : null,
+                    id);
+              }
+              publish(id, booking, "REFUND");
+              return id;
+            });
+    if (payment != null && operation.equals("RELEASE")) execute(payment);
+  }
+
+  void notifyConfirmation(UUID booking) {
+    outbox.enqueue(
+        "BOOKING_CONFIRMED", booking, booking.toString(), "{\"bookingId\":\"" + booking + "\"}");
+  }
+
+  private void publish(UUID payment, UUID booking, String action) {
+    var snapshots =
+        jdbc.queryForList(
+            """
+      update commerce_settlement set revision=revision+1 where payment_id=? and operation=?
+      returning action_id,revision
+      """,
+            payment,
+            action);
+    if (snapshots.isEmpty()) return;
+    var record = snapshots.getFirst();
+    String json =
+        jdbc.queryForObject(
+            """
+      select jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'bookingId',b.provider_booking_id,
+        'paymentActionId',a.action_id,'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
+        'settlementRevision',a.revision)
+        ||jsonb_build_object(case when a.operation='REFUND' then 'customerRefund' else 'releaseResult' end,
+          jsonb_strip_nulls(jsonb_build_object('status',case when a.status='READY' then 'PENDING' else a.status end,
+            'providerReference',a.result_reference)))
+        ||case when a.operation='REFUND' then jsonb_build_object('providerRecovery',
+          jsonb_strip_nulls(jsonb_build_object('status',case
+            when t.status is null or t.status='FAILED' then 'NOT_REQUIRED'
+            when v.status in ('SUCCEEDED','FAILED') then v.status else 'PENDING' end,
+            'providerReference',v.result_reference))) else '{}'::jsonb end
+       from commerce_payment p join commerce_booking b on b.id=p.booking_id
+       join commerce_settlement a on a.payment_id=p.id
+       left join commerce_settlement t on t.payment_id=p.id and t.operation='RELEASE'
+       left join commerce_settlement v on v.payment_id=p.id and v.operation='REVERSAL'
+       where p.id=? and a.operation=?
+      """,
+            String.class,
+            payment,
+            action);
+    outbox.enqueue(
+        "PAYMENT_SETTLEMENT",
+        booking,
+        record.get("action_id") + ":" + record.get("revision"),
+        json);
+  }
+
+  private static CommerceError conflict() {
+    return new CommerceError(409, "SETTLEMENT_CONFLICT", "The settlement could not be verified.");
+  }
+}

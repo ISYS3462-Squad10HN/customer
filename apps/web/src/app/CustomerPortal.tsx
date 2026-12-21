@@ -72,7 +72,7 @@ const LoginContext = createContext<(Login & { reviewRevision: number }) | null>(
   null,
 );
 
-function Trips(props: PortalPageProps) {
+export function Trips(props: PortalPageProps) {
   const login = useContext(LoginContext);
   return (
     login && (
@@ -257,14 +257,22 @@ export function CustomerPortal({
   retrySession,
   signOut,
   onUnauthorized,
+  pages: extensions,
 }: {
   session?: Session;
   retrySession?: () => void;
   signOut?: () => Promise<boolean>;
   onUnauthorized?: () => void;
+  pages?: PortalPages;
 }) {
   if (session.status !== 'signed-in')
-    return <App pages={pages} session={session} retrySession={retrySession} />;
+    return (
+      <App
+        pages={extensions ? { ...pages, ...extensions } : pages}
+        session={session}
+        retrySession={retrySession}
+      />
+    );
   return (
     <SignedInPortal
       key={session.sessionKey}
@@ -272,6 +280,7 @@ export function CustomerPortal({
       retrySession={retrySession}
       signOut={signOut}
       onUnauthorized={onUnauthorized}
+      extensions={extensions}
     />
   );
 }
@@ -281,11 +290,13 @@ function SignedInPortal({
   retrySession,
   signOut,
   onUnauthorized,
+  extensions,
 }: {
   login: Login;
   retrySession?: () => void;
   signOut?: () => Promise<boolean>;
   onUnauthorized?: () => void;
+  extensions?: PortalPages;
 }) {
   const [expired, setExpired] = useState(false);
   const alive = useRef(false);
@@ -342,7 +353,7 @@ function SignedInPortal({
   if (expired)
     return (
       <App
-        pages={pages}
+        pages={extensions ? { ...pages, ...extensions } : pages}
         session={{ status: 'signed-out' }}
         retrySession={retrySession}
       />
@@ -354,6 +365,7 @@ function SignedInPortal({
         bookings={bookings}
         refuse={refuse}
         retrySession={retrySession}
+        extensions={extensions}
         signOut={signOut}
       />
     </TripsProvider>
@@ -366,12 +378,14 @@ function ReviewPortal({
   bookings,
   refuse,
   retrySession,
+  extensions,
   signOut,
 }: {
   login: Login;
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
+  extensions?: PortalPages;
   signOut?: () => Promise<boolean>;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');
@@ -404,10 +418,11 @@ function ReviewPortal({
           ?.querySelector<HTMLElement>('h1')
     )?.focus();
   }, [reviewRevision]);
+  const routePages = login.reviews ? pagesWithReviews : pages;
   const portal = (
     <LoginContext.Provider value={{ ...login, bookings, reviewRevision }}>
       <App
-        pages={login.reviews ? pagesWithReviews : pages}
+        pages={extensions ? { ...routePages, ...extensions } : routePages}
         session={login}
         retrySession={retrySession}
         signOut={signOut}
