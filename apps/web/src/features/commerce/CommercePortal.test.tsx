@@ -1019,10 +1019,31 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
   expect(host.textContent).toContain('We couldn’t confirm this room right now');
   expect(calls('booking-quotes')).toHaveLength(0);
 
+  // A keyboard user stays on the button when the retry fails again (#284).
+  button('Check the room again').focus();
+  await click('Check the room again');
+  expect(document.activeElement).toBe(button('Check the room again'));
+
   discovery(() => detail(branch));
   await click('Check the room again');
   expect(host.textContent).toContain('Double');
   expect(host.querySelector('[type=checkbox]')).not.toBeNull();
+  expect(document.activeElement?.textContent).toBe('Price summary');
+});
+
+test('a retry that finds the room moved leaves focus on the way out', async () => {
+  const base = request.getMockImplementation()!;
+  let answer = () => json({ message: 'down' }, 503);
+  request.mockImplementation(async (url, init) =>
+    url.startsWith('/api/providers/') && url.includes('/rooms/')
+      ? answer()
+      : base(url, init),
+  );
+  await mount(checkout + '&branchId=01a1f640-bc00-7bbb-8bbb-0c2ace5710e8');
+  answer = () => json({ message: 'gone' }, 404);
+  button('Check the room again').focus();
+  await click('Check the room again');
+  expect(document.activeElement?.textContent).toBe('Find a room');
 });
 
 test('paying before accepting the total says what is missing and sends nothing', async () => {
