@@ -303,7 +303,7 @@ function TripsSession({
       <header>
         <p className="trips-eyebrow">Booking history</p>
         <h1 ref={title} tabIndex={-1}>
-          My Trips
+          My trips
         </h1>
         <p>View your reservations, payment status and review history.</p>
       </header>

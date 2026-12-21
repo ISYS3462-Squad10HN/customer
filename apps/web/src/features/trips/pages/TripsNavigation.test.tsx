@@ -107,7 +107,7 @@ test('the selected server group survives order navigation and session replacemen
   sessionKey = 'login-b';
   await render();
   expect(host.querySelector('[aria-pressed=true]')?.textContent).toBe(
-    'Pending and Active',
+    'Pending and active',
   );
   expect(host.textContent).not.toContain('Tokyo Garden Hotel');
   expect(vi.mocked(service.list).mock.calls.at(-1)?.[0].cursor).toBeNull();

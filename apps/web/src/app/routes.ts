@@ -76,7 +76,7 @@ const routes = [
   {
     id: 'trips',
     path: '/trips',
-    title: 'My Trips',
+    title: 'My trips',
     section: 'trips',
     access: 'account',
   },

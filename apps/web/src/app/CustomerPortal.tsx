@@ -1,4 +1,5 @@
 import { clearBadges } from '../shared/headless/navBadges';
+import { ErrorState, LoadingState } from '../shared/ui/StateView';
 import { EventRoute } from '../features/regional-events/EventRoutes';
 import type { ApiRequest } from '../shared/http';
 import { HostedMembership } from '../features/premium/HostedMembership';
@@ -165,23 +166,25 @@ function MembershipPage() {
 function Inbox() {
   const login = useContext(LoginContext);
   return (
-    <div className="rs-stay">
+    <div className="rs-stay inbox">
       <div className="rs-stay-heading">
         <h1>Inbox</h1>
       </div>
       {login?.membershipCheck === 'loading' ? (
-        <p role="status">Checking membership…</p>
+        <LoadingState label="Checking membership…" rows={1} />
       ) : login?.membershipCheck === 'unavailable' ? (
-        <div>
-          <p role="status">We couldn’t load your membership.</p>
-          <button
-            type="button"
-            className="rs-button"
-            onClick={login.membership?.refresh}
-          >
-            Check membership status
-          </button>
-        </div>
+        <ErrorState
+          title="We couldn’t load your membership."
+          action={
+            <button
+              type="button"
+              className="rs-button"
+              onClick={login.membership?.refresh}
+            >
+              Check membership status
+            </button>
+          }
+        />
       ) : !login?.premium ? (
         <p role="status">
           {!login?.admin && 'Standard membership. '}Event suggestions are

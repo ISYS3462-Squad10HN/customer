@@ -25,10 +25,10 @@ test('renders all groups as keyboard-operable native buttons', () => {
   const markup = renderToStaticMarkup(
     <TripGroupTabs group="NOT_REVIEWED" onChange={vi.fn()} />,
   );
-  expect(markup).toContain('Pending and Active');
-  expect(markup).toContain('Not Reviewed');
+  expect(markup).toContain('Pending and active');
+  expect(markup).toContain('Not reviewed');
   expect(markup).toContain('Past');
-  expect(markup).toMatch(/aria-pressed="true"[^>]*>Not Reviewed/);
+  expect(markup).toMatch(/aria-pressed="true"[^>]*>Not reviewed/);
 });
 test('shows a rejected booking and pending refund independently', () => {
   const markup = renderToStaticMarkup(
@@ -61,7 +61,7 @@ test('initial view distinguishes missing recent integration from an empty respon
   const markup = renderToStaticMarkup(
     <TripsPage service={service} initialBookingId={order.bookingId} />,
   );
-  expect(markup).toContain('My Trips');
+  expect(markup).toContain('My trips');
   expect(markup).toContain('Loading bookings');
   expect(markup).toContain('Checking latest order status');
   expect(markup).toContain('Recent order recovery is not connected yet');

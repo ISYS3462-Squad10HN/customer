@@ -255,7 +255,7 @@ export function PartnerHistory() {
         Partner <em>stays</em>
       </h1>
       <div className="purchase-actions">
-        <a href="/trips">My Trips</a>
+        <a href="/trips">My trips</a>
         <a href="/checkout?partner=hanoi">New Hanoi stay</a>
         <button className="rs-button" disabled={busy || !online} onClick={load}>
           Refresh stays

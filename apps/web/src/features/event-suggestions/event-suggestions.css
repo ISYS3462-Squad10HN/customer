@@ -1,5 +1,10 @@
 @import '../../shared/ui/stay-page.css';
 
+.inbox {
+  display: grid;
+  gap: var(--rs-space-4);
+}
+
 .event-suggestions .rs-stay-title {
   margin-block-end: var(--rs-space-3);
 }
