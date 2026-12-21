@@ -27,10 +27,13 @@ def literal_paths(args, file):
     raise ValueError(f"Review non-literal mapping in {file}: {args}")
 
 
-def controllers(root):
+def controllers(root, *, demo=False):
     for file in root.glob("services/*/src/main/**/*.java"):
         source = file.read_text(encoding="utf-8")
         if not re.search(r"@(?:Rest)?Controller\b", source):
+            continue
+        demo_only = bool(re.search(r'@Profile\(\s*"commerce-demo"\s*\)', source))
+        if demo_only != demo:
             continue
         base = re.search(r"@RequestMapping\(([^)]*)\)", source)
         prefixes = literal_paths(base[1], file) if base else [""]
@@ -46,7 +49,11 @@ def controllers(root):
                     )
 
 
-def check(spec, audit, mappings):
+def canonical(operation):
+    return re.sub(r"\{[^}/]+\}", "{}", operation)
+
+
+def check(spec, audit, mappings, demo=()):
     expected = {
         f"{verb.upper()} {path}"
         for path, operations in spec["paths"].items()
@@ -56,17 +63,25 @@ def check(spec, audit, mappings):
     rows = dict(entries)
     if not rows or len(rows) != len(entries):
         raise ValueError("Inventory is empty or contains duplicate operations")
-    documented = {key for key, state in rows.items() if state != "Missing"}
+    def routes(operations):
+        return {canonical(op) for op in operations}
+
+    documented = routes(key for key, state in rows.items() if state not in {"Missing", "Demo only"})
+    fixtures = routes(key for key, state in rows.items() if state == "Demo only")
+    mappings = routes(mappings)
+    demo = routes(op for op in demo if not op.split(" ", 1)[1].startswith("/demo/"))
     differences = {
         "Add to inventory": expected - rows.keys(),
         "Absent from OpenAPI": rows.keys() - expected,
+        "No demo mapping": fixtures - demo,
+        "New demo mapping": demo - fixtures,
         "No source mapping": documented - mappings,
         "New source mapping": mappings - documented,
     }
     errors = [f"{label}: {op}" for label, ops in differences.items() for op in sorted(ops)]
     if errors:
         raise ValueError("\n".join(errors))
-    return len(expected), len(documented)
+    return len(expected), len(documented), len(fixtures)
 
 
 if __name__ == "__main__":
@@ -74,11 +89,11 @@ if __name__ == "__main__":
     parser.add_argument("openapi", type=Path)
     args = parser.parse_args()
     try:
-        total, mapped = check(
+        total, mapped, demo = check(
             yaml.safe_load(args.openapi.read_text(encoding="utf-8")),
             AUDIT.read_text(encoding="utf-8"),
-            set(controllers(ROOT)),
+            controllers(ROOT), controllers(ROOT, demo=True),
         )
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    print(f"{total} operations, {mapped} mapped, {total - mapped} missing")
+    print(f"{total} operations, {mapped} non-demo, {demo} demo only, {total - mapped - demo} missing")

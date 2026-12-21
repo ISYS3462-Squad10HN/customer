@@ -167,11 +167,25 @@ def has_checklist(body):
     return bool(CHECKBOX.search(text))
 
 
+def retrospective(issue, stage):
+    return (
+        stage == "Retrospective Meeting"
+        and "pull_request" not in issue and "isDraft" not in issue
+        and issue.get("title", "").startswith("[RETROSPECTIVE]")
+        and any(label["name"] == "documentation" for label in issue["labels"])
+        and all(marker in (issue.get("body") or "") for marker in (
+            "**Scheduled retrospective**", "**Attendance**", "**Decisions and action owners**"
+        ))
+    )
+
+
 def check_issue(issue, card, stage, cards):
     problems = []
     labels = {label["name"] for label in issue["labels"]}
     if not labels:
         problems.append("add an area label")
+    if retrospective(issue, stage):
+        return [] if card.get("assignees") else ["assign a meeting owner"]
     if "standup" in labels:
         return [] if stage == "Documentation" else ["put the stand-up in Documentation"]
     if stage in {"Product Backlog", "Sprint Backlog"}:
@@ -317,10 +331,11 @@ def check_repo(repo, items):
             problems.append(f"{tag} missing from Project {PROJECT}")
             continue
         stage = card.get("stage")
-        if stage not in OPEN_STAGES:
+        meeting = retrospective(entry, stage)
+        if stage not in OPEN_STAGES and not meeting:
             problems.append(f"{tag} needs an open Stage (current: {stage})")
         else:
-            expected = {"In Progress", "Todo"} if stage == "Documentation" else (
+            expected = {"In Progress", "Todo"} if meeting or stage == "Documentation" else (
                 {"Todo"} if stage in {"Product Backlog", "Sprint Backlog"} else {"In Progress"}
             )
             if card.get("status") not in expected:

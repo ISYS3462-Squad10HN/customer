@@ -12,6 +12,16 @@ def issue(body="", hours=None):
 
 
 class ProjectChecks(unittest.TestCase):
+    def test_retrospective_requires_an_owned_meeting_record(self):
+        meeting = {"title": "[RETROSPECTIVE] Sprint 1", "labels": [{"name": "documentation"}],
+                   "body": "**Scheduled retrospective** **Attendance** **Decisions and action owners**"}
+        stage = "Retrospective Meeting"
+        self.assertEqual(audit["check_issue"](meeting, {"assignees": ["owner"]}, stage, {}), [])
+        self.assertTrue(audit["check_issue"](meeting, {}, stage, {}))
+        for change in ({"title": "Fix checkout"}, {"body": ""}, {"isDraft": False}, {"labels": []}):
+            self.assertFalse(audit["retrospective"]({**meeting, **change}, stage))
+        self.assertFalse(audit["retrospective"](meeting, "Review"))
+
     def test_bad_rows_do_not_stop_later_checks(self):
         cycle = next(iter(audit["CYCLES"]))
         cards = {
