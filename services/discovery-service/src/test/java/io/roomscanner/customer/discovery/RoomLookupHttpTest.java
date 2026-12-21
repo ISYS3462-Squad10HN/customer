@@ -3,6 +3,8 @@ package io.roomscanner.customer.discovery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +16,7 @@ import io.roomscanner.customer.discovery.application.RoomLookup.Listing;
 import io.roomscanner.customer.discovery.application.RoomLookup.Room;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
+import io.roomscanner.customer.discovery.application.SearchProviders.Page;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.StockBasis;
 import io.roomscanner.customer.discovery.application.SharedCatalogue.*;
@@ -54,6 +57,40 @@ class RoomLookupHttpTest {
   private final JsonMapper json = new JsonMapper();
   private final HttpClient client = HttpClient.newHttpClient();
 
+  @MockitoBean io.roomscanner.customer.discovery.application.SearchProviders.Catalogue localSearch;
+
+  @Test
+  void rejectsWholeLocalPageForFractionalCentsButAllowsTrailingZeros() throws Exception {
+    var valid = localPrice(PROVIDER, "58.000");
+    var invalid = localPrice(ROOM, "58.001");
+    when(localSearch.findExact(any()))
+        .thenReturn(new Page(List.of(valid, invalid), null))
+        .thenReturn(new Page(List.of(valid), null));
+
+    String path = "/providers/search?city=Tokyo&country=JP&cityCode=JP-TYO";
+    var error = get(path, 503);
+    assertThat(error.path("code").asText()).isEqualTo("SEARCH_UNAVAILABLE");
+    assertThat(error.has("items")).isFalse();
+    var item = get(path, 200).path("items").get(0);
+    assertThat(item.path("startingPricePerNight").decimalValue()).isEqualByComparingTo("58.00");
+    verifyNoInteractions(gateway);
+  }
+
+  private static Match localPrice(UUID id, String price) {
+    return new Match(
+        id.toString(),
+        "Tokyo Bay",
+        Category.HOTEL,
+        "Tokyo",
+        "JP",
+        "JP-TYO",
+        Set.of(RoomType.DOUBLE_BED),
+        Set.of(),
+        StockBasis.CATALOGUE,
+        4,
+        new BigDecimal(price));
+  }
+
   private JsonNode get(String path, int status) throws Exception {
     var res =
         client.send(
@@ -64,6 +101,58 @@ class RoomLookupHttpTest {
     var body = json.readTree(res.body());
     if (status != 200) assertThat(body.path("traceId").asText()).isNotBlank();
     return body;
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "VN-HAN,Hanoi,SQUAD-9",
+    "TH-BKK,Bangkok,SQUAD-9",
+    "FR-PAR,Paris,SQUAD-4",
+    "DE-BER,Berlin,SQUAD-4"
+  })
+  void resolvesAnUncachedDetailBeforeAnySearchOrList(String cityCode, String city, String owner)
+      throws Exception {
+    UUID branch = UUID.randomUUID();
+    when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market(cityCode, city, owner)));
+    var provider =
+        new Provider(
+            owner,
+            PROVIDER,
+            cityCode,
+            "Fixture",
+            Category.HOTEL,
+            List.of(new Branch(branch, cityCode)));
+    when(gateway.provider("SQUAD-10", cityCode, PROVIDER)).thenReturn(Optional.of(provider));
+    var room =
+        new Room(
+            ROOM,
+            branch,
+            null,
+            "Double",
+            RoomType.DOUBLE_BED,
+            Basis.CATALOGUE,
+            3,
+            BigDecimal.TEN,
+            Set.of(),
+            List.of(URI.create("https://example.org/cover")),
+            null);
+    var response = Optional.of(new Batch<>(List.of(new Owned<>(owner, room)), null));
+    when(gateway.rooms(new Rooms("SQUAD-10", cityCode, PROVIDER, ROOM, 1, null)))
+        .thenReturn(response);
+    var cold = get(DETAIL + "?cityCode=" + cityCode, 200);
+    assertThat(cold.path("roomId").asText()).isEqualTo(ROOM.toString());
+    assertThat(cold.path("branchId").asText()).isEqualTo(branch.toString());
+    assertThat(cold.path("listedQuantity").asInt()).isEqualTo(3);
+    assertThat(cold.has("availableQuantity")).isFalse();
+    assertThat(cold.has("branchAddress")).isFalse();
+    assertThat(cold.path("stockBasis").asText()).isEqualTo("CATALOGUE");
+    verifyNoInteractions(catalogue);
+    verify(gateway, never()).search(any(), any(), any());
+    when(gateway.rooms(new Rooms("SQUAD-10", cityCode, PROVIDER, null, 50, null)))
+        .thenReturn(response);
+    var listing = get(LIST + "?cityCode=" + cityCode, 200);
+    assertThat(listing.path("rooms").get(0).path("roomId").asText()).isEqualTo(ROOM.toString());
+    verifyNoInteractions(catalogue);
   }
 
   @Test

@@ -119,6 +119,31 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void discountedQuoteEndsWithTheMembershipAndKeepsItsTermsOnReplay() {
+    // Issued at 14:55 for a membership ending at 15:00: the 10-minute quote must not reach 15:05.
+    var membershipEnd = NOW.plusSeconds(300);
+    when(premium.validUntil(customer)).thenReturn(membershipEnd);
+
+    var price = service.quote(customer, KEY, request);
+    assertThat(price.expiresAt()).isEqualTo(membershipEnd);
+
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    assertThat(service.quote(customer, KEY, request)).isEqualTo(price);
+
+    error(
+        "QUOTE_EXPIRED",
+        () ->
+            restart(Clock.fixed(membershipEnd, ZoneOffset.UTC))
+                .checkout(customer, KEY, charge(price)));
+    verifyNoInteractions(payments);
+  }
+
+  @Test
+  void quoteWithoutMembershipKeepsTheNormalExpiry() {
+    assertThat(service.quote(customer, KEY, request).expiresAt()).isEqualTo(NOW.plusSeconds(600));
+  }
+
+  @Test
   void staleMembershipPriceOrOwnerOutageCannotStartPayment() {
     when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
     Price price = service.quote(customer, KEY, request);

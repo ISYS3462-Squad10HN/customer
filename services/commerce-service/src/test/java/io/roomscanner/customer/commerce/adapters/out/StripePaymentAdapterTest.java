@@ -18,6 +18,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Runs the adapter against a local stand-in for the Stripe API. Nothing leaves the machine. */
 class StripePaymentAdapterTest {
@@ -364,6 +366,35 @@ class StripePaymentAdapterTest {
 
     assertThat(result.reference()).isEqualTo("pi_lost");
     assertThat(result.status()).isEqualTo("SUCCESS");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"pi_ok,pi_no", "pi_no,pi_ok"})
+  void twoPaymentsForOneAttemptStayUnknownInEitherOrder(String first, String second) {
+    reply(
+        "GET /v1/payment_intents/search",
+        200,
+        "{\"object\":\"search_result\",\"data\":["
+            + intent(
+                first, first.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
+            + ","
+            + intent(
+                second, second.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
+            + "]}");
+
+    assertThat(adapter.lookup(attempt, null)).isEmpty();
+  }
+
+  @Test
+  void anIncompleteSearchPageStaysUnknown() {
+    reply(
+        "GET /v1/payment_intents/search",
+        200,
+        "{\"object\":\"search_result\",\"has_more\":true,\"next_page\":\"p2\",\"data\":["
+            + intent("pi_lost", "succeeded", attempt)
+            + "]}");
+
+    assertThat(adapter.lookup(attempt, null)).isEmpty();
   }
 
   @Test

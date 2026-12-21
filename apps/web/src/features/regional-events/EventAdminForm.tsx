@@ -148,8 +148,8 @@ export function EventAdminForm({
           {conflict && (
             <div className="event-admin-form__conflict">
               <p className="rs-status rs-status--error" role="alert">
-                This event has changed. Reload the latest version before saving
-                again.
+                The event may have changed. Reload the latest version before
+                saving again.
               </p>
               <button
                 className="rs-button"

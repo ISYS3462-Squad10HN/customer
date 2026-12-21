@@ -58,6 +58,7 @@ function OwnedOrderRoute({
   sessionKey,
   renderReviewEntry,
   focusOnMount,
+  requestFocus,
 }: Omit<TripsRouteProps, 'href'> & { id?: string }) {
   const [previous, setScope] = useState<ReturnType<typeof nextTripsScope>>({
     service,
@@ -93,6 +94,7 @@ function OwnedOrderRoute({
           onUnauthorized={onUnauthorized}
           renderReviewEntry={renderReviewEntry}
           focusOnMount={focusOnMount}
+          requestFocus={requestFocus}
         />
       ) : (
         <p role="status">This order link is not valid.</p>

@@ -7,6 +7,8 @@ import {
 } from 'react';
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
 import { followPortalLink } from '../../app/navigation';
+import { DialCodeField } from './DialCodeField';
+import { FieldShell, describedBy } from './FieldShell';
 import { countries } from './countries';
 import { createRegistrationApi } from './registrationApi';
 import { createRegistrationFlow } from './registrationFlow';
@@ -45,42 +47,6 @@ export function focusFirstError(
   const first = registrationFields.find((field) => errors[field]);
   const control = first && form?.elements.namedItem(first);
   if (control && 'focus' in control) (control as HTMLElement).focus();
-}
-
-function FieldShell({
-  id,
-  label,
-  hint,
-  error,
-  children,
-}: {
-  id: string;
-  label: string;
-  hint?: string;
-  error?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="registration__field">
-      <label htmlFor={id}>{label}</label>
-      {hint && (
-        <p className="registration__hint" id={id + '-hint'}>
-          {hint}
-        </p>
-      )}
-      {children}
-      {error && (
-        <p className="registration__error" id={id + '-error'}>
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function describedBy(id: string, hint?: string, error?: string) {
-  const ids = [hint && id + '-hint', error && id + '-error'].filter(Boolean);
-  return ids.length > 0 ? ids.join(' ') : undefined;
 }
 
 type TextFieldProps = InputHTMLAttributes<HTMLInputElement> & {
@@ -182,15 +148,7 @@ export function RegistrationForm({
         <fieldset className="registration__group">
           <legend>Phone</legend>
           <div className="registration__phone">
-            <TextField
-              name="phone.dialCode"
-              label="Country code"
-              type="tel"
-              autoComplete="tel-country-code"
-              placeholder="+84"
-              required
-              errors={errors}
-            />
+            <DialCodeField errors={errors} />
             <TextField
               name="phone.number"
               label="Phone number"
