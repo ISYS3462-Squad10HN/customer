@@ -29,10 +29,17 @@ The public gateway accepts GET /api/providers/search and passes the query to
 Discovery without browser authorization or cookies. JP and KR use the
 [exact search exchange](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-provider.asyncapi.yaml).
 The provider must confirm the contract and supply real data before activation.
+The pinned PP wire contract allows opaque provider IDs, including legacy
+`prv-…` examples. The current Customer Portal path only accepts canonical
+UUID-shaped provider IDs and fails the whole page on an incompatible ID; it does
+not rewrite or silently skip any listing. Before enabling the adapter, get
+provider confirmation that this deployment returns compatible IDs and jointly
+replay existing and seeded listings through search, room lookup and the first
+quote. If legacy IDs are returned, agree on a compatible identity contract first.
 Full text, shared PMS markets and room lookups use separate ports.
 
 Keep DISCOVERY_CATALOGUE_ENABLED unset until both Kafka topics exist and the
-provider is ready. Configure authenticated Kafka over SASL_SSL with hostname
+provider is ready, including the identity replay above. Configure authenticated Kafka over SASL_SSL with hostname
 verification. Grant Discovery write and describe on rs.cp.pp.room-search.request,
 read and describe on rs.pp.cp.room-search.reply and read access to its own
 consumer group. Give each concurrently active instance a distinct
