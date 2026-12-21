@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.stripe.net.Webhook;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
@@ -11,6 +12,7 @@ import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.CommerceOutbox;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -82,8 +84,9 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
     assertThat(status()).isEqualTo("REQUIRES_ACTION");
     assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", true);
     when(processor.lookup(premium, null)).thenReturn(Optional.of(result("SUCCESS", "pi_found")));
-    assertThat(controller.verify(customer, premium)).containsEntry("status", "CAPTURED");
-    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", false);
+    assertThat(controller.verify(customer, premium)).containsEntry("status", "REQUIRES_ACTION");
+    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", true);
+    verifyNoInteractions(outbox);
     verify(processor, times(1)).capture(any(), any(), any(), anyLong(), anyInt());
   }
 
@@ -104,7 +107,8 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
 
     assertThat(
             controller.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_fresh")))
-        .containsEntry("status", "CAPTURED");
+        .containsEntry("status", "REQUIRES_ACTION");
+    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", true);
     verify(processor, never()).lookup(any(), any());
   }
 
@@ -148,14 +152,42 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void approvedCardActivatesPremiumWithAmountsFromTheOrder() {
+  void approvedCardWaitsForTheSignedWebhookEvenAfterAStaleDecline() throws Exception {
     when(processor.capture(premium, "ctoken_ok", "USD", 10000, 1))
         .thenReturn(result("SUCCESS", "pi_ok"));
 
     var reply = controller.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_ok"));
 
-    assertThat(reply).containsEntry("status", "CAPTURED");
+    assertThat(reply).containsEntry("status", "REQUIRES_ACTION");
+    when(processor.lookup(premium, "pi_ok")).thenReturn(Optional.of(result("DECLINED", "pi_ok")));
+    assertThat(controller.verify(customer, premium)).containsEntry("status", "REQUIRES_ACTION");
+    assertThat(
+            jdbc.queryForObject(
+                "select captured_at is null and valid_until is null from commerce_payment where id=?",
+                Boolean.class,
+                premium))
+        .isTrue();
+    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", true);
+    verifyNoInteractions(outbox);
+
+    var webhook =
+        new StripeWebhookController(
+            "whsec_test", payments, processor, jdbc, Clock.fixed(now, ZoneOffset.UTC));
+    var event =
+        """
+        {"id":"evt_card","type":"payment_intent.succeeded","livemode":false,
+         "data":{"object":{"status":"succeeded","id":"pi_ok","metadata":{"attemptId":"%s"},
+          "amount_received":10000,"currency":"usd"}}}
+        """
+            .formatted(premium);
+    var signature =
+        Webhook.Signature.generateSignatureHeader(event, "whsec_test", now.getEpochSecond());
+    when(processor.lookup(premium, "pi_ok")).thenReturn(Optional.of(result("SUCCESS", "pi_ok")));
+    webhook.receive(event.getBytes(StandardCharsets.UTF_8), signature);
     assertThat(status()).isEqualTo("CAPTURED");
+    webhook.receive(event.getBytes(StandardCharsets.UTF_8), signature);
+    assertThat(status()).isEqualTo("CAPTURED");
+    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", false);
     verify(outbox).enqueue(eq("MEMBERSHIP_ACTIVATED"), eq(customer), any(), any());
   }
 
@@ -253,7 +285,8 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
         .thenReturn(Optional.of(result("SUCCESS", "pi_recovered")));
     assertThat(
             controller.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_second")))
-        .containsEntry("status", "CAPTURED");
+        .containsEntry("status", "REQUIRES_ACTION");
+    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", true);
     verify(processor, times(1)).capture(any(), any(), any(), anyLong(), anyInt());
   }
 
@@ -275,11 +308,13 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void verifyAfterTheBankChallengeReadsTheResultFromStripe() {
+  void verifyAfterTheBankChallengeWaitsForSignedConfirmation() {
     jdbc.update("update commerce_payment set provider_reference='pi_3ds' where id=?", premium);
     when(processor.lookup(premium, "pi_3ds")).thenReturn(Optional.of(result("SUCCESS", "pi_3ds")));
 
-    assertThat(controller.verify(customer, premium)).containsEntry("status", "CAPTURED");
+    assertThat(controller.verify(customer, premium)).containsEntry("status", "REQUIRES_ACTION");
+    assertThat(payments.read(customer, premium)).containsEntry("cardAttemptPending", true);
+    verifyNoInteractions(outbox);
   }
 
   @Test

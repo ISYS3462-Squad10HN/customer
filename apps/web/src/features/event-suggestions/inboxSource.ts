@@ -131,6 +131,8 @@ export function createInboxSource(request: ApiRequest): SuggestionSource {
               const frames = buffer.split(/\r?\n\r?\n/);
               buffer = frames.pop() ?? '';
               for (const frame of frames) {
+                // Close the gap between the first list read and stream registration.
+                if (!reconnect && frame.trim() === ':ready') invalidate();
                 if (!/^data:/m.test(frame)) continue;
                 const id = /^id: *([a-f0-9-]+)\r?$/im.exec(frame)?.[1];
                 if (id && uuid.test(id)) {

@@ -23,11 +23,7 @@ class LayerRulesTest {
   @Test
   void applicationAndDomainNeverImportAdapters() throws IOException {
     try (Stream<Path> files = Stream.concat(javaFiles("application"), javaFiles("domain"))) {
-      var offenders =
-          files
-              .filter(LayerRulesTest::importsAdapters)
-              .map(Path::getFileName)
-              .toList();
+      var offenders = files.filter(LayerRulesTest::importsAdapters).map(Path::getFileName).toList();
       assertThat(offenders).isEmpty();
     }
   }
@@ -35,7 +31,10 @@ class LayerRulesTest {
   @Test
   void inboundAdaptersReachOutboundOnesOnlyThroughPorts() throws IOException {
     try (Stream<Path> files = javaFiles("adapters/in")) {
-      assertThat(files.filter(file -> read(file).contains(PACKAGE + "adapters.out.")).map(Path::getFileName))
+      assertThat(
+              files
+                  .filter(file -> read(file).contains(PACKAGE + "adapters.out."))
+                  .map(Path::getFileName))
           .isEmpty();
     }
   }
@@ -43,8 +42,7 @@ class LayerRulesTest {
   @Test
   void domainHasNoFrameworkImports() throws IOException {
     try (Stream<Path> files = javaFiles("domain")) {
-      assertThat(files.filter(LayerRulesTest::importsSpring))
-          .isEmpty();
+      assertThat(files.filter(LayerRulesTest::importsSpring)).isEmpty();
     }
   }
 

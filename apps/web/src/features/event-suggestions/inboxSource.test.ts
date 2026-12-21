@@ -57,7 +57,7 @@ test('CP-EVENT-U02: split frames, replay, Last-Event-ID, reconnect snapshot and 
       const stream = new ReadableStream({
         start(controller) {
           for (const part of [
-            ': heartbeat\n\nid: ' + id + '\r\n',
+            ':ready\n\n: heartbeat\n\nid: ' + id + '\r\n',
             'event: notification\r\ndata: {}\r\n\r\n',
             'id: ' + id + '\ndata: {}\n\n',
           ])
@@ -72,10 +72,10 @@ test('CP-EVENT-U02: split frames, replay, Last-Event-ID, reconnect snapshot and 
     const invalidate = vi.fn();
     const stop = createInboxSource(send).subscribe(invalidate);
     await vi.advanceTimersByTimeAsync(5);
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1000);
     expect(send.mock.calls[1]?.[1].headers['Last-Event-ID']).toBe(id);
-    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledTimes(3);
     stop();
     expect(send.mock.calls[1]?.[1].signal.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(10000);
