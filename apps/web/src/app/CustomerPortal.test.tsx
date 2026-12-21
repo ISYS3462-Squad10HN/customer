@@ -41,6 +41,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test('Inbox pushes a cancellation once even without Premium and keeps event details private', async () => {
+  history.replaceState(null, '', '/inbox');
+  let refresh!: () => void;
+  const cancel = {
+    type: 'BOOKING_CANCELLED',
+    notificationId: 'cancel',
+    read: false,
+    createdAt: '2026-12-01T10:00:00Z',
+  };
+  const inboxSource = {
+    load: vi
+      .fn()
+      .mockResolvedValueOnce(suggestions)
+      .mockResolvedValue([
+        ...suggestions,
+        cancel,
+        cancel,
+        { type: 'MEMBERSHIP_EXPIRED', notificationId: 'expiry' },
+      ]),
+    subscribe: (notify: () => void) => {
+      refresh = notify;
+      return () => {};
+    },
+  };
+  await act(async () =>
+    root.render(
+      <CustomerPortal session={{ ...login, premium: false, inboxSource }} />,
+    ),
+  );
+  expect(host.textContent).toContain('No updates yet');
+  await act(async () => refresh());
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(host.querySelectorAll('article')).toHaveLength(2);
+  expect(host.querySelector('article a')?.getAttribute('href')).toBe('/trips');
+  expect(host.textContent).toContain('Booking cancelled');
+  expect(host.textContent).toContain('Premium membership expired');
+});
+
 test('protected links preserve the destination and signed-out visitors can return to Search', async () => {
   history.replaceState(null, '', '/trips/123?source=inbox');
   await act(async () => root.render(<CustomerPortal />));
@@ -220,6 +258,103 @@ test('invalid entitlement never opens protected suggestions, including after a s
     }
     expect(host.textContent).not.toContain('Seoul festival');
   }
+});
+
+test('Inbox refresh preserves View Trips focus while clearing restricted suggestions', async () => {
+  history.replaceState(null, '', '/inbox');
+  const pending: Array<(items: InboxNotification[]) => void> = [];
+  let invalidate!: () => void;
+  const inboxSource = {
+    load: () =>
+      new Promise<InboxNotification[]>((resolve) => pending.push(resolve)),
+    subscribe: (notify: () => void) => {
+      invalidate = notify;
+      return () => {};
+    },
+  };
+  await act(async () =>
+    root.render(<CustomerPortal session={{ ...login, inboxSource }} />),
+  );
+  const booking = { type: 'BOOKING_CANCELLED', notificationId: 'cancel' };
+  await act(async () => pending[0]!([booking, ...suggestions]));
+  const link = host.querySelector<HTMLAnchorElement>(
+    'article a[href="/trips"]',
+  )!;
+  expect(host.textContent).toContain('Seoul festival');
+  link.focus();
+  act(() => invalidate());
+  expect(document.activeElement).toBe(link);
+  expect(host.textContent).not.toContain('Seoul festival');
+  act(() => invalidate());
+  await act(async () => pending[1]!(suggestions));
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(document.activeElement).toBe(link);
+  await act(async () =>
+    pending[2]!([
+      { type: 'REFUND_COMPLETED', notificationId: 'refund' },
+      booking,
+    ]),
+  );
+  expect(host.textContent).toContain('Refund completed');
+  expect(document.activeElement).toBe(link);
+  act(() => invalidate());
+  act(() =>
+    root.render(
+      <CustomerPortal
+        session={{ ...login, sessionKey: 'second', inboxSource }}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain('Booking cancelled');
+});
+
+test('failed Inbox refresh retains the focused booking through retry and hides suggestions', async () => {
+  history.replaceState(null, '', '/inbox');
+  let invalidate!: () => void;
+  const booking = { type: 'BOOKING_CANCELLED', notificationId: 'cancel' };
+  let recover!: (items: InboxNotification[]) => void;
+  const inboxSource = {
+    load: vi
+      .fn()
+      .mockResolvedValueOnce([booking, ...suggestions])
+      .mockRejectedValueOnce(new Error('503'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InboxNotification[]>((resolve) => {
+            recover = resolve;
+          }),
+      ),
+    subscribe: (notify: () => void) => {
+      invalidate = notify;
+      return () => {};
+    },
+  };
+  await act(async () =>
+    root.render(<CustomerPortal session={{ ...login, inboxSource }} />),
+  );
+  const link = host.querySelector<HTMLAnchorElement>(
+    'article a[href="/trips"]',
+  )!;
+  link.focus();
+  await act(async () => invalidate());
+  expect(document.activeElement).toBe(link);
+  expect(host.textContent).not.toContain('Seoul festival');
+  expect(host.textContent).toContain('Could not refresh');
+  const retry = host.querySelector<HTMLButtonElement>(
+    '[aria-label="Inbox history"] button',
+  )!;
+  retry.focus();
+  act(() => retry.click());
+  expect(document.activeElement).toBe(
+    host.querySelector('[aria-label="Inbox history"]'),
+  );
+  expect(link.isConnected).toBe(true);
+  expect(host.textContent).not.toContain('Seoul festival');
+  link.focus();
+  await act(async () => recover([booking, ...suggestions]));
+  expect(document.activeElement).toBe(link);
+  expect(host.textContent).toContain('Seoul festival');
+  expect(host.textContent).not.toContain('Could not refresh');
 });
 
 test('reconnect replaces history, drops late replies and isolates the next signed-in customer', async () => {
