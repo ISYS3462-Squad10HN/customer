@@ -2,7 +2,11 @@ import { useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { useDialog } from '../../shared/headless/useDialog';
 import type { SearchCriteria } from './searchCriteria';
-import { readFilterForm, searchHref } from './searchCriteria';
+import {
+  fullTextAvailable,
+  readFilterForm,
+  searchHref,
+} from './searchCriteria';
 import {
   activeFilters,
   clearFilters,
@@ -54,7 +58,9 @@ export function SearchFilters({ criteria, onSearch }: FilterProps) {
       </div>
       <div key={String(cleared)}>
         <label className="discovery-filters__name">
-          Provider name
+          {fullTextAvailable(criteria.country)
+            ? 'Search terms'
+            : 'Provider name'}
           <input
             className="rs-field"
             name="q"
@@ -63,6 +69,17 @@ export function SearchFilters({ criteria, onSearch }: FilterProps) {
             defaultValue={draft.q ?? ''}
           />
         </label>
+        {fullTextAvailable(criteria.country) && (
+          <label className="rs-choice">
+            <input
+              type="checkbox"
+              name="matchMode"
+              value="FULL_TEXT_V1"
+              defaultChecked={draft.matchMode === 'FULL_TEXT_V1'}
+            />
+            Search beyond provider names, including rooms and amenities
+          </label>
+        )}
         <div className="discovery-filters__choices">
           {filterGroups.map(({ name, label, options }) => (
             <fieldset key={name}>

@@ -40,6 +40,7 @@ type Options<T, Q extends string, E> = {
   merge(previous: T[], page: Page<T>, cursor: Cursor, seen: string[]): T[];
   failure(error: unknown): E;
   hideOnError?(error: E): boolean;
+  retainOnRefreshError?(error: E): boolean;
 };
 
 // A request captures the feature loader for one source, query and session.
@@ -47,13 +48,14 @@ export function usePagedResults<T, Q extends string, E>(
   options: Options<T, Q, E>,
 ) {
   const { source, query, memory } = options;
-  function first(saved?: Snapshot<T>) {
+  function first(saved?: Snapshot<T>, refreshFallback?: T[]) {
     return {
       options,
       cursor: null as Cursor,
       previous: [] as T[],
       seen: saved?.seen ?? [],
       saved: saved?.page,
+      refreshFallback,
     };
   }
 
@@ -99,7 +101,11 @@ export function usePagedResults<T, Q extends string, E>(
   const page = request.saved ?? current?.page;
   const error = current?.error;
   const hidden = error !== undefined && options.hideOnError?.(error);
-  const items = hidden ? [] : (page?.items ?? request.previous);
+  const fallback =
+    error !== undefined && options.retainOnRefreshError?.(error)
+      ? (request.refreshFallback ?? request.previous)
+      : request.previous;
+  const items = hidden ? [] : (page?.items ?? fallback);
   const nextCursor = page?.nextCursor ?? null;
   const loading = !page && !current;
   const status = loading
@@ -134,7 +140,9 @@ export function usePagedResults<T, Q extends string, E>(
     },
     refresh() {
       memory?.forget(query);
-      replace(first());
+      replace(
+        first(undefined, options.retainOnRefreshError ? items : undefined),
+      );
     },
     loadMore() {
       if (nextCursor === null) return;
@@ -143,6 +151,7 @@ export function usePagedResults<T, Q extends string, E>(
         cursor: nextCursor,
         previous: items,
         saved: undefined,
+        refreshFallback: undefined,
         seen:
           request.cursor === null
             ? request.seen

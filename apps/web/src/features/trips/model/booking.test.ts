@@ -2,21 +2,21 @@ import { expect, test } from 'vitest';
 import { formatBookingMoney } from './bookingMoney';
 import { bookingLabels, paymentLabels, reviewStatus } from './bookingStatus';
 import { bookingStatuses, paymentStatuses } from './booking.types';
-import { decodeBooking } from '../services/bookingService';
+import { BookingReadError, decodeBooking } from '../services/bookingService';
 
 const example = {
   bookingId: '019af234-5100-7000-8d00-000000000002',
-  providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
-  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994',
+  providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73070',
+  roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
   checkInDate: '2027-01-12',
-  checkOutDate: '2027-01-13',
+  checkOutDate: '2027-01-15',
   roomQuantity: 1,
   adults: 2,
   children: 0,
   status: 'RECONCILING_PAYMENT',
   paymentStatus: 'PROCESSING',
   currency: 'USD',
-  amountMinor: 5500,
+  amountMinor: 11475,
 } as const;
 
 test('formats exact quoted minor units including zero- and three-decimal currencies', () => {
@@ -76,4 +76,25 @@ test('review date is informational, not a browser eligibility decision', () => {
 
 test('rejects a currency code containing a trailing newline', () => {
   expect(() => formatBookingMoney('USD\n', 100)).toThrow(RangeError);
+});
+
+test('decodes captured recovery states without changing the quoted order and price', () => {
+  const pending = decodeBooking(example);
+  for (const status of ['RECONCILING_DISPATCH', 'AWAITING_PROVIDER']) {
+    const paid = decodeBooking({
+      ...example,
+      status,
+      paymentStatus: 'CAPTURED',
+    });
+    expect(paid).toMatchObject({
+      bookingId: pending.bookingId,
+      currency: pending.currency,
+      amountMinor: pending.amountMinor,
+      status,
+      paymentStatus: 'CAPTURED',
+    });
+  }
+  expect(() =>
+    decodeBooking({ ...example, status: 'RECONCILING_DISPATCH' }),
+  ).toThrow(BookingReadError);
 });
