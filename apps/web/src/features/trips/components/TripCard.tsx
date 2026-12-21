@@ -38,6 +38,9 @@ export function TripCard({
       </td>
       <td role="cell">
         <div className="trips-total">
+          <span className="trips-mobile-label" aria-hidden="true">
+            Total
+          </span>
           <strong>
             {formatBookingMoney(booking.currency, booking.amountMinor)}
           </strong>

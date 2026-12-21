@@ -1,5 +1,5 @@
 import type { ActivationOutcome, RegistrationApi } from './registrationApi';
-import { validateRegistration } from './registrationRules';
+import { emailError, validateRegistration } from './registrationRules';
 import type { FieldErrors, LocalRegistration } from './registrationRules';
 
 /** Headless state for the two public account flows. Views own markup and focus. */
@@ -153,6 +153,62 @@ export function createActivationFlow(
       if (!token || store.getState().status !== 'ready') return;
       store.set({ status: 'activating' });
       store.set(afterActivation(await api.activate(token)));
+    },
+  };
+}
+
+export type ResendState =
+  | { status: 'editing'; error?: string; message?: string }
+  | { status: 'sending' }
+  | { status: 'accepted'; email: string };
+
+export type ResendFlow = Flow<ResendState> & {
+  resend: (email: string) => Promise<void>;
+};
+
+export function createResendFlow(
+  api: Pick<RegistrationApi, 'resendActivation'>,
+): ResendFlow {
+  const store = createState<ResendState>({ status: 'editing' });
+
+  return {
+    getState: store.getState,
+    subscribe: store.subscribe,
+    async resend(typed) {
+      if (store.getState().status === 'sending') return;
+      const email = typed.trim();
+      const error = emailError(email);
+      if (error) {
+        store.set({ status: 'editing', error });
+        return;
+      }
+      store.set({ status: 'sending' });
+      const outcome = await api.resendActivation(email);
+      switch (outcome.kind) {
+        case 'accepted':
+          store.set({ status: 'accepted', email });
+          return;
+        case 'invalid':
+          store.set({
+            status: 'editing',
+            error: 'This email was not accepted. Check it and try again.',
+          });
+          return;
+        case 'limited':
+          store.set({
+            status: 'editing',
+            message: waitMessage(outcome.retryAfter),
+          });
+          return;
+        default:
+          store.set({
+            status: 'editing',
+            message:
+              outcome.kind === 'unknown'
+                ? 'We could not confirm your request. Check your connection and try again.'
+                : 'We cannot send a new link right now. Try again shortly.',
+          });
+      }
     },
   };
 }

@@ -93,6 +93,7 @@ test('correlates the response with the selected room ID', async () => {
   });
   expect(fetch).toHaveBeenCalledWith(api, {
     signal,
+    redirect: 'error',
     headers: { Accept: 'application/json' },
   });
   await expect(fetchRoomDetail(api, roomId, signal)).resolves.toEqual({

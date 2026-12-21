@@ -1,0 +1,64 @@
+# Production first-release verification (read-only)
+
+This checks eligibility for RoomScanner's first managed release. It does **not**
+install a timer, start any VM or service, or authorize applying the release.
+A separate reviewed installer and target-local verification remain required.
+
+## Boundary and procedure
+
+1. On the trusted egress-side verifier, use Python 3.10+ and a GitHub CLI that
+   supports `gh attestation verify`. Reuse the installed Customer CI/CD GitHub
+   App for scoped, read-only release metadata, Actions artifacts and attestation
+   evidence. The App must not receive SSH or guest deploy rights. Provision
+   separate, approved read access to the nine private GHCR packages; App metadata
+   access does not prove that the verifier can fetch the registry manifest. Keep
+   credentials in the verifier's protected service environment/credential store,
+   never in the policy, a shell argument or logs. Run with a fixed, trusted
+   `PATH` and isolated, owner-controlled CLI/registry credential directories.
+   Prove both read paths by verifying one exact released digest without applying
+   it. No SSH keys, Docker socket, or deploy rights are needed on the verifier.
+2. After the full set is independently reviewed, authenticate the local
+   request by installing the reviewed JSON policy below in a trusted,
+   owner-controlled directory. Owner must match the verifier process and file
+   mode must be 0600. Choose a UTC expiration at the review window's end. Do
+   not generate a policy by blindly approving tags or listing latest releases.
+3. Run `python3 scripts/release/verify-bootstrap-set.py /private/reviewed.json`.
+   Exit 0 produces one receipt with all nine records and target role mappings.
+   Anything missing or inconsistent fails closed, prints no receipt, and
+   leaves every host untouched. The receipt never grants apply permission.
+4. Keep the isolated controller on its private VM routes. This executable is
+   for the approved egress side; do not add a controller default route to use
+   it. A scheduled caller, if separately reviewed, should run the one-shot
+   verifier against the reviewed pin rather than select GitHub's latest tags.
+   Transfer any receipt through an independently authorized handoff and
+   ignore old receipts after any verification failure. In particular, don't
+   treat a redirected or partial output file as a deploy request.
+5. The apply side must independently verify the exact OCI digest, signer and
+   source in the target's trust context through its approved registry path,
+   then enforce exact role, bounded bootstrap, data/peer checks and a real
+   cross-service smoke before recording a baseline. Identity and Reviews must
+   be checked on both backend VMs. VM5 (PMS) is not a deploy target.
+   The [one-time Infra pair bootstrap](bootstrap-infra.md) is a separate
+   target-local operation and requires its own approval. This selector does
+   not apply either target script, schedule a release, or verify live guests.
+
+## Reviewed policy format
+
+Top-level fields: `schema` (integer `1`), `repository` (exactly
+`ISYS3462-Squad10HN/customer`), `commit` (40-character lowercase protected
+main SHA), `expires_at` (UTC `YYYY-MM-DDTHH:MM:SSZ`), and `components`.
+
+`components` must map exactly these keys: `service-registry`, `api-gateway`,
+`identity-service`, `discovery-service`, `commerce-service`, `event-service`,
+`notification-service`, `review-service`, `web`. Each entry has exactly:
+`version` (canonical stable `vX.Y.Z`), `digest` (reviewed immutable GHCR
+`sha256:<64 lowercase hex>`), `run_id` (positive integer), and `artifact_id`
+(positive integer). Component versions may differ, but all releases, runs,
+the archived records and OCI attestations must identify the one `commit`.
+
+The verifier checks commit ancestry on main; current stable release and tag
+target; exact successful Customer release workflow and artifact identity;
+archived JSON checksum and exact pins; then hosted OCI attestation identity.
+Run `python3 scripts/release/test-verify-bootstrap-set.py -v` to exercise the
+command end to end with a fake GitHub CLI. The mocks do not assert live OCI,
+GitHub permission, package availability, guest routing, or deployment.
