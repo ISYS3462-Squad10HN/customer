@@ -40,7 +40,7 @@ The active default-branch ruleset requires one PR approval and **CI required**. 
 
 The **stress** option is available from the same manual workflow. It runs the bounded k6 profile and uploads its results. Its result has no merge requirement.
 
-The [independent release workflow](../release/CONTEXT.md) runs when a stable GitHub Release is published for a component tag on main. It runs the same checks for that component, publishes the scanned image and attests its digest. The private guest checks the exact approved commit against its deployment record.
+The [independent release workflow](../release/CONTEXT.md) runs when a stable GitHub Release is published for a component tag on main. It runs the same checks for that component, publishes the scanned image and attests its digest. After it succeeds, a separate [release page workflow](../../.github/workflows/release-page.yml) records the image and the change list on the release page. The private guest checks the exact approved commit against its deployment record.
 
 ## Outputs
 

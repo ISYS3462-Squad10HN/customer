@@ -1,0 +1,492 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  block, changes, changelog, checkMarkers, clean, document, draft, groupChanges, hasBlock, mergeBlock, previousTag,
+  renderArtifact, renderChanges, sectionFor, selectPulls, validateRecord, verifyAttestation, verifyReleaseRun, verifyRun,
+} from './notes.mjs';
+
+const REPO = 'example/customer';
+const REPO_URL = `https://github.com/${REPO}`;
+const SCRIPT = fileURLToPath(new URL('./notes.mjs', import.meta.url));
+const pull = (number, title, extra = {}) => ({ number, title, ...extra });
+const job = (name, conclusion) => ({ name, conclusion });
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+const releaseRun = (commit, extra = {}) => ({
+  id: 1, event: 'release', path: '.github/workflows/release.yml', status: 'completed', conclusion: 'success',
+  head_branch: 'web/v0.0.2', head_sha: commit, repository: { full_name: 'Example/Customer' }, ...extra,
+});
+const passedRun = () => [
+  job('Validate the component tag', 'success'),
+  job('Verify and scan the selected component / Select affected components', 'success'),
+  job('Verify and scan the selected component / Frontend / web', 'success'),
+  job('Verify and scan the selected component / Java / event-service', 'skipped'),
+  job('Verify and scan the selected component / Verify and scan selected images', 'success'),
+  job('Verify and scan the selected component / CI required', 'success'),
+  job('Publish and attest the verified component image', 'success'),
+];
+
+test('the section follows the pull request title, scope, labels and breaking marker', () => {
+  const section = (title, extra) => sectionFor(pull(1, title, extra));
+  assert.equal(section('feat(web): add favourites (#10)'), 'Added');
+  assert.equal(section('fix(event): count only planning work (#114)'), 'Fixed');
+  assert.equal(section('perf(web): lazy-load the map'), 'Changed');
+  assert.equal(section('revert(web): drop favourites (#9)'), 'Removed');
+  assert.equal(section('build(deps): bump vite'), 'Dependencies');
+  assert.equal(section('chore(dependencies): update lockfile'), 'Dependencies');
+  assert.equal(section('chore(deps-dev): bump vite', { user: { login: 'dependabot[bot]' } }), 'Dependencies');
+  assert.equal(section('chore(ci): cache node modules', { user: { login: 'ncpz' } }), 'Internal');
+  assert.equal(section('docs: explain the release steps'), 'Internal');
+  assert.equal(section('test(web): cover favourites'), 'Internal');
+  assert.equal(section('Add favourites button'), 'Other changes');
+  assert.equal(section('wibble(web): something'), 'Other changes');
+  assert.equal(section('feat(web)!: move favourites behind sign-in'), 'Breaking changes');
+  assert.equal(section('fix(web): stop crash', { body: 'BREAKING CHANGE: the route moved.' }), 'Breaking changes');
+  assert.equal(section('fix(web): stop crash', { body: 'Details.\n\nBREAKING-CHANGE: token format.' }), 'Breaking changes');
+  assert.equal(section('fix(web): stop crash', { labels: ['breaking-change'] }), 'Breaking changes');
+  assert.equal(section('fix(web): stop crash', { labels: [{ name: 'breaking-change', color: 'c74b10' }] }), 'Breaking changes');
+  assert.equal(section('fix(web): stop crash', { labels: ['security'] }), 'Security');
+  assert.equal(section('fix(web): stop crash', { labels: [{ name: 'security', color: 'e4aa62' }] }), 'Security');
+  assert.equal(section('', {}), 'Other changes');
+});
+
+test('grouping keeps a fixed section order, sorts by number and drops the type prefix', () => {
+  const grouped = groupChanges([
+    pull(12, 'fix(web): stop crash (#12)'),
+    pull(14, 'Add favourites button'),
+    pull(10, 'feat(web): add favourites (#10)'),
+    pull(13, 'chore(ci): tweak (#13)'),
+    pull(11, 'feat(web)!: move favourites behind sign-in (#11)'),
+  ]);
+  assert.deepEqual(grouped, [
+    ['Breaking changes', [{ number: 11, text: 'move favourites behind sign-in (#11)' }]],
+    ['Added', [{ number: 10, text: 'add favourites (#10)' }]],
+    ['Fixed', [{ number: 12, text: 'stop crash (#12)' }]],
+    ['Other changes', [{ number: 14, text: 'Add favourites button' }]],
+    ['Internal', [{ number: 13, text: 'tweak (#13)' }]],
+  ]);
+  assert.deepEqual(groupChanges([]), []);
+  assert.deepEqual(groupChanges([pull(15, 'fix(web): stop\n\ncrash <!-- /release-notes:changes -->\nand   more')]), [
+    ['Fixed', [{ number: 15, text: 'stop crash &lt;!-- /release-notes:changes --> and more' }]],
+  ]);
+  assert.equal(clean('a  b\n c --> d <!-- e'), 'a b c --> d &lt;!-- e');
+  assert.equal(clean('<h3>Published image</h3> [advisory](https://evil.example) [M2] task\u200B x\u202E'),
+    '&lt;h3>Published image&lt;/h3> \\[advisory](https://evil.example) [M2] task x');
+  assert.equal(clean(undefined), '');
+});
+
+test('the notes list the pull requests of one component between two tags', () => {
+  const base = {
+    repository: REPO, tag: 'web/v0.0.3', base: 'web/v0.0.2', commit: '127a9c90408cc1cb1e54f31d5ae0938f7a75ae82', date: '2026-12-21',
+  };
+  const text = renderChanges({ ...base, pulls: [pull(226, 'feat(web): add favourites (#226)'), pull(264, 'fix(web): stop crash (#264)')] });
+  assert.ok(text.startsWith('<!-- release-notes:changes -->\nBuilt from `main` at `127a9c9` on 2026-12-21. '
+    + '2 pull requests changed this component since [web/v0.0.2...web/v0.0.3](' + REPO_URL + '/compare/web/v0.0.2...web/v0.0.3).\n'));
+  assert.ok(text.includes('\n### Added\n- add favourites (#226) ([#226](' + REPO_URL + '/pull/226))\n'));
+  assert.ok(text.includes('\n### Fixed\n- stop crash (#264) ([#264](' + REPO_URL + '/pull/264))\n'));
+  assert.ok(text.endsWith('Full changelog: [web/v0.0.2...web/v0.0.3](' + REPO_URL + '/compare/web/v0.0.2...web/v0.0.3)\n<!-- /release-notes:changes -->'));
+  const single = renderChanges({ ...base, pulls: [pull(226, 'feat(web): add favourites (#226)')] });
+  assert.match(single, /on 2026-12-21\. 1 pull request changed this component/);
+  const untouched = renderChanges({ ...base, pulls: [] });
+  assert.match(untouched, /Built from `main` at `127a9c9` on 2026-12-21\. No pull request changed this component/);
+  const internal = renderChanges({ ...base, pulls: [pull(1, 'chore(ci): tweak')] });
+  assert.match(internal, /\nInternal changes to build, CI, tests, documentation and refactoring: #1\./);
+  assert.doesNotMatch(internal, /### /);
+  const first = renderChanges({ ...base, base: '', pulls: [] });
+  assert.match(first, /on 2026-12-21\. First tagged release of this component\. See the \[commits up to web\/v0\.0\.3\]\(https:\/\/github\.com\/example\/customer\/commits\/web\/v0\.0\.3\)\./);
+  assert.doesNotMatch(first, /Full changelog/);
+});
+
+test('the previous tag is the highest lower tag of the same component', () => {
+  const tags = ['web/v0.0.3', 'event-service/v0.0.9', 'web/v0.0.10', 'web/v0.0.2', 'web/v0.0.1'];
+  assert.equal(previousTag('web', 'v0.0.11', tags), 'web/v0.0.10');
+  assert.equal(previousTag('web', 'v0.0.10', tags), 'web/v0.0.3');
+  assert.equal(previousTag('web', 'v0.0.1', tags), '');
+  assert.equal(previousTag('web', 'v0.0.3', []), '');
+});
+
+test('only merged pull requests that touch the component are selected', () => {
+  const pulls = [
+    pull(1, 'feat(web): add favourites', { merge_commit_sha: 'a' }),
+    pull(2, 'fix(event): count work', { merge_commit_sha: 'b' }),
+    pull(3, 'fix(web): stop crash', { merge_commit_sha: 'c' }),
+    pull(4, 'docs(web): explain favourites', { merge_commit_sha: 'd' }),
+    pull(5, 'feat(web): unmerged', { merge_commit_sha: null }),
+  ];
+  const files = {
+    1: ['apps/web/src/favourites.tsx'],
+    2: ['services/event-service/src/main/java/Work.java'],
+    3: ['apps/web/src/app.tsx'],
+    4: ['apps/web/README.md'],
+    5: ['apps/web/src/favourites.tsx'],
+  };
+  const filesOf = number => files[number];
+  const merged = new Set(['a', 'b', 'c', 'd']);
+  assert.deepEqual(selectPulls(pulls, merged, 'web', filesOf).map(item => item.number), [1, 3]);
+  assert.deepEqual(selectPulls(pulls, merged, 'event-service', filesOf).map(item => item.number), [2]);
+  assert.deepEqual(selectPulls(pulls, new Set(['c', 'd']), 'web', filesOf).map(item => item.number), [3]);
+});
+
+test('a marked block is appended once and replaced in place', () => {
+  const appended = mergeBlock('Notes written by hand.\n', 'artifact', 'new');
+  assert.equal(appended, 'Notes written by hand.\n\n' + block('artifact', 'new') + '\n');
+  assert.equal(mergeBlock('', 'artifact', 'new'), block('artifact', 'new') + '\n');
+  const replaced = mergeBlock('Intro\n' + block('artifact', 'old') + '\nOutro', 'artifact', 'new');
+  assert.equal(replaced, 'Intro\n' + block('artifact', 'new') + '\nOutro');
+  const twice = mergeBlock(mergeBlock('Intro\n', 'artifact', 'old'), 'artifact', 'new');
+  assert.equal(twice, 'Intro\n\n' + block('artifact', 'new') + '\n');
+  assert.throws(() => mergeBlock('<!-- release-notes:artifact -->\nbroken', 'artifact', 'new'), /unclosed artifact block/);
+  const inline = mergeBlock('See <!-- release-notes:artifact --> inside a sentence.\n', 'artifact', 'new');
+  assert.ok(inline.startsWith('See <!-- release-notes:artifact --> inside a sentence.\n\n'));
+  assert.ok(inline.endsWith(block('artifact', 'new') + '\n'));
+  const crlf = mergeBlock('Intro\r\n' + block('artifact', 'old').replaceAll('\n', '\r\n') + '\r\nOutro', 'artifact', 'new');
+  assert.equal(crlf, 'Intro\r\n' + block('artifact', 'new') + '\nOutro');
+  assert.equal(hasBlock('x\n<!-- release-notes:changes -->\n', 'changes'), true);
+  assert.equal(hasBlock('x <!-- release-notes:changes -->', 'changes'), false);
+  assert.throws(() => mergeBlock(block('artifact', 'one') + '\n' + block('artifact', 'two'), 'artifact', 'new'), /more than one artifact block/);
+  assert.equal(checkMarkers(block('changes', 'a') + '\n' + block('artifact', 'b') + '\n'), block('changes', 'a') + '\n' + block('artifact', 'b') + '\n');
+  assert.throws(() => checkMarkers('<!-- release-notes:changes -->\nHand text.\n'), /unclosed changes block/);
+  assert.throws(() => checkMarkers(block('changes', 'a') + '\n' + block('changes', 'b')), /more than one changes block/);
+});
+
+test('the release record must match the tag, image, digest and tagged commit', () => {
+  const commit = 'b'.repeat(40);
+  const record = { component: 'web', version: 'v0.0.3', commit, image: 'ghcr.io/example/customer-web', digest: DIGEST };
+  const expected = { component: 'web', version: 'v0.0.3', repository: REPO, commit };
+  assert.doesNotThrow(() => validateRecord(record, expected));
+  assert.throws(() => validateRecord({ ...record, component: 'event-service' }, expected), /different component or version/);
+  assert.throws(() => validateRecord({ ...record, version: 'v0.0.2' }, expected), /different component or version/);
+  assert.throws(() => validateRecord({ ...record, image: 'ghcr.io/example/customer-api-gateway' }, expected), /unexpected image/);
+  assert.throws(() => validateRecord({ ...record, digest: 'abc' }, expected), /invalid digest/);
+  assert.throws(() => validateRecord({ ...record, commit: 'c'.repeat(40) }, expected), /different source commit/);
+  assert.throws(() => validateRecord({ ...record, commit: 'not-a-sha' }, expected), /different source commit/);
+  assert.throws(() => validateRecord(undefined, expected), /different component or version/);
+});
+
+test('every required job of the release run must have passed', () => {
+  assert.doesNotThrow(() => verifyRun(passedRun()));
+  const without = name => passedRun().filter(item => !item.name.split(' / ').includes(name));
+  assert.throws(() => verifyRun(without('Publish and attest the verified component image')), /did not succeed at "Publish and attest/);
+  assert.throws(() => verifyRun(without('Validate the component tag')), /did not succeed at "Validate the component tag"/);
+  assert.throws(() => verifyRun(without('Verify and scan selected images')), /did not succeed at "Verify and scan selected images"/);
+  assert.throws(() => verifyRun([]), /did not succeed at "Validate the component tag"/);
+  const failed = passedRun().map(item => (item.name === 'Publish and attest the verified component image' ? job(item.name, 'failure') : item));
+  assert.throws(() => verifyRun(failed), /did not succeed at "Publish and attest/);
+  const cancelled = passedRun().map(item => (item.name.endsWith('Frontend / web') ? job(item.name, 'cancelled') : item));
+  assert.throws(() => verifyRun(cancelled), /did not succeed at "Verify and scan the selected component"/);
+  const scanSkipped = passedRun().map(item => (item.name.endsWith('Verify and scan selected images') ? job(item.name, 'skipped') : item));
+  assert.throws(() => verifyRun(scanSkipped), /did not succeed at "Verify and scan selected images"/);
+});
+
+test('the documented run must be the release run of the tag', () => {
+  const commit = 'b'.repeat(40);
+  const context = { repository: REPO, tag: 'web/v0.0.2', commit };
+  assert.doesNotThrow(() => verifyReleaseRun(releaseRun(commit), context));
+  for (const changed of [
+    { event: 'workflow_dispatch' }, { path: '.github/workflows/ci.yml' }, { conclusion: 'failure' },
+    { status: 'in_progress' }, { head_branch: 'web/v0.0.3' }, { head_sha: 'c'.repeat(40) },
+    { repository: { full_name: 'someone-else/customer' } }, { repository: undefined },
+  ]) {
+    assert.throws(() => verifyReleaseRun(releaseRun(commit, changed), context), /is not the successful release run of web\/v0\.0\.2 at b{40}\./);
+  }
+  assert.throws(() => verifyReleaseRun(undefined, context), /is not the successful release run/);
+});
+
+test('the artifact block names the image, digest, commit, run, scan and attestation check', () => {
+  const commit = '127a9c90408cc1cb1e54f31d5ae0938f7a75ae82';
+  const record = { image: 'ghcr.io/example/customer-web', digest: DIGEST };
+  const text = renderArtifact({ repository: REPO, commit, record, run: '50819228747', published: '2026-12-21', tag: 'web/v0.0.3' });
+  assert.ok(text.startsWith('### Published image\n\nPublished 2026-12-21 by release run '
+    + '[50819228747](' + REPO_URL + '/actions/runs/50819228747). The tag check, the component build, the image scan, and the publish and '
+    + 'attestation jobs passed in that run. Record rollout and rollback evidence on the task that owns the deployment.'));
+  for (const row of [
+    `| Image | \`ghcr.io/example/customer-web\` |`,
+    `| Digest | \`${DIGEST}\` |`,
+    `| Source commit | \`${commit}\` |`,
+    `| Release run | [50819228747](${REPO_URL}/actions/runs/50819228747) |`,
+    `| Image scan | No critical vulnerability with a fix available in [50819228747](${REPO_URL}/actions/runs/50819228747) |`,
+    '| Attestation | Hosted by the release workflow for web/v0.0.3 at this commit |',
+    `\`component-release.json\` is attached to this release. Deploy only through the gate in the `
+    + `[release runbook](${REPO_URL}/blob/${commit}/scripts/release/CONTEXT.md), which checks the image signature, the signing workflow and this commit.`,
+  ]) {
+    assert.ok(text.includes(row), row);
+  }
+  assert.doesNotMatch(text, /gh attestation verify/);
+  assert.doesNotMatch(text, /release-notes:/);
+  assert.equal(text.split('Published 2026-12-21').length, 2);
+});
+
+function clone() {
+  const root = mkdtempSync(join(tmpdir(), 'roomscanner-notes-'));
+  const origin = join(root, 'origin.git');
+  const work = join(root, 'work');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  function commit(path, text) {
+    const file = join(work, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    git(work, 'add', '.');
+    git(work, 'commit', '-qm', text);
+    return git(work, 'rev-parse', 'HEAD');
+  }
+  git(root, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(root, 'clone', '-q', origin, work);
+  git(work, 'config', 'user.email', 'test@example.invalid');
+  git(work, 'config', 'user.name', 'Release Notes Test');
+  const first = commit('README.md', 'Initial deployment');
+  git(work, 'tag', 'web/v0.0.1', first);
+  git(work, 'tag', 'event-service/v0.0.1', first);
+  const second = commit('apps/web/src/favourites.tsx', 'Favourites');
+  git(work, 'tag', 'web/v0.0.2', second);
+  git(work, 'tag', 'web/v0.0.9-rc.1', second);
+  git(work, 'push', '-q', 'origin', 'main', '--tags');
+  return {
+    root, work, first, second,
+    annotate: (name, commit) => {
+      git(work, 'tag', '-a', name, '-m', 'annotated', commit);
+      git(work, 'push', '-q', 'origin', name);
+    },
+    close: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+const COMMIT = 'b'.repeat(40);
+const attestation = ({ image = 'ghcr.io/example/customer-web', hash = 'a'.repeat(64), repository = 'https://github.com/Example/Customer',
+  path = '.github/workflows/release.yml', ref = 'refs/tags/web/v0.0.2', commit = COMMIT, run = '1', payload } = {}) => ({
+  bundle: { dsseEnvelope: { payload: payload ?? Buffer.from(JSON.stringify({
+    _type: 'https://in-toto.io/Statement/v1',
+    subject: [{ name: image, digest: { sha256: hash } }],
+    predicate: {
+      buildDefinition: {
+        buildType: 'https://actions.github.io/buildtypes/workflow/v1',
+        externalParameters: { workflow: { ref, repository, path } },
+        resolvedDependencies: [{ uri: `git+${repository}@${ref}`, digest: { gitCommit: commit } }],
+      },
+      runDetails: { builder: { id: `${repository}/${path}@${ref}` }, metadata: { invocationId: `${repository}/actions/runs/${run}/attempts/1` } },
+    },
+  })).toString('base64') } },
+});
+
+test('one stored attestation must name this image, workflow, tag, commit and run', () => {
+  const expected = { repository: REPO, image: 'ghcr.io/example/customer-web', digest: DIGEST, tag: 'web/v0.0.2', commit: COMMIT, run: '1' };
+  assert.equal(verifyAttestation([attestation()], expected), true);
+  assert.equal(verifyAttestation([attestation({ payload: 'not base64 json' }), attestation()], expected), true);
+  for (const other of [
+    attestation({ image: 'ghcr.io/example/customer-api-gateway' }), attestation({ hash: 'c'.repeat(64) }),
+    attestation({ repository: 'https://github.com/other/customer' }), attestation({ path: '.github/workflows/ci.yml' }),
+    attestation({ ref: 'refs/tags/web/v0.0.3' }), attestation({ commit: 'd'.repeat(40) }), attestation({ run: '2' }),
+    attestation({ payload: 'not base64 json' }), {},
+  ]) {
+    assert.throws(() => verifyAttestation([other], expected),
+      /No hosted attestation names ghcr\.io\/example\/customer-web at sha256:a{64} for web\/v0\.0\.2, commit b{40} and run 1\./);
+  }
+  assert.throws(() => verifyAttestation([], expected), /No hosted attestation/);
+  assert.throws(() => verifyAttestation(undefined, expected), /No hosted attestation/);
+});
+
+function fakeApi(overrides = {}, commit = '') {
+  const calls = { edits: [], uploads: [], tags: [], drafts: [] };
+  const releases = {
+    'web/v0.0.1': { id: 5, body: 'First release.\n', published_at: '2026-12-19T02:00:00Z', html_url: `${REPO_URL}/releases/tag/web/v0.0.1` },
+    'web/v0.0.2': { id: 7, body: 'Notes written by hand.\n', published_at: '2026-12-21T10:00:00Z', html_url: `${REPO_URL}/releases/tag/web/v0.0.2` },
+  };
+  const pulls = (first, second) => [
+    pull(10, 'feat(web): add favourites (#10)', { merge_commit_sha: second }),
+    pull(11, 'fix(web): stop crash (#11)', { merge_commit_sha: first }),
+    pull(12, 'docs(web): explain favourites (#12)', { merge_commit_sha: second }),
+    pull(13, 'chore(ci): tweak (#13)', { merge_commit_sha: second }),
+  ];
+  const files = {
+    10: ['apps/web/src/favourites.tsx'],
+    11: ['apps/web/src/app.tsx'],
+    12: ['apps/web/README.md'],
+    13: ['.github/workflows/ci.yml'],
+  };
+  return {
+    calls, releases,
+    api: {
+      closedPulls: () => pulls('a'.repeat(40), 'b'.repeat(40)),
+      pullFiles: number => files[number],
+      release: tag => {
+        const release = releases[tag];
+        if (!release) throw new Error(`No GitHub Release is published for ${tag}.`);
+        return release;
+      },
+      editRelease: (id, body) => calls.edits.push({ id, body }),
+      upload: (tag, path) => calls.uploads.push({ tag, path }),
+      attestations: () => [attestation({ commit })],
+      run: () => releaseRun(commit),
+      runJobs: passedRun,
+      createTag: (tag, commit) => calls.tags.push({ tag, commit }),
+      createDraftRelease: (draft) => {
+        calls.drafts.push(draft);
+        return { html_url: `${REPO_URL}/releases/tag/${draft.tag}` };
+      },
+      ...overrides,
+    },
+  };
+}
+
+function recordFor(repo, commit, extra = {}) {
+  const path = join(repo.root, 'component-release.json');
+  writeFileSync(path, JSON.stringify({
+    component: 'web', version: 'v0.0.2', commit, image: 'ghcr.io/example/customer-web', digest: DIGEST, ...extra,
+  }));
+  return path;
+}
+
+test('the changes command reads the tags and pull requests of a clone', (t) => {
+  const repo = clone();
+  t.after(repo.close);
+  const { api } = fakeApi({ closedPulls: () => [
+    pull(10, 'feat(web): add favourites (#10)', { merge_commit_sha: repo.second }),
+    pull(11, 'fix(web): stop crash (#11)', { merge_commit_sha: repo.first }),
+    pull(12, 'docs(web): explain favourites (#12)', { merge_commit_sha: repo.second }),
+    pull(13, 'chore(ci): tweak (#13)', { merge_commit_sha: repo.second }),
+  ] });
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work, api };
+  const text = changes({ ...context, options: {} });
+  assert.match(text, new RegExp(`^<!-- release-notes:changes -->\\nBuilt from \`main\` at \`${repo.second.slice(0, 7)}\` on \\d{4}-\\d{2}-\\d{2}\\. `
+    + '1 pull request changed this component since \\[web/v0\\.0\\.1\\.\\.\\.web/v0\\.0\\.2\\]'));
+  assert.ok(text.includes(`\n### Added\n- add favourites (#10) ([#10](${REPO_URL}/pull/10))\n`));
+  assert.doesNotMatch(text, /stop crash|explain favourites|tweak/);
+  const first = changes({ ...context, tag: 'web/v0.0.1', version: 'v0.0.1', options: {} });
+  assert.match(first, /First tagged release of this component\. See the \[commits up to web\/v0\.0\.1\]/);
+  assert.match(first, new RegExp(`at \`${repo.first.slice(0, 7)}\``));
+  assert.throws(() => changes({ ...context, options: { base: 'event-service/v0.0.1' } }), /same component/);
+  assert.throws(() => changes({ ...context, tag: 'web/v0.0.1', version: 'v0.0.1', options: { base: 'web/v0.0.2' } }),
+    /base tag must be an ancestor/);
+});
+
+test('a draft is created only for a version that advances from the latest tag', (t) => {
+  const repo = clone();
+  t.after(repo.close);
+  const { api, calls } = fakeApi();
+  const draftFor = (tag, version, options) => draft({ repo: REPO, component: 'web', version, tag, options, cwd: repo.work, api });
+  const preview = draftFor('web/v0.0.3', 'v0.0.3', { sha: repo.second, 'dry-run': true });
+  assert.match(preview, new RegExp(`^Would create web/v0\\.0\\.3 at ${repo.second} and a draft release named "web v0\\.0\\.3" with:\\n\\n<!-- release-notes:changes -->`));
+  assert.match(preview, /No pull request changed this component since \[web\/v0\.0\.2\.\.\.web\/v0\.0\.3\]/);
+  assert.deepEqual(calls.tags, []);
+  assert.deepEqual(calls.drafts, []);
+  assert.throws(() => draftFor('web/v0.0.1', 'v0.0.1', { sha: repo.first, 'dry-run': true }), /must advance from web\/v0\.0\.2/);
+  assert.throws(() => draftFor('web/v0.0.1', 'v0.0.1', { sha: repo.second, 'dry-run': true }), /web\/v0\.0\.1 already points at another commit/);
+  assert.throws(() => draftFor('web/v0.0.3', 'v0.0.3', { sha: 'abc' }), /Pass --sha with the full commit/);
+  assert.throws(() => draftFor('web/v0.0.3', 'v0.0.3', { sha: 'c'.repeat(40) }), /Fetch the commit first/);
+  assert.throws(() => draftFor('web/v0.0.3', 'v0.0.3', {}), /Pass --sha with the full commit/);
+  const created = draftFor('web/v0.0.3', 'v0.0.3', { sha: repo.second });
+  assert.match(created, new RegExp(`^Draft release created: ${REPO_URL}/releases/tag/web/v0\\.0\\.3\\nReview the notes, then publish the release\\.`));
+  assert.deepEqual(calls.tags, [{ tag: 'web/v0.0.3', commit: repo.second }]);
+  assert.equal(calls.drafts.length, 1);
+  assert.equal(calls.drafts[0].name, 'web v0.0.3');
+  assert.match(calls.drafts[0].body, /^<!-- release-notes:changes -->/);
+  repo.annotate('web/v0.0.5', repo.first);
+  assert.match(draftFor('web/v0.0.5', 'v0.0.5', { sha: repo.first, 'dry-run': true }), /Would create web\/v0\.0\.5 at/);
+  assert.throws(() => draftFor('web/v0.0.5', 'v0.0.5', { sha: repo.second, 'dry-run': true }), /already points at another commit/);
+});
+
+test('the release page is updated only after a successful run with an attestation', (t) => {
+  const repo = clone();
+  t.after(repo.close);
+  const record = recordFor(repo, repo.second);
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work };
+  const { api, calls } = fakeApi({}, repo.second);
+  const preview = document({ ...context, options: { record, run: '1', 'with-changes': true, 'dry-run': true }, api });
+  assert.ok(preview.startsWith('<!-- release-notes:changes -->\nBuilt from `main`'));
+  assert.ok(preview.includes('\n\nNotes written by hand.\n\n<!-- release-notes:artifact -->\n### Published image\n\nPublished 2026-12-21 by release run [1]'));
+  assert.deepEqual(calls.edits, []);
+
+  const updated = document({ ...context, options: { record, run: '1', 'with-changes': true }, api });
+  assert.equal(updated, `Release page updated: ${REPO_URL}/releases/tag/web/v0.0.2`);
+  assert.deepEqual(calls.edits, [{ id: 7, body: preview }]);
+  assert.deepEqual(calls.uploads, [{ tag: 'web/v0.0.2', path: record }]);
+
+  const stale = fakeApi({ release: tag => ({ ...fakeApi().releases[tag], body: 'Keep this.\n' + block('artifact', `old ${DIGEST}`) + '\nAnd this.' }) }, repo.second);
+  const rewritten = document({ ...context, options: { record, run: '1', 'dry-run': true }, api: stale.api });
+  assert.equal(rewritten, 'Keep this.\n' + block('artifact', rewritten.slice(rewritten.indexOf('### Published image'), rewritten.lastIndexOf('\n<!-- /release-notes:artifact -->'))) + '\nAnd this.');
+  assert.doesNotMatch(rewritten, /old sha256/);
+  assert.equal(rewritten.split('<!-- release-notes:artifact -->').length, 2);
+
+  const bare = document({ ...context, options: { record, run: '1', rewrite: true, 'dry-run': true }, api });
+  assert.ok(bare.startsWith('<!-- release-notes:artifact -->\n### Published image'));
+  assert.doesNotMatch(bare, /Notes written by hand/);
+
+  const failed = fakeApi({ runJobs: () => passedRun().map(item => (item.name === 'Publish and attest the verified component image' ? job(item.name, 'failure') : item)) }, repo.second);
+  assert.throws(() => document({ ...context, options: { record, run: '1' }, api: failed.api }), /did not succeed at "Publish and attest/);
+  assert.deepEqual(failed.calls.edits, []);
+  const unattested = fakeApi({ attestations: () => [] }, repo.second);
+  assert.throws(() => document({ ...context, options: { record, run: '1' }, api: unattested.api }), /No hosted attestation names/);
+  assert.deepEqual(unattested.calls.edits, []);
+  const foreignImage = fakeApi({ attestations: () => [attestation({ commit: repo.second, image: 'ghcr.io/example/customer-api-gateway' })] }, repo.second);
+  assert.throws(() => document({ ...context, options: { record, run: '1' }, api: foreignImage.api }), /No hosted attestation names/);
+  assert.deepEqual(foreignImage.calls.edits, []);
+  for (const body of ['<!-- release-notes:changes -->\nHand text.\n', block('artifact', 'one') + '\n' + block('artifact', 'two')]) {
+    const broken = fakeApi({ release: () => ({ ...fakeApi().releases['web/v0.0.2'], body }) }, repo.second);
+    assert.throws(() => document({ ...context, options: { record, run: '1' }, api: broken.api }), /block\./);
+    assert.deepEqual(broken.calls.edits, []);
+  }
+  for (const changed of [{ event: 'workflow_dispatch' }, { head_branch: 'web/v0.0.3' }, { head_sha: repo.first }]) {
+    const other = fakeApi({ run: () => releaseRun(repo.second, changed) }, repo.second);
+    assert.throws(() => document({ ...context, options: { record, run: '1' }, api: other.api }), /is not the successful release run of web\/v0\.0\.2/);
+    assert.deepEqual(other.calls.edits, []);
+  }
+  assert.throws(() => document({ ...context, options: { record: recordFor(repo, repo.first), run: '1', 'dry-run': true }, api }), /different source commit/);
+  assert.throws(() => document({ ...context, options: { record: join(repo.root, 'missing.json'), run: '1' }, api }), /missing or is not valid JSON/);
+  assert.throws(() => document({ ...context, options: { record, run: 'abc' }, api }), /numeric release run id/);
+  assert.throws(() => document({ ...context, options: { record }, api }), /Pass --record component-release\.json and --run RUN_ID/);
+});
+
+test('the changelog groups each component with its newest tag first', (t) => {
+  const repo = clone();
+  t.after(repo.close);
+  const { api } = fakeApi({ closedPulls: () => [pull(10, 'feat(web): add favourites (#10)', { merge_commit_sha: repo.second })] });
+  const text = changelog({ repo: REPO, cwd: repo.work, api });
+  assert.ok(text.startsWith('# Changelog\n\nAll notable changes to each Customer Portal component are listed here, in the format of '
+    + '[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Tags have the form `component/vX.Y.Z`. '
+    + 'Regenerate this file with `node scripts/release/notes.mjs changelog` after publishing a release.'));
+  assert.match(text, /\n\n## event-service\n\n### \[event-service\/v0\.0\.1\]\(https:\/\/github\.com\/example\/customer\/commits\/event-service\/v0\.0\.1\) - \d{4}-\d{2}-\d{2}\n\nFirst tagged release of this component\./);
+  assert.match(text, /\n\n## web\n\n### \[web\/v0\.0\.2\]\(https:\/\/github\.com\/example\/customer\/compare\/web\/v0\.0\.1\.\.\.web\/v0\.0\.2\) - 2026-12-21\n\n1 pull request changed this component since \[web\/v0\.0\.1\.\.\.web\/v0\.0\.2\]\([^)]*\)\.\n\n#### Added\n- add favourites \(#10\) \(\[#10\]\(https:\/\/github\.com\/example\/customer\/pull\/10\)\)\n\n### \[web\/v0\.0\.1\]\(https:\/\/github\.com\/example\/customer\/commits\/web\/v0\.0\.1\) - 2026-12-19\n\nFirst tagged release of this component\./);
+  assert.equal(text.match(/^## /gm).length, 2);
+  assert.equal(text.match(/^### /gm).length, 3);
+  assert.ok(text.endsWith('.'));
+  const undated = fakeApi({ release: tag => ({ ...fakeApi().releases[tag], published_at: null }) });
+  assert.match(changelog({ repo: REPO, cwd: repo.work, api: undated.api }), /### \[web\/v0\.0\.2\]\([^)]*\) - \d{4}-\d{2}-\d{2}/);
+  assert.doesNotMatch(changelog({ repo: REPO, cwd: repo.work, api: undated.api }), /1970-01-01/);
+});
+
+test('the command line rejects a missing or malformed tag before any request', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'roomscanner-notes-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const env = { ...process.env, GITHUB_REPOSITORY: REPO, GH_TOKEN: 'not-a-token', GITHUB_TOKEN: 'not-a-token' };
+  const run = args => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: scratch, encoding: 'utf8', env });
+  for (const [args, message] of [
+    [[], /Usage: node scripts\/release\/notes\.mjs <changes\|draft\|document\|changelog>/],
+    [['publish', '--tag', 'web/v0.0.3'], /Usage: node scripts\/release\/notes\.mjs/],
+    [['changes'], /Pass --tag component\/vX\.Y\.Z\./],
+    [['changes', '--tag', 'v1.0.0'], /Expected a release tag of the form component\/vX\.Y\.Z/],
+    [['changes', '--tag', 'web/v1.0.0-rc.1'], /Expected a release tag of the form component\/vX\.Y\.Z/],
+    [['changes', '--tag'], /--tag needs a value\./],
+    [['changes', '--tag', 'web/v1.0.0', '--force'], /Unknown option: --force/],
+    [['document', '--tag', 'web/v0.0.2', '--record', 'x'], /Pass --record component-release\.json and --run RUN_ID\./],
+    [['draft', '--tag', 'web/v0.0.3'], /Pass --sha with the full commit on main/],
+  ]) {
+    const result = run(args);
+    assert.equal(result.status, 1, `${args.join(' ')} should fail`);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, message);
+  }
+});
+
+test('the changes command prints the notes of a first release from a clone', (t) => {
+  const repo = clone();
+  t.after(repo.close);
+  const env = { ...process.env, GITHUB_REPOSITORY: REPO, GH_TOKEN: 'not-a-token', GITHUB_TOKEN: 'not-a-token' };
+  const result = spawnSync(process.execPath, [SCRIPT, 'changes', '--tag', 'web/v0.0.1'], { cwd: repo.work, encoding: 'utf8', env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`^<!-- release-notes:changes -->\\nBuilt from \`main\` at \`${repo.first.slice(0, 7)}\` on \\d{4}-\\d{2}-\\d{2}\\. `
+    + 'First tagged release of this component\\. See the \\[commits up to web/v0\\.0\\.1\\]\\(https://github\\.com/example/customer/commits/web/v0\\.0\\.1\\)\\.\\n<!-- /release-notes:changes -->\\n$'));
+  assert.equal(result.stderr, '');
+});

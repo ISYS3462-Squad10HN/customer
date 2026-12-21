@@ -58,6 +58,15 @@ Run `python -I scripts/check-project.py` with read access to the CP repository a
 
 Use relative links for files in this repository and full URLs for Project items and cross-repository material. Use the current organization name, `ISYS3462-Squad10HN`, in those URLs. Links to the earlier name redirect for now and fail if another owner claims it. Link reviewed submissions, API versions and test results to the relevant commit or run. Keep contribution evidence attributable to the actual author or reviewer. Preserve the 24-hour publication window in TW-E02.
 
+## Release pages and changelog
+
+Generate each component release page with [`scripts/release/notes.mjs`](../scripts/release/notes.mjs) instead of writing it by hand. The [release runbook](../scripts/release/CONTEXT.md) lists the exact steps.
+
+- The page lists the merged pull requests that changed the component since its previous tag, grouped as Added, Changed, Fixed, Removed, Deprecated, Security or Other changes. The group comes from the Conventional Commit type in the pull request title, so write that title for the reader of the release page. A title without a type appears under Other changes and is never dropped. Breaking changes come first.
+- Write any hand note in the present tense and place it between the change list and the end of the page. Do not edit text inside a `release-notes` marker. After the image is published and attested, the [release page workflow](../.github/workflows/release-page.yml) replaces that text and attaches `component-release.json` to the release. That workflow runs on its own, so a failed page write never changes the result of the release run that published the image.
+- The published image section is the record of what a release contains. Treat a page without it as not yet documented, and run the release page workflow again with that release's run ID instead of describing the image by hand.
+- Keep [`CHANGELOG.md`](../CHANGELOG.md) current. After publishing a release, regenerate it with `node scripts/release/notes.mjs changelog > CHANGELOG.md` and commit it in a pull request. Do not edit it by hand.
+
 ## Verification and reconciliation
 
 The **Documentation links** PR check verifies repository-relative file paths in the README, contributor guide and `docs/`. Run the same check locally from the repository root.
