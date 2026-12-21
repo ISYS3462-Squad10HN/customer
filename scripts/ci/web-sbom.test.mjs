@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { inventory } from './web-sbom.mjs';
@@ -29,13 +32,34 @@ test('locked production and build packages are traceable without author data', (
   assert.equal(identity.revision, build.revision);
 });
 
-test('missing file and malformed JSON fail closed', () => {
+test('missing file fails closed', () => {
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('./web-sbom.mjs', import.meta.url)),
     'missing-sbom-for-test.json'], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /ENOENT/);
-  assert.throws(() => inventory('{'), SyntaxError);
 });
+
+for (const input of ['SBOM', 'lockfile']) {
+  test('CLI rejects malformed ' + input + ' JSON without logging its contents', t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'web-sbom-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    mkdirSync(join(cwd, 'apps/web'), { recursive: true });
+    mkdirSync(join(cwd, 'ci-images'));
+    mkdirSync(join(cwd, 'out'));
+    writeFileSync(join(cwd, 'ci-images/web.sha256'), build.archive);
+    const marker = 'FAKE_MARKER';
+    writeFileSync(join(cwd, 'raw.json'), input === 'SBOM' ? marker : JSON.stringify(sample));
+    writeFileSync(join(cwd, 'apps/web/package-lock.json'),
+      input === 'lockfile' ? marker : JSON.stringify({ packages }));
+    const cli = fileURLToPath(new URL('./web-sbom.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [cli, 'raw.json', 'out'], { cwd, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout.includes(marker), false);
+    assert.equal(result.stderr.includes(marker), false);
+    assert.ok(result.stderr.includes('Web SBOM: invalid ' + input + ' JSON'));
+    assert.deepEqual(readdirSync(join(cwd, 'out')), []);
+  });
+}
 
 test('reject format, package, graph, integrity and credential errors', () => {
   for (const mutate of [

@@ -10,9 +10,18 @@ function unique(values) {
   return new Set(values).size === values.length;
 }
 
+function parseInput(bytes, label) {
+  try {
+    return JSON.parse(bytes);
+  } catch {
+    // The parser's message can quote input before credential checks run.
+    throw new Error('Web SBOM: invalid ' + label + ' JSON');
+  }
+}
+
 export function inventory(raw, lockBytes, build) {
-  const bom = JSON.parse(raw);
-  const lock = JSON.parse(lockBytes);
+  const bom = parseInput(raw, 'SBOM');
+  const lock = parseInput(lockBytes, 'lockfile');
   const root = lock.packages[''];
   const app = root.name + '@' + root.version;
   check(bom.bomFormat === 'CycloneDX' && bom.specVersion === '1.5' && bom.version === 1 &&
