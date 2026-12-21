@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createRegistrationApi } from './registrationApi';
-import { createActivationFlow } from './registrationFlow';
-import type { ActivationFlow } from './registrationFlow';
+import { createActivationFlow, createResendFlow } from './registrationFlow';
+import type { ActivationFlow, ResendFlow } from './registrationFlow';
 import { SignInLink } from './RegisterPage';
+import { ResendActivation } from './ResendActivation';
 import './registration.css';
 
 /**
@@ -31,7 +32,13 @@ function Result({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function ActivationView({ flow }: { flow: ActivationFlow }) {
+export function ActivationView({
+  flow,
+  resend,
+}: {
+  flow: ActivationFlow;
+  resend: ResendFlow;
+}) {
   const state = useSyncExternalStore(
     flow.subscribe,
     flow.getState,
@@ -53,6 +60,7 @@ export function ActivationView({ flow }: { flow: ActivationFlow }) {
           This activation link has expired or was already used. If you already
           activated your account, <SignInLink>sign in</SignInLink>.
         </p>
+        <ResendActivation flow={resend} />
       </Result>
     );
   }
@@ -61,8 +69,9 @@ export function ActivationView({ flow }: { flow: ActivationFlow }) {
       <Result title="Link not recognised">
         <p>
           This activation link is incomplete. Open the full link from your
-          activation email.
+          activation email, or ask for a new one.
         </p>
+        <ResendActivation flow={resend} />
       </Result>
     );
   }
@@ -97,7 +106,8 @@ const api = createRegistrationApi();
 
 function Activation({ token }: { token: string | null }) {
   const [flow] = useState(() => createActivationFlow(api, token));
-  return <ActivationView flow={flow} />;
+  const [resend] = useState(() => createResendFlow(api));
+  return <ActivationView flow={flow} resend={resend} />;
 }
 
 export function ActivatePage({ href }: { href: string }) {

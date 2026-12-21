@@ -1,0 +1,42 @@
+# Discovery rehearsal for Customer
+
+Nam owns the demo through the Checkout link. [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91), [#89](https://github.com/ISYS3462-Squad10HN/customer/issues/89), [#79](https://github.com/ISYS3462-Squad10HN/customer/issues/79), [#92](https://github.com/ISYS3462-Squad10HN/customer/issues/92), [#113](https://github.com/ISYS3462-Squad10HN/customer/issues/113) and [#108](https://github.com/ISYS3462-Squad10HN/customer/issues/108) share this evidence. Full-text decisions stay in the [separate proposal](discovery-full-text.md).
+
+Use a clean checkout, Java 25 and the pinned Node 26 release. The loopback-only route uses Spring Cloud Gateway with a static service list, health checks and a synthetic Discovery catalogue. It does not use Eureka, real PP, PMS, customer accounts or payments. Never load this override in a deployment.
+
+## Reproduce locally
+
+From the Customer repository root, build and verify the services.
+
+```sh
+mvn -Pengineering-format -pl services/discovery-service,infra/api-gateway -am spotless:check verify
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+```
+
+Start each command in a separate terminal. Leave WEB_DISCOVERY_FIXTURE_TARGET unset to avoid bypassing the gateway. The default Vite API proxy must point to port 18430 for this exercise.
+
+```powershell
+mvn -pl services/discovery-service spring-boot:test-run "-Dspring-boot.run.main-class=io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication" "-Dspring-boot.run.arguments=--server.port=18429 --server.address=127.0.0.1 --eureka.client.enabled=false --fixture.outage-market=KR-SEL"
+
+java -jar infra/api-gateway/target/api-gateway.jar --spring.config.additional-location=file:./verification/discovery-gateway.yml
+
+$env:WEB_API_PROXY_TARGET = 'http://127.0.0.1:18430'
+npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4329 --strictPort
+```
+
+After both services are ready run `node verification/discovery-gateway.mjs`. For the optional desktop and phone replay use an existing Playwright installation with Chromium available to Node. Set NODE_PATH to its node_modules folder if installed outside the project. PLAYWRIGHT_CHROMIUM_EXECUTABLE can select a compatible local browser. Set ND_OUT to an existing local folder for screenshots. Run `node verification/discovery-browser.cjs`. The browser test blocks external requests. Stop all three processes when finished.
+
+## What to show
+
+1. Open the Tokyo detail in a fresh browser before search. Check the original provider, room, dates, party and quantity at the Checkout link. The browser script stops at the link. Vinh owns the actual quote and order under [#174](https://github.com/ISYS3462-Squad10HN/customer/issues/174).
+2. Require Double, Wi-Fi and kitchen in one room. Tokyo Akasaka splits the amenities and must not take the first slot. Tokyo Bay appears first at USD 58 with four qualifying rooms. Page two has a different provider. Confirm no-store caching and distinguish a bad cursor from an invalid market.
+3. Compare a successful empty Tokyo search with a simulated Seoul outage. A Hanoi query without the PMS adapter must fail safely. A missing or mismatched local room should never open a different listing.
+4. At 390 and 1440 CSS pixels check Home, search, room list, direct detail, empty and outage states. Verify no horizontal overflow, keyboard focus at handoff and reduced motion. The synthetic 429 injects Retry-After for two seconds. No automatic retry should occur. Press Enter to send one new request.
+5. Run RoomLookupHttpTest to cover VN-HAN, TH-BKK, FR-PAR and DE-BER with a mocked shared gateway. Each case starts with detail, checks original room and branch identity and omitted address, then verifies list consistency. These local projections cannot prove external credentials, publication or owner stock.
+
+## Evidence still needed
+
+- Vinh supplies the actual gateway revision and approved rate policy on #113. Verify registered service identity, healthy routing, instance removal, 429 scope, window, Retry-After and recovery. With no instances a local test route to lb://missing-discovery returned 503 without topology details but lacked the CP code and traceId. Check the production error mapping before signing off.
+- Bảo supplies seeded and existing PP records and correlated Kafka replies under [Provider #103](https://github.com/ISYS3462-Squad10HN/provider/issues/103). Nam checks the same IDs and wrong-market refusal through first quote with Vinh. No partner database access.
+- Hùng coordinates an authorized shared listing under [#40](https://github.com/ISYS3462-Squad10HN/customer/issues/40). Show the same owner listing in both systems, then withdrawal, expiry and a cold link. Only the shared owner collects and refunds. Hand Trips and rating evidence back to Hùng.
+- Record revisions, environment, sanitized request counts, actual and expected responses, screenshots and the independent reviewer. Use [#85](https://github.com/ISYS3462-Squad10HN/customer/issues/85) for measured timings. Keep exact search enabled independently of any optional proposal. No screenshots or timings from this rehearsal prove a partner run.
