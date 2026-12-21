@@ -34,6 +34,12 @@ export function activeFilters(criteria: SearchCriteria) {
   const active = criteria.q
     ? [{ name: 'q', value: criteria.q, label: criteria.q }]
     : [];
+  if (criteria.matchMode)
+    active.push({
+      name: 'matchMode',
+      value: criteria.matchMode,
+      label: 'Full-text search',
+    });
   for (const { name } of filterGroups) {
     for (const value of criteria[name])
       active.push({ name, value, label: filterLabels[value] });
@@ -45,6 +51,7 @@ export function clearFilters(criteria: SearchCriteria): SearchCriteria {
   return {
     ...criteria,
     q: undefined,
+    matchMode: undefined,
     roomTypes: [],
     categories: [],
     amenities: [],

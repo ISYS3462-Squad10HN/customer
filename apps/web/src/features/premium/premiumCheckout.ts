@@ -1,7 +1,8 @@
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 
-type PaymentOutcome = 'pending' | 'declined' | 'cancelled' | 'unavailable';
+type Decline = 'declined' | 'expired-card' | 'insufficient-funds';
+type PaymentOutcome = 'pending' | Decline | 'cancelled' | 'unavailable';
 export type CheckoutState =
   'idle' | 'starting' | 'storage-error' | PaymentOutcome;
 
@@ -48,7 +49,7 @@ export function createPremiumCheckout({
     return false;
   }
 
-  function finish(next: 'declined' | 'cancelled' | 'idle') {
+  function finish(next: Decline | 'cancelled' | 'idle') {
     if (!matchesStoredAttempt()) return;
     key = null;
     try {
@@ -69,7 +70,12 @@ export function createPremiumCheckout({
       outcome = 'unavailable';
     }
     if (key !== attempt) return;
-    if (outcome === 'declined' || outcome === 'cancelled') {
+    if (
+      outcome === 'declined' ||
+      outcome === 'cancelled' ||
+      outcome === 'expired-card' ||
+      outcome === 'insufficient-funds'
+    ) {
       finish(outcome);
     } else if (matchesStoredAttempt()) {
       update(outcome);
