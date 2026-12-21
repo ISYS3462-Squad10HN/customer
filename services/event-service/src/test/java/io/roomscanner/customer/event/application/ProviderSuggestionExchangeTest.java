@@ -1,11 +1,13 @@
 package io.roomscanner.customer.event.application;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.roomscanner.customer.event.adapters.kafka.EventSuggestionKafkaAdapter;
 import io.roomscanner.customer.event.application.EventFavouriteService.EntitlementUnavailable;
 import io.roomscanner.customer.event.application.EventFavouriteService.Favourite;
 import io.roomscanner.customer.event.application.EventFavouriteService.Page;
@@ -27,7 +29,9 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 class ProviderSuggestionExchangeTest {
   private static final UUID CUSTOMER = UUID.randomUUID();
@@ -64,6 +68,96 @@ class ProviderSuggestionExchangeTest {
           Clock.fixed(SENT, ZoneOffset.UTC));
   private final ProviderSuggestionExchange exchange =
       new ProviderSuggestionExchange(fixtures, favourites);
+
+  private final EventSuggestionKafkaAdapter kafka = new EventSuggestionKafkaAdapter(exchange);
+
+  private ConsumerRecord<String, byte[]> seoulReply() {
+    String json =
+        """
+        {"favoriteId":"%s","eventId":"%s","eventCity":"Seoul","eventCountry":"KR",
+         "eventCityCode":"KR-SEL","status":"SUCCESS","publishedAt":"2027-02-11T00:00:01+09:00",
+         "topProviders":[{"providerId":"hotel","accommodationProviderName":"Seoul Group",
+         "name":"Riverside","type":"HOTEL","pricePerNight":52.00,"overallRating":4.9}]}
+        """
+            .formatted(FAVOURITE, EVENT);
+    var record =
+        new ConsumerRecord<>(
+            EventSuggestionKafkaAdapter.REPLY_TOPIC,
+            0,
+            1L,
+            FAVOURITE.toString(),
+            json.getBytes(UTF_8));
+    record.headers().add("correlationId", CORRELATION.toString().getBytes(UTF_8));
+    return record;
+  }
+
+  @Test
+  void kafkaRequestUsesTheFavouriteKeyAndOnlyPartnerFields() {
+    var record = kafka.outbound(fixtures.request);
+    assertEquals("rs.cp.pp.event-suggestion.request", record.topic());
+    assertEquals(FAVOURITE.toString(), record.key());
+    var headers = record.headers();
+    assertEquals(
+        CORRELATION.toString(), new String(headers.lastHeader("correlationId").value(), UTF_8));
+    assertEquals(
+        fixtures.request.idempotencyKey(),
+        new String(headers.lastHeader("idempotencyKey").value(), UTF_8));
+    assertEquals(
+        "rs.pp.cp.event-suggestion.reply",
+        new String(headers.lastHeader("replyTo").value(), UTF_8));
+    assertEquals(SENT.toString(), new String(headers.lastHeader("sentAt").value(), UTF_8));
+    var body = JsonMapper.builder().build().readTree(record.value());
+    assertEquals(8, body.size());
+    assertEquals("KR-SEL", body.path("eventCityCode").asString());
+    assertEquals("2027-04-12", body.path("eventStartDate").asString());
+    assertEquals("2027-04-18", body.path("eventEndDate").asString());
+    assertFalse(body.has("customerId"));
+  }
+
+  @Test
+  void kafkaReplyRetriesAfterCommerceOutageAndCompletesOnce() {
+    fixtures.entitlementUnavailable = true;
+    var record = seoulReply();
+    assertThrows(EntitlementUnavailable.class, () -> kafka.accept(record));
+    assertNull(fixtures.saved);
+    fixtures.entitlementUnavailable = false;
+    assertTrue(kafka.accept(record));
+    assertEquals("Riverside", fixtures.saved.topProviders().getFirst().name());
+    assertFalse(kafka.accept(record));
+  }
+
+  @Test
+  void malformedKafkaRepliesDoNotConsumeTheJob() {
+    var record = seoulReply();
+    String topic = record.topic();
+    String key = record.key();
+    assertFalse(kafka.accept(new ConsumerRecord<>(topic, 0, 1, key, record.value())));
+    assertFalse(kafka.accept(new ConsumerRecord<>(topic, 0, 1, key, null)));
+    assertFalse(kafka.accept(new ConsumerRecord<>("other", 0, 1, key, record.value())));
+    record.headers().add("correlationId", CORRELATION.toString().getBytes(UTF_8));
+    assertFalse(kafka.accept(record));
+    var wrongKey = new ConsumerRecord<>(topic, 0, 1, "other", record.value());
+    wrongKey.headers().add("correlationId", CORRELATION.toString().getBytes(UTF_8));
+    assertFalse(kafka.accept(wrongKey));
+    String valid = new String(record.value(), UTF_8);
+    for (String invalid :
+        List.of(
+            "{",
+            valid + "{}",
+            valid.replace("4.9", "\"4.9\""),
+            valid.replace("\"SUCCESS\"", "0"),
+            valid.replace("\"HOTEL\"", "1"),
+            valid.replace("52.00", "52.001"),
+            valid.replace("4.9", "4.9,\"availableRooms\":1.5"),
+            valid.replace("\"overallRating\":4.9", "\"extra\":4.9"),
+            valid.replace("\"status\"", "\"status\":\"SUCCESS\",\"status\""))) {
+      var bad = new ConsumerRecord<>(topic, 0, 1, key, invalid.getBytes(UTF_8));
+      bad.headers().add("correlationId", CORRELATION.toString().getBytes(UTF_8));
+      assertFalse(kafka.accept(bad));
+    }
+    assertNull(fixtures.saved);
+    assertTrue(kafka.accept(seoulReply()));
+  }
 
   @Test
   void buildsTheRequestPayloadAndReusesItsIdentityOnRetry() {
