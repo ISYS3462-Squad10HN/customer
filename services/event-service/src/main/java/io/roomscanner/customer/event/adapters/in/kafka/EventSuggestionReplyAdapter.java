@@ -1,16 +1,16 @@
-package io.roomscanner.customer.event.adapters.kafka;
+package io.roomscanner.customer.event.adapters.in.kafka;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange;
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange.ReplyPayload;
-import io.roomscanner.customer.event.application.ProviderSuggestionExchange.Request;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Objects;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.producer.ProducerRecord;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -20,9 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * CP-owned event suggestion topics. Binding to a broker requires the durable Jobs implementation.
  */
-public final class EventSuggestionKafkaAdapter {
-  public static final String REQUEST_TOPIC = "rs.cp.pp.event-suggestion.request";
-  public static final String REPLY_TOPIC = "rs.pp.cp.event-suggestion.reply";
+public final class EventSuggestionReplyAdapter {
 
   private final ProviderSuggestionExchange exchange;
   private final JsonMapper json =
@@ -32,31 +30,14 @@ public final class EventSuggestionKafkaAdapter {
           .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
           .build();
 
-  public EventSuggestionKafkaAdapter(ProviderSuggestionExchange exchange) {
+  public EventSuggestionReplyAdapter(ProviderSuggestionExchange exchange) {
     this.exchange = Objects.requireNonNull(exchange);
-  }
-
-  public ProducerRecord<String, byte[]> outbound(Request request) {
-    if (!REPLY_TOPIC.equals(request.replyTo())) {
-      throw new IllegalArgumentException("Unexpected suggestion reply topic");
-    }
-    var record =
-        new ProducerRecord<>(
-            REQUEST_TOPIC,
-            request.payload().favoriteId(),
-            json.writeValueAsBytes(request.payload()));
-    record
-        .headers()
-        .add("correlationId", request.correlationId().toString().getBytes(UTF_8))
-        .add("idempotencyKey", request.idempotencyKey().getBytes(UTF_8))
-        .add("replyTo", REPLY_TOPIC.getBytes(UTF_8))
-        .add("sentAt", request.sentAt().toString().getBytes(UTF_8));
-    return record;
   }
 
   /** Let transient entitlement and storage failures reach the listener for redelivery. */
   public boolean accept(ConsumerRecord<String, byte[]> record) {
-    if (!REPLY_TOPIC.equals(record.topic()) || record.value() == null) return false;
+    if (!ProviderSuggestionExchange.REPLY_TOPIC.equals(record.topic()) || record.value() == null)
+      return false;
     var headers = record.headers().headers("correlationId").iterator();
     if (!headers.hasNext()) return false;
     byte[] bytes = headers.next().value();
@@ -80,6 +61,12 @@ public final class EventSuggestionKafkaAdapter {
               "eventCityCode",
               "status",
               "publishedAt")) return false;
+      String timestamp = root.path("publishedAt").asString();
+      // Require seconds and a zone before Jackson can interpret a numeric string as epoch time.
+      if (!timestamp.matches(
+          "[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})"))
+        return false;
+      OffsetDateTime.parse(timestamp);
       for (var provider : root.path("topProviders")) {
         var rating = provider.path("overallRating");
         if (!strings(provider, "providerId", "accommodationProviderName", "name", "type")
@@ -87,15 +74,27 @@ public final class EventSuggestionKafkaAdapter {
             || !(rating.isNull() || rating.isNumber())
             || !provider.path("pricePerNight").isNumber()
             || (provider.has("availableRooms")
-                && !provider.path("availableRooms").isIntegralNumber())) {
+                && !validRoomCount(provider.path("availableRooms")))) {
           return false;
         }
       }
       payload = json.treeToValue(root, ReplyPayload.class);
-    } catch (IllegalArgumentException | JacksonException | CharacterCodingException malformed) {
+    } catch (IllegalArgumentException
+        | JacksonException
+        | CharacterCodingException
+        | DateTimeParseException malformed) {
       return false;
     }
     return payload.favoriteId().equals(record.key()) && exchange.accept(correlation, payload);
+  }
+
+  private static boolean validRoomCount(JsonNode value) {
+    if (!value.isNumber()) return false;
+    try {
+      return value.decimalValue().intValueExact() >= 0;
+    } catch (ArithmeticException fractionalOrOutOfRange) {
+      return false;
+    }
   }
 
   private static boolean strings(JsonNode object, String... fields) {

@@ -7,7 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.roomscanner.customer.event.adapters.kafka.EventSuggestionKafkaAdapter;
+import io.roomscanner.customer.event.adapters.in.kafka.EventSuggestionReplyAdapter;
+import io.roomscanner.customer.event.adapters.out.kafka.EventSuggestionRequestAdapter;
 import io.roomscanner.customer.event.application.EventFavouriteService.EntitlementUnavailable;
 import io.roomscanner.customer.event.application.EventFavouriteService.Favourite;
 import io.roomscanner.customer.event.application.EventFavouriteService.Page;
@@ -69,20 +70,24 @@ class ProviderSuggestionExchangeTest {
   private final ProviderSuggestionExchange exchange =
       new ProviderSuggestionExchange(fixtures, favourites);
 
-  private final EventSuggestionKafkaAdapter kafka = new EventSuggestionKafkaAdapter(exchange);
+  private final EventSuggestionReplyAdapter kafka = new EventSuggestionReplyAdapter(exchange);
 
   private ConsumerRecord<String, byte[]> seoulReply() {
+    return seoulReply("2027-02-11T00:00:01+09:00", "");
+  }
+
+  private ConsumerRecord<String, byte[]> seoulReply(String timestamp, String roomField) {
     String json =
         """
         {"favoriteId":"%s","eventId":"%s","eventCity":"Seoul","eventCountry":"KR",
-         "eventCityCode":"KR-SEL","status":"SUCCESS","publishedAt":"2027-02-11T00:00:01+09:00",
+         "eventCityCode":"KR-SEL","status":"SUCCESS","publishedAt":"%s",
          "topProviders":[{"providerId":"hotel","accommodationProviderName":"Seoul Group",
-         "name":"Riverside","type":"HOTEL","pricePerNight":52.00,"overallRating":4.9}]}
+         "name":"Riverside","type":"HOTEL","pricePerNight":52.00,"overallRating":4.9%s}]}
         """
-            .formatted(FAVOURITE, EVENT);
+            .formatted(FAVOURITE, EVENT, timestamp, roomField);
     var record =
         new ConsumerRecord<>(
-            EventSuggestionKafkaAdapter.REPLY_TOPIC,
+            ProviderSuggestionExchange.REPLY_TOPIC,
             0,
             1L,
             FAVOURITE.toString(),
@@ -92,8 +97,37 @@ class ProviderSuggestionExchangeTest {
   }
 
   @Test
+  void invalidWireTimestampsLeaveTheCorrelationAvailableForAnOffsetReply() {
+    for (String invalid :
+        List.of(
+            "1700000000",
+            "2027-02-30T00:00:01Z",
+            "2027-02-11T00:00:01",
+            "2027-02-11T00:00+09:00",
+            "2027-02-11T00:00:01+09")) {
+      assertFalse(kafka.accept(seoulReply(invalid, "")), invalid);
+      assertNull(fixtures.saved);
+    }
+    assertTrue(kafka.accept(seoulReply()));
+    assertEquals(Instant.parse("2027-02-10T15:00:01Z"), fixtures.saved.publishedAt());
+  }
+
+  @Test
+  void acceptsWholeDecimalRoomCountsWithoutCoercionOrTruncation() {
+    String timestamp = "2027-02-10T15:00:01Z";
+    String field = ",\"availableRooms\":";
+    for (String invalid :
+        List.of("6.1", "6.00000000000000001", "-1", "2147483648", "\"6\"", "null")) {
+      assertFalse(kafka.accept(seoulReply(timestamp, field + invalid)), invalid);
+      assertNull(fixtures.saved);
+    }
+    assertTrue(kafka.accept(seoulReply(timestamp, field + "6.0")));
+    assertEquals(6, fixtures.saved.topProviders().getFirst().availableRooms());
+  }
+
+  @Test
   void kafkaRequestUsesTheFavouriteKeyAndOnlyPartnerFields() {
-    var record = kafka.outbound(fixtures.request);
+    var record = new EventSuggestionRequestAdapter().outbound(fixtures.request);
     assertEquals("rs.cp.pp.event-suggestion.request", record.topic());
     assertEquals(FAVOURITE.toString(), record.key());
     var headers = record.headers();

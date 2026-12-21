@@ -12,7 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public final class ProviderSuggestionExchange {
-  private static final String REPLY_TOPIC = "rs.pp.cp.event-suggestion.reply";
+  public static final String REPLY_TOPIC = "rs.pp.cp.event-suggestion.reply";
 
   public enum Status {
     SUCCESS,
