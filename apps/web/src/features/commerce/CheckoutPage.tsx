@@ -474,10 +474,15 @@ function QuoteReview({
     });
   }
 
-  // A successful retry removes the focused button; continue from the summary.
+  // A successful retry removes the focused button; continue from the summary once it renders.
+  const focusSummary = useRef(false);
   useEffect(() => {
-    if (retried && canQuote) heading.current?.focus();
-  }, [retried, canQuote]);
+    if (!canQuote) focusSummary.current = retried;
+    else if (focusSummary.current && quote) {
+      focusSummary.current = false;
+      heading.current?.focus();
+    }
+  }, [retried, canQuote, quote]);
 
   if (waitingForBranch && branchCheck) return branchCheck;
   const mustRefresh = expired || quoteUnverified;
