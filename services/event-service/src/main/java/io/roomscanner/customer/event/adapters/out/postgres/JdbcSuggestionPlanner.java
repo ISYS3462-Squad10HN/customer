@@ -32,15 +32,11 @@ public final class JdbcSuggestionPlanner {
                         """)
                     .query((row, index) -> JdbcEventStore.readEvent(row))
                     .optional()
-                    .map(
-                        event -> {
-                          plan(event, now);
-                          return true;
-                        })
+                    .map(event -> plan(event, now))
                     .orElse(false)));
   }
 
-  private void plan(RegionalEvent event, Instant now) {
+  private boolean plan(RegionalEvent event, Instant now) {
     // Favourite writes and event edits take this same event lock. Collapse queued edits to
     // the current revision, leaving other favourites' in-flight correlations intact.
     var schedule = FavouriteSuggestionSchedule.plan(event, now);
@@ -78,16 +74,21 @@ public final class JdbcSuggestionPlanner {
           .param("version", event.scheduleVersion())
           .update();
     }
-    sql.sql(
-            "UPDATE regional_event_favourite SET planning_pending = FALSE WHERE event_id = :event"
-                + " AND planning_pending")
-        .param("event", event.id())
-        .update();
-    sql.sql(
-            "DELETE FROM regional_event_schedule_change WHERE event_id = :event AND"
-                + " schedule_version <= :version")
-        .param("event", event.id())
-        .param("version", event.scheduleVersion())
-        .update();
+    // Another worker can clear the pending rows between candidate selection and lock acquisition.
+    // Count only work consumed by this transaction, not the event row selected above.
+    int favourites =
+        sql.sql(
+                "UPDATE regional_event_favourite SET planning_pending = FALSE WHERE event_id ="
+                    + " :event AND planning_pending")
+            .param("event", event.id())
+            .update();
+    int changes =
+        sql.sql(
+                "DELETE FROM regional_event_schedule_change WHERE event_id = :event AND"
+                    + " schedule_version <= :version")
+            .param("event", event.id())
+            .param("version", event.scheduleVersion())
+            .update();
+    return favourites > 0 || changes > 0;
   }
 }
