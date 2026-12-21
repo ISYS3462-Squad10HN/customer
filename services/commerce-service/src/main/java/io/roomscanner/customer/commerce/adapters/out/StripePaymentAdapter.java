@@ -117,8 +117,11 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
                       .setQuery("metadata['attemptId']:'" + id + "'")
                       .build());
       // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a
-      // decline.
-      if (found.getData().isEmpty()) return Optional.empty();
+      // decline. Only one complete match may settle an unbound attempt; none, several or a
+      // partial page reconcile.
+      if (found.getData().size() != 1 || Boolean.TRUE.equals(found.getHasMore())) {
+        return Optional.empty();
+      }
       return Optional.of(result(owned(id, found.getData().getFirst().getId())));
     } catch (StripeException unavailable) {
       throw new IllegalStateException("Stripe lookup unresolved", unavailable);

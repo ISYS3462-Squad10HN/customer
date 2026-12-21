@@ -161,6 +161,27 @@ class SharedCatalogueTest {
   }
 
   @Test
+  void malformedGatewayResponsesDoNotMasqueradeAsMissingRooms() throws Exception {
+    when(api.cities("SQUAD-10"))
+        .thenReturn(null)
+        .thenReturn(List.of(new Market("VN-DAD", " ", "SQUAD-9")))
+        .thenReturn(List.of(market));
+    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
+    when(api.provider("SQUAD-10", "VN-DAD", provider)).thenReturn(null);
+    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
+    verify(api, never()).rooms(any());
+  }
+
+  @Test
+  void missingEnvelopesAreNotEmptyResults() throws Exception {
+    when(api.search(any(), any(), any())).thenReturn(null);
+    assertThatThrownBy(() -> shared.findExact(query)).isInstanceOf(InvalidReply.class);
+    when(api.rooms(any())).thenReturn(null);
+    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
   void validatesConfiguredCountriesAndRegistry() throws Exception {
     assertThat(SharedCatalogue.owner("FR-PAR")).isEqualTo("SQUAD-4");
     assertThat(SharedCatalogue.owner("DE-BER")).isEqualTo("SQUAD-4");
@@ -192,6 +213,31 @@ class SharedCatalogueTest {
     when(api.search(eq("SQUAD-10"), eq(Mode.ALL), any()))
         .thenThrow(new InvalidSelection(InvalidSelection.Reason.CURSOR));
     assertThatThrownBy(() -> shared.findExact(query)).isInstanceOf(InvalidSelection.class);
+  }
+
+  @Test
+  void anyMayEndShortOnlyAtSnapshotExhaustion() throws Exception {
+    var two =
+        new Query(
+            query.city(),
+            query.country(),
+            query.cityCode(),
+            query.providerName(),
+            query.categories(),
+            query.roomTypes(),
+            query.amenities(),
+            2,
+            query.stay(),
+            null);
+    var single = List.of(new Owned<>("SQUAD-9", match));
+    when(api.search(eq("SQUAD-10"), eq(Mode.ANY), any()))
+        .thenReturn(new Batch<>(single, "next"))
+        .thenReturn(new Batch<>(single, null));
+    assertThatThrownBy(() -> shared.search(two, Mode.ANY)).isInstanceOf(InvalidReply.class);
+    var end = shared.search(two, Mode.ANY);
+    assertThat(end.matches()).containsExactly(match);
+    assertThat(end.nextCursor()).isNull();
+    verify(api, never()).search(any(), eq(Mode.ALL), any());
   }
 
   @Test

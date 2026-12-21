@@ -26,7 +26,8 @@ public class ReplyCacheRedisAdapter implements ReplyCache {
     try {
       redis.opsForValue().set(PREFIX + correlation, payload, TTL);
     } catch (DataAccessException e) {
-      log.warn("Reply cache write failed for {}; Postgres outbox remains the source", correlation, e);
+      log.warn(
+          "Reply cache write failed for {}; Postgres outbox remains the source", correlation, e);
     }
   }
 

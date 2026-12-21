@@ -15,7 +15,8 @@ class LayerRulesTest {
   @Test
   void applicationAndDomainNeverImportAdapters() throws IOException {
     try (Stream<Path> files =
-        Stream.concat(Files.walk(ROOT.resolve("application")), Files.walk(ROOT.resolve("domain")))) {
+        Stream.concat(
+            Files.walk(ROOT.resolve("application")), Files.walk(ROOT.resolve("domain")))) {
       var offenders =
           files
               .filter(file -> file.toString().endsWith(".java"))
@@ -29,7 +30,10 @@ class LayerRulesTest {
   @Test
   void domainHasNoFrameworkImports() throws IOException {
     try (Stream<Path> files = Files.walk(ROOT.resolve("domain"))) {
-      assertThat(files.filter(file -> file.toString().endsWith(".java")).filter(LayerRulesTest::importsSpring))
+      assertThat(
+              files
+                  .filter(file -> file.toString().endsWith(".java"))
+                  .filter(LayerRulesTest::importsSpring))
           .isEmpty();
     }
   }

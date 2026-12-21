@@ -10,7 +10,7 @@ type Send = (
 
 export type FavouriteRefusal = 'signed-out' | 'locked' | 'missing';
 
-const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+export const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 
 // The service returns canonical UUIDs even when a link used upper-case hex.
 export function eventKey(eventId: string) {
