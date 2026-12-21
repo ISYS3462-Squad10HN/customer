@@ -42,7 +42,8 @@ final class TestTokens {
       byte[] iv = new byte[12];
       iv[0] = 7;
       Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-      cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+      cipher.init(
+          Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
       cipher.updateAAD(header.getBytes(StandardCharsets.US_ASCII));
       byte[] sealed = cipher.doFinal(JsonMapper.builder().build().writeValueAsBytes(claims));
       int split = sealed.length - 16;
