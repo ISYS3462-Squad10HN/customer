@@ -1,0 +1,313 @@
+.purchase-page.stay-checkout {
+  gap: var(--rs-space-4);
+  line-height: 1.5;
+}
+
+.checkout-heading,
+.checkout-steps,
+.checkout-steps li,
+.checkout-length,
+.checkout-guests {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-3);
+}
+
+.checkout-heading,
+.checkout-length,
+.checkout-guests {
+  flex-wrap: wrap;
+}
+
+.purchase-page.stay-checkout h1 {
+  font-size: clamp(2.25rem, 5vw, 3.5rem);
+}
+
+.purchase-page.stay-checkout h2 {
+  font-size: 2rem;
+  line-height: 1.1;
+  text-wrap: pretty;
+}
+
+.checkout-steps {
+  margin: 0;
+  padding: 0;
+  font-size: var(--rs-text-small);
+  color: var(--rs-color-brand);
+  list-style: none;
+}
+
+.checkout-steps li {
+  gap: var(--rs-space-2);
+  font-weight: 600;
+}
+
+.checkout-steps li + li::before {
+  content: '';
+  width: clamp(1.5rem, 4vw, 3.5rem);
+  border-block-start: 1px solid var(--rs-color-border);
+}
+
+.checkout-steps span {
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--rs-color-selected);
+  font-weight: 700;
+}
+
+.checkout-steps [aria-current] span {
+  background: var(--rs-color-brand);
+  color: var(--rs-color-on-brand);
+}
+
+.checkout-layout,
+.checkout-main,
+.checkout-stay,
+.checkout-price {
+  display: grid;
+  gap: var(--rs-space-4);
+  align-items: start;
+  min-width: 0;
+}
+
+.checkout-layout {
+  grid-template-columns: minmax(20rem, 35fr) minmax(0, 65fr);
+  grid-template-rows: max-content 1fr;
+  overflow-wrap: anywhere;
+}
+
+.checkout-layout > :is(.checkout-main, .purchase-summary) {
+  grid-area: 1 / 2 / 3;
+}
+
+.checkout-stay,
+.checkout-price,
+.checkout-guests,
+.stay-checkout .checkout-payment {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: var(--rs-color-surface);
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-card);
+  padding: var(--rs-space-4);
+}
+
+.checkout-stay,
+.checkout-price {
+  gap: var(--rs-space-3);
+}
+
+.checkout-property {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 28% 1fr;
+  gap: var(--rs-space-3);
+}
+
+.checkout-property :is(img, span) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--rs-radius-control);
+  color: var(--rs-color-brand);
+  background: var(--rs-color-bg);
+}
+
+.purchase-page.stay-checkout .checkout-property h2 {
+  font: 700 1.125rem/1.25 var(--rs-font);
+}
+
+.checkout-property p,
+.checkout-property strong,
+.checkout-dates dt,
+.checkout-length,
+.checkout-terms,
+.checkout-guests p,
+.checkout-price p,
+.checkout-demo,
+.stay-checkout .card-form__note {
+  font-size: var(--rs-text-small);
+}
+
+.checkout-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-top: var(--rs-space-3);
+  border-top: 1px solid var(--rs-line);
+  margin: 0;
+}
+
+.checkout-dates div + div {
+  border-inline-start: 1px solid var(--rs-line);
+  padding-inline-start: var(--rs-space-3);
+}
+
+.checkout-dates dt {
+  color: var(--rs-color-muted);
+}
+
+.checkout-dates dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.checkout-length {
+  gap: 0 var(--rs-space-2);
+}
+
+.checkout-length a,
+.checkout-price .purchase-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-underline-offset: 3px;
+}
+
+.checkout-price {
+  position: sticky;
+  top: var(--rs-space-3);
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.checkout-price .purchase-link {
+  justify-self: start;
+  padding: 0;
+  font-size: var(--rs-text-small);
+}
+
+.checkout-saving {
+  color: var(--rs-color-brand);
+}
+
+.checkout-price .purchase-prices > div:last-child {
+  background: var(--rs-color-selected);
+  color: var(--rs-color-brand);
+  border: none;
+  padding: var(--rs-space-3) var(--rs-space-4);
+  margin-inline: calc(-1 * var(--rs-space-4));
+}
+
+.checkout-terms {
+  border-top: 1px solid var(--rs-line);
+  padding-top: var(--rs-space-3);
+}
+
+.stay-checkout .checkout-payment {
+  gap: var(--rs-space-3);
+}
+
+.stay-checkout .card-form {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.stay-checkout .card-form legend {
+  padding: 0;
+  font-weight: 650;
+  margin-bottom: var(--rs-space-2);
+}
+
+.checkout-demo summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--rs-color-brand);
+  font-weight: 650;
+  padding-block: var(--rs-space-3);
+}
+
+.checkout-demo summary:hover {
+  text-decoration: underline;
+}
+
+.checkout-payment [role='alert'] {
+  padding: var(--rs-space-3);
+  border-radius: var(--rs-radius-control);
+  background: var(--rs-color-error-bg);
+}
+
+.checkout-submit {
+  display: flex;
+  justify-content: flex-end;
+  background: var(--rs-color-surface);
+}
+
+.checkout-submit .rs-button {
+  min-width: min(100%, 16rem);
+  font-size: 1.0625rem;
+}
+
+@media (max-width: 48rem) {
+  .checkout-layout,
+  .checkout-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--rs-space-3);
+  }
+
+  .checkout-layout {
+    grid-template-rows: auto;
+  }
+
+  .checkout-layout > :is(.checkout-main, .purchase-summary) {
+    grid-area: auto;
+  }
+
+  .purchase-page.stay-checkout {
+    gap: var(--rs-space-3);
+  }
+
+  .checkout-stay,
+  .checkout-price,
+  .checkout-guests,
+  .stay-checkout .checkout-payment {
+    gap: var(--rs-space-2);
+    padding: var(--rs-space-3);
+  }
+
+  .checkout-property {
+    grid-template-columns: min(24%, 5rem) minmax(0, 1fr);
+  }
+
+  .checkout-price {
+    position: static;
+    grid-row: auto;
+  }
+
+  .checkout-price .purchase-prices {
+    gap: var(--rs-space-2);
+  }
+
+  .checkout-price .purchase-prices > div:last-child {
+    padding: var(--rs-space-2) var(--rs-space-3);
+    margin-inline: calc(-1 * var(--rs-space-3));
+  }
+
+  .checkout-steps {
+    width: 100%;
+    gap: var(--rs-space-1);
+    text-align: center;
+  }
+
+  .checkout-steps li {
+    flex: 1;
+    flex-direction: column;
+    gap: var(--rs-space-1);
+    align-self: start;
+  }
+
+  .checkout-steps li + li::before {
+    display: none;
+  }
+
+  .checkout-submit .rs-button {
+    width: 100%;
+  }
+}
