@@ -1,0 +1,80 @@
+package io.roomscanner.customer.discovery.adapters.out.kafka;
+
+import java.util.Map;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.annotation.EnableKafka;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+
+@Configuration(proxyBeanMethods = false)
+@EnableKafka
+@ConditionalOnProperty(name = "discovery.catalogue.enabled", havingValue = "true")
+class SearchKafkaConfiguration {
+  @Bean
+  ConcurrentKafkaListenerContainerFactory<String, byte[]> searchReplies(
+      KafkaProperties properties) {
+    var config = KafkaConfigBuilder.of(properties).consumer().build();
+    requireSecure(config);
+    config.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
+    config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+    config.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
+    config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    var factory = new ConcurrentKafkaListenerContainerFactory<String, byte[]>();
+    factory.setConsumerFactory(
+        new DefaultKafkaConsumerFactory<>(
+            config, new StringDeserializer(), new ByteArrayDeserializer()));
+    factory.getContainerProperties().setMissingTopicsFatal(true);
+    return factory;
+  }
+
+  @Bean(destroyMethod = "destroy")
+  DefaultKafkaProducerFactory<String, byte[]> searchProducer(KafkaProperties properties) {
+    var config = KafkaConfigBuilder.of(properties).producer().build();
+    requireSecure(config);
+    config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+    config.put(ProducerConfig.ACKS_CONFIG, "all");
+    config.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500);
+    config.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 1000);
+    config.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 1800);
+    return new DefaultKafkaProducerFactory<>(
+        config, new StringSerializer(), new ByteArraySerializer());
+  }
+
+  @Bean
+  KafkaTemplate<String, byte[]> searchTemplate(
+      DefaultKafkaProducerFactory<String, byte[]> searchProducer) {
+    return new KafkaTemplate<>(searchProducer);
+  }
+
+  @Bean
+  SearchExchange searchExchange(KafkaTemplate<String, byte[]> searchTemplate) {
+    return new SearchExchange(searchTemplate);
+  }
+
+  @Bean
+  ProviderCatalogue providerCatalogue(SearchExchange exchange) {
+    return new ProviderCatalogue(exchange);
+  }
+
+  private static void requireSecure(Map<String, Object> config) {
+    if (!"SASL_SSL".equals(config.get("security.protocol"))
+        || !"https"
+            .equalsIgnoreCase(
+                String.valueOf(
+                    config.getOrDefault("ssl.endpoint.identification.algorithm", "https"))))
+      throw new IllegalStateException(
+          "Search requires authenticated TLS and hostname verification");
+  }
+}

@@ -175,7 +175,7 @@ public final class SearchProviders {
 
   /** A failed search is not a successful page with no results. */
   public static final class SourceUnavailable extends RuntimeException {
-    private SourceUnavailable() {
+    public SourceUnavailable() {
       super("Invalid catalogue reply");
     }
 
