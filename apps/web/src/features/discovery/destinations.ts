@@ -56,7 +56,16 @@ export const localCities: Destination[] =
         })
     : registered;
 
-const markets = new Map(localCities.map((city) => [city.cityCode, city]));
+// Registered shared search link. Do not add a PMS listing to the local fixture catalogue.
+const hanoi: Destination = {
+  cityCode: 'VN-HAN',
+  country: 'VN',
+  city: 'Hanoi',
+  region: 'Hanoi',
+  native: 'Hà Nội',
+};
+const searchableCities = [...localCities, hanoi];
+const markets = new Map(searchableCities.map((city) => [city.cityCode, city]));
 export function marketFor(code: string) {
   return markets.get(code);
 }
@@ -71,6 +80,7 @@ export const featuredCities = [
   .map(marketFor)
   .filter((city) => city !== undefined);
 export function countryName(country: string) {
+  if (country === 'VN') return 'Vietnam';
   return country === 'JP' ? 'Japan' : 'South Korea';
 }
 
@@ -84,7 +94,7 @@ function normalize(text: string) {
     .replace(/[-,.'’\s]+/g, ' ');
 }
 
-const index = localCities.map((market) => {
+const index = searchableCities.map((market) => {
   const { city, region, native, country, cityCode } = market;
   return {
     market,

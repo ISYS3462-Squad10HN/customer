@@ -96,14 +96,14 @@ class ProviderSearchController {
         if (SharedCatalogue.owner(query.cityCode()) == null)
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         var gateway = partner.getIfAvailable();
-        if (gateway == null) return unavailable();
+        if (gateway == null) return disconnected();
         source = new SharedCatalogue(gateway);
       } else {
         if (!Set.of("JP", "KR").contains(query.country()))
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         source = catalogue.getIfAvailable();
       }
-      if (source == null) return unavailable();
+      if (source == null) return disconnected();
       var page = new SearchProviders(source).search(query);
       var items =
           page.matches().stream()
@@ -129,6 +129,15 @@ class ProviderSearchController {
         | io.roomscanner.customer.discovery.application.RoomLookup.InvalidReply timeout) {
       return unavailable();
     }
+  }
+
+  // An absent adapter is a configuration state. Timeouts and rejected work remain retryable.
+  private static ResponseEntity<ApiError> disconnected() {
+    return error(
+        503,
+        "SEARCH_UNAVAILABLE",
+        "Listings are not connected yet.",
+        new Detail("catalogue", "NOT_CONNECTED"));
   }
 
   private static ResponseEntity<ApiError> unavailable() {
