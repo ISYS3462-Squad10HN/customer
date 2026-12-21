@@ -71,7 +71,8 @@ export function recoveryHint(failure: FailureInfo) {
   );
 }
 
-// Navigation is silent. A deadline ends the loading state even if the transport ignores abort.
+// Navigation is silent. Allow the five-second search gateway deadline to return its typed error.
+// The browser deadline still ends loading even if the transport ignores abort.
 export function watchDiscovery<T>(
   load: (signal: AbortSignal) => Promise<T>,
   receive: (outcome: T | ({ kind: 'unavailable' } & FailureInfo)) => void,
