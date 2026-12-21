@@ -151,6 +151,11 @@ public final class EventFavouriteService {
     return !localDate.isAfter(event.details().endDate());
   }
 
+  boolean activePremium(UUID customerId) {
+    requireCustomer(customerId);
+    return hasPremium(customerId, clock.instant());
+  }
+
   private boolean hasPremium(UUID customerId, Instant now) {
     return entitlements.find(customerId).filter(period -> period.includes(now)).isPresent();
   }
