@@ -157,6 +157,31 @@ def check_archive(path, unit, tag, revision, expected):
          f"archive provenance mismatch: {unit}")
 
 
+def verify_testing_fixture_once():
+    """Exercise the browser route, not a container health endpoint or Vite mock."""
+    url = ("http://127.0.0.1:3000/api/providers/search?"
+           "city=Tokyo&country=JP&cityCode=JP-TYO&providerName=Bay")
+    with OPEN.open(url, timeout=8) as response:
+        result = json.loads(response.read(256 * 1024))
+        need(response.status == 200 and isinstance(result, dict) and
+             any(isinstance(item, dict) and item.get("providerName") == "Tokyo Bay Hotel"
+                 and item.get("providerId") == "01a1f640-bc00-7cf6-bcad-121d5cd73070"
+                 for item in (result.get("items") or [])),
+             "Testing browser route did not return the expected Tokyo Bay fixture")
+
+
+def verify_testing_fixture():
+    # Registry/load-balancer caches may still point at the previous container.
+    for attempt in range(6):
+        try:
+            verify_testing_fixture_once()
+            return
+        except (OSError, ValueError, RuntimeError):
+            if attempt == 5:
+                raise
+            time.sleep(2)
+
+
 def browser_search_status():
     """Classify search separately; the stock health deployment has no #229 route."""
     url = ("http://127.0.0.1:3000/api/providers/search?"
@@ -394,6 +419,8 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
         if changed:
             stack.use_images(next_images, changed)
         stack.verify(next_images, config)
+        if "discovery-service" in candidates:
+            verify_testing_fixture()
         atomic_json(state_file, {"revision": revision, "images": next_images,
                                  "source_revisions": source_revisions})
     except BaseException:
