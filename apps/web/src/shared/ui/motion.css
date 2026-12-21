@@ -266,3 +266,34 @@
     padding-block: 0;
   }
 }
+
+/* Morph hold: the alternate label (data-morph-alt) reserves width without entering the text. */
+.rs-morph-hold {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.rs-morph-hold > span,
+.rs-morph-hold::after {
+  grid-area: 1 / 1;
+}
+
+.rs-morph-hold::after {
+  content: attr(data-morph-alt);
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Blur swap: a new label or icon resolves from a soft blur. */
+  .rs-swap-in {
+    animation: rs-swap-in var(--rs-motion-enter, 280ms) var(--rs-ease, ease);
+  }
+}
+
+@keyframes rs-swap-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: scale(0.92);
+  }
+}

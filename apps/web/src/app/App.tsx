@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -23,6 +24,7 @@ import {
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
 import { FooterCoast } from '../shared/ui/FooterCoast';
+import { badgeCount, subscribeBadges } from '../shared/headless/navBadges';
 import { PrivacyPolicy } from './PrivacyPolicy';
 import { TermsOfService } from './TermsOfService';
 import './portal-notice.css';
@@ -367,6 +369,41 @@ function PortalFooter({
   );
 }
 
+// Where added stays and favourites land; Favourites live under Events.
+const flyTargets: Partial<Record<string, string>> = {
+  trips: 'trips',
+  events: 'favourites',
+};
+
+function NavBadge({ id }: { id: string }) {
+  const count = useSyncExternalStore(
+    subscribeBadges,
+    () => badgeCount(id),
+    () => 0,
+  );
+  if (!count) return null;
+  // A new key restarts the pop each time the count changes.
+  return (
+    <span key={count} className="portal-nav__badge rs-pop">
+      {count}
+      <span className="rs-visually-hidden"> new</span>
+    </span>
+  );
+}
+
+/** Moves the indicator under the current destination; jsdom reports zero sizes. */
+function useNavIndicator(section: string | undefined) {
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const nav = list.current;
+    const current = nav?.querySelector<HTMLElement>('[aria-current]');
+    if (!nav) return;
+    nav.style.setProperty('--rs-tab-x', `${current?.offsetLeft ?? 0}px`);
+    nav.style.setProperty('--rs-tab-w', `${current?.offsetWidth ?? 0}px`);
+  }, [section]);
+  return list;
+}
+
 export function PortalLayout({
   href,
   route,
@@ -383,8 +420,9 @@ export function PortalLayout({
     mainRef?: Ref<HTMLElement>;
   }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
+  const navIndicator = useNavIndicator(route?.section);
   const destinations = (
-    <ul className="portal-nav">
+    <ul className="portal-nav rs-tabs" ref={navIndicator}>
       {primaryNavigation.map((item) => {
         const current = route?.section === item.id;
         return (
@@ -398,13 +436,16 @@ export function PortalLayout({
                     : 'location'
                   : undefined
               }
+              data-fly-target={flyTargets[item.id]}
               onClick={(event) => followPortalLink(event, item.href)}
             >
               {item.label}
+              <NavBadge id={item.id} />
             </a>
           </li>
         );
       })}
+      <li className="rs-tabs__indicator" aria-hidden="true" />
     </ul>
   );
   return (

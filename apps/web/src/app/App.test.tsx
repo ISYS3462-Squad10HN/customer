@@ -267,3 +267,36 @@ test('links from a locked event page to membership without blocking regular Inbo
     }),
   ).toContain('Booking updates');
 });
+
+test('Trips and Events are landing targets for items added elsewhere', () => {
+  const markup = renderToStaticMarkup(<App />);
+  expect(markup).toMatch(/href="\/trips"[^>]*data-fly-target="trips"/);
+  expect(markup).toMatch(/href="\/events"[^>]*data-fly-target="favourites"/);
+});
+
+test('a published count appears on its nav link and pops when it changes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { setBadge } = await import('../shared/headless/navBadges');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<App />));
+  const inbox = () => host.querySelector('a[href="/inbox"]')!;
+  expect(inbox().querySelector('.portal-nav__badge')).toBeNull();
+  await act(async () => setBadge('inbox', 2));
+  const first = inbox().querySelector('.portal-nav__badge')!;
+  expect(first.textContent).toContain('2');
+  expect(first.className).toContain('rs-pop');
+  expect(inbox().textContent).toContain('2 new');
+  await act(async () => setBadge('inbox', 3));
+  expect(inbox().querySelector('.portal-nav__badge')).not.toBe(first);
+  await act(async () => setBadge('inbox', 0));
+  expect(inbox().querySelector('.portal-nav__badge')).toBeNull();
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+test('the current destination carries a sliding indicator', () => {
+  const markup = renderPage('/trips');
+  expect(markup).toContain('class="portal-nav rs-tabs"');
+  expect(markup).toContain('rs-tabs__indicator');
+});
