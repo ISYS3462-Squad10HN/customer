@@ -43,6 +43,7 @@ class JdbcEventFavouriteStoreTest {
             .setType(EmbeddedDatabaseType.H2)
             .addScript("db/event/V001__regional_event_administration.sql")
             .addScript("db/event/V002__event_favourites.sql")
+            .addScript("db/event/V003__suggestion_publication.sql")
             .build();
     sql = JdbcClient.create(database);
     var transactions = new TransactionTemplate(new DataSourceTransactionManager(database));
