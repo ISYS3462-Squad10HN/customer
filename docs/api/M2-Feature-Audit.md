@@ -74,50 +74,71 @@ Compare the upstream OpenAPI method and path to Customer main with [the inventor
 
 From the Customer root, use Python 3 with PyYAML and the API checkout at 77f6065. Run `python verification/check-http-inventory.py "../api-contract/API contracts/customer-portal.openapi.yaml"`. The check ignores parameter names in paths and excludes /demo/ helpers from the contract count. It compares method and path sets for the literal Spring annotations used here. Review custom annotations, routing, feature flags and auth separately. When a handler lands, update its row and the summary together.
 
-| Operation | Handler on main | Acceptance area |
+| Operation | Handler on main | Acceptance area and open work |
 | --- | --- | --- |
 | `POST /auth/registrations` | Identity, gated | Registration and activation |
 | `POST /auth/activations` | Identity, gated | Registration and activation |
 | `POST /auth/activations/resend` | Identity, gated | Registration and activation |
 | `POST /auth/sessions` | Identity, gated | Sign-in and session lifetime |
-| `POST /auth/password-resets` | Missing | Sign-in and session lifetime |
-| `POST /auth/password-resets/confirm` | Missing | Sign-in and session lifetime |
-| `GET /auth/sso/{provider}/authorization` | Missing | SSO |
-| `GET /auth/sso/{provider}/callback` | Missing | SSO |
-| `POST /auth/sso/registrations` | Missing | SSO |
+| `POST /auth/password-resets` | Missing | Sign-in and session lifetime · Phong [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19) · [#279](https://github.com/ISYS3462-Squad10HN/customer/pull/279) and [#280](https://github.com/ISYS3462-Squad10HN/customer/pull/280) |
+| `POST /auth/password-resets/confirm` | Missing | Sign-in and session lifetime · Phong [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19) · [#279](https://github.com/ISYS3462-Squad10HN/customer/pull/279) and [#280](https://github.com/ISYS3462-Squad10HN/customer/pull/280) |
+| `GET /auth/sso/{provider}/authorization` | Missing | SSO · Phong [#20](https://github.com/ISYS3462-Squad10HN/customer/issues/20) |
+| `GET /auth/sso/{provider}/callback` | Missing | SSO · Phong [#20](https://github.com/ISYS3462-Squad10HN/customer/issues/20) |
+| `POST /auth/sso/registrations` | Missing | SSO · Phong [#20](https://github.com/ISYS3462-Squad10HN/customer/issues/20) |
 | `POST /auth/tokens/refresh` | Identity, gated | Sign-in and session lifetime |
 | `DELETE /auth/sessions/current` | Identity, gated | Sign-in and session lifetime |
-| `GET /customers/me` | Missing | Profile and residence move |
-| `PATCH /customers/me` | Missing | Profile and residence move |
-| `PUT /customers/me/avatar` | Missing | Profile and residence move |
+| `GET /customers/me` | Missing | Profile and residence move · Phong [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21), [#102](https://github.com/ISYS3462-Squad10HN/customer/issues/102) |
+| `PATCH /customers/me` | Missing | Profile and residence move · Phong [#102](https://github.com/ISYS3462-Squad10HN/customer/issues/102), [#97](https://github.com/ISYS3462-Squad10HN/customer/issues/97) |
+| `PUT /customers/me/avatar` | Missing | Profile and residence move · Phong [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21), [#102](https://github.com/ISYS3462-Squad10HN/customer/issues/102) |
 | `GET /providers/search` | Discovery, needs source | Catalogue search |
 | `GET /providers/{providerId}/rooms` | Discovery, needs source | Rooms and branch identity |
 | `GET /providers/{providerId}/rooms/{roomId}` | Discovery, needs source | Rooms and branch identity |
-| `GET /memberships/me` | Demo only | Annual Premium |
-| `POST /memberships/premium/checkout` | Demo only | Annual Premium |
-| `GET /events` | Missing | Event administration |
+| `GET /memberships/me` | Demo only | Annual Premium · Vinh [#90](https://github.com/ISYS3462-Squad10HN/customer/issues/90) · Khôi [#94](https://github.com/ISYS3462-Squad10HN/customer/issues/94) |
+| `POST /memberships/premium/checkout` | Demo only | Annual Premium · Vinh [#90](https://github.com/ISYS3462-Squad10HN/customer/issues/90) · Khôi [#94](https://github.com/ISYS3462-Squad10HN/customer/issues/94) |
+| `GET /events` | Missing | Event administration · Khôi [#25](https://github.com/ISYS3462-Squad10HN/customer/issues/25), [#30](https://github.com/ISYS3462-Squad10HN/customer/issues/30) |
 | `POST /events` | Event admin, gated | Event administration |
-| `GET /events/{eventId}` | Missing | Event administration |
+| `GET /events/{eventId}` | Missing | Event administration · Khôi [#25](https://github.com/ISYS3462-Squad10HN/customer/issues/25), [#30](https://github.com/ISYS3462-Squad10HN/customer/issues/30) |
 | `PATCH /events/{eventId}` | Event admin, gated | Event administration |
 | `DELETE /events/{eventId}` | Event admin, gated | Event administration |
-| `PUT /events/{eventId}/favorite` | Missing | Favourites |
-| `DELETE /events/{eventId}/favorite` | Missing | Favourites |
-| `GET /events/favorites` | Missing | Favourites |
-| `GET /reviews` | Missing | Review lifecycle |
-| `POST /reviews` | Missing | Review lifecycle |
-| `GET /reviews/{reviewId}` | Missing | Review lifecycle |
-| `PATCH /reviews/{reviewId}` | Missing | Review lifecycle |
-| `DELETE /reviews/{reviewId}` | Missing | Review lifecycle |
+| `PUT /events/{eventId}/favorite` | Missing | Favourites · Khôi [#105](https://github.com/ISYS3462-Squad10HN/customer/issues/105), [#114](https://github.com/ISYS3462-Squad10HN/customer/issues/114) |
+| `DELETE /events/{eventId}/favorite` | Missing | Favourites · Khôi [#105](https://github.com/ISYS3462-Squad10HN/customer/issues/105), [#114](https://github.com/ISYS3462-Squad10HN/customer/issues/114) |
+| `GET /events/favorites` | Missing | Favourites · Khôi [#105](https://github.com/ISYS3462-Squad10HN/customer/issues/105), [#114](https://github.com/ISYS3462-Squad10HN/customer/issues/114) |
+| `GET /reviews` | Missing | Review lifecycle · Hùng [#100](https://github.com/ISYS3462-Squad10HN/customer/issues/100), [#88](https://github.com/ISYS3462-Squad10HN/customer/issues/88) |
+| `POST /reviews` | Missing | Review lifecycle · Hùng [#100](https://github.com/ISYS3462-Squad10HN/customer/issues/100), [#88](https://github.com/ISYS3462-Squad10HN/customer/issues/88) |
+| `GET /reviews/{reviewId}` | Missing | Review lifecycle · Hùng [#100](https://github.com/ISYS3462-Squad10HN/customer/issues/100), [#88](https://github.com/ISYS3462-Squad10HN/customer/issues/88) |
+| `PATCH /reviews/{reviewId}` | Missing | Review lifecycle · Hùng [#100](https://github.com/ISYS3462-Squad10HN/customer/issues/100), [#88](https://github.com/ISYS3462-Squad10HN/customer/issues/88) |
+| `DELETE /reviews/{reviewId}` | Missing | Review lifecycle · Hùng [#100](https://github.com/ISYS3462-Squad10HN/customer/issues/100), [#88](https://github.com/ISYS3462-Squad10HN/customer/issues/88) |
 | `GET /reviews/feedback-options` | Reviews, public catalogue | Review lifecycle |
-| `POST /booking-quotes` | Demo only | Quote and checkout |
-| `GET /bookings` | Demo only | Trips and cancellation |
-| `POST /bookings` | Demo only | Quote and checkout |
-| `GET /bookings/{bookingId}` | Demo only | Trips and cancellation |
-| `POST /bookings/{bookingId}/cancellation-requests` | Demo only | Trips and cancellation |
-| `GET /payments/{paymentId}` | Demo only | Payment and settlement |
-| `POST /webhooks/payments/stripe` | Demo only | Payment and settlement |
+| `POST /booking-quotes` | Demo only | Quote and checkout · Vinh [#83](https://github.com/ISYS3462-Squad10HN/customer/issues/83) · Nam [#89](https://github.com/ISYS3462-Squad10HN/customer/issues/89) handoff |
+| `GET /bookings` | Demo only | Trips and cancellation · Vinh [#93](https://github.com/ISYS3462-Squad10HN/customer/issues/93) · Hùng [#99](https://github.com/ISYS3462-Squad10HN/customer/issues/99) |
+| `POST /bookings` | Demo only | Quote and checkout · Vinh [#96](https://github.com/ISYS3462-Squad10HN/customer/issues/96), [#174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) |
+| `GET /bookings/{bookingId}` | Demo only | Trips and cancellation · Vinh [#93](https://github.com/ISYS3462-Squad10HN/customer/issues/93) · Hùng [#99](https://github.com/ISYS3462-Squad10HN/customer/issues/99) |
+| `POST /bookings/{bookingId}/cancellation-requests` | Demo only | Trips and cancellation · Vinh [#93](https://github.com/ISYS3462-Squad10HN/customer/issues/93), [#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78) · Hùng [#86](https://github.com/ISYS3462-Squad10HN/customer/issues/86) |
+| `GET /payments/{paymentId}` | Demo only | Payment and settlement · Vinh [#96](https://github.com/ISYS3462-Squad10HN/customer/issues/96), [#80](https://github.com/ISYS3462-Squad10HN/customer/issues/80) |
+| `POST /webhooks/payments/stripe` | Demo only | Payment and settlement · Vinh [#90](https://github.com/ISYS3462-Squad10HN/customer/issues/90), [#96](https://github.com/ISYS3462-Squad10HN/customer/issues/96) |
 | `GET /notifications` | Notification, gated | Event exchange and Inbox |
 | `GET /notifications/stream` | Notification, gated | Event exchange and Inbox |
+
+### What changes on the branches?
+
+On 21 December, 41 remote branch tips included all 23 open Customer PRs. Only [#279 at 1ce3430](https://github.com/ISYS3462-Squad10HN/customer/pull/279) added any of the 18 absent mappings. Both password reset operations require the Identity sign-in flag. Resolve the main conflict and verify the browser in #280. Under API #42 only PASSWORD_NOT_CHANGED permits a retry with the same link after 503. SSO is an Ultimo requirement. Password reset is a separate product decision.
+
+The remaining 16 have no controller on those tips. For event lists, Standard and expired customers receive 200 with eventId and isLocked only. Test a denied detail read separately. Keep favourites and dispatch eligibility separate from list access. Review feedback options and public ratings cannot serve the five private review operations. Verify ownership, archive exclusion, JSON size refusal before writes and the reader migration.
+
+[Commerce #283](https://github.com/ISYS3462-Squad10HN/customer/pull/283) through [#295](https://github.com/ISYS3462-Squad10HN/customer/pull/295) and [#309 at 70a23ae](https://github.com/ISYS3462-Squad10HN/customer/pull/309) retain commerce-demo on all nine contract handlers. #293 adds session checks within that profile. Verify the service and gateway together without fixture credentials or demo helpers before enabling checkout. Keep the PP quote, signed capture, PP reservation decision, escrow release and cancellation outcome distinct. PMS stays with the original owner.
+
+For #89 and #83, [the agreed public ID mapping](https://github.com/ISYS3462-Squad10HN/api-contract/blob/77f6065/API%20contracts/local-search-id-proposal.md) applies to local listings. PP maps a legacy key permanently before sending it. Keep valid public UUIDs unchanged. A generic Kafka example with a prefix does not authorize Customer to convert IDs. The first quote uses the provider, room, market, dates, room count and party. Keep branchId in browser navigation pending a versioned agreement. Verify a seeded and an existing listing with the actual partner.
+
+**Customer proposal for #96 and #174.** The browser still uses GET /demo/recover by quote ID after reload. For an existing booking or payment, read its authenticated ID. If the response was lost before IDs arrived, recover the original customer-scoped attempt under the POST /bookings replay rules. Never persist card tokens to reconstruct a request. If safe replay is impossible, keep payment pending and agree a read-only recovery operation before enabling that path. Test a lost acknowledgement across reload and a different signed-in customer. Expect one attempt and no cross-account information.
+
+[#290](https://github.com/ISYS3462-Squad10HN/customer/pull/290) adds four demo-profile calls outside API 77f6065. Keep them internal to the rehearsal until the Customer browser and Commerce owners agree a versioned interface. These calls do not increase the contract count.
+
+| Proposed boundary | Positive and negative checks before adoption |
+| --- | --- |
+| GET /payments/config | Expose only a sandbox publishable key or an unavailable result. Keep the form disabled without usable configuration. |
+| POST /payments/{id}/card | Accept a one-use confirmation token for the owned Premium attempt. Take amount and currency from storage. An uncertain charge must not start another capture. |
+| GET /payments/{id}/next-action | Only the owner may resume the bank challenge. Never expose another customer’s payment or cache the response. |
+| POST /payments/{id}/verify | Reconcile the original processor attempt. Neither browser success nor lookup grants Premium. Test replay of the verified signed webhook. |
 
 ## Kafka and PMS
 
