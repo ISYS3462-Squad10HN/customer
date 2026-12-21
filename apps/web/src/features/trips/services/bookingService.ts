@@ -194,10 +194,20 @@ export function createBookingService(get: AuthenticatedGet): BookingService {
         )
       )
         throw new BookingReadError('invalid');
-      return {
-        items: page.items.map(decodeBooking),
+      const bookings: BookingPage = {
+        items: [],
         nextCursor: page.nextCursor,
       };
+      for (const item of page.items) {
+        try {
+          bookings.items.push(decodeBooking(item));
+        } catch (error) {
+          if (!(error instanceof BookingReadError) || error.kind !== 'invalid')
+            throw error;
+          bookings.partial = true;
+        }
+      }
+      return bookings;
     },
     async detail(bookingId, signal) {
       if (!id(bookingId)) throw new BookingReadError('invalid');
