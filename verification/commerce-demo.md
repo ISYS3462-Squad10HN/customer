@@ -70,6 +70,10 @@ The default Commerce networks are internal. Include the optional overlay below t
 
 To receive Stripe's own webhooks, run `stripe listen --events payment_intent.succeeded --forward-to localhost:8080/api/webhooks/payments/stripe` and set `COMMERCE_WEBHOOK_SECRET` to the `whsec_…` value it prints. That value is an endpoint signing secret, not the account key. With the test key exported and `RUN_STRIPE_SANDBOX=true` set explicitly, `mvn -B -ntp -pl services/commerce-service -Dtest=StripeSandboxTest test` checks capture, decline, completion, refund and idempotency against the sandbox; normal builds skip it.
 
+## Premium payment confirmation
+
+Premium requires a [signed payment success event](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-portal.openapi.yaml#L563-L591). For Premium with hosted fields, the webhook listener is required. Start it first, set the matching endpoint secret and recreate Commerce with that configuration before accepting any card. A successful browser check keeps the original payment pending until Commerce verifies the event. If delivery fails, redeliver the original event through the configured test endpoint and check membership status. Never start a replacement charge for that attempt. The local simulator sends a signed synthetic event.
+
 ## Start and stop
 
 For a new checkout only, generate unique local credentials. Keep the ignored file for subsequent restarts. The signing value below is for synthetic events only. Never put a Stripe account key here; for real Stripe webhooks see Stripe test mode above.
