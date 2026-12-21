@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import stat
 import subprocess
@@ -17,6 +18,8 @@ from urllib.parse import quote
 REPO = "ISYS3462-Squad10HN/customer"
 REPO_ID = 1464521760
 WORKFLOW = ".github/workflows/release.yml"
+CANDIDATE_WORKFLOW = ".github/workflows/production-candidate.yml"
+CANDIDATE_EVENTS = {"push", "workflow_run", "workflow_dispatch", "schedule"}
 ROLES = {
     "service-registry": ("infra",),
     "api-gateway": ("infra",),
@@ -174,7 +177,53 @@ def latest_release_tags(releases):
     return [latest[component][1] for component in ROLES if component in latest]
 
 
-def latest_release_runs():
+def candidate_policy_id():
+    root = Path(__file__).resolve().parents[2]
+    policy = hashlib.sha256()
+    for path in (CANDIDATE_WORKFLOW, "scripts/release/verify-bootstrap-set.py",
+                 "scripts/release/verify-image.sh"):
+        policy.update(hashlib.sha256((root / path).read_bytes()).digest())
+    return policy.hexdigest()
+
+
+def candidate_artifact_name(run, policy):
+    if not (valid_id(run.get("id")) and valid_id(run.get("run_attempt"))):
+        return None
+    return f"service-candidate-{run['id']}-{run['run_attempt']}-{policy}"
+
+
+def candidate_evidence_current(name, now):
+    # A name match alone is not evidence: other workflows can upload same-named artifacts.
+    records = api("actions/artifacts?name=" + quote(name, safe="") + "&per_page=20",
+                  "candidate evidence lookup")
+    for artifact in records["artifacts"]:
+        origin = artifact.get("workflow_run") or {}
+        if (artifact.get("name") != name or artifact.get("expired") is not False
+                or origin.get("repository_id") != REPO_ID
+                or origin.get("head_repository_id") != REPO_ID
+                or origin.get("head_branch") != "main" or not matches(SHA, origin.get("head_sha"))
+                or not valid_id(origin.get("id"))):
+            continue
+        try:
+            expiry = dt.datetime.fromisoformat(artifact["expires_at"].replace("Z", "+00:00"))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if expiry.tzinfo is None or expiry <= now + dt.timedelta(days=1):
+            continue
+        run = api(f"actions/runs/{origin['id']}", "candidate evidence producer")
+        if (run.get("id") == origin["id"] and run.get("path") == CANDIDATE_WORKFLOW
+                and run.get("head_branch") == "main" and run.get("head_sha") == origin.get("head_sha")
+                and (run.get("repository") or {}).get("id") == REPO_ID
+                and (run.get("head_repository") or {}).get("id") == REPO_ID
+                and run.get("status") == "completed" and run.get("conclusion") == "success"
+                and run.get("event") in CANDIDATE_EVENTS):
+            return True
+    return False
+
+
+def latest_release_runs(*, only_missing=False):
+    policy = candidate_policy_id() if only_missing else None
+    now = dt.datetime.now(dt.timezone.utc)
     pages = decode(gh("api", "--hostname", "github.com", "--method", "GET",
                       "--paginate", "--slurp", "repos/" + REPO + "/releases?per_page=100",
                       purpose="published release search"))
@@ -185,7 +234,9 @@ def latest_release_runs():
         for run in runs["workflow_runs"]:
             if (run.get("head_branch") == tag and run.get("conclusion") == "success"
                     and run.get("status") == "completed" and valid_id(run.get("id"))):
-                selected.append(run["id"])
+                name = candidate_artifact_name(run, policy)
+                if not only_missing or not name or not candidate_evidence_current(name, now):
+                    selected.append(run["id"])
     return selected
 
 
@@ -246,10 +297,21 @@ def main():
     source.add_argument("reviewed_policy", nargs="?", help="Trusted local policy file, regular and mode 0600")
     source.add_argument("--service-run", type=int, help="Verify one candidate without granting apply rights")
     source.add_argument("--latest-runs", action="store_true", help="Select successful latest stable service release runs")
+    source.add_argument("--scheduled-runs", action="store_true", help="Select latest stable runs missing current evidence")
+    source.add_argument("--candidate-artifact-name", type=int, help="Name evidence for this release attempt and verifier policy")
     args = parser.parse_args()
     try:
-        if args.latest_runs:
-            print(json.dumps(latest_release_runs(), separators=(",", ":")))
+        if args.latest_runs or args.scheduled_runs:
+            print(json.dumps(latest_release_runs(only_missing=args.scheduled_runs), separators=(",", ":")))
+            return 0
+        if args.candidate_artifact_name is not None:
+            run_id = args.candidate_artifact_name
+            require(valid_id(run_id), "invalid run ID")
+            run = api(f"actions/runs/{run_id}", "release attempt lookup")
+            name = candidate_artifact_name(run, candidate_policy_id())
+            require(name and run.get("id") == run_id and run.get("status") == "completed"
+                    and run.get("conclusion") == "success", "release attempt is not successful")
+            print(name)
             return 0
         if args.service_run is not None:
             record = service_candidate(args.service_run)

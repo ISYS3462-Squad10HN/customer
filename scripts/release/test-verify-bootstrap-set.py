@@ -139,13 +139,13 @@ class EntryPointTests(unittest.TestCase):
             size_in_bytes=len(raw), digest="sha256:" + hashlib.sha256(raw).hexdigest()
         )
 
-    def run_cli(self, mode=0o600, run=None):
+    def run_cli(self, mode=0o600, run=None, flags=None):
         for path, data in (
             (self.policy_file, self.policy), (self.api_file, self.api), (self.provenance_file, self.provenance)
         ):
             path.write_text(json.dumps(data))
         self.policy_file.chmod(mode)
-        args = [str(self.policy_file)] if run is None else ["--service-run", str(run)]
+        args = flags if flags is not None else ([str(self.policy_file)] if run is None else ["--service-run", str(run)])
         return subprocess.run(
             [sys.executable, str(SELECTOR), *args], env=self.env, text=True,
             stdin=subprocess.DEVNULL, capture_output=True, timeout=120
@@ -189,6 +189,60 @@ class EntryPointTests(unittest.TestCase):
             self.assertEqual(receipt["record"]["component"], component)
             self.assertEqual(receipt["record"]["commit"], SHA)
         self.assertEqual(len(self.trace.read_text().splitlines()), 2)
+
+    def test_scheduled_reuses_only_fresh_same_attempt_main_evidence(self):
+        helpers = runpy.run_path(str(SELECTOR))
+        policy = helpers["candidate_policy_id"]()
+        release = self.api[self.key("releases/tags/web%2Fv0.0.2")]
+        self.api[self.key("releases?per_page=100")] = [[release]]
+        source = self.api[self.key("actions/runs/19")]
+        source["run_attempt"] = 2
+        self.api[self.key("actions/workflows/release.yml/runs?event=release&branch=web%2Fv0.0.2&per_page=1")] = {
+            "workflow_runs": [source]}
+        name = f"service-candidate-19-2-{policy}"
+        key = self.key(f"actions/artifacts?name={name}&per_page=20")
+        artifact = {
+            "name": name, "expired": False,
+            "expires_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7)).isoformat(),
+            "workflow_run": {"id": 302, "head_sha": SHA, "head_branch": "main",
+                             "repository_id": REPO_ID, "head_repository_id": REPO_ID}}
+        producer = {
+            "id": 302, "path": ".github/workflows/production-candidate.yml",
+            "head_branch": "main", "head_sha": SHA, "event": "schedule",
+            "status": "completed", "conclusion": "success",
+            "repository": {"id": REPO_ID}, "head_repository": {"id": REPO_ID}}
+        self.api[key] = {"artifacts": [artifact]}
+        self.api[self.key("actions/runs/302")] = producer
+
+        def selected(flag="--scheduled-runs"):
+            result = self.run_cli(flags=[flag])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        result = self.run_cli(flags=["--candidate-artifact-name", "19"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), name)
+        self.assertEqual(selected(), [])
+        self.assertEqual(selected("--latest-runs"), [19])  # Explicit repair always rechecks.
+        for obj, field, unsafe in (
+            (artifact, "name", f"service-candidate-19-1-{policy}"),
+            (artifact, "expired", True),
+            (artifact, "expires_at", (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=12)).isoformat()),
+            (artifact["workflow_run"], "head_repository_id", 99),
+            (artifact["workflow_run"], "head_sha", None),
+            (producer, "path", ".github/workflows/other.yml"),
+            (producer, "event", "pull_request"),
+            (producer, "head_branch", "feature"),
+            (producer, "conclusion", "failure"),
+        ):
+            with self.subTest(field=field, unsafe=unsafe):
+                original = obj[field]
+                obj[field] = unsafe
+                self.assertEqual(selected(), [19])
+                obj[field] = original
+        source["run_attempt"] = 3
+        self.api[self.key(f"actions/artifacts?name=service-candidate-19-3-{policy}&per_page=20")] = {"artifacts": []}
+        self.assertEqual(selected(), [19])
 
     def test_ambiguous_service_artifact(self):
         self.api[self.key("actions/runs/19/artifacts?per_page=100")] = {

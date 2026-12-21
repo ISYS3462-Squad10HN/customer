@@ -20,6 +20,13 @@ merges to main, every six hours, and on manual dispatch. It selects the highest
 stable semantic version separately for each component. If that tag has no
 successful latest release run, it waits for a later check and does not select an
 older tag. Each candidate is independently verified against its matching run.
+Scheduled catch-up skips a release attempt only when the same-repository main
+candidate workflow already completed successfully and has more than a day of
+evidence retention left for the same verifier policy. The artifact name binds
+the release run, its attempt and a fingerprint of the workflow and verifier
+files. A matching name from another workflow does not qualify. A partial
+workflow failure may repeat otherwise successful jobs. Manual dispatch can
+always recheck; a cache hit is never deployment authorization.
 
 ## Boundary and procedure
 
