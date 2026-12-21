@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ErrorState, LoadingState } from '../../shared/ui/StateView';
 import { api } from './commerceService';
 import { mountCard, type Card } from './stripeCard';
 
@@ -45,17 +46,39 @@ export function usePaymentConfig(): PaymentConfig {
 export function PaymentOptionsStatus({ config }: { config: PaymentConfig }) {
   if (config.failed)
     return (
-      <p role="alert">
-        Payment options didn’t load. Retry before taking any other payment
-        action.{' '}
-        <button type="button" className="rs-button" onClick={config.retry}>
-          Retry payment options
-        </button>
-      </p>
+      <ErrorState
+        title="Payment options didn’t load."
+        action={
+          <button type="button" className="rs-button" onClick={config.retry}>
+            Retry payment options
+          </button>
+        }
+      >
+        Retry before taking any other payment action.
+      </ErrorState>
     );
   if (config.key === undefined)
-    return <p role="status">Loading payment options…</p>;
+    return <LoadingState label="Loading payment options…" rows={2} />;
   return null;
+}
+
+export function PaymentLabel({
+  label,
+  paying,
+}: {
+  label: string;
+  paying: boolean;
+}) {
+  return (
+    <span className="rs-morph purchase-morph">
+      <span aria-hidden={paying} data-label={label}>
+        {!paying && label}
+      </span>
+      <span aria-hidden={!paying} data-label="Paying…">
+        {paying && 'Paying…'}
+      </span>
+    </span>
+  );
 }
 
 export function CardForm({
@@ -94,7 +117,9 @@ export function CardForm({
     <fieldset className="card-form" aria-busy={state === 'loading'}>
       <legend>Card details</legend>
       <div ref={field} hidden={state === 'failed'} />
-      {state === 'loading' && <p role="status">Loading secure card form…</p>}
+      {state === 'loading' && (
+        <LoadingState label="Loading secure card form…" rows={2} />
+      )}
       {state === 'failed' && (
         <p role="alert">
           The secure card form didn’t load. Nothing has been charged.{' '}

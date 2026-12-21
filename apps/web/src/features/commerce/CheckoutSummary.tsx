@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { useCountUp } from '../../shared/headless/useCountUp';
 import { TravelIcon } from '../../shared/ui/TravelGraphics';
 import {
   countryName,
@@ -146,6 +147,7 @@ export function PriceSummary({
 }) {
   const { currency, amountMinor, discountAmountMinor } = quote;
   const beforeDiscount = amountMinor + discountAmountMinor;
+  const displayedTotal = useCountUp(amountMinor);
   return (
     <section className="checkout-price" aria-label="Price summary">
       <h2 tabIndex={-1} ref={heading}>
@@ -176,7 +178,14 @@ export function PriceSummary({
         )}
         <div>
           <dt>Total</dt>
-          <dd>{formatBookingMoney(currency, amountMinor)}</dd>
+          <dd className="rs-digits">
+            <span aria-hidden="true">
+              {formatBookingMoney(currency, displayedTotal)}
+            </span>
+            <span className="rs-visually-hidden">
+              {formatBookingMoney(currency, amountMinor)}
+            </span>
+          </dd>
         </div>
       </dl>
       {children}

@@ -1,6 +1,11 @@
 import { useRef } from 'react';
 import { useMembershipTime } from './useMembershipTime';
 import { useOnline } from '../../shared/headless/useOnline';
+import {
+  LoadingState,
+  OfflineState,
+  SuccessState,
+} from '../../shared/ui/StateView';
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 import type { CheckoutState } from './premiumCheckout';
@@ -129,17 +134,20 @@ export function PremiumMembership({
                 </div>
               </dl>
             )}
-            <p>
-              {membership.allowsEvents
-                ? 'Regional events are available.'
-                : 'Regional events require active Premium.'}
-            </p>
+            {membership.allowsEvents ? (
+              <SuccessState title="Premium is active">
+                Regional events are available.
+              </SuccessState>
+            ) : (
+              <p>Regional events require active Premium.</p>
+            )}
           </>
+        ) : account.status === 'loading' ? (
+          <LoadingState label="Checking membership…" />
         ) : (
-          <p role={account.status === 'loading' ? undefined : 'alert'}>
-            {account.status === 'loading'
-              ? 'Checking membership…'
-              : 'We couldn’t load your membership. Use Check membership status to try again.'}
+          <p role="alert">
+            We couldn’t load your membership. Use Check membership status to try
+            again.
           </p>
         )}
       </div>
@@ -180,9 +188,9 @@ export function PremiumMembership({
         </button>
       </div>
       {!online && (
-        <p className="premium-membership__feedback" role="status">
-          You’re offline. Reconnect to buy Premium or check your membership.
-        </p>
+        <OfflineState>
+          Reconnect to buy Premium or check your membership.
+        </OfflineState>
       )}
       <p className="premium-membership__feedback" role="status">
         {paymentFailed ? '' : paymentMessage}

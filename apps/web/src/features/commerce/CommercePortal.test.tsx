@@ -1081,7 +1081,16 @@ test('one-page checkout shows stay, quoted savings and payment in reading order 
   expect(page.textContent).toContain('Payment does not guarantee confirmation');
   expect(page.textContent).not.toContain('guest-a');
   expect(page.querySelector('input:not([type=checkbox])')).toBeNull();
-  expect(button('Pay').textContent).toMatch(/Pay USD\s259\.50/);
+  const pay = button('Pay');
+  expect(pay.textContent).toMatch(/Pay USD\s259\.50/);
+  expect(
+    pay.closest('.rs-book-bar')?.querySelector('.rs-figure__value')
+      ?.textContent,
+  ).toContain('259.50');
+  expect(pay.querySelector('.rs-morph')).not.toBeNull();
+  expect(
+    document.getElementById(pay.getAttribute('aria-describedby')!)?.textContent,
+  ).toContain('Accept the total');
   expect(button('Simulate price change').closest('details')?.open).toBe(false);
   expect(calls('bookings')).toHaveLength(0);
 });
@@ -1119,6 +1128,49 @@ test('paying before accepting the total says what is missing and sends nothing',
   );
   await accept();
   expect(host.textContent).not.toContain('Tick the box to accept the total');
+});
+
+test('checkout shows a skeleton while the quote is loading and an actionable empty state without a selection', async () => {
+  await mount('/checkout');
+  const empty = host.querySelector('.rs-state--empty');
+  expect(empty?.querySelector('a')?.getAttribute('href')).toBe('/search');
+  let finish!: (response: Response) => void;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation((url, init) =>
+    url === '/api/booking-quotes'
+      ? new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+      : base(url, init),
+  );
+  await mount(checkout);
+  expect(host.querySelector('.rs-skeleton')?.textContent).toContain(
+    'Checking availability and price',
+  );
+  await act(async () => finish(json(quote)));
+  expect(button('Pay')).toBeDefined();
+});
+
+test('the same pay button shows progress while the booking response is unresolved', async () => {
+  let finish!: (response: Response) => void;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation((url, init) =>
+    url === '/api/bookings'
+      ? new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+      : base(url, init),
+  );
+  await mount(checkout);
+  await accept();
+  const pay = button('Pay');
+  await click('Pay');
+  expect(button('Paying…')).toBe(pay);
+  expect(pay.getAttribute('aria-disabled')).toBe('true');
+  expect(host.querySelector('.rs-state--success')).toBeNull();
+  await act(async () => finish(json(receipt, 202)));
+  expect(calls('bookings')).toHaveLength(1);
+  expect(location.pathname).toBe('/trips/' + bookingId);
 });
 
 test('checkout opened offline explains the missing price and loads it after reconnecting', async () => {
