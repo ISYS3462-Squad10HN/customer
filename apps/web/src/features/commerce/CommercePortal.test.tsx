@@ -398,6 +398,47 @@ test('a signed-out stay returns through the shell and only its explicitly accept
   expect(host.textContent).toContain('Awaiting provider approval');
 });
 
+test.each([false, true])(
+  'the replacement total matches Pay immediately and still requires acceptance (reduced motion: %s)',
+  async (reducedMotion) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
+    await mount(checkout);
+    await accept();
+    const replacement = crypto.randomUUID();
+    request.mockResolvedValueOnce(
+      json({ ...quote, quoteId: replacement, amountMinor: 27450 }),
+    );
+    await click('Simulate price change');
+
+    // Do not advance timers: no in-between amount should appear after repricing.
+    const summaryTotal = host.querySelector('.checkout-price dd.rs-digits')!;
+    const visibleTotal =
+      summaryTotal.querySelector('[aria-hidden="true"]')?.textContent ??
+      summaryTotal.textContent;
+    const stickyTotal = host.querySelector('.checkout-submit strong')!;
+    expect(visibleTotal).toMatch(/^USD\s274\.50$/);
+    expect(visibleTotal).toBe(stickyTotal.textContent);
+    expect(button('Pay').textContent).toBe('Pay ' + visibleTotal);
+    expect(
+      host.querySelector<HTMLInputElement>('[type=checkbox]')?.checked,
+    ).toBe(false);
+    expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+
+    await click('Pay');
+    expect(calls('bookings')).toHaveLength(0);
+    await accept();
+    await act(async () => {
+      const pay = button('Pay');
+      pay.click();
+      pay.click();
+    });
+    expect(calls('bookings')).toHaveLength(1);
+    expect(JSON.parse(String(calls('bookings')[0]!.body)).acceptedQuoteId).toBe(
+      replacement,
+    );
+  },
+);
+
 test.each(['same-page retry', 'reload'])(
   'a lost quote refresh replays the exact request on %s and requires new acceptance',
   async (recovery) => {
