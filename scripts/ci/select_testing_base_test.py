@@ -8,6 +8,18 @@ from select_testing_base import choose_base, documentation_only, get_proof
 from testing_poll import Refused
 
 
+class WorkflowConcurrency(unittest.TestCase):
+    def test_main_validation_groups_by_event_and_revision_before_classification(self):
+        path = Path(__file__).resolve().parents[2] / ".github/workflows/main-validation.yml"
+        workflow = path.read_text(encoding="utf-8")
+        # Inspect the actual top-level scheduler key, not a job or an example.
+        group = workflow.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
+        self.assertIn(
+            "  group: customer-main-validation-${{ github.event_name }}-${{ github.sha }}",
+            group.splitlines(),
+        )
+
+
 class Routing(unittest.TestCase):
     def setUp(self):
         self.origin = os.getcwd()

@@ -126,10 +126,13 @@ class PollTests(unittest.TestCase):
         self.assertEqual((self.current, self.received, self.api.requests), (B, [], []))
 
     def test_runtime_after_docs_includes_unshipped_ancestor(self):
-        self.api.add(B, A, COMMERCE, 10)
+        self.api.tip = B
+        self.api.add(B, A, COMMERCE, 10, status="in_progress", conclusion=None)
+        runtime = self.api.runs(ID, B)[0]
         self.api.add(C, B, 0, 11)
         self.api.add(D, B, WEB, 12)
         jobs = self.api.jobs
+        sign = Mock()
 
         def attempt_jobs(run):
             if run["head_sha"] == C:
@@ -137,8 +140,17 @@ class PollTests(unittest.TestCase):
             return [self.docs_jobs("skipped")[0], *jobs(run)]
 
         with patch.object(self.api, "jobs", attempt_jobs):
-            with self.assertRaises(Pending):
-                self.poll()
+            def check_wait(message):
+                with self.assertRaisesRegex(Pending, message):
+                    poll(self.api, ID, self.transport, self.path, self.path / "key", sign)
+                sign.assert_not_called()
+                self.assertEqual((self.current, self.received, self.api.requests), (A, [], []))
+
+            check_wait("not green")
+            self.api.tip = C
+            check_wait("documentation-only")
+            runtime.update(status="completed", conclusion="success")
+            check_wait("documentation-only")  # Green B cannot deploy as stale head.
             self.api.tip = D
             self.assertIn("(2 changed", self.poll())
         self.assertEqual(self.api.requests, [("commerce-service", B), ("web", D)])
@@ -176,7 +188,7 @@ class PollTests(unittest.TestCase):
         self.assertEqual((result["revision"], result["base_revision"]), (C, A))
         self.assertEqual(result["images"]["commerce-service"]["source_revision"], B)
 
-    def test_docs_revision_no_archive(self):
+    def test_zero_mask_runtime_proof_needs_no_archive(self):
         self.api.add(C, A, 0, 10)
         self.assertIn("(0 changed", self.poll())
         self.assertEqual(self.received[0]["images"], {})
