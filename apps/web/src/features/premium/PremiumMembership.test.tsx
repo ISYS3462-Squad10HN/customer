@@ -145,6 +145,7 @@ test.each(['loading', 'unavailable'] as const)(
         : 'We couldn’t load your membership',
     );
     expect(markup).toContain('type="button" disabled="">Buy Premium</button>');
+    if (status === 'loading') expect(markup).toContain('rs-skeleton');
   },
 );
 
@@ -154,6 +155,8 @@ test('shows an active Premium period after a confirmed membership read', () => {
     checkout: 'pending',
   });
 
+  expect(markup).toContain('rs-state--success');
+  expect(markup).toContain('rs-pulse');
   expect(markup).toContain('Premium valid until');
   expect(markup).toContain('UTC');
   expect(markup).toContain('Regional events are available.');

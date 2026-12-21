@@ -7,6 +7,7 @@ import { membershipView, type Membership } from '../premium/membership';
 import {
   CardForm,
   PaymentOptionsStatus,
+  PaymentLabel,
   finishCardPayment,
   usePaymentConfig,
 } from './CardForm';
@@ -245,14 +246,32 @@ function PremiumPurchase({
             currency="USD"
             onCard={setCard}
           />
-          <button
-            className="rs-button rs-button--primary"
-            type="button"
-            aria-disabled={!card || busy || !online}
-            onClick={payByCard}
-          >
-            Pay USD 100
-          </button>
+          <div className="checkout-submit rs-book-bar">
+            <span className="rs-figure rs-digits" aria-hidden="true">
+              <span className="rs-figure__label">Annual total</span>
+              <strong className="rs-figure__value">USD 100</strong>
+            </span>
+            <button
+              className="rs-button rs-button--primary"
+              type="button"
+              aria-disabled={!card || busy || !online}
+              aria-describedby={
+                !card || busy || !online ? 'premium-payment-block' : undefined
+              }
+              onClick={payByCard}
+            >
+              <PaymentLabel label="Pay USD 100" paying={busy} />
+            </button>
+          </div>
+          {(!card || busy || !online) && (
+            <p id="premium-payment-block" role="status">
+              {!online
+                ? 'Reconnect before paying.'
+                : busy
+                  ? 'Checking your payment…'
+                  : 'Wait for the secure card form or retry if it did not load.'}
+            </p>
+          )}
         </div>
       )}
       {verified && isId(order) && publishableKey === null && (
