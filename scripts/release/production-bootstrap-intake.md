@@ -73,3 +73,21 @@ archived JSON checksum and exact pins; then hosted OCI attestation identity.
 Run `python3 scripts/release/test-verify-bootstrap-set.py -v` to exercise the
 command end to end with a fake GitHub CLI. The mocks do not assert live OCI,
 GitHub permission, package availability, guest routing, or deployment.
+
+## Isolated targets
+
+Install the reviewed verify-image.sh alongside both deployment scripts. On
+isolated guests, provision production-trust/roots.jsonl separately from the
+release channel using the trusted output of gh attestation trusted-root.
+Refresh the trust file independently as signing keys rotate. The deployment
+root, production-trust and production-evidence must be operator-owned mode
+0700 directories. Use mode 0600 for the files.
+
+Stage the exact registry manifest bytes and GitHub attestation bundles as
+production-evidence/HASH.manifest and production-evidence/HASH.jsonl where
+HASH is the 64-character digest without the algorithm prefix. Stage the
+matching image in Docker separately before applying. No registry token is
+needed on the guest. The verifier checks the manifest hash, hosted signer,
+source revision, tag and signed package name. When production-trust exists,
+invalid or missing evidence stops the deployment without online fallback.
+Guests without that directory retain the existing online verification path.
