@@ -18,6 +18,62 @@ import org.junit.jupiter.api.Test;
 
 class SearchProvidersTest {
   @Test
+  void fullTextPreservesProviderPagesAndRejectsOldReaders() {
+    var request =
+        SearchQueryMapper.map(
+            "Tokyo",
+            "JP",
+            "JP-TYO",
+            "Single Bed Free WiFi Homestay",
+            null,
+            List.of("SINGLE_TWIN_BED"),
+            List.of("FREE_WIFI"),
+            1);
+    var first =
+        new SearchProviders.Page(
+            List.of(
+                new Match(
+                    FixtureDiscoveryApplication.ELIGIBLE_ID,
+                    "A",
+                    Category.HOMESTAY,
+                    "Tokyo",
+                    "JP",
+                    "JP-TYO",
+                    java.util.Set.of(RoomType.SINGLE_TWIN_BED),
+                    java.util.Set.of(Amenity.FREE_WIFI),
+                    SearchProviders.StockBasis.CATALOGUE,
+                    1,
+                    java.math.BigDecimal.TEN)),
+            "opaque");
+    assertThat(
+            SearchProviders.searchFullText(
+                request,
+                q -> {
+                  assertThat(q).isEqualTo(request);
+                  return new SearchProviders.RankedReply("FULL_TEXT_V1", first);
+                }))
+        .isEqualTo(first);
+    var empty = new SearchProviders.Page(List.of(), null);
+    assertThat(
+            SearchProviders.searchFullText(
+                request, q -> new SearchProviders.RankedReply("FULL_TEXT_V1", empty)))
+        .isEqualTo(empty);
+    assertThatThrownBy(
+            () ->
+                SearchProviders.searchFullText(
+                    request, q -> new SearchProviders.RankedReply("EXACT", first)))
+        .isInstanceOf(SourceUnavailable.class);
+    assertThatThrownBy(
+            () ->
+                SearchProviders.searchFullText(
+                    request,
+                    q -> {
+                      throw new TimeoutException();
+                    }))
+        .isInstanceOf(SourceUnavailable.class);
+  }
+
+  @Test
   void mapsTypedFiltersAndReturnsExactMatchBeforePageLimit() {
     Query query = query("  TOKyo  ");
     assertThat(query.providerName()).isEqualTo("TOKyo");

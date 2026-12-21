@@ -19,10 +19,7 @@ public class BookingCancellationService {
   private final CommerceOutbox outbox;
 
   public BookingCancellationService(
-      JdbcTemplate jdbc,
-      TransactionTemplate tx,
-      CommerceStore repository,
-      CommerceOutbox outbox) {
+      JdbcTemplate jdbc, TransactionTemplate tx, CommerceStore repository, CommerceOutbox outbox) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.repository = repository;

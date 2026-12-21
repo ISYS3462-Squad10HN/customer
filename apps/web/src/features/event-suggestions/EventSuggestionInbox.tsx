@@ -20,6 +20,7 @@ type SuggestedProvider = {
 
 // Browser notification fields used by this view. Event details are optional in the shared inbox schema.
 export type InboxNotification = {
+  createdAt?: string;
   notificationId: string;
   read?: boolean;
   type: string;

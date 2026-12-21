@@ -1,3 +1,4 @@
+import { requestApi } from '../../shared/http';
 import { isRegistrationField } from './registrationRules';
 import type { FieldErrors, LocalRegistration } from './registrationRules';
 
@@ -11,9 +12,14 @@ export type ActivationOutcome =
   | { kind: 'activated' | 'malformed' | 'gone' | 'unavailable' | 'unknown' }
   | { kind: 'limited'; retryAfter?: number };
 
+export type ResendOutcome =
+  | { kind: 'accepted' | 'invalid' | 'unavailable' | 'unknown' }
+  | { kind: 'limited'; retryAfter?: number };
+
 export type RegistrationApi = {
   register: (input: LocalRegistration) => Promise<RegistrationOutcome>;
   activate: (token: string) => Promise<ActivationOutcome>;
+  resendActivation: (email: string) => Promise<ResendOutcome>;
 };
 
 type Json = Record<string, unknown>;
@@ -58,12 +64,16 @@ export function createRegistrationApi(
   // Undefined means no answer arrived, so the request may or may not have been processed.
   async function post(path: string, body: unknown) {
     try {
-      return await send(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      return await requestApi(
+        path,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+        send,
+      );
     } catch {
       return undefined;
     }
@@ -101,6 +111,15 @@ export function createRegistrationApi(
       if (response.status === 200) return { kind: 'activated' };
       if (response.status === 400) return { kind: 'malformed' };
       if (response.status === 410) return { kind: 'gone' };
+      if (response.status === 429) return limited(response);
+      return { kind: 'unavailable' };
+    },
+
+    async resendActivation(email) {
+      const response = await post('/api/auth/activations/resend', { email });
+      if (!response || response.status === 504) return { kind: 'unknown' };
+      if (response.status === 202) return { kind: 'accepted' };
+      if (response.status === 400) return { kind: 'invalid' };
       if (response.status === 429) return limited(response);
       return { kind: 'unavailable' };
     },

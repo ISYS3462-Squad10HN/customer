@@ -19,7 +19,11 @@ function firstRead<T>(load: Loader<T> | undefined, scope: unknown): Request<T> {
   return { load, scope, attempt: 0 };
 }
 
-function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
+function useRead<T>(
+  load: Loader<T> | undefined,
+  scope: unknown,
+  retainOnError = false,
+) {
   const [stored, setRequest] = useState<Request<T>>(firstRead(load, scope));
   const [result, setResult] = useState<Result<T> | null>(null);
   // A new source must not resurrect a result from an earlier visit to that source.
@@ -38,15 +42,31 @@ function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
         const value = await loader(controller.signal);
         if (!controller.signal.aborted) setResult({ request, value });
       } catch (error) {
-        if (!controller.signal.aborted)
-          setResult({ request, error: errorKind(error) });
+        if (controller.signal.aborted) return;
+        const kind = errorKind(error);
+        setResult((previous) => ({
+          request,
+          error: kind,
+          value:
+            retainOnError &&
+            request.attempt > 0 &&
+            (kind === 'invalid' || kind === 'unavailable') &&
+            previous &&
+            previous.request.load === request.load &&
+            previous.request.scope === request.scope
+              ? previous.value
+              : undefined,
+        }));
       }
     })();
     return () => controller.abort();
-  }, [request]);
+  }, [request, retainOnError]);
   const current = result?.request === request ? result : null;
   return {
-    value: current?.value,
+    value: current?.error ? undefined : current?.value,
+    ...(current?.error && current.value !== undefined
+      ? { retainedValue: current.value }
+      : {}),
     error: current?.error,
     loading: Boolean(load) && current === null,
     retry: () =>
@@ -59,7 +79,7 @@ function useRead<T>(load: Loader<T> | undefined, scope: unknown = load) {
 export function useBookingRead(
   load: (signal: AbortSignal) => Promise<Booking>,
 ) {
-  return useRead(load);
+  return useRead(load, load, true);
 }
 
 export function useRecentOrders(service: BookingService) {
