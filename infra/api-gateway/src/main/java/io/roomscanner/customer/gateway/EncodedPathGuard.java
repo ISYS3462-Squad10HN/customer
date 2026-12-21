@@ -19,8 +19,7 @@ import reactor.core.publisher.Mono;
 @Component
 @Order(-1)
 final class EncodedPathGuard implements WebFilter {
-  private static final Pattern AMBIGUOUS =
-      Pattern.compile("%2e|%2f|%5c|;|\\\\|(^|/)\\.\\.?(/|$)");
+  private static final Pattern AMBIGUOUS = Pattern.compile("%2e|%2f|%5c|;|\\\\|(^|/)\\.\\.?(/|$)");
 
   @Override
   public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {

@@ -63,8 +63,7 @@ class IdentitySessionGatewayFilterFactoryTest {
         .containsExactly(CUSTOMER.toString());
     assertThat(forwarded.get().getHeaders().containsHeader(HttpHeaders.AUTHORIZATION)).isFalse();
     verify(redis)
-        .countExistingKeys(
-            List.of("identity:revoked:" + SESSION, "identity:revoked:" + TOKEN_ID));
+        .countExistingKeys(List.of("identity:revoked:" + SESSION, "identity:revoked:" + TOKEN_ID));
   }
 
   @Test
@@ -180,7 +179,8 @@ class IdentitySessionGatewayFilterFactoryTest {
 
   @Test
   void refusesMalformedAuthorizationHeaders() {
-    for (String value : List.of("Basic abc", "Bearer ", "Bearer a.b.c", "Bearer " + "x".repeat(20))) {
+    for (String value :
+        List.of("Basic abc", "Bearer ", "Bearer a.b.c", "Bearer " + "x".repeat(20))) {
       var exchange =
           exchange(
               MockServerHttpRequest.get("/api/bookings").header(HttpHeaders.AUTHORIZATION, value));
