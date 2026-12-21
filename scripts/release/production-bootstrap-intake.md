@@ -15,6 +15,12 @@ retains a candidate record for 14 days. It has no guest credentials.
 The candidate is evidence only. Never use it as a reviewed policy or a command
 to apply an image. Recheck the current tag and target baseline before promotion.
 
+The workflow also checks existing published tags when this configuration first
+merges to main, every six hours, and on manual dispatch. It selects the highest
+stable semantic version separately for each component. If that tag has no
+successful latest release run, it waits for a later check and does not select an
+older tag. Each candidate is independently verified against its matching run.
+
 ## Boundary and procedure
 
 1. On the trusted egress-side verifier, use Python 3.10+ and a GitHub CLI that

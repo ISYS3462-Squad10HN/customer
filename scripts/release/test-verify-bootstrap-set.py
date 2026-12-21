@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,20 @@ elif sys.argv[1:3] == ["attestation", "verify"]:
 else:
     sys.exit(1)
 """
+
+
+class LatestReleaseTests(unittest.TestCase):
+    def test_selects_highest_stable_version_independently(self):
+        select = runpy.run_path(str(SELECTOR))["latest_release_tags"]
+        def release(tag, **kwargs):
+            return dict(tag_name=tag, published_at="2026-12-20", draft=False,
+                        prerelease=False) | kwargs
+        self.assertEqual(select([
+            release("web/v1.9.0"), release("web/v1.10.0"),
+            release("web/v3.0.0", draft=True), release("web/v2.0.0", prerelease=True),
+            release("web/v4.0.0-rc.1"), release("other/v5.0.0"),
+            release("api-gateway/v1.0.1"), release("api-gateway/v1.1.0", published_at=None),
+        ]), ["api-gateway/v1.0.1", "web/v1.10.0"])
 
 
 class EntryPointTests(unittest.TestCase):

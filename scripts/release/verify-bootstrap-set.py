@@ -160,6 +160,35 @@ def service_candidate(run_id):
                                       "artifact_id": ids[0]}, commit, candidate=True)
 
 
+def latest_release_tags(releases):
+    latest = {}
+    for release in releases:
+        component, _, version = release["tag_name"].partition("/")
+        if (component not in ROLES or not matches(VERSION, version) or len(version) > 40
+                or release.get("draft") is not False or release.get("prerelease") is not False
+                or not release.get("published_at")):
+            continue
+        number = tuple(map(int, version[1:].split(".")))
+        if component not in latest or number > latest[component][0]:
+            latest[component] = (number, release["tag_name"])
+    return [latest[component][1] for component in ROLES if component in latest]
+
+
+def latest_release_runs():
+    pages = decode(gh("api", "--hostname", "github.com", "--method", "GET",
+                      "--paginate", "--slurp", "repos/" + REPO + "/releases?per_page=100",
+                      purpose="published release search"))
+    selected = []
+    for tag in latest_release_tags(release for page in pages for release in page):
+        runs = api("actions/workflows/release.yml/runs?event=release&branch="
+                   + quote(tag, safe="") + "&per_page=1", "latest release run lookup")
+        for run in runs["workflow_runs"]:
+            if (run.get("head_branch") == tag and run.get("conclusion") == "success"
+                    and run.get("status") == "completed" and valid_id(run.get("id"))):
+                selected.append(run["id"])
+    return selected
+
+
 def verify_release(component, approved, commit, *, candidate=False):
     version = approved["version"]
     tag = f"{component}/{version}"
@@ -216,8 +245,12 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("reviewed_policy", nargs="?", help="Trusted local policy file, regular and mode 0600")
     source.add_argument("--service-run", type=int, help="Verify one candidate without granting apply rights")
+    source.add_argument("--latest-runs", action="store_true", help="Select successful latest stable service release runs")
     args = parser.parse_args()
     try:
+        if args.latest_runs:
+            print(json.dumps(latest_release_runs(), separators=(",", ":")))
+            return 0
         if args.service_run is not None:
             record = service_candidate(args.service_run)
             print(json.dumps({"schema": 1, "kind": "service-release-candidate", "repository": REPO,
