@@ -557,14 +557,14 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     for (var unverified : new Instant[] {null, now.plusSeconds(1)}) {
       var event =
           new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000, unverified);
-      assertThatThrownBy(() -> payments.confirm(checkout.paymentId(), event))
+      assertThatThrownBy(() -> payments.confirmSignedWebhook(checkout.paymentId(), event))
           .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
       assertThat(service.active(customer)).isFalse();
       verifyNoInteractions(outbox);
     }
     var paid = new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000, now);
-    payments.confirm(checkout.paymentId(), paid);
-    payments.confirm(checkout.paymentId(), paid);
+    payments.confirmSignedWebhook(checkout.paymentId(), paid);
+    payments.confirmSignedWebhook(checkout.paymentId(), paid);
     assertThatThrownBy(() -> api.checkout(customer, key + "3", body))
         .isInstanceOf(CommerceError.class);
     assertThat(service.active(customer)).isTrue();

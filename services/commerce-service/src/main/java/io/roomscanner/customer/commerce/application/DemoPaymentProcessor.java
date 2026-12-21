@@ -7,8 +7,8 @@ import java.util.UUID;
 /** The demo controls drive either the local fixture ledger or a Stripe test-mode account. */
 public interface DemoPaymentProcessor extends PaymentPort {
   /**
-   * A card-form charge. Attempt 1 shares the payment's idempotency key with every other capture;
-   * a later attempt follows a refusal that proved nothing was charged.
+   * A card-form charge. Attempt 1 shares the payment's idempotency key with every other capture; a
+   * later attempt follows a refusal that proved nothing was charged.
    */
   default Result capture(UUID id, String token, String currency, long amount, int attempt) {
     return capture(id, token, currency, amount);

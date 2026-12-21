@@ -1,10 +1,15 @@
 import { expect, test, vi } from 'vitest';
 import { countries, countryCodes } from './countries';
 import { createRegistrationApi } from './registrationApi';
-import type { ActivationOutcome, RegistrationOutcome } from './registrationApi';
+import type {
+  ActivationOutcome,
+  RegistrationOutcome,
+  ResendOutcome,
+} from './registrationApi';
 import {
   createActivationFlow,
   createRegistrationFlow,
+  createResendFlow,
 } from './registrationFlow';
 import {
   localToday,
@@ -279,3 +284,60 @@ test.each<[ActivationOutcome, string]>([
     message: expect.stringContaining(message),
   });
 });
+
+test.each<[Response | Error, ResendOutcome]>([
+  [response(202), { kind: 'accepted' }],
+  [response(400), { kind: 'invalid' }],
+  [
+    response(429, {}, { 'Retry-After': '30' }),
+    { kind: 'limited', retryAfter: 30 },
+  ],
+  [response(503), { kind: 'unavailable' }],
+  [response(504), { kind: 'unknown' }],
+  [new TypeError('offline'), { kind: 'unknown' }],
+])('CP-REG-S03: maps resend reply %#', async (reply, outcome) => {
+  const { api, send } = apiWith(reply);
+  await expect(api.resendActivation(valid.email)).resolves.toEqual(outcome);
+  expect(send.mock.calls[0]![0]).toBe('/api/auth/activations/resend');
+  expect(JSON.parse(send.mock.calls[0]![1]?.body as string)).toEqual({
+    email: valid.email,
+  });
+});
+
+test('CP-REG-S03: sends one resend request, and only for a valid email', async () => {
+  let finish: (outcome: ResendOutcome) => void = () => undefined;
+  const resendActivation = vi.fn(
+    () => new Promise<ResendOutcome>((resolve) => (finish = resolve)),
+  );
+  const flow = createResendFlow({ resendActivation });
+  await flow.resend('a.b@example.com');
+  expect(resendActivation).not.toHaveBeenCalled();
+  expect(flow.getState()).toMatchObject({
+    status: 'editing',
+    error: expect.stringContaining('name@example.com'),
+  });
+
+  const first = flow.resend(` ${valid.email} `);
+  await flow.resend(valid.email);
+  expect(resendActivation).toHaveBeenCalledExactlyOnceWith(valid.email);
+  finish({ kind: 'accepted' });
+  await first;
+  expect(flow.getState()).toEqual({ status: 'accepted', email: valid.email });
+});
+
+test.each<[ResendOutcome, object]>([
+  [{ kind: 'invalid' }, { error: expect.stringContaining('not accepted') }],
+  [
+    { kind: 'limited', retryAfter: 5 },
+    { message: expect.stringContaining('in 5 seconds') },
+  ],
+  [{ kind: 'unavailable' }, { message: expect.stringContaining('right now') }],
+  [{ kind: 'unknown' }, { message: expect.stringContaining('confirm') }],
+])(
+  'lets the customer try the resend again after %j',
+  async (outcome, state) => {
+    const flow = createResendFlow({ resendActivation: async () => outcome });
+    await flow.resend(valid.email);
+    expect(flow.getState()).toEqual({ status: 'editing', ...state });
+  },
+);

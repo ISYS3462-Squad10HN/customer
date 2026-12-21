@@ -126,8 +126,16 @@ public class BookingPaymentService {
   }
 
   public void confirm(UUID paymentId, PaymentPort.Result result) {
+    recordResult(paymentId, result, false);
+  }
+
+  public void confirmSignedWebhook(UUID paymentId, PaymentPort.Result result) {
+    recordResult(paymentId, result, true);
+  }
+
+  private void recordResult(UUID paymentId, PaymentPort.Result result, boolean signedWebhook) {
     try {
-      tx.executeWithoutResult(ignored -> apply(paymentId, result));
+      tx.executeWithoutResult(ignored -> apply(paymentId, result, signedWebhook));
     } catch (DuplicateKeyException duplicate) {
       throw mismatch();
     }
@@ -151,7 +159,7 @@ public class BookingPaymentService {
     return bookingId != null && !clock.instant().isBefore(quoteExpiry(bookingId, paymentId));
   }
 
-  private void apply(UUID paymentId, PaymentPort.Result result) {
+  private void apply(UUID paymentId, PaymentPort.Result result, boolean signedWebhook) {
     var rows = jdbc.queryForList("select * from commerce_payment where id=? for update", paymentId);
     if (rows.isEmpty()) throw missing();
     var row = rows.getFirst();
@@ -192,6 +200,19 @@ public class BookingPaymentService {
     if (!"SUCCESS".equals(result.status())
         || result.reference() == null
         || result.reference().isBlank()) throw mismatch();
+    if (bookingId == null && !signedWebhook) {
+      // Hold the original attempt for the signed event, even if a later lookup is stale.
+      jdbc.update(
+          """
+          update commerce_payment set processor_account=?, provider_reference=?,
+            capture_started_at=coalesce(capture_started_at, now()), reconciliation_capture_seen=true
+          where id=?
+          """,
+          result.account(),
+          result.reference(),
+          paymentId);
+      return;
+    }
     var capturedAt = result.capturedAt();
     if (bookingId == null && (capturedAt == null || capturedAt.isAfter(clock.instant()))) {
       // Roll back the webhook inbox claim so the same event can be retried with evidence.

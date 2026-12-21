@@ -491,3 +491,60 @@ test('non-progressing pages fail visibly and refresh starts a new server-owned t
   });
   driver.unmount();
 });
+
+test('keeps the last valid page after an invalid refresh and clears it on denial', async () => {
+  const list = vi
+    .fn<BookingService['list']>()
+    .mockResolvedValueOnce(page([order], 'old-cursor'))
+    .mockRejectedValueOnce(new BookingReadError('invalid'))
+    .mockRejectedValueOnce(new BookingReadError('unauthorized'));
+  const service = { list, detail: vi.fn<BookingService['detail']>() };
+  const driver = harness(() => useTrips(service, 'PENDING_AND_ACTIVE'));
+  driver.render();
+  await settle();
+  driver.render().refresh();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    items: [order],
+    error: 'invalid',
+    hasMore: false,
+  });
+  driver.render().retry();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({ items: [], error: 'unauthorized' });
+  expect(list.mock.calls.map(([request]) => request.cursor)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  driver.unmount();
+});
+
+test('keeps the last valid order on an invalid retry and hides it on a missing response', async () => {
+  const load = vi
+    .fn<(signal: AbortSignal) => Promise<Booking>>()
+    .mockResolvedValueOnce(order)
+    .mockRejectedValueOnce(new BookingReadError('invalid'))
+    .mockRejectedValueOnce(new BookingReadError('not-found'));
+  const driver = harness(() => useBookingRead(load));
+  driver.render();
+  await settle();
+  driver.render().retry();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    value: undefined,
+    retainedValue: order,
+    error: 'invalid',
+  });
+  driver.render().retry();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    value: undefined,
+    error: 'not-found',
+  });
+  driver.unmount();
+});
