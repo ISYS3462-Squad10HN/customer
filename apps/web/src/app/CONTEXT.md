@@ -43,7 +43,11 @@ The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/custom
 | Active Premium | Favourites; event detail also permits an authorized admin |
 | Admin | Admin event list and create/edit routes |
 
-The signed-in shell reads `GET /api/memberships/me` through the same-origin authenticated transport. Pending or failed checks keep Premium routes locked and preserve the requested URL for retry. A changed session discards outstanding membership reads. The account screen displays the verified period and supports a manual refresh. Checkout remains unavailable until Commerce supplies the payment flow (#90). Verify with a signed-in sandbox account before closing #94 or #173.
+The signed-in shell reads `GET /api/memberships/me` through the same-origin authenticated transport. Pending or failed checks keep Premium routes locked and preserve the requested URL for retry. A changed session discards outstanding membership reads. The account screen displays the verified period and supports a manual refresh.
+
+Premium checkout is disabled by default. For a sandbox build, set `VITE_PREMIUM_SANDBOX_ORIGIN` to the reviewed HTTPS checkout origin with no trailing slash. Web Locks coordinate attempts across tabs. The browser keeps the attempt key per customer and reuses it after an unknown outcome. Returning from checkout never grants Premium. Verify purchase, decline, retry and expiry with Commerce (#90) before closing #94 or #173.
+
+The event editor supports Seoul and Tokyo. Event detail lacks a saved flag, so Premium customers read it from the paged favourites list. While Inbox is open, authenticated stream hints trigger a fresh notifications read. Standard customers can see booking, refund and expiry updates. Only verified Premium customers can see event suggestions. Trips owns booking details and actions. See the [delivery map](../../../../services/notification-service/Delivery-flows.md). Verify live gateway, Notification, Event and Provider integration before claiming end-to-end coverage.
 
 The Events list and Inbox are available to signed-in customers. Their feature code renders locked entries and filters restricted content according to the server response. The API owns access, entitlement, booking/review eligibility and data boundaries.
 
