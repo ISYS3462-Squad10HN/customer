@@ -186,10 +186,12 @@ export function CheckoutPage({
           <QuoteReview
             selection={selection}
             customer={customer}
+            retried={checkAttempt > 0}
             branchCheck={
               selection.branchId && roomCheck !== 'detail' ? (
                 <BranchCheck
                   outcome={roomCheck}
+                  retried={checkAttempt > 0}
                   onRetry={() => {
                     setRoomCheck(undefined);
                     setCheckAttempt((attempt) => attempt + 1);
@@ -209,25 +211,40 @@ export function CheckoutPage({
   );
 }
 
+const focusOnMount = (node: HTMLElement | null) => node?.focus();
+
 /** A branch-scoped stay can only be priced once Discovery confirms the room is still there. */
 function BranchCheck({
   outcome,
+  retried,
   onRetry,
 }: {
   outcome: RoomCheck;
+  retried: boolean;
   onRetry: () => void;
 }) {
-  if (outcome === undefined)
+  const checking = outcome === undefined;
+  if (checking && !retried)
     return (
       <section className="purchase-summary" aria-busy="true">
         <p role="status">Confirming the selected branch…</p>
       </section>
     );
-  if (outcome === 'unavailable')
+  // The button stays mounted while a retry runs, so keyboard focus stays on it.
+  if (checking || outcome === 'unavailable')
     return (
-      <section className="purchase-summary">
-        <p role="alert">We couldn’t confirm this room right now.</p>
-        <button className="rs-button" type="button" onClick={onRetry}>
+      <section className="purchase-summary" aria-busy={checking}>
+        <p role={checking ? 'status' : 'alert'}>
+          {checking
+            ? 'Confirming the selected branch…'
+            : 'We couldn’t confirm this room right now.'}
+        </p>
+        <button
+          className="rs-button"
+          type="button"
+          aria-disabled={checking}
+          onClick={checking ? undefined : onRetry}
+        >
           Check the room again
         </button>
       </section>
@@ -239,7 +256,11 @@ function BranchCheck({
           ? 'This room is now listed under another branch. Choose it again to see its current price.'
           : 'This room is no longer available for these dates.'}
       </p>
-      <a className="rs-button rs-button--primary" href="/search">
+      <a
+        className="rs-button rs-button--primary"
+        href="/search"
+        ref={retried ? focusOnMount : undefined}
+      >
         Find a room
       </a>
     </section>
@@ -249,10 +270,12 @@ function BranchCheck({
 function QuoteReview({
   selection,
   customer,
+  retried,
   branchCheck,
 }: {
   selection: RoomSelection;
   customer: string;
+  retried: boolean;
   branchCheck: React.ReactElement | null;
 }) {
   const canQuote = !branchCheck;
@@ -439,6 +462,11 @@ function QuoteReview({
       }
     });
   }
+
+  // A successful retry removes the focused button; continue from the summary.
+  useEffect(() => {
+    if (retried && canQuote) heading.current?.focus();
+  }, [retried, canQuote]);
 
   if (waitingForBranch && branchCheck) return branchCheck;
   return (
