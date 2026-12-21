@@ -35,6 +35,9 @@ class ReviewFeedbackRouteTest {
   @DynamicPropertySource
   static void configureDiscovery(DynamicPropertyRegistry registry) {
     registry.add(
+        "spring.cloud.discovery.client.simple.instances.discovery-service[0].uri",
+        () -> "http://127.0.0.1:" + REVIEWS.getAddress().getPort());
+    registry.add(
         "spring.cloud.discovery.client.simple.instances.review-service[0].uri",
         () -> "http://127.0.0.1:" + REVIEWS.getAddress().getPort());
   }
@@ -42,6 +45,29 @@ class ReviewFeedbackRouteTest {
   @AfterAll
   static void stopReviews() {
     REVIEWS.stop(0);
+  }
+
+  @Test
+  void forwardsOnlyPublicSearchAndPreservesOpaqueQuery() throws Exception {
+    String path =
+        "/api/providers/search?city=Tokyo&cursor=a%2Bb%2F%3D&amenities=KITCHEN&amenities=FREE_WIFI";
+    await()
+        .ignoreException(java.net.http.HttpTimeoutException.class)
+        .atMost(Duration.ofSeconds(25))
+        .untilAsserted(
+            () -> {
+              var result =
+                  send(
+                      request(path)
+                          .header("Authorization", "Bearer fixture")
+                          .header("Cookie", "sid=fixture")
+                          .GET());
+              assertThat(result.statusCode()).isEqualTo(200);
+              assertThat(result.body()).isEqualTo(path.substring(4));
+            });
+    assertThat(send(request(path).POST(HttpRequest.BodyPublishers.noBody())).statusCode())
+        .isEqualTo(404);
+    assertThat(send(request("/api/providers/search/internal").GET()).statusCode()).isEqualTo(404);
   }
 
   @Test
@@ -83,6 +109,20 @@ class ReviewFeedbackRouteTest {
   private static HttpServer startReviews() {
     try {
       var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      server.createContext(
+          "/providers/search",
+          exchange -> {
+            try (exchange) {
+              var headers = exchange.getRequestHeaders();
+              if (headers.containsKey("Authorization") || headers.containsKey("Cookie")) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+              }
+              byte[] body = exchange.getRequestURI().toString().getBytes(StandardCharsets.UTF_8);
+              exchange.sendResponseHeaders(200, body.length);
+              exchange.getResponseBody().write(body);
+            }
+          });
       server.createContext(
           "/actuator/health/readiness",
           exchange -> {
