@@ -113,9 +113,6 @@
   opacity: 0.65;
   cursor: default;
 }
-.reviews-page .rs-morph > [data-label]::before {
-  content: attr(data-label);
-}
 .review-dialog {
   box-sizing: border-box;
   max-inline-size: min(32rem, calc(100% - 2rem));

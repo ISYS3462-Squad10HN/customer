@@ -23,10 +23,7 @@ import { useReviewAction } from './useReviewAction';
 import { useOnline } from '../../shared/headless/useOnline';
 import { leave } from '../../shared/headless/motion';
 
-/**
- * Both labels share one cell, so the button keeps its width as it changes. The
- * hidden one is drawn by CSS, so the button's text is only the current label.
- */
+/** The button keeps its width: the other label reserves room without adding text. */
 function Morph({
   busy,
   idle,
@@ -36,19 +33,11 @@ function Morph({
   idle: string;
   working: string;
 }) {
+  const label = busy ? working : idle;
   return (
-    <span className="rs-morph">
-      <span
-        aria-hidden={busy || undefined}
-        data-label={busy ? idle : undefined}
-      >
-        {busy ? null : idle}
-      </span>
-      <span
-        aria-hidden={!busy || undefined}
-        data-label={busy ? undefined : working}
-      >
-        {busy ? working : null}
+    <span className="rs-morph-hold" data-morph-alt={busy ? idle : working}>
+      <span key={label} className="rs-swap-in">
+        {label}
       </span>
     </span>
   );

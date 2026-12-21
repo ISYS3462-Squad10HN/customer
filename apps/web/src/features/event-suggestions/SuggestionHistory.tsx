@@ -11,6 +11,7 @@ import {
   OfflineState,
 } from '../../shared/ui/StateView';
 import { useOnline } from '../../shared/headless/useOnline';
+import { setBadge } from '../../shared/headless/navBadges';
 
 // A signed-in transport owns the cursor. A notification, reconnect or
 // favourite change invalidates the snapshot rather than appending an SSE hint.
@@ -87,6 +88,16 @@ export function SuggestionHistory({
       unsubscribe();
     };
   }, [source, attempt]);
+  useEffect(() => {
+    if (history.status !== 'ready') return;
+    const unread = history.items.filter(
+      (item) =>
+        item.read === false &&
+        (titles.has(item.type) ||
+          (premium && item.type === 'EVENT_ROOMS_SUGGESTED')),
+    );
+    setBadge('inbox', new Set(unread.map((item) => item.notificationId)).size);
+  }, [history, premium]);
   const updates =
     'items' in history
       ? Array.from(
