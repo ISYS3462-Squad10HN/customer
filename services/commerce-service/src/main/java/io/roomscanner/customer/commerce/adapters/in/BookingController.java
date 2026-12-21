@@ -1,9 +1,9 @@
 package io.roomscanner.customer.commerce.adapters.in;
 
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.application.CommerceStore.Booking;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.*;
+import io.roomscanner.customer.commerce.application.CommerceStore.Booking;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.time.DateTimeException;
 import java.time.LocalDate;
