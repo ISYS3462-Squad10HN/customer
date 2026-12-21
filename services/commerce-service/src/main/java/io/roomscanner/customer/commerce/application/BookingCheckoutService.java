@@ -127,6 +127,8 @@ public class BookingCheckoutService {
           boolean repriced = request.reprice() || (previous != null && previous.repriced());
           var offer = provider.quote(stay, until != null, repriced);
           var expires = clock.instant().plusSeconds(600).truncatedTo(ChronoUnit.MILLIS);
+          // A member price cannot outlive the membership that earned it (API #41, #24).
+          if (until != null && until.isBefore(expires)) expires = until;
           var terms = new OwnerTerms(Ids.next().toString(), offer.price(), expires);
           var quote = new AcceptedQuote(customer, Ids.next(), stay, terms);
           UUID intent = previous == null ? Ids.next() : previous.intentId();
