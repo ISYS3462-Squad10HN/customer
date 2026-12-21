@@ -1,3 +1,4 @@
+import { clearBadges } from '../shared/headless/navBadges';
 import { EventRoute } from '../features/regional-events/EventRoutes';
 import type { ApiRequest } from '../shared/http';
 import { HostedMembership } from '../features/premium/HostedMembership';
@@ -306,6 +307,8 @@ function SignedInPortal({
   const alive = useRef(false);
   const refused = useRef(false);
   const notify = useRef(onUnauthorized);
+  // Runs when this login ends: refusal, sign-out or replacement.
+  useEffect(() => clearBadges, [expired]);
   const currentBookings = useRef(login.bookings);
   useLayoutEffect(() => {
     notify.current = onUnauthorized;

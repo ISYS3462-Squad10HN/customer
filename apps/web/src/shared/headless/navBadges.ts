@@ -17,3 +17,9 @@ export function subscribeBadges(listener: () => void) {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
+
+/** Counts belong to one login; drop them when it ends. */
+export function clearBadges() {
+  counts.clear();
+  listeners.forEach((listener) => listener());
+}

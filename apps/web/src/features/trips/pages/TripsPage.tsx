@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { setBadge } from '../../../shared/headless/navBadges';
 import type { BookingGroup } from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { groupLabels } from '../model/bookingStatus';
@@ -37,6 +44,12 @@ export function finishPageFocus(
 // Its own component, so the page keeps no network subscription of its own.
 function OfflineNotice() {
   return useOnline() ? null : <OfflineState />;
+}
+
+// Opening the Trips list is seeing the new booking.
+function SeenBookings() {
+  useEffect(() => setBadge('trips', 0), []);
+  return null;
 }
 
 function GroupBookings({
@@ -295,6 +308,7 @@ function TripsSession({
         <p>View your reservations, payment status and review history.</p>
       </header>
       <OfflineNotice />
+      <SeenBookings />
       {unauthorized ? (
         <ReadStatus error="unauthorized" retry={() => undefined} />
       ) : (
