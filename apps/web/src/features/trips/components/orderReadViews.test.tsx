@@ -173,3 +173,27 @@ test('customer detail retains the CP and owner booking references but omits inte
   expect(markup).not.toContain(booking.pmsBookingId);
   expect(markup).not.toContain(booking.roomId);
 });
+
+test('shows retained order status without exposing actions after an invalid refresh', () => {
+  const renderReviewEntry = vi.fn();
+  vi.mocked(useBookingRead).mockReturnValue({
+    value: undefined,
+    retainedValue: order,
+    loading: false,
+    error: 'invalid',
+    retry: vi.fn(),
+  });
+  const markup = renderToStaticMarkup(
+    <TripDetails
+      id={order.bookingId}
+      service={service}
+      onClose={vi.fn()}
+      onUnauthorized={vi.fn()}
+      renderReviewEntry={renderReviewEntry}
+    />,
+  );
+  expect(markup).toContain('Showing the last valid order status.');
+  expect(markup).toContain('Checking payment outcome');
+  expect(markup).not.toContain('Refresh order status');
+  expect(renderReviewEntry).not.toHaveBeenCalled();
+});

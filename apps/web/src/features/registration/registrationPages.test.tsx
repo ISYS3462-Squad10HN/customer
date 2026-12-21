@@ -24,7 +24,10 @@ function registration(state: RegistrationState) {
 
 function activation(state: ActivationState) {
   return renderToStaticMarkup(
-    <ActivationView flow={{ ...still(state), activate: vi.fn() }} />,
+    <ActivationView
+      flow={{ ...still(state), activate: vi.fn() }}
+      resend={{ ...still({ status: 'editing' }), resend: vi.fn() }}
+    />,
   );
 }
 
@@ -115,6 +118,13 @@ test.each<[ActivationState, string]>([
   [{ status: 'gone' }, 'expired or was already used'],
 ])('renders activation state %j', (state, text) => {
   expect(activation(state)).toContain(text);
+});
+
+test('CP-REG-S03: offers a new link only when the old one cannot be used', () => {
+  expect(activation({ status: 'gone' })).toContain('>Send new link</button>');
+  expect(activation({ status: 'malformed' })).toContain('>Send new link<');
+  expect(activation({ status: 'ready' })).not.toContain('Send new link');
+  expect(activation({ status: 'activated' })).not.toContain('Send new link');
 });
 
 test('links an existing customer to sign-in below the registration form', () => {

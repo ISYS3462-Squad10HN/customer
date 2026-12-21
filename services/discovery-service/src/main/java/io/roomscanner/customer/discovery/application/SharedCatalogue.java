@@ -74,13 +74,17 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
   }
 
   private Market resolve(String code) throws TimeoutException {
-    var matches =
-        gateway.cities(REQUESTER).stream().filter(m -> m.cityCode().equals(code)).toList();
+    var markets = gateway.cities(REQUESTER);
+    if (markets == null || markets.stream().anyMatch(m -> m == null || m.cityCode() == null))
+      throw new InvalidReply();
+    var matches = markets.stream().filter(m -> m.cityCode().equals(code)).toList();
     String expected = owner(code);
     if (matches.isEmpty()) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
     if (expected == null || matches.size() != 1 || !expected.equals(matches.getFirst().owner()))
       throw new InvalidReply();
-    return matches.getFirst();
+    var market = matches.getFirst();
+    if (market.city() == null || market.city().isBlank()) throw new InvalidReply();
+    return market;
   }
 
   @Override
@@ -110,7 +114,11 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
               cursor);
       var batch = gateway.search(REQUESTER, mode, request);
       cursor = advance(seen, batch, q.limit());
+      // Defensive only: skip an empty advancing page, but never publish a partial
+      // ANY snapshot as if it were a full page. PMS owns snapshot order and refill.
       if (batch.items().isEmpty() && cursor != null) continue;
+      if (mode == Mode.ANY && cursor != null && batch.items().size() < q.limit())
+        throw new InvalidReply();
       var ids = new HashSet<String>();
       var result = new ArrayList<Match>();
       for (var item : batch.items()) {
@@ -140,6 +148,7 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
   }
 
   private static String advance(Set<String> seen, Batch<?> batch, int limit) {
+    if (batch == null) throw new InvalidReply();
     var next = batch.nextCursor();
     if (batch.items().size() > limit
         || (next != null && (next.isBlank() || next.length() > 1024 || seen.contains(next))))
@@ -150,6 +159,7 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
   private Optional<Listing> read(Selection q, UUID id) throws TimeoutException {
     var market = resolve(q.cityCode());
     var provider = gateway.provider(REQUESTER, q.cityCode(), q.providerId());
+    if (provider == null) throw new InvalidReply();
     if (provider.isEmpty()) return Optional.empty();
     var p = provider.get();
     if (!market.owner().equals(p.owner())
@@ -176,6 +186,7 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
       seen.add(cursor);
       int limit = id == null ? ROOM_LIMIT : 1;
       var response = gateway.rooms(new Rooms(REQUESTER, q.cityCode(), p.id(), id, limit, cursor));
+      if (response == null) throw new InvalidReply();
       if (response.isEmpty()) {
         if (i == 0) return Optional.empty();
         throw new InvalidReply();
