@@ -21,8 +21,10 @@
   border-color: var(--rs-line);
   border-radius: var(--rs-radius-card);
 }
-.trips-page.rs-stay .trips-card {
-  border-color: var(--rs-line);
+@supports (corner-shape: squircle) {
+  .trips-panel {
+    corner-shape: squircle;
+  }
 }
 .trips-page h1,
 .trips-page h2,
@@ -115,6 +117,10 @@
   margin-inline: 0;
   overflow-wrap: anywhere;
 }
+.trips-retained-details {
+  display: grid;
+  gap: var(--rs-space-2);
+}
 .trips-total {
   display: grid;
   gap: var(--rs-space-2);
@@ -134,7 +140,6 @@
 @media (max-width: 52rem) {
   .trips-list,
   .trips-list tbody,
-  .trips-card,
   .trips-list td {
     display: block;
     width: auto;
@@ -146,8 +151,29 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .trips-list tbody {
+    display: grid;
+    gap: var(--rs-space-2);
+  }
   .trips-card {
-    padding-block: var(--rs-space-2);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--rs-space-1) var(--rs-space-3);
+    padding: var(--rs-space-3);
+    border: 1px solid var(--rs-color-border);
+    border-radius: var(--rs-radius);
+  }
+  .trips-page.rs-stay .trips-card {
+    border-color: var(--rs-line);
+    border-radius: var(--rs-radius-card);
+  }
+  .trips-card > :is(:first-child, :last-child) {
+    grid-column: 1 / -1;
+  }
+  @supports (corner-shape: squircle) {
+    .trips-card {
+      corner-shape: squircle;
+    }
   }
   .trips-list td {
     padding: var(--rs-space-1) 0;
@@ -161,7 +187,7 @@
 }
 @media (max-width: 28rem) {
   .trips-groups .rs-button {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
   }
   .trips-detail-grid,
   .trips-states {

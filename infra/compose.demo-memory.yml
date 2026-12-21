@@ -1,0 +1,69 @@
+# Optional private demo sizing experiment. Do not use for the default, assessed,
+# or live deployment until a separate rehearsal passes. Apply after dev, deploy,
+# vm and (frontend only) ingress. Set ROOMSCANNER_REDIS_MAXMEMORY=16mb and
+# ROOMSCANNER_NGINX_MEMORY=64m in the environment for every demo Compose call.
+# Use staging-only configs and CI-built image digests; launch with --no-build.
+# Keep the existing Redis commands, persistence, auth and eviction policies.
+# Candidate placement and smoke checklist are recorded in #227 / the review.
+
+x-demo-jvm-options: &demo-jvm-options
+  JAVA_TOOL_OPTIONS: "-Xms48m -Xmx128m -XX:+UseSerialGC -XX:ActiveProcessorCount=1"
+
+x-demo-jvm: &demo-jvm
+  mem_limit: 288m
+  environment: *demo-jvm-options
+
+x-demo-data-jvm: &demo-data-jvm
+  mem_limit: 288m
+  environment:
+    <<: *demo-jvm-options
+    SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "3"
+    SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+
+x-demo-cache: &demo-cache
+  mem_limit: 48m
+
+services:
+  identity-service: *demo-data-jvm
+  discovery-service: *demo-data-jvm
+  commerce-service: *demo-data-jvm
+  event-service: *demo-data-jvm
+  notification-service: *demo-data-jvm
+  review-service: *demo-data-jvm
+  api-gateway: *demo-jvm
+  service-registry: *demo-jvm
+
+  postgres:
+    mem_limit: 224m
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - work_mem=1MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - autovacuum_work_mem=12MB
+      - -c
+      - max_connections=24
+
+  redis-identity:
+    mem_limit: 64m
+  redis-discovery: *demo-cache
+  redis-commerce: *demo-cache
+  redis-event: *demo-cache
+  redis-notification: *demo-cache
+  redis-review: *demo-cache
+
+  kafka:
+    mem_limit: 480m
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms64m -Xmx192m"
+  kafka-init:
+    mem_limit: 224m
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms32m -Xmx112m"
+
+  web:
+    mem_limit: 64m

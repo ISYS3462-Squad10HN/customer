@@ -25,6 +25,9 @@ const paymentMessages: Record<CheckoutState, string> = {
   pending:
     'Waiting for payment confirmation. Check your membership status before paying again.',
   declined: 'The payment was declined. You can try again when you’re ready.',
+  'expired-card': 'Your card has expired. Please use another card.',
+  'insufficient-funds':
+    'Your card has insufficient funds. Please use another card or check your balance.',
   cancelled: 'Checkout was cancelled. You can start again when you’re ready.',
   unavailable:
     'We couldn’t verify checkout. Check your membership status before paying again.',

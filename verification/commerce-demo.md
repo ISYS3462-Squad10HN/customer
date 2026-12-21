@@ -24,6 +24,10 @@ The [API contract snapshot](https://github.com/ISYS3462-Squad10HN/api-contract/t
 
 Run from the Customer repository root in PowerShell with Docker Desktop using Linux containers. Allow ports 3000, 8080 and 8761 on loopback. The demo project uses its own database volumes and fixture images. Stop any previous RoomScanner stack using those ports first. Leave other projects alone.
 
+## Premium payment confirmation
+
+Premium requires a [signed payment success event](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-portal.openapi.yaml#L563-L591). For Premium with hosted fields, the webhook listener is required. Start it first, set the matching endpoint secret and recreate Commerce with that configuration before accepting any card. A successful browser check keeps the original payment pending until Commerce verifies the event. If delivery fails, redeliver the original event through the configured test endpoint and check membership status. Never start a replacement charge for that attempt. The local simulator sends a signed synthetic event.
+
 ## Start and stop
 
 For a new checkout only, generate unique local credentials. Keep the ignored file for subsequent restarts. The signing value below is for synthetic events only. Never use a Stripe account secret here.

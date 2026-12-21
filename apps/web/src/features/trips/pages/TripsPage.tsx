@@ -119,6 +119,9 @@ function GroupBookings({
           retry={() => focusBeforeRefresh(heading.current, retry)}
         />
       )}
+      {error && items.length > 0 && (
+        <p>Showing bookings from the last successful read.</p>
+      )}
       {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
       {loading && <p role="status">Loading bookings…</p>}
       {!loading && !error && !items.length && (

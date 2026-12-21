@@ -1,0 +1,27 @@
+# Test-only override for Customer #113. Keep the process on loopback.
+server:
+  address: 127.0.0.1
+  port: 18430
+eureka:
+  client:
+    enabled: false
+spring:
+  cloud:
+    discovery:
+      enabled: true
+      client:
+        simple:
+          instances:
+            discovery-service:
+              - uri: http://127.0.0.1:18429
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: discovery-rehearsal
+              uri: lb://discovery-service
+              predicates:
+                - Path=/api/providers/search,/api/providers/{provider}/rooms,/api/providers/{provider}/rooms/{room}
+                - Method=GET
+              filters:
+                - StripPrefix=1
