@@ -56,6 +56,6 @@ Service ownership does not replace individual contribution evidence across the a
 
 ## Working agreements
 
-Use the [repository standards](docs/Repository-Standards.md), [M2 engineering guide](docs/M2-Engineering-Standard.md) and [architecture-to-code map](architecture/CONTEXT.md). The task issue owns the acceptance checklist; the board tracks the workflow stage and the PR records review and checks. Keep partial PRs related without auto-closing their parent issues. File two stand-ups weekly in Documentation within 24 hours and record the sprint review and retrospective separately.
+Use the [repository standards](docs/Repository-Standards.md), [M2 engineering guide](docs/M2-Engineering-Standard.md) and [architecture-to-code map](architecture/CONTEXT.md). The task issue owns the acceptance checklist; the board tracks the workflow stage and the PR records review and checks. Keep partial PRs related without auto-closing their parent issues. File two stand-ups weekly in Documentation within 24 hours and record the sprint review and retrospective separately. Each component release is recorded on its release page and summarised in the [changelog](CHANGELOG.md).
 
 The [M1 design and evidence](docs/design/README.md) remain the historical baseline. Use the [M2 views](docs/design/M2-C4-Views.md) for the current scaffold. Agent-assisted work starts at [AGENTS.md](AGENTS.md).

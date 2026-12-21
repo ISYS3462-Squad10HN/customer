@@ -11,7 +11,7 @@ const digest = /^sha256:[0-9a-f]{64}$/;
 const conventional = /^([a-z]+)(?:\(([^)]*)\))?(!)?:\s+(\S.*)$/;
 const internal = new Set(['build', 'chore', 'ci', 'docs', 'refactor', 'style', 'test']);
 const sections = ['Breaking changes', 'Added', 'Changed', 'Dependencies', 'Fixed', 'Removed', 'Deprecated', 'Security', 'Other changes', 'Internal'];
-const requiredJobs = [
+export const requiredJobs = [
   'Validate the component tag',
   'Verify and scan the selected component',
   'Verify and scan selected images',
@@ -29,28 +29,49 @@ const day = value => new Date(value).toISOString().slice(0, 10);
 const versionOf = (component, tag) => tag.slice(component.length + 1);
 const newestFirst = component => (a, b) => (versionAdvances(versionOf(component, b), versionOf(component, a)) ? -1 : 1);
 
-const invisible = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const invisible = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u{E0000}-\u{E007F}\uFEFF]/gu;
+const markup = /[\\[*_`~[\]]/g;
+const mention = /(^| )@/g;
 
-/** One visible line, without HTML, link syntax or the markers that delimit generated blocks. */
+/**
+ * One visible line that cannot open a link, an HTML tag, a marker or a mention. Apply it once:
+ * a second pass would escape the backslashes that this pass adds.
+ */
 export function clean(text) {
-  return String(text ?? '').replace(invisible, '').replace(/\s+/g, ' ').replace(/</g, '&lt;')
-    .replace(/\[([^\]]*)\]\(/g, '\\[$1](').trim();
+  return String(text ?? '')
+    .replace(invisible, '')
+    .replace(/</g, '&lt;')
+    .replace(markup, match => `\\${match}`)
+    .replace(/\s+/g, ' ')
+    .replace(mention, '$1\\@')
+    .trim();
 }
 
 export function sectionFor(pull) {
   const labels = new Set((pull.labels || []).map(label => (typeof label === 'string' ? label : label.name)));
   const author = pull.user?.login || '';
   const match = conventional.exec(clean(pull.title));
+  const [type, scope] = [match?.[1] || '', match?.[2] || ''];
   if (labels.has('breaking-change') || match?.[3] || /\bBREAKING[ -]CHANGE:/.test(pull.body || '')) return 'Breaking changes';
-  if (labels.has('security')) return 'Security';
-  if (/(?:^|\/)deps$|dependencies/.test(match?.[2] || '') || /^dependabot/.test(author)) return 'Dependencies';
+  if (labels.has('security') || type === 'security' || /(?:^|\/)security$/.test(scope)) return 'Security';
+  if (/(?:^|\/)deps$|dependencies/.test(scope) || /^dependabot/.test(author)) return 'Dependencies';
   if (!match) return 'Other changes';
-  if (match[1] === 'feat') return 'Added';
-  if (match[1] === 'fix') return 'Fixed';
-  if (match[1] === 'perf') return 'Changed';
-  if (match[1] === 'revert') return 'Removed';
-  if (internal.has(match[1])) return 'Internal';
+  if (type === 'feat') return 'Added';
+  if (type === 'fix') return 'Fixed';
+  if (type === 'perf') return 'Changed';
+  if (type === 'revert') return 'Removed';
+  if (type === 'deprecate') return 'Deprecated';
+  if (internal.has(type)) return 'Internal';
   return 'Other changes';
+}
+
+/**
+ * The title without its type and scope. Its own number is dropped only at the very end, where a squash
+ * merge repeats it. Any other number there is a reference and stays.
+ */
+function subject(text, number) {
+  const found = conventional.exec(text)?.[4] ?? text;
+  return found.replace(new RegExp(`\\s*\\(#${number}\\)$`), '') || found;
 }
 
 export function groupChanges(pulls) {
@@ -59,7 +80,7 @@ export function groupChanges(pulls) {
     const text = clean(pull.title);
     const name = sectionFor(pull);
     if (!grouped.has(name)) grouped.set(name, []);
-    grouped.get(name).push({ number: pull.number, text: clean(conventional.exec(text)?.[4] ?? text) });
+    grouped.get(name).push({ number: pull.number, text: subject(text, pull.number) });
   }
   return sections.filter(name => grouped.has(name)).map(name => [name, grouped.get(name)]);
 }
@@ -70,9 +91,17 @@ export function selectPulls(pulls, commits, component, filesOf) {
     .sort((a, b) => a.number - b.number);
 }
 
-/** The highest tag of the component that is lower than VERSION, or an empty string. */
+const isReleaseTag = (tag, component) => {
+  try {
+    return parseReleaseTag(tag).component === component;
+  } catch {
+    return false;
+  }
+};
+
+/** The highest well-formed tag of the component that is lower than VERSION, or an empty string. */
 export function previousTag(component, version, tags) {
-  return tags.filter(tag => tag.startsWith(`${component}/`) && versionAdvances(versionOf(component, tag), version))
+  return tags.filter(tag => isReleaseTag(tag, component) && versionAdvances(versionOf(component, tag), version))
     .sort(newestFirst(component))[0] || '';
 }
 
@@ -116,7 +145,7 @@ function renderSections(pulls, url, depth = 3) {
   const lines = [];
   for (const [name, entries] of groupChanges(pulls)) {
     if (name === 'Internal') {
-      lines.push('', `Internal changes to build, CI, tests, documentation and refactoring: ${entries.map(entry => `#${entry.number}`).join(', ')}.`);
+      lines.push('', `Internal changes (build, chore, CI, docs, refactor, style, test): ${entries.map(entry => `#${entry.number}`).join(', ')}.`);
       continue;
     }
     lines.push('', `${'#'.repeat(depth)} ${name}`);
@@ -137,7 +166,7 @@ export function renderChanges({ repository, tag, base, commit, date, pulls }) {
   const url = `https://github.com/${repository}`;
   const full = base ? ['', `Full changelog: [${base}...${tag}](${url}/compare/${base}...${tag})`] : [];
   return block('changes', [
-    `Built from \`main\` at \`${commit.slice(0, 7)}\` on ${date}. ${describe({ repository, tag, base, pulls })}`,
+    `The tag points at \`${commit.slice(0, 7)}\` on \`main\`, committed on ${date}. ${describe({ repository, tag, base, pulls })}`,
     ...renderSections(pulls, url),
     ...full,
   ].join('\n'));
@@ -152,7 +181,10 @@ export function validateRecord(record, { component, version, repository, commit 
   if (!sha.test(record?.commit || '') || record.commit !== commit) throw new Error('The release record names a different source commit.');
 }
 
-/** Every required job of the release run must have succeeded. Skipped matrix jobs are fine. */
+/**
+ * Every required job must have run and succeeded. A matrix job may skip instances, but at least one must
+ * run, and every instance that ran must have succeeded.
+ */
 export function verifyRun(jobs) {
   for (const name of requiredJobs) {
     const ran = jobs.filter(job => job.name.split(' / ').includes(name) && job.conclusion !== 'skipped');
@@ -208,22 +240,29 @@ export function renderArtifact({ repository, commit, record, run, published, tag
     ['Digest', `\`${record.digest}\``],
     ['Source commit', `\`${commit}\``],
     ['Release run', runLink],
-    ['Image scan', `No critical vulnerability with a fix available in ${runLink}`],
-    ['Attestation', `Hosted by the release workflow for ${tag} at this commit`],
+    ['Image scan', `The scan job passed in ${runLink}. It fails only on a critical finding with a fix available`],
+    ['Attestation', `Present in GitHub's attestation store for this digest. It names the release workflow, ${tag} and this commit. The deployment gate checks its signature`],
   ];
   return [
     '### Published image',
     '',
-    `Published ${published} by release run ${runLink}. The tag check, the component build, the image scan, `
-    + 'and the publish and attestation jobs passed in that run. Record rollout and rollback evidence on the task that owns the deployment.',
+    `Published ${published} by release run ${runLink}, whose tag check, build, scan, publish and attestation jobs all succeeded. `
+    + 'Record rollout and rollback evidence on the task that owns the deployment.',
     '',
     '| | |',
     '|---|---|',
     ...rows.map(([name, value]) => `| ${name} | ${value} |`),
     '',
-    '`component-release.json` is attached to this release. Deploy only through the gate in the '
-    + `[release runbook](${url}/blob/${commit}/scripts/release/CONTEXT.md), which checks the image signature, the signing workflow and this commit.`,
+    '`component-release.json` from that run is attached to this release. Deploy only through the gate in the '
+    + `[release runbook](${url}/blob/${commit}/scripts/release/CONTEXT.md). The gate checks the image signature, the signing workflow and this commit.`,
   ].join('\n');
+}
+
+/** The published release of TAG. A draft does not count: it has no published date, and a page edit must reach the published release. */
+export function publishedRelease(releases, tag) {
+  const found = releases.filter(item => item.tag_name === tag && !item.draft);
+  if (!found.length) throw new Error(`No GitHub Release is published for ${tag}.`);
+  return found[0];
 }
 
 function git(cwd, args, hint = '') {
@@ -241,6 +280,9 @@ function request(args) {
       return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
     } catch (error) {
       const message = String(error.stderr || error.message).trim();
+      if (/rate limit/i.test(message)) {
+        throw new Error(`The GitHub API limit for this hour is used up. Run the command again after the reset time. ${message.slice(0, 200)}`);
+      }
       if (attempt === 2 || !/timed out|connection|stream error|HTTP 5\d\d/.test(message)) {
         throw new Error(`gh ${args.slice(0, 4).join(' ')} failed: ${message.slice(0, 300)}`);
       }
@@ -261,9 +303,9 @@ function github(repository) {
   };
   const withInput = (value, send) => {
     const dir = mkdtempSync(join(tmpdir(), 'release-notes-'));
-    const file = join(dir, 'input.json');
-    writeFileSync(file, value, { mode: 0o600 });
     try {
+      const file = join(dir, 'input.json');
+      writeFileSync(file, value, { mode: 0o600 });
       return send(file);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -271,7 +313,9 @@ function github(repository) {
   };
   let pulls;
   let releases;
+  let tagNames;
   const files = new Map();
+  const allReleases = () => (releases ??= pages(`repos/${repository}/releases`));
   return {
     closedPulls() {
       pulls ??= pages(`repos/${repository}/pulls?state=closed&sort=created&direction=desc`);
@@ -284,11 +328,11 @@ function github(repository) {
       }
       return files.get(number);
     },
-    release(tag) {
-      releases ??= pages(`repos/${repository}/releases`);
-      const release = releases.find(item => item.tag_name === tag);
-      if (!release) throw new Error(`No GitHub Release is published for ${tag}.`);
-      return release;
+    release: tag => publishedRelease(allReleases(), tag),
+    releaseFor: tag => allReleases().find(item => item.tag_name === tag) || null,
+    tagNames() {
+      tagNames ??= pages(`repos/${repository}/tags`, page => page.map(tag => tag.name));
+      return tagNames;
     },
     editRelease(id, body) {
       withInput(JSON.stringify({ body }), file => request(['api', '-X', 'PATCH', `repos/${repository}/releases/${id}`, '--input', file]));
@@ -316,14 +360,6 @@ function github(repository) {
   };
 }
 
-const isReleaseTag = (tag, component) => {
-  try {
-    return parseReleaseTag(tag).component === component;
-  } catch {
-    return false;
-  }
-};
-
 const lines = text => text.split('\n').filter(Boolean);
 
 /** Tags of the component in the local clone that follow the release tag form. Any other tag is ignored. */
@@ -332,7 +368,19 @@ function localTags(component, cwd) {
     .filter(tag => isReleaseTag(tag, component));
 }
 
-/** The same, read from origin, for a command that is about to create a tag. */
+/**
+ * A clone that lacks a tag would make a page say "first tagged release" or make the changelog skip entries,
+ * so refuse to continue when GitHub holds a tag of the component that the clone does not.
+ */
+function missingTags(component, cwd, api) {
+  const local = new Set(localTags(component, cwd));
+  return api.tagNames().filter(tag => isReleaseTag(tag, component) && !local.has(tag));
+}
+
+/**
+ * The same, read from origin. Used before a tag is created, and by `changes`, which has to answer for a
+ * clone that may not hold every tag yet.
+ */
 function remoteTags(component, cwd) {
   return lines(git(cwd, ['ls-remote', '--tags', 'origin', `refs/tags/${component}/*`]))
     .map(line => line.split('\t')[1]).filter(ref => !ref.endsWith('^{}')).map(ref => ref.slice('refs/tags/'.length))
@@ -388,6 +436,8 @@ export function draft({ repo, component, version, tag, options = {}, cwd, api })
     throw new Error(`The version must advance from ${earlier[0]}.`);
   }
   const name = `${component} ${version}`;
+  const existing = api.releaseFor(tag);
+  if (existing) throw new Error(`${tag} already has ${existing.draft ? 'a draft release' : 'a published release'}. Edit that release instead of creating another.`);
   const body = changesText({ repo, component, tag, base: earlier[0] || '', commit, cwd, api });
   if (options['dry-run']) return `Would create ${tag} at ${commit} and a draft release named "${name}" with:\n\n${body}`;
   if (!remote) api.createTag(tag, commit);
@@ -398,7 +448,7 @@ export function draft({ repo, component, version, tag, options = {}, cwd, api })
 
 export function document({ repo, component, version, tag, options = {}, cwd, api }) {
   if (!options.record || !options.run) throw new Error('Pass --record component-release.json and --run RUN_ID.');
-  if (!/^\d+$/.test(options.run)) throw new Error('--run must be the numeric release run id.');
+  if (!/^\d+$/.test(options.run)) throw new Error('--run must be the numeric release run ID.');
   let record;
   try {
     record = JSON.parse(readFileSync(options.record, 'utf8'));
@@ -415,11 +465,14 @@ export function document({ repo, component, version, tag, options = {}, cwd, api
   const release = api.release(tag);
   let body = options.rewrite ? '' : release.body || '';
   if (options['with-changes'] && !hasBlock(body, 'changes')) {
+    const missing = missingTags(component, cwd, api);
+    if (missing.length) throw new Error(`This clone is missing ${missing.join(', ')}. Run git fetch origin --tags first.`);
     const base = previousTag(component, version, localTags(component, cwd));
     body = `${changesText({ repo, component, tag, base, commit, cwd, api })}\n\n${body}`;
   }
   body = checkMarkers(mergeBlock(body, 'artifact', renderArtifact({
-    repository: repo, commit, record, run: options.run, published: day(release.published_at || Date.now()), tag,
+    repository: repo, commit, record, run: options.run,
+    published: release.published_at ? day(release.published_at) : dateOf(cwd, commit), tag,
   })));
   if (options['dry-run']) return body;
   api.editRelease(release.id, body);
@@ -429,12 +482,16 @@ export function document({ repo, component, version, tag, options = {}, cwd, api
 
 export function changelog({ repo, cwd, api }) {
   const url = `https://github.com/${repo}`;
+  const missing = components.flatMap(component => missingTags(component, cwd, api));
+  if (missing.length) throw new Error(`This clone is missing ${missing.join(', ')}. Run git fetch origin --tags first.`);
   const out = [
     '# Changelog',
     '',
-    'All notable changes to each Customer Portal component are listed here, in the format of '
+    'All notable changes to each Customer Portal component are listed here. Each component has its own section, '
+    + 'newest tag first, and each list starts at that component\'s first tag. A pull request that changed several '
+    + 'components appears under each of them. The group names follow the release pages and the layout follows '
     + '[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Tags have the form `component/vX.Y.Z`. '
-    + 'Regenerate this file with `node scripts/release/notes.mjs changelog` after publishing a release.',
+    + 'Regenerate this file with `node scripts/release/notes.mjs changelog > CHANGELOG.md` after publishing a release.',
   ];
   for (const component of components) {
     const tags = localTags(component, cwd).sort(newestFirst(component));
@@ -447,9 +504,11 @@ export function changelog({ repo, cwd, api }) {
       const link = earlier ? `${url}/compare/${earlier}...${tag}` : `${url}/commits/${tag}`;
       let published = dateOf(cwd, commit);
       try {
-        published = day(api.release(tag).published_at || published);
-      } catch {
-        published = dateOf(cwd, commit);
+        const found = api.release(tag).published_at;
+        if (found) published = day(found);
+      } catch (error) {
+        // A tag without a published release is dated by its commit. Any other failure must stop the regeneration.
+        if (!/No GitHub Release is published/.test(error.message)) throw error;
       }
       out.push('', `### [${tag}](${link}) - ${published}`, '', describe({ repository: repo, tag, base: earlier, pulls }),
         ...renderSections(pulls, url, 4));
@@ -482,9 +541,10 @@ function repository(cwd) {
 
 function main(argv) {
   const [command, ...rest] = argv;
-  if (!commands.includes(command)) {
-    throw new Error(`Usage: node scripts/release/notes.mjs <${commands.join('|')}> --tag component/vX.Y.Z [options]`);
-  }
+  const usage = `Usage: node scripts/release/notes.mjs <${commands.join('|')}> [--tag component/vX.Y.Z] [options]\n`
+    + 'scripts/release/CONTEXT.md lists the steps and options.';
+  if (command === '--help' || command === '-h') return usage;
+  if (!commands.includes(command)) throw new Error(usage);
   const options = parseArguments(rest);
   if (command !== 'changelog' && !options.tag) throw new Error('Pass --tag component/vX.Y.Z.');
   const release = command === 'changelog' ? {} : parseReleaseTag(options.tag);
