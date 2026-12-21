@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventFavouriteStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcSuggestionPlanner;
 import io.roomscanner.customer.event.application.EventAdministration.ScheduleChange;
@@ -55,6 +56,7 @@ class CustomerEventControllerTest {
             .setType(EmbeddedDatabaseType.H2)
             .addScript("db/event/V001__regional_event_administration.sql")
             .addScript("db/event/V002__event_favourites.sql")
+            .addScript("db/event/V003__suggestion_publication.sql")
             .build();
     tx = new TransactionTemplate(new DataSourceTransactionManager(db));
     sql = JdbcClient.create(db);
@@ -267,12 +269,44 @@ class CustomerEventControllerTest {
   }
 
   @Test
-  void immediateAndEndedUseDifferentConfirmations() throws Exception {
+  void immediateSaveWaitsForConfirmedPublicationAndRejectsStaleAcknowledgements() throws Exception {
     var today = LocalDate.now(seoul.timeZone());
     event = insert(today);
+    assertQueued();
+    assertThat(new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now())).isTrue();
+    var correlation = UUID.randomUUID();
+    // Simulate the publisher reserving an attempt, then a delayed broker acknowledgement.
+    sql.sql(
+            "UPDATE regional_event_suggestion_job SET correlation_id = :id WHERE status ="
+                + " 'SCHEDULED'")
+        .param("id", correlation)
+        .update();
+    assertQueued();
+    var store = new JdbcEventFavouriteStore(sql, tx);
+    Instant published =
+        Instant.now().plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    assertThat(store.confirmPublication(UUID.randomUUID(), published)).isFalse();
+    assertThat(store.confirmPublication(correlation, published)).isTrue();
+    assertThat(store.confirmPublication(correlation, published.plusSeconds(1))).isFalse();
     mvc.perform(user(put(favorite())))
         .andExpect(jsonPath("$.notificationStatus").value("REQUESTED"))
-        .andExpect(jsonPath("$.notifyAt").isNotEmpty());
+        .andExpect(jsonPath("$.notifyAt").value(published.toString()));
+    mvc.perform(user(delete(favorite()))).andExpect(status().isNoContent());
+    assertQueued();
+    assertThat(store.confirmPublication(correlation, published)).isFalse();
+    assertQueued();
+  }
+
+  private void assertQueued() throws Exception {
+    mvc.perform(user(put(favorite())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.notificationStatus").value("SCHEDULED"))
+        .andExpect(jsonPath("$.notifyAt").value(org.hamcrest.Matchers.nullValue()));
+  }
+
+  @Test
+  void endedEventDoesNotSchedule() throws Exception {
+    var today = LocalDate.now(seoul.timeZone());
     event = insert(today.minusDays(4));
     mvc.perform(user(put(favorite())))
         .andExpect(jsonPath("$.notificationStatus").value("EVENT_ENDED"))

@@ -56,7 +56,7 @@ public final class JdbcSuggestionPlanner {
       var due = schedule.get().dueAt().atOffset(ZoneOffset.UTC);
       sql.sql(
               """
-              UPDATE regional_event_suggestion_job SET status = 'SCHEDULED', correlation_id = NULL,
+              UPDATE regional_event_suggestion_job SET status = 'SCHEDULED', correlation_id = NULL, published_at = NULL,
                   due_at = :due, schedule_version = :version
               WHERE favourite_id IN (SELECT favourite_id FROM regional_event_favourite
                   WHERE event_id = :event AND active AND (planning_pending OR

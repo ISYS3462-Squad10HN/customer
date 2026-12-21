@@ -7,7 +7,6 @@ import io.roomscanner.customer.event.application.EventCatalogue;
 import io.roomscanner.customer.event.application.EventFavouriteService;
 import io.roomscanner.customer.event.application.EventFavouriteService.Failure;
 import io.roomscanner.customer.event.application.EventFavouriteService.Rejected;
-import io.roomscanner.customer.event.domain.FavouriteSuggestionSchedule;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.List;
@@ -91,11 +90,9 @@ public final class CustomerEventController {
   @PutMapping("/{eventId}/favorite")
   Confirmation save(HttpServletRequest request, @PathVariable String eventId) {
     var saved = favourites.save(customer(request), id(eventId));
-    var plan = FavouriteSuggestionSchedule.plan(saved.event(), saved.favouritedAt());
-    Instant due = plan.map(FavouriteSuggestionSchedule::dueAt).orElse(null);
-    String status =
-        due == null ? "EVENT_ENDED" : due.isAfter(saved.favouritedAt()) ? "SCHEDULED" : "REQUESTED";
-    return new Confirmation(saved.id(), saved.event().id(), status, due);
+    var notification = favourites.notification(saved);
+    return new Confirmation(
+        saved.id(), saved.event().id(), notification.status(), notification.notifyAt());
   }
 
   @DeleteMapping("/{eventId}/favorite")
