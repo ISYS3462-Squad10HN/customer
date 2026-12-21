@@ -113,8 +113,9 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
                   PaymentIntentSearchParams.builder()
                       .setQuery("metadata['attemptId']:'" + id + "'")
                       .build());
-      // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a decline.
-      // Only one complete match may settle an unbound attempt; none, several or a partial page reconcile.
+      // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a
+      // decline. Only one complete match may settle an unbound attempt; none, several or a
+      // partial page reconcile.
       if (found.getData().size() != 1 || Boolean.TRUE.equals(found.getHasMore())) {
         return Optional.empty();
       }
@@ -200,7 +201,8 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
               .v1()
               .paymentIntents()
               .retrieve(
-                  reference, PaymentIntentRetrieveParams.builder().addExpand(LATEST_CHARGE).build());
+                  reference,
+                  PaymentIntentRetrieveParams.builder().addExpand(LATEST_CHARGE).build());
     } catch (StripeException unavailable) {
       throw new IllegalStateException("Stripe payment unavailable", unavailable);
     }

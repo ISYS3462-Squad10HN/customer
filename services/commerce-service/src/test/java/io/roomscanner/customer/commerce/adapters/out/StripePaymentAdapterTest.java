@@ -187,7 +187,10 @@ class StripePaymentAdapterTest {
 
   @Test
   void lookupByReferenceRejectsAnotherAttemptsPayment() {
-    reply("GET /v1/payment_intents/pi_other", 200, intent("pi_other", "succeeded", UUID.randomUUID()));
+    reply(
+        "GET /v1/payment_intents/pi_other",
+        200,
+        intent("pi_other", "succeeded", UUID.randomUUID()));
 
     assertThatThrownBy(() -> adapter.lookup(attempt, "pi_other"))
         .isInstanceOf(IllegalStateException.class);
@@ -226,7 +229,9 @@ class StripePaymentAdapterTest {
     reply(
         "GET /v1/payment_intents/search",
         200,
-        "{\"object\":\"search_result\",\"data\":[" + intent("pi_lost", "succeeded", attempt) + "]}");
+        "{\"object\":\"search_result\",\"data\":["
+            + intent("pi_lost", "succeeded", attempt)
+            + "]}");
     reply("GET /v1/payment_intents/pi_lost", 200, intent("pi_lost", "succeeded", attempt));
 
     var result = adapter.lookup(attempt, null).orElseThrow();
@@ -242,9 +247,11 @@ class StripePaymentAdapterTest {
         "GET /v1/payment_intents/search",
         200,
         "{\"object\":\"search_result\",\"data\":["
-            + intent(first, first.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
+            + intent(
+                first, first.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
             + ","
-            + intent(second, second.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
+            + intent(
+                second, second.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
             + "]}");
 
     assertThat(adapter.lookup(attempt, null)).isEmpty();
