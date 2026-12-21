@@ -28,12 +28,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class ProviderSearchController {
   private final ObjectProvider<Catalogue> catalogue;
+  private final ObjectProvider<SearchProviders.FullText> fullText;
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
 
   ProviderSearchController(
-      ObjectProvider<Catalogue> catalogue, ObjectProvider<SharedCatalogue.Gateway> partner) {
+      ObjectProvider<Catalogue> catalogue,
+      ObjectProvider<SharedCatalogue.Gateway> partner,
+      ObjectProvider<SearchProviders.FullText> fullText) {
     this.partner = partner;
+    this.fullText = fullText;
     this.catalogue = catalogue;
   }
 
@@ -41,6 +45,20 @@ class ProviderSearchController {
   ResponseEntity<?> search(@RequestParam MultiValueMap<String, String> params) {
     try {
       var query = SearchQueryMapper.fromRequest(params);
+      var modes = params.get("matchMode");
+      if (modes != null) {
+        if (!modes.equals(List.of(SearchProviders.FULL_TEXT)))
+          throw new IllegalArgumentException("Unknown search mode");
+        var ranked = SearchProviders.searchFullText(query, fullText.getIfAvailable());
+        return ResponseEntity.ok()
+            .cacheControl(CacheControl.noStore())
+            .body(
+                new SearchPage(
+                    ranked.matches().stream().map(m -> ProviderSummary.from(m, null)).toList(),
+                    ranked.nextCursor(),
+                    ranked.nextCursor() != null,
+                    SearchProviders.FULL_TEXT));
+      }
       Catalogue source;
       if (Set.of("VN", "TH", "DE", "FR").contains(query.country())) {
         if (SharedCatalogue.owner(query.cityCode()) == null)
@@ -61,7 +79,7 @@ class ProviderSearchController {
               .toList();
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
-          .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null));
+          .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null, null));
     } catch (InvalidSelection invalid) {
       boolean cursor = invalid.reason() == Reason.CURSOR;
       var detail =
@@ -92,7 +110,11 @@ class ProviderSearchController {
         .body(new ApiError(code, message, UUID.randomUUID().toString(), List.of(details)));
   }
 
-  record SearchPage(List<ProviderSummary> items, String nextCursor, boolean hasMore) {}
+  record SearchPage(
+      List<ProviderSummary> items,
+      String nextCursor,
+      boolean hasMore,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String matchMode) {}
 
   record Detail(String field, String issue) {}
 

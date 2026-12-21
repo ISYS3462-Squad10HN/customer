@@ -119,6 +119,11 @@ export async function fetchProviderSearch(
     if (
       typeof body === 'object' &&
       body !== null &&
+      (params.has('matchMode')
+        ? 'matchMode' in body &&
+          body.matchMode === 'FULL_TEXT_V1' &&
+          params.get('matchMode') === body.matchMode
+        : !('matchMode' in body) || body.matchMode === 'EXACT') &&
       'items' in body &&
       'hasMore' in body &&
       'nextCursor' in body &&

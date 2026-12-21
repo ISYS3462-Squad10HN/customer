@@ -26,6 +26,8 @@ export function useTrips(
     merge: mergeBookingPage,
     failure: errorKind,
     hideOnError: (error) => error === 'unauthorized' || error === 'not-found',
+    retainOnRefreshError: (error) =>
+      error === 'invalid' || error === 'unavailable',
   });
   const {
     items,

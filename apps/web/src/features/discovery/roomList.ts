@@ -27,6 +27,8 @@ function stayParams(stay: StayCriteria, includePreferences = false) {
   for (const key of stayKeys) {
     if (stay[key] !== undefined) params.set(key, String(stay[key]));
   }
+  if (includePreferences && stay.matchMode)
+    params.set('matchMode', stay.matchMode);
   if (includePreferences && stay.q) params.set('q', stay.q);
   if (includePreferences)
     for (const key of ['roomTypes', 'categories', 'amenities'] as const) {
@@ -94,6 +96,7 @@ function parseRoomStay(search: URLSearchParams) {
   for (const key of [
     ...stayKeys,
     'q',
+    'matchMode',
     'categories',
     'roomTypes',
     'amenities',

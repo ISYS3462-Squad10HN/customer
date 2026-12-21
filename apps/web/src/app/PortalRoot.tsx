@@ -23,7 +23,7 @@ import type { Session } from './CustomerPortal';
 import type { PortalPages } from './App';
 import { browserHref, navigate, subscribeToNavigation } from './navigation';
 
-const suggestionSource = createInboxSource(request);
+const inboxSource = createInboxSource(request);
 const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
 const bookings = createBookingService(get);
 const restore = () => void portalKeeper.restore();
@@ -54,7 +54,7 @@ export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
           sessionKey: key,
           customerId: portalSession.getCustomerId(),
           request,
-          suggestionSource,
+          inboxSource,
           bookings,
           membership: waiting
             ? { ...membership, account: { status: 'loading' } }

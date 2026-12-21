@@ -1,0 +1,47 @@
+# Customer notifications
+
+[Service boundary](../../architecture/notification-boundary.md) · [M2 views](../../docs/design/M2-C4-Views.md) · [Delivery task](https://github.com/ISYS3462-Squad10HN/customer/issues/281)
+
+This map separates the Customer Portal SRS v1.2 triggers from extra channels proposed for the portal. Push means an in-app update over server-sent events (SSE) while the Inbox is open. Closed-tab Web Push and operating system notifications are outside this contract.
+
+| Producer and trigger | Email | Inbox and live push | When to hold delivery |
+| --- | --- | --- | --- |
+| Identity grants an activation challenge (CP-REG-S03, #18) | Activation link | No | Keep the existing Identity sender until an agreed cutover. Never send through both paths. |
+| Identity accepts a password reset request (#19, proposed in #279) | Private recovery link through Identity | No | Keep reset tokens and account existence out of shared delivery. Notification has no reset sender. |
+| Commerce receives authoritative booking confirmation (CP-MONEY-S01, #93) | Confirmation | BOOKING_CONFIRMED, additional channel | Capture, pending, timeouts and unknown results cannot confirm a stay. |
+| Commerce receives successful cancellation (CP-MONEY-M02) | No | BOOKING_CANCELLED, including Standard customers | A request alone cannot announce success or a refund. |
+| Commerce confirms money was returned | No | REFUND_COMPLETED, additional notice | Wait for the final payment result, even after cancellation. |
+| Commerce confirms Premium expired (CP-SUB-S02, #94) | Only with an explicit expiry email preference | MEMBERSHIP_EXPIRED, additional notice | Commerce verifies expiry and renewal before emitting the intent. A missing or disabled email preference keeps the Inbox update and queues no email. |
+| Regional Engagement releases eligible suggestions (CP-EVENT-M01–03/U01–03, #109, #111, #114) | No | EVENT_ROOMS_SUGGESTED with city Search and up to two ranked providers | The producer owns the immediate or two-month schedule. Recheck active Premium, favourite and event at acceptance, read and push. Retry unavailable checks. |
+
+Login, SSO, favourites, checkout declines and payment retries use inline status. A notification cannot charge a card, change entitlement or settle a booking.
+
+## Delivery and privacy
+
+- Publish from the owning service's transactional outbox after its decision. The Java intent is internal. Review versioned Kafka contracts, permissions and producer replay keys before connecting any topic.
+- Apply the SQL migration in Notification PostgreSQL before enabling delivery. A unique recipient and intent pair commits the Inbox item and mail attempt together. Identical retries reuse the notification ID. Conflicting payloads are rejected.
+- The relay resolves contact and activation material privately. Never put a raw token, email address or payment response into the intent. Relay acceptance does not prove receipt. A lost acknowledgement can duplicate mail. Pass the same intent key on retry. A worker claims a 120-second lease and retries after 30 and 60 seconds before terminal failure. Monitor failed rows before manual replay.
+- The gateway must verify routing and strip the API prefix. GET /api/notifications reads a recipient-scoped page. GET /api/notifications/stream carries only an ID and type. The client refreshes the authorised list on a hint or reconnect. Last-Event-ID is scoped to that customer. An unknown position restarts from a fresh snapshot. No customer ID is trusted from a query parameter.
+- Wire verified Sessions, current Eligibility and the private Relay before enabling notification.delivery.enabled, notification.inbox.enabled or notification.mail.enabled. Disable the corresponding switches to roll back. Retain rows for replay and stop the previous sender before cutover.
+
+## Concurrent delivery
+
+Apply V1 and V2 in order while delivery is disabled. V2 adds a lock row for each recipient on their first write. All writers must use the updated store before enabling delivery. A write takes that recipient's row lock before allocating a sequence number and holds it through commit. An open stream and a reconnect can therefore advance past a committed row without skipping a slower write for the same customer. Keep lock rows for as long as writers can target the recipient. On rollback stop writers before reverting the application and leave both tables in place.
+
+Each mail claim returns its own payload and attempt number in the same update. A worker checks that the lease is still current before calling the relay. A late result can only change its own pending, unexpired attempt. The relay still needs the stable intent key because a lease can expire during an external send.
+
+## Database and HTTP verification
+
+NotificationPostgresTest runs the migration in a unique schema on PostgreSQL 17. It starts the service on a random loopback port. The test submits concurrent copies of one confirmation, races two mail workers, reads the Inbox over HTTP, checks pagination and account isolation, and verifies cancellation hints on a new connection and on reconnect. The test supplies the session, eligibility and relay adapters. The enabled service checks for the expected table columns at startup.
+
+The notification-service verification job supplies a disposable database. To run locally, set NOTIFICATION_TEST_JDBC_URL to jdbc:postgresql://127.0.0.1:PORT/notification_test with a numeric port and set NOTIFICATION_TEST_JDBC_USER and NOTIFICATION_TEST_JDBC_PASSWORD for a disposable role that can create schemas. Run `mvn -pl services/notification-service -am verify`. The PostgreSQL tests skip when the URL is absent. They refuse other database names and remote hosts.
+
+## Seoul replay
+
+The [Team 20 decision](https://github.com/ISYS3462-Squad10HN/api-contract/pull/41#issuecomment-7879725912) covers the nights of 10 and 11 January 2027, with checkout on 12 January in Seoul. A single-day event needs one night. Provider Portal excludes second-night sellouts. A ratings outage retries with the same correlation within budget. Only a successful empty lookup means no providers.
+
+NotificationPostgresTest starts after ranking. It preserves both providers in partner order. Replaying 52.00 as 52 and 4.90 as 4.9 returns the existing item. A changed cent or reversed ranking conflicts. Losing eligibility hides the item from both history and live hints. These checks do not exercise the partner lookup.
+
+## Evidence still needed
+
+Test a real gateway session and revocation, and confirm Kafka and the sandbox mailbox. In Seoul, favourite one event, replay the same reply, check one item and its city link, then remove the favourite. Repeat cancellation on a Standard account and reconnect after a missed update. Verify an unrelated account sees nothing. Record desktop and phone evidence. Direct service tests cannot prove partner, relay or deployment readiness.
