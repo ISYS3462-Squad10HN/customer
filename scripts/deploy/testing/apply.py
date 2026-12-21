@@ -419,8 +419,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
         if changed:
             stack.use_images(next_images, changed)
         stack.verify(next_images, config)
-        if "discovery-service" in candidates:
-            verify_testing_fixture()
+        verify_testing_fixture()
         atomic_json(state_file, {"revision": revision, "images": next_images,
                                  "source_revisions": source_revisions})
     except BaseException:

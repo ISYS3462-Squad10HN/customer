@@ -49,9 +49,9 @@ def choose_base(env, current, open_api=Github):
     if env["GITHUB_EVENT_NAME"] != "push":
         return False, ""
     before = env.get("CI_PUSH_BEFORE", "")
-    if documentation_only(before, current):
-        return True, ""
     if env.get("ROOMSCANNER_TESTING_ENABLED") != "true":
+        if documentation_only(before, current):
+            return True, ""
         if SHA.fullmatch(before) and before != current and ancestor(before, current):
             return False, before
     elif env.get("ROOMSCANNER_TESTING_FULL") != "true":

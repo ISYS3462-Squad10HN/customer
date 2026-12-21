@@ -13,12 +13,13 @@ ancestor chain, archive ZIP digest, inner checksum, Docker identity and
 labels. It reads the checkpoint from the guest, transfers only changed
 images, and signs the exact target and per-image source revisions. The guest
 verifies the proof, applies only changed services and records state only after
-health. A verified documentation-only push leaves the checkpoint unchanged:
-the controller waits without downloading, signing or applying anything. Each
-push revision validates independently, so a docs-only push cannot cancel
-the preceding runtime run. That earlier run cannot deploy once it is no
-longer the latest main; the next non-docs push can reuse its verified proof
-and deliver outstanding component changes. Pending or failed checks never
+health and the browser-facing Tokyo fixture probe. Every protected-main push
+is eligible when Testing CD is enabled, including a documentation-only push.
+With no outstanding runtime changes, its proof selects zero images: the guest
+still verifies the existing stack and advances only after the fixture passes.
+When pushes overlap, the controller reconciles the newest verified exact main
+and does not deliberately apply a superseded SHA. An exact new proof can reuse
+earlier verified component changes not yet deployed. Pending or failed checks never
 deploy. The manual CI smoke is not a deployment.
 
 ## Provisioning checklist (do not activate during PR review)
@@ -62,18 +63,16 @@ deploy. The manual CI smoke is not a deployment.
    deployment account. Preserve existing testing stack resources and
    Cloudflare tester group. Do not install these units on production.
 5. Under #273, record a live green main push, a one-service change, a docs-only
-   push that overtakes a runtime run without canceling it or moving the
-   checkpoint, a failed runtime push followed by a docs-only no-op and a
-   green non-docs recovery, health failure/rollback, and positive/negative
-   Cloudflare Access. Retain signed bundles for recovery
+   push reconciled with zero archives and a passing fixture probe, concurrent
+   pushes coalesced to the exact newest main, health failure/rollback, and
+   positive/negative Cloudflare Access. Retain signed bundles for recovery
    if the guest reports a pending journal. Image rollback is not database
    rollback; schema/data changes require separate compatibility, backup and
    restoration rehearsal, never silently promote a destructive migration.
 
 Expired artifacts or a checkpoint outside a sparse proof chain fail closed.
-Address the underlying failure and use a fresh reviewed **non-docs-only**
-push to protected main. If fresh full-build evidence is required, temporarily
-set `ROOMSCANNER_TESTING_FORCE_FULL='true'` before that push. A docs-only push
-does not trigger force-full recovery even when the flag is set, and manual
-dispatch cannot promote. Verify the signed guest checkpoint and unset the
+Address the underlying failure and use a fresh reviewed push to protected
+main. If fresh full-build evidence is needed, set
+`ROOMSCANNER_TESTING_FORCE_FULL='true'` before that push. Manual dispatch
+cannot promote. Verify the signed guest checkpoint and unset the
 flag after successful recovery; never advance the checkpoint by hand.

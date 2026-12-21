@@ -28,6 +28,9 @@ class DeploymentTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.state, self.journal = self.root / "active.json", self.root / "pending.json"
         self.previous = dict.fromkeys(deploy.PORTS, OLD)
+        fixture_patch = patch.object(deploy, "verify_testing_fixture")
+        self.fixture_probe = fixture_patch.start()
+        self.addCleanup(fixture_patch.stop)
         self.stack = Mock()
         self.stack.inspect.return_value = {"Image": OLD}
         self.config = {"services": {}}
@@ -232,6 +235,13 @@ class DeploymentTest(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "expected Tokyo Bay"):
                             deploy.verify_testing_fixture_once()
                     self.assertIn("127.0.0.1:3000/api/providers/search?", request.call_args.args[0])
+
+    def test_docs_only_zero_image_revision_verifies_fixture_before_advancing(self):
+        self.candidate = {}
+        self.go()
+        self.fixture_probe.assert_called_once()
+        self.stack.use_images.assert_not_called()
+        self.assertEqual(json.loads(self.state.read_text())["revision"], B)
 
     def test_fixture_failure_rolls_back_candidate_not_previous(self):
         self.candidate = {"discovery-service": (self.root / "disk.tar.gz",

@@ -61,8 +61,10 @@ class SignedHandoff(unittest.TestCase):
         fake_inspect = json.dumps([{"Id": docker_id, "Config": {"Labels": {
             "org.opencontainers.image.revision": B,
             "org.opencontainers.image.source": guest.REPOSITORY}}}])
-        with patch.object(guest, "run", side_effect=["loaded", fake_inspect]):
+        with (patch.object(guest, "run", side_effect=["loaded", fake_inspect]),
+              patch.object(guest, "verify_testing_fixture") as fixture_gate):
             guest.transact(self.stack, self.checkpoint, self.journal, rev, base, entries, {})
+            fixture_gate.assert_called_once()
 
     def test_signed_sparse_rollout_anchors_ancestor_image_and_new_checkpoint(self):
         self.assertIn("(1 changed", poll(self.api, ID, self.transport, self.root,
