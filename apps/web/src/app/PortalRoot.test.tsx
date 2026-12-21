@@ -213,6 +213,7 @@ test.each([
       'https://checkout.example.invalid',
     );
     vi.stubGlobal('navigator', {
+      onLine: true,
       locks: {
         request: async (
           _: string,
