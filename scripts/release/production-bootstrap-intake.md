@@ -4,6 +4,17 @@ This checks eligibility for RoomScanner's first managed release. It does **not**
 install a timer, start any VM or service, or authorize applying the release.
 A separate reviewed installer and target-local verification remain required.
 
+## Individual service releases
+
+After a successful published release run, the default branch workflow
+[`production-candidate.yml`](../../.github/workflows/production-candidate.yml)
+verifies one candidate with `python3 scripts/release/verify-bootstrap-set.py --service-run RUN_ID`.
+Each tag gets its own run even when several tags share a commit. The workflow
+reads the exact run, tag and archive, checks the hosted image attestation and
+retains a candidate record for 14 days. It has no guest credentials.
+The candidate is evidence only. Never use it as a reviewed policy or a command
+to apply an image. Recheck the current tag and target baseline before promotion.
+
 ## Boundary and procedure
 
 1. On the trusted egress-side verifier, use Python 3.10+ and a GitHub CLI that

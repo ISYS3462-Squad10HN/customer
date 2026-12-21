@@ -91,6 +91,7 @@ class EntryPointTests(unittest.TestCase):
                 "ref": "refs/tags/" + tag, "object": {"type": "commit", "sha": SHA},
             }
             self.api[self.key(f"actions/runs/{10 + i}")] = {
+                "head_branch": tag,
                 "id": 10 + i, "head_sha": SHA, "event": "release", "path": ".github/workflows/release.yml",
                 "status": "completed", "conclusion": "success",
                 "repository": {"id": REPO_ID}, "head_repository": {"id": REPO_ID},
@@ -104,7 +105,7 @@ class EntryPointTests(unittest.TestCase):
                 "image": f"ghcr.io/{REPO.lower()}-{component}", "digest": digest,
             })
             self.provenance[uri] = [
-                "--repo", REPO.lower(), "--signer-workflow", REPO.lower() + "/.github/workflows/release.yml",
+                "--repo", REPO, "--signer-workflow", REPO + "/.github/workflows/release.yml",
                 "--deny-self-hosted-runners", "--source-digest", SHA, "--source-ref", "refs/tags/" + tag,
             ]
 
@@ -123,14 +124,15 @@ class EntryPointTests(unittest.TestCase):
             size_in_bytes=len(raw), digest="sha256:" + hashlib.sha256(raw).hexdigest()
         )
 
-    def run_cli(self, mode=0o600):
+    def run_cli(self, mode=0o600, run=None):
         for path, data in (
             (self.policy_file, self.policy), (self.api_file, self.api), (self.provenance_file, self.provenance)
         ):
             path.write_text(json.dumps(data))
         self.policy_file.chmod(mode)
+        args = [str(self.policy_file)] if run is None else ["--service-run", str(run)]
         return subprocess.run(
-            [sys.executable, str(SELECTOR), str(self.policy_file)], env=self.env, text=True,
+            [sys.executable, str(SELECTOR), *args], env=self.env, text=True,
             stdin=subprocess.DEVNULL, capture_output=True, timeout=120
         )
 
@@ -159,6 +161,28 @@ class EntryPointTests(unittest.TestCase):
         del self.policy["components"]["web"]
         self.refused("exactly all nine")
         self.assertFalse(self.trace.exists())
+
+    def test_independent_service_runs_on_same_commit(self):
+        for run, component in [(13, "identity-service"), (19, "web")]:
+            self.api[self.key(f"actions/runs/{run}/artifacts?per_page=100")] = {
+                "total_count": 1, "artifacts": [{"id": run + 40, "name": "release-" + component}]}
+            result = self.run_cli(run=run)
+            self.assertEqual(result.returncode, 0, result)
+            receipt = json.loads(result.stdout)
+            self.assertEqual(receipt["kind"], "service-release-candidate")
+            self.assertIs(receipt["apply_authorized"], False)
+            self.assertEqual(receipt["record"]["component"], component)
+            self.assertEqual(receipt["record"]["commit"], SHA)
+        self.assertEqual(len(self.trace.read_text().splitlines()), 2)
+
+    def test_ambiguous_service_artifact(self):
+        self.api[self.key("actions/runs/19/artifacts?per_page=100")] = {
+            "total_count": 2, "artifacts": [{"id": i, "name": "release-web"} for i in (59, 60)]}
+        self.refused("ambiguous", run=19)
+
+    def test_same_commit_wrong_service_run(self):
+        self.api[self.key("actions/runs/11")]["head_branch"] = "web/v0.0.2"
+        self.refused("not a successful matching")
 
     def test_policy_permissions(self):
         self.refused("owner-only", mode=0o644)

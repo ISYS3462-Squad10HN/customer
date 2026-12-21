@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only receipt for a pre-approved RoomScanner Production bootstrap set."""
+"""Read-only evidence for a reviewed bootstrap set or one completed service release."""
 
 import argparse
 import datetime as dt
@@ -143,13 +143,30 @@ def verify_tag(tag, commit):
             "release tag does not resolve to the pinned commit: " + tag)
 
 
-def verify_release(component, approved, commit):
+def service_candidate(run_id):
+    require(valid_id(run_id), "invalid run ID")
+    run = api(f"actions/runs/{run_id}", "service run lookup")
+    component, _, version = run.get("head_branch", "").partition("/")
+    commit = run.get("head_sha")
+    require(component in ROLES and matches(VERSION, version) and len(version) <= 40
+            and matches(SHA, commit), "invalid service release tag or revision")
+    verify_main(commit)
+    artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100", "release artifacts")
+    items = artifacts["artifacts"]
+    ids = [a["id"] for a in items if a["name"] == "release-" + component]
+    require(len(items) == artifacts["total_count"] and len(ids) == 1 and valid_id(ids[0]),
+            "missing or ambiguous service artifact")
+    return verify_release(component, {"version": version, "run_id": run_id,
+                                      "artifact_id": ids[0]}, commit, candidate=True)
+
+
+def verify_release(component, approved, commit, *, candidate=False):
     version = approved["version"]
     tag = f"{component}/{version}"
     run_id, artifact_id = approved["run_id"], approved["artifact_id"]
     verify_tag(tag, commit)
     run = api(f"actions/runs/{run_id}", "release-run check")
-    require(run.get("id") == run_id and run.get("head_sha") == commit
+    require(run.get("id") == run_id and run.get("head_sha") == commit and run.get("head_branch") == tag
             and run.get("event") == "release" and run.get("path") == WORKFLOW
             and run.get("status") == "completed" and run.get("conclusion") == "success"
             and (run.get("repository") or {}).get("id") == REPO_ID
@@ -176,14 +193,16 @@ def verify_release(component, approved, commit):
             plain = member.read(PLAINTEXT_LIMIT + 1)
     require(len(plain) <= PLAINTEXT_LIMIT, "release record too large: " + tag)
     record = decode(plain)
+    require(isinstance(record, dict) and matches(DIGEST, record.get("digest")), "invalid record digest")
     expected = {
         "component": component, "version": version, "commit": commit,
-        "image": f"ghcr.io/{REPO.lower()}-{component}", "digest": approved["digest"],
+        "image": f"ghcr.io/{REPO.lower()}-{component}",
+        "digest": record["digest"] if candidate else approved["digest"],
     }
     require(record == expected, "release record does not match its reviewed pin: " + tag)
 
     gh("attestation", "verify", f"oci://{record['image']}@{record['digest']}",
-       "--repo", REPO.lower(), "--signer-workflow", REPO.lower() + "/" + WORKFLOW,
+       "--repo", REPO, "--signer-workflow", REPO + "/" + WORKFLOW,
        "--deny-self-hosted-runners", "--source-digest", commit,
        "--source-ref", "refs/tags/" + tag, purpose="OCI provenance check for " + tag)
     return {
@@ -194,9 +213,16 @@ def verify_release(component, approved, commit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reviewed_policy", help="Trusted local policy file, regular and mode 0600")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("reviewed_policy", nargs="?", help="Trusted local policy file, regular and mode 0600")
+    source.add_argument("--service-run", type=int, help="Verify one candidate without granting apply rights")
     args = parser.parse_args()
     try:
+        if args.service_run is not None:
+            record = service_candidate(args.service_run)
+            print(json.dumps({"schema": 1, "kind": "service-release-candidate", "repository": REPO,
+                              "record": record, "apply_authorized": False}))
+            return 0
         reviewed = checked_policy(args.reviewed_policy)
         verify_main(reviewed["commit"])
         records = [

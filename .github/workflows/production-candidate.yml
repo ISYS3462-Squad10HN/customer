@@ -1,0 +1,45 @@
+name: Verify Production service candidate
+
+on:
+  workflow_run:
+    workflows: [Customer Portal service release]
+    types: [completed]
+
+permissions:
+  actions: read
+  attestations: read
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    if: >-
+      github.event.workflow_run.event == 'release' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Use the default branch verifier, never execute the triggering tag's code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the exact published service and hosted provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ github.event.workflow_run.id }}
+          DOCKER_CONFIG: ${{ runner.temp }}/registry
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 -B scripts/release/verify-bootstrap-set.py --service-run "$RELEASE_RUN" > candidate.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-candidate-${{ github.event.workflow_run.id }}-${{ github.run_attempt }}
+          path: candidate.json
+          if-no-files-found: error
+          retention-days: 14
