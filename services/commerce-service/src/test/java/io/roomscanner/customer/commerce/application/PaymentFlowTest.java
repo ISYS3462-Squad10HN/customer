@@ -486,6 +486,50 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void anOlderRevisionArrivingLateCannotUndoTheOwnersNewerDecision() {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    // #93: out-of-order delivery of revision 1 is ignored, whatever it says.
+    outcomes.apply(booking, 1, "PENDING_APPROVAL", reservation, null);
+    outcomes.apply(booking, 1, "REJECTED", reservation, Ids.next());
+    assertThat(repository.find(customer, booking).status()).isEqualTo("CONFIRMED");
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+    verify(port, times(1)).settle(any(), anyString(), anyString(), anyString(), anyLong());
+    verify(outbox, never()).enqueue(eq("BOOKING_CANCELLED"), any(), anyString(), anyString());
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void theSameApprovalDeliveredConcurrentlyReleasesAndConfirmsOnce() throws Exception {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    var start = new java.util.concurrent.CyclicBarrier(2);
+    Runnable deliver =
+        () -> {
+          try {
+            start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+          outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+        };
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var a = pool.submit(deliver);
+      var b = pool.submit(deliver);
+      a.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      b.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertThat(repository.find(customer, booking).status()).isEqualTo("CONFIRMED");
+    verify(port, times(1)).settle(release, "RELEASE", "pi", "USD", 11475);
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
   void aDeclineKeepsOnlyTheContractReasonAndItsCustomerWording() {
     when(port.capture(payment, "declined", "USD", 11475))
         .thenReturn(
