@@ -13,14 +13,16 @@ ancestor chain, archive ZIP digest, inner checksum, Docker identity and
 labels. It reads the checkpoint from the guest, transfers only changed
 images, and signs the exact target and per-image source revisions. The guest
 verifies the proof, applies only changed services and records state only after
-health and the browser-facing Tokyo fixture probe. Every protected-main push
-is eligible when Testing CD is enabled, including a documentation-only push.
-With no outstanding runtime changes, its proof selects zero images: the guest
-still verifies the existing stack and advances only after the fixture passes.
-When pushes overlap, the controller reconciles the newest verified exact main
-and does not deliberately apply a superseded SHA. An exact new proof can reuse
-earlier verified component changes not yet deployed. Pending or failed checks never
-deploy. The manual CI smoke is not a deployment.
+health and the browser-facing Tokyo fixture probe. With Testing CD enabled,
+a documentation-only push is a delivery no-op, even with force-full: it
+publishes no source proof, signs no handoff, does not run the guest apply or
+fixture probe, and leaves the guest receipt unchanged. It does not cancel a
+pending runtime change. When pushes overlap, the controller only reconciles an eligible push whose SHA
+still matches current protected main. The next eligible runtime push can carry forward earlier verified component
+changes not yet deployed. A signed zero-image runtime candidate still verifies
+the existing stack and requires the fixture probe before advancing the guest
+receipt. Pending or failed checks never deploy. The manual CI smoke is not a
+deployment.
 
 ## Provisioning checklist (do not activate during PR review)
 
@@ -62,10 +64,15 @@ deploy. The manual CI smoke is not a deployment.
    private inbox /var/lib/roomscanner-testing/inbox available only to the
    deployment account. Preserve existing testing stack resources and
    Cloudflare tester group. Do not install these units on production.
-5. Under #273, record a live green main push, a one-service change, a docs-only
-   push reconciled with zero archives and a passing fixture probe, concurrent
-   pushes coalesced to the exact newest main, health failure/rollback, and
-   positive/negative Cloudflare Access. Retain signed bundles for recovery
+5. Under #273/#229, verify live that a docs-only main push leaves the source
+   proof and guest receipt unchanged, even with force-full. Then verify that
+   the next eligible exact-main runtime push carries forward any pending
+   runtime change and passes the browser-facing Tokyo fixture probe before
+   the guest receipt advances. Also record a one-service rollout, overlapping
+   runtime pushes coalesced to the latest eligible exact main, health
+   failure/rollback, and positive/negative Cloudflare Access. PR CI uses the
+   normal service image and does not prove signed Testing or rollback. Keep
+   the #227 isolated demo memory check separate from the 2 GiB smoke. Retain signed bundles for recovery
    if the guest reports a pending journal. Image rollback is not database
    rollback; schema/data changes require separate compatibility, backup and
    restoration rehearsal, never silently promote a destructive migration.

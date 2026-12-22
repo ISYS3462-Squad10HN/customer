@@ -236,7 +236,7 @@ class DeploymentTest(unittest.TestCase):
                             deploy.verify_testing_fixture_once()
                     self.assertIn("127.0.0.1:3000/api/providers/search?", request.call_args.args[0])
 
-    def test_docs_only_zero_image_revision_verifies_fixture_before_advancing(self):
+    def test_signed_zero_image_candidate_verifies_fixture_before_advancing(self):
         self.candidate = {}
         self.go()
         self.fixture_probe.assert_called_once()
