@@ -10,7 +10,10 @@ permissions:
   actions: read
 
 concurrency:
-  group: customer-main-validation
+  # Classifying docs happens after queueing. Separate revisions so a newer
+  # docs-only push cannot cancel or replace pending runtime validation.
+  # Manual rehearsals must not share the canonical push group.
+  group: customer-main-validation-${{ github.event_name }}-${{ github.sha }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
@@ -20,12 +23,15 @@ jobs:
     timeout-minutes: 10
     outputs:
       sha: ${{ steps.select.outputs.sha }}
+      docs_only: ${{ steps.select.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Test documentation and recovery routing
+        run: python3 -B scripts/ci/select_testing_base_test.py
       - id: select
         env:
           CI_READ_TOKEN: ${{ github.token }}
@@ -33,6 +39,9 @@ jobs:
           ROOMSCANNER_TESTING_FULL: ${{ vars.ROOMSCANNER_TESTING_FORCE_FULL }}
           CI_PUSH_BEFORE: ${{ github.event.before }}
         run: python3 -B scripts/ci/select_testing_base.py
+      - name: Report documentation-only push
+        if: steps.select.outputs.docs_only == 'true'
+        run: echo 'Documentation-only main push; no image build or Testing source proof.' >> "$GITHUB_STEP_SUMMARY"
 
   reject-ref:
     name: Reject a manual run outside main
@@ -46,7 +55,7 @@ jobs:
 
   components:
     name: Verify main components
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.base.outputs.docs_only == 'false'
     needs: base
     uses: ./.github/workflows/ci.yml
     with:
@@ -54,7 +63,7 @@ jobs:
 
   proof:
     name: Testing source v2 / ${{ needs.base.outputs.sha || 'bootstrap' }} / ${{ needs.components.outputs.testing_mask }}
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected == true && vars.ROOMSCANNER_TESTING_PUBLIC_SOURCE_ONLY == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected == true && needs.base.outputs.docs_only == 'false' && vars.ROOMSCANNER_TESTING_PUBLIC_SOURCE_ONLY == 'true'
     needs: [base, components]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
