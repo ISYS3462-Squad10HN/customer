@@ -14,6 +14,7 @@ import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PaymentIntentSearchParams;
 import com.stripe.param.RefundCreateParams;
 import com.stripe.param.RefundListParams;
+import io.roomscanner.customer.commerce.application.DeclineReason;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import java.time.Instant;
 import java.util.Locale;
@@ -113,7 +114,13 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     } catch (CardException declined) {
       var failed = declined.getStripeError().getPaymentIntent();
       return new Result(
-          "DECLINED", failed == null ? null : failed.getId(), account, currency, amount);
+          "DECLINED",
+          failed == null ? null : failed.getId(),
+          account,
+          currency,
+          amount,
+          null,
+          reason(declined.getCode(), declined.getDeclineCode()));
     } catch (InvalidRequestException refused) {
       if (refused.getStripeError() == null || refused.getStripeError().getPaymentIntent() == null)
         throw new NotCharged("Stripe refused the payment request");
@@ -124,6 +131,36 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     // Reproduce a lost reply: Stripe has the charge, the caller has no evidence of it.
     if ("demo_lost".equals(token)) return new Result("PENDING", null, account, currency, amount);
     return result(intent);
+  }
+
+  /**
+   * Map Stripe's refusal codes to the contract reason. Fraud signals and authentication fall to
+   * OTHER, so the customer never learns why a card was flagged.
+   */
+  static DeclineReason reason(String code, String declineCode) {
+    var key = declineCode != null ? declineCode : code == null ? "" : code;
+    if (key.startsWith("invalid_expiry")) return DeclineReason.INVALID_PAYMENT_DETAILS;
+    return switch (key) {
+      case "insufficient_funds" -> DeclineReason.INSUFFICIENT_FUNDS;
+      case "expired_card" -> DeclineReason.CARD_EXPIRED;
+      case "incorrect_number", "invalid_number", "incorrect_cvc", "invalid_cvc", "incorrect_zip" ->
+          DeclineReason.INVALID_PAYMENT_DETAILS;
+      case "card_not_supported", "currency_not_supported" ->
+          DeclineReason.PAYMENT_METHOD_UNSUPPORTED;
+      case "card_declined",
+          "generic_decline",
+          "do_not_honor",
+          "call_issuer",
+          "issuer_not_available",
+          "no_action_taken",
+          "not_permitted",
+          "restricted_card",
+          "transaction_not_allowed",
+          "withdrawal_count_limit_exceeded",
+          "card_velocity_exceeded" ->
+          DeclineReason.ISSUER_DECLINED;
+      default -> DeclineReason.OTHER;
+    };
   }
 
   private static String testCard(String token) {
@@ -293,7 +330,13 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
         "SUCCESS".equals(status) && entry != null && entry.getCreated() != null
             ? Instant.ofEpochSecond(entry.getCreated())
             : null;
-    return new Result(status, intent.getId(), account, currency, intent.getAmount(), capturedAt);
+    var error = intent.getLastPaymentError();
+    var decline =
+        "DECLINED".equals(status) && error != null
+            ? reason(error.getCode(), error.getDeclineCode())
+            : null;
+    return new Result(
+        status, intent.getId(), account, currency, intent.getAmount(), capturedAt, decline);
   }
 
   private static RequestOptions idempotent(String key) {

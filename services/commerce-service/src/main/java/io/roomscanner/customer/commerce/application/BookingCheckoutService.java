@@ -301,8 +301,7 @@ public class BookingCheckoutService {
     // POST returns the asynchronous receipt even if GET has already advanced past dispatch.
     if ("FAILED".equals(booking.paymentStatus())) {
       if (repository.expiredUnsent(booking.paymentId())) throw expired();
-      throw new CommerceError(
-          402, "PAYMENT_DECLINED", "Payment declined. Choose another payment method.");
+      throw DeclineReason.declined(repository.declineReason(booking.paymentId()));
     }
     String status =
         switch (booking.status()) {

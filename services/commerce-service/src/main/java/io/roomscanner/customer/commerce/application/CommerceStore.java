@@ -22,6 +22,9 @@ public interface CommerceStore {
 
   boolean expiredUnsent(UUID paymentId);
 
+  /** The stored contract reason for a refused payment, or null when none was reliable. */
+  DeclineReason declineReason(UUID paymentId);
+
   Booking find(UUID customerId, UUID bookingId);
 
   List<Booking> page(UUID customerId, String group, UUID before, int limit, LocalDate today);

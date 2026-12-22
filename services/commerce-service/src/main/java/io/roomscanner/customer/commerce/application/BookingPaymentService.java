@@ -75,13 +75,15 @@ public class BookingPaymentService {
     // A reply with no evidence must not overwrite a reference already recovered by lookup.
     if (result != null && "PENDING".equals(result.status()) && result.reference() == null) return;
     confirm(paymentId, result);
-    if (isDecline(result)
-        && "FAILED"
-            .equals(
-                jdbc.queryForObject(
-                    "select status from commerce_payment where id=?", String.class, paymentId))) {
-      throw new CommerceError(
-          402, "PAYMENT_DECLINED", "The payment was declined. Check the payment method.");
+    if (isDecline(result)) {
+      // Reconciliation can commit a terminal outcome while the capture call is in flight.
+      var saved =
+          jdbc.queryForMap(
+              "select status, decline_reason from commerce_payment where id=?", paymentId);
+      if ("FAILED".equals(saved.get("status"))) {
+        var reason = (String) saved.get("decline_reason");
+        throw DeclineReason.declined(reason == null ? null : DeclineReason.valueOf(reason));
+      }
     }
   }
 
@@ -181,9 +183,10 @@ public class BookingPaymentService {
     }
     if (isDecline(result)) {
       jdbc.update(
-          "update commerce_payment set status='FAILED',provider_reference=?,processor_account=? where id=?",
+          "update commerce_payment set status='FAILED',provider_reference=?,processor_account=?,decline_reason=? where id=?",
           result.reference(),
           result.account(),
+          result.declineReason() == null ? null : result.declineReason().name(),
           paymentId);
       if (bookingId != null)
         jdbc.update("update commerce_booking set status='REJECTED' where id=?", bookingId);

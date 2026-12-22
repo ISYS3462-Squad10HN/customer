@@ -13,6 +13,7 @@ spring:
         - classpath:db/commerce/V8__partner_manual_finality.sql
         - classpath:db/commerce/V9__refund_check_order.sql
         - classpath:db/commerce/V10__card_attempts.sql
+        - classpath:db/commerce/V11__decline_reason.sql
   kafka:
     producer:
       acks: all

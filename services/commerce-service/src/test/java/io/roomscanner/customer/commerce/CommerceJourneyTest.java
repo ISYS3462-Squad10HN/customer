@@ -642,7 +642,16 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/booking-quotes", Map.of(), 400);
     post("/bookings/bad/cancellation-requests", Map.of(), 400);
     post("/memberships/premium/checkout", Map.of(), 400);
-    assertThat(book("demo_decline", 402).get("code").asString()).isEqualTo("PAYMENT_DECLINED");
+    var declined = book("demo_decline", 402);
+    assertThat(declined.get("code").asString()).isEqualTo("PAYMENT_DECLINED");
+    // BookingPaymentDecline allows only code, reason, message and traceId.
+    assertThat(declined.propertyNames()).isSubsetOf("code", "reason", "message", "traceId");
+    assertThat(declined.get("message").asString())
+        .isIn(
+            java.util.Arrays.stream(
+                    io.roomscanner.customer.commerce.application.DeclineReason.values())
+                .map(io.roomscanner.customer.commerce.application.DeclineReason::message)
+                .toList());
     login("signed-out");
     call("/bookings?group=PAST", null, 401);
   }

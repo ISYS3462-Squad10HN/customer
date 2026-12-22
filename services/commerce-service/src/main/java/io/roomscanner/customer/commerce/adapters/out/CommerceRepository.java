@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce.adapters.out;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.Snapshot;
 import io.roomscanner.customer.commerce.application.CommerceStore;
+import io.roomscanner.customer.commerce.application.DeclineReason;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -205,6 +206,13 @@ public class CommerceRepository implements CommerceStore {
         where id in (select booking_id from expired) and status='RECONCILING_PAYMENT'
         """,
         Timestamp.from(now));
+  }
+
+  public DeclineReason declineReason(UUID paymentId) {
+    String reason =
+        jdbc.queryForObject(
+            "select decline_reason from commerce_payment where id=?", String.class, paymentId);
+    return reason == null ? null : DeclineReason.valueOf(reason);
   }
 
   public boolean expiredUnsent(UUID paymentId) {

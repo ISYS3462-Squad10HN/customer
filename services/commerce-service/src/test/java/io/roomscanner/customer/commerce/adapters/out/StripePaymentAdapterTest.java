@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.stripe.StripeClient;
 import com.sun.net.httpserver.HttpServer;
+import io.roomscanner.customer.commerce.application.DeclineReason;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -235,6 +236,43 @@ class StripePaymentAdapterTest {
         .contains("payment_method=pm_card_chargeDeclined");
     assertThat(result.status()).isEqualTo("DECLINED");
     assertThat(result.reference()).isEqualTo("pi_no");
+    assertThat(result.declineReason()).isEqualTo(DeclineReason.ISSUER_DECLINED);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "card_declined,insufficient_funds,INSUFFICIENT_FUNDS",
+    "expired_card,expired_card,CARD_EXPIRED",
+    "expired_card,,CARD_EXPIRED",
+    "incorrect_cvc,,INVALID_PAYMENT_DETAILS",
+    "incorrect_number,,INVALID_PAYMENT_DETAILS",
+    "invalid_expiry_year,,INVALID_PAYMENT_DETAILS",
+    "card_declined,card_not_supported,PAYMENT_METHOD_UNSUPPORTED",
+    "card_declined,currency_not_supported,PAYMENT_METHOD_UNSUPPORTED",
+    "card_declined,do_not_honor,ISSUER_DECLINED",
+    "card_declined,generic_decline,ISSUER_DECLINED",
+    // Fraud signals and reserved authentication never reach the customer as a specific reason.
+    "card_declined,stolen_card,OTHER",
+    "card_declined,fraudulent,OTHER",
+    "card_declined,authentication_required,OTHER",
+    "processing_error,,OTHER"
+  })
+  void stripeRefusalsMapToTheContractReasonOnly(String code, String declineCode, String reason) {
+    reply(
+        "POST /v1/payment_intents",
+        402,
+        """
+        {"error":{"type":"card_error","code":"%s",%s"message":"Raw issuer text 0420",
+         "payment_intent":%s}}"""
+            .formatted(
+                code,
+                declineCode == null ? "" : "\"decline_code\":\"" + declineCode + "\",",
+                intent("pi_no", "requires_payment_method", attempt)));
+
+    var result = adapter.capture(attempt, "demo_decline", "USD", 25950);
+
+    assertThat(result.declineReason()).isEqualTo(DeclineReason.valueOf(reason));
+    assertThat(result.toString()).doesNotContain("Raw issuer text");
   }
 
   @Test
@@ -332,6 +370,19 @@ class StripePaymentAdapterTest {
         intent("pi_ok", "succeeded", attempt).replace("\"captured\":true", "\"captured\":false"));
 
     assertThat(adapter.lookup(attempt, "pi_ok").orElseThrow().capturedAt()).isNull();
+  }
+
+  @Test
+  void lookupPreservesTheOriginalDeclineCategory() {
+    reply(
+        "GET /v1/payment_intents/pi_no",
+        200,
+        intent("pi_no", "requires_payment_method", attempt)
+            .replace(
+                "\"latest_charge\"",
+                "\"last_payment_error\":{\"code\":\"expired_card\"},\"latest_charge\""));
+    assertThat(adapter.lookup(attempt, "pi_no").orElseThrow().declineReason())
+        .isEqualTo(DeclineReason.CARD_EXPIRED);
   }
 
   @Test

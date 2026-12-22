@@ -236,6 +236,71 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void pausedGatewayKeepsOneOrderAcrossKeysAndRefreshAndDispatchesOnceAfterCapture()
+      throws Exception {
+    // #96: real payment service; only the gateway and the outbox are doubles.
+    var gateway = mock(PaymentPort.class);
+    var outbox = mock(CommerceOutbox.class);
+    when(gateway.account()).thenReturn("platform");
+    var real = new BookingPaymentService(jdbc, tx, gateway, outbox, CLOCK);
+    var checkout =
+        new BookingCheckoutService(
+            new CommerceRepository(jdbc), provider, premium, real, tx, CLOCK);
+    var initial = checkout.quote(customer, KEY, request);
+    var accepted =
+        checkout.quote(customer, SECOND, new QuoteRequest(stay, null, initial.quoteId(), false));
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    when(gateway.capture(any(), eq("demo_success"), anyString(), anyLong()))
+        .thenAnswer(
+            call -> {
+              entered.countDown();
+              if (!release.await(15, TimeUnit.SECONDS))
+                throw new AssertionError("Gateway was not released");
+              return new PaymentPort.Result(
+                  "SUCCESS",
+                  "pi_once",
+                  "platform",
+                  call.getArgument(2),
+                  call.<Long>getArgument(3),
+                  NOW.minusSeconds(1));
+            });
+
+    Result inFlight;
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var first = pool.submit(() -> checkout.checkout(customer, KEY, charge(accepted)));
+      try {
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        var otherBrowser =
+            pool.submit(() -> checkout.checkout(customer, "other-browser-key-1", charge(initial)));
+        error(
+            "CHECKOUT_IN_PROGRESS",
+            () ->
+                checkout.quote(
+                    customer,
+                    "refresh-while-paused",
+                    new QuoteRequest(stay, null, accepted.quoteId(), false)));
+        inFlight = otherBrowser.get(5, TimeUnit.SECONDS);
+        assertThat(inFlight.paymentStatus()).isEqualTo("PROCESSING");
+        assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class))
+            .isEqualTo(2);
+        verifyNoInteractions(outbox);
+      } finally {
+        release.countDown();
+      }
+      var settled = first.get(5, TimeUnit.SECONDS);
+      assertThat(settled.bookingId()).isEqualTo(inFlight.bookingId());
+      assertThat(settled.paymentId()).isEqualTo(inFlight.paymentId());
+    }
+    var afterCapture = checkout.checkout(customer, "after-capture-key-1", charge(initial));
+    assertThat(afterCapture.bookingId()).isEqualTo(inFlight.bookingId());
+    assertThat(afterCapture.paymentId()).isEqualTo(inFlight.paymentId());
+    verify(gateway, times(1)).capture(any(), anyString(), anyString(), anyLong());
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CREATE"), eq(inFlight.bookingId()), anyString(), anyString());
+  }
+
+  @Test
   void committedClaimIsVisibleToRetriesBeforeTheProcessorReturns() throws Exception {
     var initial = service.quote(customer, KEY, request);
     var accepted =
@@ -321,7 +386,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     doAnswer(
             invocation -> {
               jdbc.update(
-                  "update commerce_payment set status='FAILED' where id=?",
+                  "update commerce_payment set status='FAILED',decline_reason='CARD_EXPIRED' where id=?",
                   invocation.<UUID>getArgument(0));
               jdbc.update("update commerce_booking set status='REJECTED'");
               throw new CommerceError(402, "PAYMENT_DECLINED", "Declined");
@@ -330,7 +395,14 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
         .when(payments)
         .capture(any(), anyString());
     error("PAYMENT_DECLINED", () -> service.checkout(customer, KEY, charge(price)));
-    error("PAYMENT_DECLINED", () -> service.checkout(customer, KEY, charge(price)));
+    // The replay repeats the stored reason and wording; it never calls the processor again.
+    assertThatThrownBy(() -> service.checkout(customer, KEY, charge(price)))
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.reason()).isEqualTo(DeclineReason.CARD_EXPIRED);
+              assertThat(e.getMessage()).isEqualTo("Your card has expired. Use another card.");
+            });
     service.checkout(
         customer, SECOND, new CheckoutRequest(stay, null, price.quoteId(), "demo_retry"));
     verify(payments, times(2)).capture(any(), anyString());

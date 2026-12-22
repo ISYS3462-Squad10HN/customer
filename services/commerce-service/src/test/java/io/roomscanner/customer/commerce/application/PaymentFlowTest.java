@@ -95,7 +95,13 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     when(port.capture(payment, "ctoken_old", "USD", 11475))
         .thenThrow(new PaymentPort.NotCharged("token expired"));
     assertThatThrownBy(() -> payments.capture(payment, "ctoken_old"))
-        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(402));
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.status()).isEqualTo(402);
+              assertThat(e.reason()).isNull();
+              assertThat(e.getMessage()).isEqualTo(DeclineReason.OTHER.message());
+            });
     assertThat(payments.read(customer, payment)).containsEntry("status", "FAILED");
     assertThat(repository.find(customer, booking).status()).isEqualTo("REJECTED");
     payments.capture(payment, "ctoken_fresh");
@@ -477,6 +483,72 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
     outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
     verify(outbox).enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void aDeclineKeepsOnlyTheContractReasonAndItsCustomerWording() {
+    when(port.capture(payment, "declined", "USD", 11475))
+        .thenReturn(
+            new PaymentPort.Result(
+                "DECLINED",
+                "pi",
+                "platform",
+                "USD",
+                11475,
+                null,
+                DeclineReason.INSUFFICIENT_FUNDS));
+    assertThatThrownBy(() -> payments.capture(payment, "declined"))
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.code()).isEqualTo("PAYMENT_DECLINED");
+              assertThat(e.reason()).isEqualTo(DeclineReason.INSUFFICIENT_FUNDS);
+              assertThat(e.getMessage())
+                  .isEqualTo(
+                      "Your account has insufficient funds. Use a different payment method.");
+            });
+    assertThat(
+            jdbc.queryForObject(
+                "select decline_reason from commerce_payment where id=?", String.class, payment))
+        .isEqualTo("INSUFFICIENT_FUNDS");
+  }
+
+  @Test
+  void declineUsesTheReasonAlreadyCommittedByReconciliation() {
+    when(port.capture(payment, "slow", "USD", 11475))
+        .thenAnswer(
+            invocation -> {
+              payments.confirm(
+                  payment,
+                  new PaymentPort.Result(
+                      "DECLINED",
+                      "pi",
+                      "platform",
+                      "USD",
+                      11475,
+                      null,
+                      DeclineReason.CARD_EXPIRED));
+              return new PaymentPort.Result("DECLINED", "pi", "platform", "USD", 11475);
+            });
+    assertThatThrownBy(() -> payments.capture(payment, "slow"))
+        .isInstanceOfSatisfying(
+            CommerceError.class, e -> assertThat(e.reason()).isEqualTo(DeclineReason.CARD_EXPIRED));
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void aDeclineWithoutAReliableReasonUsesTheGeneralWording() {
+    when(port.capture(payment, "declined", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("DECLINED", "pi", "platform", "USD", 11475));
+    assertThatThrownBy(() -> payments.capture(payment, "declined"))
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.reason()).isNull();
+              assertThat(e.getMessage())
+                  .isEqualTo(
+                      "Your payment was declined. Check your payment details or use a different method.");
+            });
   }
 
   @Test

@@ -11,7 +11,18 @@ public interface PaymentPort {
       String account,
       String currency,
       long amountMinor,
-      Instant capturedAt) {
+      Instant capturedAt,
+      DeclineReason declineReason) {
+    public Result(
+        String status,
+        String reference,
+        String account,
+        String currency,
+        long amountMinor,
+        Instant capturedAt) {
+      this(status, reference, account, currency, amountMinor, capturedAt, null);
+    }
+
     public Result(
         String status, String reference, String account, String currency, long amountMinor) {
       this(status, reference, account, currency, amountMinor, null);
