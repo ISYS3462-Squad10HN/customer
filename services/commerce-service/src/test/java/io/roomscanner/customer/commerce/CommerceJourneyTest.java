@@ -1,0 +1,456 @@
+package io.roomscanner.customer.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.stripe.net.Webhook;
+import com.sun.net.httpserver.HttpServer;
+import io.roomscanner.customer.commerce.adapters.out.CommerceOutboxKafkaAdapter;
+import io.roomscanner.customer.commerce.application.BookingOutcomeService;
+import io.roomscanner.customer.commerce.application.FixtureOwnerService;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("commerce-demo")
+class CommerceJourneyTest extends CommerceDatabaseTest {
+  private static final String SECRET = UUID.randomUUID().toString();
+  private static final JsonMapper JSON = new JsonMapper();
+  private static final UUID ROOM = UUID.randomUUID();
+  private static HttpServer catalogue;
+  private final HttpClient browser = HttpClient.newHttpClient();
+  private final List<String> sent = new ArrayList<>();
+  private String cookie = "";
+  private CommerceOutboxKafkaAdapter relay;
+  @LocalServerPort int port;
+  @Autowired FixtureOwnerService owner;
+  @Autowired BookingOutcomeService outcomes;
+
+  @DynamicPropertySource
+  static void configure(DynamicPropertyRegistry properties) throws IOException {
+    catalogue = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    catalogue.createContext(
+        "/providers/",
+        exchange -> {
+          var response =
+              JSON.writeValueAsBytes(
+                  Map.of(
+                      "providerId",
+                      exchange.getRequestURI().getPath().split("/")[2],
+                      "providerName",
+                      "Demo hotel",
+                      "rooms",
+                      List.of(
+                          Map.of(
+                              "roomId",
+                              ROOM,
+                              "roomName",
+                              "Twin",
+                              "pricePerNight",
+                              50,
+                              "stockBasis",
+                              "STAY_AVAILABILITY",
+                              "availableQuantity",
+                              2))));
+          exchange.sendResponseHeaders(200, response.length);
+          try (var out = exchange.getResponseBody()) {
+            out.write(response);
+          }
+        });
+    catalogue.start();
+    properties.add(
+        "commerce.catalogue", () -> "http://127.0.0.1:" + catalogue.getAddress().getPort());
+    properties.add("commerce.webhook.secret", () -> SECRET);
+    properties.add(
+        "spring.datasource.url",
+        () -> "jdbc:postgresql://127.0.0.1:" + POSTGRES.getPort() + "/postgres");
+    properties.add("spring.datasource.username", () -> "postgres");
+    properties.add("commerce.relay.enabled", () -> "false");
+  }
+
+  @AfterAll
+  static void close() {
+    catalogue.stop(0);
+  }
+
+  @BeforeEach
+  @SuppressWarnings("unchecked")
+  void wireBroker() {
+    KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+    when(kafka.send(anyString(), anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              sent.add(call.getArgument(2, String.class));
+              return CompletableFuture.completedFuture(null);
+            });
+    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes);
+  }
+
+  void deliver() throws Exception {
+    relay.publish();
+    for (var id : sent) {
+      relay.receive(id);
+      relay.receive(id);
+    }
+    sent.clear();
+  }
+
+  JsonNode call(String path, Object body, int status, String... headers) throws Exception {
+    var builder =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .timeout(Duration.ofSeconds(10));
+    if (!cookie.isBlank()) builder.header("Cookie", cookie);
+    if (headers.length > 0) builder.headers(headers);
+    if (body != null)
+      builder
+          .header("Content-Type", "application/json")
+          .POST(
+              HttpRequest.BodyPublishers.ofString(
+                  body instanceof String s ? s : JSON.writeValueAsString(body)));
+    var response = browser.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).as("%s %s", path, response.body()).isEqualTo(status);
+    response.headers().firstValue("Set-Cookie").ifPresent(c -> cookie = c.split(";")[0]);
+    return response.body().isEmpty() ? null : JSON.readTree(response.body());
+  }
+
+  JsonNode post(String path, Object body, int status) throws Exception {
+    return call(path, body, status, "Idempotency-Key", UUID.randomUUID().toString());
+  }
+
+  void login(String account) throws Exception {
+    post("/demo/session", Map.of("account", account), 200);
+  }
+
+  private Map<String, Object> partnerStay() {
+    var data = stay();
+    data.put("providerId", "10b585c2-146d-4be1-aefb-bffe77ba0749");
+    data.put("roomId", "8cc667ad-ddec-470a-98b5-a21a8eac2994");
+    data.put("cityCode", "VN-HAN");
+    return data;
+  }
+
+  private Map<String, Object> event(JsonNode order, String action) {
+    return Map.of(
+        "action",
+        action,
+        "version",
+        order.get("fundsVersion").asLong(),
+        "quoteId",
+        order.get("quoteId").asString(),
+        "paymentSessionId",
+        order.get("paymentSessionId").asString());
+  }
+
+  @Test
+  void partnerOwnsPaymentAndRefundAcrossUncertainDelivery() throws Exception {
+    login("a");
+    var path = "/demo/partner";
+    var stay = partnerStay();
+    var key = UUID.randomUUID().toString();
+    var quote = call(path, Map.of("stay", stay), 200, "Idempotency-Key", key);
+    assertThat(call(path, Map.of("stay", stay), 200, "Idempotency-Key", key)).isEqualTo(quote);
+    assertThat(quote.get("amountMinor").asLong()).isEqualTo(11000);
+    var id = quote.get("orderId").asString();
+    var url = path + "/" + id;
+    var lost = event(quote, "LOST_REPLY");
+    var paid = call(url, lost, 200, "Idempotency-Key", key);
+    assertThat(paid.get("status").asString()).isEqualTo("OUTCOME_UNKNOWN");
+    assertThat(call(url, lost, 200, "Idempotency-Key", key)).isEqualTo(paid);
+    post(path, Map.of("stay", stay, "replacesOrderId", id), 409);
+    post(url, event(quote, "OWNER_PAID"), 409);
+    var held = post(url, event(paid, "CREATE_RESOLVED"), 200);
+    var confirmed = post(url, event(held, "BOOKING_CONFIRMED"), 200);
+    assertThat(confirmed.get("bookingId")).isEqualTo(held.get("bookingId"));
+    var cancelled = post(url, event(confirmed, "CANCEL"), 200);
+    assertThat(cancelled.get("paymentStatus").asString()).isEqualTo("REFUND_PENDING");
+    var refunded = post(url, event(cancelled, "REFUNDED"), 200);
+    assertThat(refunded.get("paymentStatus").asString()).isEqualTo("REFUNDED");
+    post(url, event(cancelled, "REFUND_FAILED"), 409);
+    var failed = post(url, event(refunded, "REFUND_FAILED"), 200);
+    assertThat(failed.get("status").asString()).isEqualTo("CANCELLED");
+    assertThat(call(path, null, 200).get(0)).isEqualTo(failed);
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+    assertThat(jdbc.queryForObject("select count(*) from commerce_settlement", Integer.class))
+        .isZero();
+    login("b");
+    call(url, null, 404);
+    post(url, event(failed, "CANCEL"), 404);
+    assertThat(call(path, null, 200).size()).isZero();
+  }
+
+  @Test
+  void onlyOneReplacementCanBePaid() throws Exception {
+    login("a");
+    String path = "/demo/partner";
+    var stay = partnerStay();
+    var first = post(path, Map.of("stay", stay), 200);
+    String id = first.get("orderId").asString();
+    var next = post(path, Map.of("stay", stay, "replacesOrderId", id), 200);
+    post(path, Map.of("stay", stay, "replacesOrderId", id), 409);
+    post(path + "/" + id, event(first, "OWNER_PAID"), 409);
+    var url = path + "/" + next.get("orderId").asString();
+    post(url, event(first, "OWNER_PAID"), 409);
+    var saved = post(url, event(next, "OWNER_PAID"), 200);
+    assertThat(saved.get("status").asString()).isEqualTo("PENDING_APPROVAL");
+    post(url, event(saved, "CREATE_RESOLVED"), 409);
+    var expired = post(path, Map.of("stay", stay), 200);
+    jdbc.update("update commerce_demo_partner set expires_at=now()");
+    post(path + "/" + expired.get("orderId").asString(), event(expired, "OWNER_PAID"), 409);
+    stay.put("cityCode", "JP-TYO");
+    post(path, Map.of("stay", stay), 400);
+  }
+
+  Map<String, Object> stay() {
+    var start = LocalDate.now(ZoneOffset.UTC).plusDays(8);
+    return new HashMap<>(
+        Map.of(
+            "providerId",
+            UUID.randomUUID(),
+            "roomId",
+            ROOM,
+            "cityCode",
+            "JP-TYO",
+            "checkInDate",
+            start.toString(),
+            "checkOutDate",
+            start.plusDays(2).toString(),
+            "adults",
+            2,
+            "children",
+            0,
+            "roomQuantity",
+            1));
+  }
+
+  JsonNode book(String token, int status) throws Exception {
+    var request = stay();
+    var quote = post("/booking-quotes", request, 200);
+    request.put("acceptedQuoteId", quote.get("quoteId").asString());
+    request.put("paymentMethodToken", token);
+    return post("/bookings", request, status);
+  }
+
+  @Test
+  void verifiedCaptureSurvivesBrokerReplayAndRefundsOnce() throws Exception {
+    login("a");
+    var request = stay();
+    var q = post("/booking-quotes", request, 200);
+    var handle = q.get("quoteId").asString();
+    assertThat(UUID.fromString(handle).version()).isEqualTo(7);
+    request.put("acceptedQuoteId", handle);
+    request.put("paymentMethodToken", "demo_success");
+    var key = UUID.randomUUID().toString();
+    var order = call("/bookings", request, 202, "Idempotency-Key", key);
+    String id = order.get("bookingId").asString();
+    assertThat(call("/bookings/" + id, null, 200).get("providerName").asString())
+        .isEqualTo("Demo hotel");
+    String payment = order.get("paymentId").asString();
+    assertThat(call("/bookings", request, 202, "Idempotency-Key", key)).isEqualTo(order);
+    assertThat(call("/demo/recover?quoteId=" + handle, null, 200)).isEqualTo(order);
+    assertThat(call("/bookings/" + id, null, 200).get("status").asString())
+        .isEqualTo("RECONCILING_DISPATCH");
+    deliver();
+    deliver();
+    assertThat(call("/bookings/" + id, null, 200).get("status").asString())
+        .isEqualTo("PENDING_APPROVAL");
+    assertThat(call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items").size())
+        .isEqualTo(1);
+    var endpoint = "/demo/bookings/" + id + "/outcome";
+    post(endpoint, Map.of("outcome", "CONFIRMED"), 204);
+    post(endpoint, Map.of("outcome", "CONFIRMED"), 204);
+    deliver();
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("RELEASED");
+    post("/bookings/" + id + "/cancellation-requests", Map.of("reason", "Changed dates"), 202);
+    deliver();
+    deliver();
+    deliver();
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("REFUNDED");
+    assertThat(jdbc.queryForList("select operation from commerce_demo_processor", String.class))
+        .containsExactlyInAnyOrder("AUTHORIZE", "CAPTURE", "RELEASE", "REFUND", "REVERSAL");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_owner", Integer.class))
+        .isEqualTo(1);
+    login("b");
+    call("/bookings/" + id, null, 404);
+    call("/payments/" + payment, null, 404);
+    post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 404);
+    post(endpoint, Map.of("outcome", "CONFIRMED"), 404);
+    call("/demo/recover?quoteId=" + handle, null, 404);
+  }
+
+  @Test
+  void declinedPremiumCanRetryWithoutActivatingOrCapturingTheFirstAttempt() throws Exception {
+    login("a");
+    var path = "/memberships/premium/checkout";
+    var request = Map.of("returnPath", "/account/premium");
+    String first = post(path, request, 201).get("paymentId").asString();
+    String decline = "/demo/payments/" + first + "/decline";
+    login("b");
+    post(decline, Map.of(), 404);
+    login("a");
+    post(decline, Map.of(), 204);
+    post(decline, Map.of(), 204);
+    post("/demo/payments/" + first + "/confirm", Map.of("purpose", "PREMIUM"), 409);
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("STANDARD");
+    assertThat(call("/payments/" + first, null, 200).get("demoAuthorization").asString())
+        .isEqualTo("DECLINED");
+    assertThat(jdbc.queryForList("select operation from commerce_demo_processor", String.class))
+        .containsExactly("AUTHORIZE");
+    String next = post(path, request, 201).get("paymentId").asString();
+    assertThat(next).isNotEqualTo(first);
+    post("/demo/payments/" + next + "/confirm", Map.of("purpose", "PREMIUM"), 204);
+    post("/demo/payments/" + next + "/decline", Map.of(), 409);
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("PREMIUM");
+  }
+
+  @Test
+  void pendingCaptureAndPremiumRequireVerifiedEvents() throws Exception {
+    login("a");
+    var order = book("demo_lost", 202);
+    String pay = order.get("paymentId").asString();
+    assertThat(order.get("paymentStatus").asString()).isEqualTo("PROCESSING");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_outbox", Integer.class)).isZero();
+    post("/demo/payments/" + pay + "/confirm", Map.of("purpose", "BOOKING"), 204);
+    post("/demo/payments/" + pay + "/confirm", Map.of("purpose", "BOOKING"), 204);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
+    deliver();
+    deliver();
+    post(
+        "/demo/bookings/" + order.get("bookingId").asString() + "/outcome",
+        Map.of("outcome", "REJECTED"),
+        204);
+    deliver();
+    assertThat(call("/payments/" + pay, null, 200).get("status").asString()).isEqualTo("REFUNDED");
+    var membership =
+        post("/memberships/premium/checkout", Map.of("returnPath", "/account/premium"), 201);
+    String premium = membership.get("paymentId").asString();
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("STANDARD");
+    post("/demo/payments/" + premium + "/confirm", Map.of("purpose", "PREMIUM"), 204);
+    var active = call("/memberships/me", null, 200);
+    assertThat(active.get("tier").asString()).isEqualTo("PREMIUM");
+    assertThat(call("/demo/session", null, 200).get("premiumUntil"))
+        .isEqualTo(active.get("validUntil"));
+    post("/demo/payments/" + premium + "/confirm", Map.of("purpose", "PREMIUM"), 204);
+    assertThat(call("/memberships/me", null, 200)).isEqualTo(active);
+    assertThat(jdbc.queryForObject("select count(*) from commerce_booking", Integer.class)).isOne();
+  }
+
+  @Test
+  void fixtureCannotManufactureAnUnsentOrDeclinedBookingCapture() throws Exception {
+    login("a");
+    var id = UUID.fromString(book("demo_pending", 202).get("paymentId").asString());
+    var confirm = "/demo/payments/" + id + "/confirm";
+    post(confirm, Map.of("purpose", "PREMIUM"), 409);
+    assertThat(call("/payments/" + id, null, 200).get("status").asString()).isEqualTo("PROCESSING");
+    jdbc.update("update commerce_demo_processor set state='DECLINED' where id=?", id);
+    post(confirm, Map.of("purpose", "BOOKING"), 409);
+    jdbc.update("delete from commerce_demo_processor where id=?", id);
+    post(confirm, Map.of("purpose", "BOOKING"), 409);
+    assertThat(call("/payments/" + id, null, 200).get("status").asString()).isEqualTo("PROCESSING");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_processor", Integer.class))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isZero();
+  }
+
+  @Test
+  void untrustedAndMismatchedWebhooksCannotAdvancePayment() throws Exception {
+    login("a");
+    var payment = book("demo_pending", 202).get("paymentId").asString();
+    var path = "/webhooks/payments/stripe";
+    call(path, "{}", 401, "Stripe-Signature", "bad");
+    call(
+        path,
+        "{",
+        400,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader("{", SECRET, Instant.now().getEpochSecond()));
+    var event =
+        JSON.writeValueAsString(
+            Map.of(
+                "type",
+                "payment_intent.succeeded",
+                "id",
+                "evt_1",
+                "account",
+                "wrong",
+                "livemode",
+                false,
+                "data",
+                Map.of(
+                    "object",
+                    Map.of(
+                        "id",
+                        "pi_" + payment,
+                        "status",
+                        "succeeded",
+                        "amount_received",
+                        10000,
+                        "currency",
+                        "usd",
+                        "metadata",
+                        Map.of("attemptId", payment)))));
+    call(
+        path,
+        event,
+        409,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("PROCESSING");
+    post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 204);
+    var corrected = event.replace("wrong", "acct_roomscanner_fixture");
+    call(
+        path,
+        corrected,
+        204,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(
+            corrected, SECRET, Instant.now().getEpochSecond()));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
+  }
+
+  @Test
+  void sessionAndInputBoundariesFailClosed() throws Exception {
+    call("/demo/session", null, 200);
+    call("/memberships/me", null, 401);
+    call("/demo/session", Map.of("account", "a"), 403, "Sec-Fetch-Site", "cross-site");
+    post("/demo/session", Map.of("account", "invalid"), 400);
+    login("a");
+    call("/booking-quotes", stay(), 400);
+    post("/booking-quotes", Map.of(), 400);
+    post("/bookings/bad/cancellation-requests", Map.of(), 400);
+    post("/memberships/premium/checkout", Map.of(), 400);
+    assertThat(book("demo_decline", 402).get("code").asString()).isEqualTo("PAYMENT_DECLINED");
+    var old = cookie;
+    login("logout");
+    cookie = old;
+    call("/bookings?group=PAST", null, 401);
+  }
+}

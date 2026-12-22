@@ -10,11 +10,7 @@ const demoPhotos = {
 };
 
 export function roomPhotos(room: Room) {
-  if (
-    import.meta.env.DEV &&
-    import.meta.env.DISCOVERY_FIXTURES &&
-    !room.images?.length
-  ) {
+  if (import.meta.env.DISCOVERY_FIXTURES && !room.images?.length) {
     return demoPhotos[room.roomType].map(
       (file) => '/src/features/discovery/fixtures/' + file + '.webp',
     );

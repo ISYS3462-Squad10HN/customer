@@ -29,13 +29,14 @@ The public gateway accepts GET /api/providers/search and passes the query to
 Discovery without browser authorization or cookies. JP and KR use the
 [exact search exchange](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-provider.asyncapi.yaml).
 The provider must confirm the contract and supply real data before activation.
-The pinned PP wire contract allows opaque provider IDs, including legacy
-`prv-…` examples. The current Customer Portal path only accepts canonical
-UUID-shaped provider IDs and fails the whole page on an incompatible ID; it does
-not rewrite or silently skip any listing. Before enabling the adapter, get
-provider confirmation that this deployment returns compatible IDs and jointly
-replay existing and seeded listings through search, room lookup and the first
-quote. If legacy IDs are returned, agree on a compatible identity contract first.
+Local listings follow the [agreed ID mapping](https://github.com/ISYS3462-Squad10HN/api-contract/blob/77f6065/API%20contracts/local-search-id-proposal.md)
+(api-contract #13): every provider ID is an owner-issued, hyphenated UUID. The
+Kafka schema still allows legacy keys because it serves other exchanges, so PP
+must map a legacy key to a permanent public UUID before it serves the listing.
+Discovery keeps a valid UUID exactly as received. It fails the whole page on any
+other ID, and never strips a prefix, invents a replacement or passes a prefixed
+key into a quote. Before activation, jointly replay one existing and one seeded
+listing through search, room lookup and the first quote.
 Full text, shared PMS markets and room lookups use separate ports.
 
 Keep DISCOVERY_CATALOGUE_ENABLED unset until both Kafka topics exist and the
@@ -50,4 +51,6 @@ to true in the approved deployment configuration and restart Discovery.
 Require a known listing over HTTPS through the gateway, cursor continuity,
 invalid-cursor handling and recovery after a missing reply. A readiness check
 alone cannot prove catalogue availability. Disable the adapter if the partner
-is unavailable. Search will then return 503 and will never fall back to demo data.
+is unavailable. Search then returns 503 SEARCH_UNAVAILABLE, and #314 marks that
+case NOT_CONNECTED. With the adapter enabled, a timeout or a rejected reply stays a
+retryable 503 SEARCH_UNAVAILABLE. Neither falls back to demo data.

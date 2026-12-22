@@ -7,6 +7,8 @@ import io.roomscanner.customer.discovery.application.SearchProviders;
 import io.roomscanner.customer.discovery.application.SearchProviders.*;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 class ProviderCatalogueTest {
@@ -20,6 +22,7 @@ class ProviderCatalogueTest {
           List.of("DOUBLE_BED"),
           List.of("KITCHEN"),
           2);
+  private static final String SEEDED = "0194e08c-8a21-7bd0-8c15-1e33cb4d3092";
   private static final String OK =
       """
  {"matchMode":"EXACT","status":"SUCCESS","items":[{"providerId":"0194e08c-8a21-7bd0-8c15-1e33cb4d3092","providerName":"Tokyo Hotel","city":"Tokyo","country":"JP","cityCode":"JP-TYO","category":"HOTEL","offeredRoomTypes":["DOUBLE_BED"],"amenities":["KITCHEN"],"totalAvailableRooms":3,"startingPricePerNight":55.20}],"hasMore":false,"nextCursor":null}
@@ -44,6 +47,27 @@ class ProviderCatalogueTest {
     var result = search(OK).matches().getFirst();
     assertThat(result.stockBasis()).isEqualTo(StockBasis.CATALOGUE);
     assertThat(result.fromPrice()).isEqualByComparingTo("55.20");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "874a8610-1a16-4afa-b5de-bf3b11ef2131", // existing listing, served under its mapped UUID
+        "01a1f640-bc00-7cf6-bcad-121d5cd73070" // new seed
+      })
+  void keepsThePublicProviderIdExactlyAsTheOwnerIssuedIt(String id) {
+    assertThat(search(OK.replace(SEEDED, id)).matches().getFirst().id()).isEqualTo(id);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "prv-874a8610-1a16-4afa-b5de-bf3b11ef2131",
+        "prv-0001",
+        "874a86101a164afab5debf3b11ef2131"
+      })
+  void refusesALegacyKeyThatTheOwnerHasNotMapped(String id) {
+    assertThatThrownBy(() -> search(OK.replace(SEEDED, id))).isInstanceOf(SourceUnavailable.class);
   }
 
   @Test

@@ -1,0 +1,23 @@
+# Public catalogue fixture and the local Commerce session boundary only.
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: demo-catalogue
+              uri: http://discovery-service:8082
+              predicates:
+                - Path=/api/providers/search,/api/providers/*/rooms,/api/providers/*/rooms/*
+                - Method=GET
+              filters:
+                - StripPrefix=1
+            - id: demo-commerce
+              uri: lb://commerce-service
+              predicates:
+                - Path=/api/demo/**,/api/booking-quotes,/api/bookings,/api/bookings/**,/api/memberships/**,/api/payments/*,/api/webhooks/payments/stripe
+                - Method=GET,POST
+              filters:
+                - StripPrefix=1
+                - RemoveRequestHeader=X-Customer-Id
+                - RequestSize=64KB

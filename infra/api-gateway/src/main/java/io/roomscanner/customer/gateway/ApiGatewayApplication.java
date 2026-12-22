@@ -18,6 +18,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -49,10 +50,19 @@ public class ApiGatewayApplication {
                                         chain
                                             .filter(exchange)
                                             .onErrorResume(
-                                                NotFoundException.class,
+                                                failure ->
+                                                    failure instanceof NotFoundException
+                                                        || (failure
+                                                                instanceof
+                                                                ResponseStatusException status
+                                                            && status
+                                                                .getStatusCode()
+                                                                .equals(
+                                                                    HttpStatus.GATEWAY_TIMEOUT)),
                                                 failure -> searchUnavailable(exchange))))
                     .metadata(CONNECT_TIMEOUT_ATTR, 2000)
-                    .metadata(RESPONSE_TIMEOUT_ATTR, 11000)
+                    // Discovery has two seconds; the browser waits ten seconds.
+                    .metadata(RESPONSE_TIMEOUT_ATTR, 5000)
                     .uri("lb://discovery-service"))
         .build();
   }
