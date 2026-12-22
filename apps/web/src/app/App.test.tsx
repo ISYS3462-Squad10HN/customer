@@ -300,3 +300,59 @@ test('the current destination carries a sliding indicator', () => {
   expect(markup).toContain('class="portal-nav rs-tabs"');
   expect(markup).toContain('rs-tabs__indicator');
 });
+
+test('Account indicator follows navigation and badge resizing on the same route', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const observed = new Set<Element>();
+  let resize = () => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe(element: Element) {
+        observed.add(element);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    },
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <PortalLayout
+          href="/account"
+          route={matchPortalRoute('/account')}
+          session={customer}
+        />,
+      ),
+    );
+    const nav = host.querySelector<HTMLElement>('.portal-nav')!;
+    const account = nav.querySelector<HTMLElement>('[aria-current]')!;
+    expect(observed.has(nav)).toBe(true);
+    expect(observed.has(nav.querySelector('a[href="/inbox"]')!)).toBe(true);
+    for (const [viewport, x, width] of [
+      [1440, 420, 90],
+      [320, 238, 70],
+      [320, 248, 70],
+    ] as const) {
+      Object.defineProperties(account, {
+        offsetLeft: { configurable: true, value: x },
+        offsetWidth: { configurable: true, value: width },
+      });
+      resize();
+      const left = parseFloat(nav.style.getPropertyValue('--rs-tab-x'));
+      const size = parseFloat(nav.style.getPropertyValue('--rs-tab-w'));
+      expect([left, size]).toEqual([x, width]);
+      expect(left + size).toBeLessThanOrEqual(viewport);
+    }
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+  expect(observed.size).toBe(0);
+});

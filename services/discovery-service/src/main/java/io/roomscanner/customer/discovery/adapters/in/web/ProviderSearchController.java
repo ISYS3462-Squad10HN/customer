@@ -18,12 +18,16 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.AsyncTaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.DeferredResult;
 
 @RestController
 class ProviderSearchController {
@@ -31,18 +35,46 @@ class ProviderSearchController {
   private final ObjectProvider<SearchProviders.FullText> fullText;
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
+  private final AsyncTaskExecutor executor;
 
   ProviderSearchController(
       ObjectProvider<Catalogue> catalogue,
       ObjectProvider<SharedCatalogue.Gateway> partner,
-      ObjectProvider<SearchProviders.FullText> fullText) {
+      ObjectProvider<SearchProviders.FullText> fullText,
+      @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor) {
     this.partner = partner;
     this.fullText = fullText;
     this.catalogue = catalogue;
+    this.executor = executor;
   }
 
   @GetMapping("/providers/search")
-  ResponseEntity<?> search(@RequestParam MultiValueMap<String, String> params) {
+  DeferredResult<ResponseEntity<?>> search(@RequestParam MultiValueMap<String, String> params) {
+    // The reviewed interactive search budget leaves room for gateway and browser deadlines.
+    var response = new DeferredResult<ResponseEntity<?>>(2000L);
+    try {
+      var work =
+          executor.submit(
+              () -> {
+                try {
+                  response.setResult(searchWithinBudget(params));
+                } catch (Exception failure) {
+                  response.setErrorResult(failure);
+                }
+              });
+      response.onTimeout(
+          () -> {
+            // Commit the typed timeout before interrupting a possibly slow source.
+            if (response.setResult(unavailable())) work.cancel(true);
+          });
+      response.onCompletion(() -> work.cancel(true));
+    } catch (TaskRejectedException busy) {
+      response.setResult(unavailable());
+    }
+    return response;
+  }
+
+  private ResponseEntity<?> searchWithinBudget(MultiValueMap<String, String> params) {
     try {
       var query = SearchQueryMapper.fromRequest(params);
       var modes = params.get("matchMode");

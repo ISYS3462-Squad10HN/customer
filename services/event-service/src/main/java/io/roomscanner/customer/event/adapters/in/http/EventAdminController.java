@@ -215,7 +215,7 @@ public final class EventAdminController {
       String timeZone,
       LocalDate startDate,
       LocalDate endDate) {
-    private static EventView from(RegionalEvent event) {
+    static EventView from(RegionalEvent event) {
       var details = event.details();
       var market = details.market();
       return new EventView(
