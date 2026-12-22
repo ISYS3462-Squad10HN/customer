@@ -391,15 +391,23 @@ function NavBadge({ id }: { id: string }) {
   );
 }
 
-/** Moves the indicator under the current destination; jsdom reports zero sizes. */
+/** A badge on an earlier link can move the current destination without resizing it. */
 function useNavIndicator(section: string | undefined) {
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     const nav = list.current;
     const current = nav?.querySelector<HTMLElement>('[aria-current]');
     if (!nav) return;
-    nav.style.setProperty('--rs-tab-x', `${current?.offsetLeft ?? 0}px`);
-    nav.style.setProperty('--rs-tab-w', `${current?.offsetWidth ?? 0}px`);
+    const measure = () => {
+      nav.style.setProperty('--rs-tab-x', `${current?.offsetLeft ?? 0}px`);
+      nav.style.setProperty('--rs-tab-w', `${current?.offsetWidth ?? 0}px`);
+    };
+    measure();
+    if (!current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    nav.querySelectorAll('a').forEach((link) => observer.observe(link));
+    return () => observer.disconnect();
   }, [section]);
   return list;
 }

@@ -46,7 +46,11 @@ public final class EventFavouriteService {
     }
   }
 
-  public record Favourite(UUID id, RegionalEvent event, Instant favouritedAt) {}
+  public record Favourite(UUID id, RegionalEvent event, Instant favouritedAt, Instant publishedAt) {
+    public Favourite(UUID id, RegionalEvent event, Instant favouritedAt) {
+      this(id, event, favouritedAt, null);
+    }
+  }
 
   public record Page(List<Favourite> items, String nextCursor) {
     public Page {
@@ -111,6 +115,19 @@ public final class EventFavouriteService {
         .orElseThrow(() -> new Rejected(Failure.EVENT_NOT_FOUND));
   }
 
+  public record Notification(String status, Instant notifyAt) {}
+
+  public Notification notification(Favourite saved) {
+    if (saved.publishedAt() != null) return new Notification("REQUESTED", saved.publishedAt());
+    Instant now = clock.instant();
+    var plan =
+        io.roomscanner.customer.event.domain.FavouriteSuggestionSchedule.plan(saved.event(), now);
+    if (plan.isEmpty()) return new Notification("EVENT_ENDED", null);
+    Instant due = plan.get().dueAt();
+    // Once due, there is no reliable send time until publication is acknowledged.
+    return new Notification("SCHEDULED", due.isAfter(now) ? due : null);
+  }
+
   public Page list(UUID customerId, String cursor, int limit) {
     requireCustomer(customerId);
     if (limit < 1 || limit > 50) {
@@ -149,6 +166,11 @@ public final class EventFavouriteService {
     }
     LocalDate localDate = LocalDate.ofInstant(now, event.details().market().timeZone());
     return !localDate.isAfter(event.details().endDate());
+  }
+
+  boolean activePremium(UUID customerId) {
+    requireCustomer(customerId);
+    return hasPremium(customerId, clock.instant());
   }
 
   private boolean hasPremium(UUID customerId, Instant now) {

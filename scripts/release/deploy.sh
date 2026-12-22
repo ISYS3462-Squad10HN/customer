@@ -282,10 +282,8 @@ production_preflight() {
   done
 }
 
-owner_repo=ISYS3462-Squad10HN/customer
-if ! gh attestation verify "oci://$IMAGE_REPO@$IMAGE_DIGEST" --repo "$owner_repo" \
-  --signer-workflow "$owner_repo/.github/workflows/release.yml" --deny-self-hosted-runners \
-  --source-digest "$RELEASE_SHA" --source-ref "refs/tags/$3" >/dev/null; then
+if ! timeout --kill-after=5s 90s bash "$(dirname -- "${BASH_SOURCE[0]}")/verify-image.sh" \
+  "$IMAGE_REPO" "$IMAGE_DIGEST" "$RELEASE_SHA" "$3" >/dev/null; then
   echo 'Could not verify release image provenance. The running service was left in place.' >&2
   exit 1
 fi
