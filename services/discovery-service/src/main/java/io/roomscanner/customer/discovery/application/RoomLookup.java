@@ -76,13 +76,14 @@ public final class RoomLookup {
         || listing.providerName().isBlank()
         || listing.category() == null) throw new InvalidReply();
     var ids = new HashSet<UUID>();
-    var addresses = new HashMap<UUID, String>();
+    var addresses = new HashMap<UUID, Optional<String>>();
     for (Room room : listing.rooms()) {
       validate(query, room);
       if (!ids.add(room.roomId())) throw new InvalidReply();
-      if (room.branchId() != null && room.branchAddress() != null) {
-        String prior = addresses.putIfAbsent(room.branchId(), room.branchAddress());
-        if (prior != null && !prior.equals(room.branchAddress())) throw new InvalidReply();
+      if (room.branchId() != null) {
+        var address = Optional.ofNullable(room.branchAddress());
+        var prior = addresses.putIfAbsent(room.branchId(), address);
+        if (prior != null && !prior.equals(address)) throw new InvalidReply();
       }
     }
     return Optional.of(
@@ -118,6 +119,7 @@ public final class RoomLookup {
     if (room.roomId() == null
         || room.roomName() == null
         || room.roomName().isBlank()
+        || (room.branchAddress() != null && room.branchAddress().isBlank())
         || room.roomType() == null
         || room.basis() == null
         || room.quantity() < 0

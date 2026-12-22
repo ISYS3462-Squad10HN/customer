@@ -357,6 +357,7 @@ function SearchResults({
   navigate: PortalPageProps['navigate'];
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const citySelect = useRef<DestinationShortcut>(null);
   const query = searchParams(criteria).toString();
   const scene = featuredCities.find(
     (city) => city.cityCode === criteria.cityCode,
@@ -387,12 +388,22 @@ function SearchResults({
         </h1>
         <p>{staySummary(criteria)}</p>
       </header>
-      <StayForm key={query} initial={criteria} onSearch={apply} results />
+      <StayForm
+        key={query}
+        cityRef={citySelect}
+        initial={criteria}
+        onSearch={apply}
+        results
+      />
       <div className="discovery-search-layout">
         <SearchFilters key={query} criteria={criteria} onSearch={apply} />
         <div className="discovery-matches">
           <AppliedFilters criteria={criteria} onSearch={apply} />
-          <ProviderResults key={query} criteria={criteria} />
+          <ProviderResults
+            key={query}
+            criteria={criteria}
+            changeDestination={() => citySelect.current?.focus()}
+          />
         </div>
       </div>
     </section>

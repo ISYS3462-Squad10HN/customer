@@ -393,6 +393,70 @@ class RoomLookupHttpTest {
     for (int i = 0; i < 4; i++) get(LIST + MARKET, 503);
   }
 
+  private Room atBranch(UUID roomId, UUID branch, String address) {
+    return new Room(
+        roomId,
+        branch,
+        address,
+        "Twin",
+        RoomType.SINGLE_TWIN_BED,
+        Basis.CATALOGUE,
+        2,
+        BigDecimal.TEN,
+        Set.of(),
+        List.of(),
+        null);
+  }
+
+  @Test
+  void validatesSameBranchAddressBeforeReturningAnyLocalListRows() throws Exception {
+    var branch = UUID.randomUUID();
+    var siblingId = UUID.randomUUID();
+    var disclosed = atBranch(ROOM, branch, "Public address");
+    var withheld = atBranch(siblingId, branch, null);
+    when(catalogue.list(any()))
+        .thenReturn(Optional.of(listing(disclosed, withheld)))
+        .thenReturn(Optional.of(listing(withheld, disclosed)))
+        .thenReturn(Optional.of(listing(atBranch(ROOM, branch, null), withheld)))
+        .thenReturn(Optional.of(listing(disclosed, atBranch(siblingId, branch, "Public address"))))
+        .thenReturn(
+            Optional.of(
+                listing(atBranch(ROOM, null, null), atBranch(siblingId, null, "Public address"))));
+    assertThat(get(LIST + MARKET, 503).toString()).doesNotContain("Public address");
+    get(LIST + MARKET, 503);
+    var omitted = get(LIST + MARKET, 200).path("rooms");
+    assertThat(omitted.size()).isEqualTo(2);
+    assertThat(omitted.get(0).has("branchAddress")).isFalse();
+    assertThat(omitted.get(1).has("branchAddress")).isFalse();
+    var disclosedRooms = get(LIST + MARKET, 200).path("rooms");
+    assertThat(disclosedRooms.get(1).path("branchAddress").asText()).isEqualTo("Public address");
+    var legacy = get(LIST + MARKET, 200).path("rooms");
+    assertThat(legacy.size()).isEqualTo(2);
+    assertThat(legacy.get(0).has("branchId")).isFalse();
+    assertThat(legacy.get(1).has("branchId")).isFalse();
+  }
+
+  @Test
+  void rejectsBlankPublicAddressOnBothLocalRoomRoutes() throws Exception {
+    var invalid = atBranch(ROOM, UUID.randomUUID(), "   ");
+    when(catalogue.list(any())).thenReturn(Optional.of(listing(invalid)));
+    when(catalogue.detail(any(), any()))
+        .thenReturn(Optional.of(new Detail("JP-TYO", PROVIDER, invalid)));
+    get(LIST + MARKET, 503);
+    get(DETAIL + MARKET, 503);
+  }
+
+  @Test
+  void legacyLookupsKeepPositiveListQuantityAndRejectUnsupportedExtensions() throws Exception {
+    when(catalogue.list(any())).thenReturn(Optional.of(listing(room(Basis.CATALOGUE, 2, null))));
+    assertThat(get(LIST + MARKET + "&roomQuantity=21", 200).path("rooms").isEmpty()).isTrue();
+    for (String path : List.of(LIST, DETAIL)) {
+      get(path + MARKET + "&adults=2", 400);
+      get(path + MARKET + "&children=0", 400);
+      get(path + MARKET + "&branchId=" + UUID.randomUUID(), 400);
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
