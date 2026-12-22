@@ -459,3 +459,30 @@ grep -Fq 'official release is already recorded' check.log
 new_plan rolling-compatible 300
 BOOTSTRAP_HEALTHY=1 bash "$deploy" manifest.json "$approved" "$tag" > check.log 2>&1
 echo 'Bootstrap exact-target and stop-only-new rules verified; first healthy release establishes the normal baseline.'
+
+# An offline host must verify the signed package name as well as the local bytes.
+verify="$(dirname -- "$deploy")/verify-image.sh"
+mkdir -m 700 production-trust production-evidence
+printf 'fixture\n' > production-trust/roots.jsonl
+hash=$(sha256sum < production-trust/roots.jsonl)
+hash=${hash%% *}
+cp production-trust/roots.jsonl "production-evidence/$hash.manifest"
+cp production-trust/roots.jsonl "production-evidence/$hash.jsonl"
+cat > bin/gh <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ "$1 $2" == 'attestation verify' && "$3" == "$PWD/production-evidence/$HASH.manifest" ]]
+[[ "$4" == --bundle && "$5" == "$PWD/production-evidence/$HASH.jsonl" ]]
+[[ "$6" == --custom-trusted-root && "$7" == "$PWD/production-trust/roots.jsonl" ]]
+jq -cn --arg sha "$HASH" '[{verificationResult:{statement:{subject:[{name:"example/web",digest:{sha256:$sha}}]}}}]'
+STUB
+export HASH="$hash"
+offline() { bash "$verify" "$1" "sha256:$hash" "$approved" web/v1.0.0; }
+offline example/web
+if offline example/wrong; then exit 1; fi
+printf 'modified\n' > "production-evidence/$hash.manifest"
+if offline example/web; then exit 1; fi
+cp production-trust/roots.jsonl "production-evidence/$hash.manifest"
+chmod 644 production-trust/roots.jsonl
+if offline example/web; then exit 1; fi
+echo 'Offline evidence rejects a different package, changed manifest and unsafe trust file.'
