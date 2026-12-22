@@ -11,9 +11,11 @@ import java.util.UUID;
 public final class RegistrationPorts {
   private RegistrationPorts() {}
 
+  /** Login identifier types in the directory. SSO keys exist only for SSO accounts (#20). */
   public enum Identifier {
     EMAIL,
-    PHONE
+    PHONE,
+    SSO
   }
 
   /** Another route already holds one of the requested identifiers. */

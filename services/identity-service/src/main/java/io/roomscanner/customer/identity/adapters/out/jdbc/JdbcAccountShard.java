@@ -13,6 +13,10 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail
 import io.roomscanner.customer.identity.application.RegistrationPorts.PendingMail;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
 import io.roomscanner.customer.identity.application.SignInPorts.Credentials;
+import io.roomscanner.customer.identity.application.SsoPorts.NewSsoAccount;
+import io.roomscanner.customer.identity.application.SsoPorts.ProviderIdentity;
+import io.roomscanner.customer.identity.application.SsoPorts.SsoAccount;
+import io.roomscanner.customer.identity.application.SsoPorts.SsoAccounts;
 import io.roomscanner.customer.identity.domain.AccountStatus;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import java.sql.Types;
@@ -26,7 +30,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
 /** One account shard database. */
-public final class JdbcAccountShard implements AccountShard, CredentialStore {
+public final class JdbcAccountShard implements AccountShard, CredentialStore, SsoAccounts {
   private final JdbcClient sql;
   private final TransactionOperations transactions;
 
@@ -74,6 +78,85 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore {
           insertLink(
               sql, MailPurpose.ACTIVATION, account.customerId(), token, mail, account.createdAt());
         });
+  }
+
+  /**
+   * The same fence as {@link #createPending}: a recovery that already claimed ABANDONED stops the
+   * write. The account is active at once, because the provider verified the email (CP-REG-U03).
+   */
+  @Override
+  public void createActive(NewSsoAccount account) {
+    transactions.executeWithoutResult(
+        status -> {
+          try {
+            sql.sql(
+                    """
+                    INSERT INTO registration_fence (customer_id, outcome, decided_at)
+                    VALUES (:id, 'CREATED', :at)
+                    """)
+                .param("id", account.customerId())
+                .param("at", utc(account.createdAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+          } catch (DuplicateKeyException abandoned) {
+            throw new AbandonedRegistration();
+          }
+          sql.sql(
+                  """
+                  INSERT INTO customer_account (customer_id, email, dial_code,
+                      phone_number, country_of_residence, birthday, passport_number_enc,
+                      password_hash, auth_method, role, status, created_at)
+                  VALUES (:id, :email, :dialCode, :phone, :country, :birthday,
+                      :passport, NULL, :method, 'CUSTOMER', 'ACTIVE', :createdAt)
+                  """)
+              .param("id", account.customerId())
+              .param("email", account.email())
+              .param("dialCode", account.dialCode())
+              .param("phone", account.phoneNumber())
+              .param("country", account.countryOfResidence())
+              .param("birthday", account.birthday())
+              .param("passport", account.passportNumberSealed(), Types.BINARY)
+              .param("method", account.provider().name())
+              .param("createdAt", utc(account.createdAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+              .update();
+          ProviderIdentity identity = account.identity();
+          sql.sql(
+                  """
+                  INSERT INTO sso_identity (customer_id, provider, issuer, subject, display_name,
+                      linked_at)
+                  VALUES (:id, :provider, :issuer, :subject, :name, :at)
+                  """)
+              .param("id", account.customerId())
+              .param("provider", account.provider().name())
+              .param("issuer", identity.issuer())
+              .param("subject", identity.subject())
+              .param("name", identity.name())
+              .param("at", utc(account.createdAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+              .update();
+        });
+  }
+
+  @Override
+  public Optional<SsoAccount> ssoAccount(UUID customerId, String issuer, String subject) {
+    return sql.sql(
+            """
+            SELECT a.role, a.email, a.status, s.display_name
+            FROM customer_account a JOIN sso_identity s ON s.customer_id = a.customer_id
+            WHERE a.customer_id = :id AND a.auth_method <> 'LOCAL'
+                AND s.issuer = :issuer AND s.subject = :subject
+            """)
+        .param("id", customerId)
+        .param("issuer", issuer)
+        .param("subject", subject)
+        .query(
+            (row, n) ->
+                new SsoAccount(
+                    customerId,
+                    row.getString("role"),
+                    row.getString("email"),
+                    AccountStatus.valueOf(row.getString("status")),
+                    new ProviderIdentity(
+                        issuer, subject, row.getString("email"), row.getString("display_name"))))
+        .optional();
   }
 
   /** Adds a one-time link and queues its message. Runs in the caller's transaction. */

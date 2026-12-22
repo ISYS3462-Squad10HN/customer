@@ -9,9 +9,11 @@ import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.application.LocalSignInService;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
 import io.roomscanner.customer.identity.application.SignInFailure;
+import io.roomscanner.customer.identity.application.SsoFailure;
 import io.roomscanner.customer.identity.config.IdentityRegistrationConfiguration.ActivationMailRelay;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.net.URI;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Base64;
@@ -39,6 +41,45 @@ class IdentityRegistrationConfigurationTest {
         null,
         null,
         new IdentityRegistrationProperties.Session(accessKey, null, null, null));
+  }
+
+  @Test
+  void ssoStaysUnavailableUntilAGoogleClientIsConfigured() {
+    var stores = new H2Stores();
+    var none = new IdentitySsoProperties(null);
+    assertThat(none.google().configured()).isFalse();
+    var unconfigured =
+        IdentityRegistrationConfiguration.createSso(
+            stores.directorySource,
+            stores.shardSources,
+            properties(KEY),
+            none,
+            (shard, identity, hash, now) -> {
+              throw new AssertionError("no session without a provider");
+            });
+    assertThatThrownBy(() -> unconfigured.start("google", null))
+        .isInstanceOfSatisfying(
+            SsoFailure.class, ex -> assertThat(ex.kind()).isEqualTo(SsoFailure.Kind.UNAVAILABLE));
+
+    var google =
+        new IdentitySsoProperties.Google(
+            "synthetic-client",
+            "synthetic-secret",
+            URI.create("https://portal.example/sign-in/complete"),
+            null,
+            null);
+    assertThat(google.toString()).doesNotContain("synthetic-secret");
+    var configured =
+        IdentityRegistrationConfiguration.createSso(
+            stores.directorySource,
+            stores.shardSources,
+            properties(KEY),
+            new IdentitySsoProperties(google),
+            (shard, identity, hash, now) -> {
+              throw new AssertionError("not reached");
+            });
+    assertThat(configured.start("google", "/").location().getHost())
+        .isEqualTo("accounts.google.com");
   }
 
   @Test

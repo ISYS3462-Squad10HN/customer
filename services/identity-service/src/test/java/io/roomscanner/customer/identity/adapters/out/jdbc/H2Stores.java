@@ -26,7 +26,8 @@ public final class H2Stores {
           "db/shard/V1__customer_account.sql",
           "db/shard/V2__registration_fence.sql",
           "db/shard/V3__outbox_token.sql",
-          "db/shard/V4__refresh_session.sql");
+          "db/shard/V4__refresh_session.sql",
+          "db/shard/V5__sso_identity.sql");
 
   public final DataSource directorySource;
   public final Map<ShardId, DataSource> shardSources = new EnumMap<>(ShardId.class);
