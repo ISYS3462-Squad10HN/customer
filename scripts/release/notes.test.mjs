@@ -565,6 +565,31 @@ test('draft refuses a commit that is not on main', (t) => {
   assert.deepEqual(calls.drafts, []);
 });
 
+test('a version bump cannot draft an older or divergent source, even with a stale local tag', (t) => {
+  const repo = clone(t);
+  const { api, calls } = fakeApi({ closedPulls: () => [pull(10, 'feat(web): tagged change', { merge_commit_sha: repo.second })] });
+  const git = (...args) => execFileSync('git', args, { cwd: repo.work, encoding: 'utf8' }).trim();
+  const attempt = (sha, preview) => draft({ repo: REPO, component: 'web', version: 'v0.0.4', tag: 'web/v0.0.4',
+    options: { sha, 'dry-run': preview }, cwd: repo.work, api });
+  repo.annotate('web/v0.0.3', repo.second);
+  git('tag', '-f', 'web/v0.0.3', repo.first);
+  for (const preview of [false, true]) {
+    assert.throws(() => attempt(repo.first, preview), /at or after web\/v0\.0\.3/);
+  }
+  // The change list also starts at the origin commit, not the older local ref.
+  assert.match(attempt(repo.second, true), /No pull request changed this component/);
+  // Another component whose last tag is on the first commit can advance normally.
+  assert.match(draft({ repo: REPO, component: 'event-service', tag: 'event-service/v0.0.2', version: 'v0.0.2',
+    options: { sha: repo.second, 'dry-run': true }, cwd: repo.work, api }), /Would create event-service/);
+  // A sibling of the proposed main commit is not its ancestor either.
+  const sibling = git('commit-tree', `${repo.first}^{tree}`, '-p', repo.first, '-m', 'Separate release history');
+  repo.annotate('web/v0.0.4', sibling);
+  assert.throws(() => draft({ repo: REPO, component: 'web', tag: 'web/v0.0.5', version: 'v0.0.5',
+    options: { sha: repo.second }, cwd: repo.work, api }), /at or after web\/v0\.0\.4/);
+  assert.deepEqual(calls.tags, []);
+  assert.deepEqual(calls.drafts, []);
+});
+
 test('a draft is created only for a version that advances from the latest tag', (t) => {
   const repo = clone(t);
   const { api, calls } = fakeApi();
@@ -607,7 +632,7 @@ test('a draft is created only for a version that advances from the latest tag', 
   const firstTag = { repo: REPO, component: 'api-gateway', version: 'v0.0.1', tag: 'api-gateway/v0.0.1', options: { sha: repo.second, 'dry-run': true }, cwd: repo.work, api };
   assert.match(draft(firstTag), /Would create api-gateway\/v0\.0\.1 at [\s\S]*First tagged release of this component/);
   repo.annotate('web/v0.0.5', repo.first);
-  assert.match(draftFor('web/v0.0.5', 'v0.0.5', { sha: repo.first, 'dry-run': true }), /Would create web\/v0\.0\.5 at/);
+  assert.throws(() => draftFor('web/v0.0.5', 'v0.0.5', { sha: repo.first, 'dry-run': true }), /at or after web\/v0\.0\.4/);
   assert.throws(() => draftFor('web/v0.0.5', 'v0.0.5', { sha: repo.second, 'dry-run': true }), /already points at another commit/);
 });
 

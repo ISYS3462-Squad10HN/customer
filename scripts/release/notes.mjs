@@ -392,18 +392,16 @@ function missingTags(component, cwd, api) {
  * The same, read from origin. Used before a tag is created, and by `changes`, which has to answer for a
  * clone that may not hold every tag yet.
  */
-function remoteTags(component, cwd) {
-  return lines(git(cwd, ['ls-remote', '--tags', 'origin', `refs/tags/${component}/*`]))
-    .map(line => line.split('\t')[1]).filter(ref => !ref.endsWith('^{}')).map(ref => ref.slice('refs/tags/'.length))
-    .filter(tag => isReleaseTag(tag, component));
-}
-
-/** The commit a tag points at on origin, or an empty string. Annotated tags report their peeled commit. */
-function remoteTagCommit(cwd, tag) {
-  const prefix = `refs/tags/${tag}`;
-  const refs = lines(git(cwd, ['ls-remote', '--tags', 'origin', `${prefix}*`]))
-    .map(line => line.split('\t')).filter(([, ref]) => ref === prefix || ref === `${prefix}^{}`);
-  return (refs.find(([, ref]) => ref.endsWith('^{}')) || refs[0] || [''])[0];
+function remoteTagCommits(component, cwd) {
+  const tags = new Map();
+  const refs = lines(git(cwd, ['ls-remote', '--tags', 'origin', `refs/tags/${component}/*`]));
+  for (const line of refs) {
+    const [object, ref] = line.split('\t');
+    const peeled = ref.endsWith('^{}');
+    const tag = ref.slice('refs/tags/'.length, peeled ? -3 : undefined);
+    if (isReleaseTag(tag, component) && (peeled || !tags.has(tag))) tags.set(tag, object);
+  }
+  return tags;
 }
 
 function taggedCommit(cwd, ref) {
@@ -420,13 +418,13 @@ function collectChanges({ component, from, to, cwd, api }) {
   return selectPulls(api.closedPulls(), commits, component, api.pullFiles);
 }
 
-function changesText({ repo, component, tag, base, commit, cwd, api }) {
-  const pulls = collectChanges({ component, from: base ? taggedCommit(cwd, base) : '', to: commit, cwd, api });
+function changesText({ repo, component, tag, base, baseCommit, commit, cwd, api }) {
+  const pulls = collectChanges({ component, from: baseCommit ?? (base ? taggedCommit(cwd, base) : ''), to: commit, cwd, api });
   return renderChanges({ repository: repo, tag, base, commit, date: dateOf(cwd, commit), pulls });
 }
 
 export function changes({ repo, component, version, tag, options = {}, cwd, api }) {
-  const tags = remoteTags(component, cwd);
+  const tags = [...remoteTagCommits(component, cwd).keys()];
   const base = options.base || previousTag(component, version, tags);
   if (options.base) {
     if (parseReleaseTag(options.base).component !== component) throw new Error('The base tag must belong to the same component.');
@@ -440,16 +438,20 @@ export function draft({ repo, component, version, tag, options = {}, cwd, api })
   if (!sha.test(commit)) throw new Error('Pass --sha with the full commit on main that the tag will point to.');
   git(cwd, ['cat-file', '-e', `${commit}^{commit}`], 'Fetch the commit first.');
   git(cwd, ['merge-base', '--is-ancestor', commit, 'origin/main'], 'The release commit must be on main.');
-  const remote = remoteTagCommit(cwd, tag);
+  const tags = remoteTagCommits(component, cwd);
+  const remote = tags.get(tag);
   if (remote && remote !== commit) throw new Error(`${tag} already points at another commit.`);
-  const earlier = remoteTags(component, cwd).filter(other => other !== tag).sort(newestFirst(component));
-  if (earlier.length && !versionAdvances(versionOf(component, earlier[0]), version)) {
-    throw new Error(`The version must advance from ${earlier[0]}.`);
+  const base = [...tags.keys()].filter(other => other !== tag).sort(newestFirst(component))[0] || '';
+  const baseCommit = tags.get(base);
+  if (base) {
+    if (!versionAdvances(versionOf(component, base), version)) throw new Error(`The version must advance from ${base}.`);
+    git(cwd, ['cat-file', '-e', `${baseCommit}^{commit}`], `Fetch the source of ${base} from origin first.`);
+    git(cwd, ['merge-base', '--is-ancestor', baseCommit, commit], `The release commit must be at or after ${base} on the same history.`);
   }
   const name = `${component} ${version}`;
   const existing = api.releaseFor(tag);
   if (existing) throw new Error(`${tag} already has ${existing.draft ? 'a draft release' : 'a published release'}. Edit that release instead of creating another.`);
-  const body = changesText({ repo, component, tag, base: earlier[0] || '', commit, cwd, api });
+  const body = changesText({ repo, component, tag, base, baseCommit, commit, cwd, api });
   if (options['dry-run']) return `Would create ${tag} at ${commit} and a draft release named "${name}" with:\n\n${body}`;
   if (!remote) api.createTag(tag, commit);
   const release = api.createDraftRelease({ tag, name, body });
