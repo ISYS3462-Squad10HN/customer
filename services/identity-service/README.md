@@ -27,9 +27,13 @@ A resend replaces the link of a pending account and queues one message in the sa
 
 Identity sends activation and password reset links privately from the shard outbox. Keep both out of the shared Inbox and never run a second sender for the same flow. See [delivery ownership](../notification-service/Delivery-flows.md).
 
+Apply `db/shard/V5__account_mail_claim.sql` to both account shards before starting the updated workers. Immediate sends and scheduled retries acquire the same 120-second lease in a single conditional update. SMTP runs outside the transaction. Only the current claim may clear the sealed token on acceptance or release the message for retry on failure. A replacement worker can take over an expired lease after a crash.
+
+Delivery attempts are **at least once** while a link is valid. A lost acknowledgement or a send that outlasts the lease may repeat the same one-time link. SMTP acceptance does not prove mailbox receipt.
+
 Delivery is off by default. With registration enabled, configure `roomscanner.identity.mail.host`, `.port` (default 587), `.from` and `.portal-origin` (the trusted HTTPS portal origin without a path). Supply both `.username` and `.password` through deployment secrets if the relay requires authentication. Set `roomscanner.identity.mail.enabled=true` only for a verified relay with STARTTLS and a trusted server certificate. Disable it and restart to pause delivery. Pending links remain subject to expiry.
 
-Before enabling browser recovery, verify the gateway and both routes with a seeded test mailbox. Activation opens `/activate` and recovery opens `/reset-password`, each with the token in the URL fragment. Check that a used link cannot be replayed. Never record the link or mailbox in evidence. SMTP acceptance does not prove receipt. An outage leaves the message pending, and a lost acknowledgement can cause a repeat delivery.
+Before enabling browser recovery, verify the gateway and both routes with a seeded test mailbox. Activation opens `/activate` and recovery opens `/reset-password`, each with the token in the URL fragment. Check that a used link cannot be replayed. Never record the link or mailbox in evidence.
 
 ## Local sign-in (#77)
 

@@ -236,6 +236,7 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore {
             SELECT o.message_id, t.purpose, o.recipient, o.sealed_token, o.attempts
             FROM outbox o JOIN one_time_token t ON t.token_hash = o.token_hash
             WHERE o.sent_at IS NULL AND t.used_at IS NULL AND t.expires_at > :now
+            AND (o.claimed_until IS NULL OR o.claimed_until <= :now)
             ORDER BY o.attempts, o.created_at LIMIT :limit
             """)
         .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
@@ -252,39 +253,44 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore {
   }
 
   @Override
-  public boolean isDeliverable(UUID messageId, Instant now) {
+  public boolean claimMail(UUID messageId, UUID claim, Instant now) {
     return sql.sql(
                 """
-                SELECT COUNT(*) FROM outbox o JOIN one_time_token t ON t.token_hash = o.token_hash
-                WHERE o.message_id = :id AND o.sent_at IS NULL
-                    AND t.used_at IS NULL AND t.expires_at > :now
+                UPDATE outbox SET mail_claim = :claim, claimed_until = :until
+                WHERE message_id = :id AND sent_at IS NULL
+                  AND (claimed_until IS NULL OR claimed_until <= :now)
+                  AND EXISTS (SELECT 1 FROM one_time_token t WHERE t.token_hash = outbox.token_hash
+                              AND t.used_at IS NULL AND t.expires_at > :now)
                 """)
+            .param("claim", claim)
             .param("id", messageId)
             .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
-            .query(Integer.class)
-            .single()
-        > 0;
+            .param("until", utc(now.plusSeconds(120)), Types.TIMESTAMP_WITH_TIMEZONE)
+            .update()
+        == 1;
   }
 
   @Override
-  public void markSent(UUID messageId, Instant now) {
+  public void markSent(UUID messageId, UUID claim, Instant now) {
     sql.sql(
             """
-            UPDATE outbox SET sent_at = :now, sealed_token = NULL
-            WHERE message_id = :id AND sent_at IS NULL
+            UPDATE outbox SET sent_at = :now, sealed_token = NULL, mail_claim = NULL, claimed_until = NULL
+            WHERE message_id = :id AND sent_at IS NULL AND mail_claim = :claim
             """)
+        .param("claim", claim)
         .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
         .param("id", messageId)
         .update();
   }
 
   @Override
-  public void recordFailedAttempt(UUID messageId) {
+  public void recordFailedAttempt(UUID messageId, UUID claim) {
     sql.sql(
             """
-            UPDATE outbox SET attempts = attempts + 1
-            WHERE message_id = :id AND sent_at IS NULL
+            UPDATE outbox SET attempts = attempts + 1, mail_claim = NULL, claimed_until = NULL
+            WHERE message_id = :id AND sent_at IS NULL AND mail_claim = :claim
             """)
+        .param("claim", claim)
         .param("id", messageId)
         .update();
   }

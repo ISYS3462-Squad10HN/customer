@@ -16,12 +16,71 @@ import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
 import java.util.Properties;
+import java.util.UUID;
 import java.util.concurrent.Executors;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
+@Isolated
 class SmtpAccountMailTest {
+  private static SSLContext tls;
+
+  @BeforeAll
+  static void createLoopbackCertificate() throws Exception {
+    Path directory = Files.createTempDirectory("account-smtp-");
+    Path store = directory.resolve("smtp.p12");
+    try {
+      String password = UUID.randomUUID().toString();
+      String tool = System.getProperty("os.name").startsWith("Windows") ? "keytool.exe" : "keytool";
+      var keytool =
+          new ProcessBuilder(
+                  Path.of(System.getProperty("java.home"), "bin", tool).toString(),
+                  "-genkeypair",
+                  "-alias",
+                  "smtp",
+                  "-keystore",
+                  store.toString(),
+                  "-storetype",
+                  "PKCS12",
+                  "-storepass",
+                  password,
+                  "-keyalg",
+                  "RSA",
+                  "-dname",
+                  "CN=localhost",
+                  "-ext",
+                  "SAN=dns:localhost",
+                  "-validity",
+                  "1")
+              .redirectErrorStream(true)
+              .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+              .start();
+      assertEquals(0, keytool.waitFor());
+      var keys = KeyStore.getInstance(store.toFile(), password.toCharArray());
+      var managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+      managers.init(keys, password.toCharArray());
+      var trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+      trust.init(keys);
+      tls = SSLContext.getInstance("TLS");
+      tls.init(managers.getKeyManagers(), trust.getTrustManagers(), null);
+    } finally {
+      Files.deleteIfExists(store);
+      Files.deleteIfExists(directory);
+    }
+  }
+
   private static final String TOKEN = "B." + "x".repeat(43);
   private static final String FROM = "accounts@example.test";
   private static final String TO = "guest@example.test";
@@ -30,7 +89,7 @@ class SmtpAccountMailTest {
   @Test
   void deliversBothLinksToOneMailbox() throws Exception {
     for (var purpose : MailPurpose.values()) {
-      String raw = exercise(purpose, false, true);
+      String raw = exercise(purpose, "localhost", true, true);
       var message =
           new MimeMessage(
               Session.getInstance(new Properties()),
@@ -53,8 +112,8 @@ class SmtpAccountMailTest {
 
   @Test
   void refusesDowngradeBeforeEnvelopeAndLeavesRejectedMailPending() throws Exception {
-    assertEquals("", exercise(MailPurpose.PASSWORD_RESET, true, false));
-    assertFalse(exercise(MailPurpose.ACTIVATION, false, false).isEmpty());
+    assertEquals("", exercise(MailPurpose.PASSWORD_RESET, "localhost", false, false));
+    assertFalse(exercise(MailPurpose.ACTIVATION, "localhost", true, false).isEmpty());
   }
 
   @Test
@@ -94,52 +153,89 @@ class SmtpAccountMailTest {
     assertFalse(mail.send(MailPurpose.ACTIVATION, TO, TOKEN + "&redirect=x"));
   }
 
-  // Only the test session talks plaintext to this single-use loopback sink.
-  private static String exercise(MailPurpose purpose, boolean requireTls, boolean accepted)
-      throws Exception {
-    try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+  @Test
+  void rejectsTrustedCertificateForAnotherHost() throws Exception {
+    // The same trusted certificate used for success covers localhost but not its IP address.
+    assertEquals("", exercise(MailPurpose.PASSWORD_RESET, "127.0.0.1", true, false));
+  }
+
+  private static String exercise(
+      MailPurpose purpose, String host, boolean advertiseTls, boolean accepted) throws Exception {
+    var previous = SSLContext.getDefault();
+    try (var server = new ServerSocket(0, 1, InetAddress.getByName(host));
         var executor = Executors.newVirtualThreadPerTaskExecutor()) {
       server.setSoTimeout(5000);
-      var result = executor.submit(() -> receive(server, requireTls, accepted));
-      Properties props = new Properties();
-      props.setProperty("mail.smtp.host", "127.0.0.1");
-      props.setProperty("mail.smtp.port", Integer.toString(server.getLocalPort()));
-      props.setProperty("mail.smtp.timeout", "5000");
+      SSLContext.setDefault(tls);
+      var result =
+          executor.submit(() -> receive(server, advertiseTls, accepted, host.equals("localhost")));
       var sender =
-          requireTls
-              ? SmtpAccountMail.create("127.0.0.1", server.getLocalPort(), FROM, ORIGIN, null, null)
-              : new SmtpAccountMail(Session.getInstance(props), FROM, ORIGIN + "/", null, null);
+          SmtpAccountMail.create(host, server.getLocalPort(), FROM, ORIGIN + "/", null, null);
       boolean sent = sender.send(purpose, TO, TOKEN);
       String raw = result.get();
       assertEquals(accepted, sent);
       return raw;
+    } finally {
+      SSLContext.setDefault(previous);
     }
   }
 
-  private static String receive(ServerSocket server, boolean requireTls, boolean accepted)
+  private static BufferedReader reader(Socket socket) throws Exception {
+    return new BufferedReader(
+        new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+  }
+
+  private static PrintWriter writer(Socket socket) throws Exception {
+    return new PrintWriter(socket.getOutputStream(), true, StandardCharsets.US_ASCII);
+  }
+
+  private static String receive(
+      ServerSocket server, boolean advertiseTls, boolean accepted, boolean matchingHost)
       throws Exception {
     try (Socket socket = server.accept()) {
       socket.setSoTimeout(5000);
-      var in =
-          new BufferedReader(
-              new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
-      var out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.US_ASCII);
+      var in = reader(socket);
+      var out = writer(socket);
       out.println("220 localhost");
-      StringBuilder body = new StringBuilder();
-      for (String line; (line = in.readLine()) != null; ) {
-        if (line.startsWith("EHLO") || line.startsWith("HELO")) out.println("250 localhost");
-        else if (line.equals("QUIT")) {
-          out.println("221 bye");
-          break;
-        } else if (requireTls) fail("Plaintext envelope attempted");
-        else if (line.equals("DATA")) {
-          out.println("354 send");
-          while ((line = in.readLine()) != null && !line.equals("."))
-            body.append(line).append("\r\n");
-          out.println(accepted ? "250 queued" : "451 retry");
-        } else out.println("250 OK");
+      assertTrue(in.readLine().startsWith("EHLO"));
+      if (!advertiseTls) {
+        out.println("250 localhost");
+        String next = in.readLine();
+        if ("QUIT".equals(next)) out.println("221 bye");
+        else if (next != null) fail("Plaintext envelope attempted");
+        return "";
       }
-      return body.toString();
+      out.println("250-localhost");
+      out.println("250 STARTTLS");
+      assertEquals("STARTTLS", in.readLine());
+      out.println("220 begin TLS");
+      try (var secure =
+          (SSLSocket)
+              tls.getSocketFactory().createSocket(socket, "localhost", socket.getPort(), true)) {
+        secure.setUseClientMode(false);
+        secure.setSoTimeout(5000);
+        secure.startHandshake();
+        in = reader(secure);
+        out = writer(secure);
+        StringBuilder body = new StringBuilder();
+        for (String line; (line = in.readLine()) != null; ) {
+          if (!matchingHost) fail("Client continued after hostname mismatch");
+          if (line.startsWith("EHLO")) out.println("250 localhost");
+          else if (line.equals("QUIT")) {
+            out.println("221 bye");
+            break;
+          } else if (line.equals("DATA")) {
+            out.println("354 send");
+            while ((line = in.readLine()) != null && !line.equals("."))
+              body.append(line).append("\r\n");
+            out.println(accepted ? "250 queued" : "451 retry");
+          } else out.println("250 OK");
+        }
+        return body.toString();
+      } catch (SSLException | SocketException rejected) {
+        // The client can close the connection during the handshake on a name mismatch.
+        if (matchingHost) throw rejected;
+        return "";
+      }
     }
   }
 }

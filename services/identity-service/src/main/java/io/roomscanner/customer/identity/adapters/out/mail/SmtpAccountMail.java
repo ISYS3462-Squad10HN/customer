@@ -44,7 +44,8 @@ public final class SmtpAccountMail implements AccountMail {
     return new SmtpAccountMail(Session.getInstance(settings), from, origin, username, password);
   }
 
-  SmtpAccountMail(Session session, String from, String origin, String username, String password) {
+  private SmtpAccountMail(
+      Session session, String from, String origin, String username, String password) {
     this.session = session;
     this.username = username;
     this.password = password;

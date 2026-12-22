@@ -136,13 +136,13 @@ public final class RegistrationPorts {
     /** Unsent messages whose link still works at the given time. */
     List<PendingMail> pendingMail(int limit, Instant now);
 
-    /** True if this message is still unsent and its link still works at the given time. */
-    boolean isDeliverable(UUID messageId, Instant now);
+    /** Atomically lease an unsent message with a still usable link before calling SMTP. */
+    boolean claimMail(UUID messageId, UUID claim, Instant now);
 
     /** Clears the sealed token so the raw token is no longer stored. */
-    void markSent(UUID messageId, Instant now);
+    void markSent(UUID messageId, UUID claim, Instant now);
 
-    void recordFailedAttempt(UUID messageId);
+    void recordFailedAttempt(UUID messageId, UUID claim);
   }
 
   @FunctionalInterface
