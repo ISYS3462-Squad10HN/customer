@@ -1,6 +1,11 @@
 spring:
   application:
     name: discovery-service
+  task:
+    execution:
+      pool:
+        max-size: 16
+        queue-capacity: 32
   cloud:
     discovery:
       enabled: ${DISCOVERY_ENABLED:false}
