@@ -9,7 +9,10 @@ import { TripsProvider, useTripsMemory } from './TripsProvider';
 import { TripsListRoute, TripsOrderRoute } from './TripsRoutes';
 import { fixtureService } from '../../../../examples/trips/fixtures';
 import type { BookingService } from '../services/bookingService';
-import { BookingReadError } from '../services/bookingService';
+import {
+  BookingReadError,
+  createBookingService,
+} from '../services/bookingService';
 
 const host = document.createElement('div');
 let root: ReturnType<typeof createRoot>;
@@ -111,6 +114,49 @@ test('the selected server group survives order navigation and session replacemen
   );
   expect(host.textContent).not.toContain('Tokyo Garden Hotel');
   expect(vi.mocked(service.list).mock.calls.at(-1)?.[0].cursor).toBeNull();
+});
+
+test('partial results stay visible and a stale refresh cannot reach another login', async () => {
+  const fixture = service;
+  const first = await fixture.list({
+    group: 'PENDING_AND_ACTIVE',
+    cursor: null,
+    limit: 20,
+    signal: new AbortController().signal,
+  });
+  let finishOldRefresh!: (response: Response) => void;
+  const oldRefresh = new Promise<Response>((resolve) => {
+    finishOldRefresh = resolve;
+  });
+  let holdNextRead = false;
+  service = createBookingService(async () => {
+    if (sessionKey === 'login-b')
+      return Response.json({ items: [], nextCursor: null });
+    if (holdNextRead) return oldRefresh;
+    return Response.json({ items: [null, ...first.items], nextCursor: null });
+  });
+  await render();
+  const notice = 'Some bookings could not be shown.';
+  expect(host.querySelector('[aria-atomic="true"]')?.textContent).toContain(
+    notice,
+  );
+  expect(host.querySelectorAll('[data-trip-open]')).toHaveLength(
+    first.items.length,
+  );
+  expect(host.textContent).not.toContain('No bookings in this group.');
+
+  holdNextRead = true;
+  await click('Refresh bookings');
+  sessionKey = 'login-b';
+  await render();
+  await act(async () =>
+    finishOldRefresh(
+      Response.json({ items: [null, ...first.items], nextCursor: null }),
+    ),
+  );
+  expect(host.querySelector('[data-trip-open]')).toBeNull();
+  expect(host.textContent).not.toContain(notice);
+  expect(host.textContent).toContain('No bookings in this group.');
 });
 
 test('an authorization refusal on detail removes retained pages and prevents restoring private rows', async () => {

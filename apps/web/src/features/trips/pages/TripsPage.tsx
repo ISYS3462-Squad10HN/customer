@@ -42,6 +42,7 @@ function GroupBookings({
 }) {
   const {
     items,
+    partial,
     error,
     loading,
     hasMore,
@@ -122,9 +123,16 @@ function GroupBookings({
       {error && items.length > 0 && (
         <p>Showing bookings from the last successful read.</p>
       )}
+      <div role="status" aria-atomic="true">
+        {partial && (
+          <p>
+            Some bookings could not be shown. Refresh bookings to try again.
+          </p>
+        )}
+      </div>
       {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
       {loading && <p role="status">Loading bookings…</p>}
-      {!loading && !error && !items.length && (
+      {!loading && !error && !partial && !items.length && (
         <p role="status">No bookings in this group.</p>
       )}
       {(hasMore || loadingMore) && (

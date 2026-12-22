@@ -84,9 +84,11 @@ test('distinguishes malformed and unavailable data from an empty successful page
     items: [],
     nextCursor: null,
   });
-  await expect(list({ items: [null], nextCursor: null })).rejects.toMatchObject(
-    { kind: 'invalid' },
-  );
+  expect(await list({ items: [null], nextCursor: null })).toEqual({
+    items: [],
+    nextCursor: null,
+    partial: true,
+  });
   await expect(list({ items: [], nextCursor: 3 })).rejects.toMatchObject({
     kind: 'invalid',
   });
@@ -104,6 +106,21 @@ test('distinguishes malformed and unavailable data from an empty successful page
       limit: 0,
     }),
   ).rejects.toMatchObject({ kind: 'invalid' });
+});
+test('keeps validated siblings and the server cursor on a partial page', async () => {
+  const list = createBookingService(async () =>
+    Response.json({
+      items: [{ ...order, amountMinor: -1 }, order],
+      nextCursor: 'continue',
+    }),
+  ).list;
+  await expect(
+    list({ group: 'PAST', cursor: null, limit: 20, signal }),
+  ).resolves.toEqual({
+    items: [order],
+    nextCursor: 'continue',
+    partial: true,
+  });
 });
 test('deduplicates repeated IDs and rejects cursor loops', () => {
   const next = { ...order, bookingId: order.roomId };
@@ -360,7 +377,13 @@ test.each(['list', 'detail'] as const)(
           })
         : service.detail(order.bookingId, signal);
 
-    await expect(read()).rejects.toMatchObject({ kind: 'invalid' });
+    if (operation === 'list')
+      await expect(read()).resolves.toEqual({
+        items: [],
+        nextCursor: null,
+        partial: true,
+      });
+    else await expect(read()).rejects.toMatchObject({ kind: 'invalid' });
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(
       send.mock.calls.map(([, init]) =>
@@ -407,7 +430,11 @@ test('checks awaiting-provider payment state on both list and detail reads', asy
     'FAILED',
   ] as const) {
     payload = { ...payload, paymentStatus };
-    await expect(list()).rejects.toEqual(new BookingReadError('invalid'));
+    await expect(list()).resolves.toEqual({
+      items: [],
+      nextCursor: null,
+      partial: true,
+    });
     await expect(detail()).rejects.toEqual(new BookingReadError('invalid'));
   }
 

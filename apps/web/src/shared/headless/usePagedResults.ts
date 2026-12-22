@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 type Cursor = string | null;
-export type Page<T> = { items: T[]; nextCursor: Cursor };
+export type Page<T> = { items: T[]; nextCursor: Cursor; partial?: true };
 type Snapshot<T> = { page: Page<T>; seen: string[] };
 type Memory<T, Q> = {
   read(query: Q): Snapshot<T> | undefined;
@@ -26,7 +26,9 @@ export function appendPage<T>(
   const next = page.nextCursor;
   if (
     next !== null &&
-    (next === cursor || seen.includes(next) || rows.size === previous.length)
+    (next === cursor ||
+      seen.includes(next) ||
+      (rows.size === previous.length && !page.partial))
   )
     throw invalid();
   return [...rows.values()];
@@ -48,11 +50,11 @@ export function usePagedResults<T, Q extends string, E>(
   options: Options<T, Q, E>,
 ) {
   const { source, query, memory } = options;
-  function first(saved?: Snapshot<T>, refreshFallback?: T[]) {
+  function first(saved?: Snapshot<T>, refreshFallback?: Page<T>) {
     return {
       options,
       cursor: null as Cursor,
-      previous: [] as T[],
+      previous: undefined as Page<T> | undefined,
       seen: saved?.seen ?? [],
       saved: saved?.page,
       refreshFallback,
@@ -80,8 +82,14 @@ export function usePagedResults<T, Q extends string, E>(
       try {
         const incoming = await owner.load(cursor, signal);
         if (signal.aborted) return;
-        const items = owner.merge(previous, incoming, cursor, seen);
-        const page = { items, nextCursor: incoming.nextCursor };
+        const items = owner.merge(
+          previous?.items ?? [],
+          incoming,
+          cursor,
+          seen,
+        );
+        const page: Page<T> = { ...incoming, items };
+        if (previous?.partial) page.partial = true;
         owner.memory?.write(
           owner.query,
           page,
@@ -105,7 +113,8 @@ export function usePagedResults<T, Q extends string, E>(
     error !== undefined && options.retainOnRefreshError?.(error)
       ? (request.refreshFallback ?? request.previous)
       : request.previous;
-  const items = hidden ? [] : (page?.items ?? fallback);
+  const visible = hidden ? undefined : (page ?? fallback);
+  const items = visible?.items ?? [];
   const nextCursor = page?.nextCursor ?? null;
   const loading = !page && !current;
   const status = loading
@@ -120,6 +129,7 @@ export function usePagedResults<T, Q extends string, E>(
   }
   return {
     items,
+    partial: visible?.partial === true,
     status,
     // Each consumed cursor represents one completed continuation. A pending
     // or failed request must not deepen the saved search position.
@@ -133,7 +143,7 @@ export function usePagedResults<T, Q extends string, E>(
     requestedCursor: request.cursor,
     firstAdded:
       request.cursor !== null
-        ? page?.items[request.previous.length]
+        ? page?.items[request.previous?.items.length ?? 0]
         : undefined,
     retry() {
       if (error && !hidden) replace({ ...request });
@@ -141,7 +151,7 @@ export function usePagedResults<T, Q extends string, E>(
     refresh() {
       memory?.forget(query);
       replace(
-        first(undefined, options.retainOnRefreshError ? items : undefined),
+        first(undefined, options.retainOnRefreshError ? visible : undefined),
       );
     },
     loadMore() {
@@ -149,7 +159,7 @@ export function usePagedResults<T, Q extends string, E>(
       replace({
         options,
         cursor: nextCursor,
-        previous: items,
+        previous: page,
         saved: undefined,
         refreshFallback: undefined,
         seen:
