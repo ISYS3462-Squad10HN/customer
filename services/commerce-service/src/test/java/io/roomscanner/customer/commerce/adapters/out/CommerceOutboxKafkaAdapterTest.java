@@ -109,6 +109,26 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
     assertSingleReply(400);
   }
 
+  @Test
+  void anUnreadableCommandIsRejectedOnceInsteadOfBeingRedeliveredForever() throws Exception {
+    outbox.enqueue("PMS_QUOTE", ROOM, correlation, "{\"customer\":\"not-a-uuid\"}");
+    var event =
+        jdbc.queryForObject(
+            "select id::text from commerce_outbox where kind='PMS_QUOTE'", String.class);
+    var adapter = broker(outbox);
+
+    adapter.receive(event);
+    adapter.receive(event);
+
+    assertThat(owner.history(customer)).isEmpty();
+    assertSingleReply(500);
+    jdbc.update("update commerce_outbox set published_at=now()-interval '31 seconds'");
+    when(kafka.send(anyString(), anyString(), anyString()))
+        .thenReturn(CompletableFuture.completedFuture(null));
+    adapter.publish();
+    verify(kafka, never()).send(CommerceOutboxKafkaAdapter.TOPIC, ROOM.toString(), event);
+  }
+
   private void assertSingleReply(int status) {
     assertThat(
             jdbc.queryForList(
