@@ -46,15 +46,8 @@ class CityListContractTest {
         IllegalArgumentException.class,
         () -> codec.read(json.writeValueAsBytes(reply), correlation));
 
-    // Derive the opposite requester view using Squad 9's actual market assignment.
+    // PMS Part 1 §6 orders the reply by country code, then city name.
     var items = ((ObjectNode) reply.get("payload")).putArray("items");
-    items
-        .addObject()
-        .put("cityCode", "VN-HAN")
-        .put("name", "Hanoi")
-        .put("countryCode", "VN")
-        .put("timeZone", "Asia/Ho_Chi_Minh")
-        .put("squadCode", "SQUAD-9");
     items
         .addObject()
         .put("cityCode", "TH-BKK")
@@ -62,11 +55,18 @@ class CityListContractTest {
         .put("countryCode", "TH")
         .put("timeZone", "Asia/Bangkok")
         .put("squadCode", "SQUAD-9");
+    items
+        .addObject()
+        .put("cityCode", "VN-HAN")
+        .put("name", "Hanoi")
+        .put("countryCode", "VN")
+        .put("timeZone", "Asia/Ho_Chi_Minh")
+        .put("squadCode", "SQUAD-9");
     byte[] valid = json.writeValueAsBytes(reply);
     var markets = codec.read(valid, correlation);
     assertEquals(
         List.of(
-            new Market("VN-HAN", "Hanoi", "SQUAD-9"), new Market("TH-BKK", "Bangkok", "SQUAD-9")),
+            new Market("TH-BKK", "Bangkok", "SQUAD-9"), new Market("VN-HAN", "Hanoi", "SQUAD-9")),
         markets);
     markets.forEach(
         market -> assertEquals(SharedCatalogue.owner(market.cityCode()), market.owner()));
