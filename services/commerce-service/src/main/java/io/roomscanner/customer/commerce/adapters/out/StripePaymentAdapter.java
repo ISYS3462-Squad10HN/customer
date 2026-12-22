@@ -116,7 +116,9 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
       // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a
       // decline. Only one complete match may settle an unbound attempt; none, several or a
       // partial page reconcile.
-      if (found.getData().size() != 1 || Boolean.TRUE.equals(found.getHasMore())) {
+      if (found.getData().size() != 1
+          || !Boolean.FALSE.equals(found.getHasMore())
+          || found.getNextPage() != null) {
         return Optional.empty();
       }
       return Optional.of(result(owned(id, found.getData().getFirst().getId())));
