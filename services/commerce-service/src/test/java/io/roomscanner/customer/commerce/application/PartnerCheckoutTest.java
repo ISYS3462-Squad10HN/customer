@@ -107,6 +107,69 @@ class PartnerCheckoutTest extends CommerceDatabaseTest {
         .isTrue();
   }
 
+  private QuoteRequest request(int nights, int rooms) {
+    LocalDate today = LocalDate.now(CLOCK.withZone(HOTEL));
+    return new QuoteRequest(
+        new Stay(
+            PROVIDER, ROOM, "VN-HAN", today.plusDays(8), today.plusDays(8 + nights), rooms, 2, 0),
+        null);
+  }
+
+  @Test
+  void quotesTheExactUsdTotalWithNoDiscountOrExpiryDrift() {
+    var quoted = checkout.quote(customer, "key-exact-total-0001", request(3, 2));
+
+    assertThat(quoted.currency()).isEqualTo("USD");
+    assertThat(quoted.amountMinor()).isEqualTo(5500L * 3 * 2);
+    assertThat(quoted.expiresAt()).isEqualTo(CLOCK.instant().plusSeconds(900));
+    assertThat(quoted.paymentStatus()).isEqualTo("UNPAID");
+  }
+
+  @Test
+  void identicalKeyReplaysTheSameQuoteAndAChangedBodyIsRefused() {
+    var first = checkout.quote(customer, "key-replay-0000001", request(2, 1));
+
+    assertThat(checkout.quote(customer, "key-replay-0000001", request(2, 1))).isEqualTo(first);
+    assertThatThrownBy(() -> checkout.quote(customer, "key-replay-0000001", request(3, 1)))
+        .isInstanceOfSatisfying(
+            CommerceError.class, e -> assertThat(e.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_demo_partner where customer_id=?",
+                Integer.class,
+                customer))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void anotherCustomerCannotReadAPartnerQuote() {
+    var quoted = checkout.quote(customer, "key-owner-only-0001", request(2, 1));
+
+    assertThatThrownBy(() -> checkout.get(Ids.next(), quoted.orderId()))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+  }
+
+  @Test
+  void refusesPastStaysAndMoreGuestsThanTwoPerRoom() {
+    LocalDate today = LocalDate.now(CLOCK.withZone(HOTEL));
+    var past =
+        new QuoteRequest(
+            new Stay(PROVIDER, ROOM, "VN-HAN", today.minusDays(1), today.plusDays(1), 1, 2, 0),
+            null);
+    var crowded =
+        new QuoteRequest(
+            new Stay(PROVIDER, ROOM, "VN-HAN", today.plusDays(8), today.plusDays(9), 1, 2, 1),
+            null);
+    var requests = java.util.List.of(past, crowded);
+    for (int i = 0; i < requests.size(); i++) {
+      var bad = requests.get(i);
+      var key = "key-invalid-00000" + i;
+      assertThatThrownBy(() -> checkout.quote(customer, key, bad))
+          .isInstanceOfSatisfying(
+              CommerceError.class, e -> assertThat(e.code()).isEqualTo("INVALID_REQUEST"));
+    }
+  }
+
   private Order quote() {
     LocalDate today = LocalDate.now(CLOCK.withZone(HOTEL));
     return checkout.quote(
