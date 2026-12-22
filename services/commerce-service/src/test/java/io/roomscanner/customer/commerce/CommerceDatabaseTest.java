@@ -47,7 +47,8 @@ public abstract class CommerceDatabaseTest {
               new ClassPathResource("db/commerce/V9__refund_check_order.sql"),
               new ClassPathResource("db/commerce/V10__card_attempts.sql"),
               new ClassPathResource("db/commerce/V11__decline_reason.sql"),
-              new ClassPathResource("db/commerce/V12__unique_owner_action.sql"))
+              new ClassPathResource("db/commerce/V12__unique_owner_action.sql"),
+              new ClassPathResource("db/commerce/V13__booking_dispatch_attempt.sql"))
           .execute(pg.getPostgresDatabase());
       return pg;
     } catch (IOException e) {

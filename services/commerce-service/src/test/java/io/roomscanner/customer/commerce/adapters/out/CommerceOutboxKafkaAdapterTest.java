@@ -19,6 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.kafka.core.KafkaTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -150,6 +152,96 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
         .isEqualTo(2);
   }
 
+  private String uncertainCreate(UUID booking, CommerceOutboxKafkaAdapter adapter)
+      throws Exception {
+    outbox.enqueue("BOOKING_CREATE", booking, booking.toString(), "{}");
+    String event =
+        jdbc.queryForObject(
+            "select id::text from commerce_outbox where kind='BOOKING_CREATE'", String.class);
+    when(kafka.send(CommerceOutboxKafkaAdapter.TOPIC, booking.toString(), event))
+        .thenReturn(CompletableFuture.completedFuture(null));
+    adapter.publish();
+    // The send went out but no receipt came back within the resend window.
+    jdbc.update(
+        "update commerce_outbox set dispatch_started_at=null, published_at=now()-interval '31 seconds'");
+    return event;
+  }
+
+  private CommerceOutboxKafkaAdapter withOwner(FixtureOwnerService fixture) {
+    var partner = new PartnerFixtureRelay(owner, repository, outbox, tx, jdbc, CLOCK, cache);
+    return new CommerceOutboxKafkaAdapter(
+        jdbc, kafka, fixture, mock(BookingOutcomeService.class), partner);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PENDING_APPROVAL", "REJECTED"})
+  void anUncertainCreateTheOwnerAlreadyDecidedIsNotResent(String decided) throws Exception {
+    // #96 L66: status lookup by order ID before resending a paid create.
+    UUID booking = Ids.next();
+    var adapter = withOwner(new FixtureOwnerService(jdbc, outbox));
+    String event = uncertainCreate(booking, adapter);
+    jdbc.update("insert into commerce_demo_owner values(?,?,1,?)", booking, Ids.next(), decided);
+    adapter.publish();
+    adapter.publish();
+    verify(kafka, times(1)).send(CommerceOutboxKafkaAdapter.TOPIC, booking.toString(), event);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='local' and event_id=?",
+                Integer.class,
+                event))
+        .isOne();
+  }
+
+  @Test
+  void anUncertainCreateWithAnUnknownStatusIsResentWithTheSamePointer() throws Exception {
+    UUID booking = Ids.next();
+    var adapter = withOwner(new FixtureOwnerService(jdbc, outbox));
+    String event = uncertainCreate(booking, adapter);
+    adapter.publish();
+    verify(kafka, times(2)).send(CommerceOutboxKafkaAdapter.TOPIC, booking.toString(), event);
+    assertThat(jdbc.queryForObject("select count(*) from commerce_inbox", Integer.class)).isZero();
+  }
+
+  @Test
+  void anUnreachableStatusExchangeFallsBackToTheResend() throws Exception {
+    UUID booking = Ids.next();
+    var fixture = mock(FixtureOwnerService.class);
+    when(fixture.status(booking)).thenThrow(new IllegalStateException("status timeout"));
+    var adapter = withOwner(fixture);
+    String event = uncertainCreate(booking, adapter);
+    adapter.publish();
+    verify(kafka, times(2)).send(CommerceOutboxKafkaAdapter.TOPIC, booking.toString(), event);
+  }
+
+  @Test
+  void lostBrokerAcknowledgementChecksOwnerBeforeRetrying() throws Exception {
+    UUID booking = Ids.next();
+    var adapter = withOwner(new FixtureOwnerService(jdbc, outbox));
+    outbox.enqueue("BOOKING_CREATE", booking, booking.toString(), "{}");
+    when(kafka.send(anyString(), anyString(), anyString()))
+        .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("lost ack")));
+    assertThatThrownBy(adapter::publish).isInstanceOf(ExecutionException.class);
+    jdbc.update("insert into commerce_demo_owner values(?,?,1,'CONFIRMED')", booking, Ids.next());
+    assertThat(
+            jdbc.update(
+                """
+                update commerce_outbox set dispatch_started_at=dispatch_started_at-interval '31 seconds'
+                where dispatch_started_at is not null and published_at is null
+                """))
+        .isOne();
+    adapter.publish();
+    verify(kafka).send(anyString(), anyString(), anyString());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_inbox", Integer.class)).isOne();
+  }
+
+  @Test
+  void aFirstSendNeverWaitsForAStatusLookup() throws Exception {
+    UUID booking = Ids.next();
+    var fixture = mock(FixtureOwnerService.class);
+    uncertainCreate(booking, withOwner(fixture));
+    verify(fixture, never()).status(any());
+  }
+
   @Test
   void failedSendAndMissingReceiptReplayOnlyTheOriginalPointer() throws Exception {
     var event = queueQuote(2);
@@ -162,7 +254,8 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
     adapter.publish();
     adapter.publish();
     verify(kafka, times(2)).send(topic, ROOM.toString(), event);
-    jdbc.update("update commerce_outbox set published_at=now()-interval '31 seconds'");
+    jdbc.update(
+        "update commerce_outbox set dispatch_started_at=null, published_at=now()-interval '31 seconds'");
     adapter.publish();
     verify(kafka, times(3)).send(topic, ROOM.toString(), event);
     verifyNoMoreInteractions(kafka);

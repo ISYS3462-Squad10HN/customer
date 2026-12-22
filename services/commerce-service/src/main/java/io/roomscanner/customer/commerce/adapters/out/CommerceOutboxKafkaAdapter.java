@@ -43,13 +43,52 @@ public class CommerceOutboxKafkaAdapter {
     for (var row :
         jdbc.queryForList(
             """
-       select id,aggregate_id from commerce_outbox o
-       where (published_at is null or published_at < now()-interval '30 seconds')
+       select id,aggregate_id,kind,published_at,dispatch_started_at,
+         greatest(published_at,dispatch_started_at) is not null as resend
+       from commerce_outbox o
+       where (greatest(published_at,dispatch_started_at) is null
+         or greatest(published_at,dispatch_started_at) < now()-interval '30 seconds')
          and not exists (select 1 from commerce_inbox i where source='local' and i.event_id=o.id::text)
        order by id limit 32""")) {
       String id = row.get("id").toString();
+      // Claim before sending. An acknowledgement can be lost even if the owner got the command.
+      if ("BOOKING_CREATE".equals(row.get("kind"))
+          && jdbc.update(
+                  """
+                  update commerce_outbox o set dispatch_started_at=now()
+                  where id=? and published_at is not distinct from ?
+                    and dispatch_started_at is not distinct from ?
+                    and not exists (select 1 from commerce_inbox i
+                      where i.source='local' and i.event_id=o.id::text)
+                  """,
+                  row.get("id"),
+                  row.get("published_at"),
+                  row.get("dispatch_started_at"))
+              == 0) continue;
+      if (Boolean.TRUE.equals(row.get("resend"))
+          && "BOOKING_CREATE".equals(row.get("kind"))
+          && ownerAlreadyDecided((UUID) row.get("aggregate_id"))) {
+        // The decision reaches CP through its own outcome event; resending the create adds nothing.
+        jdbc.update(
+            "insert into commerce_inbox(source,event_id) values ('local',?) on conflict do nothing",
+            id);
+        continue;
+      }
       kafka.send(TOPIC, row.get("aggregate_id").toString(), id).get(15, TimeUnit.SECONDS);
       jdbc.update("update commerce_outbox set published_at=now() where id=?", row.get("id"));
+    }
+  }
+
+  /**
+   * Check booking status before resending a paid create (API 65f71cf). UNKNOWN or an unreachable
+   * status exchange keeps the resend; neither is a refusal, so no money moves.
+   */
+  private boolean ownerAlreadyDecided(UUID orderId) {
+    try {
+      var result = owner.status(orderId).result();
+      return "FOUND".equals(result) || "TERMINAL_REJECTION".equals(result);
+    } catch (RuntimeException unreachable) {
+      return false;
     }
   }
 
