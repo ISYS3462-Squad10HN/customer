@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { liquidFrame } from '../shared/headless/liquidPanel';
-import layoutCss from '../shared/ui/auth-layout.css?raw';
 import { CustomerPortal } from './CustomerPortal';
 import { navigate } from './navigation';
 
+// Read from disk (tests run from apps/web): the runner does not serve CSS source to imports.
+const layoutCss = readFileSync('src/shared/ui/auth-layout.css', 'utf8');
 const host = document.createElement('div');
 let root: ReturnType<typeof createRoot>;
 let frames: FrameRequestCallback[] = [];
