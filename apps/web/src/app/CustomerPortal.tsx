@@ -29,8 +29,7 @@ import {
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
 import { ActivatePage } from '../features/registration/ActivatePage';
-import { RegisterPage } from '../features/registration/RegisterPage';
-import { SignInPage } from '../features/sign-in/SignInPage';
+import { AuthRoute } from './AuthRoute';
 import {
   TripsProvider,
   useTripsMemory,
@@ -247,9 +246,10 @@ const pages: PortalPages = {
   order: Order,
   inbox: Inbox,
   premium: MembershipPage,
-  register: RegisterPage,
+  // One component for both addresses keeps the card mounted between them.
+  register: AuthRoute,
   activate: ActivatePage,
-  signIn: SignInPage,
+  signIn: AuthRoute,
 };
 
 export function CustomerPortal({
