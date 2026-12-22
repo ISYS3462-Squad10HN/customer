@@ -25,10 +25,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,6 +61,29 @@ class RoomLookupHttpTest {
   private final HttpClient client = HttpClient.newHttpClient();
 
   @MockitoBean io.roomscanner.customer.discovery.application.SearchProviders.Catalogue localSearch;
+
+  @Test
+  void slowCatalogueDeadlineReturnsUnavailableAndRetryCompletes() throws Exception {
+    var release = new CountDownLatch(1);
+    var empty = new Page(List.of(), null);
+    when(localSearch.findExact(any()))
+        .thenAnswer(
+            call -> {
+              release.await(8, TimeUnit.SECONDS);
+              return empty;
+            })
+        .thenReturn(empty);
+    String path = "/providers/search?city=Tokyo&country=JP&cityCode=JP-TYO";
+    try {
+      var failure = get(path, 503);
+      assertThat(failure.path("code").asText()).isEqualTo("SEARCH_UNAVAILABLE");
+      assertThat(failure.has("items")).isFalse();
+    } finally {
+      release.countDown();
+    }
+    assertThat(get(path, 200).path("items").isEmpty()).isTrue();
+    verifyNoInteractions(gateway);
+  }
 
   @Test
   void rejectsWholeLocalPageForFractionalCentsButAllowsTrailingZeros() throws Exception {
@@ -94,7 +120,10 @@ class RoomLookupHttpTest {
   private JsonNode get(String path, int status) throws Exception {
     var res =
         client.send(
-            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build(),
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(9))
+                .GET()
+                .build(),
             HttpResponse.BodyHandlers.ofString());
     assertThat(res.statusCode()).as(res.body()).isEqualTo(status);
     assertThat(res.headers().firstValue("Cache-Control")).contains("no-store");

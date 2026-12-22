@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,20 @@ elif sys.argv[1:3] == ["attestation", "verify"]:
 else:
     sys.exit(1)
 """
+
+
+class LatestReleaseTests(unittest.TestCase):
+    def test_selects_highest_stable_version_independently(self):
+        select = runpy.run_path(str(SELECTOR))["latest_release_tags"]
+        def release(tag, **kwargs):
+            return dict(tag_name=tag, published_at="2026-12-20", draft=False,
+                        prerelease=False) | kwargs
+        self.assertEqual(select([
+            release("web/v1.9.0"), release("web/v1.10.0"),
+            release("web/v3.0.0", draft=True), release("web/v2.0.0", prerelease=True),
+            release("web/v4.0.0-rc.1"), release("other/v5.0.0"),
+            release("api-gateway/v1.0.1"), release("api-gateway/v1.1.0", published_at=None),
+        ]), ["api-gateway/v1.0.1", "web/v1.10.0"])
 
 
 class EntryPointTests(unittest.TestCase):
@@ -91,6 +106,7 @@ class EntryPointTests(unittest.TestCase):
                 "ref": "refs/tags/" + tag, "object": {"type": "commit", "sha": SHA},
             }
             self.api[self.key(f"actions/runs/{10 + i}")] = {
+                "head_branch": tag,
                 "id": 10 + i, "head_sha": SHA, "event": "release", "path": ".github/workflows/release.yml",
                 "status": "completed", "conclusion": "success",
                 "repository": {"id": REPO_ID}, "head_repository": {"id": REPO_ID},
@@ -104,7 +120,7 @@ class EntryPointTests(unittest.TestCase):
                 "image": f"ghcr.io/{REPO.lower()}-{component}", "digest": digest,
             })
             self.provenance[uri] = [
-                "--repo", REPO.lower(), "--signer-workflow", REPO.lower() + "/.github/workflows/release.yml",
+                "--repo", REPO, "--signer-workflow", REPO + "/.github/workflows/release.yml",
                 "--deny-self-hosted-runners", "--source-digest", SHA, "--source-ref", "refs/tags/" + tag,
             ]
 
@@ -123,14 +139,15 @@ class EntryPointTests(unittest.TestCase):
             size_in_bytes=len(raw), digest="sha256:" + hashlib.sha256(raw).hexdigest()
         )
 
-    def run_cli(self, mode=0o600):
+    def run_cli(self, mode=0o600, run=None, flags=None):
         for path, data in (
             (self.policy_file, self.policy), (self.api_file, self.api), (self.provenance_file, self.provenance)
         ):
             path.write_text(json.dumps(data))
         self.policy_file.chmod(mode)
+        args = flags if flags is not None else ([str(self.policy_file)] if run is None else ["--service-run", str(run)])
         return subprocess.run(
-            [sys.executable, str(SELECTOR), str(self.policy_file)], env=self.env, text=True,
+            [sys.executable, str(SELECTOR), *args], env=self.env, text=True,
             stdin=subprocess.DEVNULL, capture_output=True, timeout=120
         )
 
@@ -159,6 +176,82 @@ class EntryPointTests(unittest.TestCase):
         del self.policy["components"]["web"]
         self.refused("exactly all nine")
         self.assertFalse(self.trace.exists())
+
+    def test_independent_service_runs_on_same_commit(self):
+        for run, component in [(13, "identity-service"), (19, "web")]:
+            self.api[self.key(f"actions/runs/{run}/artifacts?per_page=100")] = {
+                "total_count": 1, "artifacts": [{"id": run + 40, "name": "release-" + component}]}
+            result = self.run_cli(run=run)
+            self.assertEqual(result.returncode, 0, result)
+            receipt = json.loads(result.stdout)
+            self.assertEqual(receipt["kind"], "service-release-candidate")
+            self.assertIs(receipt["apply_authorized"], False)
+            self.assertEqual(receipt["record"]["component"], component)
+            self.assertEqual(receipt["record"]["commit"], SHA)
+        self.assertEqual(len(self.trace.read_text().splitlines()), 2)
+
+    def test_scheduled_reuses_only_fresh_same_attempt_main_evidence(self):
+        helpers = runpy.run_path(str(SELECTOR))
+        policy = helpers["candidate_policy_id"]()
+        release = self.api[self.key("releases/tags/web%2Fv0.0.2")]
+        self.api[self.key("releases?per_page=100")] = [[release]]
+        source = self.api[self.key("actions/runs/19")]
+        source["run_attempt"] = 2
+        self.api[self.key("actions/workflows/release.yml/runs?event=release&branch=web%2Fv0.0.2&per_page=1")] = {
+            "workflow_runs": [source]}
+        name = f"service-candidate-19-2-{policy}"
+        key = self.key(f"actions/artifacts?name={name}&per_page=20")
+        artifact = {
+            "name": name, "expired": False,
+            "expires_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7)).isoformat(),
+            "workflow_run": {"id": 302, "head_sha": SHA, "head_branch": "main",
+                             "repository_id": REPO_ID, "head_repository_id": REPO_ID}}
+        producer = {
+            "id": 302, "path": ".github/workflows/production-candidate.yml",
+            "head_branch": "main", "head_sha": SHA, "event": "schedule",
+            "status": "completed", "conclusion": "success",
+            "repository": {"id": REPO_ID}, "head_repository": {"id": REPO_ID}}
+        self.api[key] = {"artifacts": [artifact]}
+        self.api[self.key("actions/runs/302")] = producer
+
+        def selected(flag="--scheduled-runs"):
+            result = self.run_cli(flags=[flag])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        result = self.run_cli(flags=["--candidate-artifact-name", "19"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), name)
+        self.assertEqual(selected(), [])
+        self.assertEqual(selected("--latest-runs"), [19])  # Explicit repair always rechecks.
+        for obj, field, unsafe in (
+            (artifact, "name", f"service-candidate-19-1-{policy}"),
+            (artifact, "expired", True),
+            (artifact, "expires_at", (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=12)).isoformat()),
+            (artifact["workflow_run"], "head_repository_id", 99),
+            (artifact["workflow_run"], "head_sha", None),
+            (producer, "path", ".github/workflows/other.yml"),
+            (producer, "event", "pull_request"),
+            (producer, "head_branch", "feature"),
+            (producer, "conclusion", "failure"),
+        ):
+            with self.subTest(field=field, unsafe=unsafe):
+                original = obj[field]
+                obj[field] = unsafe
+                self.assertEqual(selected(), [19])
+                obj[field] = original
+        source["run_attempt"] = 3
+        self.api[self.key(f"actions/artifacts?name=service-candidate-19-3-{policy}&per_page=20")] = {"artifacts": []}
+        self.assertEqual(selected(), [19])
+
+    def test_ambiguous_service_artifact(self):
+        self.api[self.key("actions/runs/19/artifacts?per_page=100")] = {
+            "total_count": 2, "artifacts": [{"id": i, "name": "release-web"} for i in (59, 60)]}
+        self.refused("ambiguous", run=19)
+
+    def test_same_commit_wrong_service_run(self):
+        self.api[self.key("actions/runs/11")]["head_branch"] = "web/v0.0.2"
+        self.refused("not a successful matching")
 
     def test_policy_permissions(self):
         self.refused("owner-only", mode=0o644)
