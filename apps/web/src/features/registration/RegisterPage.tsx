@@ -10,6 +10,8 @@ import { followPortalLink } from '../../app/navigation';
 import { DialCodeField } from './DialCodeField';
 import { FieldShell, describedBy } from './FieldShell';
 import { countries } from './countries';
+import { GoogleSignIn } from '../sso/GoogleSignIn';
+import { googleSignInEnabled } from '../sso/availability';
 import { createRegistrationApi } from './registrationApi';
 import { createRegistrationFlow } from './registrationFlow';
 import type { RegistrationFlow, RegistrationState } from './registrationFlow';
@@ -56,7 +58,13 @@ type TextFieldProps = InputHTMLAttributes<HTMLInputElement> & {
   errors: FieldErrors;
 };
 
-function TextField({ name, label, hint, errors, ...input }: TextFieldProps) {
+export function TextField({
+  name,
+  label,
+  hint,
+  errors,
+  ...input
+}: TextFieldProps) {
   const id = useId();
   const error = errors[name];
   return (
@@ -73,7 +81,7 @@ function TextField({ name, label, hint, errors, ...input }: TextFieldProps) {
   );
 }
 
-function CountryField({ errors }: { errors: FieldErrors }) {
+export function CountryField({ errors }: { errors: FieldErrors }) {
   const id = useId();
   const hint = 'This can differ from your phone’s country code.';
   const error = errors.countryOfResidence;
@@ -105,9 +113,12 @@ function CountryField({ errors }: { errors: FieldErrors }) {
 export function RegistrationForm({
   state,
   onSubmit,
+  sso,
 }: {
   state: Exclude<RegistrationState, { status: 'created' }>;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  /** Continue with Google, when the build enables it. */
+  sso?: ReactNode;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const submitting = state.status === 'submitting';
@@ -209,6 +220,7 @@ export function RegistrationForm({
           {submitting ? 'Creating your account.' : ''}
         </p>
       </form>
+      {sso}
       <AuthSwitch>
         Already have an account? <SignInLink>Sign in</SignInLink>
       </AuthSwitch>
@@ -248,7 +260,13 @@ export function RegistrationCreated({
   );
 }
 
-export function RegistrationView({ flow }: { flow: RegistrationFlow }) {
+export function RegistrationView({
+  flow,
+  sso,
+}: {
+  flow: RegistrationFlow;
+  sso?: ReactNode;
+}) {
   const state = useSyncExternalStore(
     flow.subscribe,
     flow.getState,
@@ -266,6 +284,7 @@ export function RegistrationView({ flow }: { flow: RegistrationFlow }) {
         event.preventDefault();
         void flow.submit(readRegistration(new FormData(event.currentTarget)));
       }}
+      sso={sso}
     />
   );
 }
@@ -274,5 +293,14 @@ const api = createRegistrationApi();
 
 export function RegisterPage() {
   const [flow] = useState(() => createRegistrationFlow(api));
-  return <RegistrationView flow={flow} />;
+  return (
+    <RegistrationView
+      flow={flow}
+      sso={
+        googleSignInEnabled() ? (
+          <GoogleSignIn href="/register" label="Sign up with Google" />
+        ) : undefined
+      }
+    />
+  );
 }

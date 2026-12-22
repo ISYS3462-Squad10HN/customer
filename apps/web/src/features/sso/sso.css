@@ -1,0 +1,45 @@
+.sso {
+  display: grid;
+  gap: var(--rs-space-3, 0.75rem);
+  margin-block-start: var(--rs-space-4, 1rem);
+}
+
+.sso__divider {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0;
+  color: inherit;
+  opacity: 0.75;
+  font-size: 0.875rem;
+}
+
+.sso__divider::before,
+.sso__divider::after {
+  content: '';
+  border-block-start: 1px solid currentColor;
+  opacity: 0.4;
+}
+
+.sso__google {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-block-size: 2.75rem;
+  border: 1px solid #747775;
+  background: #fff;
+  color: #1f1f1f;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sso__google:hover {
+  background: #f2f2f2;
+}
+
+.sso__google:focus-visible {
+  outline: 3px solid var(--rs-focus, #ffd59a);
+  outline-offset: 2px;
+}

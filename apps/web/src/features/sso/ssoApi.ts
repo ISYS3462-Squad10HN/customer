@@ -1,0 +1,151 @@
+import { requestApi } from '../../shared/http';
+import type { ApiOptions } from '../../shared/http';
+import { readJson, readSession } from '../sign-in/signInApi';
+import type { SignedInSession } from '../sign-in/signInApi';
+import type { Exclusive } from '../sign-in/sessionKeeper';
+import { isRegistrationField } from '../registration/registrationRules';
+import type { FieldErrors } from '../registration/registrationRules';
+
+/** The only provider in the pinned contract's SsoProvider enum. */
+export const ssoProvider = 'google';
+
+/** SsoRegistration without the token: the fields Google does not supply. */
+export type SsoProfile = {
+  phone: { dialCode: string; number: string };
+  countryOfResidence: string;
+  birthday: string;
+  passportNumber: string | null;
+};
+
+export type SsoCompletion =
+  | { kind: 'signed-in'; session: SignedInSession }
+  | { kind: 'registration'; registrationToken: string; missingFields: string[] }
+  | { kind: 'expired' | 'denied' | 'unavailable' };
+
+export type SsoRegistrationOutcome =
+  | { kind: 'signed-in'; session: SignedInSession }
+  | { kind: 'invalid'; errors: FieldErrors }
+  | { kind: 'email-taken' | 'phone-taken' | 'account-exists' | 'expired' }
+  | { kind: 'unavailable' };
+
+export type SsoApi = {
+  complete: (code: string, state: string) => Promise<SsoCompletion>;
+  register: (
+    registrationToken: string,
+    profile: SsoProfile,
+  ) => Promise<SsoRegistrationOutcome>;
+};
+
+/**
+ * startSsoAuthorization. The browser leaves the portal for Google, so this is a plain link, and the
+ * API sets the state cookie on the way.
+ */
+export function ssoStartHref(returnTo?: string) {
+  const base = `/api/auth/sso/${ssoProvider}/authorization`;
+  return returnTo ? `${base}?${new URLSearchParams({ returnTo })}` : base;
+}
+
+function details(body: Record<string, unknown>) {
+  return Array.isArray(body.details) ? (body.details as unknown[]) : [];
+}
+
+function names(body: Record<string, unknown>) {
+  return details(body).flatMap((item) =>
+    typeof item === 'object' && item !== null
+      ? [(item as Record<string, unknown>).field]
+      : [],
+  );
+}
+
+function fieldErrors(body: Record<string, unknown>): FieldErrors {
+  const errors: FieldErrors = {};
+  for (const item of details(body)) {
+    if (typeof item !== 'object' || item === null) continue;
+    const { field, issue } = item as Record<string, unknown>;
+    if (isRegistrationField(field) && typeof issue === 'string') {
+      errors[field] ??= issue;
+    }
+  }
+  return errors;
+}
+
+/** completeSsoAuthorization and completeSsoRegistration (CP-REG-U01–U03, CP-LOGIN-U01). */
+export function createSsoApi(
+  send: typeof fetch = (input, init) => fetch(input, init),
+  timeoutMs = 15_000,
+  exclusive: Exclusive = (work) => work(),
+): SsoApi {
+  const request = (path: string, init: ApiOptions) =>
+    requestApi(
+      path,
+      {
+        ...init,
+        // The state cookie goes out and the refresh cookie comes back, both same-origin.
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      send,
+    );
+
+  return {
+    // A refresh that finishes later would replace the cookie set here, so the two take turns.
+    complete: (code, state) =>
+      exclusive(async (): Promise<SsoCompletion> => {
+        const response = await request(
+          `/api/auth/sso/${ssoProvider}/callback?${new URLSearchParams({ code, state })}`,
+          { method: 'GET' },
+        );
+        const body = await readJson(response);
+        if (response.status === 200 && body.status === 'AUTHENTICATED') {
+          const session = readSession(body);
+          return session
+            ? { kind: 'signed-in', session }
+            : { kind: 'unavailable' };
+        }
+        if (
+          response.status === 200 &&
+          body.status === 'REGISTRATION_REQUIRED' &&
+          typeof body.registrationToken === 'string' &&
+          body.registrationToken
+        ) {
+          return {
+            kind: 'registration',
+            registrationToken: body.registrationToken,
+            missingFields: Array.isArray(body.missingFields)
+              ? body.missingFields.filter((field) => typeof field === 'string')
+              : [],
+          };
+        }
+        if (response.status === 400) return { kind: 'expired' };
+        if (response.status === 401) return { kind: 'denied' };
+        return { kind: 'unavailable' };
+      }).catch(() => ({ kind: 'unavailable' }) as const),
+
+    register: (registrationToken, profile) =>
+      exclusive(async (): Promise<SsoRegistrationOutcome> => {
+        const response = await request('/api/auth/sso/registrations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ registrationToken, ...profile }),
+        });
+        const body = await readJson(response);
+        if (response.status === 201) {
+          const session = readSession(body);
+          return session
+            ? { kind: 'signed-in', session }
+            : { kind: 'unavailable' };
+        }
+        if (response.status === 400) {
+          return names(body).includes('registrationToken')
+            ? { kind: 'expired' }
+            : { kind: 'invalid', errors: fieldErrors(body) };
+        }
+        if (response.status === 409) {
+          if (body.code === 'EMAIL_TAKEN') return { kind: 'email-taken' };
+          if (body.code === 'PHONE_TAKEN') return { kind: 'phone-taken' };
+          return { kind: 'account-exists' };
+        }
+        return { kind: 'unavailable' };
+      }).catch(() => ({ kind: 'unavailable' }) as const),
+  };
+}

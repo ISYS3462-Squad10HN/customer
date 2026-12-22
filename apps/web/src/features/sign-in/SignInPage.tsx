@@ -11,6 +11,8 @@ import { AuthSwitch } from '../registration/RegisterPage';
 import '../registration/registration.css';
 import { portalSession } from './session';
 import { acrossTabs } from './sessionKeeper';
+import { GoogleSignIn } from '../sso/GoogleSignIn';
+import { googleSignInEnabled } from '../sso/availability';
 import { createSignInApi } from './signInApi';
 import { createSignInFlow } from './signInFlow';
 import type { SignInFlow, SignInState } from './signInFlow';
@@ -98,10 +100,13 @@ export function SignInForm({
   state,
   onSubmit,
   defaultMethod = 'email',
+  sso,
 }: {
   state: Exclude<SignInState, { status: 'signed-in' }>;
   onSubmit: (form: HTMLFormElement) => void;
   defaultMethod?: SignInMethod;
+  /** Continue with Google, when the build enables it. */
+  sso?: ReactNode;
 }) {
   const [method, setMethod] = useState<SignInMethod>(defaultMethod);
   const form = useRef<HTMLFormElement>(null);
@@ -193,6 +198,7 @@ export function SignInForm({
           {submitting ? 'Signing you in.' : ''}
         </p>
       </form>
+      {sso}
       <AuthSwitch>
         New to RoomScanner?{' '}
         <PortalAnchor href="/register">Create an account</PortalAnchor>
@@ -204,7 +210,13 @@ export function SignInForm({
   );
 }
 
-export function SignInView({ flow }: { flow: SignInFlow }) {
+export function SignInView({
+  flow,
+  sso,
+}: {
+  flow: SignInFlow;
+  sso?: ReactNode;
+}) {
   const state = useSyncExternalStore(
     flow.subscribe,
     flow.getState,
@@ -223,15 +235,21 @@ export function SignInView({ flow }: { flow: SignInFlow }) {
     <SignInForm
       state={state}
       onSubmit={(form) => void flow.submit(readSignIn(new FormData(form)))}
+      sso={sso}
     />
   );
 }
 
 const api = createSignInApi(undefined, undefined, acrossTabs);
 
-export function SignInPage() {
+export function SignInPage({ href = '/sign-in' }: { href?: string }) {
   const [flow] = useState(() => createSignInFlow(api, portalSession));
   // Leaving the page abandons a pending attempt so it cannot sign in later.
   useEffect(() => () => flow.cancel(), [flow]);
-  return <SignInView flow={flow} />;
+  return (
+    <SignInView
+      flow={flow}
+      sso={googleSignInEnabled() ? <GoogleSignIn href={href} /> : undefined}
+    />
+  );
 }

@@ -31,6 +31,7 @@ import {
 import { ActivatePage } from '../features/registration/ActivatePage';
 import { RegisterPage } from '../features/registration/RegisterPage';
 import { SignInPage } from '../features/sign-in/SignInPage';
+import { CompleteSignInPage } from '../features/sso/CompleteSignInPage';
 import {
   TripsProvider,
   useTripsMemory,
@@ -250,6 +251,7 @@ const pages: PortalPages = {
   register: RegisterPage,
   activate: ActivatePage,
   signIn: SignInPage,
+  completeSignIn: CompleteSignInPage,
 };
 
 export function CustomerPortal({
