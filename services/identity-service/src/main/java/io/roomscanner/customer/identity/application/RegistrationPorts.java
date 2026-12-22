@@ -165,8 +165,8 @@ public final class RegistrationPorts {
   @FunctionalInterface
   public interface AccountMail {
     /**
-     * Hands the delivery intent of one link to the delivery channel. Notification owns templates
-     * and channel adapters (architecture/notification-boundary.md). Returns true once accepted.
+     * Hands one private link to the Identity sender until the cutover described in
+     * notification-service/Delivery-flows.md. Returns true once accepted.
      *
      * @return false, or throw, to leave the mail pending for a later retry
      */

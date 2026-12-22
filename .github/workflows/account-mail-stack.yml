@@ -1,0 +1,17 @@
+name: Account mail stack CI
+
+on:
+  pull_request:
+    branches: [feature/19-password-reset]
+
+permissions:
+  contents: read
+
+jobs:
+  identity-service:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'feature/281-private-account-mail'
+    uses: ./.github/workflows/ci.yml
+    with:
+      component: identity-service
