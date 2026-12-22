@@ -109,9 +109,12 @@ export function block(name, content) {
   return `${open(name)}\n${content.trim()}\n${close(name)}`;
 }
 
-/** A marker counts only when it is alone on its line. */
+/**
+ * A marker counts only when it is alone on its line. Trailing spaces are tolerated, because the page does not
+ * display them and a marker that went unseen would leave its stale block on the page.
+ */
 function marker(text) {
-  return new RegExp(`^${text}\\r?$`, 'm');
+  return new RegExp(`^${text}[ \\t]*\\r?$`, 'm');
 }
 
 function findBlock(body, name) {
@@ -274,25 +277,33 @@ function git(cwd, args, hint = '') {
   }
 }
 
-function request(args) {
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Runs one gh command. A read is tried three times on a transient failure. A write is tried once, because a
+ * repeated create call can leave two tags or two drafts behind.
+ */
+export function request(args, { exec = execFileSync, wait = pause } = {}) {
+  const reading = args[0] === 'api' && !args.includes('-X');
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+      return exec('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
     } catch (error) {
       const message = String(error.stderr || error.message).trim();
       if (/rate limit/i.test(message)) {
         throw new Error(`The GitHub API limit for this hour is used up. Run the command again after the reset time. ${message.slice(0, 200)}`);
       }
-      if (attempt === 2 || !/timed out|connection|stream error|HTTP 5\d\d/.test(message)) {
+      if (!reading || attempt === 2 || !/timed out|connect|stream error|HTTP 5\d\d/i.test(message)) {
         throw new Error(`gh ${args.slice(0, 4).join(' ')} failed: ${message.slice(0, 300)}`);
       }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000 * (attempt + 1));
+      wait(2000 * (attempt + 1));
     }
   }
 }
 
-function github(repository) {
-  const get = path => JSON.parse(request(['api', path]));
+/** The GitHub client. CALL runs each gh command, so a test can supply its own. */
+export function github(repository, call = request) {
+  const get = path => JSON.parse(call(['api', path]));
   const pages = (path, pick = rows => rows) => {
     const rows = [];
     for (let page = 1; ; page += 1) {
@@ -335,10 +346,10 @@ function github(repository) {
       return tagNames;
     },
     editRelease(id, body) {
-      withInput(JSON.stringify({ body }), file => request(['api', '-X', 'PATCH', `repos/${repository}/releases/${id}`, '--input', file]));
+      withInput(JSON.stringify({ body }), file => call(['api', '-X', 'PATCH', `repos/${repository}/releases/${id}`, '--input', file]));
     },
     upload(tag, path) {
-      request(['release', 'upload', tag, path, '--clobber', '-R', repository]);
+      call(['release', 'upload', tag, path, '--clobber', '-R', repository]);
     },
     attestations(value) {
       try {
@@ -351,11 +362,11 @@ function github(repository) {
     run: id => get(`repos/${repository}/actions/runs/${id}`),
     runJobs: run => pages(`repos/${repository}/actions/runs/${run}/jobs`, page => page.jobs),
     createTag(tag, commit) {
-      request(['api', '-X', 'POST', `repos/${repository}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${commit}`]);
+      call(['api', '-X', 'POST', `repos/${repository}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${commit}`]);
     },
     createDraftRelease({ tag, name, body }) {
       return JSON.parse(withInput(JSON.stringify({ tag_name: tag, name, body, draft: true }),
-        file => request(['api', '-X', 'POST', `repos/${repository}/releases`, '--input', file])));
+        file => call(['api', '-X', 'POST', `repos/${repository}/releases`, '--input', file])));
     },
   };
 }
@@ -532,8 +543,8 @@ function parseArguments(argv) {
   return options;
 }
 
-function repository(cwd) {
-  if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
+export function repository(cwd, env = process.env) {
+  if (env.GITHUB_REPOSITORY) return env.GITHUB_REPOSITORY;
   const match = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(git(cwd, ['remote', 'get-url', 'origin']));
   if (!match) throw new Error('Could not read the GitHub repository from the origin remote.');
   return `${match[1]}/${match[2]}`;
