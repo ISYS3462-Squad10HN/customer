@@ -45,14 +45,14 @@ reject_before_docker() {
 }
 
 reject_before_docker init-stores
-grep -Fq 'Configure a unique 48-character hexadecimal value for DATA_ADMIN_PASSWORD' check.log
+grep -Fq 'Invalid or duplicate required native configuration entry: DATA_ADMIN_PASSWORD' check.log
 cp .env.vm original-env
 for name in DATA_ADMIN IDENTITY DISCOVERY EVENT NOTIFICATION REVIEW; do
   printf '%s_PASSWORD=%048d\n' "$name" 3 >> .env.vm
 done
 printf '%s\n' 'export DATA_ADMIN_PASSWORD=' >> .env.vm
 reject_before_docker init-stores
-grep -Fq 'Configure a unique 48-character hexadecimal value for DATA_ADMIN_PASSWORD' check.log
+grep -Fq 'Invalid or duplicate required native configuration entry: DATA_ADMIN_PASSWORD' check.log
 mv original-env .env.vm
 
 # All assignments are valid and present: equality, not syntax, must stop Compose.
