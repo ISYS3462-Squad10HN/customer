@@ -1,0 +1,315 @@
+package io.roomscanner.customer.event.adapters.in.http;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventFavouriteStore;
+import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventStore;
+import io.roomscanner.customer.event.adapters.out.postgres.JdbcSuggestionPlanner;
+import io.roomscanner.customer.event.application.EventAdministration.ScheduleChange;
+import io.roomscanner.customer.event.application.EventFavouriteService;
+import io.roomscanner.customer.event.application.EventFavouriteService.PremiumPeriod;
+import io.roomscanner.customer.event.domain.RegionalEvent;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+class CustomerEventControllerTest {
+  private final UUID owner = UUID.randomUUID();
+  private final RegionalEvent.Market seoul =
+      new RegionalEvent.Market("Seoul", "KR", "KR-SEL", ZoneId.of("Asia/Seoul"));
+  private final JsonMapper json = JsonMapper.builder().build();
+  private EmbeddedDatabase db;
+  private MockMvc mvc;
+  private JdbcEventStore events;
+  private JdbcClient sql;
+  private RegionalEvent event;
+  private TransactionTemplate tx;
+  private boolean outage;
+  private Optional<PremiumPeriod> period =
+      Optional.of(new PremiumPeriod(Instant.EPOCH, Instant.MAX));
+
+  @BeforeEach
+  void setup() {
+    db =
+        new EmbeddedDatabaseBuilder()
+            .generateUniqueName(true)
+            .setType(EmbeddedDatabaseType.H2)
+            .addScript("db/event/V001__regional_event_administration.sql")
+            .addScript("db/event/V002__event_favourites.sql")
+            .addScript("db/event/V003__suggestion_publication.sql")
+            .build();
+    tx = new TransactionTemplate(new DataSourceTransactionManager(db));
+    sql = JdbcClient.create(db);
+    events = new JdbcEventStore(sql, tx);
+    event = insert(LocalDate.of(2099, 4, 12));
+    var config = new CustomerEventConfiguration();
+    var service =
+        config.eventFavourites(
+            db,
+            customer -> {
+              if (outage) throw new EventFavouriteService.EntitlementUnavailable();
+              return period;
+            });
+    var catalogue =
+        config.eventCatalogue(
+            db,
+            (city, country, code) ->
+                "Seoul".equals(city)
+                        && (country == null || country.equals("KR"))
+                        && (code == null || code.equals("KR-SEL"))
+                    ? Optional.of(seoul)
+                    : Optional.empty(),
+            service);
+    mvc = MockMvcBuilders.standaloneSetup(new CustomerEventController(catalogue, service)).build();
+  }
+
+  @AfterEach
+  void close() {
+    db.shutdown();
+  }
+
+  private RegionalEvent insert(LocalDate day) {
+    var item =
+        RegionalEvent.create(
+            UUID.randomUUID(),
+            new RegionalEvent.Details("Festival", "Private details", seoul, day, day.plusDays(1)));
+    events.insert(item);
+    return item;
+  }
+
+  private MockHttpServletRequestBuilder user(MockHttpServletRequestBuilder req) {
+    return req.principal(owner::toString);
+  }
+
+  private String detail() {
+    return "/events/" + event.id();
+  }
+
+  private String favorite() {
+    return detail() + "/favorite";
+  }
+
+  @Test
+  void storageOutageDoesNotLookLikeAnEmptyCatalogueOrMissingEvent() throws Exception {
+    sql.sql("DROP TABLE regional_event_suggestion_job").update();
+    sql.sql("DROP TABLE regional_event_favourite").update();
+    sql.sql("DROP TABLE regional_event_schedule_change").update();
+    sql.sql("DROP TABLE regional_event").update();
+    for (var req :
+        java.util.List.of(
+            get("/events"),
+            get(detail()),
+            get("/events/favorites"),
+            put(favorite()),
+            delete(favorite()))) {
+      mvc.perform(user(req))
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.code").value("UNAVAILABLE"))
+          .andExpect(jsonPath("$.message").value("Events are temporarily unavailable."));
+    }
+  }
+
+  @Test
+  void noClientSuppliedIdentityOrRole() throws Exception {
+    for (var req :
+        java.util.List.of(
+            get("/events"),
+            get(detail()),
+            get("/events/favorites"),
+            put(favorite()),
+            delete(favorite()))) {
+      mvc.perform(req.header("X-Role", "ADMIN").header("X-Customer-Id", owner))
+          .andExpect(status().isUnauthorized());
+    }
+    mvc.perform(get("/events").principal(() -> "unknown")).andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void standardAndExpiredSeeOnlyTwoKeysAndAdminReadsWithoutPremium() throws Exception {
+    period = Optional.empty();
+    for (int i = 0; i < 2; i++) {
+      var body =
+          mvc.perform(user(get("/events")))
+              .andExpect(status().isOk())
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+      assertThat(json.readTree(body))
+          .isEqualTo(
+              json.readTree(
+                  "{\"items\":[{\"eventId\":\""
+                      + event.id()
+                      + "\",\"isLocked\":true}],\"nextCursor\":null}"));
+      mvc.perform(user(get(detail())).header("X-Role", "ADMIN")).andExpect(status().isForbidden());
+      mvc.perform(user(get("/events/favorites"))).andExpect(status().isForbidden());
+      mvc.perform(user(put(favorite()))).andExpect(status().isForbidden());
+      period = Optional.of(new PremiumPeriod(Instant.EPOCH, Instant.EPOCH.plusSeconds(1)));
+    }
+    outage = true;
+    for (String path : java.util.List.of("/events", detail())) {
+      mvc.perform(
+              user(get(path))
+                  .with(
+                      r -> {
+                        r.addUserRole("ADMIN");
+                        return r;
+                      }))
+          .andExpect(status().isOk())
+          .andExpect(
+              jsonPath(path.equals("/events") ? "$.items[0].name" : "$.name").value("Festival"));
+    }
+  }
+
+  @Test
+  void putRetriesUseOneOwnerScopedFavouriteAndOneLocalJob() throws Exception {
+    var first =
+        mvc.perform(user(put(favorite())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.notificationStatus").value("SCHEDULED"))
+            .andExpect(jsonPath("$.notifyAt").value("2099-02-10T15:00:00Z"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    var planner = new JdbcSuggestionPlanner(sql, tx);
+    assertThat(planner.planNext(Instant.now())).isTrue();
+    assertThat(
+            mvc.perform(user(put(favorite())))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString())
+        .isEqualTo(first);
+    assertThat(planner.planNext(Instant.now())).isFalse();
+    mvc.perform(user(get(detail())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.description").value("Private details"));
+    for (String path : java.util.List.of("/events", "/events/favorites")) {
+      mvc.perform(user(get(path)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.items[0].eventId").value(event.id().toString()))
+          .andExpect(jsonPath("$.items[0].isLocked").value(false))
+          .andExpect(jsonPath("$.items[0].isFavorite").value(true));
+    }
+    mvc.perform(get("/events/favorites").principal(UUID.randomUUID()::toString))
+        .andExpect(jsonPath("$.items").isEmpty());
+    outage = true;
+    for (var req :
+        java.util.List.of(
+            get("/events"), get(detail()), get("/events/favorites"), put(favorite()))) {
+      mvc.perform(user(req))
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.traceId").isNotEmpty());
+    }
+    mvc.perform(user(delete(favorite()))).andExpect(status().isNoContent());
+    assertThat(
+            sql.sql("SELECT status FROM regional_event_suggestion_job")
+                .query(String.class)
+                .single())
+        .isEqualTo("CANCELLED");
+  }
+
+  @Test
+  void deletedEventsDisappearFromBothLists() throws Exception {
+    mvc.perform(user(put(favorite()))).andExpect(status().isOk());
+    events.replace(event.remove(Instant.now()), event.revision(), ScheduleChange.CANCEL);
+    for (String path : java.util.List.of("/events", "/events/favorites"))
+      mvc.perform(user(get(path))).andExpect(jsonPath("$.items").isEmpty());
+    for (var req :
+        java.util.List.of(
+            get(detail()), put(favorite()), delete(favorite()), get("/events/not-an-id")))
+      mvc.perform(user(req)).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void filtersAndCursorRespectMarketAndLimit() throws Exception {
+    insert(LocalDate.of(2099, 5, 1));
+    String path = "/events?city=Seoul&country=KR&cityCode=KR-SEL&limit=1";
+    var page =
+        json.readTree(
+            mvc.perform(user(get(path)))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+    mvc.perform(user(get(path + "&cursor=" + page.path("nextCursor").asString())))
+        .andExpect(jsonPath("$.items.length()").value(1))
+        .andExpect(jsonPath("$.nextCursor").isEmpty());
+    mvc.perform(user(get("/events?cityCode=JP-TYO"))).andExpect(jsonPath("$.items").isEmpty());
+    for (String query :
+        java.util.List.of(
+            "city=Ambiguous",
+            "country=JP&cityCode=KR-SEL",
+            "cursor=bad",
+            "limit=51",
+            "limit=0",
+            "country=bad",
+            "cityCode=bad",
+            "limit=x"))
+      mvc.perform(user(get("/events?" + query))).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void immediateSaveWaitsForConfirmedPublicationAndRejectsStaleAcknowledgements() throws Exception {
+    var today = LocalDate.now(seoul.timeZone());
+    event = insert(today);
+    assertQueued();
+    assertThat(new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now())).isTrue();
+    var correlation = UUID.randomUUID();
+    // Simulate the publisher reserving an attempt, then a delayed broker acknowledgement.
+    sql.sql(
+            "UPDATE regional_event_suggestion_job SET correlation_id = :id WHERE status ="
+                + " 'SCHEDULED'")
+        .param("id", correlation)
+        .update();
+    assertQueued();
+    var store = new JdbcEventFavouriteStore(sql, tx);
+    Instant published =
+        Instant.now().plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    assertThat(store.confirmPublication(UUID.randomUUID(), published)).isFalse();
+    assertThat(store.confirmPublication(correlation, published)).isTrue();
+    assertThat(store.confirmPublication(correlation, published.plusSeconds(1))).isFalse();
+    mvc.perform(user(put(favorite())))
+        .andExpect(jsonPath("$.notificationStatus").value("REQUESTED"))
+        .andExpect(jsonPath("$.notifyAt").value(published.toString()));
+    mvc.perform(user(delete(favorite()))).andExpect(status().isNoContent());
+    assertQueued();
+    assertThat(store.confirmPublication(correlation, published)).isFalse();
+    assertQueued();
+  }
+
+  private void assertQueued() throws Exception {
+    mvc.perform(user(put(favorite())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.notificationStatus").value("SCHEDULED"))
+        .andExpect(jsonPath("$.notifyAt").value(org.hamcrest.Matchers.nullValue()));
+  }
+
+  @Test
+  void endedEventDoesNotSchedule() throws Exception {
+    var today = LocalDate.now(seoul.timeZone());
+    event = insert(today.minusDays(4));
+    mvc.perform(user(put(favorite())))
+        .andExpect(jsonPath("$.notificationStatus").value("EVENT_ENDED"))
+        .andExpect(jsonPath("$.notifyAt").isEmpty());
+  }
+}

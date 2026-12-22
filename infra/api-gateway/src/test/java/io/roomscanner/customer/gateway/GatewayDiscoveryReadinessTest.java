@@ -54,6 +54,21 @@ class GatewayDiscoveryReadinessTest {
   }
 
   @Test
+  void searchWithoutAReadyInstanceReturnsControlledUnavailable() throws Exception {
+    var request =
+        HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/providers/search?city=Tokyo"))
+            .timeout(Duration.ofSeconds(12))
+            .build();
+    var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).isEqualTo(503);
+    assertThat(response.body())
+        .contains("SEARCH_UNAVAILABLE", "traceId")
+        .doesNotContain("discovery-service", "localhost");
+    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+  }
+
+  @Test
   void routesOnlyToTheReadyDiscoveredReplica() {
     assertThat(loadBalancers.getInstance("readiness-fixture", ServiceInstanceListSupplier.class))
         .isInstanceOf(HealthCheckServiceInstanceListSupplier.class);

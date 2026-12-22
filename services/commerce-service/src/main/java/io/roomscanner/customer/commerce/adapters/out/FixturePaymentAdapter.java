@@ -2,6 +2,8 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,9 +18,11 @@ import org.springframework.stereotype.Component;
 @Profile("commerce-demo")
 public class FixturePaymentAdapter implements DemoPaymentProcessor {
   private final JdbcTemplate db;
+  private final Clock clock;
 
-  public FixturePaymentAdapter(JdbcTemplate db) {
+  public FixturePaymentAdapter(JdbcTemplate db, Clock clock) {
     this.db = db;
+    this.clock = clock;
   }
 
   @Override
@@ -83,7 +87,7 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
     return db.query(
         """
         update commerce_demo_processor
-        set captured_at=case when state='PENDING' then clock_timestamp() else captured_at end,
+        set captured_at=case when state='PENDING' then ? else captured_at end,
           state='SUCCESS'
         where id=? and operation='CAPTURE' and state in ('PENDING','SUCCESS')
         returning reference, currency, amount_minor, captured_at
@@ -98,7 +102,13 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
                     rs.getLong(3),
                     captureTime(rs))
                 : new Result("PENDING", null, account(), currency, amount),
+        now(),
         id);
+  }
+
+  // Commerce checks capture time against its own clock; a database clock can read ahead of it.
+  private Timestamp now() {
+    return Timestamp.from(clock.instant());
   }
 
   /** Return evidence from the original capture, not when its callback arrived. */
@@ -163,7 +173,7 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
     db.update(
         """
     insert into commerce_demo_processor(id,operation,original,reference,currency,amount_minor,state,captured_at)
-    values(?,?,?,?,?,?,?,case when ?='CAPTURE' and ?='SUCCESS' then clock_timestamp() end)
+    values(?,?,?,?,?,?,?,case when ?='CAPTURE' and ?='SUCCESS' then ?::timestamptz end)
     on conflict(id,operation) do nothing""",
         id,
         operation,
@@ -173,7 +183,8 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
         amount,
         state,
         operation,
-        state);
+        state,
+        now());
     return db.queryForObject(
         """
     select * from commerce_demo_processor where id=? and operation=? and original is not distinct from ?""",

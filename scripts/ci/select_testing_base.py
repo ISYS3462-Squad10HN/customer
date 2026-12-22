@@ -28,20 +28,44 @@ def ancestor(base, head):
                           stderr=subprocess.DEVNULL).returncode == 0
 
 
+def documentation_only(before, current):
+    """Only skip an exact, known push containing report/documentation edits."""
+    if (not SHA.fullmatch(before) or before == current or not ancestor(before, current)):
+        return False
+    changed = subprocess.run(
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", before, current, "--"],
+        check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    if changed.returncode or not changed.stdout.endswith(b"\0"):
+        return False
+    names = changed.stdout[:-1].split(b"\0")
+    # Only Markdown in these known documentation trees is safe to suppress.
+    # Unknown types, executable files, moves into runtime, and mixed changes build normally.
+    return all(p.startswith((b"docs/", b"architecture/", b"verification/"))
+               and p.endswith(b".md") for p in names)
+
+
+def choose_base(env, current, open_api=Github):
+    if env["GITHUB_EVENT_NAME"] != "push":
+        return False, ""
+    before = env.get("CI_PUSH_BEFORE", "")
+    if documentation_only(before, current):
+        return True, ""
+    if env.get("ROOMSCANNER_TESTING_ENABLED") != "true":
+        if SHA.fullmatch(before) and before != current and ancestor(before, current):
+            return False, before
+    elif env.get("ROOMSCANNER_TESTING_FULL") != "true":
+        api = open_api(env["CI_READ_TOKEN"])
+        return False, select(api, current, api.workflow_id(), ancestor)
+    return False, ""
+
+
 if __name__ == "__main__":
     current = os.environ["GITHUB_SHA"]
     if not SHA.fullmatch(current) or os.environ["GITHUB_REPOSITORY"] != REPOSITORY:
         raise SystemExit("invalid CI repository/revision")
-    base = ""
-    if os.environ["GITHUB_EVENT_NAME"] == "push":
-        if os.environ.get("ROOMSCANNER_TESTING_ENABLED") != "true":
-            prev = os.environ.get("CI_PUSH_BEFORE", "")
-            if SHA.fullmatch(prev) and ancestor(prev, current):
-                base = prev
-        elif os.environ.get("ROOMSCANNER_TESTING_FULL") != "true":
-            api = Github(os.environ["CI_READ_TOKEN"])
-            workflow = api.workflow_id()
-            base = select(api, current, workflow, ancestor)
+    docs_only, base = choose_base(os.environ, current)
     # API/authentication errors fail CI instead of silently promoting a fallback.
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as out:
         print(f"sha={base}", file=out)
+        print(f"docs_only={str(docs_only).lower()}", file=out)
