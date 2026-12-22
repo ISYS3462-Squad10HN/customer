@@ -140,7 +140,23 @@ public class PartnerFixtureRelay {
   }
 
   public void receive(String eventId, UUID partitionKey, String correlation, String payload) {
-    var command = json.readValue(payload, Command.class);
+    final Command command;
+    try {
+      command = json.readValue(payload, Command.class);
+    } catch (JacksonException unreadable) {
+      // It can never succeed. Without a receipt the outbox would resend it every 30 seconds.
+      System.getLogger(PartnerFixtureRelay.class.getName())
+          .log(System.Logger.Level.ERROR, "Rejected unreadable partner command {0}", eventId);
+      reject(
+          eventId,
+          partitionKey,
+          correlation,
+          new CommerceError(
+              500,
+              "COMMAND_UNREADABLE",
+              "This request could not be processed. Check Partner stays in Trips before trying again."));
+      return;
+    }
     try {
       // Commit the fixture mutation, response and receipt together before Kafka advances.
       tx.executeWithoutResult(
@@ -160,15 +176,19 @@ public class PartnerFixtureRelay {
     } catch (CommerceError error) {
       if (error.status() >= 500) throw error;
       // The owner's transaction rolled back. Only a definitive rejection is acknowledged.
-      tx.executeWithoutResult(
-          ignored -> {
-            if (claim(eventId))
-              reply(
-                  partitionKey,
-                  correlation,
-                  new Reply(null, error.status(), error.code(), error.getMessage()));
-          });
+      reject(eventId, partitionKey, correlation, error);
     }
+  }
+
+  private void reject(String eventId, UUID partitionKey, String correlation, CommerceError error) {
+    tx.executeWithoutResult(
+        ignored -> {
+          if (claim(eventId))
+            reply(
+                partitionKey,
+                correlation,
+                new Reply(null, error.status(), error.code(), error.getMessage()));
+        });
   }
 
   private boolean claim(String eventId) {
