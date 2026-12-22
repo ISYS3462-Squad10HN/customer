@@ -80,6 +80,7 @@ export function decodeBooking(value: unknown): Booking {
     b.currency.length !== 3 ||
     !/^[A-Z]{3}$/.test(b.currency) ||
     !integer(b.amountMinor, 0) ||
+    !optional(b.paymentId, id, true) ||
     !optional(b.providerBookingId, id, true) ||
     !optional(b.pmsBookingId, (v) => text(v) && v.length > 0, true) ||
     !optional(b.providerName, text) ||
@@ -96,13 +97,19 @@ export function decodeBooking(value: unknown): Booking {
         b.providerBookingId != null ||
         b.pmsBookingId != null)) ||
     (b.status === 'RECONCILING_DISPATCH' &&
-      (b.paymentStatus !== 'CAPTURED' || b.providerBookingId != null))
+      (b.paymentStatus !== 'CAPTURED' || b.providerBookingId != null)) ||
+    (b.status === 'AWAITING_PROVIDER' &&
+      (b.paymentStatus === 'PROCESSING' ||
+        b.paymentStatus === 'REQUIRES_ACTION' ||
+        b.paymentStatus === 'AUTHORIZED' ||
+        b.paymentStatus === 'FAILED'))
   ) {
     throw new BookingReadError('invalid');
   }
   // Return the validated fields only; legacy USD values and unknown extensions are never used.
   return {
     bookingId: b.bookingId,
+    paymentId: b.paymentId as Booking['paymentId'],
     providerId: b.providerId,
     roomId: b.roomId,
     checkInDate: b.checkInDate,
@@ -194,15 +201,16 @@ export function createBookingService(get: AuthenticatedGet): BookingService {
     },
     async detail(bookingId, signal) {
       if (!id(bookingId)) throw new BookingReadError('invalid');
+      const requestedId = bookingId.toLowerCase();
       const booking = decodeBooking(
         await read(
           get,
-          `/api/bookings/${encodeURIComponent(bookingId)}`,
+          `/api/bookings/${encodeURIComponent(requestedId)}`,
           signal,
           'not-found',
         ),
       );
-      if (booking.bookingId !== bookingId)
+      if (booking.bookingId.toLowerCase() !== requestedId)
         throw new BookingReadError('invalid');
       return booking;
     },

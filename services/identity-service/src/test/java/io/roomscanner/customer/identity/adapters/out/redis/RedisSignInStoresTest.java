@@ -65,14 +65,14 @@ class RedisSignInStoresTest {
 
   @Test
   void routesRoundTripUnderAHashedKeyAndExpire() {
-    var cache = new RedisRouteCache(redis, Duration.ofSeconds(30));
+    var cache = new RedisRouteCache(redis, Duration.ofSeconds(30), new byte[32]);
     String email = UUID.randomUUID() + "@example.com";
     var route = new Route(UUID.randomUUID(), ShardId.B);
 
     assertThat(cache.find(Identifier.EMAIL, email)).isEmpty();
     cache.remember(Identifier.EMAIL, email, route);
 
-    String key = RedisRouteCache.redisKey(Identifier.EMAIL, email);
+    String key = cache.redisKey(Identifier.EMAIL, email);
     assertThat(key).doesNotContain(email).startsWith("identity:route:email:");
     assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isBetween(1L, 30L);
     assertThat(cache.find(Identifier.EMAIL, email)).contains(route);

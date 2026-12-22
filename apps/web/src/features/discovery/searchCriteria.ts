@@ -27,6 +27,7 @@ export type SearchCriteria = {
   adults?: number;
   children?: number;
   q?: string;
+  matchMode?: 'FULL_TEXT_V1';
   roomTypes: RoomType[];
   categories: Category[];
   amenities: Amenity[];
@@ -42,6 +43,7 @@ const singleValueKeys = [
   'adults',
   'children',
   'q',
+  'matchMode',
 ] as const;
 
 export const stayKeys = [
@@ -56,7 +58,12 @@ export type StayCriteria = Pick<
   SearchCriteria,
   'cityCode' | (typeof stayKeys)[number]
 > &
-  Partial<Pick<SearchCriteria, 'roomTypes' | 'amenities' | 'q' | 'categories'>>;
+  Partial<
+    Pick<
+      SearchCriteria,
+      'roomTypes' | 'amenities' | 'q' | 'categories' | 'matchMode'
+    >
+  >;
 
 type InvalidField =
   (typeof singleValueKeys)[number] | 'roomTypes' | 'categories' | 'amenities';
@@ -91,6 +98,13 @@ function readOptions<T extends string>(
   )
     ? values
     : null;
+}
+
+export function fullTextAvailable(country: string) {
+  return (
+    import.meta.env.VITE_PP_FULL_TEXT === 'true' &&
+    (country === 'JP' || country === 'KR')
+  );
 }
 
 export function parseSearchCriteria(
@@ -135,6 +149,9 @@ export function parseSearchCriteria(
   if (roomQuantity === null) return { kind: 'invalid', field: 'roomQuantity' };
   if (adults === null) return { kind: 'invalid', field: 'adults' };
   if (children === null) return { kind: 'invalid', field: 'children' };
+  const mode = params.get('matchMode');
+  if (mode !== null && (mode !== 'FULL_TEXT_V1' || !fullTextAvailable(country)))
+    return { kind: 'invalid', field: 'matchMode' };
   const q = params.get('q')?.trim();
   if (q && q.length > 100) return { kind: 'invalid', field: 'q' };
 
@@ -157,6 +174,7 @@ export function parseSearchCriteria(
       adults,
       children,
       q: q || undefined,
+      matchMode: mode ?? undefined,
       roomTypes: selectedRoomTypes,
       categories: selectedCategories,
       amenities: selectedAmenities,
@@ -218,6 +236,9 @@ export function readFilterForm(form: FormData, criteria: SearchCriteria) {
 
 function replaceFilters(params: URLSearchParams, form: FormData) {
   params.set('q', String(form.get('q') ?? ''));
+  params.delete('matchMode');
+  if (form.has('matchMode'))
+    params.set('matchMode', String(form.get('matchMode')));
   for (const key of ['roomTypes', 'categories', 'amenities']) {
     params.delete(key);
     for (const value of form.getAll(key)) params.append(key, String(value));

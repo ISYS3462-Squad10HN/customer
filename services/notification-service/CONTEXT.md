@@ -9,8 +9,8 @@ Delivery for authorised in-app inbox entries, SSE and transactional email. See t
 
 ## Process
 
-Use the existing application/domain/adapters structure as features land. Persist delivery and inbox state in Notification's own database; its Redis is an evicting cache, not a source of truth. Keep recipient access checks at the inbox/SSE boundary. Add channel adapters and retry/replay behavior in feature work, not this bootstrap.
+See [delivery flows](Delivery-flows.md) for triggers, channels and remaining dependencies. NotificationStore records a producer intent, Inbox visibility and email work in one row. Only verified sessions may list or stream their own records. Redis is optional.
 
 ## Outputs and checks
 
-Independently buildable JAR/image on private port 8086. Health probes and Eureka registration are bootstrap checks; this PR adds no public notification routes, email sending or feature topics.
+Private port 8086. Delivery, Inbox and mail remain disabled by default. NotificationDeliveryTest exercises storage, replay, eligibility and relay attempts with fixtures. Health and discovery checks alone do not establish live delivery.

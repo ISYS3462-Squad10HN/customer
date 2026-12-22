@@ -4,6 +4,11 @@ spring:
   cloud:
     discovery:
       enabled: ${DISCOVERY_ENABLED:false}
+  data:
+    redis:
+      # Lettuce waits 60 seconds by default, which would stall sign-in while Redis is down.
+      timeout: 2s
+      connect-timeout: 2s
 
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}

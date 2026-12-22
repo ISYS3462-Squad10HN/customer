@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { afterSignIn, signInHref } from '../../app/routes';
 import { RoomDetailFeedback, RoomDetailsPage } from './RoomDetailsPage';
 import {
+  checkoutSelection,
   matchesPreferences,
   fetchRoomDetail,
   parseRoomDetailHref,
@@ -92,6 +93,7 @@ test('correlates the response with the selected room ID', async () => {
   });
   expect(fetch).toHaveBeenCalledWith(api, {
     signal,
+    redirect: 'error',
     headers: { Accept: 'application/json' },
   });
   await expect(fetchRoomDetail(api, roomId, signal)).resolves.toEqual({
@@ -320,7 +322,19 @@ test('branch IDs stay local to room navigation, malformed and repeated IDs are r
   const href = roomDetailHref(providerId, roomId, stay, roomId)!;
   const selection = parseRoomDetailHref(href)!;
   expect(selection.branchId).toBe(roomId);
-  expect(roomCheckoutHref(selection)).not.toContain('branchId');
+  const checkoutHref = roomCheckoutHref(selection)!;
+  expect(checkoutSelection(checkoutHref)?.branchId).toBe(roomId);
+  expect(
+    checkoutSelection(checkoutHref + '&branchId=' + roomId),
+  ).toBeUndefined();
+  expect(
+    checkoutSelection(
+      checkoutHref.replace('branchId=' + roomId, 'branchId=bad'),
+    ),
+  ).toBeUndefined();
+  expect(
+    roomDetailApiUrl(providerId, roomId, selection.criteria),
+  ).not.toContain('branchId');
   expect(parseRoomDetailHref(href + '&branchId=' + roomId)).toBeUndefined();
   expect(
     parseRoomDetailHref(href.replace('branchId=' + roomId, 'branchId=bad')),

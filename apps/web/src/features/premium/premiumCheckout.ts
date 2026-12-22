@@ -1,7 +1,8 @@
 import { membershipView } from './membership';
 import type { Membership } from './membership';
 
-type PaymentOutcome = 'pending' | 'declined' | 'cancelled' | 'unavailable';
+type Decline = 'declined' | 'expired-card' | 'insufficient-funds';
+type PaymentOutcome = 'pending' | Decline | 'cancelled' | 'unavailable';
 export type CheckoutState =
   'idle' | 'starting' | 'storage-error' | PaymentOutcome;
 
@@ -10,7 +11,7 @@ export type CheckoutState =
 type CheckoutOptions = {
   readKey: () => string | null;
   saveKey: (key: string | null) => void;
-  request: (key: string) => Promise<PaymentOutcome>;
+  request: (key: string, signal?: AbortSignal) => Promise<PaymentOutcome>;
 };
 
 export function createPremiumCheckout({
@@ -48,7 +49,7 @@ export function createPremiumCheckout({
     return false;
   }
 
-  function finish(next: 'declined' | 'cancelled' | 'idle') {
+  function finish(next: Decline | 'cancelled' | 'idle') {
     if (!matchesStoredAttempt()) return;
     key = null;
     try {
@@ -60,16 +61,21 @@ export function createPremiumCheckout({
     update(next);
   }
 
-  async function submit(attempt: string) {
+  async function submit(attempt: string, ...args: [signal?: AbortSignal]) {
     update('starting');
     let outcome: PaymentOutcome;
     try {
-      outcome = await request(attempt);
+      outcome = await request(attempt, ...args);
     } catch {
       outcome = 'unavailable';
     }
     if (key !== attempt) return;
-    if (outcome === 'declined' || outcome === 'cancelled') {
+    if (
+      outcome === 'declined' ||
+      outcome === 'cancelled' ||
+      outcome === 'expired-card' ||
+      outcome === 'insufficient-funds'
+    ) {
       finish(outcome);
     } else if (matchesStoredAttempt()) {
       update(outcome);
@@ -85,7 +91,7 @@ export function createPremiumCheckout({
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    start() {
+    start(...args: [signal?: AbortSignal]) {
       if (key || state === 'storage-error' || !matchesStoredAttempt()) return;
       try {
         const attempt = crypto.randomUUID();
@@ -96,11 +102,11 @@ export function createPremiumCheckout({
         return;
       }
       if (!matchesStoredAttempt()) return;
-      return submit(key);
+      return submit(key, ...args);
     },
-    recover() {
+    recover(...args: [signal?: AbortSignal]) {
       if (!key || state !== 'unavailable' || !matchesStoredAttempt()) return;
-      return submit(key);
+      return submit(key, ...args);
     },
     paymentFailed(attempt: string, result: 'declined' | 'cancelled') {
       if (key === attempt) finish(result);

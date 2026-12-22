@@ -1,3 +1,4 @@
+import { requestApi, type ApiOptions } from '../../shared/http';
 import { readJson, readSession } from './signInApi';
 import type { SignedInSession } from './signInApi';
 
@@ -18,17 +19,21 @@ export function createSessionApi(
   send: typeof fetch = (input, init) => fetch(input, init),
   timeoutMs = 15_000,
 ): SessionApi {
-  const call = async (path: string, init: RequestInit) => {
+  const call = async (path: string, init: ApiOptions) => {
     try {
-      return await send(path, {
-        ...init,
-        credentials: 'same-origin',
-        cache: 'no-store',
-        redirect: 'error',
-        // Each refresh replaces the cookie. Closing the page must not lose the replacement.
-        keepalive: true,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      return await requestApi(
+        path,
+        {
+          ...init,
+          credentials: 'same-origin',
+          cache: 'no-store',
+
+          // Each refresh replaces the cookie. Closing the page must not lose the replacement.
+          keepalive: true,
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+        send,
+      );
     } catch {
       return undefined;
     }

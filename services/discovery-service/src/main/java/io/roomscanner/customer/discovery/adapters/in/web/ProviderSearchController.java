@@ -18,29 +18,79 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.AsyncTaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.DeferredResult;
 
 @RestController
 class ProviderSearchController {
   private final ObjectProvider<Catalogue> catalogue;
+  private final ObjectProvider<SearchProviders.FullText> fullText;
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
+  private final AsyncTaskExecutor executor;
 
   ProviderSearchController(
-      ObjectProvider<Catalogue> catalogue, ObjectProvider<SharedCatalogue.Gateway> partner) {
+      ObjectProvider<Catalogue> catalogue,
+      ObjectProvider<SharedCatalogue.Gateway> partner,
+      ObjectProvider<SearchProviders.FullText> fullText,
+      @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor) {
     this.partner = partner;
+    this.fullText = fullText;
     this.catalogue = catalogue;
+    this.executor = executor;
   }
 
   @GetMapping("/providers/search")
-  ResponseEntity<?> search(@RequestParam MultiValueMap<String, String> params) {
+  DeferredResult<ResponseEntity<?>> search(@RequestParam MultiValueMap<String, String> params) {
+    // The reviewed interactive search budget leaves room for gateway and browser deadlines.
+    var response = new DeferredResult<ResponseEntity<?>>(2000L);
+    try {
+      var work =
+          executor.submit(
+              () -> {
+                try {
+                  response.setResult(searchWithinBudget(params));
+                } catch (Exception failure) {
+                  response.setErrorResult(failure);
+                }
+              });
+      response.onTimeout(
+          () -> {
+            // Commit the typed timeout before interrupting a possibly slow source.
+            if (response.setResult(unavailable())) work.cancel(true);
+          });
+      response.onCompletion(() -> work.cancel(true));
+    } catch (TaskRejectedException busy) {
+      response.setResult(unavailable());
+    }
+    return response;
+  }
+
+  private ResponseEntity<?> searchWithinBudget(MultiValueMap<String, String> params) {
     try {
       var query = SearchQueryMapper.fromRequest(params);
+      var modes = params.get("matchMode");
+      if (modes != null) {
+        if (!modes.equals(List.of(SearchProviders.FULL_TEXT)))
+          throw new IllegalArgumentException("Unknown search mode");
+        var ranked = SearchProviders.searchFullText(query, fullText.getIfAvailable());
+        return ResponseEntity.ok()
+            .cacheControl(CacheControl.noStore())
+            .body(
+                new SearchPage(
+                    ranked.matches().stream().map(m -> ProviderSummary.from(m, null)).toList(),
+                    ranked.nextCursor(),
+                    ranked.nextCursor() != null,
+                    SearchProviders.FULL_TEXT));
+      }
       Catalogue source;
       if (Set.of("VN", "TH", "DE", "FR").contains(query.country())) {
         if (SharedCatalogue.owner(query.cityCode()) == null)
@@ -61,7 +111,7 @@ class ProviderSearchController {
               .toList();
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
-          .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null));
+          .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null, null));
     } catch (InvalidSelection invalid) {
       boolean cursor = invalid.reason() == Reason.CURSOR;
       var detail =
@@ -92,7 +142,11 @@ class ProviderSearchController {
         .body(new ApiError(code, message, UUID.randomUUID().toString(), List.of(details)));
   }
 
-  record SearchPage(List<ProviderSummary> items, String nextCursor, boolean hasMore) {}
+  record SearchPage(
+      List<ProviderSummary> items,
+      String nextCursor,
+      boolean hasMore,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String matchMode) {}
 
   record Detail(String field, String issue) {}
 

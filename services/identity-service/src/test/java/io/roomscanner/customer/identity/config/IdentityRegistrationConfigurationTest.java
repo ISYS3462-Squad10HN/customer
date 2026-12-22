@@ -6,16 +6,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController;
 import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
+import io.roomscanner.customer.identity.application.LocalSignInService;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
 import io.roomscanner.customer.identity.application.SignInFailure;
 import io.roomscanner.customer.identity.config.IdentityRegistrationConfiguration.ActivationMailRelay;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.datasource.AbstractDataSource;
 
 class IdentityRegistrationConfigurationTest {
   static final String KEY = Base64.getEncoder().encodeToString(new byte[32]);
@@ -86,6 +92,80 @@ class IdentityRegistrationConfigurationTest {
             () -> signIn.signIn(SignInRequest.byEmail("nobody@example.com", "Synthetic1!")))
         .isInstanceOfSatisfying(
             SignInFailure.class, f -> assertThat(f.kind()).isEqualTo(SignInFailure.Kind.REJECTED));
+  }
+
+  /** Counts connection attempts, and refuses them while the shard is "down". */
+  static final class SwitchableSource extends AbstractDataSource {
+    final DataSource target;
+    boolean down;
+    int attempts;
+
+    SwitchableSource(DataSource target) {
+      this.target = target;
+    }
+
+    @Override
+    public Connection getConnection() throws SQLException {
+      attempts++;
+      if (down) {
+        throw new SQLException("synthetic shard outage");
+      }
+      return target.getConnection();
+    }
+
+    @Override
+    public Connection getConnection(String username, String password) throws SQLException {
+      return getConnection();
+    }
+  }
+
+  @Test
+  void aShardThatIsDownFailsFastWhileTheOtherShardIsStillRead() {
+    var stores = new H2Stores();
+    var registration =
+        IdentityRegistrationConfiguration.create(
+            stores.directorySource, stores.shardSources, properties(KEY));
+    for (String country : List.of("JP", "KR")) {
+      registration.register(
+          new RegistrationForm(
+              country + "@example.com",
+              "+81",
+              country.equals("JP") ? "111" : "222",
+              country,
+              "1990-01-01",
+              null,
+              "Synthetic1!",
+              "Synthetic1!"));
+    }
+    var japan = new SwitchableSource(stores.shardSources.get(ShardId.A));
+    var korea = new SwitchableSource(stores.shardSources.get(ShardId.B));
+    Map<ShardId, DataSource> sources = Map.of(ShardId.A, japan, ShardId.B, korea);
+    var redis = new StringRedisTemplate();
+    var signIn =
+        IdentityRegistrationConfiguration.createSignIn(
+            stores.directorySource,
+            sources,
+            signInProperties(KEY),
+            redis,
+            IdentityRegistrationConfiguration.createSessions(
+                stores.directorySource, sources, signInProperties(KEY), redis));
+
+    japan.down = true;
+    for (int i = 0; i < 6; i++) {
+      assertKind(signIn, "jp@example.com", SignInFailure.Kind.UNAVAILABLE);
+    }
+    assertThat(japan.attempts).isEqualTo(3);
+
+    // The other shard and the directory still answer. Redis is absent, so sign-in stops after it.
+    assertKind(signIn, "kr@example.com", SignInFailure.Kind.UNAVAILABLE);
+    assertThat(korea.attempts).isEqualTo(1);
+    assertKind(signIn, "nobody@example.com", SignInFailure.Kind.REJECTED);
+  }
+
+  private static void assertKind(
+      LocalSignInService signIn, String email, SignInFailure.Kind expected) {
+    assertThatThrownBy(() -> signIn.signIn(SignInRequest.byEmail(email, "Synthetic1!")))
+        .isInstanceOfSatisfying(SignInFailure.class, f -> assertThat(f.kind()).isEqualTo(expected));
   }
 
   @Test

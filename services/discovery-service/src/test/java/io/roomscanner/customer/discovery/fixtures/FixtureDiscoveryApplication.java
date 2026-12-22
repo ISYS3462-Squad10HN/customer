@@ -115,11 +115,15 @@ public class FixtureDiscoveryApplication {
 
   @Bean
   RouterFunction<ServerResponse> fixtureProviderRooms(
-      @Value("${fixture.retry-market:}") String retryMarket) {
+      @Value("${fixture.retry-market:}") String retryMarket,
+      @Value("${fixture.outage-market:}") String outageMarket) {
     var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return RouterFunctions.route()
-        .GET("/providers/{providerId}/rooms", FixtureRoomList::list)
-        .GET("/providers/{providerId}/rooms/{roomId}", FixtureRoomList::detail)
+        .GET(
+            "/providers/{providerId}/rooms", request -> FixtureRoomList.list(request, outageMarket))
+        .GET(
+            "/providers/{providerId}/rooms/{roomId}",
+            request -> FixtureRoomList.detail(request, outageMarket))
         .filter(
             (request, next) ->
                 !retryMarket.isBlank()
