@@ -30,6 +30,7 @@ import {
 } from '../features/event-suggestions/EventSuggestionInbox';
 import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPage';
 import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
+import { passwordResetEnabled } from '../features/password-reset/availability';
 import { ActivatePage } from '../features/registration/ActivatePage';
 import { RegisterPage } from '../features/registration/RegisterPage';
 import { SignInPage } from '../features/sign-in/SignInPage';
@@ -234,7 +235,7 @@ function RegionalEvents({ href }: PortalPageProps) {
   );
 }
 
-const pages: PortalPages = {
+const basePages: PortalPages = {
   events: RegionalEvents,
   favourites: RegionalEvents,
   event: RegionalEvents,
@@ -252,9 +253,22 @@ const pages: PortalPages = {
   register: RegisterPage,
   activate: ActivatePage,
   signIn: SignInPage,
-  forgotPassword: ForgotPasswordPage,
-  resetPassword: ResetPasswordPage,
 };
+
+/** The reset pages join only when the build enables them; see `passwordResetEnabled`. */
+export function availablePages(
+  resetEnabled = passwordResetEnabled(),
+): PortalPages {
+  return resetEnabled
+    ? {
+        ...basePages,
+        forgotPassword: ForgotPasswordPage,
+        resetPassword: ResetPasswordPage,
+      }
+    : basePages;
+}
+
+const pages = availablePages();
 
 export function CustomerPortal({
   session = { status: 'signed-out' },
