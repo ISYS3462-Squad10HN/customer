@@ -42,7 +42,7 @@ flowchart TB
   CP -->|"Cross-squad catalogue search · Kafka"| PMS
   CP -->|"Partner quote, booking and cancellation · Kafka"| PMS
   CP -->|"Proposed partner rating exchange · Kafka"| PMS
-  CP -->|"Capture, transfer, refund and reverse payments · HTTPS"| STRIPE
+  CP -->|"Local bookings and Premium only: capture, transfer, refund and reverse payments · HTTPS"| STRIPE
   PMS -->|"Relay owner requests · Kafka"| OPP
   PMS -->|"Replies and outcomes · Kafka"| CP
   OPP -->|"Owner replies and outcomes · Kafka"| PMS
@@ -309,7 +309,7 @@ The direct arrows to Provider Portal in the component views are logical publishe
 
 ## Backend 1: Commerce service
 
-Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. For a local booking, Commerce captures the customer's payment before requesting the reservation. Local PP holds inventory while awaiting receptionist approval and authorises the release or refund. Commerce executes the authorised action, including any eligible Stripe transfer or reversal, and reports the customer refund and provider recovery outcomes separately. For a cross-squad PMS booking, the requesting CP collects and, when authorised by a definitive outcome, refunds its own original charge. `OUTCOME_UNKNOWN` remains pending and does not trigger a refund. Cross-squad settlement is a separate proposed process; the local escrow transfer and reversal flow is not applied to it. The shared PMS contract remains subject to agreement under #31.
+Handles Premium purchase, checkout, cancellation and booking history. External system: Stripe sandbox (Connect). Partner: Provider Portal; the proposed cross-squad path uses shared PMS Booking Relay. For a local booking, Commerce captures the customer's payment before requesting the reservation. Local PP holds inventory while awaiting receptionist approval and authorises the release or refund. Commerce executes the authorised action, including any eligible Stripe transfer or reversal, and reports the customer refund and provider recovery outcomes separately. For a partner PMS booking, the booking owner alone collects payment and executes any customer refund. The requesting CP stores the correlation and projects the owner's status into Trips. It can relay an authorised cancellation request, but never captures, refunds, transfers or reverses funds for that partner order. `OUTCOME_UNKNOWN` remains pending. This ownership boundary is set by [PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14); [PMS Part 4 (#16)](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/16) merged at `bda8dc2` and defines the wire protocol and recovery. Reciprocal runtime integration is not yet verified.
 
 **Key:** The outline is the Commerce container. Kafka partner arrows represent logical exchanges through the squad broker.
 
@@ -355,8 +355,8 @@ flowchart TB
   CK -->|"Find authoritative quote for local owner"| PPA
   CK -->|"Find authoritative quote for cross-squad owner"| PMA
   CK -->|"Persist order and accepted quote"| REPO
-  CK -->|"Start persisted payment workflow"| PAY
-  PAY -->|"Persist payment attempts; commit verified capture and booking command together"| REPO
+  CK -->|"Start persisted payment for local checkout only"| PAY
+  PAY -->|"Commit verified local capture before quote expiry and queue booking atomically"| REPO
   PAY -->|"Capture, transfer, refund or reverse as permitted"| PA
   CN -->|"Request local cancellation"| PPA
   CN -->|"Request cross-squad cancellation"| PMA
@@ -370,13 +370,13 @@ flowchart TB
   PMS -->|"Correlated replies and booking outcomes · Kafka"| PMA
   PPA -->|"Map and hand off asynchronous PP decisions"| OH
   PMA -->|"Map and hand off partner outcomes"| OH
-  OH -->|"Apply local authorisation or definitive partner outcome"| PAY
-  OH -->|"Apply definitive outcome and persist booking event; add delivery intent only for confirmation"| REPO
+  OH -->|"Apply local settlement authorisation only"| PAY
+  OH -->|"Persist definitive outcomes and owner-reported partner payment/refund status; notify only on confirmation"| REPO
   PA -->|"Use stable provider idempotency keys · HTTPS"| STRIPE
   REPO -->|"Read/write records · JDBC"| DB
   OB -->|"Read outbox and record publication"| REPO
   OB -->|"Dispatch committed local booking command"| PPA
-  OB -->|"Dispatch committed cross-squad booking command"| PMA
+  OB -->|"Dispatch authorised partner relay command, never CP payment"| PMA
   OB -->|"Publish booking/membership events and proposed delivery intents · Kafka"| K
   K -->|"Deliver existing booking and membership events · Kafka"| EN
   K -->|"Proposed delivery intent for confirmed booking or expiry · Kafka"| NO
@@ -387,13 +387,13 @@ flowchart TB
 | BookingController, MembershipController | Inbound REST. Validate request shape, derive the customer from authentication and accept the idempotency key. |
 | StripeWebhookController | Inbound provider REST. Verify the required `Stripe-Signature` against the untouched body before delegating a parsed event. The public operation is `POST /api/webhooks/payments/stripe` (OpenAPI server base `/api` plus the operation path); it does not use customer bearer authentication. Application services persist provider event IDs to make duplicate callbacks safe. |
 | BookingCheckoutService, BookingCancellationService | Application. Enforce party/room limits, persist the accepted authoritative quote, select local PP or PMS by listing owner, and coordinate the relevant cancellation. |
-| BookingPaymentService | Application. Persist attempts before calling Stripe, request booking only after verified capture, and carry out authorised release/refund. Local PP decisions may authorise eligible reversals; PMS refunds the requesting CP's original charge only, with no local escrow transfer/reversal. |
-| BookingOutcomeService | Application. Deduplicate and order local PP decisions and PMS outcomes; keep `OUTCOME_UNKNOWN` pending. Hand a definitive, authorised settlement action to BookingPaymentService. |
+| BookingPaymentService | Application. For local checkout, persist the attempt before calling the processor. Queue the reservation only if verified processor capture time is strictly before quote expiry. Reconcile uncertain or late results against the original order without automatically charging or refunding. Local PP authorises eligible settlement; this service never moves funds on PMS orders. |
+| BookingOutcomeService | Application. Deduplicate and order local PP decisions and PMS outcomes; keep `OUTCOME_UNKNOWN` pending. Hand only local, authorised settlement to the payment workflow; project partner outcomes without a CP processor call. |
 | PremiumMembershipService, MembershipExpiryScheduler | Application and scheduling adapter respectively. Commerce owns entitlement and expiry; the delivery of an expiry message moves to Notification only under the reviewed M2 contract. |
 | ProviderPortalBookingKafkaAdapter, PmsBookingKafkaAdapter | Partner transport for correlated request/reply, retry/reconciliation and asynchronous decisions; listeners delegate business outcomes to BookingOutcomeService. Both use Kafka, not direct HTTP. |
 | StripePaymentAdapter, CommerceRepository, CommerceOutboxKafkaAdapter | Outbound payment SDK, JDBC persistence and durable event publication respectively. |
 
-The PMS path is proposed design evidence. Discovery reads the shared catalogue; Commerce reaches the owning Provider Portal through Booking Relay. Each portal uses its own squad broker. The [Squad 10 adapter mapping at `a24c3b0`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/a24c3b0b8250b008e6a5f0cb877bef9212dca1dc/API%20contracts/pms/squad10-proposal.md#cross-squad-adapter-baseline-team-19-m1-design) distinguishes permitted resends from reconciliation after `OUTCOME_UNKNOWN`. The shared contract and deployed connectivity remain open under #31.
+The PMS path is a target design, not proof of a deployed integration. Discovery reads the shared catalogue; Commerce reaches the owning squad through Booking Relay. The merged [owner-collection decision](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14) governs payment ownership; the M1 requester-collection proposal is historical. Match the final wire revision, session replacement, refund reconciliation and real partner tests before enabling this route ([#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203)). The current browser contract's requester-payment example must not be used for a partner order.
 
 ## Backend 2: Regional Engagement service
 

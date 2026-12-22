@@ -11,6 +11,7 @@ USER node
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080", "--strictPort"]
 
 FROM dependencies AS build
+ARG VITE_COMMERCE_DEMO=false
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.31-alpine

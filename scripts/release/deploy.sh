@@ -5,9 +5,17 @@ umask 077
 
 : "${ROOMSCANNER_DEPLOY_ROOT:?set ROOMSCANNER_DEPLOY_ROOT to the configured Compose host directory}"
 [[ "$ROOMSCANNER_DEPLOY_ROOT" == /* ]]
-[[ $# == 3 || ( $# == 1 && "$1" == init-stores ) ]] ||
-  { echo 'Usage: deploy.sh RELEASE_RECORD APPROVED_COMMIT APPROVED_TAG | init-stores' >&2; exit 1; }
+[[ $# == 3 || ( $# == 5 && "$4" == --bootstrap ) || ( $# == 1 && "$1" == init-stores ) ]] ||
+  { echo 'Usage: deploy.sh RELEASE_RECORD APPROVED_COMMIT APPROVED_TAG [--bootstrap CONTAINER_ID|none] | init-stores' >&2; exit 1; }
 root="$ROOMSCANNER_DEPLOY_ROOT"
+source_root=${ROOMSCANNER_SOURCE_ROOT:-"$root"}
+compose_root=${ROOMSCANNER_COMPOSE_ROOT:-"$root"}
+[[ "$source_root" == /* && "$compose_root" == /* ]]
+bootstrap_container=${5-}
+if (( $# == 5 )); then
+  [[ "$bootstrap_container" == none || "$bootstrap_container" =~ ^[0-9a-f]{64}$ ]] ||
+    { echo 'Bootstrap requires the exact existing container ID, or none for an empty slot.' >&2; exit 1; }
+fi
 env_file="$root/.env.vm"
 for file in "$env_file" "$root/vm-role"; do
   if [[ ! -f "$file" || -L "$file" || ! -O "$file" || $(stat -c %a -- "$file") != 600 ]]; then
@@ -21,8 +29,8 @@ compose=(docker compose --project-name roomscanner-customer-deploy --env-file "$
 overlays=(compose.dev.yml compose.deploy.yml compose.vm.yml)
 if [[ "$role" == web ]]; then overlays+=(compose.ingress.yml); fi
 for overlay in "${overlays[@]}"; do
-  [[ -f "$root/infra/$overlay" ]] || { echo 'A required VM Compose file is missing.' >&2; exit 1; }
-  compose+=(-f "$root/infra/$overlay")
+  [[ -f "$compose_root/infra/$overlay" ]] || { echo 'A required VM Compose file is missing.' >&2; exit 1; }
+  compose+=(-f "$compose_root/infra/$overlay")
 done
 unset DOCKER_HOST COMPOSE_ENV_FILES
 export DOCKER_CONTEXT=default
@@ -106,19 +114,33 @@ esac
 state_dir="$root/deployed"
 mkdir -p "$state_dir"
 record="$state_dir/$COMPONENT.json"
+if [[ "$role" == infra ]]; then
+  exec 8>"$state_dir/infra-bootstrap.lock"
+  flock -s -w 90 8
+fi
 exec 9>"$state_dir/$COMPONENT.lock"
 flock -w 90 9
 
 base=
 previous_digest=
 previous_version=
-if [[ -e "$record" ]]; then
-  base=$(jq -er '.commit' "$record")
-  previous_digest=$(jq -er '.digest' "$record")
-  previous_version=$(jq -er '.version' "$record")
+previous_record=
+pair="$state_dir/infra-first-pair.json"
+if [[ -e "$record" || -L "$record" ]]; then
+  previous_record=$(jq -ce . "$record")
+elif [[ "$role" == infra && ( -e "$pair" || -L "$pair" ) ]]; then
+  [[ -f "$pair" && ! -L "$pair" && -O "$pair" && $(stat -c %a -- "$pair") == 600 ]]
+  case "$COMPONENT" in service-registry) pair_key=serviceRegistry ;; api-gateway) pair_key=apiGateway ;; *) exit 1 ;; esac
+  previous_record=$(jq -ce --arg k "$pair_key" 'select(.schema==1) | .release[$k] | objects' "$pair")
+fi
+if [[ -n "$previous_record" ]]; then
+  [[ -z "$bootstrap_container" ]] || { echo 'An official release is already recorded; bootstrap refused.' >&2; exit 1; }
+  base=$(jq -er '.commit' <<< "$previous_record")
+  previous_digest=$(jq -er '.digest' <<< "$previous_record")
+  previous_version=$(jq -er '.version' <<< "$previous_record")
   [[ "$base" =~ $sha_pattern && "$previous_digest" =~ $digest_pattern && "$previous_version" =~ $version_pattern ]]
   jq -e --arg component "$COMPONENT" --arg image "$IMAGE_REPO" \
-    '.component == $component and .image == $image' "$record" >/dev/null
+    '.component == $component and .image == $image' >/dev/null <<< "$previous_record"
   if [[ "$VERSION" == "$previous_version" ]]; then
     [[ "$RELEASE_SHA" == "$base" && "$IMAGE_DIGEST" == "$previous_digest" ]] ||
       { echo 'This deployed version already identifies a different commit or digest.' >&2; exit 1; }
@@ -127,16 +149,141 @@ if [[ -e "$record" ]]; then
     exit 1
   fi
 fi
-if ! git -C "$root" merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main ||
-  ! git -C "$root" merge-base --is-ancestor "${base:-$RELEASE_SHA}" "$RELEASE_SHA"; then
+if ! git -C "$source_root" merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main ||
+  ! git -C "$source_root" merge-base --is-ancestor "${base:-$RELEASE_SHA}" "$RELEASE_SHA"; then
   echo 'The approved commit must be on reviewed main and descend from the deployed commit.' >&2
   exit 1
 fi
 
-owner_repo=ISYS3462-Squad10HN/customer
-if ! gh attestation verify "oci://$IMAGE_REPO@$IMAGE_DIGEST" --repo "$owner_repo" \
-  --signer-workflow "$owner_repo/.github/workflows/release.yml" --deny-self-hosted-runners \
-  --source-digest "$RELEASE_SHA" --source-ref "refs/tags/$3" >/dev/null; then
+
+production_smoke_sha=
+production_smoke_scope=
+production_smoke_hook="$root/production-probes/release-smoke"
+
+production_smoke_check_hook() {
+  local directory="$root/production-probes" observed mode
+  if [[ ! -d "$directory" || -L "$directory" || ! -O "$directory" || $(stat -c %a -- "$directory") != 700 ||
+        ! -f "$production_smoke_hook" || -L "$production_smoke_hook" || ! -O "$production_smoke_hook" || ! -x "$production_smoke_hook" ]]; then
+    echo 'Production cross-service smoke hook is not securely provisioned.' >&2
+    return 1
+  fi
+  mode=$(stat -c %a -- "$production_smoke_hook") || return 1
+  [[ "$mode" == 500 || "$mode" == 700 ]] || return 1
+  observed=$(sha256sum < "$production_smoke_hook") || return 1
+  [[ "${observed%% *}" == "$production_smoke_sha" ]] ||
+    { echo 'Production cross-service smoke hook differs from its approved revision.' >&2; return 1; }
+}
+
+production_preflight() {
+  local approval="$root/production-release.json" marker="$root/deployment-environment"
+  local plan dependency expected observed hook mode now actual rollback_identity wanted key
+  rollback_identity=$previous_digest
+  local -a dependencies=()
+  if [[ ! -e "$marker" && ! -L "$marker" && ! -e "$approval" && ! -L "$approval" &&
+        ${ROOMSCANNER_REQUIRE_PRODUCTION_APPROVAL:-0} == 0 && -z "$bootstrap_container" ]]; then
+    return 0
+  fi
+  for file in "$marker" "$approval"; do
+    if [[ ! -f "$file" || -L "$file" || ! -O "$file" || $(stat -c %a -- "$file") != 600 ]]; then
+      echo 'Production marker and approval must be operator-owned regular files with mode 0600.' >&2
+      return 1
+    fi
+  done
+  [[ $(<"$marker") == production ]] || { echo 'Invalid Production deployment marker.' >&2; return 1; }
+  now=$(date -u +%s)
+  if ! plan=$(jq -ces --arg tag "$1" --arg sha "$RELEASE_SHA" --arg digest "$IMAGE_DIGEST" \
+      --arg rollback "$rollback_identity" --arg role "$role" --arg target "$bootstrap_container" --argjson now "$now" '
+    def evidence: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._/#:-]{1,119}$");
+    def digest: type == "string" and test("^sha256:[0-9a-f]{64}$");
+    if length == 1 and (.[0] | type == "object" and
+      keys == (if $target == "" then ["commit","compatibility","digest","expires","forwardEvidence","probes","review","role","rollbackDigest","rollbackEvidence","smoke","tag"]
+                else ["bootstrapPlan","bootstrapTarget","commit","compatibility","digest","expires","forwardEvidence","probes","review","role","smoke","tag"] end) and
+      .tag == $tag and .commit == $sha and .digest == $digest and .role == $role and
+      (.review | evidence) and (.forwardEvidence | evidence) and
+      (.smoke | type == "object" and keys == ["scope","sha256"] and (.scope | evidence) and
+        (.sha256 | type == "string" and test("^[0-9a-f]{64}$"))) and
+      (if $target == "" then (.rollbackEvidence | evidence) and (.rollbackDigest | digest) and .rollbackDigest == $rollback and
+        (.compatibility == "rolling-compatible" or .compatibility == "coordinated")
+       else (.bootstrapPlan | evidence) and .bootstrapTarget == $target and .compatibility == "bootstrap"
+       end) and
+      (.expires | type == "number" and floor == . and . > $now and . <= ($now + 86400)) and
+      (.probes | type == "object" and all(.[]; type == "object" and
+        keys == ["digest","kind","sha256","version"] and
+        (.digest | digest) and (.kind == "registry-manifest" or .kind == "local-image") and
+        (.sha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+        (.version | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")))))
+    then .[0] else error("Production approval is malformed, expired or not for this exact release and role") end
+  ' -- "$approval" 2>/dev/null); then
+    echo 'Production approval is malformed, expired or not for this exact release and role.' >&2
+    return 1
+  fi
+  if [[ $(jq -r '.compatibility' <<< "$plan") == coordinated ]]; then
+    echo 'Coordinated or incompatible releases require a separate reviewed ordered rollout plan; single-component apply refused.' >&2
+    return 1
+  fi
+  production_smoke_sha=$(jq -er '.smoke.sha256' <<< "$plan") || return 1
+  production_smoke_scope=$(jq -er '.smoke.scope' <<< "$plan") || return 1
+  production_smoke_check_hook || return 1
+  case "$COMPONENT" in
+    web) dependencies=(gateway) ;;
+    api-gateway) dependencies=(registry) ;;
+    service-registry) dependencies=(gateway) ;; # Gateway is a required live compatibility consumer.
+    *-service) dependencies=(registry postgres redis kafka) ;;
+  esac
+  wanted=$(jq -c -n '$ARGS.positional | sort' --args "${dependencies[@]}")
+  if ! jq -e --argjson wanted "$wanted" '(.probes | keys) as $have |
+      all($wanted[]; . as $required | $have | index($required) != null)' >/dev/null <<< "$plan"; then
+    echo 'Production approval is missing a required dependency probe.' >&2
+    return 1
+  fi
+  # Additional directly involved peers named by the reviewed compatibility matrix also gate apply.
+  while IFS= read -r key; do
+    case "$key" in
+      gateway|registry|postgres|redis|kafka|identity-service|discovery-service|commerce-service|event-service|notification-service|review-service|web|pms) ;;
+      *) echo 'Production approval names an unrecognized compatibility peer.' >&2; return 1 ;;
+    esac
+    if [[ " ${dependencies[*]} " != *" $key "* ]]; then dependencies+=("$key"); fi
+  done < <(jq -r '.probes | keys[]' <<< "$plan")
+  if (( ${#dependencies[@]} )); then
+    local probes="$root/production-probes"
+    if [[ ! -d "$probes" || -L "$probes" || ! -O "$probes" || $(stat -c %a -- "$probes") != 700 ]]; then
+      echo 'Production dependency probes must be provisioned in an operator-owned mode-0700 directory.' >&2
+      return 1
+    fi
+  fi
+  for dependency in "${dependencies[@]}"; do
+    hook="$probes/$dependency"
+    expected=$(jq -er --arg dependency "$dependency" '.probes[$dependency].sha256' <<< "$plan")
+    if [[ ! -f "$hook" || -L "$hook" || ! -O "$hook" || ! -x "$hook" ]]; then
+      printf 'Production dependency probe is not provisioned: %s.\n' "$dependency" >&2
+      return 1
+    fi
+    mode=$(stat -c %a -- "$hook")
+    [[ "$mode" == 500 || "$mode" == 700 ]] || return 1
+    observed=$(sha256sum < "$hook")
+    [[ "${observed%% *}" == "$expected" ]] ||
+      { printf 'Production dependency probe differs from approved revision: %s.\n' "$dependency" >&2; return 1; }
+  done
+  for dependency in "${dependencies[@]}"; do
+    # Only approved read-only host probes, with bounded runtime and no secret-rich output.
+    if ! actual=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN timeout --kill-after=2s 15s "$probes/$dependency" "$COMPONENT" 2>/dev/null </dev/null | head -c 4097); then
+      printf 'Required Production dependency not proven healthy: %s.\n' "$dependency" >&2
+      return 1
+    fi
+    if (( ${#actual} > 4096 )) || ! jq -es --argjson approval "$plan" --arg dependency "$dependency" '
+      $approval.probes[$dependency] as $expected |
+      length == 1 and (.[0] | type == "object" and keys == ["digest","kind","status","version"] and
+        .status == "healthy" and .version == $expected.version and
+        .kind == $expected.kind and .digest == $expected.digest)
+    ' >/dev/null 2>&1 <<< "$actual"; then
+      printf 'Required Production dependency health, image or version differs from approval: %s.\n' "$dependency" >&2
+      return 1
+    fi
+  done
+}
+
+if ! timeout --kill-after=5s 90s bash "$(dirname -- "${BASH_SOURCE[0]}")/verify-image.sh" \
+  "$IMAGE_REPO" "$IMAGE_DIGEST" "$RELEASE_SHA" "$3" >/dev/null; then
   echo 'Could not verify release image provenance. The running service was left in place.' >&2
   exit 1
 fi
@@ -149,41 +296,130 @@ case "$COMPONENT" in
     ;;
 esac
 require_credentials "${required[@]}"
+production_preflight "$3"
 
 temp_dir=$(mktemp -d "$state_dir/$COMPONENT.XXXXXX")
 trap 'rm -rf -- "$temp_dir"' EXIT
 override="$temp_dir/image.yml"
 probe_image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
 
-apply_image() {
-  local digest=$1 revision=$2 version=$3 id body
-  printf 'services:\n  %s:\n    image: "%s@%s"\n    labels:\n      io.roomscanner.release.version: "%s"\n' \
-    "$COMPONENT" "$IMAGE_REPO" "$digest" "$version" > "$override" || return 1
-  # The digest is immutable. Keep the known-good local image usable during a registry outage.
-  docker image inspect "$IMAGE_REPO@$digest" >/dev/null 2>&1 || docker pull "$IMAGE_REPO@$digest" || return 1
-  [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REPO@$digest") == "$revision" ]] || return 1
-  "${compose[@]}" -f "$override" up --detach --no-deps --no-build --pull never --wait --wait-timeout 45 "$COMPONENT" || return 1
-  id=$("${compose[@]}" -f "$override" ps -q "$COMPONENT") || return 1
-  [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+production_smoke_candidate() {
+  local digest=$1 id=$2 candidate active expected
+  candidate=$("${compose[@]}" -f "$override" ps -q "$COMPONENT") || return 1
+  [[ "$candidate" == "$id" ]] || return 1
+  expected=$(docker image inspect --format '{{.Id}}' "$IMAGE_REPO@$digest") || return 1
+  [[ "$expected" =~ $digest_pattern ]] || return 1
+  active=$(docker container inspect --format '{{.Image}} {{.State.Running}}' "$id") || return 1
+  [[ "$active" == "$expected true" ]]
+}
+
+production_smoke() {
+  local phase=$1 digest=$2 revision=$3 version=$4 id=$5 actual
+  [[ -n "$production_smoke_sha" ]] || return 0
+  production_smoke_check_hook || return 1
+  production_smoke_candidate "$digest" "$id" ||
+    { echo 'Production candidate is not running the expected image before cross-service smoke.' >&2; return 1; }
+  # The reviewed guest-local executable must test the deployed candidate through the
+  # intended private integration route, and must not write user or production data.
+  if ! actual=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${HOME:-/}" \
+      timeout --kill-after=2s 45s "$production_smoke_hook" "$phase" "$COMPONENT" "$id" \
+      "$digest" "$revision" "$version" "$production_smoke_scope" 2>/dev/null </dev/null | head -c 4097); then
+    printf 'Production cross-service smoke failed (%s).\n' "$phase" >&2
+    return 1
+  fi
+  if (( ${#actual} > 4096 )) || ! jq -es --arg component "$COMPONENT" --arg phase "$phase" \
+      --arg digest "$digest" --arg id "$id" --arg scope "$production_smoke_scope" '
+    length == 1 and (.[0] | type == "object" and
+      keys == ["component","container","digest","phase","scope","status"] and
+      .status == "passed" and .component == $component and .container == $id and
+      .digest == $digest and .phase == $phase and .scope == $scope)
+  ' >/dev/null 2>&1 <<< "$actual"; then
+    printf 'Production cross-service smoke did not attest the expected target and scope (%s).\n' "$phase" >&2
+    return 1
+  fi
+  production_smoke_candidate "$digest" "$id" ||
+    { echo 'Production candidate changed during cross-service smoke.' >&2; return 1; }
+}
+
+check_readiness() {
+  local id=$1 retries=$2 body
   if [[ "$COMPONENT" == web ]]; then
     body=$(docker run --rm --pull never --network "container:$id" --security-opt no-new-privileges --cap-drop ALL "$probe_image" --fail --silent --show-error \
-      --max-time 3 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/healthz") || return 1
-    [[ "$body" == ok ]]
+      --max-time 3 --retry "$retries" --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/healthz") || return 1
+    [[ "$body" == ok ]] || return 1
   else
     body=$(docker run --rm --pull never --network "container:$id" --security-opt no-new-privileges --cap-drop ALL "$probe_image" --fail --silent --show-error \
-      --max-time 3 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/actuator/health/readiness") || return 1
-    jq -e '.status == "UP"' <<< "$body" >/dev/null
+      --max-time 3 --retry "$retries" --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/actuator/health/readiness") || return 1
+    jq -e '.status == "UP"' <<< "$body" >/dev/null || return 1
   fi
 }
 
-docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
+stage_image() {
+  local digest=$1 revision=$2
+  # Keep a known-good local image usable during a registry outage.
+  docker image inspect "$IMAGE_REPO@$digest" >/dev/null 2>&1 || docker pull "$IMAGE_REPO@$digest" || return 1
+  [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REPO@$digest") == "$revision" ]]
+}
+
+baseline_matches() {
+  local id=$1 expected active
+  [[ $("${compose[@]}" ps -q "$COMPONENT") == "$id" ]] || return 1
+  expected=$(docker image inspect --format '{{.Id}}' "$IMAGE_REPO@$previous_digest") || return 1
+  [[ "$expected" =~ $digest_pattern ]] || return 1
+  active=$(docker container inspect --format '{{.Image}} {{.State.Running}}' "$id") || return 1
+  [[ "$active" == "$expected true" ]]
+}
+
+production_baseline() {
+  local id=$1
+  [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] ||
+    { echo 'Pre-existing Production baseline is not running.' >&2; return 1; }
+  baseline_matches "$id" &&
+    [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REPO@$previous_digest") == "$base" ]] ||
+    { echo 'Pre-existing Production baseline image or revision drifted.' >&2; return 1; }
+  check_readiness "$id" 0 ||
+    { echo 'Pre-existing Production baseline is not ready.' >&2; return 1; }
+  baseline_matches "$id" ||
+    { echo 'Pre-existing Production baseline changed during readiness check.' >&2; return 1; }
+}
+
+apply_image() {
+  local digest=$1 revision=$2 version=$3 phase=$4 id
+  printf 'services:\n  %s:\n    image: "%s@%s"\n    labels:\n      io.roomscanner.release.version: "%s"\n' \
+    "$COMPONENT" "$IMAGE_REPO" "$digest" "$version" > "$override" || return 1
+  if [[ "${5:-}" != staged ]]; then stage_image "$digest" "$revision" || return 1; fi
+  "${compose[@]}" -f "$override" up --detach --no-deps --no-build --pull never --wait --wait-timeout 45 "$COMPONENT" || return 1
+  id=$("${compose[@]}" -f "$override" ps -q "$COMPONENT") || return 1
+  [[ "$id" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+  check_readiness "$id" 12 || return 1
+  production_smoke "$phase" "$digest" "$revision" "$version" "$id"
+}
+
+if [[ -n "$production_smoke_sha" ]]; then
+  # Production targets must not reach the public registry just to run readiness.
+  docker image inspect "$probe_image" >/dev/null 2>&1 ||
+    { echo 'Pinned readiness image is not staged on this Production target.' >&2; exit 1; }
+  timeout --kill-after=2s 15s docker run --rm --pull never --network none --security-opt no-new-privileges --cap-drop ALL "$probe_image" --version >/dev/null ||
+    { echo 'Pinned readiness image cannot run offline on this Production target.' >&2; exit 1; }
+else
+  docker image inspect "$probe_image" >/dev/null 2>&1 || docker pull "$probe_image"
+fi
 if [[ -z "$base" ]]; then
-  existing=$("${compose[@]}" ps -q "$COMPONENT")
-  if [[ -n "$existing" ]]; then
+  existing=$("${compose[@]}" ps --all -q "$COMPONENT")
+  if [[ "$bootstrap_container" == none ]]; then
+    [[ -z "$existing" ]] || { echo 'Approved bootstrap slot is not empty.' >&2; exit 1; }
+  elif [[ -n "$bootstrap_container" ]]; then
+    [[ "$existing" == "$bootstrap_container" ]] || { echo 'Approved bootstrap container changed.' >&2; exit 1; }
+    config=$("${compose[@]}" config --hash "$COMPONENT")
+    [[ "$config" =~ ^$COMPONENT[[:blank:]]+([a-f0-9]{64})$ ]] || exit 1
+    config_hash=${BASH_REMATCH[1]}
+    [[ $(docker container inspect --format '{{index .Config.Labels "com.docker.compose.config-hash"}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$bootstrap_container") == "$config_hash roomscanner-customer-deploy $COMPONENT" ]] ||
+      { echo 'Existing bootstrap container does not match the pinned Compose configuration.' >&2; exit 1; }
+  elif [[ -n "$existing" ]]; then
     echo 'There is a running component without a local record. Reconcile it before replacing it.' >&2
     exit 1
   fi
-elif ! docker image inspect "$IMAGE_REPO@$previous_digest" >/dev/null 2>&1; then
+elif [[ -z "$production_smoke_sha" ]] && ! docker image inspect "$IMAGE_REPO@$previous_digest" >/dev/null 2>&1; then
   # Stage the rollback image before changing the running component.
   docker pull "$IMAGE_REPO@$previous_digest"
 fi
@@ -191,14 +427,49 @@ jq -n --arg component "$COMPONENT" --arg version "$VERSION" --arg commit "$RELEA
   --arg image "$IMAGE_REPO" --arg digest "$IMAGE_DIGEST" \
   '{component: $component, version: $version, commit: $commit, image: $image, digest: $digest}' > "$temp_dir/next.json"
 
-if apply_image "$IMAGE_DIGEST" "$RELEASE_SHA" "$VERSION" && mv -f -- "$temp_dir/next.json" "$record"; then
+if [[ -n "$bootstrap_container" ]]; then
+  docker image inspect "$IMAGE_REPO@$IMAGE_DIGEST" >/dev/null 2>&1 || docker pull "$IMAGE_REPO@$IMAGE_DIGEST"
+  new_image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE_REPO@$IMAGE_DIGEST")
+  [[ "$new_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+  [[ $("${compose[@]}" ps --all -q "$COMPONENT") == "$existing" ]] ||
+    { echo 'Bootstrap slot changed before apply.' >&2; exit 1; }
+fi
+
+phase=forward
+incoming=
+[[ -z "$bootstrap_container" ]] || phase=bootstrap
+if [[ -n "$production_smoke_sha" && -n "$base" ]]; then
+  # Abort outside apply/rollback for problems that predate this release.
+  live_baseline=$("${compose[@]}" ps -q "$COMPONENT")
+  production_baseline "$live_baseline"
+  stage_image "$IMAGE_DIGEST" "$RELEASE_SHA" ||
+    { echo 'Could not stage the new Production image; current target unchanged.' >&2; exit 1; }
+  production_baseline "$live_baseline"
+  incoming=staged
+fi
+if apply_image "$IMAGE_DIGEST" "$RELEASE_SHA" "$VERSION" "$phase" "$incoming" && mv -f -- "$temp_dir/next.json" "$record"; then
   printf 'Deployed %s %s at %s.\n' "$COMPONENT" "$VERSION" "$IMAGE_DIGEST"
   exit 0
 fi
 
+if [[ -n "$bootstrap_container" ]]; then
+  candidate=$("${compose[@]}" -f "$override" ps --all -q "$COMPONENT")
+  if [[ "$candidate" =~ ^[0-9a-f]{12,64}$ && "$candidate" != "$existing" &&
+       $(docker container inspect --format '{{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{index .Config.Labels "io.roomscanner.release.version"}}' "$candidate") == "$new_image_id roomscanner-customer-deploy $COMPONENT $VERSION" ]]; then
+    if docker container stop "$candidate" >/dev/null; then
+      echo 'Bootstrap failed. Stopped the identified new component only; no release baseline was recorded.' >&2
+    else
+      echo 'Bootstrap failed and the new component could not be stopped; reconcile the guest before retrying.' >&2
+    fi
+  else
+    echo 'Bootstrap failed. No newly created matching component was proved; no containers stopped. Reconcile before retrying.' >&2
+  fi
+  exit 1
+fi
+
 echo 'Deployment failed. Restoring the last successful target state.' >&2
 if [[ -n "$base" ]]; then
-  apply_image "$previous_digest" "$base" "$previous_version" || { echo 'Automatic rollback failed.' >&2; exit 1; }
+  apply_image "$previous_digest" "$base" "$previous_version" rollback || { echo 'Automatic rollback failed.' >&2; exit 1; }
 else
   "${compose[@]}" stop "$COMPONENT"
 fi

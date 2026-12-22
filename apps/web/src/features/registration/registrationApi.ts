@@ -1,3 +1,4 @@
+import { requestApi } from '../../shared/http';
 import { isRegistrationField } from './registrationRules';
 import type { FieldErrors, LocalRegistration } from './registrationRules';
 
@@ -62,12 +63,16 @@ export function createPost(
   // Undefined means no answer arrived, so the request may or may not have been processed.
   return async (path: string, body: unknown) => {
     try {
-      return await send(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      return await requestApi(
+        path,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+        send,
+      );
     } catch {
       return undefined;
     }

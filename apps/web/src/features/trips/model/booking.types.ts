@@ -34,6 +34,7 @@ export type PaymentStatus = (typeof paymentStatuses)[number];
 /** Pinned OpenAPI 2.0.0-draft.1; bookingId identifies the CP order. */
 export type Booking = {
   bookingId: string;
+  paymentId?: string | null;
   providerBookingId?: string | null;
   pmsBookingId?: string | null;
   providerId: string;

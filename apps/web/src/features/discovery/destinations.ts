@@ -30,8 +30,7 @@ const registered: Destination[] = [
 
 // The extended codes are a local CP proposal pending joint registration.
 export const localCities: Destination[] =
-  import.meta.env.DEV &&
-  (import.meta.env.DISCOVERY_FIXTURES || import.meta.env.MODE === 'test')
+  import.meta.env.DISCOVERY_FIXTURES || import.meta.env.MODE === 'test'
     ? snapshot
         .trim()
         .split(/\r?\n/)

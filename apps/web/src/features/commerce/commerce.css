@@ -1,0 +1,261 @@
+@import '../../shared/ui/stay-page.css';
+
+:root {
+  --rs-space-1: 5px;
+  --rs-space-2: 8px;
+  --rs-space-3: 13px;
+  --rs-space-4: 21px;
+  --rs-space-6: 34px;
+  --rs-space-7: 55px;
+}
+
+body:has(.commerce-demo) {
+  background: #fafaf6;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+
+.rs-stay {
+  --rs-radius-control: 13px;
+  --rs-radius-card: 21px;
+}
+
+.commerce-demo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px 13px;
+  flex-wrap: wrap;
+  background: #e2efe9;
+  color: #124840;
+  font-size: 0.875rem;
+  padding: 0 13px;
+  min-block-size: 34px;
+}
+.commerce-demo :is(a, button),
+.purchase-link {
+  appearance: none;
+  background: none;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  text-underline-offset: 3px;
+  text-decoration: underline;
+  border: 0;
+  padding: 5px;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+.purchase-page {
+  display: grid;
+  gap: 34px;
+  padding-block: 13px 55px;
+  width: min(100%, 64rem);
+  margin: auto;
+}
+.purchase-page h1,
+.purchase-page h2,
+.purchase-dialog h2 {
+  margin: 0;
+  font: 400 clamp(2.7rem, 6vw, 4.5rem)/1.02 var(--rs-display);
+  text-wrap: balance;
+}
+.purchase-page :is(h1 em, a),
+.purchase-link {
+  color: var(--rs-color-brand);
+}
+.purchase-page h2,
+.purchase-dialog h2 {
+  font-size: clamp(2rem, 3vw, 2.55rem);
+}
+.purchase-page p {
+  margin: 0;
+  color: var(--rs-color-muted);
+}
+.purchase-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 8fr) minmax(21rem, 5fr);
+  align-items: start;
+  gap: 55px;
+}
+.purchase-summary,
+.stay-overview,
+.stay-overview > div {
+  display: grid;
+  gap: 21px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stay-overview > div {
+  gap: 8px;
+}
+.stay-overview img {
+  width: 100%;
+  aspect-ratio: 8/5;
+  object-fit: cover;
+  border-radius: 21px;
+}
+.stay-overview .stay-summary {
+  display: grid;
+  gap: 5px;
+  padding-block: 13px;
+  border-block: 1px solid var(--rs-line);
+}
+.stay-overview a {
+  width: fit-content;
+  text-underline-offset: 3px;
+}
+.purchase-summary,
+.purchase-dialog {
+  box-sizing: border-box;
+  background: white;
+  border: 1px solid var(--rs-line);
+  border-radius: 21px;
+  padding: 34px;
+  color: var(--rs-color-ink);
+}
+.purchase-dialog {
+  width: min(calc(100% - 26px), 28rem);
+}
+.purchase-dialog::backdrop {
+  background: rgb(19 47 50/0.42);
+}
+.purchase-summary .rs-button--primary {
+  min-height: 55px;
+}
+.purchase-summary .rs-field {
+  display: block;
+  margin-top: 5px;
+}
+.purchase-summary .rs-choice {
+  font-weight: 650;
+}
+.purchase-summary .rs-choice input {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  margin: 0;
+}
+.purchase-prices {
+  display: grid;
+  gap: 13px;
+  margin: 0;
+}
+.purchase-prices > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.purchase-prices > div:last-child {
+  border-top: 1px solid var(--rs-line);
+  padding-top: 21px;
+  font-size: 1.375rem;
+  font-weight: 650;
+}
+.purchase-prices dd {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+.purchase-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+}
+.partner-party,
+.partner-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+}
+.partner-party label {
+  text-transform: capitalize;
+}
+.purchase-summary .rs-field {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+.partner-row {
+  background: white;
+  border: 1px solid var(--rs-line);
+  border-radius: 21px;
+  align-items: center;
+  padding: 21px;
+  overflow-wrap: anywhere;
+}
+.partner-history {
+  display: block;
+  width: fit-content;
+  margin: 13px auto;
+  padding: 13px;
+  color: var(--rs-color-brand);
+}
+.purchase-summary [role='alert'],
+.purchase-page [role='alert'] {
+  color: var(--rs-color-error);
+}
+.purchase-simulator {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 13px;
+  max-width: 64rem;
+  margin: 0 auto 34px;
+  padding: 21px;
+  align-items: center;
+  border-top: 1px solid var(--rs-line);
+}
+.purchase-page .rs-button[aria-disabled='true'] {
+  background: #e6ede9;
+  border-color: var(--rs-line);
+  color: #435d57;
+  cursor: not-allowed;
+}
+.purchase-page .rs-button--primary:not(button) {
+  color: #fff;
+  display: grid;
+  align-items: center;
+  text-align: center;
+}
+@supports (corner-shape: squircle) {
+  .rs-stay
+    :is(
+      button,
+      input:not([type='checkbox']),
+      select,
+      .rs-button,
+      .rs-field,
+      dialog,
+      .property-photo,
+      .room-photo,
+      .trips-panel,
+      .rs-stay-panel
+    ),
+  .purchase-summary,
+  .stay-overview img,
+  .portal-header a {
+    corner-shape: squircle;
+  }
+}
+@media (max-width: 48rem) {
+  .partner-row {
+    grid-template-columns: 1fr;
+  }
+  .purchase-page,
+  .purchase-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 21px;
+  }
+  .purchase-summary,
+  .purchase-dialog {
+    padding: 21px;
+  }
+  .stay-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 13px;
+  }
+  .stay-overview img {
+    max-height: 13rem;
+  }
+}

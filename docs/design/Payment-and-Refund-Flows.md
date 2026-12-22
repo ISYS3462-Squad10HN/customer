@@ -20,7 +20,7 @@ flowchart TD
     H -->|Declined or verified uncaptured| I["Show failure and void active authorization"]
     H -->|Pending or unknown| J["Reconcile original attempt by gateway reference"]
     J --> H
-    H -->|Verified captured| K["CP saves capture and queues booking create"]
+    H -->|Verified capture strictly before expiry| K["CP saves capture and queues booking create"]
     K --> L{"PP processing result"}
     L -->|Timeout or lost reply| M["Query PP by order ID and replay same command if safe"]
     M --> L
@@ -48,7 +48,7 @@ flowchart TD
     Z -->|Later eligible cancellation| O
 ```
 
-- A valid quote fixes the checkout price for its agreed validity period. PP allocates inventory when it accepts the booking. Pending reservations have no automatic expiry.
+- This is the local PP flow. A valid quote fixes the checkout price for its agreed validity period. Use the verified processor capture instant, not callback arrival. A capture exactly at or after expiry, or one without trusted timing evidence, does not queue a reservation. Reconcile the original attempt without a second charge or automatic refund. PMS partner orders are owner-collected under [PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14); the local expiry rule does not define the owner's payment window. PP allocates inventory when it accepts the booking. Pending reservations have no automatic expiry.
 - The customer is charged once on the Stripe Connect platform operated by CP. Provider release transfers funds to the hotel's connected account. A reversal returns funds from that connected account to the original platform balance. PP and CP exchange decisions and results through Kafka. Any subsequent bank payout is a separate step. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds)
 - After a timeout or lost reply, an unresolved order stays pending. Automatic retries are bounded. Exhaustion sends the case to reconciliation with an alert.
 
