@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { easeInOut, formPresence, liquidFrame } from './liquidPanel';
 
 /** The whole trip, from one side across the card to the other. */
-export const LIQUID_DURATION_MS = 800;
+export const LIQUID_DURATION_MS = 600;
 /** Narrow screens fade the form in place instead of pouring the panel. */
 export const COMPACT_DURATION_MS = 360;
 export const COMPACT_QUERY = '(max-width: 47.99rem)';
@@ -33,13 +33,15 @@ function paint(targets: LiquidTargets, progress: number, speed: number) {
 }
 
 /**
- * Moves the panel towards `side` (0 or 1) and returns the side whose content should be
- * on show. Content changes only while the panel covers the card. A new target during a
- * trip turns back from where the panel is, so quick switching and Back or Forward never
- * jump. Reduced motion, or a browser without animation frames, goes straight there.
+ * Moves the panel towards `side` (0 or 1). Returns the side whose content should be on
+ * show and whether a trip is still running. Content changes only while the panel covers
+ * the card. A new target during a trip turns back from where the panel is, so quick
+ * switching and Back or Forward never jump. Reduced motion, or a browser without
+ * animation frames, goes straight there.
  */
 export function useLiquidTransition(side: 0 | 1, targets: LiquidTargets) {
   const [shown, setShown] = useState<0 | 1>(side);
+  const [moving, setMoving] = useState(false);
   const progress = useRef<number>(side);
   const shownRef = useRef<0 | 1>(side);
   const frame = useRef(0);
@@ -63,8 +65,12 @@ export function useLiquidTransition(side: 0 | 1, targets: LiquidTargets) {
       progress.current = side;
       paint(targets, side, 0);
       show(side);
+      setMoving(false);
       return;
     }
+    // Hold the current shape until the first frame, so the panel never flashes ahead.
+    paint(targets, from, 0);
+    setMoving(true);
 
     const duration =
       (matches(COMPACT_QUERY) ? COMPACT_DURATION_MS : LIQUID_DURATION_MS) *
@@ -86,6 +92,7 @@ export function useLiquidTransition(side: 0 | 1, targets: LiquidTargets) {
       paint(targets, value, t < 1 ? speed : 0);
       show(value < 0.5 ? 0 : 1);
       if (t < 1) frame.current = requestAnimationFrame(step);
+      else setMoving(false);
     };
     frame.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame.current);
@@ -109,5 +116,5 @@ export function useLiquidTransition(side: 0 | 1, targets: LiquidTargets) {
     });
   }, [shown, targets]);
 
-  return shown;
+  return { shown, moving };
 }

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLiquidTransition } from '../headless/useLiquidTransition';
 import type { LiquidTargets } from '../headless/useLiquidTransition';
@@ -28,11 +28,12 @@ export function AuthLayout({
   const panel = useRef<SVGPathElement>(null);
   const wave = useRef<SVGPathElement>(null);
   const targets = useMemo<LiquidTargets>(() => ({ card, panel, wave }), []);
-  const shown: AuthSide =
-    useLiquidTransition(side === 'register' ? 1 : 0, targets) === 1
-      ? 'register'
-      : 'signIn';
-  const leaving = shown !== side;
+  const trip = useLiquidTransition(side === 'register' ? 1 : 0, targets);
+  const shown: AuthSide = trip.shown === 1 ? 'register' : 'signIn';
+  // The paths are React's only on the first render; the hook owns them after that.
+  const [first] = useState(side);
+  // Neither form is usable until the panel has settled and the form is fully visible.
+  const busy = trip.moving || shown !== side;
 
   return (
     <div className="auth-layout">
@@ -53,20 +54,19 @@ export function AuthLayout({
           <path
             className="auth-layout__wave"
             ref={wave}
-            d={initial[side].wave}
+            d={initial[first].wave}
           />
           <path
             className="auth-layout__panel"
             ref={panel}
-            d={initial[side].panel}
+            d={initial[first].panel}
             fill={`url(#${gradient})`}
           />
         </svg>
         <div className="auth-layout__art">
           <AuthIllustration />
         </div>
-        {/* The outgoing form is still visible for a moment but no longer usable. */}
-        <div className="auth-layout__form" inert={leaving} aria-busy={leaving}>
+        <div className="auth-layout__form" inert={busy} aria-busy={busy}>
           <div key={shown} className="auth-layout__form-inner">
             {forms[shown]}
           </div>

@@ -2,6 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { liquidFrame } from '../shared/headless/liquidPanel';
+import layoutCss from '../shared/ui/auth-layout.css?raw';
 import { CustomerPortal } from './CustomerPortal';
 import { navigate } from './navigation';
 
@@ -34,6 +36,10 @@ async function advance(ms: number) {
 
 const card = () => host.querySelector<HTMLElement>('.auth-layout__card');
 const heading = () => host.querySelector('main h1')?.textContent;
+const panelPath = () =>
+  host.querySelector('.auth-layout__panel')?.getAttribute('d');
+const formInert = () =>
+  host.querySelector('.auth-layout__form')?.hasAttribute('inert');
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -85,7 +91,7 @@ test('switching pages pours the panel across the same card and swaps forms while
   expect(host.querySelector('.auth-layout__form')?.hasAttribute('inert')).toBe(
     true,
   );
-  await advance(700);
+  await advance(500);
   expect(card()).toBe(before);
   expect(heading()).toBe('Create account');
   expect(card()?.dataset.side).toBe('register');
@@ -111,6 +117,50 @@ test('going back before the panel covers the card turns it around without showin
   expect(card()?.dataset.side).toBe('signIn');
 });
 
+test('the panel starts from where it is, never from its destination', async () => {
+  motion(false);
+  history.replaceState(null, '', '/sign-in');
+  await act(async () => root.render(<CustomerPortal />));
+  await act(async () => navigate('/register'));
+  // Before the first frame the panel still has its sign-in shape.
+  expect(panelPath()).toBe(liquidFrame(0).panel);
+  await advance(16);
+  expect(panelPath()).not.toBe(liquidFrame(1).panel);
+});
+
+test('the new form stays unusable until it is fully visible, in both directions', async () => {
+  motion(false);
+  history.replaceState(null, '', '/sign-in');
+  await act(async () => root.render(<CustomerPortal />));
+  for (const [path, title] of [
+    ['/register', 'Create account'],
+    ['/sign-in', 'Sign in'],
+  ] as const) {
+    await act(async () => navigate(path));
+    await advance(400);
+    // Past the midpoint the new form is in place but still fading in.
+    expect(heading()).toBe(title);
+    expect(
+      Number(card()?.style.getPropertyValue('--auth-form-opacity')),
+    ).toBeLessThan(1);
+    expect(formInert()).toBe(true);
+    await advance(300);
+    expect(card()?.style.getPropertyValue('--auth-form-opacity')).toBe('1');
+    expect(formInert()).toBe(false);
+  }
+});
+
+test('the scene settles: no decorative loop runs past five seconds', () => {
+  expect(layoutCss).not.toMatch(/infinite/);
+  const loops = [
+    ...layoutCss.matchAll(/animation: auth-[\w-]+ ([\d.]+)s [\w-]+ (\d+)/g),
+  ];
+  expect(loops).toHaveLength(5);
+  for (const [, seconds, count] of loops) {
+    expect(Number(seconds) * Number(count)).toBeLessThanOrEqual(5);
+  }
+});
+
 test('reduced motion switches at once and keeps every form control', async () => {
   motion(true);
   history.replaceState(null, '', '/sign-in');
@@ -118,6 +168,7 @@ test('reduced motion switches at once and keeps every form control', async () =>
   await act(async () => navigate('/register'));
   expect(heading()).toBe('Create account');
   expect(frames).toHaveLength(0);
+  expect(formInert()).toBe(false);
   const names = [...host.querySelectorAll('main form [name]')].map((field) =>
     field.getAttribute('name'),
   );

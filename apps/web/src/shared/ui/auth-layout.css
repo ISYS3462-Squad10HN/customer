@@ -287,34 +287,38 @@
   text-align: center;
 }
 
+/*
+ * A short welcome, then stillness: every loop ends within 4.8 seconds on its starting
+ * frame, so nothing moves while people fill in the form.
+ */
 @media (prefers-reduced-motion: no-preference) {
   .auth-art__scene {
-    animation: auth-float 9s ease-in-out infinite;
+    animation: auth-float 4.8s ease-in-out 1;
   }
 
   .auth-art .footer-boat {
     transform-box: fill-box;
     transform-origin: 50% 100%;
-    animation: auth-bob 5s ease-in-out infinite;
+    animation: auth-bob 2.4s ease-in-out 2;
   }
 
   .auth-art .footer-sun {
     transform-box: fill-box;
     transform-origin: center;
-    animation: auth-glow 8s ease-in-out infinite;
+    animation: auth-glow 4.8s ease-in-out 1;
   }
 
   /* The birds are the coast's last path. */
   .auth-art .footer-coast g[mask] > path:last-child {
-    animation: auth-drift 12s ease-in-out infinite alternate;
+    animation: auth-drift 4.8s ease-in-out 1;
   }
 
   .auth-art__spark {
-    animation: auth-twinkle 4s ease-in-out infinite;
+    animation: auth-twinkle 2.4s ease-in-out 2;
   }
 
   .auth-art__spark--low {
-    animation-delay: -2s;
+    animation-delay: -1.2s;
   }
 }
 
@@ -337,7 +341,7 @@
 }
 
 @keyframes auth-drift {
-  to {
+  50% {
     transform: translate(10px, -3px);
   }
 }
