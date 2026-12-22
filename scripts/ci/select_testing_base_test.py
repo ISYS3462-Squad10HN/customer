@@ -49,9 +49,9 @@ class Routing(unittest.TestCase):
     def never(self, *_):
         self.fail("network selector called for scope with no need for GitHub")
 
-    def test_exact_docs_skip_only_while_testing_cd_is_disabled(self):
+    def test_docs_skip_even_with_testing_force_full(self):
         docs = self.commit("docs/api/M2-Feature-Audit.md")
-        self.assertEqual(choose_base(self.env, docs, self.never), (False, ""))
+        self.assertEqual(choose_base(self.env, docs, self.never), (True, ""))
         self.env["ROOMSCANNER_TESTING_ENABLED"] = "false"
         self.assertEqual(choose_base(self.env, docs, self.never), (True, ""))
 
@@ -68,7 +68,7 @@ class Routing(unittest.TestCase):
         app_pending = self.commit("services/commerce-service/src/main/App.java")
         docs_head = self.commit("docs/api/M2-Feature-Audit.md")
         self.env["CI_PUSH_BEFORE"] = app_pending
-        self.assertEqual(choose_base(self.env, docs_head, self.never), (False, ""))
+        self.assertEqual(choose_base(self.env, docs_head, self.never), (True, ""))
         rebound = self.commit("apps/web/src/app.ts")
         self.env["CI_PUSH_BEFORE"] = docs_head
         self.env["ROOMSCANNER_TESTING_FULL"] = "false"
