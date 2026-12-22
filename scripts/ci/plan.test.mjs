@@ -11,6 +11,10 @@ test('the shared preview catalogue checks Discovery and web together', () => {
     java: [{ name: 'discovery-service', path: 'services/discovery-service', verify: true }],
     web: true, webTests: true, audit: false,
   });
+  assert.deepEqual(select(['apps/web/src/features/discovery/fixtures/branches.tsv']), {
+    java: [{ name: 'discovery-service', path: 'services/discovery-service', verify: true }],
+    web: true, webTests: true, audit: false,
+  });
 });
 
 test('frontend code verifies the web app without backend jobs', () => {
