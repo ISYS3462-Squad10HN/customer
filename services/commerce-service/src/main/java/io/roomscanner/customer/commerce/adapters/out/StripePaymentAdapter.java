@@ -19,7 +19,6 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.StreamSupport;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -149,7 +148,9 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
       // ponytail: Stripe search indexes within about a minute; absence stays "unknown", never a
       // decline. Only one complete match may settle an unbound attempt; none, several or a
       // partial page reconcile.
-      if (found.getData().size() != 1 || Boolean.TRUE.equals(found.getHasMore())) {
+      if (found.getData().size() != 1
+          || !Boolean.FALSE.equals(found.getHasMore())
+          || found.getNextPage() != null) {
         return Optional.empty();
       }
       return Optional.of(result(owned(id, found.getData().getFirst().getId())));
@@ -184,22 +185,27 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
   @Override
   public Optional<Result> lookupRefund(UUID actionId, String original) {
     try {
-      var refunds =
-          stripe
-              .v1()
-              .refunds()
-              .list(RefundListParams.builder().setPaymentIntent(original).setLimit(100L).build());
-      // Read every page: a payment may carry more refunds than one page holds.
-      return StreamSupport.stream(refunds.autoPagingIterable().spliterator(), false)
-          .filter(refund -> original.equals(refund.getPaymentIntent()))
-          .filter(
-              refund ->
-                  refund.getMetadata() != null
-                      && actionId.toString().equals(refund.getMetadata().get("actionId")))
-          .findFirst()
-          .map(this::refundResult);
+      var query = RefundListParams.builder().setPaymentIntent(original).setLimit(100L);
+      Refund match = null;
+      var cursors = new java.util.HashSet<String>();
+      while (true) {
+        var page = stripe.v1().refunds().list(query.build());
+        for (var refund : page.getData()) {
+          if (!original.equals(refund.getPaymentIntent())
+              || refund.getMetadata() == null
+              || !actionId.toString().equals(refund.getMetadata().get("actionId"))) continue;
+          if (match != null) return Optional.empty();
+          match = refund;
+        }
+        if (Boolean.FALSE.equals(page.getHasMore())) {
+          return Optional.ofNullable(match).map(this::refundResult);
+        }
+        if (page.getHasMore() == null || page.getData().isEmpty()) return Optional.empty();
+        String cursor = page.getData().getLast().getId();
+        if (cursor == null || cursor.isBlank() || !cursors.add(cursor)) return Optional.empty();
+        query.setStartingAfter(cursor);
+      }
     } catch (StripeException | RuntimeException unavailable) {
-      // Paging wraps a later page's StripeException in a RuntimeException.
       throw new IllegalStateException("Stripe refund lookup unavailable", unavailable);
     }
   }
