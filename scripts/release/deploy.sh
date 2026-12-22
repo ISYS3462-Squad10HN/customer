@@ -69,7 +69,8 @@ require_credentials() {
     done
     assignments+=("$assignment")
   done
-  # Export only after all values pass; validated values take precedence over Compose dotenv.
+  # The read-only precheck never exports credentials, even on success.
+  if (( prerequisites_only )); then return 0; fi
   declare -gx "${assignments[@]}"
 }
 
@@ -127,18 +128,18 @@ esac
 
 native_required_credentials() {
   local service
-  local -a required
-required=(REGISTRY_PASSWORD)
-case "$COMPONENT" in
-  *-service)
+  local -a required=(REGISTRY_PASSWORD)
+  if [[ "$COMPONENT" == *-service ]]; then
     service=${COMPONENT%-service}
     required+=("${service^^}_PASSWORD")
-    ;;
-esac
-require_credentials "${required[@]}"
+  fi
+  require_credentials "${required[@]}"
 }
-native_required_credentials
-if (( prerequisites_only )); then printf 'native prerequisites passed\n'; exit 0; fi
+if (( prerequisites_only )); then
+  native_required_credentials
+  printf 'native prerequisites passed\n'
+  exit 0
+fi
 
 state_dir="$root/deployed"
 mkdir -p "$state_dir"
