@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Runs the adapter against a local stand-in for the Stripe API. Nothing leaves the machine. */
 class StripePaymentAdapterTest {
@@ -114,6 +115,42 @@ class StripePaymentAdapterTest {
         .filter(c -> c.method().equals(method) && c.path().equals(path))
         .reduce((a, b) -> b)
         .orElseThrow(() -> new AssertionError(method + " " + path + " not called: " + calls));
+  }
+
+  private String refundPage(String id, String status, boolean more) {
+    return """
+        {"object":"list","has_more":%s,"data":[{"id":"%s","object":"refund","status":"%s",
+        "amount":25950,"currency":"usd","payment_intent":"pi_ok","metadata":{"actionId":"%s"}}]}
+        """
+        .formatted(more, id, status, attempt);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"failed,succeeded", "succeeded,failed"})
+  void conflictingRefundsStayPendingInEitherOrder(String first, String second) {
+    reply("GET /v1/refunds", 200, refundPage("re_1", first, true));
+    reply("GET /v1/refunds?next", 200, refundPage("re_2", second, false));
+    assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void anEarlyMatchRequiresProofThatPaginationEnded() {
+    reply("GET /v1/refunds", 200, refundPage("re_1", "succeeded", true));
+    reply("GET /v1/refunds?next", 200, "{\"object\":\"list\",\"data\":[]}");
+    assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    reply("GET /v1/refunds?next", 200, "{\"object\":\"list\",\"has_more\":false,\"data\":[]}");
+    assertThat(adapter.lookupRefund(attempt, "pi_ok").orElseThrow().reference()).isEqualTo("re_1");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void anEarlyMatchCannotHideAnUnavailableRefundPage() {
+    reply("GET /v1/refunds", 200, refundPage("re_1", "succeeded", true));
+    reply("GET /v1/refunds?next", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThatThrownBy(() -> adapter.lookupRefund(attempt, "pi_ok"))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
   }
 
   @Test
@@ -346,7 +383,10 @@ class StripePaymentAdapterTest {
 
   @Test
   void lookupWithoutReferenceSearchesByAttemptAndTreatsAbsenceAsUnknown() {
-    reply("GET /v1/payment_intents/search", 200, "{\"object\":\"search_result\",\"data\":[]}");
+    reply(
+        "GET /v1/payment_intents/search",
+        200,
+        "{\"object\":\"search_result\",\"has_more\":false,\"data\":[]}");
 
     assertThat(adapter.lookup(attempt, null)).isEmpty();
     assertThat(calls.getLast().path()).isEqualTo("/v1/payment_intents/search");
@@ -357,7 +397,7 @@ class StripePaymentAdapterTest {
     reply(
         "GET /v1/payment_intents/search",
         200,
-        "{\"object\":\"search_result\",\"data\":["
+        "{\"object\":\"search_result\",\"has_more\":false,\"data\":["
             + intent("pi_lost", "succeeded", attempt)
             + "]}");
     reply("GET /v1/payment_intents/pi_lost", 200, intent("pi_lost", "succeeded", attempt));
@@ -374,7 +414,7 @@ class StripePaymentAdapterTest {
     reply(
         "GET /v1/payment_intents/search",
         200,
-        "{\"object\":\"search_result\",\"data\":["
+        "{\"object\":\"search_result\",\"has_more\":false,\"data\":["
             + intent(
                 first, first.equals("pi_ok") ? "succeeded" : "requires_payment_method", attempt)
             + ","
@@ -385,12 +425,21 @@ class StripePaymentAdapterTest {
     assertThat(adapter.lookup(attempt, null)).isEmpty();
   }
 
-  @Test
-  void anIncompleteSearchPageStaysUnknown() {
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        "\"has_more\":null,",
+        "\"has_more\":true,\"next_page\":\"p2\",",
+        "\"has_more\":false,\"next_page\":\"p2\","
+      })
+  void anIncompleteSearchPageStaysUnknown(String pagination) {
     reply(
         "GET /v1/payment_intents/search",
         200,
-        "{\"object\":\"search_result\",\"has_more\":true,\"next_page\":\"p2\",\"data\":["
+        "{\"object\":\"search_result\","
+            + pagination
+            + "\"data\":["
             + intent("pi_lost", "succeeded", attempt)
             + "]}");
 
