@@ -1,0 +1,430 @@
+@import './stay.css';
+
+/*
+ * Account card: the scene on the cream side, the form on the teal side. The teal is an
+ * SVG path under the form and over the scene, so it can pour across the whole card.
+ */
+.auth-layout {
+  --auth-teal: #0a5650;
+  --auth-teal-deep: #073f3b;
+  --auth-mint: #b4ead6;
+  --auth-mint-wave: #8fd4bd;
+  --auth-cream: #fbf9f3;
+  --auth-on-teal: #f2faf7;
+  --auth-on-teal-muted: #c9e2da;
+  --auth-error-on-teal: #ffc4b9;
+  --auth-focus-on-teal: #ffd59a;
+  box-sizing: border-box;
+  padding-block: clamp(1rem, 4vw, 3rem);
+}
+
+.auth-layout__card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46fr 54fr;
+  grid-template-areas: 'art form';
+  inline-size: min(100%, 68rem);
+  min-block-size: 38rem;
+  margin-inline: auto;
+  /* clip, not hidden: the scene can stay in view while a long form scrolls. */
+  overflow: clip;
+  background: var(--auth-cream);
+  border-radius: 1.75rem;
+  box-shadow:
+    0 1px 2px rgb(19 47 50 / 0.06),
+    0 12px 32px rgb(19 47 50 / 0.1),
+    0 32px 64px rgb(19 47 50 / 0.06);
+}
+
+.auth-layout__card[data-side='register'] {
+  grid-template-columns: 54fr 46fr;
+  grid-template-areas: 'form art';
+}
+
+.auth-layout__liquid {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.auth-layout__wave {
+  fill: var(--auth-mint-wave);
+  opacity: var(--auth-wave-opacity, 0);
+}
+
+.auth-layout__art {
+  grid-area: art;
+  position: relative;
+  z-index: 0;
+  display: grid;
+  min-inline-size: 0;
+  padding: clamp(1.5rem, 3vw, 2.5rem);
+}
+
+.auth-layout__form {
+  grid-area: form;
+  position: relative;
+  z-index: 2;
+  display: grid;
+  align-items: center;
+  min-inline-size: 0;
+  padding: clamp(2rem, 4vw, 3.5rem) clamp(1.5rem, 5vw, 4.5rem);
+  color: var(--auth-on-teal);
+}
+
+.auth-layout__form-inner {
+  inline-size: min(100%, 25rem);
+  margin-inline: auto;
+  opacity: var(--auth-form-opacity, 1);
+  transform: translateY(var(--auth-form-shift, 0));
+}
+
+/* The forms bring their own card look for standalone pages; inside the layout the panel is the card. */
+.auth-layout .rs-stay.auth {
+  inline-size: 100%;
+  max-inline-size: none;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.auth-layout .rs-stay.auth h1 {
+  font-size: clamp(2.25rem, 3.4vw, 3rem);
+  color: var(--auth-on-teal);
+}
+
+.auth-layout .auth__lead,
+.auth-layout .registration__hint {
+  color: var(--auth-on-teal-muted);
+}
+
+.auth-layout .registration__error {
+  color: var(--auth-error-on-teal);
+}
+
+.auth-layout .rs-stay a,
+.auth-layout .auth__switch a,
+.auth-layout .auth__link {
+  color: var(--auth-on-teal);
+  text-decoration-color: var(--auth-mint);
+}
+
+.auth-layout .auth__divider {
+  border-block-start-color: rgb(242 250 247 / 0.2);
+}
+
+.auth-layout .rs-field {
+  color: var(--auth-on-teal);
+  color-scheme: dark;
+  background: rgb(3 38 36 / 0.32);
+  border-color: rgb(242 250 247 / 0.36);
+}
+
+.auth-layout .rs-field::placeholder {
+  color: rgb(242 250 247 / 0.55);
+}
+
+.auth-layout .rs-field:hover {
+  border-color: rgb(242 250 247 / 0.6);
+}
+
+.auth-layout .registration .rs-field[aria-invalid='true'] {
+  border-color: var(--auth-error-on-teal);
+  box-shadow: inset 0 0 0 1px var(--auth-error-on-teal);
+}
+
+/* Floating labels sit inside the dark field. */
+.auth-layout .rs-float > label {
+  color: var(--auth-on-teal-muted);
+}
+
+.auth-layout .rs-stay :focus-visible,
+.auth-layout .auth__method:has(input:focus-visible) {
+  outline-color: var(--auth-focus-on-teal);
+}
+
+.auth-layout .auth__methods {
+  padding: 0.25rem;
+  background: rgb(3 38 36 / 0.35);
+  border-radius: var(--rs-radius-control);
+}
+
+.auth-layout .auth__method {
+  border-color: transparent;
+}
+
+.auth-layout .auth__method:has(input:checked) {
+  background: rgb(242 250 247 / 0.14);
+  border-color: rgb(180 234 214 / 0.5);
+  box-shadow: none;
+}
+
+.auth-layout .auth__method input {
+  accent-color: var(--auth-mint);
+}
+
+.auth-layout .rs-stay .rs-button--primary {
+  color: var(--auth-teal-deep);
+  background: var(--auth-mint);
+  border-color: var(--auth-mint);
+}
+
+.auth-layout .rs-stay .rs-button--primary:hover {
+  background: #d0f4e6;
+}
+
+/* Scene */
+.auth-art {
+  position: sticky;
+  inset-block-start: 0;
+  block-size: min(100%, max(30rem, calc(100svh - 9rem)));
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  justify-items: center;
+  gap: var(--rs-space-4);
+  color: var(--rs-color-ink);
+}
+
+.auth-art__brand {
+  justify-self: start;
+  inline-size: auto;
+  block-size: 2rem;
+}
+
+.auth-layout__card[data-side='register'] .auth-art__brand {
+  justify-self: end;
+}
+
+.auth-art__scene {
+  position: relative;
+  align-self: center;
+  inline-size: clamp(11rem, 22vw, 18rem);
+  aspect-ratio: 1;
+}
+
+.auth-art__ring {
+  position: absolute;
+  inset: -0.9rem;
+  border: 1px solid rgb(9 86 79 / 0.12);
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.5rem rgb(9 86 79 / 0.03);
+}
+
+.auth-art__window {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: linear-gradient(
+    180deg,
+    #a7d6cd 0%,
+    #d6eadf 36%,
+    #f6dfb9 55%,
+    #5ba79d 57%,
+    #2b746f 100%
+  );
+  box-shadow: inset 0 0 0 1px rgb(9 86 79 / 0.08);
+}
+
+/* The footer coast, enlarged so its horizon sits just below the middle of the window. */
+.auth-art__window .footer-coast {
+  position: absolute;
+  inset-block-start: 13.7%;
+  inset-inline-start: 50%;
+  inline-size: 175%;
+  block-size: auto;
+  max-inline-size: none;
+  translate: -50% 0;
+}
+
+.auth-art__spark {
+  position: absolute;
+  fill: #2d6964;
+}
+
+.auth-art__spark--high {
+  inset-block-start: 4%;
+  inset-inline-end: -4%;
+  inline-size: 1.25rem;
+}
+
+.auth-art__spark--low {
+  inset-block-end: 8%;
+  inset-inline-start: -6%;
+  inline-size: 0.95rem;
+}
+
+.auth-art__dot {
+  position: absolute;
+  inline-size: 0.45rem;
+  aspect-ratio: 1;
+  background: #e9874a;
+  border-radius: 50%;
+}
+
+.auth-art__dot--start {
+  inset-block-start: 26%;
+  inset-inline-start: -7%;
+}
+
+.auth-art__dot--end {
+  inset-block-end: 22%;
+  inset-inline-end: -6%;
+}
+
+.auth-art__caption {
+  margin: 0;
+  /* The scene sits outside .rs-stay, which defines --rs-display. */
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  line-height: 1.15;
+  color: #164744;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .auth-art__scene {
+    animation: auth-float 9s ease-in-out infinite;
+  }
+
+  .auth-art .footer-boat {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: auth-bob 5s ease-in-out infinite;
+  }
+
+  .auth-art .footer-sun {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: auth-glow 8s ease-in-out infinite;
+  }
+
+  /* The birds are the coast's last path. */
+  .auth-art .footer-coast g[mask] > path:last-child {
+    animation: auth-drift 12s ease-in-out infinite alternate;
+  }
+
+  .auth-art__spark {
+    animation: auth-twinkle 4s ease-in-out infinite;
+  }
+
+  .auth-art__spark--low {
+    animation-delay: -2s;
+  }
+}
+
+@keyframes auth-float {
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes auth-bob {
+  50% {
+    transform: translateY(-1.5px) rotate(-2.5deg);
+  }
+}
+
+@keyframes auth-glow {
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+@keyframes auth-drift {
+  to {
+    transform: translate(10px, -3px);
+  }
+}
+
+@keyframes auth-twinkle {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+/* Tablet: the same card with tighter spacing. */
+@media (max-width: 63.99rem) {
+  .auth-layout__card {
+    min-block-size: 34rem;
+  }
+
+  .auth-layout__form {
+    padding-inline: clamp(1.5rem, 4vw, 2.75rem);
+  }
+}
+
+/* Phones: one column, the scene above the form, and a fade instead of the pour. */
+@media (max-width: 47.99rem) {
+  .auth-layout {
+    padding-block: var(--rs-space-4);
+  }
+
+  .auth-layout__card,
+  .auth-layout__card[data-side='register'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'art' 'form';
+    min-block-size: 0;
+    border-radius: 1.25rem;
+  }
+
+  .auth-layout__liquid {
+    display: none;
+  }
+
+  .auth-layout__art {
+    padding: var(--rs-space-4) var(--rs-space-4) 2.25rem;
+  }
+
+  .auth-art {
+    position: static;
+    block-size: auto;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto;
+    align-items: center;
+    justify-items: start;
+    gap: var(--rs-space-4);
+  }
+
+  .auth-art__brand,
+  .auth-layout__card[data-side='register'] .auth-art__brand {
+    grid-column: 1 / -1;
+    justify-self: start;
+    block-size: 1.75rem;
+  }
+
+  .auth-art__scene {
+    inline-size: 6.5rem;
+  }
+
+  .auth-art__ring {
+    inset: -0.5rem;
+  }
+
+  .auth-art__caption {
+    font-size: 1.5rem;
+    text-align: start;
+  }
+
+  .auth-layout__form {
+    margin-block-start: -1.25rem;
+    padding: 2rem var(--rs-space-4) 2.25rem;
+    background: linear-gradient(
+      170deg,
+      var(--auth-teal),
+      var(--auth-teal-deep)
+    );
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+}
+
+/* The shell focuses main on every route change; without room above, that scrolls the card mid-pour. */
+.portal-main:has(> .auth-layout) {
+  scroll-margin-block-start: 100vh;
+}
