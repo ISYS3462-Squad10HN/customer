@@ -10,6 +10,16 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>service-registry</artifactId>
+    <dependencyManagement>
+        <dependencies>
+            <!-- Narrow the Guava security override to the Registry's Eureka dependency graph. -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-jre</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
