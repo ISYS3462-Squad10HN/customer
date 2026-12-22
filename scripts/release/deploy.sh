@@ -2,6 +2,13 @@
 set +x
 set -euo pipefail
 umask 077
+# Top-level call sites are pinned to this exact native executable for both checks.
+# The no-write branch parses the same role+record+component and runs the SAME credential predicate.
+prerequisites_only=0
+if [[ ${1-} == --check-prerequisites ]]; then
+  shift; [[ $# == 3 && $1 != init-stores && $1 != --* ]] || exit 71
+  prerequisites_only=1
+fi
 
 : "${ROOMSCANNER_DEPLOY_ROOT:?set ROOMSCANNER_DEPLOY_ROOT to the configured Compose host directory}"
 [[ "$ROOMSCANNER_DEPLOY_ROOT" == /* ]]
@@ -40,13 +47,20 @@ unset REGISTRY_PASSWORD "${data_credentials[@]}"
 require_credentials() {
   local credential assignment prior
   local -a assignments=()
+  local -A requested=()
   for credential in "$@"; do
+    case "$credential" in
+      REGISTRY_PASSWORD|DATA_ADMIN_PASSWORD|IDENTITY_PASSWORD|DISCOVERY_PASSWORD|COMMERCE_PASSWORD|EVENT_PASSWORD|NOTIFICATION_PASSWORD|REVIEW_PASSWORD) ;;
+      *) return 1 ;;
+    esac
+    [[ -z ${requested[$credential]+x} ]] || return 1
+    requested[$credential]=1
     if [[ $(grep -Ec "^[[:blank:]]*(export[[:blank:]]+)?$credential([[:blank:]]*[=:]|[[:blank:]]*$)" "$env_file") != 1 ]] ||
-      ! grep -Eq "^$credential=[a-f0-9]{48}$" "$env_file"; then
-      printf 'Configure a unique 48-character hexadecimal value for %s in .env.vm.\n' "$credential" >&2
+      ! grep -Eq "^$credential=([a-f0-9]{48}|[a-f0-9]{64})$" "$env_file"; then
+      printf 'Invalid or duplicate required native configuration entry: %s.\n' "$credential" >&2
       return 1
     fi
-    assignment=$(grep -E "^$credential=[a-f0-9]{48}$" "$env_file")
+    assignment=$(grep -E "^$credential=([a-f0-9]{48}|[a-f0-9]{64})$" "$env_file")
     for prior in "${assignments[@]}"; do
       if [[ "${prior#*=}" == "${assignment#*=}" ]]; then
         printf 'Configure different .env.vm values for %s and %s.\n' "${prior%%=*}" "$credential" >&2
@@ -55,7 +69,8 @@ require_credentials() {
     done
     assignments+=("$assignment")
   done
-  # Export only after all values pass; validated values take precedence over Compose dotenv.
+  # The read-only precheck never exports credentials, even on success.
+  if (( prerequisites_only )); then return 0; fi
   declare -gx "${assignments[@]}"
 }
 
@@ -110,6 +125,21 @@ case "$COMPONENT" in
   web) port=8080 ;;
   *) echo 'Invalid release component.' >&2; exit 1 ;;
 esac
+
+native_required_credentials() {
+  local service
+  local -a required=(REGISTRY_PASSWORD)
+  if [[ "$COMPONENT" == *-service ]]; then
+    service=${COMPONENT%-service}
+    required+=("${service^^}_PASSWORD")
+  fi
+  require_credentials "${required[@]}"
+}
+if (( prerequisites_only )); then
+  native_required_credentials
+  printf 'native prerequisites passed\n'
+  exit 0
+fi
 
 state_dir="$root/deployed"
 mkdir -p "$state_dir"
@@ -288,14 +318,7 @@ if ! timeout --kill-after=5s 90s bash "$(dirname -- "${BASH_SOURCE[0]}")/verify-
   exit 1
 fi
 
-required=(REGISTRY_PASSWORD)
-case "$COMPONENT" in
-  *-service)
-    service=${COMPONENT%-service}
-    required+=("${service^^}_PASSWORD")
-    ;;
-esac
-require_credentials "${required[@]}"
+native_required_credentials
 production_preflight "$3"
 
 temp_dir=$(mktemp -d "$state_dir/$COMPONENT.XXXXXX")
