@@ -102,9 +102,8 @@ timeout --kill-after=2s 15s docker run --rm --pull never --network none --securi
   die 'Pinned readiness image cannot run offline on this Production target.'
 for i in 0 1; do
   ref="${images[i]}@${digests[i]}"
-  timeout --kill-after=5s 90s gh attestation verify "oci://$ref" --repo ISYS3462-Squad10HN/customer \
-    --signer-workflow ISYS3462-Squad10HN/customer/.github/workflows/release.yml \
-    --deny-self-hosted-runners --source-digest "$sha" --source-ref "refs/tags/${tags[i]}" >/dev/null ||
+  timeout --kill-after=5s 90s bash "$(dirname -- "${BASH_SOURCE[0]}")/verify-image.sh" \
+    "${images[i]}" "${digests[i]}" "$sha" "${tags[i]}" >/dev/null ||
     die 'Exact hosted release attestation failed.'
   docker image inspect "$ref" >/dev/null 2>&1 || timeout --kill-after=5s 180s docker pull "$ref" >/dev/null
   [[ $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref") == "$sha" ]] || die 'OCI source revision differs.'
