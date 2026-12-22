@@ -13,8 +13,13 @@ ancestor chain, archive ZIP digest, inner checksum, Docker identity and
 labels. It reads the checkpoint from the guest, transfers only changed
 images, and signs the exact target and per-image source revisions. The guest
 verifies the proof, applies only changed services and records state only after
-health. A docs-only push can advance the checkpoint without restarts. Pending
-or failed checks never deploy. The manual CI smoke is not a deployment.
+health. A verified documentation-only push leaves the checkpoint unchanged:
+the controller waits without downloading, signing or applying anything. Each
+push revision validates independently, so a docs-only push cannot cancel
+the preceding runtime run. That earlier run cannot deploy once it is no
+longer the latest main; the next non-docs push can reuse its verified proof
+and deliver outstanding component changes. Pending or failed checks never
+deploy. The manual CI smoke is not a deployment.
 
 ## Provisioning checklist (do not activate during PR review)
 
@@ -56,14 +61,19 @@ or failed checks never deploy. The manual CI smoke is not a deployment.
    private inbox /var/lib/roomscanner-testing/inbox available only to the
    deployment account. Preserve existing testing stack resources and
    Cloudflare tester group. Do not install these units on production.
-5. Prove a live green main push, one-service change, docs-only commit, a red
-   push then docs-only roll-forward, concurrent pushes, health failure/rollback,
-   and positive/negative Cloudflare Access. Retain signed bundles for recovery
+5. Under #273, record a live green main push, a one-service change, a docs-only
+   push that overtakes a runtime run without canceling it or moving the
+   checkpoint, a failed runtime push followed by a docs-only no-op and a
+   green non-docs recovery, health failure/rollback, and positive/negative
+   Cloudflare Access. Retain signed bundles for recovery
    if the guest reports a pending journal. Image rollback is not database
    rollback; schema/data changes require separate compatibility, backup and
    restoration rehearsal, never silently promote a destructive migration.
 
 Expired artifacts or a checkpoint outside a sparse proof chain fail closed.
-For a reviewed recovery build, temporarily set
-ROOMSCANNER_TESTING_FORCE_FULL='true' and request a fresh protected-main push;
-manual dispatch cannot promote. Unset the flag after success.
+Address the underlying failure and use a fresh reviewed **non-docs-only**
+push to protected main. If fresh full-build evidence is required, temporarily
+set `ROOMSCANNER_TESTING_FORCE_FULL='true'` before that push. A docs-only push
+does not trigger force-full recovery even when the flag is set, and manual
+dispatch cannot promote. Verify the signed guest checkpoint and unset the
+flag after successful recovery; never advance the checkpoint by hand.

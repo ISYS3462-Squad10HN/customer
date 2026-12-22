@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only receipt for a pre-approved RoomScanner Production bootstrap set."""
+"""Read-only evidence for a reviewed bootstrap set or one completed service release."""
 
 import argparse
 import datetime as dt
@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import stat
 import subprocess
@@ -17,6 +18,8 @@ from urllib.parse import quote
 REPO = "ISYS3462-Squad10HN/customer"
 REPO_ID = 1464521760
 WORKFLOW = ".github/workflows/release.yml"
+CANDIDATE_WORKFLOW = ".github/workflows/production-candidate.yml"
+CANDIDATE_EVENTS = {"push", "workflow_run", "workflow_dispatch", "schedule"}
 ROLES = {
     "service-registry": ("infra",),
     "api-gateway": ("infra",),
@@ -143,13 +146,107 @@ def verify_tag(tag, commit):
             "release tag does not resolve to the pinned commit: " + tag)
 
 
-def verify_release(component, approved, commit):
+def service_candidate(run_id):
+    require(valid_id(run_id), "invalid run ID")
+    run = api(f"actions/runs/{run_id}", "service run lookup")
+    component, _, version = run.get("head_branch", "").partition("/")
+    commit = run.get("head_sha")
+    require(component in ROLES and matches(VERSION, version) and len(version) <= 40
+            and matches(SHA, commit), "invalid service release tag or revision")
+    verify_main(commit)
+    artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100", "release artifacts")
+    items = artifacts["artifacts"]
+    ids = [a["id"] for a in items if a["name"] == "release-" + component]
+    require(len(items) == artifacts["total_count"] and len(ids) == 1 and valid_id(ids[0]),
+            "missing or ambiguous service artifact")
+    return verify_release(component, {"version": version, "run_id": run_id,
+                                      "artifact_id": ids[0]}, commit, candidate=True)
+
+
+def latest_release_tags(releases):
+    latest = {}
+    for release in releases:
+        component, _, version = release["tag_name"].partition("/")
+        if (component not in ROLES or not matches(VERSION, version) or len(version) > 40
+                or release.get("draft") is not False or release.get("prerelease") is not False
+                or not release.get("published_at")):
+            continue
+        number = tuple(map(int, version[1:].split(".")))
+        if component not in latest or number > latest[component][0]:
+            latest[component] = (number, release["tag_name"])
+    return [latest[component][1] for component in ROLES if component in latest]
+
+
+def candidate_policy_id():
+    root = Path(__file__).resolve().parents[2]
+    policy = hashlib.sha256()
+    for path in (CANDIDATE_WORKFLOW, "scripts/release/verify-bootstrap-set.py",
+                 "scripts/release/verify-image.sh"):
+        policy.update(hashlib.sha256((root / path).read_bytes()).digest())
+    return policy.hexdigest()
+
+
+def candidate_artifact_name(run, policy):
+    if not (valid_id(run.get("id")) and valid_id(run.get("run_attempt"))):
+        return None
+    return f"service-candidate-{run['id']}-{run['run_attempt']}-{policy}"
+
+
+def candidate_evidence_current(name, now):
+    # A name match alone is not evidence: other workflows can upload same-named artifacts.
+    records = api("actions/artifacts?name=" + quote(name, safe="") + "&per_page=20",
+                  "candidate evidence lookup")
+    for artifact in records["artifacts"]:
+        origin = artifact.get("workflow_run") or {}
+        if (artifact.get("name") != name or artifact.get("expired") is not False
+                or origin.get("repository_id") != REPO_ID
+                or origin.get("head_repository_id") != REPO_ID
+                or origin.get("head_branch") != "main" or not matches(SHA, origin.get("head_sha"))
+                or not valid_id(origin.get("id"))):
+            continue
+        try:
+            expiry = dt.datetime.fromisoformat(artifact["expires_at"].replace("Z", "+00:00"))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if expiry.tzinfo is None or expiry <= now + dt.timedelta(days=1):
+            continue
+        run = api(f"actions/runs/{origin['id']}", "candidate evidence producer")
+        if (run.get("id") == origin["id"] and run.get("path") == CANDIDATE_WORKFLOW
+                and run.get("head_branch") == "main" and run.get("head_sha") == origin.get("head_sha")
+                and (run.get("repository") or {}).get("id") == REPO_ID
+                and (run.get("head_repository") or {}).get("id") == REPO_ID
+                and run.get("status") == "completed" and run.get("conclusion") == "success"
+                and run.get("event") in CANDIDATE_EVENTS):
+            return True
+    return False
+
+
+def latest_release_runs(*, only_missing=False):
+    policy = candidate_policy_id() if only_missing else None
+    now = dt.datetime.now(dt.timezone.utc)
+    pages = decode(gh("api", "--hostname", "github.com", "--method", "GET",
+                      "--paginate", "--slurp", "repos/" + REPO + "/releases?per_page=100",
+                      purpose="published release search"))
+    selected = []
+    for tag in latest_release_tags(release for page in pages for release in page):
+        runs = api("actions/workflows/release.yml/runs?event=release&branch="
+                   + quote(tag, safe="") + "&per_page=1", "latest release run lookup")
+        for run in runs["workflow_runs"]:
+            if (run.get("head_branch") == tag and run.get("conclusion") == "success"
+                    and run.get("status") == "completed" and valid_id(run.get("id"))):
+                name = candidate_artifact_name(run, policy)
+                if not only_missing or not name or not candidate_evidence_current(name, now):
+                    selected.append(run["id"])
+    return selected
+
+
+def verify_release(component, approved, commit, *, candidate=False):
     version = approved["version"]
     tag = f"{component}/{version}"
     run_id, artifact_id = approved["run_id"], approved["artifact_id"]
     verify_tag(tag, commit)
     run = api(f"actions/runs/{run_id}", "release-run check")
-    require(run.get("id") == run_id and run.get("head_sha") == commit
+    require(run.get("id") == run_id and run.get("head_sha") == commit and run.get("head_branch") == tag
             and run.get("event") == "release" and run.get("path") == WORKFLOW
             and run.get("status") == "completed" and run.get("conclusion") == "success"
             and (run.get("repository") or {}).get("id") == REPO_ID
@@ -176,14 +273,16 @@ def verify_release(component, approved, commit):
             plain = member.read(PLAINTEXT_LIMIT + 1)
     require(len(plain) <= PLAINTEXT_LIMIT, "release record too large: " + tag)
     record = decode(plain)
+    require(isinstance(record, dict) and matches(DIGEST, record.get("digest")), "invalid record digest")
     expected = {
         "component": component, "version": version, "commit": commit,
-        "image": f"ghcr.io/{REPO.lower()}-{component}", "digest": approved["digest"],
+        "image": f"ghcr.io/{REPO.lower()}-{component}",
+        "digest": record["digest"] if candidate else approved["digest"],
     }
     require(record == expected, "release record does not match its reviewed pin: " + tag)
 
     gh("attestation", "verify", f"oci://{record['image']}@{record['digest']}",
-       "--repo", REPO.lower(), "--signer-workflow", REPO.lower() + "/" + WORKFLOW,
+       "--repo", REPO, "--signer-workflow", REPO + "/" + WORKFLOW,
        "--deny-self-hosted-runners", "--source-digest", commit,
        "--source-ref", "refs/tags/" + tag, purpose="OCI provenance check for " + tag)
     return {
@@ -194,9 +293,31 @@ def verify_release(component, approved, commit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reviewed_policy", help="Trusted local policy file, regular and mode 0600")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("reviewed_policy", nargs="?", help="Trusted local policy file, regular and mode 0600")
+    source.add_argument("--service-run", type=int, help="Verify one candidate without granting apply rights")
+    source.add_argument("--latest-runs", action="store_true", help="Select successful latest stable service release runs")
+    source.add_argument("--scheduled-runs", action="store_true", help="Select latest stable runs missing current evidence")
+    source.add_argument("--candidate-artifact-name", type=int, help="Name evidence for this release attempt and verifier policy")
     args = parser.parse_args()
     try:
+        if args.latest_runs or args.scheduled_runs:
+            print(json.dumps(latest_release_runs(only_missing=args.scheduled_runs), separators=(",", ":")))
+            return 0
+        if args.candidate_artifact_name is not None:
+            run_id = args.candidate_artifact_name
+            require(valid_id(run_id), "invalid run ID")
+            run = api(f"actions/runs/{run_id}", "release attempt lookup")
+            name = candidate_artifact_name(run, candidate_policy_id())
+            require(name and run.get("id") == run_id and run.get("status") == "completed"
+                    and run.get("conclusion") == "success", "release attempt is not successful")
+            print(name)
+            return 0
+        if args.service_run is not None:
+            record = service_candidate(args.service_run)
+            print(json.dumps({"schema": 1, "kind": "service-release-candidate", "repository": REPO,
+                              "record": record, "apply_authorized": False}))
+            return 0
         reviewed = checked_policy(args.reviewed_policy)
         verify_main(reviewed["commit"])
         records = [

@@ -17,6 +17,8 @@
     <properties>
         <java.version>25</java.version>
         <spring-cloud.version>2026.0.0</spring-cloud.version>
+        <!-- Keep the embedded Tomcat family aligned until the Spring Boot BOM includes this security update. -->
+        <tomcat.version>11.0.30</tomcat.version>
         <jacoco.version>0.8.16</jacoco.version>
     </properties>
 
