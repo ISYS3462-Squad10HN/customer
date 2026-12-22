@@ -49,8 +49,14 @@ class StripePaymentAdapterTest {
             var route = method + " " + path;
             var query = exchange.getRequestURI().getQuery();
             // A later page of a Stripe list is the same route with a cursor.
-            var nextPage = query != null && query.contains("starting_after") ? replies.get(route + "?next") : null;
-            var reply = nextPage != null ? nextPage : replies.getOrDefault(route, new String[] {"404", "{}"});
+            var nextPage =
+                query != null && query.contains("starting_after")
+                    ? replies.get(route + "?next")
+                    : null;
+            var reply =
+                nextPage != null
+                    ? nextPage
+                    : replies.getOrDefault(route, new String[] {"404", "{}"});
             var bytes = reply[1].getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(Integer.parseInt(reply[0]), bytes.length);
@@ -107,6 +113,42 @@ class StripePaymentAdapterTest {
         .filter(c -> c.method().equals(method) && c.path().equals(path))
         .reduce((a, b) -> b)
         .orElseThrow(() -> new AssertionError(method + " " + path + " not called: " + calls));
+  }
+
+  private String refundPage(String id, String status, boolean more) {
+    return """
+        {"object":"list","has_more":%s,"data":[{"id":"%s","object":"refund","status":"%s",
+        "amount":25950,"currency":"usd","payment_intent":"pi_ok","metadata":{"actionId":"%s"}}]}
+        """
+        .formatted(more, id, status, attempt);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"failed,succeeded", "succeeded,failed"})
+  void conflictingRefundsStayPendingInEitherOrder(String first, String second) {
+    reply("GET /v1/refunds", 200, refundPage("re_1", first, true));
+    reply("GET /v1/refunds?next", 200, refundPage("re_2", second, false));
+    assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void anEarlyMatchRequiresProofThatPaginationEnded() {
+    reply("GET /v1/refunds", 200, refundPage("re_1", "succeeded", true));
+    reply("GET /v1/refunds?next", 200, "{\"object\":\"list\",\"data\":[]}");
+    assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    reply("GET /v1/refunds?next", 200, "{\"object\":\"list\",\"has_more\":false,\"data\":[]}");
+    assertThat(adapter.lookupRefund(attempt, "pi_ok").orElseThrow().reference()).isEqualTo("re_1");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void anEarlyMatchCannotHideAnUnavailableRefundPage() {
+    reply("GET /v1/refunds", 200, refundPage("re_1", "succeeded", true));
+    reply("GET /v1/refunds?next", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThatThrownBy(() -> adapter.lookupRefund(attempt, "pi_ok"))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
   }
 
   @Test
