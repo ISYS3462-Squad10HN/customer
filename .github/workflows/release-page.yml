@@ -69,11 +69,10 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Download the release record from that run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
         with:
           github-token: ${{ github.token }}
           run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
-          pattern: release-${{ steps.run.outputs.component }}
+          name: release-${{ steps.run.outputs.component }}
           path: release-record
       - name: Add the change list and the published image to the release page
         env:

@@ -169,7 +169,7 @@ test('a marked block is appended once and replaced in place', () => {
   assert.ok(inline.startsWith('See <!-- release-notes:artifact --> inside a sentence.\n\n'));
   assert.ok(inline.endsWith(block('artifact', 'new') + '\n'));
   const crlf = mergeBlock('Intro\r\n' + block('artifact', 'old').replaceAll('\n', '\r\n') + '\r\nOutro', 'artifact', 'new');
-  assert.equal(crlf, 'Intro\r\n' + block('artifact', 'new') + '\nOutro');
+  assert.equal(crlf, 'Intro\r\n' + block('artifact', 'new') + '\r\nOutro');
   assert.equal(hasBlock('x\n<!-- release-notes:changes -->\n', 'changes'), true);
   assert.equal(hasBlock('x <!-- release-notes:changes -->', 'changes'), false);
   // A trailing space, which the page does not display, must not hide a marker and leave its stale block behind.
@@ -705,6 +705,52 @@ test('the release page is updated only after a successful run with an attestatio
   assert.throws(() => document({ ...context, options: { record: join(repo.root, 'missing.json'), run: '1' }, api }), /missing or is not valid JSON/);
   assert.throws(() => document({ ...context, options: { record, run: 'abc' }, api }), /numeric release run ID/);
   assert.throws(() => document({ ...context, options: { record }, api }), /Pass --record component-release\.json and --run RUN_ID/);
+});
+
+test('document rejects malformed original markers before any write, even for a rewrite', (t) => {
+  const repo = clone(t);
+  const record = recordFor(repo, repo.second);
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work };
+  const a = '<!-- release-notes:artifact -->', z = '<!-- /release-notes:artifact -->';
+  const c = '<!-- release-notes:changes -->', x = '<!-- /release-notes:changes -->';
+  for (const lines of [[z], [x, c, x], [a], [a, a, z], [a, a, z, z], [c, c, x, x], [a, c, x, z],
+    [c, a, z, x], [a, c, z, x], [c, z], [a, z, z], [a, z, a, z], [c, x, c, x]]) {
+    for (const rewrite of [false, true]) {
+      const { api, calls, releases } = fakeApi({}, repo.second);
+      releases[context.tag].body = lines.join('\r\n');
+      assert.throws(() => document({ ...context, options: { record, run: '1', 'with-changes': true, rewrite }, api }),
+        /release body/, lines.join(' '));
+      assert.deepEqual(calls, { edits: [], uploads: [], tags: [], drafts: [] });
+    }
+  }
+});
+
+test('the first release edit and rerun preserve the original Markdown bytes', (t) => {
+  const repo = clone(t);
+  const record = recordFor(repo, repo.second);
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work };
+  const examples = [
+    ['    code sample\r\n\r\nLine with a hard break  ', '\n\n'],
+    ['\t \r\n\r\n\r\n', ''],
+    ['\n\nText  \n\n\n', ''],
+    ['Preserve this line break  \r\n', '\n'],
+  ];
+  for (const [original, separator] of examples) {
+    for (const withChanges of [false, true]) {
+      const { api, calls, releases } = fakeApi({}, repo.second);
+      const options = { record, run: '1', 'with-changes': withChanges };
+      releases[context.tag].body = original;
+      document({ ...context, options, api });
+      const first = calls.edits[0].body;
+      const from = withChanges ? first.indexOf('<!-- /release-notes:changes -->') + '<!-- /release-notes:changes -->\n\n'.length : 0;
+      const to = first.indexOf('<!-- release-notes:artifact -->');
+      assert.equal(first.slice(from, to), original + separator);
+      releases[context.tag].body = first;
+      document({ ...context, options, api });
+      assert.deepEqual(calls.edits, [{ id: 7, body: first }, { id: 7, body: first }]);
+      assert.equal(calls.uploads.length, 2);
+    }
+  }
 });
 
 test('a second run keeps the one change list', (t) => {

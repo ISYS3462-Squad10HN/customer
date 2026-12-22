@@ -18,7 +18,6 @@ export const requiredJobs = [
   'Publish and attest the verified component image',
 ];
 const commands = ['changes', 'draft', 'document', 'changelog'];
-const blocks = ['changes', 'artifact'];
 const RELEASE_WORKFLOW = '.github/workflows/release.yml';
 const flags = ['dry-run', 'rewrite', 'with-changes'];
 const valued = ['tag', 'base', 'sha', 'record', 'run'];
@@ -117,14 +116,25 @@ function marker(text) {
   return new RegExp(`^${text}[ \\t]*\\r?$`, 'm');
 }
 
-function findBlock(body, name) {
-  const start = marker(open(name)).exec(body);
-  if (!start) return null;
-  const end = marker(close(name)).exec(body.slice(start.index + start[0].length));
-  if (!end) throw new Error(`The release body has an unclosed ${name} block.`);
-  const found = { from: start.index, to: start.index + start[0].length + end.index + end[0].length };
-  if (marker(open(name)).test(body.slice(found.to))) throw new Error(`The release body has more than one ${name} block.`);
-  return found;
+function blockRanges(body) {
+  const ranges = new Map();
+  let active;
+  // Leave the closing line's original newline (including CRLF) outside the replaced range.
+  const tokens = /^<!-- (\/?)release-notes:(changes|artifact) -->[ \t]*(?=\r?$)/gm;
+  for (const token of body.matchAll(tokens)) {
+    const [, closing, name] = token;
+    if (!closing) {
+      if (active) throw new Error(`The release body has a nested ${name} marker inside the ${active.name} block.`);
+      if (ranges.has(name)) throw new Error(`The release body has more than one ${name} block.`);
+      active = { name, from: token.index };
+    } else {
+      if (!active || active.name !== name) throw new Error(`The release body has an unexpected closing ${name} marker.`);
+      ranges.set(name, { from: active.from, to: token.index + token[0].length });
+      active = undefined;
+    }
+  }
+  if (active) throw new Error(`The release body has an unclosed ${active.name} block.`);
+  return ranges;
 }
 
 export function hasBlock(body, name) {
@@ -133,14 +143,17 @@ export function hasBlock(body, name) {
 
 /** An unclosed marker would hide everything after it on the page, so refuse to write such a body. */
 export function checkMarkers(body) {
-  for (const name of blocks) findBlock(body, name);
+  blockRanges(body);
   return body;
 }
 
 /** Replace a marked block in place, or append it. Text outside the block is left alone. */
 export function mergeBlock(body, name, content) {
-  const found = findBlock(body, name);
-  if (!found) return (body.trim() ? `${body.trim()}\n\n` : '') + block(name, content) + '\n';
+  const found = blockRanges(body).get(name);
+  if (!found) {
+    const separator = !body || /(?:\r?\n){2}$/.test(body) ? '' : body.endsWith('\n') ? '\n' : '\n\n';
+    return body + separator + block(name, content) + '\n';
+  }
   return body.slice(0, found.from) + block(name, content) + body.slice(found.to);
 }
 
@@ -476,7 +489,8 @@ export function document({ repo, component, version, tag, options = {}, cwd, api
     repository: repo, image: record.image, digest: record.digest, tag, commit, run: options.run,
   });
   const release = api.release(tag);
-  let body = options.rewrite ? '' : release.body || '';
+  const original = checkMarkers(release.body || '');
+  let body = options.rewrite ? '' : original;
   if (options['with-changes'] && !hasBlock(body, 'changes')) {
     const missing = missingTags(component, cwd, api);
     if (missing.length) throw new Error(`This clone is missing ${missing.join(', ')}. Run git fetch origin --tags first.`);
