@@ -38,9 +38,13 @@ public final class JdbcEventFavouriteStore implements Store {
     var existing =
         sql.sql(
                 """
-                SELECT favourite_id, favourited_at, active FROM regional_event_favourite
-                WHERE customer_id = :customerId AND event_id = :eventId
+                SELECT f.favourite_id, f.favourited_at, f.active, j.published_at
+                FROM regional_event_favourite f
+                LEFT JOIN regional_event_suggestion_job j ON j.favourite_id = f.favourite_id
+                  AND NOT f.planning_pending AND j.status = 'SENT' AND j.schedule_version = :version
+                WHERE f.customer_id = :customerId AND f.event_id = :eventId
                 """)
+            .param("version", event.scheduleVersion())
             .param("customerId", customerId)
             .param("eventId", event.id())
             .query(
@@ -48,11 +52,16 @@ public final class JdbcEventFavouriteStore implements Store {
                     new SavedFavourite(
                         row.getObject("favourite_id", UUID.class),
                         row.getObject("favourited_at", OffsetDateTime.class).toInstant(),
-                        row.getBoolean("active")))
+                        row.getBoolean("active"),
+                        row.getObject("published_at", OffsetDateTime.class)))
             .optional();
     if (existing.isPresent() && existing.get().active()) {
       var favourite = existing.get();
-      return new Favourite(favourite.id(), event, favourite.favouritedAt());
+      return new Favourite(
+          favourite.id(),
+          event,
+          favourite.favouritedAt(),
+          favourite.publishedAt() == null ? null : favourite.publishedAt().toInstant());
     }
 
     Instant activation = now.truncatedTo(ChronoUnit.MICROS);
@@ -158,6 +167,23 @@ public final class JdbcEventFavouriteStore implements Store {
         rows.subList(0, limit), new Cursor(last.favouritedAt(), last.id()).encode(customerId));
   }
 
+  /** Called only after the publisher acknowledges the correlation reserved for this job. */
+  public boolean confirmPublication(UUID correlationId, Instant publishedAt) {
+    return sql.sql(
+                """
+                UPDATE regional_event_suggestion_job j SET status = 'SENT', published_at = :sent
+                WHERE j.correlation_id = :correlation AND j.status = 'SCHEDULED' AND j.due_at <= :sent
+                  AND EXISTS (SELECT 1 FROM regional_event_favourite f
+                    JOIN regional_event e ON e.event_id = f.event_id
+                    WHERE f.favourite_id = j.favourite_id AND f.active AND NOT f.planning_pending
+                      AND e.deleted_at IS NULL AND e.schedule_version = j.schedule_version)
+                """)
+            .param("correlation", correlationId)
+            .param("sent", publishedAt.atOffset(ZoneOffset.UTC))
+            .update()
+        == 1;
+  }
+
   @Override
   public Optional<SuggestionRecipient> findCurrentSuggestion(UUID correlationId) {
     return sql.sql(
@@ -189,7 +215,8 @@ public final class JdbcEventFavouriteStore implements Store {
         .optional();
   }
 
-  private record SavedFavourite(UUID id, Instant favouritedAt, boolean active) {}
+  private record SavedFavourite(
+      UUID id, Instant favouritedAt, boolean active, OffsetDateTime publishedAt) {}
 
   private record Cursor(Instant favouritedAt, UUID id) {
     private String encode(UUID customerId) {
