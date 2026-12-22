@@ -264,6 +264,55 @@ test('a stalled request expires once and cannot replace a recovered search', asy
   }
 });
 
+test('accepts the gateway deadline error with its trace before the browser aborts, then retries', async () => {
+  vi.useFakeTimers();
+  try {
+    const request = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            setTimeout(
+              () =>
+                resolve(
+                  Response.json(
+                    {
+                      code: 'SEARCH_UNAVAILABLE',
+                      traceId: 'search-deadline-1',
+                    },
+                    { status: 503 },
+                  ),
+                ),
+              5000,
+            );
+          }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ items: [], nextCursor: null, hasMore: false }),
+      );
+    vi.stubGlobal('fetch', request);
+    const received = vi.fn();
+    const stop = watchProviderSearch('city=Tokyo', received);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(received).toHaveBeenCalledExactlyOnceWith({
+      kind: 'unavailable',
+      traceId: 'search-deadline-1',
+    });
+    stop();
+    const stopRetry = watchProviderSearch('city=Tokyo', received);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(received).toHaveBeenCalledTimes(2);
+    expect(received).toHaveBeenLastCalledWith({
+      kind: 'results',
+      providers: [],
+      nextCursor: null,
+    });
+    stopRetry();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test.each(['bad id', '', null])(
   'rejects a non-navigable provider ID %s',
   async (providerId) => {

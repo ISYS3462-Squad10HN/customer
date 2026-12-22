@@ -15,6 +15,13 @@ test('Home replaces the current stay before adding the Search history entry', ()
   ]);
 });
 
+test('Home shows both optional stay dates in day/month/year order', () => {
+  const markup = renderToStaticMarkup(
+    <DiscoveryHome href="/" navigate={vi.fn()} />,
+  );
+  expect(markup.match(/dd\/mm\/yyyy/g)).toHaveLength(2);
+});
+
 test('Home renders the submitted values from its history entry', () => {
   const markup = renderToStaticMarkup(
     <DiscoveryHome href={`/?${stay}`} navigate={vi.fn()} />,

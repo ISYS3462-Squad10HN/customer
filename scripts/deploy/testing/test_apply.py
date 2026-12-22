@@ -28,6 +28,9 @@ class DeploymentTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.state, self.journal = self.root / "active.json", self.root / "pending.json"
         self.previous = dict.fromkeys(deploy.PORTS, OLD)
+        fixture_patch = patch.object(deploy, "verify_testing_fixture")
+        self.fixture_probe = fixture_patch.start()
+        self.addCleanup(fixture_patch.stop)
         self.stack = Mock()
         self.stack.inspect.return_value = {"Image": OLD}
         self.config = {"services": {}}
@@ -218,6 +221,38 @@ class DeploymentTest(unittest.TestCase):
         with patch.object(deploy, "run"):
             with self.assertRaisesRegex(RuntimeError, "non-canonical archive tag"):
                 deploy.load_bundle(folder, {"inbox": str(self.root)}, B)
+
+    def test_browser_fixture_gate_requires_id_and_name(self):
+        good = {"providerName": "Tokyo Bay Hotel", "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}
+        for items, accepted in [([good], True), ([], False), ([good | {"providerId": "other"}], False)]:
+            with self.subTest(items=items):
+                response = io.BytesIO(json.dumps({"items": items}).encode())
+                response.status = 200
+                with patch.object(deploy.OPEN, "open", return_value=response) as request:
+                    if accepted:
+                        deploy.verify_testing_fixture_once()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "expected Tokyo Bay"):
+                            deploy.verify_testing_fixture_once()
+                    self.assertIn("127.0.0.1:3000/api/providers/search?", request.call_args.args[0])
+
+    def test_signed_zero_image_candidate_verifies_fixture_before_advancing(self):
+        self.candidate = {}
+        self.go()
+        self.fixture_probe.assert_called_once()
+        self.stack.use_images.assert_not_called()
+        self.assertEqual(json.loads(self.state.read_text())["revision"], B)
+
+    def test_fixture_failure_rolls_back_candidate_not_previous(self):
+        self.candidate = {"discovery-service": (self.root / "disk.tar.gz",
+                          "roomscanner/discovery-service:ci-" + B, NEW, B)}
+        with patch.object(deploy, "run", return_value=self.image_ok()), \
+             patch.object(deploy, "verify_testing_fixture", side_effect=RuntimeError("missing fixture")) as probe:
+            with self.assertRaisesRegex(RuntimeError, "missing fixture"):
+                self.go()
+        probe.assert_called_once()
+        self.assertEqual(json.loads(self.state.read_text())["revision"], A)
+        self.stack.use_images.assert_called_with(self.previous, ["discovery-service"])
 
     def test_search_gateway_404_explicitly_blocks_feature_acceptance(self):
         fake = urllib.error.HTTPError("http://localhost", 404, "not found", {}, io.BytesIO(b"{}"))

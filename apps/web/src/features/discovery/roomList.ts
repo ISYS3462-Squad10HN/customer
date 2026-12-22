@@ -341,7 +341,9 @@ export function roomCheckoutHref({
   providerId,
   roomId,
   criteria,
+  branchId,
 }: RoomSelection) {
+  if (branchId !== undefined && !roomResourceId.test(branchId)) return;
   const { checkInDate, checkOutDate, roomQuantity, adults, children } =
     criteria;
   if (
@@ -357,7 +359,28 @@ export function roomCheckoutHref({
   const params = stayParams(criteria);
   params.set('providerId', providerId);
   params.set('roomId', roomId);
+  if (branchId) params.set('branchId', branchId);
   return `/checkout?${params}`;
+}
+
+export function checkoutSelection(href: string) {
+  const params = new URL(href, 'https://roomscanner.invalid').searchParams;
+  if (['providerId', 'roomId'].some((key) => params.getAll(key).length !== 1))
+    return;
+  const providerId = params.get('providerId')!,
+    roomId = params.get('roomId')!;
+  if (!roomResourceId.test(providerId) || !roomResourceId.test(roomId)) return;
+  const branches = params.getAll('branchId');
+  if (
+    branches.length > 1 ||
+    (branches[0] !== undefined && !roomResourceId.test(branches[0]))
+  )
+    return;
+  const branchId = branches[0];
+  const criteria = parseRoomStay(params);
+  if (criteria && roomCheckoutHref({ providerId, roomId, criteria, branchId }))
+    return { providerId, roomId, criteria, branchId };
+  return undefined;
 }
 
 export function watchRoomSelection(

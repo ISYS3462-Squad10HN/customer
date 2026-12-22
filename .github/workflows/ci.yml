@@ -8,6 +8,10 @@ on:
       component:
         required: false
         type: string
+      testing_discovery_fixture:
+        description: Use the synthetic JP/KR catalogue only for Testing
+        type: boolean
+        default: false
       base_sha:
         type: string
         default: ''
@@ -52,6 +56,12 @@ jobs:
         with:
           node-version-file: apps/web/.node-version
           package-manager-cache: false
+      - name: Check Testing routing and deployment proofs
+        run: |
+          python3 -B scripts/ci/select_testing_base_test.py
+          python3 -B scripts/ci/test_select_testing_base.py
+          python3 -B scripts/release/test_testing_poll.py
+          python3 -B scripts/release/test_testing_signed_handoff.py -v
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs verification/discovery-latency.test.mjs
       - name: Verify VM release gates
@@ -288,11 +298,18 @@ jobs:
       - name: Write resolved dependency SBOM
         run: mvn --batch-mode --no-transfer-progress -f "$MODULE_PATH/pom.xml" org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
       - name: Build and export this module image
+        env:
+          TESTING_FIXTURE: ${{ inputs.testing_discovery_fixture || false }}
         run: |
           mkdir -p ci-images
           image="roomscanner/$MODULE:ci-$GITHUB_SHA"
-          docker build --file infra/docker/service.Dockerfile \
-            --build-arg "MODULE_PATH=$MODULE_PATH" --build-arg "ARTIFACT=$MODULE" \
+          args=(--file infra/docker/service.Dockerfile --build-arg "MODULE_PATH=$MODULE_PATH" --build-arg "ARTIFACT=$MODULE")
+          if [[ "$MODULE" == discovery-service && "$TESTING_FIXTURE" == true ]]; then
+            # Never export the fixture in a tagged component release.
+            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != release ]]
+            args=(--file infra/docker/discovery.fixture.Dockerfile --target testing)
+          fi
+          docker build "${args[@]}" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > "ci-images/$MODULE.tar.gz"
