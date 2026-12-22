@@ -658,4 +658,87 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     assertThat(expired.checkout(customer, key + "3", "/account/premium").paymentId())
         .isNotEqualTo(checkout.paymentId());
   }
+
+  private UUID pendingRefundAfterATimeout() {
+    UUID refund = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    outcomes.apply(booking, 1, "REJECTED", null, refund);
+    return refund;
+  }
+
+  @Test
+  void aRefundTimeoutStaysPendingAndIsNeverSentAgain() {
+    pendingRefundAfterATimeout();
+    settlement.resume();
+    settlement.resume();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_PENDING")
+        .containsEntry("refundedAmountMinor", 0L);
+    verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aVerifiedLookupCompletesAPendingRefundWithoutSendingAnother() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
+    settlement.reconcileRefunds();
+    settlement.reconcileRefunds();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUNDED")
+        .containsEntry("refundedAmountMinor", 11475L);
+    verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aFailedLookupMarksTheRefundFailedAndDoesNotRetryItAutomatically() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi"))
+        .thenReturn(Optional.of(new PaymentPort.Result("FAILED", null, "platform", "USD", 11475)));
+    settlement.reconcileRefunds();
+    settlement.resume();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_FAILED")
+        .containsEntry("refundedAmountMinor", 0L);
+    verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aMismatchedLookupLeavesTheRefundPendingForLaterVerification() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi"))
+        .thenReturn(Optional.of(new PaymentPort.Result("SUCCESS", "re", "platform", "USD", 999)));
+    settlement.reconcileRefunds();
+    verify(port).lookupRefund(refund, "pi");
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_PENDING")
+        .containsEntry("refundedAmountMinor", 0L);
+  }
+
+  @Test
+  void aStillPendingLookupChangesNothing() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi"))
+        .thenReturn(Optional.of(new PaymentPort.Result("PENDING", null, "platform", "USD", 11475)));
+    settlement.reconcileRefunds();
+    verify(port).lookupRefund(refund, "pi");
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_PENDING")
+        .containsEntry("refundedAmountMinor", 0L);
+  }
+
+  @Test
+  void aPaymentCanOnlyBeReadByItsOwnerAndAnUnknownIdLooksTheSame() {
+    for (var id : new UUID[] {payment, Ids.next()}) {
+      var asStranger = Ids.next();
+      assertThatThrownBy(() -> payments.read(asStranger, id))
+          .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+    }
+    assertThatThrownBy(() -> payments.read(customer, Ids.next()))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+    assertThat(payments.read(customer, payment)).doesNotContainKey("customerId");
+  }
 }
