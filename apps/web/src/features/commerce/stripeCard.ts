@@ -21,6 +21,7 @@ export async function mountCard(
     mode: 'payment',
     amount: amountMinor,
     currency: currency.toLowerCase(),
+    // StripePaymentAdapter must allow the same types, or Stripe refuses the token.
     allowedPaymentMethodTypes: ['card'],
   });
   const element = elements.create('payment');

@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 import type { Booking } from '../model/booking.types';
 import { TripGroupTabs } from './TripGroupTabs';
 import { TripList } from './TripList';
+import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
 import { finishPageFocus, nextTripsScope, TripsPage } from '../pages/TripsPage';
 import { createBookingService } from '../services/bookingService';
@@ -43,6 +44,26 @@ test('shows a rejected booking and pending refund independently', () => {
   // The full ID identifies the focus destination in the DOM, not visible text.
   expect(markup.replace(/<[^>]+>/g, '')).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
+});
+test.each([
+  ['REJECTED', 'FAILED', 'Booking not submitted'],
+  ['REJECTED', 'REFUNDED', 'Rejected by provider'],
+  ['REJECTED', 'REFUND_FAILED', 'Rejected by provider'],
+  ['RECONCILING_PAYMENT', 'PROCESSING', 'Checking payment outcome'],
+] as const)('%s with payment %s reads "%s"', (status, paymentStatus, label) => {
+  const booking: Booking = { ...order, status, paymentStatus };
+  for (const view of [
+    <TripList key="list" bookings={[booking]} onOpen={vi.fn()} />,
+    <BookingStates key="details" booking={booking} />,
+  ]) {
+    const markup = renderToStaticMarkup(view);
+    for (const text of [
+      'Booking not submitted',
+      'Rejected by provider',
+      'Checking payment outcome',
+    ])
+      expect(markup.includes(text)).toBe(text === label);
+  }
 });
 test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)(
   'renders safe %s state',

@@ -230,7 +230,9 @@ public class BookingPaymentService {
               && capturedAt.isBefore(expiresAt)
               && (capturedAt.getNano() != 0
                   || capturedAt.getEpochSecond() < expiresAt.getEpochSecond());
-      if (capturedAt == null || capturedAt.isAfter(clock.instant()) || !onTime) {
+      // A time that has not happened yet proves nothing. Keep looking the same attempt up.
+      boolean unverified = capturedAt == null || capturedAt.isAfter(clock.instant());
+      if (unverified || !onTime) {
         // Retain evidence without requesting a reservation, a new charge or a refund.
         jdbc.update(
             """
@@ -240,7 +242,7 @@ public class BookingPaymentService {
             """,
             result.account(),
             result.reference(),
-            capturedAt == null || onTime ? null : Timestamp.from(capturedAt),
+            unverified ? null : Timestamp.from(capturedAt),
             paymentId);
         return;
       }

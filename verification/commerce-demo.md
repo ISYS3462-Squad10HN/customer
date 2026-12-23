@@ -107,7 +107,7 @@ Compose checks the Kafka certificate before starting the bootstrap job. Commerce
 3. Pay using the successful test option. Copy the CP order ID on the owned Trips detail. Simulate provider confirmation and reload. The same ID, hotel and payment state should remain visible. Submit cancellation, then check for a refund. The provider reservation ID is separate.
 4. Repeat with a lost payment response. Reload Trips. If the ledger lookup has not already recovered the payment, choose **Check payment in Checkout** and confirm the original test payment there. Return to the same CP order and simulate provider rejection. Check for one capture, one booking command and one refund. Unknown outcomes stay pending. Sign out and open the previous detail as Guest B to verify ownership checks.
 5. Open [Premium](http://localhost:3000/account/premium) with a Standard account for a purchase or a Premium account to inspect the existing expiry. Verify the active expiry, a single successful membership payment and no extra booking.
-6. To rehearse a market outage set `$env:FIXTURE_OUTAGE_MARKET='JP-TYO'` and run `docker @dc up -d --no-deps discovery-service`. Check Tokyo search and room detail, then Seoul. Clear the override with `Remove-Item Env:FIXTURE_OUTAGE_MARKET` and repeat the command to restore Tokyo.
+6. To rehearse a market outage set `$env:FIXTURE_OUTAGE_MARKET='JP-TYO'` and run `docker @dc up -d --no-deps discovery-service`. Wait until Seoul search returns results; the fixture must register again first. Check Tokyo search and room detail, then Seoul room detail. Clear the override with `Remove-Item Env:FIXTURE_OUTAGE_MARKET` and repeat the command and the wait to restore Tokyo.
 
 ## Repeatable checks
 
