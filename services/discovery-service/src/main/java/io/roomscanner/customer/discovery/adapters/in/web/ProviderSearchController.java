@@ -20,10 +20,12 @@ import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -38,18 +40,32 @@ class ProviderSearchController {
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
   private final AsyncTaskExecutor executor;
   private final boolean kafkaExactEnabled;
+  private final AsyncTaskExecutor kafkaExactExecutor;
+
+  @Bean(name = "discoveryKafkaExactExecutor", defaultCandidate = false)
+  static ThreadPoolTaskExecutor discoveryKafkaExactExecutor() {
+    var pool = new ThreadPoolTaskExecutor();
+    // Do not queue behind the Kafka retry budget or consume shared request workers.
+    pool.setCorePoolSize(4);
+    pool.setMaxPoolSize(4);
+    pool.setQueueCapacity(0);
+    pool.setThreadNamePrefix("discovery-kafka-exact-");
+    return pool;
+  }
 
   ProviderSearchController(
       ObjectProvider<Catalogue> catalogue,
       ObjectProvider<SharedCatalogue.Gateway> partner,
       ObjectProvider<SearchProviders.FullText> fullText,
       @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor,
+      @Qualifier("discoveryKafkaExactExecutor") AsyncTaskExecutor kafkaExactExecutor,
       @Value("${discovery.catalogue.enabled:false}") boolean kafkaExactEnabled) {
     this.kafkaExactEnabled = kafkaExactEnabled;
     this.partner = partner;
     this.fullText = fullText;
     this.catalogue = catalogue;
     this.executor = executor;
+    this.kafkaExactExecutor = kafkaExactExecutor;
   }
 
   @GetMapping("/providers/search")
@@ -64,14 +80,15 @@ class ProviderSearchController {
     var response = new DeferredResult<ResponseEntity<?>>(kafkaExact ? 9000L : 2000L);
     try {
       var work =
-          executor.submit(
-              () -> {
-                try {
-                  response.setResult(searchWithinBudget(params));
-                } catch (Exception failure) {
-                  response.setErrorResult(failure);
-                }
-              });
+          (kafkaExact ? kafkaExactExecutor : executor)
+              .submit(
+                  () -> {
+                    try {
+                      response.setResult(searchWithinBudget(params));
+                    } catch (Exception failure) {
+                      response.setErrorResult(failure);
+                    }
+                  });
       response.onTimeout(
           () -> {
             // Commit the typed timeout before interrupting a possibly slow source.
