@@ -350,4 +350,57 @@ class SearchExchangeTest {
         .isInstanceOf(TimeoutException.class);
     verify(kafka).send(any(ProducerRecord.class));
   }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  @SuppressWarnings("unchecked")
+  void timeoutClosesSendsUntilPollRecoversWithoutAnotherRebalance(boolean position)
+      throws Exception {
+    var now = new java.util.concurrent.atomic.AtomicLong();
+    var gate = new ReplyAssignment(now::get);
+    var tp = new org.apache.kafka.common.TopicPartition(SearchExchange.REPLY, 0);
+    var consumer = mock(org.apache.kafka.clients.consumer.Consumer.class);
+    var partitions = java.util.Set.of(tp);
+    when(consumer.assignment()).thenReturn(partitions);
+    var info = java.util.List.of(mock(org.apache.kafka.common.PartitionInfo.class));
+    var duration = java.time.Duration.ofSeconds(2);
+    var timeout = new org.apache.kafka.common.errors.TimeoutException("transient");
+    when(consumer.partitionsFor(tp.topic(), duration)).thenReturn(info);
+    gate.onPartitionsAssigned(consumer, partitions);
+    assertThat(gate.ready(tp.topic())).isTrue();
+    if (position)
+      when(consumer.position(tp, duration)).thenThrow(timeout).thenThrow(timeout).thenReturn(1L);
+    else
+      when(consumer.partitionsFor(tp.topic(), duration))
+          .thenThrow(timeout)
+          .thenThrow(timeout)
+          .thenReturn(info);
+    gate.onPartitionsAssigned(consumer, partitions);
+    KafkaTemplate<String, byte[]> transport = mock(KafkaTemplate.class);
+    var exchange = new SearchExchange(transport, gate);
+    gate.setupThreadState(consumer);
+    assertThatThrownBy(() -> exchange.request(new byte[0])).isInstanceOf(TimeoutException.class);
+    now.set(1_000_000_000L);
+    gate.setupThreadState(consumer);
+    assertThat(gate.ready(tp.topic())).isFalse();
+    verifyNoInteractions(transport);
+    now.set(2_000_000_000L);
+    gate.setupThreadState(consumer);
+    when(transport.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            invocation -> {
+              ProducerRecord<String, byte[]> record = invocation.getArgument(0);
+              exchange.receive(gate.intercept(reply(record.key(), "ok"), consumer));
+              return CompletableFuture.completedFuture(null);
+            });
+    assertThat(exchange.request(new byte[0])).isEqualTo("ok".getBytes(UTF_8));
+    when(consumer.position(tp, duration)).thenThrow(timeout);
+    gate.onPartitionsAssigned(consumer, partitions);
+    gate.onPartitionsLost(consumer, partitions);
+    now.set(3_000_000_000L);
+    clearInvocations(consumer);
+    gate.setupThreadState(consumer);
+    verifyNoInteractions(consumer);
+    assertThat(gate.ready(tp.topic())).isFalse();
+  }
 }

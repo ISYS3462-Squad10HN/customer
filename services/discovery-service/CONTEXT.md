@@ -99,3 +99,11 @@ the registry, provider and room reads for an interactive request. The PMS contra
 stopping early. Overload and incomplete replies do not select a fixture or another owner.
 Turn off browser sends first, drain in-flight calls, then disable the corresponding service flag.
 A gated integration test does not prove the live ACLs, VM routing, rate limits or partner latency.
+
+### Reply assignment recovery
+
+If position or partition metadata times out during assignment, Discovery refuses sends.
+The listener retries the full check on its consumer thread before a subsequent poll,
+at most once a second, even without traffic. Revocation, loss and shutdown cancel the
+retry. A split topic stays unavailable until a complete assignment is verified.
+This does not replace the two-replica broker rehearsal under #113.
