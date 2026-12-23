@@ -117,6 +117,9 @@ class CommerceModeIsolationTest {
         draining
             .getBean(io.roomscanner.customer.commerce.application.BookingPaymentService.class)
             .reconcileStale();
+        // Before any retry by the customer. The background job may have claimed the payment first.
+        verify(stripe, timeout(5000).atLeastOnce())
+            .lookup(eq(UUID.fromString(payment)), eq("pi_held"));
         send(
             draining,
             UUID.randomUUID(),
