@@ -1,4 +1,6 @@
 import type { RoomSelection } from '../discovery/roomList';
+import { portalSession } from '../sign-in/session';
+import { portalKeeper, portalRequest } from '../sign-in/sessionKeeper';
 
 export class CheckoutError extends Error {
   constructor(
@@ -19,23 +21,43 @@ export async function api<T>(
 ): Promise<T> {
   let response: Response;
   try {
-    response = await fetch('/api/' + path, {
-      method: body === undefined ? 'GET' : 'POST',
-      redirect: 'error',
-      credentials: 'same-origin',
-      cache: 'no-store',
+    response = await portalRequest('/api/' + path, {
       signal,
+      method: body === undefined ? 'GET' : 'POST',
       headers: {
-        Accept: 'application/json',
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
         ...(key && { 'Idempotency-Key': key }),
         ...(reprice && { 'X-Demo-Reprice': 'true' }),
       },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
-  } catch {
+  } catch (error) {
+    if (signal.aborted || (error as Error)?.name === 'AbortError') throw error;
     throw new Error('Connection interrupted. Check your connection and retry.');
   }
+  // Recheck the session after a refused write. Only the customer can retry it.
+  if (
+    response.status === 401 &&
+    body !== undefined &&
+    portalSession.getSessionKey()
+  ) {
+    const result = await portalKeeper.refresh();
+    signal.throwIfAborted();
+    if (result !== 'ended')
+      throw new CheckoutError(
+        401,
+        'UNAUTHORIZED',
+        result === 'refreshed'
+          ? 'Your session was renewed. Check the original attempt before trying again.'
+          : 'We couldn’t check your session. Check your connection and try again.',
+      );
+  }
+  if (response.status === 401)
+    throw new CheckoutError(
+      401,
+      'UNAUTHORIZED',
+      'Your session ended. Sign in again.',
+    );
   signal.throwIfAborted();
   const data = await response.json().catch(() => null);
   signal.throwIfAborted();

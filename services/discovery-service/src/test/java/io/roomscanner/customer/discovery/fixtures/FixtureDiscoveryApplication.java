@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -151,10 +152,20 @@ public class FixtureDiscoveryApplication {
   }
 
   public static Page findExact(Query query) throws TimeoutException {
+    return find(query, FixtureDiscoveryApplication::matchingProviders);
+  }
+
+  /** The contract's older search without a match mode: one matching criterion is enough. */
+  static Page findAny(Query query) {
+    return find(query, FixtureDiscoveryApplication::providersWithAnyCriterion);
+  }
+
+  private static Page find(
+      Query query, BiFunction<Query, FixtureMarkets, List<Match>> matchingProviders) {
     var market = FixtureMarkets.resolve(query);
     var matching =
         withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
-            ? matchingProviders(query, market)
+            ? matchingProviders.apply(query, market)
             : List.<Match>of();
 
     // Fixture-only cursors identify the preceding page boundary under the same criteria.
@@ -324,6 +335,44 @@ public class FixtureDiscoveryApplication {
 
   private static String providerId(String key) {
     return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
+  }
+
+  private static List<Match> providersWithAnyCriterion(Query query, FixtureMarkets market) {
+    var stayOnly =
+        new Query(
+            query.city(),
+            query.country(),
+            query.cityCode(),
+            null,
+            Set.of(),
+            Set.of(),
+            Set.of(),
+            query.limit(),
+            query.stay(),
+            null);
+    return matchingProviders(stayOnly, market).stream()
+        .filter(match -> meetsAnyCriterion(query, match))
+        .toList();
+  }
+
+  private static boolean meetsAnyCriterion(Query query, Match match) {
+    boolean hasTerm = query.providerName() != null && !query.providerName().isBlank();
+    if (!hasTerm
+        && query.categories().isEmpty()
+        && query.roomTypes().isEmpty()
+        && query.amenities().isEmpty()) return true;
+    return query.categories().contains(match.category())
+        || query.roomTypes().stream().anyMatch(match.roomTypes()::contains)
+        || query.amenities().stream().anyMatch(match.amenities()::contains)
+        || (hasTerm && describes(match, query.providerName()));
+  }
+
+  /** The contract only calls this term broad. Here any of its words may match any listed text. */
+  private static boolean describes(Match match, String term) {
+    var listed =
+        (match.name() + " " + match.category() + match.roomTypes() + match.amenities())
+            .toLowerCase(Locale.ROOT);
+    return Stream.of(term.toLowerCase(Locale.ROOT).split("\\s+")).anyMatch(listed::contains);
   }
 
   private static List<Match> matchingProviders(Query query, FixtureMarkets market) {

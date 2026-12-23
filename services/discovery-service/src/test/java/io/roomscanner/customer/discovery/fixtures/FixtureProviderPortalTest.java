@@ -19,6 +19,8 @@ class FixtureProviderPortalTest {
   private static final String ROOMS_REPLY = "rs.pp.cp.provider-rooms.reply";
   private static final String TOKYO =
       "\"matchMode\":\"EXACT\",\"city\":\"Tokyo\",\"country\":\"JP\",\"cityCode\":\"JP-TYO\"";
+  private static final String LEGACY =
+      "\"city\":\"Tokyo\",\"country\":\"JP\",\"cityCode\":\"JP-TYO\"";
   private static final JsonMapper JSON = new JsonMapper();
   private final String id = UUID.randomUUID().toString();
   private final FixtureProviderPortal portal =
@@ -61,6 +63,65 @@ class FixtureProviderPortalTest {
     assertFailure(
         body(answer(SEARCH, SEARCH_REPLY, "{" + market + ",\"limit\":10}")),
         "ERR_INVALID_LOCATION");
+  }
+
+  @Test
+  void aRequestWithoutAModeGetsTheOlderOrMatchingAndNoEcho() {
+    // The contract's homestayWithWifi example. No Tokyo provider meets every criterion at once.
+    var criteria =
+        """
+        ,"q":"Single Bed Free WiFi Homestay","roomTypes":["SINGLE_TWIN_BED"],
+        "categories":["HOMESTAY"],"amenities":["FREE_WIFI"],"checkInDate":"2027-01-12",
+        "checkOutDate":"2027-01-15","roomQuantity":1,"adults":2,"children":0,"cursor":null}""";
+    var exact = body(answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"limit\":10" + criteria));
+    assertThat(exact.path("items").isEmpty()).isTrue();
+
+    var first = body(answer(SEARCH, SEARCH_REPLY, "{" + LEGACY + ",\"limit\":5" + criteria));
+    assertThat(first.has("matchMode")).isFalse();
+    assertThat(first.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(first.path("items").size()).isEqualTo(5);
+    assertThat(first.path("hasMore").asBoolean()).isTrue();
+    var next = criteria.replace("\"cursor\":null", "\"cursor\":" + first.get("nextCursor"));
+    var second = body(answer(SEARCH, SEARCH_REPLY, "{" + LEGACY + ",\"limit\":5" + next));
+    assertThat(second.path("items").isEmpty()).isFalse();
+    assertThat(second.path("items").get(0)).isNotIn(first.path("items").valueStream().toList());
+  }
+
+  @Test
+  void anyOneCriterionIsEnoughWithoutAMode() {
+    assertThat(legacyNames(""))
+        .contains("Tokyo Aoyama House", "Tokyo Bay Hotel", "Tokyo Kumo House");
+    assertThat(legacyNames(",\"categories\":[\"HOMESTAY\"]"))
+        .contains("Tokyo Kumo House")
+        .doesNotContain("Tokyo Bay Hotel");
+    assertThat(legacyNames(",\"categories\":[\"HOMESTAY\"],\"roomTypes\":[\"BUNK_BED\"]"))
+        .contains("Tokyo Kumo House", "Tokyo Aoyama House")
+        .doesNotContain("Tokyo Bay Hotel");
+    assertThat(legacyNames(",\"q\":\"kitchen\""))
+        .contains("Tokyo Bay Hotel")
+        .doesNotContain("Tokyo Aoyama House");
+    assertThat(legacyNames(",\"q\":\"nothing-like-this\"")).isEmpty();
+  }
+
+  @Test
+  void failuresWithoutAModeCarryNoEcho() {
+    var cursor = answer(SEARCH, SEARCH_REPLY, "{" + LEGACY + ",\"cursor\":\"old\",\"limit\":10}");
+    var market = LEGACY.replace("\"JP\"", "\"KR\"");
+    var location = answer(SEARCH, SEARCH_REPLY, "{" + market + ",\"limit\":10}");
+    assertThat(body(cursor).path("error").path("errorCode").asString())
+        .isEqualTo("ERR_INVALID_CURSOR");
+    assertThat(body(location).path("error").path("errorCode").asString())
+        .isEqualTo("ERR_INVALID_LOCATION");
+    assertThat(body(cursor).has("matchMode") || body(location).has("matchMode")).isFalse();
+  }
+
+  private java.util.List<String> legacyNames(String criteria) {
+    var reply = answer(SEARCH, SEARCH_REPLY, "{" + LEGACY + criteria + ",\"limit\":50}");
+    return body(reply)
+        .path("items")
+        .valueStream()
+        .map(item -> item.path("providerName").asString())
+        .toList();
   }
 
   @Test

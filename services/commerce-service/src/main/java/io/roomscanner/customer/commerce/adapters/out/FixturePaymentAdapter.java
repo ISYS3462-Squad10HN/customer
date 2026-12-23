@@ -1,9 +1,13 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
-import io.roomscanner.customer.commerce.application.PaymentPort;
+import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,16 +18,28 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Profile("commerce-demo")
-public class FixturePaymentAdapter implements PaymentPort {
+public class FixturePaymentAdapter implements DemoPaymentProcessor {
   private final JdbcTemplate db;
+  private final Clock clock;
 
-  public FixturePaymentAdapter(JdbcTemplate db) {
+  public FixturePaymentAdapter(JdbcTemplate db, Clock clock) {
     this.db = db;
+    this.clock = clock;
   }
 
   @Override
   public String account() {
     return "acct_roomscanner_fixture";
+  }
+
+  @Override
+  public boolean acceptsCardTokens() {
+    return false;
+  }
+
+  @Override
+  public Optional<String> nextActionSecret(UUID id, String reference) {
+    return Optional.empty();
   }
 
   @Override
@@ -52,12 +68,38 @@ public class FixturePaymentAdapter implements PaymentPort {
         : actual;
   }
 
-  public Result complete(UUID id, String currency, long amount, boolean startPremium) {
+  @Override
+  public Optional<Result> lookup(UUID id, String providerReference) {
+    return db
+        .query(
+            """
+        select reference,state,currency,amount_minor,captured_at from commerce_demo_processor
+        where id=? and reference=coalesce(?,reference)
+          and (operation='CAPTURE' or (operation='AUTHORIZE' and state='DECLINED'))
+        order by operation desc limit 1
+        """,
+            (row, n) ->
+                new Result(
+                    row.getString("state"),
+                    row.getString("reference"),
+                    account(),
+                    row.getString("currency"),
+                    row.getLong("amount_minor"),
+                    captureTime(row)),
+            id,
+            providerReference)
+        .stream()
+        .findFirst();
+  }
+
+  @Override
+  public Result complete(
+      UUID id, String reference, String currency, long amount, boolean startPremium) {
     if (startPremium) return capture(id, "demo_success", currency, amount);
     return db.query(
         """
         update commerce_demo_processor
-        set captured_at=case when state='PENDING' then clock_timestamp() else captured_at end,
+        set captured_at=case when state='PENDING' then ? else captured_at end,
           state='SUCCESS'
         where id=? and operation='CAPTURE' and state in ('PENDING','SUCCESS')
         returning reference, currency, amount_minor, captured_at
@@ -72,10 +114,18 @@ public class FixturePaymentAdapter implements PaymentPort {
                     rs.getLong(3),
                     captureTime(rs))
                 : new Result("PENDING", null, account(), currency, amount),
+        now(),
         id);
   }
 
+  // Commerce checks capture time against its own clock; a database clock can read ahead of it.
+  private Timestamp now() {
+    // PostgreSQL stores microseconds. Never let rounding persist a future instant.
+    return Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS));
+  }
+
   /** Return evidence from the original capture, not when its callback arrived. */
+  @Override
   public Instant capturedAt(UUID id, String reference) {
     return db.query(
         """
@@ -85,6 +135,26 @@ public class FixturePaymentAdapter implements PaymentPort {
         rs -> rs.next() ? captureTime(rs) : null,
         id,
         reference);
+  }
+
+  @Override
+  public Optional<Result> lookupRefund(UUID actionId, String original) {
+    return db
+        .query(
+            """
+        select state,reference,currency,amount_minor from commerce_demo_processor
+        where operation='REFUND' and id=? and original=?""",
+            (row, n) ->
+                new Result(
+                    row.getString(1),
+                    row.getString(2),
+                    account(),
+                    row.getString(3),
+                    row.getLong(4)),
+            actionId,
+            original)
+        .stream()
+        .findFirst();
   }
 
   private static Instant captureTime(ResultSet rs) throws SQLException {
@@ -116,7 +186,7 @@ public class FixturePaymentAdapter implements PaymentPort {
     db.update(
         """
     insert into commerce_demo_processor(id,operation,original,reference,currency,amount_minor,state,captured_at)
-    values(?,?,?,?,?,?,?,case when ?='CAPTURE' and ?='SUCCESS' then clock_timestamp() end)
+    values(?,?,?,?,?,?,?,case when ?='CAPTURE' and ?='SUCCESS' then ?::timestamptz end)
     on conflict(id,operation) do nothing""",
         id,
         operation,
@@ -126,7 +196,8 @@ public class FixturePaymentAdapter implements PaymentPort {
         amount,
         state,
         operation,
-        state);
+        state,
+        now());
     return db.queryForObject(
         """
     select * from commerce_demo_processor where id=? and operation=? and original is not distinct from ?""",

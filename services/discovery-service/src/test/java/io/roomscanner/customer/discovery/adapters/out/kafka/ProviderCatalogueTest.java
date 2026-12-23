@@ -107,4 +107,23 @@ class ProviderCatalogueTest {
                     .search(QUERY))
         .isInstanceOf(SourceUnavailable.class);
   }
+
+  @Test
+  void rankedModeRequiresItsOwnEchoEvenOnEmptyOrFailedPages() throws Exception {
+    var adapter =
+        new ProviderCatalogue(
+            bytes -> {
+              var wire = ProviderCatalogue.JSON.readTree(bytes);
+              assertThat(wire.get("q").asString()).isEqualTo(QUERY.providerName());
+              assertThat(wire.get("matchMode").asString()).isEqualTo("FULL_TEXT_V1");
+              return OK.replace("EXACT", "FULL_TEXT_V1")
+                  .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            });
+    assertThat(adapter.ranked(QUERY).matchMode()).isEqualTo("FULL_TEXT_V1");
+    assertThatThrownBy(
+            () ->
+                new ProviderCatalogue(b -> OK.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    .ranked(QUERY))
+        .isInstanceOf(SourceUnavailable.class);
+  }
 }

@@ -7,6 +7,12 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 import { EventDetailView, EventListView } from './EventFavouriteViews';
 import type { FavouriteWrite } from './EventFavouriteViews';
 
+const flyTo = vi.hoisted(() => vi.fn(() => true));
+vi.mock('../../shared/headless/motion', async (original) => ({
+  ...(await original<object>()),
+  flyTo,
+}));
+
 const event = {
   eventId: 'd2f438bd-b0ed-4a8f-bec0-2ac6e27d0003',
   name: 'Seoul Spring Festival',
@@ -46,8 +52,8 @@ test('lists visible events with direct links and hides the details of locked ent
 });
 
 test.each([
-  [true, 'No events saved yet.'],
-  [false, 'No regional events found.'],
+  [true, 'No events saved yet'],
+  [false, 'No regional events found'],
 ] as const)('shows the empty list for favourites=%s', (favourites, message) => {
   const markup = renderToStaticMarkup(
     <EventListView
@@ -228,4 +234,84 @@ test.each([
   expect(markup).toContain(message);
   expect(markup).not.toContain(event.name);
   expect(markup).not.toContain('Save to favourites');
+});
+
+test.each([
+  [true, 'href="/events"', 'Browse events'],
+  [false, 'href="/search"', 'Search stays'],
+] as const)(
+  'an empty list for favourites=%s offers one way forward',
+  (favourites, href, cta) => {
+    const markup = renderToStaticMarkup(
+      <EventListView
+        favourites={favourites}
+        links={links}
+        retry={vi.fn()}
+        state={{ status: 'ready', value: [] }}
+      />,
+    );
+    expect(markup).toContain('rs-state--empty');
+    expect(markup).toMatch(new RegExp(href + '[^>]*>' + cta));
+  },
+);
+
+test('loading lists and details show a shimmer skeleton', () => {
+  const list = renderToStaticMarkup(
+    <EventListView
+      favourites
+      links={links}
+      retry={vi.fn()}
+      state={{ status: 'loading' }}
+    />,
+  );
+  expect(list).toContain('rs-skeleton__line');
+  expect(list).toContain('aria-busy="true"');
+});
+
+test('saving flies to Favourites, removing does not, and the button keeps its width', () => {
+  flyTo.mockClear();
+  const view = mountView();
+  const render = (isFavorite: boolean) =>
+    view.render(
+      <EventDetailView
+        state={{ status: 'ready', value: { event, isFavorite } }}
+        write="idle"
+        links={links}
+        retry={vi.fn()}
+        onChangeFavourite={vi.fn()}
+      />,
+    );
+  render(false);
+  expect(
+    document.querySelector('[data-morph-alt]')?.getAttribute('data-morph-alt'),
+  ).toBe('Remove from favourites');
+  view.activate();
+  expect(flyTo).toHaveBeenCalledWith(
+    expect.any(HTMLButtonElement),
+    'favourites',
+  );
+  render(true);
+  view.activate();
+  expect(flyTo).toHaveBeenCalledTimes(1);
+});
+
+test('offline, the favourite button is disabled and says why', () => {
+  const onLine = vi
+    .spyOn(window.navigator, 'onLine', 'get')
+    .mockReturnValue(false);
+  onTestFinished(() => onLine.mockRestore());
+  const onChangeFavourite = vi.fn();
+  const view = mountView();
+  view.render(
+    <EventDetailView
+      state={{ status: 'ready', value: { event, isFavorite: false } }}
+      write="idle"
+      links={links}
+      retry={vi.fn()}
+      onChangeFavourite={onChangeFavourite}
+    />,
+  );
+  view.activate();
+  expect(onChangeFavourite).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain('You’re offline');
 });

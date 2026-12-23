@@ -2,10 +2,13 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.Snapshot;
+import io.roomscanner.customer.commerce.application.CommerceStore;
+import io.roomscanner.customer.commerce.application.DeclineReason;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Currency;
 import java.util.List;
@@ -16,7 +19,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 @Profile("commerce-demo")
-public class CommerceRepository {
+public class CommerceRepository implements CommerceStore {
   private final JdbcTemplate jdbc;
 
   public CommerceRepository(JdbcTemplate jdbc) {
@@ -185,6 +188,38 @@ public class CommerceRepository {
         "update commerce_intent set booking_id=? where id=?", bookingId, snapshot.intentId());
   }
 
+  /**
+   * A crash before the send claim leaves no reusable payment token. Never expire a sent attempt.
+   */
+  public void expireUnsent(Instant now) {
+    jdbc.update(
+        """
+        with expired as (
+          update commerce_payment p set status='FAILED', expired_unsent=true
+          from commerce_booking b join commerce_quote q on q.id=b.quote_id
+          where p.booking_id=b.id and p.id=b.payment_id and b.status='RECONCILING_PAYMENT'
+            and p.status='PROCESSING' and p.capture_started_at is null and p.provider_reference is null
+            and not p.reconciliation_capture_seen and q.expires_at<=?
+          returning p.booking_id
+        )
+        update commerce_booking set status='REJECTED'
+        where id in (select booking_id from expired) and status='RECONCILING_PAYMENT'
+        """,
+        Timestamp.from(now));
+  }
+
+  public DeclineReason declineReason(UUID paymentId) {
+    String reason =
+        jdbc.queryForObject(
+            "select decline_reason from commerce_payment where id=?", String.class, paymentId);
+    return reason == null ? null : DeclineReason.valueOf(reason);
+  }
+
+  public boolean expiredUnsent(UUID paymentId) {
+    return jdbc.queryForObject(
+        "select expired_unsent from commerce_payment where id=?", Boolean.class, paymentId);
+  }
+
   private static final String BOOKINGS =
       """
     select b.*,p.status as payment_status,q.provider_name from commerce_booking b
@@ -259,27 +294,4 @@ public class CommerceRepository {
         "CONFIRMED".equals(status) ? stay.checkInDate() : null,
         row.getObject("review_id", UUID.class));
   }
-
-  public record Booking(
-      UUID bookingId,
-      UUID paymentId,
-      UUID providerBookingId,
-      UUID providerId,
-      UUID roomId,
-      @com.fasterxml.jackson.annotation.JsonInclude(
-              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-          String providerName,
-      String roomName,
-      LocalDate checkInDate,
-      LocalDate checkOutDate,
-      int roomQuantity,
-      int adults,
-      int children,
-      String status,
-      String paymentStatus,
-      String currency,
-      long amountMinor,
-      long discountAmountMinor,
-      LocalDate reviewEligibleFrom,
-      UUID reviewId) {}
 }
