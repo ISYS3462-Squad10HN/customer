@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce.adapters.in;
 import io.roomscanner.customer.commerce.CommerceError;
 import java.util.LinkedHashMap;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
@@ -15,11 +16,19 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestControllerAdvice
 @Profile("commerce-demo")
 class CommerceErrors {
+  private final boolean includePaymentDeclineReason;
+
+  CommerceErrors(
+      @Value("${roomscanner.commerce.payment-decline-reason.enabled:false}")
+          boolean includePaymentDeclineReason) {
+    this.includePaymentDeclineReason = includePaymentDeclineReason;
+  }
+
   @ExceptionHandler(CommerceError.class)
   ResponseEntity<?> respond(CommerceError error) {
     var body = new LinkedHashMap<String, Object>();
     body.put("code", error.code());
-    if (error.reason() != null) body.put("reason", error.reason());
+    if (includePaymentDeclineReason && error.reason() != null) body.put("reason", error.reason());
     body.put("message", error.getMessage());
     body.put("traceId", UUID.randomUUID());
     return ResponseEntity.status(error.status()).body(body);
