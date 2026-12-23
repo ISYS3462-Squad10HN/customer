@@ -321,7 +321,7 @@ function fakeGh(routes, wait = () => {}) {
     if (route instanceof Error) throw route;
     return typeof route === 'function' ? route(args) : JSON.stringify(route);
   };
-  return { calls, client: args => request(args, { exec, wait }) };
+  return { calls, client: (args, options) => request(args, { exec, wait, ...options }) };
 }
 
 const failure = stderr => Object.assign(new Error('gh failed'), { stderr });
@@ -422,8 +422,9 @@ test('the write calls carry the arguments GitHub needs', () => {
   assert.equal(draft.html_url, `${REPO_URL}/releases/tag/web/v0.0.3`);
   assert.deepEqual(created[1].slice(0, 5), ['api', '-X', 'POST', `repos/${REPO}/releases`, '--input']);
   assert.deepEqual(sent, [{ tag_name: 'web/v0.0.3', name: 'web v0.0.3', body: 'Notes.\n', draft: true }]);
-  api.upload('web/v0.0.3', 'record.json');
-  assert.deepEqual(created[2], ['release', 'upload', 'web/v0.0.3', 'record.json', '--clobber', '-R', REPO]);
+  api.upload('web/v0.0.3', Buffer.from('record'));
+  assert.match(created[2][3], /component-release\.json$/);
+  assert.deepEqual(created[2].slice(0, 3).concat(created[2].slice(4)), ['release', 'upload', 'web/v0.0.3', '-R', REPO]);
 });
 
 test('the repository comes from the environment and then from the origin remote', (t) => {
@@ -483,6 +484,7 @@ test('one stored attestation must name this image, workflow, tag, commit and run
 
 function fakeApi(overrides = {}, commit = '') {
   const calls = { edits: [], uploads: [], tags: [], drafts: [] };
+  let asset = null;
   const releases = {
     'web/v0.0.1': { id: 5, body: 'First release.\n', published_at: '2026-12-19T02:00:00Z', html_url: `${REPO_URL}/releases/tag/web/v0.0.1` },
     'web/v0.0.2': { id: 7, body: 'Notes written by hand.\n', published_at: '2026-12-21T10:00:00Z', html_url: `${REPO_URL}/releases/tag/web/v0.0.2` },
@@ -508,7 +510,8 @@ function fakeApi(overrides = {}, commit = '') {
       releaseFor: tag => releases[tag] || null,
       tagNames: () => [],
       editRelease: (id, body) => calls.edits.push({ id, body }),
-      upload: (tag, path) => calls.uploads.push({ tag, path }),
+      releaseRecord: () => asset,
+      upload: (tag, bytes) => { asset = bytes; calls.uploads.push({ tag, bytes }); },
       attestations: () => [attestation({ commit })],
       run: () => releaseRun(commit),
       runJobs: passedRun,
@@ -636,6 +639,46 @@ test('a draft is created only for a version that advances from the latest tag', 
   assert.throws(() => draftFor('web/v0.0.5', 'v0.0.5', { sha: repo.second, 'dry-run': true }), /already points at another commit/);
 });
 
+test('record bytes are paginated and fetched through the binary asset API', () => {
+  const bytes = Buffer.from([0xc3, 0x28, 0x00]);
+  const gh = fakeGh({
+    [`repos/${REPO}/releases/7/assets#1`]: Array.from({ length: 100 }, (_, id) => ({ id, name: 'other' })),
+    [`repos/${REPO}/releases/7/assets#2`]: [{ name: 'component-release.json', state: 'uploaded', id: 99 }],
+    [`repos/${REPO}/releases/assets/99`]: () => bytes,
+  });
+  assert.equal(github(REPO, gh.client).releaseRecord(7), bytes);
+  assert.deepEqual(gh.calls.at(-1), ['api', `repos/${REPO}/releases/assets/99`, '-H', 'Accept: application/octet-stream']);
+});
+
+test('document never edits the body after a conflicting, failed or unverifiable upload', (t) => {
+  const repo = clone(t);
+  const record = recordFor(repo, repo.second);
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work, options: { record, run: '1' } };
+  const exact = readFileSync(record);
+  for (const scenario of ['conflict', 'upload failure', 'missing after upload', 'wrong after upload']) {
+    const { api, calls } = fakeApi({}, repo.second);
+    let uploaded = false;
+    api.releaseRecord = () => {
+      if (scenario === 'conflict' || (uploaded && scenario === 'wrong after upload')) return Buffer.concat([exact, Buffer.from(' ')]);
+      return null;
+    };
+    api.upload = () => {
+      if (scenario === 'upload failure') throw new Error('upload failed');
+      assert.notEqual(scenario, 'conflict');
+      uploaded = true;
+    };
+    assert.throws(() => document({ ...context, api }), /upload failed|does not match/);
+    assert.deepEqual(calls.edits, []);
+  }
+
+  const retry = fakeApi({ releaseRecord: () => exact, upload: () => assert.fail('must reuse existing asset') }, repo.second);
+  document({ ...context, api: retry.api });
+  assert.equal(retry.calls.edits.length, 1);
+  retry.releases[context.tag].body = retry.calls.edits[0].body;
+  assert.match(document({ ...context, api: retry.api }), /already current/);
+  assert.equal(retry.calls.edits.length, 1);
+});
+
 test('the release page is updated only after a successful run with an attestation', (t) => {
   const repo = clone(t);
   const record = recordFor(repo, repo.second);
@@ -649,7 +692,7 @@ test('the release page is updated only after a successful run with an attestatio
   const updated = document({ ...context, options: { record, run: '1', 'with-changes': true }, api });
   assert.equal(updated, `Release page updated: ${REPO_URL}/releases/tag/web/v0.0.2`);
   assert.deepEqual(calls.edits, [{ id: 7, body: preview }]);
-  assert.deepEqual(calls.uploads, [{ tag: 'web/v0.0.2', path: record }]);
+  assert.deepEqual(calls.uploads, [{ tag: 'web/v0.0.2', bytes: readFileSync(record) }]);
 
   // A clone that lacks an earlier tag of the component must not report a first release.
   const staleClone = fakeApi({ tagNames: () => ['web/v0.0.1'] }, repo.second);
@@ -747,8 +790,8 @@ test('the first release edit and rerun preserve the original Markdown bytes', (t
       assert.equal(first.slice(from, to), original + separator);
       releases[context.tag].body = first;
       document({ ...context, options, api });
-      assert.deepEqual(calls.edits, [{ id: 7, body: first }, { id: 7, body: first }]);
-      assert.equal(calls.uploads.length, 2);
+      assert.deepEqual(calls.edits, [{ id: 7, body: first }]);
+      assert.equal(calls.uploads.length, 1);
     }
   }
 });
