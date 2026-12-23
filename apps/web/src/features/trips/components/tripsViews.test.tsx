@@ -45,16 +45,24 @@ test('shows a rejected booking and pending refund independently', () => {
   expect(markup.replace(/<[^>]+>/g, '')).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
 });
-test('does not blame the provider when the payment failed', () => {
-  const failed: Booking = { ...order, paymentStatus: 'FAILED' };
+test.each([
+  ['REJECTED', 'FAILED', 'Booking not submitted'],
+  ['REJECTED', 'REFUNDED', 'Rejected by provider'],
+  ['REJECTED', 'REFUND_FAILED', 'Rejected by provider'],
+  ['RECONCILING_PAYMENT', 'PROCESSING', 'Checking payment outcome'],
+] as const)('%s with payment %s reads "%s"', (status, paymentStatus, label) => {
+  const booking: Booking = { ...order, status, paymentStatus };
   for (const view of [
-    <TripList key="list" bookings={[failed]} onOpen={vi.fn()} />,
-    <BookingStates key="details" booking={failed} />,
+    <TripList key="list" bookings={[booking]} onOpen={vi.fn()} />,
+    <BookingStates key="details" booking={booking} />,
   ]) {
     const markup = renderToStaticMarkup(view);
-    expect(markup).toContain('Not booked');
-    expect(markup).toContain('Payment failed');
-    expect(markup).not.toContain('Rejected by provider');
+    for (const text of [
+      'Booking not submitted',
+      'Rejected by provider',
+      'Checking payment outcome',
+    ])
+      expect(markup.includes(text)).toBe(text === label);
   }
 });
 test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)(
