@@ -71,7 +71,7 @@ Generate each component release page with [`scripts/release/notes.mjs`](../scrip
 
 ## Verification and reconciliation
 
-The **Documentation links** PR check verifies repository-relative file paths in the README, contributor guide and `docs/`. Run the same check locally from the repository root.
+The **Documentation links** PR check verifies repository-relative file paths in the README, contributor guide, `docs/` and `verification/`. Run the same check locally from the repository root.
 
 ```text
 python scripts/check-doc-links.py
