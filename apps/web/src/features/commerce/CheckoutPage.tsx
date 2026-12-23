@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import {
@@ -279,6 +279,25 @@ function BranchCheck({
   );
 }
 
+/**
+ * Moves focus to the fallback when an update removes the control that held it.
+ * A class, because only getSnapshotBeforeUpdate sees focus before the update; page load is not one.
+ */
+class KeepFocus extends Component<{
+  fallback: React.RefObject<HTMLElement | null>;
+}> {
+  getSnapshotBeforeUpdate() {
+    return document.activeElement !== document.body;
+  }
+  componentDidUpdate(_props: unknown, _state: unknown, heldFocus: boolean) {
+    if (heldFocus && document.activeElement === document.body)
+      this.props.fallback.current?.focus();
+  }
+  render() {
+    return null;
+  }
+}
+
 function QuoteReview({
   selection,
   customer,
@@ -509,13 +528,7 @@ function QuoteReview({
     }
   }, [retried, canQuote, quote]);
 
-  // The order step replaces the button that held focus. On page load there is no quote yet, so focus stays put.
-  const orderHeading = useRef<HTMLHeadingElement>(null);
-  const isOrderStep = Boolean(booking) || (pending && !paying);
-  useEffect(() => {
-    if (quote && isOrderStep && document.activeElement === document.body)
-      orderHeading.current?.focus();
-  }, [quote, isOrderStep]);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
 
   if (waitingForBranch && branchCheck) return branchCheck;
   const mustRefresh = expired || quoteUnverified;
@@ -533,9 +546,11 @@ function QuoteReview({
   const refresh = quote && !booking && !pending && (
     <button
       className={mustRefresh ? 'rs-button rs-button--primary' : 'purchase-link'}
-      disabled={busy || !online}
+      aria-disabled={busy || !online}
       type="button"
-      onClick={() => load(quote)}
+      onClick={() => {
+        if (!busy && online) load(quote);
+      }}
     >
       Refresh quote
     </button>
@@ -570,7 +585,7 @@ function QuoteReview({
       <div className="checkout-main">
         <GuestDetails selection={selection} />
         <section className="purchase-summary checkout-payment" aria-busy={busy}>
-          <h2 tabIndex={-1} ref={orderHeading}>
+          <h2 tabIndex={-1} ref={stepHeading}>
             {booking
               ? 'Your order'
               : pending
@@ -613,10 +628,9 @@ function QuoteReview({
               <button
                 type="button"
                 className="rs-button"
-                disabled={busy || !online}
+                aria-disabled={busy || !online}
                 onClick={() => {
-                  orderHeading.current?.focus();
-                  load(quote);
+                  if (!busy && online) load(quote);
                 }}
               >
                 Recover original order
@@ -759,6 +773,7 @@ function QuoteReview({
           {mustRefresh && refresh}
         </section>
       </div>
+      <KeepFocus fallback={stepHeading} />
     </>
   );
 }
