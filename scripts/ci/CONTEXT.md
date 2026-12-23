@@ -26,6 +26,29 @@ The required check accepts a skip only when the planner deliberately omitted tha
 
 Reviews verification provisions a digest-pinned PostgreSQL 17 service on the disposable hosted runner. It uses a dedicated `review_test` database/role, a run-scoped synthetic password and a random loopback port. Only the Reviews verification step receives `REVIEW_TEST_JDBC_*`; other Java modules and package-only jobs do not start this service. The fixture applies the real Reviews migrations to random schemas, exercises independent transactions and removes those schemas. Check the JUnit report for `PostgresReviewPersistenceTest` with zero skips. A local run without the test database is not equivalent and cannot establish the adapter coverage gate. No deployed database, runtime credentials or persistent service volume is used.
 
+## Container base images
+
+Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the digest of its multi-platform index, as `image:tag@sha256:...`. Docker uses the digest, so a rebuild starts from the reviewed base even if the tag moves. [`base-images.test.mjs`](base-images.test.mjs) runs with the planner tests on every PR. It fails when an external base has no tag or digest, or when two Dockerfiles pin different digests for one tag. It does not read `COPY --from` or Compose files.
+
+| Base | Pinned index digest, 23 December 2026 |
+|---|---|
+| `maven:3.10.0-eclipse-temurin-25` | `sha256:84bd96155bf37d1be2858433aee89320f487c2d21faf06406640e7dc2b82d686` |
+| `eclipse-temurin:25-jre-jammy` | `sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0` |
+| `nginxinc/nginx-unprivileged:1.31-alpine` | `sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` |
+| `node:26.15.1-bookworm-slim` | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
+
+These are the first pins. Before them the files used the same tags without a digest, so no earlier digest was recorded.
+
+To update a base:
+
+1. Read the current digest with `docker buildx imagetools inspect IMAGE:TAG --format '{{.Manifest.Digest}}'`. Check that the index still lists `linux/amd64` and `linux/arm64`.
+2. Replace the digest in every Dockerfile that uses the tag and in the table above, in one PR. The weekly Dependabot check covers `/infra/docker`. Review a PR from it the same way and update the table on its branch.
+3. Run `node --test scripts/ci/base-images.test.mjs`. Component CI then rebuilds and scans the affected images. [Local Docker smoke](../../.github/workflows/local-docker-smoke.yml) builds the `*.local.Dockerfile` files when they change, but does not scan them.
+
+To revert, restore the previous digest from the Git history of this table in a new PR and let CI scan it again. A revert can bring back a fixed vulnerability, so read the scan before merging. A running guest keeps its published image digest and is not affected by either change.
+
+A pinned base does not make the whole image reproducible. Steps such as `apk upgrade` still fetch current packages during the build.
+
 ## Instruction and project checks
 
 [Documentation CI](../../.github/workflows/documentation.yml) checks the nested context links, contributor workflow and offline Project fixtures. The live [Project check](../../docs/Repository-Standards.md#verify-the-tracking-records) requires a person with read access. It has no deployment or write access requirement. The tests check the presence of review prompts. Humans check the actual evidence and the current head.
