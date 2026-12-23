@@ -189,6 +189,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     var path = "/demo/partner";
     var stay = partnerStay();
     var key = UUID.randomUUID().toString();
+    assertThat(call(path + "/link", null, 200).get("mode").asString()).isEqualTo("SIMULATED");
     var quote = call(path, Map.of("stay", stay), 200, "Idempotency-Key", key);
     assertThat(call(path, Map.of("stay", stay), 200, "Idempotency-Key", key)).isEqualTo(quote);
     assertThat(

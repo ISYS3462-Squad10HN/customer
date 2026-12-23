@@ -95,16 +95,12 @@ public class PartnerBookings {
       String cancelledBy,
       String cancellationReason,
       Long refundAmountMinor,
-      String refundFailure) {}
+      String refundFailure,
+      boolean paymentOpened) {}
 
   /** What a step decides on. Read under the order's lock. */
   private record Held(
-      Order order,
-      Guest guest,
-      UUID quoteId,
-      UUID paymentSessionId,
-      String paymentUrl,
-      boolean opened) {
+      Order order, Guest guest, UUID quoteId, UUID paymentSessionId, String paymentUrl) {
     boolean isQuoted() {
       return order.status().equals("QUOTED");
     }
@@ -141,7 +137,7 @@ public class PartnerBookings {
           var known =
               store.reserveKey(
                   customer, KEY_SCOPE, key, BookingCheckoutService.fingerprint(request));
-          if (known != null) return askAgain(customer, known);
+          if (known != null) return askOnceMore(customer, known);
           var id = Ids.next();
           var replaced = request.replacesOrderId();
           boolean sameOwner =
@@ -151,6 +147,10 @@ public class PartnerBookings {
           store.bindKey(customer, KEY_SCOPE, key, id);
           return get(customer, id);
         });
+  }
+
+  public Order askAgain(UUID customer, UUID id) {
+    return tx.execute(ignored -> askOnceMore(customer, id));
   }
 
   /** Releases the owner's payment page to a customer who accepted the total and the policy. */
@@ -177,8 +177,9 @@ public class PartnerBookings {
     return tx.execute(
         ignored -> {
           var held = lock(customer, id);
-          if (held.isQuoted() && held.opened() && !held.isPastExpiryBy(CREATE_WINDOW_SECONDS))
-            queueCreate(held);
+          if (held.isQuoted()
+              && held.order().paymentOpened()
+              && !held.isPastExpiryBy(CREATE_WINDOW_SECONDS)) queueCreate(held);
           return get(customer, id);
         });
   }
@@ -206,7 +207,7 @@ public class PartnerBookings {
     tx.executeWithoutResult(
         ignored -> {
           for (var held : lockExpiredQuotes()) {
-            if (!held.opened() || held.isPastExpiryBy(CREATE_WINDOW_SECONDS))
+            if (!held.order().paymentOpened() || held.isPastExpiryBy(CREATE_WINDOW_SECONDS))
               expire(held.order().orderId());
             else if (!held.isPastExpiryBy(RECOVERY_WINDOW_SECONDS)) queueCreate(held);
           }
@@ -238,7 +239,7 @@ public class PartnerBookings {
     jdbc.update("update commerce_partner_command set state='ANSWERED' where order_id=?", id);
   }
 
-  private Order askAgain(UUID customer, UUID id) {
+  private Order askOnceMore(UUID customer, UUID id) {
     if (lock(customer, id).order().status().equals("QUOTE_UNANSWERED")) {
       jdbc.update(
           "update commerce_partner_order set status='QUOTE_PENDING',failure_code=null where id=?",
@@ -415,8 +416,7 @@ public class PartnerBookings {
         guest == null ? null : JSON.readValue(guest, Guest.class),
         row.getObject("quote_id", UUID.class),
         row.getObject("payment_session_id", UUID.class),
-        row.getString("payment_url"),
-        row.getTimestamp("opened_at") != null);
+        row.getString("payment_url"));
   }
 
   private static Order order(ResultSet row) throws SQLException {
@@ -449,7 +449,8 @@ public class PartnerBookings {
         row.getString("cancelled_by"),
         row.getString("cancellation_reason"),
         row.getObject("refund_amount_minor", Long.class),
-        row.getString("refund_failure"));
+        row.getString("refund_failure"),
+        row.getTimestamp("opened_at") != null);
   }
 
   /** Only the owner knows what was paid. Until it says so, an opened payment page is unverified. */

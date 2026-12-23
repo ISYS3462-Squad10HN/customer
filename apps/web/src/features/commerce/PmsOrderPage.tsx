@@ -1,0 +1,379 @@
+import { useEffect, useRef, useState } from 'react';
+import { followPortalLink } from '../../app/navigation';
+import { formatBookingMoney } from '../trips/model/bookingMoney';
+import { api } from './commerceService';
+import { leavePortal } from './leavePortal';
+import {
+  canAskNewPrice,
+  canCancel,
+  cancellationText,
+  explanation,
+  partnerLink,
+  partnerPath,
+  paymentText,
+  quoteLink,
+  readPaymentUrl,
+  returnWarning,
+  title,
+  type PmsOrder,
+} from './pmsStay';
+import { usePmsOrder } from './usePmsOrder';
+
+const payByFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+export function PmsOrderPage({
+  id,
+  hasReturned,
+}: {
+  id: string;
+  hasReturned: boolean;
+}) {
+  const stay = usePmsOrder(id, hasReturned);
+  const { order, busy, error, online, isStale } = stay;
+  return (
+    <section className="rs-stay purchase-page">
+      <h1>
+        Hanoi <em>Lotus Hotel</em>
+      </h1>
+      <div className="purchase-actions">
+        <a className="partner-link" href={partnerLink('all')}>
+          All partner stays
+        </a>
+      </div>
+      {!online && (
+        <p role="status">
+          You’re offline. This stay updates when you reconnect.
+        </p>
+      )}
+      {!order && busy && <p role="status">Loading your stay…</p>}
+      {!order && error && (
+        <div className="partner-notice">
+          <p role="alert">
+            {error}
+            {stay.isReturning.current && returnWarning}
+          </p>
+          <button
+            type="button"
+            className="rs-button"
+            aria-disabled={busy || !online}
+            onClick={() => online && void stay.load()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {order && (
+        <div className="purchase-layout">
+          <OrderStatus {...stay} order={order} />
+          <StayDetails order={order} />
+        </div>
+      )}
+      {order && isStale && online && (
+        <p role="status">
+          Couldn’t check for updates. This is the last status we received. We’ll
+          keep trying.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function StayDetails({ order }: { order: PmsOrder }) {
+  const { checkInDate, checkOutDate, adults, children, roomQuantity } =
+    order.stay;
+  const guests = adults + children;
+  return (
+    <div className="stay-overview">
+      <img
+        src="/src/features/discovery/fixtures/double.webp"
+        alt="Sample double room"
+      />
+      <div>
+        <h2>Lotus Double</h2>
+        <p>
+          {checkInDate} to {checkOutDate} · {guests}{' '}
+          {guests === 1 ? 'guest' : 'guests'} · {roomQuantity}{' '}
+          {roomQuantity === 1 ? 'room' : 'rooms'}
+        </p>
+        <details>
+          <summary>Booking references</summary>
+          <p>Order · {order.orderId}</p>
+          {order.pmsBookingId && <p>Partner · {order.pmsBookingId}</p>}
+          {order.bookingId && <p>Hotel · {order.bookingId}</p>}
+        </details>
+      </div>
+    </div>
+  );
+}
+
+type StatusProps = Pick<
+  ReturnType<typeof usePmsOrder>,
+  'busy' | 'error' | 'online' | 'run' | 'send'
+> & { order: PmsOrder };
+
+function OrderStatus(props: StatusProps) {
+  const { order, busy, error, online, send } = props;
+  const isExpired = useHasExpired(order);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const hasActed = useRef(false);
+  // A finished step removes its button. Without this, keyboard users would start over.
+  useEffect(() => {
+    if (!hasActed.current || busy) return;
+    hasActed.current = false;
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [busy, order]);
+
+  const isBlocked = busy || !online;
+  const act = (action: () => unknown) => {
+    if (isBlocked) return;
+    hasActed.current = true;
+    void action();
+  };
+  const payment = paymentText(order);
+  const cancellation = cancellationText(order);
+  return (
+    <div className="purchase-summary">
+      <div className="partner-status" role="status">
+        <h2 ref={heading} tabIndex={-1}>
+          {title(order, isExpired)}
+        </h2>
+        <p>{explanation(order, isExpired)}</p>
+        {payment && <p>{payment}</p>}
+        {cancellation && <p>{cancellation}</p>}
+      </div>
+      <Price order={order} isExpired={isExpired} />
+      {error && <p role="alert">{error}</p>}
+      {order.status === 'QUOTE_UNANSWERED' && (
+        <button
+          type="button"
+          className="rs-button rs-button--primary"
+          aria-disabled={isBlocked}
+          onClick={() => act(() => send('quote'))}
+        >
+          Ask again
+        </button>
+      )}
+      {order.status === 'QUOTED' && !isExpired && (
+        <PayOwner {...props} act={act} />
+      )}
+      {order.status === 'QUOTED' && order.paymentOpened && (
+        <div className="partner-notice">
+          <button
+            type="button"
+            className="rs-button"
+            aria-disabled={isBlocked}
+            aria-describedby="partner-paid-hint"
+            onClick={() => act(() => send('payment-return'))}
+          >
+            I’ve paid
+          </button>
+          <p id="partner-paid-hint">
+            Choose this only after paying. If the hotel finds no payment, you’ll
+            need a new price.
+          </p>
+        </div>
+      )}
+      {canAskNewPrice(order) && (
+        <a
+          className="partner-link"
+          href={quoteLink(order.orderId)}
+          onClick={(event) => followPortalLink(event, quoteLink(order.orderId))}
+        >
+          Get a new price
+        </a>
+      )}
+      {canCancel(order) && (
+        <CancelStay
+          isBlocked={isBlocked}
+          onConfirm={(reason) =>
+            act(async () => {
+              await send('cancellation', reason ? { reason } : {});
+            })
+          }
+        />
+      )}
+      {order.cancellation === 'REQUESTED' && order.status !== 'CANCELLED' && (
+        <button
+          type="button"
+          className="rs-button"
+          aria-disabled={isBlocked}
+          onClick={() => act(() => send('cancellation'))}
+        >
+          Ask the hotel again
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Price({ order, isExpired }: { order: PmsOrder; isExpired: boolean }) {
+  if (order.amountMinor === null || !order.currency) return null;
+  const total = formatBookingMoney(order.currency, order.amountMinor);
+  return (
+    <>
+      <dl className="purchase-prices">
+        <div>
+          <dt>Hotel’s total</dt>
+          <dd>{total}</dd>
+        </div>
+      </dl>
+      <p>{order.cancellationPolicy}</p>
+      {order.status === 'QUOTED' && !isExpired && order.expiresAt && (
+        <p>Pay before {payByFormat.format(new Date(order.expiresAt))}.</p>
+      )}
+    </>
+  );
+}
+
+function PayOwner({
+  order,
+  busy,
+  online,
+  run,
+  act,
+}: StatusProps & { act: (action: () => unknown) => void }) {
+  // Opening the payment page before was already an acceptance of this same price.
+  const [isTicked, setIsTicked] = useState(false);
+  const isAccepted = order.paymentOpened || isTicked;
+  const [isReminded, setIsReminded] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  function pay() {
+    if (!isAccepted) {
+      setIsReminded(true);
+      box.current?.focus();
+      return;
+    }
+    act(() =>
+      run(async (signal) => {
+        const { paymentUrl } = await api<{ paymentUrl?: unknown }>(
+          `${partnerPath}/${order.orderId}/payment`,
+          signal,
+          {},
+        );
+        leavePortal(readPaymentUrl(paymentUrl));
+      }),
+    );
+  }
+  return (
+    <>
+      {!order.paymentOpened && (
+        <label className="rs-choice">
+          <input
+            ref={box}
+            type="checkbox"
+            checked={isTicked}
+            onChange={(event) => {
+              setIsReminded(false);
+              setIsTicked(event.target.checked);
+            }}
+          />
+          I accept the hotel’s total and cancellation policy
+        </label>
+      )}
+      <button
+        type="button"
+        className="rs-button rs-button--primary"
+        aria-disabled={!isAccepted || busy || !online}
+        aria-describedby={isReminded ? 'partner-acceptance' : undefined}
+        onClick={pay}
+      >
+        Continue to payment
+      </button>
+      {isReminded && (
+        <p id="partner-acceptance" role="alert">
+          Tick the box to accept the hotel’s total, then continue.
+        </p>
+      )}
+    </>
+  );
+}
+
+function CancelStay({
+  isBlocked,
+  onConfirm,
+}: {
+  isBlocked: boolean;
+  onConfirm: (reason: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const question = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const reason = useRef<HTMLTextAreaElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (isOpen) question.current?.focus();
+    else if (wasOpen.current) opener.current?.focus();
+    wasOpen.current = isOpen;
+  }, [isOpen]);
+  if (!isOpen)
+    return (
+      <button
+        ref={opener}
+        type="button"
+        className="rs-button"
+        aria-disabled={isBlocked}
+        onClick={() => !isBlocked && setIsOpen(true)}
+      >
+        Cancel stay
+      </button>
+    );
+  return (
+    <div className="partner-cancel">
+      <h3 ref={question} tabIndex={-1}>
+        Cancel this stay?
+      </h3>
+      <p>
+        This can’t be undone. The hotel decides on a refund under the policy
+        above.
+      </p>
+      <label>
+        Reason (optional)
+        <textarea className="rs-field" ref={reason} rows={3} maxLength={500} />
+      </label>
+      <div className="purchase-actions">
+        <button
+          type="button"
+          className="rs-button"
+          onClick={() => setIsOpen(false)}
+        >
+          Keep stay
+        </button>
+        <button
+          type="button"
+          className="rs-button rs-button--danger"
+          aria-disabled={isBlocked}
+          onClick={() => onConfirm(reason.current!.value.trim())}
+        >
+          Yes, cancel it
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Browsers fire longer timers at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** Whether a price ran out while the page was open, before Commerce has said so. */
+function useHasExpired({ status, expiresAt }: PmsOrder) {
+  const deadline =
+    status === 'QUOTED' && expiresAt ? Date.parse(expiresAt) : undefined;
+  const [expired, setExpired] = useState<number>();
+  useEffect(() => {
+    if (deadline === undefined) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const watch = () => {
+      const left = Math.max(0, deadline - Date.now());
+      timer = setTimeout(
+        () => (left > MAX_TIMER_MS ? watch() : setExpired(deadline)),
+        Math.min(left, MAX_TIMER_MS),
+      );
+    };
+    watch();
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  return deadline !== undefined && expired === deadline;
+}

@@ -52,6 +52,8 @@ class PmsKafkaConfigurationTest {
     app.run(
         context -> {
           assertThat(context).hasSingleBean(PartnerDemoController.class);
+          assertThat(context.getBean(PartnerDemoController.class).link().mode())
+              .isEqualTo("SIMULATED");
           assertThat(context).doesNotHaveBean(PartnerBookingController.class);
           assertThat(context).doesNotHaveBean(PmsDispatcher.class);
         });
@@ -64,6 +66,8 @@ class PmsKafkaConfigurationTest {
             context -> {
               assertThat(context).hasNotFailed();
               assertThat(context).hasSingleBean(PartnerBookingController.class);
+              assertThat(context.getBean(PartnerBookingController.class).link().mode())
+                  .isEqualTo("PMS");
               assertThat(context).hasSingleBean(PmsDispatcher.class);
               assertThat(context).hasSingleBean(PmsReplies.class);
               assertThat(context).hasSingleBean(KafkaTemplate.class);

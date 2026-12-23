@@ -341,6 +341,40 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void askingAgainByOrderNeedsNoGuestDetailsAndNeverReopensAnAnsweredPrice() {
+    var id = asked();
+    for (int tick = 0; tick < 6; tick++) {
+      everythingIsDue();
+      dispatcher.dispatch();
+    }
+    assertThat(order(id).status()).isEqualTo("QUOTE_UNANSWERED");
+
+    assertThat(web.askAgain(customer, id).status()).isEqualTo("QUOTE_PENDING");
+    dispatcher.dispatch();
+    assertThat(requests(QUOTE)).hasSize(5);
+    answerQuote(quoteReply());
+
+    assertThat(web.askAgain(customer, id).status()).isEqualTo("QUOTED");
+    everythingIsDue();
+    dispatcher.dispatch();
+    assertThat(requests(QUOTE)).hasSize(5);
+    assertThatThrownBy(() -> web.askAgain(Ids.next(), id))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+  }
+
+  @Test
+  void showsThatThePaymentPageWasOpenedBeforeAnyPaymentIsKnown() {
+    var id = quoted();
+    assertThat(order(id).paymentOpened()).isFalse();
+
+    web.openPayment(customer, id);
+
+    assertThat(order(id).paymentOpened()).isTrue();
+    assertThat(order(id).paymentStatus()).isEqualTo("UNPAID");
+  }
+
+  @Test
   void waitsTenSecondsPlusAGrowingPauseBetweenAttempts() {
     asked();
     for (int pause : List.of(12, 14, 18, 10)) {
@@ -881,6 +915,21 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
             jdbc.queryForObject(
                 "select count(*) from commerce_inbox where source='pms'", Integer.class))
         .isEqualTo(1);
+  }
+
+  @Test
+  void theCustomersReasonIsNeverShownAsTheHotels() {
+    var id = created();
+    web.cancel(customer, id, new Cancellation("Plans changed"));
+
+    outcome(
+        id,
+        "BOOKING_CANCELLED",
+        "\"status\":\"CANCELLED\",\"cancelledBy\":\"RECEPTIONIST\",\"version\":1,\"funds\":"
+            + refund("PENDING", ""));
+
+    assertThat(order(id).cancelledBy()).isEqualTo("RECEPTIONIST");
+    assertThat(order(id).cancellationReason()).isNull();
   }
 
   @Test

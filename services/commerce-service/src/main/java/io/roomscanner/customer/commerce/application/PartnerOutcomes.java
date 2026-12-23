@@ -324,14 +324,18 @@ public class PartnerOutcomes {
     return false;
   }
 
+  /** The customer's own reason never stands in for the one a hotel left out. */
   private void recordCancelled(Held order, String cancelledBy, String reason) {
     require("CUSTOMER".equals(cancelledBy) || "RECEPTIONIST".equals(cancelledBy));
     jdbc.update(
         """
         update commerce_partner_order set cancelled_by=coalesce(cancelled_by,?),
-          cancellation_reason=coalesce(?,cancellation_reason) where id=?
+          cancellation_reason=case when cancelled_by is null and ?='RECEPTIONIST' then ?
+            else coalesce(?,cancellation_reason) end where id=?
         """,
         cancelledBy,
+        cancelledBy,
+        reason,
         reason,
         order.id());
     advance(order, "CANCELLED");

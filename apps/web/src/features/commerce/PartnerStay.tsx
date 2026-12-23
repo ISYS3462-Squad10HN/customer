@@ -10,6 +10,7 @@ import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import { api, isId } from './commerceService';
 import { useCommerce, useOnline } from './session';
+import { StayFields, hanoiRoom, readStay } from './StayFields';
 
 const states = {
   QUOTED: 'Review your quote',
@@ -97,42 +98,16 @@ const link = (id: string) => '/trips?partner=' + id;
 const total = (order: Order) =>
   formatBookingMoney(order.currency, order.amountMinor);
 const path = 'demo/partner';
-const partyLabels = { adults: 'Adults', children: 'Children', rooms: 'Rooms' };
-const room = {
-  providerId: '10b585c2-146d-4be1-aefb-bffe77ba0749',
-  roomId: '8cc667ad-ddec-470a-98b5-a21a8eac2994',
-  cityCode: 'VN-HAN',
-};
-
-function day(offset: number) {
-  return new Date(Date.now() + offset * 86400000 + 7 * 3600000)
-    .toISOString()
-    .slice(0, 10);
-}
 
 export function PartnerStay() {
   const online = useOnline();
   const customer = useCommerce()!.customerId;
   const { run, busy, error } = useAsyncAction();
-  const [checkIn, setCheckIn] = useState(day(7));
-  const [checkOut, setCheckOut] = useState(day(8));
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const stay = {
-      ...room,
-      checkInDate: checkIn,
-      checkOutDate: checkOut,
-      adults: Number(data.get('adults')),
-      children: Number(data.get('children')),
-      roomQuantity: Number(data.get('rooms')),
-    };
     void run(async (signal) => {
-      if (checkOut <= checkIn)
-        throw new Error('Choose a check-out date after check-in.');
-      const guests = stay.adults + stay.children;
-      if (guests < stay.roomQuantity || guests > 2 * stay.roomQuantity)
-        throw new Error('Choose one or two guests per room.');
+      const stay = readStay(data);
       const storage =
         'roomscanner:partner-quote:' + customer + ':' + JSON.stringify(stay);
       let key: string;
@@ -178,46 +153,7 @@ export function PartnerStay() {
         </div>
         <form className="purchase-summary" onSubmit={submit}>
           <h2>Check your dates</h2>
-          <label>
-            Check-in
-            <input
-              className="rs-field"
-              type="date"
-              required
-              min={day(0)}
-              value={checkIn}
-              onChange={(e) => setCheckIn(e.target.value)}
-            />
-          </label>
-          <label>
-            Check-out
-            <input
-              className="rs-field"
-              type="date"
-              required
-              min={checkIn}
-              value={checkOut}
-              onChange={(e) => setCheckOut(e.target.value)}
-            />
-          </label>
-          <div className="partner-party">
-            {(['adults', 'children', 'rooms'] as const).map((name) => (
-              <label key={name}>
-                {partyLabels[name]}
-                <input
-                  className="rs-field"
-                  type="number"
-                  name={name}
-                  min={name === 'children' ? 0 : 1}
-                  max={name === 'rooms' ? 4 : 8}
-                  required
-                  defaultValue={
-                    name === 'children' ? 0 : name === 'rooms' ? 1 : 2
-                  }
-                />
-              </label>
-            ))}
-          </div>
+          <StayFields />
           <button
             type="submit"
             disabled={busy || !online}
@@ -336,7 +272,7 @@ export function PartnerOrder({ id }: { id: string }) {
       setAccepted(false);
       if (action === 'REFRESH') {
         const stay = {
-          ...room,
+          ...hanoiRoom,
           checkInDate,
           checkOutDate,
           adults,

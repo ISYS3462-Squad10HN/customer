@@ -6,16 +6,19 @@ import { OrderActions } from './OrderActions';
 import { isId } from './commerceService';
 import { CheckoutPage, PaymentRecovery } from './CheckoutPage';
 import { PremiumPage } from './PremiumPage';
-import { PartnerStay, PartnerHistory, PartnerOrder } from './PartnerStay';
+import {
+  PartnerHistoryPage,
+  PartnerOrderPage,
+  PartnerQuotePage,
+} from './PartnerPages';
 import { useCommerce, useOnline } from './session';
 import './commerce.css';
 
 function Trips(props: PortalPageProps) {
-  const partner = new URL(props.href, location.origin).searchParams.get(
-    'partner',
-  );
-  if (isId(partner)) return <PartnerOrder key={partner} id={partner} />;
-  if (partner === 'all') return <PartnerHistory />;
+  const search = new URL(props.href, location.origin).searchParams;
+  const partner = search.get('partner');
+  if (isId(partner)) return <PartnerOrderPage id={partner} search={search} />;
+  if (partner === 'all') return <PartnerHistoryPage />;
   return (
     <>
       <a className="partner-history" href="/trips?partner=all">
@@ -49,7 +52,8 @@ function Checkout({ href }: PortalPageProps) {
   const login = useLogin();
   if (!commerce || !login) return <SignInFirst />;
   const url = new URL(href, location.origin);
-  if (url.searchParams.get('partner') === 'hanoi') return <PartnerStay />;
+  if (url.searchParams.get('partner') === 'hanoi')
+    return <PartnerQuotePage search={url.searchParams} />;
   const id = url.searchParams.get('reconcile');
   if (isId(id))
     return <PaymentRecovery key={id} bookingId={id} service={login.bookings} />;
