@@ -77,6 +77,12 @@ export function proposeRefresh({ cwd, issue, generate, gh }) {
   // Read the branch before generating, so the lease refuses any refresh pushed during this run.
   const remoteTip = git(['ls-remote', 'origin', `refs/heads/${BRANCH}`]).split('\t')[0];
   git(['fetch', '--quiet', '--tags', 'origin', '+refs/heads/main:refs/remotes/origin/main', ...(remoteTip ? [remoteTip] : [])]);
+  const unrelated = remoteTip
+    ? git(['diff', '--name-only', `origin/main...${remoteTip}`]).split('\n').filter(path => path && path !== FILE)
+    : [];
+  if (unrelated.length) {
+    throw new Error(`${BRANCH} on origin has other changes (${unrelated.join(', ')}). Nothing was pushed. Move that work to another branch, then retry.`);
+  }
   if (git(['diff', '--name-only', 'origin/main', '--', ...GENERATOR])) {
     throw new Error('The changelog generator differs from main in this checkout. Switch to current main and retry.');
   }

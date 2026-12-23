@@ -132,6 +132,34 @@ test('a current changelog names a leftover open pull request', () => fixture(({ 
   assert.match(propose('before\n'), /Close .*pull\/1/);
 }));
 
+test('unrelated work on the refresh branch is never replaced', () => fixture(({ git, propose, pulls, remote }) => {
+  const addWork = parent => {
+    const blob = git('rev-parse', 'origin/main:CHANGELOG.md');
+    const log = git('rev-parse', `${parent}:CHANGELOG.md`);
+    git('read-tree', '--index-output=.git/work-index', parent);
+    const env = { ...process.env, GIT_INDEX_FILE: '.git/work-index' };
+    const plumb = (...args) => execFileSync('git', args, { cwd: git('rev-parse', '--show-toplevel'), encoding: 'utf8', env }).trim();
+    plumb('update-index', '--cacheinfo', `100644,${blob},app.txt`);
+    plumb('update-index', '--cacheinfo', `100644,${log},CHANGELOG.md`);
+    const tip = git('commit-tree', plumb('write-tree'), '-p', parent, '-m', 'someone else');
+    git('push', '-q', 'origin', `${tip}:refs/heads/${BRANCH}`);
+    return tip;
+  };
+  const refused = (text, tip, count) => {
+    assert.throws(() => propose(text), /other changes \(app\.txt\)/);
+    assert.equal(remote(), tip);
+    assert.equal(pulls.length, count);
+  };
+  const closed = addWork(git('rev-parse', 'origin/main'));
+  refused('first\n', closed, 0);
+  refused('before\n', closed, 0);
+  git('push', '-q', 'origin', `:refs/heads/${BRANCH}`);
+  propose('first\n');
+  const open = addWork(remote());
+  refused('second\n', open, 1);
+  refused('first\n', open, 1);
+}));
+
 test('unstable output or a missing issue number stops before any push', () => fixture(({ propose, remote }) => {
   let count = 0;
   assert.throws(() => propose('', { generate: () => Buffer.from(String(count++)) }), /changed between runs/);
