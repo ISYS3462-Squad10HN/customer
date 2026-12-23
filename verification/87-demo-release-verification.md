@@ -7,9 +7,10 @@ Related #87. Use this checklist with [Provider #115](https://github.com/ISYS3462
 | When | Handoff |
 | --- | --- |
 | 10 January 2027 ICT | Rehearse both portals with the candidate revisions, the [staging evidence from #81](https://github.com/ISYS3462-Squad10HN/customer/issues/81) and [deployment and recovery evidence from #84](https://github.com/ISYS3462-Squad10HN/customer/issues/84). Record blocked journeys and who can unblock them. |
-| 11 January ICT | Reconcile Team 19 and Team 20 contribution records against the named GitHub accounts. Collect both declarations and the teamwork evidence under [#106](https://github.com/ISYS3462-Squad10HN/customer/issues/106). |
-| 12 January ICT | Hùng independently opens a fresh extraction and checks the exact final ZIP and its manifest with Team 20. Give Vinh the reviewed filename, byte size, SHA-256 and unresolved items. |
-| 13 January, 18:00 ICT | Canvas deadline recorded in [#87](https://github.com/ISYS3462-Squad10HN/customer/issues/87). Verify current Canvas instructions before submission. Vinh records the actual receipt after uploading. |
+| 11 January ICT | Prepare both declarations and reconcile Team 19 and Team 20 account mappings and teamwork records privately under [#106](https://github.com/ISYS3462-Squad10HN/customer/issues/106). |
+| 12 January ICT, internal check | Hùng and Team 20 verify the candidate ZIP and manifest in a fresh extraction. Record the filename, size, SHA-256 and unresolved items. |
+| 12 January 2027, 18:00 ICT | Earliest repository publication under M2-D01 and TW-E02. Each repository owner checks for secrets and private records before changing visibility. Collect GitHub contribution proof within the permitted window and include the relevant proof in each team's declaration. If this changes the ZIP, repeat the affected checks and sign off on the new checksum. |
+| 13 January 2027, 18:00 ICT | Canvas deadline recorded in [#87](https://github.com/ISYS3462-Squad10HN/customer/issues/87) and end of the 24-hour publication window. Verify the current Canvas instructions. Vinh records the receipt after uploading the reviewed copy. |
 
 [Canvas M2 brief](https://rmit.instructure.com/courses/181252/assignments/1300957) · [Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1) · [Lecturer discussion](https://rmit.instructure.com/courses/181252/discussion_topics/3258114)
 
@@ -48,7 +49,17 @@ Replace each blank with the actual path from the archive. Expand grouped rows to
 | Discovery and purchase | Show a current owner quote, payment state, the original order in Trips after reload, and any adopted shared-booking path the team can verify. | Case IDs from #81, owner route, actual PP/PMS exchange where available, and a recovery example. |
 | Cancellation and refund | Show the submitted request, the owner decision and the separate refund state. If the approved environment is unavailable, label the fixture and list what remains untested. | #86 and #93 results, redacted transition timeline and the associated acceptance mode. |
 | Reviews and Ratings | Show eligibility, writing/edit/archive and the Provider Ratings request. Demonstrate standby replay or show its recorded, reviewed evidence from #103. | Owned review result, exact Ratings trace and tested CP/PP digests. |
-| Regional engagement and deployment recovery | Show the selected journey and one meaningful outage/recovery case. Each owner explains the relevant frontend/backend decisions and trade-offs. | Evidence links, operator and independent review. |
+| Regional Engagement and deployment recovery | Run the sequence below for Premium, locked Events and the Seoul Inbox replay. Demonstrate one controlled outage and recovery. Each owner explains the relevant frontend/backend decisions and trade-offs. | Record `PREM-01`, `EVT-01` and `EVT-02` from [#81](https://github.com/ISYS3462-Squad10HN/customer/issues/81), exact builds, fixture or live Provider mode, and the independent review. |
+
+### Regional Engagement rehearsal
+
+Use separate synthetic Standard, active Premium and expired membership profiles and a Seoul event inside the notification window. Start each case as **Not run**. Use the [#118 rehearsal guide](118-engagement-rehearsal.md#live-sequence-and-proof-to-collect) for the seeded flow and evidence.
+
+1. **`PREM-01`**. Check a failed or pending sandbox payment leaves membership inactive. Activate Premium only after Commerce confirms a successful payment.
+2. **`EVT-01`**. With the Standard and expired profiles, verify that the Events list is visible and locked. Opening event details and adding a favourite must be denied for both. Switch to active Premium, favourite the Seoul event and trace the correlated Kafka suggestion reply for that event.
+3. **`EVT-02`**. Replay the same reply and verify that the eligible account receives exactly one Inbox item. Open its Search link and confirm Seoul, South Korea (`KR-SEL`). Separately simulate a temporary entitlement outage in the approved fixture or Testing window. Verify recovery rechecks eligibility before delivery and creates no duplicate Inbox item.
+
+Record the case ID, sanitized event/correlation aliases, Inbox count before and after replay, Search destination, outage/recovery result, and whether the reply came from a fixture or a live Provider Portal.
 
 Record each dependency as fixture, signed Testing, live PP or live PMS. Reuse the result and case ID from #81 when the demo shows the same run.
 
