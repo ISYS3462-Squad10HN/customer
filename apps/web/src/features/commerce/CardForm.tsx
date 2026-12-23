@@ -155,17 +155,19 @@ export async function finishCardPayment(
     'payments/' + paymentId + '/next-action',
     signal,
   );
-  if (typeof clientSecret !== 'string') return;
-  const failure = await challenge(clientSecret).then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  // A failed or abandoned check is still recorded by Stripe; the server reads that outcome.
+  // After a reload no check may remain, or another tab may have finished it. Stripe still knows.
+  let failure: unknown;
+  if (typeof clientSecret === 'string')
+    failure = await challenge(clientSecret).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
   const { status } = await api<{ status: string }>(
     'payments/' + paymentId + '/verify',
     signal,
     {},
   );
-  // Once the payment has failed, callers show that result and offer a new payment.
-  if (failure && status !== 'FAILED') throw failure;
+  // A recorded outcome outranks what the browser saw.
+  if (failure && status !== 'FAILED' && status !== 'CAPTURED') throw failure;
+  return status;
 }
