@@ -6,3 +6,4 @@ Format is lightweight: Context → Decision → Consequences → Requirement IDs
 
 - [ADR-001 Team monorepo](ADR-001-team-monorepo.md)
 - [ADR-002 Proposed Customer Portal service boundaries](ADR-002-customer-service-boundaries.md)
+- [ADR-003 Defer canary pre-releases](ADR-003-canary-pre-releases.md)

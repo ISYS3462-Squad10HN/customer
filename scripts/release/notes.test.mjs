@@ -806,6 +806,28 @@ test('the release page is updated only after a successful run with an attestatio
   assert.throws(() => document({ ...context, options: { record }, api }), /Pass --record component-release\.json and --run RUN_ID/);
 });
 
+test('a missing, unreadable or mismatched record causes no page edit and no upload', (t) => {
+  const repo = clone(t);
+  const good = JSON.parse(readFileSync(recordFor(repo, repo.second), 'utf8'));
+  const file = join(repo.root, 'bad-record.json');
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work };
+  for (const [name, content, message] of [
+    ['missing', null, /missing or is not valid JSON/],
+    ['invalid JSON', '{', /missing or is not valid JSON/],
+    ['component', { ...good, component: 'event-service' }, /different component or version/],
+    ['version', { ...good, version: 'v0.0.1' }, /different component or version/],
+    ['image', { ...good, image: 'ghcr.io/example/other-web' }, /unexpected image/],
+    ['digest', { ...good, digest: 'sha256:abc' }, /invalid digest/],
+    ['commit', { ...good, commit: repo.first }, /different source commit/],
+  ]) {
+    rmSync(file, { force: true });
+    if (content !== null) writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
+    const { api, calls } = fakeApi({}, repo.second);
+    assert.throws(() => document({ ...context, options: { record: file, run: '1', 'with-changes': true }, api }), message, name);
+    assert.deepEqual(calls, { edits: [], uploads: [], tags: [], drafts: [] }, name);
+  }
+});
+
 test('document rejects malformed original markers before any write, even for a rewrite', (t) => {
   const repo = clone(t);
   const record = recordFor(repo, repo.second);
