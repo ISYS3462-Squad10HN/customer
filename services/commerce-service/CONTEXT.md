@@ -39,6 +39,8 @@ Commerce is off by default. `commerce` serves payments, Premium, order reads and
 
 Keep the same Commerce profile, physical database, Stripe account, webhook secret, gateway and outbox configuration. Set `commerce.checkout.enabled=false` (environment equivalent `COMMERCE_CHECKOUT_ENABLED=false`) on every instance and gracefully replace them. New quote, checkout and first card capture claims are refused; idempotent booking/Premium replies and previously started card attempts remain readable and reconcilable. Do not disable or remove the Commerce profile, change the database/processor, or revert to a fixture runtime while any payment or obligation remains. A claimed capture can continue while the instance shuts down; leave signed callback ingress, payment status/verification, scheduled reconciliation/settlement and entitlement expiry/outbox processing running. Check unresolved started payments (including Premium awaiting a signed capture event), booking dispatch, refunds/settlement and pending outbox; do not infer settlement from a timeout or empty queue alone. Keep the original handler for retries even after apparently settling, and preserve stored entitlement and event history. Re-enable admission only after checking the same account, database and outstanding work; no deletion, reset, conversion or duplicate capture is part of rollback.
 
+See the [database identity cutover and rollback runbook](../../verification/commerce-database-cutover.md) before applying this revision to an existing store. The isolated rehearsal is not a live acceptance or deployment approval.
+
 ### Booking decline response compatibility
 
 The optional `reason` property is off by default. Keep
