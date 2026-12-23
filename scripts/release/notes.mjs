@@ -296,11 +296,11 @@ const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
  * Runs one gh command. A read is tried three times on a transient failure. A write is tried once, because a
  * repeated create call can leave two tags or two drafts behind.
  */
-export function request(args, { exec = execFileSync, wait = pause } = {}) {
+export function request(args, { exec = execFileSync, wait = pause, binary = false } = {}) {
   const reading = args[0] === 'api' && !args.includes('-X');
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return exec('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+      return exec('gh', args, { encoding: binary ? 'buffer' : 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
     } catch (error) {
       const message = String(error.stderr || error.message).trim();
       if (/rate limit/i.test(message)) {
@@ -353,6 +353,7 @@ export function github(repository, call = request) {
       return files.get(number);
     },
     release: tag => publishedRelease(allReleases(), tag),
+    releaseById: id => get(`repos/${repository}/releases/${id}`),
     releaseFor: tag => allReleases().find(item => item.tag_name === tag) || null,
     tagNames() {
       tagNames ??= pages(`repos/${repository}/tags`, page => page.map(tag => tag.name));
@@ -361,8 +362,24 @@ export function github(repository, call = request) {
     editRelease(id, body) {
       withInput(JSON.stringify({ body }), file => call(['api', '-X', 'PATCH', `repos/${repository}/releases/${id}`, '--input', file]));
     },
-    upload(tag, path) {
-      call(['release', 'upload', tag, path, '--clobber', '-R', repository]);
+    releaseRecord(id) {
+      const matches = pages(`repos/${repository}/releases/${id}/assets`)
+        .filter(asset => asset.name === 'component-release.json');
+      if (!matches.length) return null;
+      if (matches.length !== 1 || matches[0].state !== 'uploaded' || !Number.isSafeInteger(matches[0].id) || matches[0].id < 1) {
+        throw new Error('The existing component-release.json asset is not uniquely downloadable.');
+      }
+      return call(['api', `repos/${repository}/releases/assets/${matches[0].id}`, '-H', 'Accept: application/octet-stream'], { binary: true });
+    },
+    upload(tag, bytes) {
+      const dir = mkdtempSync(join(tmpdir(), 'release-record-'));
+      try {
+        const file = join(dir, 'component-release.json');
+        writeFileSync(file, bytes, { mode: 0o600 });
+        call(['release', 'upload', tag, file, '-R', repository]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
     attestations(value) {
       try {
@@ -476,8 +493,10 @@ export function document({ repo, component, version, tag, options = {}, cwd, api
   if (!options.record || !options.run) throw new Error('Pass --record component-release.json and --run RUN_ID.');
   if (!/^\d+$/.test(options.run)) throw new Error('--run must be the numeric release run ID.');
   let record;
+  let bytes;
   try {
-    record = JSON.parse(readFileSync(options.record, 'utf8'));
+    bytes = readFileSync(options.record);
+    record = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new Error(`The release record at ${options.record} is missing or is not valid JSON.`);
   }
@@ -502,9 +521,28 @@ export function document({ repo, component, version, tag, options = {}, cwd, api
     published: release.published_at ? day(release.published_at) : dateOf(cwd, commit), tag,
   })));
   if (options['dry-run']) return body;
-  api.editRelease(release.id, body);
-  api.upload(tag, options.record);
-  return `Release page updated: ${release.html_url}`;
+  let existing = api.releaseRecord(release.id);
+  if (existing === null) {
+    api.upload(tag, bytes);
+    existing = api.releaseRecord(release.id);
+  }
+  if (!Buffer.isBuffer(existing) || !bytes.equals(existing)) {
+    throw new Error('Published component-release.json does not match the verified input bytes; release page left unchanged.');
+  }
+  if (body !== original) {
+    // Narrow the race with a fresh read; GitHub does not guarantee an atomic compare-and-swap
+    // for release body edits. Exclude asset metadata, which the upload may have changed.
+    const fresh = api.releaseById(release.id);
+    const unchanged = ['id', 'tag_name', 'draft', 'prerelease', 'published_at', 'target_commitish', 'name', 'immutable', 'body']
+      .every(field => fresh?.[field] === release[field]);
+    if (!unchanged) {
+      throw new Error('Release changed while the asset was verified; body left unchanged. Re-run to preserve the latest page.');
+    }
+    api.editRelease(release.id, body);
+  }
+  return body === original
+    ? `Release page already current: ${release.html_url}`
+    : `Release page updated: ${release.html_url}`;
 }
 
 export function changelog({ repo, cwd, api }) {
