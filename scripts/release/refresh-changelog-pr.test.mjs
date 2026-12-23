@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BRANCH, proposeRefresh } from './refresh-changelog-pr.mjs';
@@ -23,7 +23,9 @@ function fixture(run) {
     git('commit', '-q', '-m', 'start');
     git('push', '-q', 'origin', 'main');
     const pulls = [];
+    const releases = [];
     const gh = (args, input) => {
+      if (args[0] === 'release') return JSON.stringify(releases);
       if (args[1] === 'list') return JSON.stringify(pulls);
       assert.equal(args[1], 'create');
       const url = `https://example.test/pull/${pulls.length + 1}`;
@@ -32,7 +34,7 @@ function fixture(run) {
     };
     const propose = (text, extra = {}) => proposeRefresh({ cwd, issue: '342', gh, generate: () => Buffer.from(text), ...extra });
     const remote = () => git('ls-remote', 'origin', `refs/heads/${BRANCH}`).split('\t')[0];
-    run({ cwd, git, pulls, propose, remote });
+    run({ cwd, git, gh, pulls, releases, propose, remote });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -73,6 +75,7 @@ test('a leftover branch from a closed pull request restarts from main', () => fi
 
 test('a refresh that finishes first is never overwritten', () => fixture(({ git, propose, pulls, remote }) => {
   const gh = args => {
+    if (args[0] === 'release') return '[]';
     assert.equal(args[1], 'list');
     git('push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
     return '[]';
@@ -80,6 +83,53 @@ test('a refresh that finishes first is never overwritten', () => fixture(({ git,
   assert.throws(() => propose('first\n', { gh }), /Another refresh/);
   assert.equal(remote(), git('rev-parse', 'main'));
   assert.equal(pulls.length, 0);
+}));
+
+test('an older run cannot replace a refresh pushed while it was generating', () => fixture(({ git, propose, pulls, remote }) => {
+  propose('v1\n');
+  let newer;
+  const generate = () => {
+    if (!newer) {
+      newer = git('commit-tree', `${remote()}^{tree}`, '-p', remote(), '-m', 'newer refresh');
+      git('push', '-q', 'origin', `${newer}:refs/heads/${BRANCH}`);
+    }
+    return Buffer.from('v1,v2\n');
+  };
+  assert.throws(() => propose('', { generate }), /Another refresh/);
+  assert.equal(remote(), newer);
+  assert.equal(pulls.length, 1);
+}));
+
+test('a version without a published release stops the refresh', () => fixture(({ propose, releases, remote }) => {
+  const text = '### [web/v0.0.4](https://example.test) - 2026-12-23\n';
+  releases.push({ tagName: 'web/v0.0.4', isDraft: true });
+  assert.throws(() => propose(text), /web\/v0\.0\.4/);
+  assert.equal(remote(), '');
+  releases[0] = { tagName: 'web/v0.0.4', isDraft: false };
+  assert.match(propose(text), /Opened/);
+}));
+
+test('a generator that differs from main stops the refresh', () => fixture(({ cwd, git, propose, remote }) => {
+  mkdirSync(join(cwd, 'scripts/release'), { recursive: true });
+  writeFileSync(join(cwd, 'scripts/release/notes.mjs'), 'old format\n');
+  git('add', 'scripts');
+  assert.throws(() => propose('first\n'), /generator differs from main/);
+  assert.equal(remote(), '');
+}));
+
+test('a pull request that appears or closes during the run asks for another run', () => fixture(({ gh, propose, pulls }) => {
+  const appeared = args => (args[0] === 'pr' ? '[{"url":"https://example.test/pull/9","isCrossRepository":false}]' : gh(args));
+  assert.throws(() => propose('first\n', { gh: appeared }), /run this again/);
+  propose('first\n');
+  let lists = 0;
+  const closed = args => (args[0] === 'pr' && ++lists > 1 ? '[]' : gh(args));
+  assert.throws(() => propose('second\n', { gh: closed }), /closed or merged.*run this again/);
+  assert.equal(pulls.length, 1);
+}));
+
+test('a current changelog names a leftover open pull request', () => fixture(({ propose }) => {
+  propose('first\n');
+  assert.match(propose('before\n'), /Close .*pull\/1/);
 }));
 
 test('unstable output or a missing issue number stops before any push', () => fixture(({ propose, remote }) => {
