@@ -312,6 +312,24 @@ test('Premium finishes a bank check before checking the membership', async () =>
   expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
 });
 
+test('Premium offers a new purchase as soon as a bank check fails', async () => {
+  const payment = '/api/payments/' + paymentId;
+  localStorage.setItem('roomscanner:demo:premium:guest-a', 'attempt-1');
+  localStorage.setItem('roomscanner:demo:premium:guest-a:payment', paymentId);
+  routes[payment + '/card'] = () => json({ status: 'REQUIRES_ACTION' });
+  routes[payment + '/next-action'] = () => json({ clientSecret: 'challenge' });
+  routes[payment + '/verify'] = () => json({ status: 'FAILED' });
+  card.challenge.mockRejectedValue(new Error('Authentication failed.'));
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  routes[payment] = () => json({ ...premiumPayment, status: 'FAILED' });
+  await click('Pay USD 100');
+  await settle();
+  expect(host.textContent).toContain('The payment was declined.');
+  expect(host.textContent).not.toContain('Finish bank check');
+  expect(button('Buy Premium').disabled).toBe(false);
+});
+
 test('a Premium card request lost before reaching Commerce can be retried after verification', async () => {
   const payment = '/api/payments/' + paymentId;
   routes[payment + '/card'] = () => json({}, 503);

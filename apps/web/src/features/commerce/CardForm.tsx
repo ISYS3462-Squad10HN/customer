@@ -156,10 +156,16 @@ export async function finishCardPayment(
     signal,
   );
   if (typeof clientSecret !== 'string') return;
-  try {
-    await challenge(clientSecret);
-  } finally {
-    // A failed or abandoned check is still recorded by Stripe; the server reads that outcome.
-    await api('payments/' + paymentId + '/verify', signal, {});
-  }
+  const failure = await challenge(clientSecret).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  // A failed or abandoned check is still recorded by Stripe; the server reads that outcome.
+  const { status } = await api<{ status: string }>(
+    'payments/' + paymentId + '/verify',
+    signal,
+    {},
+  );
+  // Once the payment has failed, callers show that result and offer a new payment.
+  if (failure && status !== 'FAILED') throw failure;
 }
