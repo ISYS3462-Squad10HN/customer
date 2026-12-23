@@ -26,3 +26,12 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
+
+### Booking decline response compatibility
+
+The optional `reason` property is off by default. Keep
+`roomscanner.commerce.payment-decline-reason.enabled` off until strict clients
+have moved to the compatible decline schema at API Contract `77f6065`. The
+existing `code`, customer-safe `message`, and `traceId` are always sent. A
+missing reliable category still omits `reason` when enabled; rollback is to
+disable the property without discarding any stored categories.
