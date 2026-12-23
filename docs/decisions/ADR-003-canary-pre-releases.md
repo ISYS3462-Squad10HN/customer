@@ -30,7 +30,7 @@ Four places decide what happens to a pre-release today:
 
 Defer canaries. Stable releases stay the default and only release type. No workflow or script changes with this record.
 
-Look at this again when the stable rollout and its rollback have run on the target guests under [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207), and a release owner can name what a canary would catch that CI and the readiness check do not. Open a separate implementation task at that point.
+Look at this again when the stable rollout and its rollback have run on the target guests under [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207), [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) can release the exact image digest that Testing accepted without rebuilding it, and a release owner can name what a canary would catch that CI and the readiness check do not. Open a separate implementation task at that point.
 
 ### What an approved canary would have to change together
 
@@ -39,7 +39,7 @@ Look at this again when the stable rollout and its rollback have run on the targ
 - **Scan and attestation.** Keep the same scan rule and the same digest attestation. A canary gets no exception.
 - **Verification.** Give canaries their own policy with its own result. The production check must keep `prerelease is False`.
 - **Deployment.** Accept a canary only on a guest that is marked for it, with the same commit, tag and attestation checks. Add a check of the pre-release flag on production guests.
-- **Promotion.** Release a new stable tag on the tested commit and run the full stable workflow. Do not clear the pre-release flag to promote. `release.yml` listens for `published`, and this team has not tested whether that edit starts it.
+- **Promotion.** Put the stable tag on the same immutable digest that Testing accepted, under [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300). Require a signed Testing acceptance that names that digest. Refuse a different digest even when it comes from the same commit. A rebuilt image is a new candidate and must pass Testing again. `release.yml` rebuilds the image today, so this depends on #300. Do not clear the pre-release flag to promote. `release.yml` listens for `published`, and this team has not tested whether that edit starts it.
 
 ### Scenarios
 
@@ -49,6 +49,8 @@ Look at this again when the stable rollout and its rollback have run on the targ
 | Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
 | Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
 | Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
+| Promotion with the digest Testing accepted | Not available. A stable release builds a new image. | The stable tag points to that digest, with its signed Testing acceptance recorded |
+| Promotion with a different digest from the same commit, or without signed Testing acceptance | Not checked. The release path does not read Testing acceptance. | Refused. The other digest is a new candidate for Testing |
 
 These negative cases must stay refused in any later change:
 
@@ -57,6 +59,8 @@ These negative cases must stay refused in any later change:
 - A pre-release with a higher number than the latest stable release. The selection tests in the same file cover this today.
 - A canary digest given to a production guest with a stable tag name.
 - A canary that passed its scan but was never approved.
+- A rebuilt image from the commit that Testing accepted, because its digest is different.
+- A digest with no signed Testing acceptance, or with an acceptance for another digest.
 
 ## Consequences
 
