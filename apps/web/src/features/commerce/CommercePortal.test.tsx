@@ -587,6 +587,51 @@ test('a lost payment response only recovers the original order, including after 
   expect(calls('booking-quotes')).toHaveLength(1);
 });
 
+test('recovering a lost payment keeps keyboard focus on the order step', async () => {
+  await mount(checkout);
+  await accept();
+  button('Pay').focus();
+  request.mockRejectedValueOnce(new Error('lost response'));
+  await click('Pay');
+  expect(document.activeElement?.textContent).toBe('Checking your payment');
+  button('Recover original order').focus();
+  request.mockResolvedValueOnce(json(receipt));
+  await click('Recover original order');
+  expect(document.activeElement?.textContent).toBe('Your order');
+});
+
+test('a lost payment reply does not take focus from another control', async () => {
+  await mount(checkout);
+  await accept();
+  button('Pay').focus();
+  let loseReply!: (cause: Error) => void;
+  request.mockImplementationOnce(
+    () => new Promise((_, reject) => (loseReply = reject)),
+  );
+  await click('Pay');
+  const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+  trips.focus();
+  await act(async () => loseReply(new Error('lost response')));
+  expect(host.textContent).toContain('Payment may still be processing');
+  expect(document.activeElement).toBe(trips);
+});
+
+test('an order found while the page loads does not take focus', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockRejectedValueOnce(new Error('lost response'));
+  await click('Pay');
+  act(() => root.unmount());
+  root = createRoot(host);
+  const original = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url.startsWith('/api/demo/recover') ? json(receipt) : original(url, init),
+  );
+  await mount(checkout);
+  expect(host.textContent).toContain('Your order');
+  expect(document.activeElement).toBe(document.body);
+});
+
 test('refresh recovers a checkout already claimed in another tab', async () => {
   await mount(checkout);
   request
