@@ -62,6 +62,11 @@ export function TripDetails({
     error,
     retry,
   } = useBookingRead(load);
+  const stoppedBeforeDispatch =
+    booking?.status === 'REJECTED' &&
+    booking.paymentStatus === 'FAILED' &&
+    booking.pmsBookingId == null &&
+    booking.providerBookingId == null;
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   useEffect(() => {
@@ -113,7 +118,12 @@ export function TripDetails({
             </div>
             <div>
               <dt>Provider booking ID</dt>
-              <dd>{booking.providerBookingId ?? 'Not yet assigned'}</dd>
+              <dd>
+                {booking.providerBookingId ??
+                  (stoppedBeforeDispatch
+                    ? 'Not applicable'
+                    : 'Not yet assigned')}
+              </dd>
             </div>
             <div>
               <dt>Room</dt>

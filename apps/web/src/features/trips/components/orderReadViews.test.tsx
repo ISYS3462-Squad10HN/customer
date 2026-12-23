@@ -48,6 +48,59 @@ test('known CP order exposes separate processing states and no new payment', () 
   expect(markup).toContain('Refresh order status');
   expect(markup).not.toContain('Pay again');
 });
+
+test.each<{
+  scenario: string;
+  fields: Partial<Booking>;
+  reference: string;
+}>([
+  {
+    scenario: 'terminal payment failure before dispatch',
+    fields: { status: 'REJECTED', paymentStatus: 'FAILED' },
+    reference: 'Not applicable',
+  },
+  {
+    scenario: 'provider rejection with a failed refund',
+    fields: { status: 'REJECTED', paymentStatus: 'REFUND_FAILED' },
+    reference: 'Not yet assigned',
+  },
+  {
+    scenario: 'terminal failure with a known relay reference',
+    fields: {
+      status: 'REJECTED',
+      paymentStatus: 'FAILED',
+      pmsBookingId: 'relay-booking-123',
+    },
+    reference: 'Not yet assigned',
+  },
+  {
+    scenario: 'terminal failure with a known provider reference',
+    fields: {
+      status: 'REJECTED',
+      paymentStatus: 'FAILED',
+      providerBookingId: 'provider-booking-123',
+    },
+    reference: 'provider-booking-123',
+  },
+])('displays the provider reference for $scenario', ({ fields, reference }) => {
+  vi.mocked(useBookingRead).mockReturnValue({
+    value: { ...order, ...fields },
+    loading: false,
+    error: undefined,
+    retry: vi.fn(),
+  });
+  const markup = renderToStaticMarkup(
+    <TripDetails
+      id={order.bookingId}
+      service={service}
+      onClose={vi.fn()}
+      onUnauthorized={vi.fn()}
+    />,
+  );
+  expect(markup).toContain(`<dt>Provider booking ID</dt><dd>${reference}</dd>`);
+  expect(markup).toContain(order.bookingId);
+});
+
 test('denied details render no resource content', () => {
   vi.mocked(useBookingRead).mockReturnValue({
     value: undefined,
