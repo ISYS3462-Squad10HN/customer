@@ -87,16 +87,20 @@ final class FixtureProviderPortal {
 
   private Map<String, Object> search(byte[] body) throws TimeoutException {
     var request = read(body, SearchRequest.class);
-    if (request == null || !EXACT.equals(request.matchMode()))
+    if (request == null || !(request.matchMode() == null || EXACT.equals(request.matchMode())))
       return searchFailure(null, INVALID_REQUEST);
-    if (!request.isValid()) return searchFailure(EXACT, INVALID_REQUEST);
+    var mode = request.matchMode();
+    if (!request.isValid()) return searchFailure(mode, INVALID_REQUEST);
     try {
-      var page = catalogue.findExact(request.query());
+      var page =
+          mode == null
+              ? FixtureDiscoveryApplication.findAny(request.query())
+              : catalogue.findExact(request.query());
       var items = page.matches().stream().map(FixtureProviderPortal::item).toList();
-      return searchReply(EXACT, "SUCCESS", items, page.nextCursor());
+      return searchReply(mode, "SUCCESS", items, page.nextCursor());
     } catch (InvalidSelection invalid) {
       return searchFailure(
-          EXACT, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION");
+          mode, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION");
     }
   }
 

@@ -31,9 +31,16 @@ The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requ
    `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint "bash /bootstrap/provider-fixture.sh" kafka-init`
 
 3. On the Testing VM, copy the settings from `compose.provider-fixture.yml` into the guest's `compose.feature.yml`. The [deployer](../scripts/deploy/testing/README.md) loads only its three fixed Compose files, so a separate overlay would be dropped at the next deployment without an error. Elsewhere, add the overlay as the last Compose file. Then recreate Discovery and the gateway. On the Testing VM, also pass the deployer's generated `images.json` as the last `-f` file and use `--no-deps --no-build --pull never`. Otherwise the running images change and the next deployment stops. Discovery refuses to start if a topic or permission is missing.
-4. Search Tokyo through the gateway, then check that both room-search topics received a message. The deployer's own Tokyo Bay check passes in both modes, so it does not prove that Kafka is in use.
+4. Check that Kafka is really in use. The deployer's own Tokyo Bay check passes in both modes, so it does not prove this.
+   1. Search Tokyo through the gateway. Find the request and the reply with the same `correlationId` on the two room-search topics.
+   2. Stop the stand-in by taking away its permission to write the reply, then search again. The gateway must answer 503 with no hotels. Give the permission back.
+   3. Roll back as described below and search once more to prove recovery.
 
-Set `DISCOVERY_CATALOGUE_ROOMS=true` once Discovery has its room-list exchange. That adapter accepts only Tokyo and Seoul, so room lists for other sample cities stop working while it is on.
+Leave the stand-in off on the shared Testing site until this check has passed there. Adding it to the deployer belongs to [issue 229](https://github.com/ISYS3462-Squad10HN/customer/issues/229).
+
+Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapter accepts only Tokyo and Seoul, so room lists for the other sample cities would stop working. For a rehearsal of the room lists, limit the city picker and the results to those two cities first. Then check a list and a room page with the same hotel and room IDs.
+
+A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 
 To roll back, remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
 
