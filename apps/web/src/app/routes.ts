@@ -27,6 +27,12 @@ type RouteDefinition = {
 
 const routes = [
   {
+    id: 'releases',
+    path: '/releases',
+    title: 'Release history',
+    access: 'public',
+  },
+  {
     id: 'privacy',
     path: '/privacy',
     title: 'Privacy Policy',
