@@ -2,6 +2,7 @@ package io.roomscanner.customer.commerce.adapters.in;
 
 import io.roomscanner.customer.commerce.application.PartnerCheckout;
 import io.roomscanner.customer.commerce.application.PartnerCheckout.*;
+import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -13,8 +14,11 @@ import org.springframework.web.bind.annotation.*;
 public class PartnerDemoController {
   private final PartnerCheckout partner;
 
-  public PartnerDemoController(PartnerCheckout partner) {
+  private final PartnerFixtureRelay relay;
+
+  public PartnerDemoController(PartnerCheckout partner, PartnerFixtureRelay relay) {
     this.partner = partner;
+    this.relay = relay;
   }
 
   @PostMapping
@@ -22,7 +26,7 @@ public class PartnerDemoController {
       @RequestAttribute("customerId") UUID customer,
       @RequestHeader("Idempotency-Key") String key,
       @RequestBody QuoteRequest request) {
-    return partner.quote(customer, key, request);
+    return relay.exchange(customer, key, null, request, null);
   }
 
   @GetMapping
@@ -41,6 +45,6 @@ public class PartnerDemoController {
       @PathVariable UUID id,
       @RequestHeader("Idempotency-Key") String key,
       @RequestBody Event event) {
-    return partner.apply(customer, id, key, event);
+    return relay.exchange(customer, key, id, null, event);
   }
 }

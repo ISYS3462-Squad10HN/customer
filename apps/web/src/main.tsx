@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PortalRoot } from './app/PortalRoot';
 import './app/styles.css';
+import './shared/ui/motion.css';
 
 const root = document.getElementById('root');
 

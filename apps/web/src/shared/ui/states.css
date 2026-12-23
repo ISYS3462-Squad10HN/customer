@@ -1,0 +1,106 @@
+/* Shared screen states. Side padding is wider than top padding by design. */
+.rs-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--rs-space-3);
+  margin: 0;
+  padding: var(--rs-space-6) clamp(var(--rs-space-6), 6vw, 3rem);
+  text-align: center;
+  color: var(--rs-tint-ink);
+  background: var(--rs-tint-bg);
+  border-radius: var(--rs-radius-card, 1rem);
+  box-shadow: var(--rs-shadow-layered);
+}
+
+.rs-state__title {
+  margin: 0;
+  font-size: 1.25rem;
+  color: inherit;
+}
+
+.rs-state__body {
+  max-inline-size: 42ch;
+  margin: 0;
+  color: var(--rs-tint-muted);
+}
+
+.rs-state__action {
+  margin-block-start: var(--rs-space-2);
+}
+
+.rs-state--empty {
+  --rs-tint-bg: #eaf4f1;
+  --rs-tint-ink: #0d3f3a;
+  --rs-tint-muted: #2f5c57;
+}
+
+.rs-state--error {
+  --rs-tint-bg: #fbecef;
+  --rs-tint-ink: #6e1f2c;
+  --rs-tint-muted: #7d3442;
+}
+
+.rs-state--success {
+  --rs-tint-bg: #e6f4ea;
+  --rs-tint-ink: #124a2b;
+  --rs-tint-muted: #2e5e41;
+}
+
+.rs-state--offline {
+  --rs-tint-bg: #fff4e0;
+  --rs-tint-ink: #5a3b07;
+  --rs-tint-muted: #5a3b07;
+  display: block;
+  padding: var(--rs-space-3) var(--rs-space-6);
+  text-align: start;
+}
+
+.rs-state__tick {
+  display: grid;
+  place-items: center;
+  inline-size: 3rem;
+  block-size: 3rem;
+  font-size: 1.5rem;
+  color: #fff;
+  background: #1f7a45;
+  border-radius: 50%;
+}
+
+.rs-skeleton {
+  display: grid;
+  gap: var(--rs-space-3);
+  padding: var(--rs-space-4) var(--rs-space-6);
+}
+
+.rs-skeleton__line {
+  display: block;
+  block-size: 1rem;
+  border-radius: var(--rs-radius);
+  background: linear-gradient(
+      90deg,
+      #e3ebe8 0 40%,
+      #f3f7f5 50%,
+      #e3ebe8 60% 100%
+    )
+    0 0 / 300% 100%;
+}
+
+.rs-skeleton__line:nth-of-type(3n + 1) {
+  inline-size: 70%;
+}
+
+.rs-skeleton__line:last-child {
+  inline-size: 45%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rs-skeleton__line {
+    animation: rs-shimmer 1.4s linear infinite;
+  }
+}
+
+@keyframes rs-shimmer {
+  to {
+    background-position: -150% 0;
+  }
+}

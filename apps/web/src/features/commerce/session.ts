@@ -1,34 +1,25 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
+import { useLogin } from '../../app/CustomerPortal';
+export { useOnline } from '../../shared/headless/useOnline';
 
-export type Login = {
-  sessionKey: string | null;
-  name: string | null;
-  customerId: string | null;
-  premiumUntil: string | null;
-};
-export type Account = 'a' | 'b' | 'logout';
-export const session = createContext<{
-  login: Login;
-  refreshSession: () => Promise<void>;
-  switchAccount: (account: Account) => void;
-  busy: boolean;
-  error?: string;
-} | null>(null);
+/**
+ * The signed-in customer, from the shared Identity session. Commerce has no session of its own:
+ * the gateway verifies the access token and tells Commerce who is calling.
+ */
 export function useCommerce() {
-  return useContext(session);
-}
-function subscribeNetwork(change: () => void) {
-  window.addEventListener('online', change);
-  window.addEventListener('offline', change);
-  return () => {
-    window.removeEventListener('online', change);
-    window.removeEventListener('offline', change);
-  };
-}
-export function useOnline() {
-  return useSyncExternalStore(
-    subscribeNetwork,
-    () => navigator.onLine,
-    () => true,
+  const login = useLogin();
+  const customerId = login?.customerId;
+  const refresh = login?.membership?.refresh;
+  // Stable across renders: PremiumPage lists it as an effect dependency.
+  return useMemo(
+    () =>
+      customerId
+        ? {
+            customerId,
+            /** Reads the membership again, e.g. once Premium has been paid for. */
+            refreshSession: async () => refresh?.(),
+          }
+        : null,
+    [customerId, refresh],
   );
 }

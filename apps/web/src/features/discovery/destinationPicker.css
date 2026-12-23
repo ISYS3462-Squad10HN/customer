@@ -103,6 +103,7 @@
 }
 .place-tools div {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.2rem;
   background: #f0f4ef;
   border-radius: 0.8rem;

@@ -9,6 +9,7 @@ build/
 target/
 .next/
 .vite/
+/apps/web/tsconfig.tsbuildinfo
 
 # Environment / secrets - never commit
 .env

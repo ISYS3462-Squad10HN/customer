@@ -1,3 +1,4 @@
+import { webBuild } from './src/app/webBuild';
 import { readdirSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
@@ -30,6 +31,14 @@ export default defineConfig({
     },
   ],
   define: {
+    'import.meta.env.WEB_BUILD': JSON.stringify(
+      webBuild(
+        process.env.WEB_RELEASE_TAG,
+        process.env.WEB_PUBLISHED_AT,
+        process.env.WEB_REVISION,
+        process.env.WEB_HISTORY,
+      ),
+    ),
     'import.meta.env.DISCOVERY_FIXTURES':
       bundlesFixtures ||
       Boolean(fixtureTarget && process.env.NODE_ENV !== 'production'),

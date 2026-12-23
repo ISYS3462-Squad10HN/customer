@@ -2,7 +2,6 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -22,14 +21,14 @@ public class PremiumMembershipService {
 
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
-  private final CommerceRepository repository;
+  private final CommerceStore repository;
   private final CommerceOutbox outbox;
   private final Clock clock;
 
   public PremiumMembershipService(
       JdbcTemplate jdbc,
       TransactionTemplate tx,
-      CommerceRepository repository,
+      CommerceStore repository,
       CommerceOutbox outbox,
       Clock clock) {
     this.jdbc = jdbc;

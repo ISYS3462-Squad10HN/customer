@@ -2,9 +2,7 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository.Booking;
-import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter;
+import io.roomscanner.customer.commerce.application.CommerceStore.Booking;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import io.roomscanner.customer.commerce.domain.booking.CheckoutClaimPolicy;
@@ -22,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -32,16 +31,16 @@ public class BookingCheckoutService {
   private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final JsonMapper JSON = new JsonMapper();
-  private final CommerceRepository repository;
-  private final ProviderQuoteAdapter provider;
+  private final CommerceStore repository;
+  private final OwnerQuotes provider;
   private final PremiumMembershipService membership;
   private final BookingPaymentService payments;
   private final TransactionTemplate tx;
   private final Clock clock;
 
   public BookingCheckoutService(
-      CommerceRepository repository,
-      ProviderQuoteAdapter provider,
+      CommerceStore repository,
+      OwnerQuotes provider,
       PremiumMembershipService membership,
       BookingPaymentService payments,
       TransactionTemplate tx,
@@ -113,8 +112,13 @@ public class BookingCheckoutService {
                   "CHECKOUT_IN_PROGRESS",
                   "Check your existing order before requesting another quote.");
             }
-            if (!previous.currentHandle().equals(request.refreshOf())
-                || !previous.quote().stay().equals(stay)) throw changed();
+            if (!previous.quote().stay().equals(stay)) throw changed();
+            // Another tab may have superseded a replayed quote. Refresh from the latest terms
+            // under the same intent lock; never make the stale handle payable again.
+            if (!previous.currentHandle().equals(request.refreshOf())) {
+              previous = repository.lockQuote(customer, previous.currentHandle());
+              if (!previous.quote().stay().equals(stay)) throw changed();
+            }
           } else if (request.reprice()) {
             throw new CommerceError(
                 400, "VALIDATION_FAILED", "Only a refreshed quote can be repriced.");
@@ -126,7 +130,8 @@ public class BookingCheckoutService {
           }
           boolean repriced = request.reprice() || (previous != null && previous.repriced());
           var offer = provider.quote(stay, until != null, repriced);
-          var expires = clock.instant().plusSeconds(600).truncatedTo(ChronoUnit.MILLIS);
+          // Stripe reports charge creation in whole seconds.
+          var expires = clock.instant().plusSeconds(600).truncatedTo(ChronoUnit.SECONDS);
           // A member price cannot outlive the membership that earned it (API #41, #24).
           if (until != null && until.isBefore(expires)) expires = until;
           var terms = new OwnerTerms(Ids.next().toString(), offer.price(), expires);
@@ -205,6 +210,11 @@ public class BookingCheckoutService {
     repository.claim(snapshot, bookingId, paymentId);
     repository.bindKey(customer, "CHECKOUT", key, bookingId);
     return new Claim(bookingId, paymentId);
+  }
+
+  @Scheduled(fixedDelay = 30000)
+  public void expireUnsent() {
+    repository.expireUnsent(clock.instant());
   }
 
   public Result recover(UUID customer, UUID handle) {
@@ -287,11 +297,11 @@ public class BookingCheckoutService {
     return new Attempt(booking.bookingId(), booking.paymentId(), state);
   }
 
-  private static Result result(Booking booking) {
+  private Result result(Booking booking) {
     // POST returns the asynchronous receipt even if GET has already advanced past dispatch.
     if ("FAILED".equals(booking.paymentStatus())) {
-      throw new CommerceError(
-          402, "PAYMENT_DECLINED", "Payment declined. Choose another payment method.");
+      if (repository.expiredUnsent(booking.paymentId())) throw expired();
+      throw DeclineReason.declined(repository.declineReason(booking.paymentId()));
     }
     String status =
         switch (booking.status()) {
