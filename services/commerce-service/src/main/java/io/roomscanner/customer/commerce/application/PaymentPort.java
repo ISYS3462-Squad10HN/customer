@@ -1,6 +1,7 @@
 package io.roomscanner.customer.commerce.application;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface PaymentPort {
@@ -18,6 +19,9 @@ public interface PaymentPort {
   }
 
   Result capture(UUID paymentId, String token, String currency, long amountMinor);
+
+  /** Read the known object, or search by original attempt. Absence is not a decline. */
+  Optional<Result> lookup(UUID paymentId, String providerReference);
 
   Result settle(
       UUID actionId, String operation, String originalReference, String currency, long amountMinor);

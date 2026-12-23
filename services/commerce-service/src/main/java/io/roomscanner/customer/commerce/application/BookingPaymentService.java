@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -65,6 +66,8 @@ public class BookingPaymentService {
       // The external operation may have succeeded. Keep the persisted attempt processing.
       return;
     }
+    // A reply with no evidence must not overwrite a reference already recovered by lookup.
+    if (result != null && "PENDING".equals(result.status()) && result.reference() == null) return;
     confirm(paymentId, result);
     if (isDecline(result)
         && "FAILED"
@@ -73,6 +76,42 @@ public class BookingPaymentService {
                     "select status from commerce_payment where id=?", String.class, paymentId))) {
       throw new CommerceError(
           402, "PAYMENT_DECLINED", "The payment was declined. Check the payment method.");
+    }
+  }
+
+  private record Attempt(UUID id, String reference) {}
+
+  /** Claim the oldest due checks atomically. No processor call runs under a row lock. */
+  @Scheduled(fixedDelay = 30000)
+  public void reconcileStale() {
+    var now = clock.instant();
+    var attempts =
+        jdbc.query(
+            """
+        with due as (
+          select id from commerce_payment
+          where purpose='BOOKING' and status='PROCESSING' and capture_started_at is not null
+            and reconciliation_capture_at is null and coalesce(reconcile_checked_at,capture_started_at)<=?
+          order by coalesce(reconcile_checked_at,capture_started_at),id limit 50 for update skip locked
+        )
+        update commerce_payment p set reconcile_checked_at=? from due
+        where p.id=due.id returning p.id,p.provider_reference
+        """,
+            (row, n) -> new Attempt(row.getObject(1, UUID.class), row.getString(2)),
+            Timestamp.from(now.minusSeconds(60)),
+            Timestamp.from(now));
+    for (var attempt : attempts) {
+      try {
+        processor
+            .lookup(attempt.id(), attempt.reference())
+            .ifPresent(result -> confirm(attempt.id(), result));
+      } catch (RuntimeException unresolved) {
+        // A failed lookup or mismatched result cannot establish a decline or permit a new charge.
+        System.getLogger(BookingPaymentService.class.getName())
+            .log(
+                System.Logger.Level.WARNING,
+                "Capture lookup unresolved; keeping the original attempt");
+      }
     }
   }
 
@@ -130,6 +169,10 @@ public class BookingPaymentService {
         || result.reference() == null
         || result.reference().isBlank()) throw mismatch();
     var capturedAt = result.capturedAt();
+    if (bookingId == null && (capturedAt == null || capturedAt.isAfter(clock.instant()))) {
+      // Roll back the webhook inbox claim so the same event can be retried with evidence.
+      throw new CommerceError(503, "SERVICE_UNAVAILABLE", "Premium payment time is unverified.");
+    }
     if (bookingId != null) {
       var expiresAt =
           jdbc.queryForObject(
@@ -141,7 +184,9 @@ public class BookingPaymentService {
               bookingId,
               paymentId);
       if (expiresAt == null) throw mismatch();
-      if (capturedAt == null || !capturedAt.isBefore(expiresAt.toInstant())) {
+      // A time that has not happened yet proves nothing. Keep looking the same attempt up.
+      boolean unverified = capturedAt == null || capturedAt.isAfter(clock.instant());
+      if (unverified || !capturedAt.isBefore(expiresAt.toInstant())) {
         // Retain evidence without requesting a reservation, a new charge or a refund.
         jdbc.update(
             """
@@ -151,16 +196,15 @@ public class BookingPaymentService {
             """,
             result.account(),
             result.reference(),
-            capturedAt == null ? null : Timestamp.from(capturedAt),
+            unverified ? null : Timestamp.from(capturedAt),
             paymentId);
         return;
       }
       if (row.get("reconciliation_capture_at") != null) throw mismatch();
     }
-    var now = capturedAt == null ? clock.instant() : capturedAt;
     var until =
         bookingId == null
-            ? Timestamp.from(now.atZone(ZoneOffset.UTC).plusYears(1).toInstant())
+            ? Timestamp.from(capturedAt.atZone(ZoneOffset.UTC).plusYears(1).toInstant())
             : null;
     jdbc.update(
         """
@@ -169,7 +213,7 @@ public class BookingPaymentService {
        """,
         result.account(),
         result.reference(),
-        Timestamp.from(now),
+        Timestamp.from(capturedAt),
         until,
         paymentId);
     if (bookingId == null) {
