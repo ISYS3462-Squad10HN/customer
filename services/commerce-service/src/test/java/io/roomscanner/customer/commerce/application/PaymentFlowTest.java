@@ -308,6 +308,39 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void anImpossibleFutureCaptureTimeKeepsLookingForCorrectedEvidence() {
+    var expiry = Instant.parse("2026-12-16T15:00:00Z");
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(expiry));
+    when(port.capture(payment, "test", "USD", 11475)).thenThrow(new IllegalStateException());
+    at(expiry.minusSeconds(120)).capture(payment, "test");
+    when(port.lookup(eq(payment), any()))
+        .thenReturn(Optional.of(captured("pi", expiry.plusSeconds(60))))
+        .thenReturn(Optional.of(captured("pi", expiry.minusSeconds(120))));
+    at(expiry.minusSeconds(60)).reconcileStale();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+    at(expiry.plusSeconds(60)).reconcileStale();
+    at(expiry.plusSeconds(180)).reconcileStale();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+    verify(port).capture(payment, "test", "USD", 11475);
+    verify(port, never()).settle(any(), any(), any(), any(), anyLong());
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), contains("\"pi\""));
+    verifyNoMoreInteractions(outbox);
+  }
+
+  @Test
+  void aFutureCaptureTimeLaterConfirmedAsLateNeverDispatches() {
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now.plusSeconds(30)));
+    payments.confirm(payment, captured("pi", now.plusSeconds(60)));
+    at(now.plusSeconds(120)).confirm(payment, captured("pi", now.plusSeconds(60)));
+    assertThatThrownBy(
+            () -> at(now.plusSeconds(120)).confirm(payment, captured("pi", now.plusSeconds(10))))
+        .isInstanceOf(CommerceError.class);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
   void missingCaptureTimeWaitsForEvidenceWithoutDispatching() {
     payments.confirm(payment, captured("pi_unknown", null));
     payments.confirm(

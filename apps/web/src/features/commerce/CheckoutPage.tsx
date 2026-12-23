@@ -31,6 +31,7 @@ import {
   PaymentOptionsStatus,
   PaymentLabel,
   finishCardPayment,
+  paymentPending,
   usePaymentConfig,
 } from './CardForm';
 import { bankCheck } from './stripeCard';
@@ -107,9 +108,7 @@ export function PaymentRecovery({
           signal,
         );
         if (status !== 'CAPTURED' && status !== 'FAILED')
-          throw new Error(
-            'Your payment is still being checked. Try again shortly. You will not be charged twice.',
-          );
+          throw paymentPending();
       } else
         await api('demo/payments/' + id + '/confirm', signal, {
           purpose: 'BOOKING',
