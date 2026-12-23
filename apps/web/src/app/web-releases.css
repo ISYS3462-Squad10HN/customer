@@ -1,0 +1,63 @@
+.web-releases.rs-stay {
+  max-width: 52rem;
+  margin-inline: auto;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.web-releases header {
+  padding-block: clamp(0.5rem, 3vw, 2rem) 2rem;
+}
+.web-releases h1 {
+  margin: 0;
+  font: 400 clamp(3rem, 7vw, 5rem)/1.05 var(--rs-display);
+  letter-spacing: -0.025em;
+}
+.web-releases .web-build {
+  color: var(--rs-color-muted);
+  margin: 0.9rem 0 0;
+}
+.web-build code {
+  font-size: 1em;
+  user-select: all;
+}
+.web-releases ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-releases li {
+  padding-block: clamp(1.5rem, 4vw, 2.35rem);
+  border-top: 1px solid var(--rs-line);
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  gap: 1rem 2rem;
+}
+.release-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem 1rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--rs-color-muted);
+}
+.release-meta strong {
+  color: var(--rs-color-brand);
+}
+.web-releases h2 {
+  margin: 0;
+  font: 400 clamp(1.75rem, 3vw, 2.25rem)/1.15 var(--rs-display);
+}
+.web-releases li p {
+  margin: 0.6rem 0 0;
+  max-width: 55ch;
+  line-height: 1.65;
+}
+@media (max-width: 40rem) {
+  .web-releases li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+  }
+  .release-meta {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}

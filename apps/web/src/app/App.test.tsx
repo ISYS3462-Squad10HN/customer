@@ -56,6 +56,7 @@ test.each(['/', '/account', '/missing'])(
     expect(footer.querySelector('nav')?.getAttribute('aria-label')).toBe(
       'Footer',
     );
+    expect(footer.querySelector('time, details')).toBeNull();
     const links = [...footer.querySelectorAll('a')];
     for (const item of primaryNavigation)
       expect(footer.querySelector(`a[href="${item.href}"]`)?.textContent).toBe(
@@ -91,6 +92,7 @@ test.each([
 });
 
 test.each([
+  ['/releases', 'Release history', 'First release'],
   ['/privacy', 'Privacy Policy', 'Clearing browser data'],
   ['/terms', 'Terms of Service', 'Exploring the demo'],
 ])('%s is public and has a current footer link', (href, title, section) => {
@@ -104,6 +106,7 @@ test.each([
 });
 
 test.each([
+  ['/releases', 'Release history'],
   ['/privacy', 'Privacy Policy'],
   ['/terms', 'Terms of Service'],
 ])(

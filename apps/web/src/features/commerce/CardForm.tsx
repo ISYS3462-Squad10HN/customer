@@ -120,13 +120,19 @@ export function CardForm({
       {state === 'loading' && (
         <LoadingState label="Loading secure card form…" rows={2} />
       )}
-      {state === 'failed' && (
-        <p role="alert">
-          The secure card form didn’t load. Nothing has been charged.{' '}
+      {(state === 'failed' || (state === 'loading' && attempt > 0)) && (
+        <p>
+          {state === 'failed' && (
+            <span role="alert">
+              The secure card form didn’t load. Nothing has been charged.{' '}
+            </span>
+          )}
           <button
             type="button"
             className="rs-button"
+            aria-disabled={state === 'loading'}
             onClick={() => {
+              if (state !== 'failed') return;
               setState('loading');
               setAttempt((n) => n + 1);
             }}

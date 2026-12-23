@@ -256,6 +256,32 @@ test('the card form failing to load offers a retry and charges nothing', async (
   expect(button('Pay').getAttribute('aria-disabled')).toBe('false');
 });
 
+test.each([false, true])(
+  'a second card form failure preserves focus (moved: %s)',
+  async (moveFocus) => {
+    vi.mocked(mountCard).mockRejectedValueOnce(new Error('blocked'));
+    let reject!: (reason: Error) => void;
+    vi.mocked(mountCard).mockReturnValueOnce(
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+    );
+    await mount(checkout);
+    expect(document.activeElement).toBe(document.body);
+    const retry = button('Load card form again');
+    retry.focus();
+    await click('Load card form again');
+    const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+    if (moveFocus) trips.focus();
+    await act(async () => reject(new Error('still blocked')));
+    expect(document.activeElement).toBe(
+      moveFocus ? trips : button('Load card form again'),
+    );
+    expect(calls('bookings')).toHaveLength(0);
+    expect(mountCard).toHaveBeenCalledTimes(2);
+  },
+);
+
 test('a bank check runs in Stripe, then the server reads the outcome from Stripe', async () => {
   routes['/api/payments/' + paymentId + '/next-action'] = () =>
     json({ clientSecret: 'pi_3ds_secret_x' });

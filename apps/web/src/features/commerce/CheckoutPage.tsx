@@ -174,6 +174,7 @@ export function CheckoutPage({
   const [roomCheck, setRoomCheck] = useState<RoomCheck>();
   // Discovery answers once per watch; a new key starts a fresh check.
   const [checkAttempt, setCheckAttempt] = useState(0);
+  const branchTarget = useRef<HTMLElement>(null);
   return (
     <section className="rs-stay purchase-page stay-checkout">
       <header className="checkout-heading">
@@ -193,11 +194,13 @@ export function CheckoutPage({
             selection={selection}
             customer={customer}
             retried={checkAttempt > 0}
+            branchTarget={branchTarget}
             branchCheck={
               selection.branchId && roomCheck !== 'detail' ? (
                 <BranchCheck
                   outcome={roomCheck}
                   retried={checkAttempt > 0}
+                  focusTargetRef={branchTarget}
                   onRetry={() => {
                     setRoomCheck(undefined);
                     setCheckAttempt((attempt) => attempt + 1);
@@ -223,22 +226,30 @@ export function CheckoutPage({
   );
 }
 
-const focusOnMount = (node: HTMLElement | null) => node?.focus();
-
 /** A branch-scoped stay can only be priced once Discovery confirms the room is still there. */
 function BranchCheck({
   outcome,
   retried,
+  focusTargetRef,
   onRetry,
 }: {
   outcome: RoomCheck;
   retried: boolean;
+  focusTargetRef: React.RefObject<HTMLElement | null>;
   onRetry: () => void;
 }) {
   const checking = outcome === undefined;
   if (checking && !retried)
     return (
-      <section className="purchase-summary" aria-busy="true">
+      <section
+        className="purchase-summary"
+        aria-busy="true"
+        aria-label="Confirming the selected branch"
+        tabIndex={-1}
+        ref={(node) => {
+          focusTargetRef.current = node;
+        }}
+      >
         <LoadingState label="Confirming the selected branch…" />
       </section>
     );
@@ -255,6 +266,9 @@ function BranchCheck({
           className="rs-button"
           type="button"
           aria-disabled={checking}
+          ref={(node) => {
+            focusTargetRef.current = node;
+          }}
           onClick={checking ? undefined : onRetry}
         >
           Check the room again
@@ -271,7 +285,9 @@ function BranchCheck({
       <a
         className="rs-button rs-button--primary"
         href="/search"
-        ref={retried ? focusOnMount : undefined}
+        ref={(node) => {
+          focusTargetRef.current = node;
+        }}
       >
         Find a room
       </a>
@@ -290,14 +306,14 @@ function focusTotal(total: HTMLElement | null, step: HTMLElement | null) {
  * A class, because only getSnapshotBeforeUpdate sees focus before the update; page load is not one.
  */
 class KeepFocus extends Component<{
-  fallback: React.RefObject<HTMLElement | null>;
+  fallback: () => HTMLElement | null;
 }> {
   getSnapshotBeforeUpdate() {
     return document.activeElement !== document.body;
   }
   componentDidUpdate(_props: unknown, _state: unknown, heldFocus: boolean) {
     if (heldFocus && document.activeElement === document.body)
-      this.props.fallback.current?.focus();
+      this.props.fallback()?.focus();
   }
   render() {
     return null;
@@ -308,11 +324,13 @@ function QuoteReview({
   selection,
   customer,
   retried,
+  branchTarget,
   branchCheck,
 }: {
   selection: RoomSelection;
   customer: string;
   retried: boolean;
+  branchTarget: React.RefObject<HTMLElement | null>;
   branchCheck: React.ReactElement | null;
 }) {
   const canQuote = !branchCheck;
@@ -535,7 +553,6 @@ function QuoteReview({
     }
   }, [retried, canQuote, quote]);
 
-  if (waitingForBranch && branchCheck) return branchCheck;
   const mustRefresh = expired || quoteUnverified;
   const paymentBlock = !online
     ? 'Reconnect before paying.'
@@ -561,7 +578,7 @@ function QuoteReview({
     </button>
   );
 
-  return (
+  const payment = (
     <>
       {quote && !booking && !pending && (
         <PriceSummary quote={quote} previous={previous} heading={heading}>
@@ -778,7 +795,12 @@ function QuoteReview({
           {mustRefresh && refresh}
         </section>
       </div>
-      <KeepFocus fallback={stepHeading} />
+    </>
+  );
+  return (
+    <>
+      {waitingForBranch && branchCheck ? branchCheck : payment}
+      <KeepFocus fallback={() => stepHeading.current ?? branchTarget.current} />
     </>
   );
 }
