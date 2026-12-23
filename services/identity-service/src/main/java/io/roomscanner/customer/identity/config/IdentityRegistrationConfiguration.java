@@ -139,6 +139,7 @@ class IdentityRegistrationConfiguration {
     return SmtpAccountMail.create(
         environment.getRequiredProperty(key + "host"),
         environment.getProperty(key + "port", Integer.class, 587),
+        environment.getRequiredProperty(key + "client-hostname"),
         environment.getRequiredProperty(key + "from"),
         environment.getRequiredProperty(key + "portal-origin"),
         environment.getProperty(key + "username"),

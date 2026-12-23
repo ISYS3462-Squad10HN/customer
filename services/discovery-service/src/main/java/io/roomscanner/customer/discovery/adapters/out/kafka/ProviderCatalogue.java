@@ -11,7 +11,7 @@ import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 final class ProviderCatalogue implements SearchProviders.Catalogue {
-  private static final JsonMapper JSON =
+  static final JsonMapper JSON =
       JsonMapper.builder()
           .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -31,10 +31,18 @@ final class ProviderCatalogue implements SearchProviders.Catalogue {
 
   @Override
   public Page findExact(Query query) throws TimeoutException {
+    return find(query, "EXACT");
+  }
+
+  RankedReply ranked(Query query) throws TimeoutException {
+    return new RankedReply(SearchProviders.FULL_TEXT, find(query, SearchProviders.FULL_TEXT));
+  }
+
+  private Page find(Query query, String mode) throws TimeoutException {
     if (query.cityCode() == null || !Set.of("JP", "KR").contains(query.country()))
       throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
     var request = new LinkedHashMap<String, Object>();
-    request.put("matchMode", "EXACT");
+    request.put("matchMode", mode);
     request.put("city", query.city());
     request.put("country", query.country());
     request.put("cityCode", query.cityCode());
@@ -56,7 +64,7 @@ final class ProviderCatalogue implements SearchProviders.Catalogue {
     try {
       var reply = JSON.readValue(bytes, Reply.class);
       if (reply == null
-          || !"EXACT".equals(reply.matchMode())
+          || !mode.equals(reply.matchMode())
           || reply.items() == null
           || reply.hasMore() == null
           || reply.hasMore() != (reply.nextCursor() != null)) throw new SourceUnavailable();

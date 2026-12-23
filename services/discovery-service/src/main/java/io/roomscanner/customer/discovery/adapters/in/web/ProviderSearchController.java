@@ -120,6 +120,8 @@ class ProviderSearchController {
       }
       Catalogue source;
       if (Set.of("VN", "TH", "DE", "FR").contains(query.country())) {
+        if (query.providerName() != null && query.providerName().strip().length() > 100)
+          throw new IllegalArgumentException("PMS query exceeds 100 characters");
         if (SharedCatalogue.owner(query.cityCode()) == null)
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         var gateway = partner.getIfAvailable();
