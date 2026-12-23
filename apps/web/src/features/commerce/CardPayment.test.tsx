@@ -1,0 +1,425 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { navigate } from '../../app/navigation';
+import { CommercePortal } from './CommercePortal';
+import { portalSession } from '../sign-in/session';
+import { bankCheck, mountCard, type Card } from './stripeCard';
+
+vi.mock('./stripeCard', () => ({ mountCard: vi.fn(), bankCheck: vi.fn() }));
+
+const stay = {
+  providerId: '01a1f640-bc00-7cf6-bcad-121d5cd73071',
+  roomId: '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9',
+  cityCode: 'JP-TYO',
+  checkInDate: '2027-01-12',
+  checkOutDate: '2027-01-15',
+  roomQuantity: 1,
+  adults: 2,
+  children: 0,
+};
+const checkout =
+  '/checkout?' +
+  new URLSearchParams(
+    Object.entries(stay).map(([name, value]) => [name, String(value)]),
+  );
+const quoteId = '019af234-5000-7000-8d00-000000000001';
+const bookingId = '019af234-5100-7000-8d00-000000000001';
+const paymentId = '019af234-5100-7000-8d00-000000000002';
+const quote = {
+  quoteId,
+  amountMinor: 25950,
+  discountAmountMinor: 1000,
+  currency: 'USD',
+  expiresAt: '2026-12-14T03:10:00Z',
+};
+const receipt = {
+  bookingId,
+  paymentId,
+  status: 'RECONCILING_DISPATCH',
+  paymentStatus: 'PROCESSING',
+};
+const premiumPayment = {
+  paymentId,
+  purpose: 'PREMIUM',
+  currency: 'USD',
+  amountMinor: 10000,
+  amountUsd: 100,
+  status: 'REQUIRES_ACTION',
+  cardAttemptPending: false,
+};
+const standard = {
+  tier: 'STANDARD',
+  status: 'ACTIVE',
+  startedAt: null,
+  validUntil: null,
+};
+const host = document.createElement('div');
+let root: ReturnType<typeof createRoot>;
+const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+const calls = (path: string) =>
+  request.mock.calls
+    .filter(([url]) => url === '/api/' + path)
+    .map(([, init]) => init);
+const sent = (path: string) =>
+  calls(path).map((init) => JSON.parse(String(init.body)));
+function button(text: string) {
+  const el = Array.from(host.querySelectorAll('button')).find((b) =>
+    b.textContent?.trim().startsWith(text),
+  );
+  if (!el) throw new Error(text + ' not found in ' + host.textContent);
+  return el;
+}
+const click = (text: string) =>
+  act(async () => {
+    button(text).click();
+  });
+const settle = () => act(async () => {});
+const mount = async (path: string) => {
+  history.replaceState(null, '', path);
+  await act(async () =>
+    root.render(
+      <CommercePortal pages={{ favourites: () => <h1>Saved</h1> }} />,
+    ),
+  );
+};
+const card = {
+  token: vi.fn<Card['token']>(),
+  challenge: vi.fn<Card['challenge']>(),
+  destroy: vi.fn(),
+};
+let routes: Record<string, () => Response>;
+
+beforeEach(() => {
+  document.body.append(host);
+  root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
+  vi.stubGlobal('fetch', request);
+  // Signed in as Identity would leave it: the token lives in memory only.
+  portalSession.signIn({
+    accessToken: 'token-guest-a',
+    expiresInSeconds: 3600,
+    customerId: 'guest-a',
+    role: 'CUSTOMER',
+  });
+  card.token.mockReset().mockResolvedValue('ctoken_card1');
+  card.challenge.mockReset().mockResolvedValue();
+  card.destroy.mockReset();
+  vi.mocked(mountCard).mockReset().mockResolvedValue(card);
+  vi.mocked(bankCheck).mockReset().mockResolvedValue();
+  routes = {
+    '/api/payments/config': () => json({ publishableKey: 'pk_test_room' }),
+    '/api/booking-quotes': () => json(quote),
+    '/api/bookings': () => json(receipt, 202),
+    ['/api/bookings/' + bookingId]: () =>
+      json({ ...stay, ...receipt, roomName: 'Tokyo Double', currency: 'USD' }),
+    '/api/memberships/me': () => json(standard),
+    ['/api/payments/' + paymentId]: () => json(premiumPayment),
+    ['/api/payments/' + paymentId + '/next-action']: () => json({}),
+    ['/api/payments/' + paymentId + '/verify']: () =>
+      json({ status: 'CAPTURED' }),
+    ['/api/payments/' + paymentId + '/card']: () =>
+      json({ status: 'CAPTURED' }),
+  };
+  request.mockReset().mockImplementation(async (url) => {
+    if (url.startsWith('/api/providers/'))
+      return json({
+        roomId: stay.roomId,
+        roomName: 'Double',
+        roomType: 'DOUBLE_BED',
+        stockBasis: 'STAY_AVAILABILITY',
+        amenities: [],
+        pricePerNight: 95,
+        availableQuantity: 3,
+      });
+    return routes[url]?.() ?? json({ message: 'Unexpected request' }, 503);
+  });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  portalSession.signOut();
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function acceptQuote() {
+  await mount(checkout);
+  await act(async () => {
+    host.querySelector<HTMLInputElement>('[type=checkbox]')!.click();
+  });
+}
+
+test('checkout shows Stripe card fields instead of the simulator when a test key is set', async () => {
+  await acceptQuote();
+  expect(host.textContent).not.toContain('Simulated payment');
+  expect(mountCard).toHaveBeenCalledWith(
+    'pk_test_room',
+    expect.any(HTMLElement),
+    25950,
+    'USD',
+  );
+  await click('Pay');
+  expect(sent('bookings')[0]).toMatchObject({
+    acceptedQuoteId: quoteId,
+    paymentMethodToken: 'ctoken_card1',
+  });
+  expect(location.pathname).toBe('/trips/' + bookingId);
+});
+
+test('checkout keeps the simulator when the card form is unavailable', async () => {
+  routes['/api/payments/config'] = () => json({ publishableKey: null });
+  await acceptQuote();
+  expect(host.textContent).toContain('Simulated payment');
+  expect(mountCard).not.toHaveBeenCalled();
+});
+
+test('a config outage cannot enable the simulator and can be retried', async () => {
+  routes['/api/payments/config'] = () => json({}, 503);
+  await acceptQuote();
+  expect(host.textContent).not.toContain('Simulated payment');
+  expect(host.textContent).not.toContain('Nothing has been charged');
+  await click('Pay');
+  expect(calls('bookings')).toHaveLength(0);
+  routes['/api/payments/config'] = () =>
+    json({ publishableKey: 'pk_test_room' });
+  await click('Retry payment options');
+  expect(mountCard).toHaveBeenCalledOnce();
+});
+
+test('a card the form rejects is explained and nothing is sent', async () => {
+  card.token.mockRejectedValue(new Error('Your card number is incomplete.'));
+  await acceptQuote();
+  await click('Pay');
+  expect(host.querySelector('[role=alert]')?.textContent).toBe(
+    'Your card number is incomplete.',
+  );
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('leaving checkout before tokenization finishes saves no attempt and sends no booking', async () => {
+  let finish!: (token: string) => void;
+  card.token.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await acceptQuote();
+  await click('Pay');
+  expect(card.token).toHaveBeenCalledOnce();
+  await act(async () => navigate('/account/premium'));
+  await act(async () => finish('ctoken_late'));
+  expect(sessionStorage.length).toBe(0);
+  expect(calls('bookings')).toHaveLength(0);
+  expect(location.pathname).toBe('/account/premium');
+});
+
+test('finishing a bank check after leaving checkout preserves the route and original attempt', async () => {
+  let finish!: () => void;
+  card.challenge.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'challenge' });
+  await acceptQuote();
+  await click('Pay');
+  expect(card.challenge).toHaveBeenCalledOnce();
+  await act(async () => navigate('/account/premium'));
+  await act(async () => finish());
+  expect(location.pathname).toBe('/account/premium');
+  expect(Object.values(sessionStorage)).toEqual([quoteId]);
+  expect(calls('bookings')).toHaveLength(1);
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(0);
+});
+
+test('the card form failing to load offers a retry and charges nothing', async () => {
+  vi.mocked(mountCard).mockRejectedValueOnce(new Error('blocked'));
+  await acceptQuote();
+  expect(host.textContent).toContain(
+    'The secure card form didn’t load. Nothing has been charged.',
+  );
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+  await click('Load card form again');
+  expect(mountCard).toHaveBeenCalledTimes(2);
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('false');
+});
+
+test('a bank check runs in Stripe, then the server reads the outcome from Stripe', async () => {
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'pi_3ds_secret_x' });
+  await acceptQuote();
+  await click('Pay');
+  expect(card.challenge).toHaveBeenCalledWith('pi_3ds_secret_x');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+  expect(location.pathname).toBe('/trips/' + bookingId);
+});
+
+test('an abandoned bank check still asks the server, which records the outcome', async () => {
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'pi_3ds_secret_x' });
+  card.challenge.mockRejectedValue(new Error('Authentication failed.'));
+  await acceptQuote();
+  await click('Pay');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+  expect(location.pathname).toBe('/trips/' + bookingId);
+});
+
+test('Premium pays the USD 100 order with the card form', async () => {
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  expect(host.textContent).not.toContain('Simulate declined payment');
+  expect(mountCard).toHaveBeenCalledWith(
+    'pk_test_room',
+    expect.any(HTMLElement),
+    10000,
+    'USD',
+  );
+  routes['/api/memberships/me'] = () =>
+    json({
+      tier: 'PREMIUM',
+      status: 'ACTIVE',
+      startedAt: '2026-12-14T03:00:00Z',
+      validUntil: '2027-12-14T03:00:00Z',
+    });
+  await click('Pay USD 100');
+  expect(sent('payments/' + paymentId + '/card')).toEqual([
+    { paymentMethodToken: 'ctoken_card1' },
+  ]);
+  expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
+});
+
+test('Premium finishes a bank check before checking the membership', async () => {
+  routes['/api/payments/' + paymentId + '/card'] = () =>
+    json({ status: 'REQUIRES_ACTION' });
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'pi_3ds_secret_y' });
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  await click('Pay USD 100');
+  expect(card.challenge).toHaveBeenCalledWith('pi_3ds_secret_y');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+});
+
+test('Premium offers a new purchase as soon as a bank check fails', async () => {
+  const payment = '/api/payments/' + paymentId;
+  localStorage.setItem('roomscanner:demo:premium:guest-a', 'attempt-1');
+  localStorage.setItem('roomscanner:demo:premium:guest-a:payment', paymentId);
+  routes[payment + '/card'] = () => json({ status: 'REQUIRES_ACTION' });
+  routes[payment + '/next-action'] = () => json({ clientSecret: 'challenge' });
+  routes[payment + '/verify'] = () => json({ status: 'FAILED' });
+  card.challenge.mockRejectedValue(new Error('Authentication failed.'));
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  routes[payment] = () => json({ ...premiumPayment, status: 'FAILED' });
+  await click('Pay USD 100');
+  await settle();
+  expect(host.textContent).toContain('The payment was declined.');
+  expect(host.textContent).not.toContain('Finish bank check');
+  expect(button('Buy Premium').disabled).toBe(false);
+});
+
+test('a Premium card request lost before reaching Commerce can be retried after verification', async () => {
+  const payment = '/api/payments/' + paymentId;
+  routes[payment + '/card'] = () => json({}, 503);
+  routes[payment + '/verify'] = () =>
+    json({ code: 'PAYMENT_NOT_STARTED' }, 409);
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  await click('Pay USD 100');
+  expect(host.textContent).not.toContain('Pay USD 100');
+  await click('Check membership status');
+  await settle();
+  expect(host.textContent).toContain('Pay USD 100');
+  expect(calls('payments/' + paymentId + '/card')).toHaveLength(1);
+});
+
+test('Premium explains an unconfirmed payment without offering a second charge', async () => {
+  routes['/api/payments/' + paymentId + '/card'] = () =>
+    json(
+      {
+        code: 'PAYMENT_UNVERIFIED',
+        message:
+          'We couldn’t confirm the payment with the bank yet. Check its status before paying again.',
+      },
+      503,
+    );
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  await click('Pay USD 100');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(
+    'Check its status before paying again.',
+  );
+  expect(host.textContent).not.toContain('Pay USD 100');
+  expect(button('Buy Premium').disabled).toBe(true);
+  routes['/api/payments/' + paymentId] = () =>
+    json({ ...premiumPayment, cardAttemptPending: true });
+  await click('Check membership status');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+  expect(host.textContent).not.toContain('Pay USD 100');
+  expect(calls('payments/' + paymentId + '/card')).toHaveLength(1);
+});
+
+test('Premium resumes an abandoned bank check after reload without taking another card', async () => {
+  const path = '/account/premium?paymentId=' + paymentId;
+  const payment = '/api/payments/' + paymentId;
+  routes[payment + '/card'] = () => json({ status: 'REQUIRES_ACTION' });
+  routes[payment + '/next-action'] = () => json({ clientSecret: 'challenge' });
+  card.challenge.mockRejectedValue(new Error('Bank check closed.'));
+  await mount(path);
+  routes[payment] = () => json({ ...premiumPayment, cardAttemptPending: true });
+  await click('Pay USD 100');
+  expect(host.textContent).not.toContain('Pay USD 100');
+  act(() => root.unmount());
+  root = createRoot(host);
+  await mount(path);
+  expect(mountCard).toHaveBeenCalledOnce();
+  await click('Finish bank check');
+  expect(bankCheck).toHaveBeenCalledWith('pk_test_room', 'challenge');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(2);
+  expect(card.token).toHaveBeenCalledOnce();
+  expect(calls('payments/' + paymentId + '/card')).toHaveLength(1);
+});
+
+test('Premium accepts fresh details after the processor proves no charge was made', async () => {
+  routes['/api/payments/' + paymentId + '/card'] = () =>
+    json(
+      { code: 'VALIDATION_FAILED', message: 'Enter your card details again.' },
+      400,
+    );
+  await mount('/account/premium?paymentId=' + paymentId);
+  await click('Pay USD 100');
+  expect(button('Pay USD 100').getAttribute('aria-disabled')).toBe('false');
+});
+
+test("recovering a card payment resumes Stripe's bank check, never the demo confirmation", async () => {
+  routes['/api/bookings/' + bookingId] = () =>
+    json({
+      ...stay,
+      ...receipt,
+      status: 'RECONCILING_PAYMENT',
+      roomName: 'Tokyo Double',
+      currency: 'USD',
+      amountMinor: 25950,
+    });
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'pi_3ds_secret_z' });
+  await mount('/checkout?reconcile=' + bookingId);
+  expect(host.textContent).not.toContain('Confirm test payment');
+  await click('Finish bank check');
+  expect(bankCheck).toHaveBeenCalledWith('pk_test_room', 'pi_3ds_secret_z');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+  expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
+  expect(location.pathname).toBe('/trips/' + bookingId);
+});

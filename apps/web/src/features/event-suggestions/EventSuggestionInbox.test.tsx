@@ -114,7 +114,7 @@ test('skips unrelated notifications and event records without a valid market', (
     { ...suggestion, event: { ...event, country: 'JP' } },
   ]);
   expect(markup).toContain('No event suggestions yet.');
-  expect(markup).not.toContain('href=');
+  expect(markup).not.toContain('href="/search?');
 });
 
 test('encodes display city text in a local search link and omits an unusable logo', () => {

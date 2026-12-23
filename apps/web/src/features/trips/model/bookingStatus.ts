@@ -6,8 +6,8 @@ import type {
 } from './booking.types';
 
 export const groupLabels: Record<BookingGroup, string> = {
-  PENDING_AND_ACTIVE: 'Pending and Active',
-  NOT_REVIEWED: 'Not Reviewed',
+  PENDING_AND_ACTIVE: 'Pending and active',
+  NOT_REVIEWED: 'Not reviewed',
   PAST: 'Past',
 };
 export const bookingLabels: Record<BookingStatus, string> = {

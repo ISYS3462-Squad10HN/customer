@@ -14,6 +14,9 @@ import { formatBookingMoney } from '../model/bookingMoney';
 import { reviewStatus } from '../model/bookingStatus';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
+import { LoadingState } from '../../../shared/ui/StateView';
+import { flyTo } from '../../../shared/headless/motion';
+import { setBadge } from '../../../shared/headless/navBadges';
 
 // A read-only portal does not load the Commerce demo or its simulator.
 export type TripActionProps = {
@@ -64,6 +67,17 @@ export function TripDetails({
   } = useBookingRead(load);
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
+  // Celebrate only a confirmation a read has just shown, never a click or a receipt.
+  const lastStatus = useRef<Booking['status']>(undefined);
+  useEffect(() => {
+    if (!booking) return;
+    const before = lastStatus.current;
+    lastStatus.current = booking.status;
+    if (!before || before === 'CONFIRMED' || booking.status !== 'CONFIRMED')
+      return;
+    setBadge('trips', 1);
+    if (heading.current) flyTo(heading.current, 'trips');
+  }, [booking]);
   useEffect(() => {
     const target = heading.current;
     if (!focusOnMount || !target) return;
@@ -87,7 +101,7 @@ export function TripDetails({
           Close details
         </button>
       </div>
-      {loading && <p role="status">Checking latest order status…</p>}
+      {loading && <LoadingState label="Checking latest order status…" />}
       {error && <ReadStatus error={error} retry={refresh} />}
       {retainedValue && (
         <div className="trips-retained-details">

@@ -44,7 +44,7 @@ function render(href: string, session: PortalSession = customer) {
 test('mounts Trips in the shared shell with its active navigation and a single main landmark', () => {
   const markup = render('/trips');
   expect(markup).toContain('href="/trips" aria-current="page"');
-  expect(markup).toContain('<h1 tabindex="-1">My Trips</h1>');
+  expect(markup).toContain('<h1 tabindex="-1">My trips</h1>');
   expect(markup).toContain('Loading bookings');
   expect(markup.match(/<main/g)).toHaveLength(1);
 });

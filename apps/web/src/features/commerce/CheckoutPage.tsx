@@ -3,13 +3,16 @@ import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import {
   checkoutSelection,
-  roomDetailHref,
-  watchRoomSelection,
+  type RoomDetailOutcome,
   type RoomSelection,
-  type Room,
 } from '../discovery/roomList';
-import { StaySummary } from '../discovery/RoomStaySummary';
-import { roomPhotos } from '../discovery/RoomGallery';
+import {
+  CheckoutProgress,
+  GuestDetails,
+  PriceSummary,
+  StayOverview,
+} from './CheckoutSummary';
+import './checkout.css';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import type { Booking } from '../trips/model/booking.types';
 import type { BookingService } from '../trips/services/bookingService';
@@ -23,9 +26,56 @@ import {
   type Quote,
 } from './commerceService';
 import { useOnline } from './session';
+import {
+  CardForm,
+  PaymentOptionsStatus,
+  PaymentLabel,
+  finishCardPayment,
+  usePaymentConfig,
+} from './CardForm';
+import { bankCheck } from './stripeCard';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  OfflineState,
+  SuccessState,
+} from '../../shared/ui/StateView';
+import type { Card } from './stripeCard';
 
 const money = (q: Quote) => formatBookingMoney(q.currency, q.amountMinor);
 const orderLink = (id: string) => '/trips/' + id;
+const demoOutcomes: Record<string, string> = {
+  demo_success: 'Approved',
+  demo_decline: 'Declined',
+  demo_pending: 'Pending confirmation',
+  demo_lost: 'Lost response',
+};
+
+type QuoteRequest = {
+  key: string;
+  refreshOf?: string;
+  reprice: boolean;
+};
+
+function readRefreshAttempt(storageKey: string): QuoteRequest | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    if (
+      isId(saved?.key) &&
+      isId(saved.refreshOf) &&
+      typeof saved.reprice === 'boolean'
+    )
+      return {
+        key: saved.key,
+        refreshOf: saved.refreshOf,
+        reprice: saved.reprice,
+      };
+  } catch {
+    // An unreadable value cannot identify a previous request.
+  }
+  return undefined;
+}
 
 export function PaymentRecovery({
   bookingId,
@@ -37,6 +87,8 @@ export function PaymentRecovery({
   const { busy, error, run } = useAsyncAction();
   const [order, setOrder] = useState<Booking>();
   const online = useOnline();
+  const paymentConfig = usePaymentConfig();
+  const publishableKey = paymentConfig.key;
   useEffect(() => {
     void run(async (signal) => {
       const current = await service.detail(bookingId, signal);
@@ -45,11 +97,20 @@ export function PaymentRecovery({
   }, [bookingId, service, run]);
   function confirm() {
     const id = order?.paymentId;
-    if (!isId(id)) return;
+    if (!isId(id) || publishableKey === undefined) return;
     void run(async (signal) => {
-      await api('demo/payments/' + id + '/confirm', signal, {
-        purpose: 'BOOKING',
-      });
+      // A card-form payment resumes the customer's own bank check; only the simulator is confirmed.
+      if (publishableKey)
+        await finishCardPayment(
+          (secret) => bankCheck(publishableKey, secret),
+          id,
+          signal,
+        );
+      else
+        await api('demo/payments/' + id + '/confirm', signal, {
+          purpose: 'BOOKING',
+        });
+      signal.throwIfAborted();
       navigate(orderLink(bookingId), true);
     });
   }
@@ -70,14 +131,17 @@ export function PaymentRecovery({
         order.paymentStatus === 'PROCESSING' &&
         isId(order.paymentId) ? (
           <div className="purchase-actions">
-            <button
-              type="button"
-              className="rs-button rs-button--primary"
-              disabled={!online || busy}
-              onClick={confirm}
-            >
-              Confirm test payment
-            </button>
+            <PaymentOptionsStatus config={paymentConfig} />
+            {publishableKey !== undefined && (
+              <button
+                type="button"
+                className="rs-button rs-button--primary"
+                disabled={!online || busy}
+                onClick={confirm}
+              >
+                {publishableKey ? 'Finish bank check' : 'Confirm test payment'}
+              </button>
+            )}
           </div>
         ) : (
           <p>This order no longer needs payment confirmation.</p>
@@ -93,43 +157,8 @@ export function PaymentRecovery({
   );
 }
 
-function StayOverview({
-  selection,
-  setBranchVerified,
-}: {
-  selection: RoomSelection;
-  setBranchVerified: (verified: boolean) => void;
-}) {
-  const [room, setRoom] = useState<Room>();
-  const [name, setName] = useState<string>();
-  useEffect(
-    () =>
-      watchRoomSelection(
-        selection,
-        (state) => {
-          if (state.kind === 'detail') setRoom(state.room);
-          if (selection.branchId) setBranchVerified(state.kind === 'detail');
-        },
-        setName,
-      ),
-    [selection, setBranchVerified],
-  );
-  const { criteria, roomId, providerId, branchId } = selection;
-  const photo = room && roomPhotos(room)[0];
-  return (
-    <section className="stay-overview">
-      {photo && <img src={photo} alt={room.roomName} />}
-      <div>
-        <h2>{name || criteria.city}</h2>
-        <p>{room?.roomName || 'Selected room'}</p>
-        <StaySummary stay={criteria} />
-        <a href={roomDetailHref(providerId, roomId, criteria, branchId)}>
-          Review room details
-        </a>
-      </div>
-    </section>
-  );
-}
+/** Outcome of checking the selected room against Discovery; undefined while checking. */
+type RoomCheck = RoomDetailOutcome['kind'] | undefined;
 
 export function CheckoutPage({
   href,
@@ -139,32 +168,110 @@ export function CheckoutPage({
   customer: string;
 }) {
   const [selection] = useState(() => checkoutSelection(href));
-  const [branchVerified, setBranchVerified] = useState(false);
+  const [roomCheck, setRoomCheck] = useState<RoomCheck>();
+  // Discovery answers once per watch; a new key starts a fresh check.
+  const [checkAttempt, setCheckAttempt] = useState(0);
   return (
-    <section className="rs-stay purchase-page">
-      <h1>
-        Review your <em>stay</em>
-      </h1>
+    <section className="rs-stay purchase-page stay-checkout">
+      <header className="checkout-heading">
+        <h1>
+          Review your <em>stay</em>
+        </h1>
+        {selection && <CheckoutProgress />}
+      </header>
       {selection ? (
-        <div className="purchase-layout">
+        <div className="checkout-layout">
           <StayOverview
+            key={checkAttempt}
             selection={selection}
-            setBranchVerified={setBranchVerified}
+            onRoomCheck={setRoomCheck}
           />
-          {!selection.branchId || branchVerified ? (
-            <QuoteReview selection={selection} customer={customer} />
-          ) : (
-            <p role="status">
-              Checkout is available after the selected branch is confirmed.
-            </p>
-          )}
+          <QuoteReview
+            selection={selection}
+            customer={customer}
+            retried={checkAttempt > 0}
+            branchCheck={
+              selection.branchId && roomCheck !== 'detail' ? (
+                <BranchCheck
+                  outcome={roomCheck}
+                  retried={checkAttempt > 0}
+                  onRetry={() => {
+                    setRoomCheck(undefined);
+                    setCheckAttempt((attempt) => attempt + 1);
+                  }}
+                />
+              ) : null
+            }
+          />
         </div>
       ) : (
-        <p role="alert">
-          Choose valid dates and no more rooms than guests.{' '}
-          <a href="/search">Find a room</a>
-        </p>
+        <EmptyState
+          title="Choose a stay"
+          action={
+            <a className="rs-button rs-button--primary" href="/search">
+              Find a room
+            </a>
+          }
+        >
+          Choose valid dates and no more rooms than guests.
+        </EmptyState>
       )}
+    </section>
+  );
+}
+
+const focusOnMount = (node: HTMLElement | null) => node?.focus();
+
+/** A branch-scoped stay can only be priced once Discovery confirms the room is still there. */
+function BranchCheck({
+  outcome,
+  retried,
+  onRetry,
+}: {
+  outcome: RoomCheck;
+  retried: boolean;
+  onRetry: () => void;
+}) {
+  const checking = outcome === undefined;
+  if (checking && !retried)
+    return (
+      <section className="purchase-summary" aria-busy="true">
+        <LoadingState label="Confirming the selected branch…" />
+      </section>
+    );
+  // The button stays mounted while a retry runs, so keyboard focus stays on it.
+  if (checking || outcome === 'unavailable')
+    return (
+      <section className="purchase-summary" aria-busy={checking}>
+        <p role={checking ? 'status' : 'alert'}>
+          {checking
+            ? 'Confirming the selected branch…'
+            : 'We couldn’t confirm this room right now.'}
+        </p>
+        <button
+          className="rs-button"
+          type="button"
+          aria-disabled={checking}
+          onClick={checking ? undefined : onRetry}
+        >
+          Check the room again
+        </button>
+      </section>
+    );
+  return (
+    <section className="purchase-summary">
+      <p role="alert">
+        {outcome === 'branchChanged'
+          ? 'This room is now listed under another branch. Choose it again to see its current price.'
+          : 'This room is no longer available for these dates.'}
+      </p>
+      <a
+        className="rs-button rs-button--primary"
+        href="/search"
+        ref={retried ? focusOnMount : undefined}
+      >
+        Find a room
+      </a>
     </section>
   );
 }
@@ -172,27 +279,41 @@ export function CheckoutPage({
 function QuoteReview({
   selection,
   customer,
+  retried,
+  branchCheck,
 }: {
   selection: RoomSelection;
   customer: string;
+  retried: boolean;
+  branchCheck: React.ReactElement | null;
 }) {
+  const canQuote = !branchCheck;
+  const [waitingForBranch, setWaitingForBranch] = useState(false);
   const storage =
     'roomscanner:stay:' +
     customer +
     ':' +
     JSON.stringify(stayRequest(selection));
+  const refreshStorage = storage + ':refresh';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
   const [quote, setQuote] = useState<Quote>();
   const [previous, setPrevious] = useState<Quote>();
   const [accepted, setAccepted] = useState<string>();
+  const acceptBox = useRef<HTMLInputElement>(null);
   const [expired, setExpired] = useState(false);
+  const [quoteUnverified, setQuoteUnverified] = useState(false);
   const [token, setToken] = useState('demo_success');
+  const paymentConfig = usePaymentConfig();
+  const publishableKey = paymentConfig.key;
+  const [card, setCard] = useState<Card>();
   const [pending, setPending] = useState(false);
-  const [booking, setBooking] = useState<string>();
+  const [booking, setBooking] = useState<Result>();
+  const [paying, setPaying] = useState(false);
   const [message, setMessage] = useState('');
+  const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const initialKey = useRef(crypto.randomUUID());
+  const quoteRequest = useRef<QuoteRequest | null>(null);
 
   useEffect(() => {
     if (!quote) return;
@@ -215,37 +336,77 @@ function QuoteReview({
     );
     if (!isId(result.bookingId))
       throw new Error('We could not verify your original order yet.');
-    setBooking(result.bookingId);
+    setBooking(result);
   }
 
   const load = useCallback(
     (quote?: Quote, reprice = false) => {
       void run(async (signal) => {
         setAccepted(undefined);
+        setNeedsAcceptance(false);
         setMessage('');
         const saved = sessionStorage.getItem(storage);
         if (saved) {
           try {
             await recover(saved, signal);
+            sessionStorage.removeItem(refreshStorage);
             return;
           } catch (cause) {
             if (!(
               cause instanceof CheckoutError &&
-              [402, 404].includes(cause.status)
+              ([402, 404].includes(cause.status) ||
+                (cause.status === 409 && cause.code === 'QUOTE_EXPIRED'))
             ))
               throw cause;
             if (cause.status === 402) setMessage(cause.message);
           }
         }
+        // Discovery gates fresh prices, never an existing payment lookup.
+        if (!canQuote) {
+          setWaitingForBranch(true);
+          return;
+        }
         // An interrupted request can still claim the intent after a 404. Refresh
         // under the original handle so the server serializes the two operations.
-        const replacement = await quoteStay(
-          selection,
-          quote || saved ? crypto.randomUUID() : initialKey.current,
-          signal,
-          saved ?? quote?.quoteId,
+        const attempt = (quoteRequest.current ??= readRefreshAttempt(
+          refreshStorage,
+        ) ?? {
+          key: crypto.randomUUID(),
+          refreshOf: saved ?? quote?.quoteId,
           reprice,
-        );
+        });
+        if (attempt.refreshOf)
+          sessionStorage.setItem(refreshStorage, JSON.stringify(attempt));
+        setQuoteUnverified(true);
+        let replacement: Quote;
+        try {
+          replacement = await quoteStay(
+            selection,
+            attempt.key,
+            signal,
+            attempt.refreshOf,
+            attempt.reprice,
+          );
+        } catch (cause) {
+          if (
+            !saved &&
+            attempt.refreshOf &&
+            cause instanceof CheckoutError &&
+            cause.status === 409 &&
+            cause.code === 'CHECKOUT_IN_PROGRESS'
+          ) {
+            // Another tab claimed this intent. Recover it instead of refreshing again.
+            sessionStorage.setItem(storage, attempt.refreshOf);
+            sessionStorage.removeItem(refreshStorage);
+            quoteRequest.current = null;
+            await recover(attempt.refreshOf, signal);
+            return;
+          }
+          throw cause;
+        }
+        if (attempt.refreshOf) sessionStorage.removeItem(refreshStorage);
+        quoteRequest.current = null;
+        setQuoteUnverified(false);
         if (saved) {
           sessionStorage.removeItem(storage);
           setPending(false);
@@ -255,22 +416,40 @@ function QuoteReview({
         setExpired(false);
       });
     },
-    [run, selection, storage],
+    [run, selection, storage, refreshStorage, canQuote],
   );
   useEffect(() => {
-    load();
-  }, [load]);
+    if (online && !quote && !booking && (!waitingForBranch || canQuote)) load();
+  }, [load, online, quote, booking, waitingForBranch, canQuote]);
 
   function submit() {
     if (
+      quote &&
+      online &&
+      !busy &&
+      !quoteUnverified &&
+      accepted !== quote.quoteId
+    ) {
+      setNeedsAcceptance(true);
+      acceptBox.current?.focus();
+      return;
+    }
+    if (
       !quote ||
+      busy ||
+      quoteUnverified ||
       accepted !== quote.quoteId ||
       Date.parse(quote.expiresAt) <= Date.now() ||
       pending ||
       !online
     )
       return;
+    if (publishableKey !== null && !card) return;
+    setPaying(true);
     void run(async (signal) => {
+      // Card details are checked by Stripe before anything is sent; a rejection charges nothing.
+      const paymentMethodToken = card ? await card.token() : token;
+      signal.throwIfAborted();
       // Save only the opaque quote handle before sending. Never persist the payment method.
       sessionStorage.setItem(storage, quote.quoteId);
       setPending(true);
@@ -282,7 +461,7 @@ function QuoteReview({
           {
             ...stayRequest(selection),
             acceptedQuoteId: quote.quoteId,
-            paymentMethodToken: token,
+            paymentMethodToken,
           },
           crypto.randomUUID(),
         );
@@ -290,6 +469,14 @@ function QuoteReview({
           throw new Error(
             'Order confirmation is incomplete. Check the original payment.',
           );
+        // The order page shows the status the server recorded, including an unfinished bank check.
+        if (card)
+          await finishCardPayment(
+            card.challenge,
+            result.paymentId,
+            signal,
+          ).catch(() => undefined);
+        signal.throwIfAborted();
         navigate(orderLink(result.bookingId));
       } catch (cause) {
         if (
@@ -306,67 +493,55 @@ function QuoteReview({
           if (cause.status !== 402) setExpired(true);
         } else throw cause;
       }
-    });
+    }).finally(() => setPaying(false));
   }
 
+  // A successful retry removes the focused button; continue from the summary once it renders.
+  const focusSummary = useRef(false);
+  useEffect(() => {
+    if (!canQuote) focusSummary.current = retried;
+    else if (focusSummary.current && quote) {
+      focusSummary.current = false;
+      heading.current?.focus();
+    }
+  }, [retried, canQuote, quote]);
+
+  if (waitingForBranch && branchCheck) return branchCheck;
+  const mustRefresh = expired || quoteUnverified;
+  const paymentBlock = !online
+    ? 'Reconnect before paying.'
+    : paying
+      ? 'Checking your payment. Keep this page open.'
+      : quoteUnverified
+        ? 'Verify the latest price before paying.'
+        : accepted !== quote?.quoteId
+          ? 'Accept the total before paying.'
+          : publishableKey !== null && !card
+            ? 'Wait for payment options or retry if they did not load.'
+            : undefined;
+  const refresh = quote && !booking && !pending && (
+    <button
+      className={mustRefresh ? 'rs-button rs-button--primary' : 'purchase-link'}
+      disabled={busy || !online}
+      type="button"
+      onClick={() => load(quote)}
+    >
+      Refresh quote
+    </button>
+  );
+
   return (
-    <section className="purchase-summary" aria-busy={busy}>
-      <h2 tabIndex={-1} ref={heading}>
-        {booking
-          ? 'Your order'
-          : pending
-            ? 'Checking your payment'
-            : previous
-              ? 'Review the new total'
-              : 'Price summary'}
-      </h2>
-      {booking ? (
-        <>
-          <p>
-            This stay has an existing order. Check its payment and booking
-            status in Trips.
-          </p>
-          <a className="rs-button rs-button--primary" href={orderLink(booking)}>
-            View order status
-          </a>
-        </>
-      ) : pending ? (
-        <>
+    <>
+      {quote && !booking && !pending && (
+        <PriceSummary quote={quote} previous={previous} heading={heading}>
           <p role="status">
-            Payment may still be processing. Check this order before taking
-            another action.
-          </p>
-          <button
-            type="button"
-            className="rs-button"
-            disabled={busy || !online}
-            onClick={() => load(quote)}
-          >
-            Recover original order
-          </button>
-        </>
-      ) : quote ? (
-        <>
-          <dl className="purchase-prices">
-            {previous && (
-              <div>
-                <dt>Previous total</dt>
-                <dd>{money(previous)}</dd>
-              </div>
-            )}
-            <div>
-              <dt>Discount included</dt>
-              <dd>
-                {formatBookingMoney(quote.currency, quote.discountAmountMinor)}
-              </dd>
-            </div>
-            <div>
-              <dt>Total</dt>
-              <dd>{money(quote)}</dd>
-            </div>
-          </dl>
-          <p role="status">
-            {expired ? (
+            {quoteUnverified ? (
+              busy ? (
+                'Checking for an updated quote…'
+              ) : (
+                'Refresh to verify the latest price before paying.'
+              )
+            ) : expired ? (
               'Refresh to check availability and review the latest price.'
             ) : (
               <>
@@ -378,73 +553,198 @@ function QuoteReview({
               </>
             )}
           </p>
-          {!expired && (
+          {!mustRefresh && refresh}
+        </PriceSummary>
+      )}
+      <div className="checkout-main">
+        <GuestDetails selection={selection} />
+        <section className="purchase-summary checkout-payment" aria-busy={busy}>
+          <h2>
+            {booking
+              ? 'Your order'
+              : pending
+                ? 'Checking your payment'
+                : 'Payment'}
+          </h2>
+          {booking?.status === 'CONFIRMED' ? (
+            <SuccessState
+              title="Stay confirmed"
+              action={
+                <a
+                  className="rs-button rs-button--primary"
+                  href={orderLink(booking.bookingId)}
+                >
+                  View order status
+                </a>
+              }
+            >
+              The hotel confirmed your stay. See the latest details in Trips.
+            </SuccessState>
+          ) : booking ? (
             <>
+              <p>
+                This stay has an existing order. Check its payment and booking
+                status in Trips.
+              </p>
+              <a
+                className="rs-button rs-button--primary"
+                href={orderLink(booking.bookingId)}
+              >
+                View order status
+              </a>
+            </>
+          ) : pending && !paying ? (
+            <>
+              <p role="status">
+                Payment may still be processing. Check this order before taking
+                another action.
+              </p>
+              <button
+                type="button"
+                className="rs-button"
+                disabled={busy || !online}
+                onClick={() => load(quote)}
+              >
+                Recover original order
+              </button>
+            </>
+          ) : quote && expired ? null : quote ? (
+            <>
+              {publishableKey === undefined ? (
+                <PaymentOptionsStatus config={paymentConfig} />
+              ) : publishableKey ? (
+                <CardForm
+                  publishableKey={publishableKey}
+                  amountMinor={quote.amountMinor}
+                  currency={quote.currency}
+                  onCard={setCard}
+                />
+              ) : (
+                <p>Simulated payment · No real charge</p>
+              )}
+              <details className="checkout-demo">
+                <summary>
+                  Demo options
+                  {publishableKey === null && ` · ${demoOutcomes[token]}`}
+                </summary>
+                {publishableKey === null && (
+                  <label>
+                    Payment outcome
+                    <select
+                      className="rs-field"
+                      value={token}
+                      onChange={(event) => setToken(event.target.value)}
+                    >
+                      {Object.entries(demoOutcomes).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  className="purchase-link"
+                  type="button"
+                  disabled={busy || !online || quoteUnverified}
+                  onClick={() => load(quote, true)}
+                >
+                  Simulate price change
+                </button>
+              </details>
+              <div className="checkout-terms">
+                <strong>Booking and cancellation</strong>
+                <p>
+                  Payment does not guarantee confirmation. The hotel must
+                  approve your stay. Check Trips for cancellation options.
+                </p>
+              </div>
               <label className="rs-choice">
                 <input
+                  ref={acceptBox}
                   type="checkbox"
                   checked={accepted === quote.quoteId}
-                  disabled={busy}
-                  onChange={(event) =>
+                  disabled={busy || quoteUnverified}
+                  aria-invalid={needsAcceptance || undefined}
+                  aria-describedby={
+                    needsAcceptance ? 'checkout-acceptance' : undefined
+                  }
+                  onChange={(event) => {
+                    setNeedsAcceptance(false);
                     setAccepted(
                       event.target.checked ? quote.quoteId : undefined,
-                    )
-                  }
+                    );
+                  }}
                 />
                 {previous ? 'Accept new total' : 'I accept this total'} ·{' '}
                 {money(quote)}
               </label>
-              <label>
-                Simulated payment
-                <select
-                  className="rs-field"
-                  value={token}
-                  onChange={(event) => setToken(event.target.value)}
+              {needsAcceptance && (
+                <p id="checkout-acceptance" role="alert">
+                  Tick the box to accept the total, then pay.
+                </p>
+              )}
+              {!online && <OfflineState>Reconnect before paying.</OfflineState>}
+              {paymentBlock && online && (
+                <p id="checkout-payment-block" role="status">
+                  {paymentBlock}
+                </p>
+              )}
+              <div className="checkout-submit rs-book-bar">
+                <span className="rs-figure rs-digits" aria-hidden="true">
+                  <span className="rs-figure__label">Total</span>
+                  <strong className="rs-figure__value">{money(quote)}</strong>
+                </span>
+                <button
+                  className="rs-button rs-button--primary"
+                  aria-disabled={
+                    accepted !== quote.quoteId ||
+                    busy ||
+                    !online ||
+                    quoteUnverified ||
+                    (publishableKey !== null && !card)
+                  }
+                  aria-describedby={
+                    needsAcceptance
+                      ? 'checkout-acceptance'
+                      : paymentBlock && online
+                        ? 'checkout-payment-block'
+                        : undefined
+                  }
+                  type="button"
+                  onClick={submit}
                 >
-                  <option value="demo_success">Approved</option>
-                  <option value="demo_decline">Declined</option>
-                  <option value="demo_pending">Pending confirmation</option>
-                  <option value="demo_lost">Lost response</option>
-                </select>
-              </label>
-              <button
-                className="rs-button rs-button--primary"
-                aria-disabled={!accepted || busy || !online}
-                type="button"
-                onClick={submit}
-              >
-                Pay {money(quote)}
-              </button>
+                  <PaymentLabel label={`Pay ${money(quote)}`} paying={paying} />
+                </button>
+              </div>
             </>
+          ) : busy ? (
+            <LoadingState label="Checking availability and price…" />
+          ) : !online ? (
+            <OfflineState>Reconnect to see the latest price.</OfflineState>
+          ) : (
+            <ErrorState
+              title="Price unavailable"
+              action={
+                <button
+                  className="rs-button rs-button--primary"
+                  type="button"
+                  onClick={() => load()}
+                >
+                  Retry quote
+                </button>
+              }
+            >
+              {error || 'Check availability and price again before paying.'}
+            </ErrorState>
           )}
-          <div className="purchase-actions">
-            <button
-              className="rs-button"
-              disabled={busy || !online}
-              type="button"
-              onClick={() => load(quote)}
-            >
-              Refresh quote
-            </button>
-            <button
-              className="purchase-link"
-              type="button"
-              disabled={busy || !online}
-              onClick={() => load(quote, true)}
-            >
-              Simulate price change
-            </button>
-          </div>
-        </>
-      ) : busy ? (
-        <p role="status">Checking availability and price…</p>
-      ) : (
-        <button className="rs-button" type="button" onClick={() => load()}>
-          Retry quote
-        </button>
-      )}
-      {message && <p role="alert">{message}</p>}
-      {error && <p role="alert">{error}</p>}
-    </section>
+          {message && !pending && !booking && <p role="alert">{message}</p>}
+          {error && (quote || pending || booking) && (
+            <p role="alert">{error}</p>
+          )}
+          {mustRefresh && refresh}
+        </section>
+      </div>
+    </>
   );
 }

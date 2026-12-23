@@ -4,12 +4,19 @@ import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { PremiumMembership } from '../premium/PremiumMembership';
 import { createPremiumCheckout } from '../premium/premiumCheckout';
 import { membershipView, type Membership } from '../premium/membership';
-import { api, isId } from './commerceService';
+import {
+  CardForm,
+  PaymentOptionsStatus,
+  PaymentLabel,
+  finishCardPayment,
+  usePaymentConfig,
+} from './CardForm';
+import { api, CheckoutError, isId } from './commerceService';
+import { bankCheck, type Card } from './stripeCard';
 import { useCommerce, useOnline } from './session';
 
 export function PremiumPage(props: PortalPageProps) {
-  const storageKey =
-    'roomscanner:demo:premium:' + useCommerce()!.login.customerId;
+  const storageKey = 'roomscanner:demo:premium:' + useCommerce()!.customerId;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     // Discard stale requests and verify the payment again when another tab changes attempts.
@@ -37,10 +44,16 @@ function PremiumPurchase({
   const { refreshSession } = useCommerce()!;
   const order = new URL(href, location.origin).searchParams.get('paymentId');
   const [membership, setMembership] = useState<Membership>();
-  const [verified, setVerified] = useState(false);
-  const [declined, setDeclined] = useState(false);
+  const [paymentState, setPaymentState] = useState<
+    'ready' | 'pending' | 'declined'
+  >();
+  const declined = paymentState === 'declined';
+  const verified = paymentState === 'ready';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
+  const paymentConfig = usePaymentConfig();
+  const publishableKey = paymentConfig.key;
+  const [card, setCard] = useState<Card>();
   const [checkout] = useState(() => {
     return createPremiumCheckout({
       readKey: () => localStorage.getItem(key),
@@ -77,13 +90,11 @@ function PremiumPurchase({
   });
   const state = useSyncExternalStore(checkout.subscribe, checkout.getSnapshot);
   const refresh = useCallback(
-    (action?: 'confirm' | 'decline') => {
+    (pay?: (order: string, signal: AbortSignal) => Promise<unknown>) => {
       void run(async (signal) => {
-        setVerified(false);
-        if (action && isId(order))
-          await api('demo/payments/' + order + '/' + action, signal, {
-            purpose: 'PREMIUM',
-          });
+        // Keep the card frame until tokenization finishes.
+        if (!pay) setPaymentState(undefined);
+        if (pay && isId(order)) await pay(order, signal);
         const account = await api<Membership>('memberships/me', signal);
         if (
           !['STANDARD', 'PREMIUM'].includes(account.tier) ||
@@ -104,6 +115,7 @@ function PremiumPurchase({
             amountUsd: number;
             currency: string;
             amountMinor: number;
+            cardAttemptPending: boolean;
           }>('payments/' + order, signal);
           if (
             payment.paymentId !== order ||
@@ -118,8 +130,10 @@ function PremiumPurchase({
             const attempt = checkout.getAttemptKey();
             if (attempt && localStorage.getItem(key + ':payment') === order)
               checkout.paymentFailed(attempt, 'declined');
-            setDeclined(true);
-          } else setVerified(true);
+            setPaymentState('declined');
+          } else if (typeof payment.cardAttemptPending === 'boolean') {
+            setPaymentState(payment.cardAttemptPending ? 'pending' : 'ready');
+          } else throw new Error('This Premium payment could not be verified.');
         }
       });
     },
@@ -128,6 +142,35 @@ function PremiumPurchase({
   useEffect(() => {
     refresh();
   }, [refresh]);
+  const simulate = (action: 'confirm' | 'decline') => () =>
+    refresh((id, signal) =>
+      api('demo/payments/' + id + '/' + action, signal, { purpose: 'PREMIUM' }),
+    );
+  function payByCard() {
+    if (!verified || !card || busy || !online) return;
+    refresh(async (id, signal) => {
+      const paymentMethodToken = await card.token();
+      setPaymentState('pending');
+      let status: string;
+      try {
+        ({ status } = await api<{ status: string }>(
+          'payments/' + id + '/card',
+          signal,
+          { paymentMethodToken },
+        ));
+      } catch (cause) {
+        if (
+          cause instanceof CheckoutError &&
+          cause.status === 400 &&
+          cause.code === 'VALIDATION_FAILED'
+        )
+          setPaymentState('ready');
+        throw cause;
+      }
+      if (status === 'REQUIRES_ACTION')
+        await finishCardPayment(card.challenge, id, signal);
+    });
+  }
   function start(recover = false) {
     if (!online || busy) return;
     void run(async (signal) => {
@@ -156,15 +199,88 @@ function PremiumPurchase({
         }
         onStartCheckout={() => start()}
         onRecoverCheckout={() => start(true)}
-        onRefreshMembership={() => refresh()}
+        onRefreshMembership={() =>
+          paymentState === 'pending'
+            ? refresh(async (id, signal) => {
+                try {
+                  await api('payments/' + id + '/verify', signal, {});
+                } catch (cause) {
+                  // If the POST never arrived, re-read the order before enabling Pay.
+                  if (
+                    !(cause instanceof CheckoutError) ||
+                    cause.status !== 409 ||
+                    cause.code !== 'PAYMENT_NOT_STARTED'
+                  )
+                    throw cause;
+                }
+              })
+            : refresh()
+        }
       />
-      {verified && isId(order) && (
+      {(verified || paymentState === 'pending') && isId(order) && (
+        <PaymentOptionsStatus config={paymentConfig} />
+      )}
+      {paymentState === 'pending' && isId(order) && publishableKey && (
+        <button
+          className="rs-button rs-button--primary"
+          type="button"
+          disabled={busy || !online}
+          onClick={() =>
+            refresh((id, signal) =>
+              finishCardPayment(
+                (secret) => bankCheck(publishableKey, secret),
+                id,
+                signal,
+              ),
+            )
+          }
+        >
+          Finish bank check
+        </button>
+      )}
+      {verified && isId(order) && publishableKey && (
+        <div className="purchase-actions">
+          <CardForm
+            publishableKey={publishableKey}
+            amountMinor={10000}
+            currency="USD"
+            onCard={setCard}
+          />
+          <div className="checkout-submit rs-book-bar">
+            <span className="rs-figure rs-digits" aria-hidden="true">
+              <span className="rs-figure__label">Annual total</span>
+              <strong className="rs-figure__value">USD 100</strong>
+            </span>
+            <button
+              className="rs-button rs-button--primary"
+              type="button"
+              aria-disabled={!card || busy || !online}
+              aria-describedby={
+                !card || busy || !online ? 'premium-payment-block' : undefined
+              }
+              onClick={payByCard}
+            >
+              <PaymentLabel label="Pay USD 100" paying={busy} />
+            </button>
+          </div>
+          {(!card || busy || !online) && (
+            <p id="premium-payment-block" role="status">
+              {!online
+                ? 'Reconnect before paying.'
+                : busy
+                  ? 'Checking your payment…'
+                  : 'Wait for the secure card form or retry if it did not load.'}
+            </p>
+          )}
+        </div>
+      )}
+      {verified && isId(order) && publishableKey === null && (
         <div className="purchase-actions">
           <button
             className="rs-button rs-button--primary"
             type="button"
             disabled={busy || !online}
-            onClick={() => refresh('confirm')}
+            onClick={simulate('confirm')}
           >
             Confirm USD 100 test payment
           </button>
@@ -172,7 +288,7 @@ function PremiumPurchase({
             type="button"
             className="rs-button"
             disabled={busy || !online}
-            onClick={() => refresh('decline')}
+            onClick={simulate('decline')}
           >
             Simulate declined payment
           </button>

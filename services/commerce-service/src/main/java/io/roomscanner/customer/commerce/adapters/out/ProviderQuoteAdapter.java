@@ -1,6 +1,7 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.CommerceError;
+import io.roomscanner.customer.commerce.application.OwnerQuotes;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.io.IOException;
@@ -23,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Synthetic owner for local rehearsals only. Live prices require Team 20's quote exchange. */
 @Component
 @Profile("commerce-demo")
-public class ProviderQuoteAdapter {
+public class ProviderQuoteAdapter implements OwnerQuotes {
   private static final Duration TIMEOUT = Duration.ofSeconds(2);
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
   private final JsonMapper json = new JsonMapper();
@@ -33,8 +34,6 @@ public class ProviderQuoteAdapter {
       @Value("${commerce.catalogue:http://discovery-service:8082}") String catalogue) {
     this.catalogue = catalogue;
   }
-
-  public record Offer(String providerName, String roomName, OwnerPrice price) {}
 
   private record Listing(UUID providerId, String providerName, java.util.List<Room> rooms) {}
 

@@ -33,6 +33,7 @@ import { useReviewAction } from './useReviewAction';
 import { ReviewChanges } from './reviewChanges';
 import { ReviewFailure } from './service';
 
+vi.mock('../../shared/headless/useOnline', () => ({ useOnline: () => true }));
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
   useCallback: vi.fn(),
@@ -593,7 +594,12 @@ test('archive uses the shared dialog, blocks Escape while pending and navigates 
   const trigger = { focus: vi.fn() };
   call(named(view, 'button'), 'onClick', { currentTarget: trigger });
   expect(dialog.showModal).toHaveBeenCalledOnce();
-  const confirm = where(view, (e) => e.props.children === 'Confirm removal');
+  const confirm = where(
+    view,
+    (e) =>
+      e.type === 'button' &&
+      elements(e).some((c) => c.props.idle === 'Confirm removal'),
+  );
   call(confirm, 'onClick');
   view = app.render() as ReactNode;
   const preventDefault = vi.fn();
