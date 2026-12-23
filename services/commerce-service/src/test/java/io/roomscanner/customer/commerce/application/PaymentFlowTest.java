@@ -308,6 +308,39 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void anImpossibleFutureCaptureTimeKeepsLookingForCorrectedEvidence() {
+    var expiry = Instant.parse("2026-12-16T15:00:00Z");
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(expiry));
+    when(port.capture(payment, "test", "USD", 11475)).thenThrow(new IllegalStateException());
+    at(expiry.minusSeconds(120)).capture(payment, "test");
+    when(port.lookup(eq(payment), any()))
+        .thenReturn(Optional.of(captured("pi", expiry.plusSeconds(60))))
+        .thenReturn(Optional.of(captured("pi", expiry.minusSeconds(120))));
+    at(expiry.minusSeconds(60)).reconcileStale();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+    at(expiry.plusSeconds(60)).reconcileStale();
+    at(expiry.plusSeconds(180)).reconcileStale();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+    verify(port).capture(payment, "test", "USD", 11475);
+    verify(port, never()).settle(any(), any(), any(), any(), anyLong());
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), contains("\"pi\""));
+    verifyNoMoreInteractions(outbox);
+  }
+
+  @Test
+  void aFutureCaptureTimeLaterConfirmedAsLateNeverDispatches() {
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now.plusSeconds(30)));
+    payments.confirm(payment, captured("pi", now.plusSeconds(60)));
+    at(now.plusSeconds(120)).confirm(payment, captured("pi", now.plusSeconds(60)));
+    assertThatThrownBy(
+            () -> at(now.plusSeconds(120)).confirm(payment, captured("pi", now.plusSeconds(10))))
+        .isInstanceOf(CommerceError.class);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
   void missingCaptureTimeWaitsForEvidenceWithoutDispatching() {
     payments.confirm(payment, captured("pi_unknown", null));
     payments.confirm(
@@ -483,6 +516,50 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
     outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
     verify(outbox).enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void anOlderRevisionArrivingLateCannotUndoTheOwnersNewerDecision() {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    // #93: out-of-order delivery of revision 1 is ignored, whatever it says.
+    outcomes.apply(booking, 1, "PENDING_APPROVAL", reservation, null);
+    outcomes.apply(booking, 1, "REJECTED", reservation, Ids.next());
+    assertThat(repository.find(customer, booking).status()).isEqualTo("CONFIRMED");
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+    verify(port, times(1)).settle(any(), anyString(), anyString(), anyString(), anyLong());
+    verify(outbox, never()).enqueue(eq("BOOKING_CANCELLED"), any(), anyString(), anyString());
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void theSameApprovalDeliveredConcurrentlyReleasesAndConfirmsOnce() throws Exception {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    var start = new java.util.concurrent.CyclicBarrier(2);
+    Runnable deliver =
+        () -> {
+          try {
+            start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+          outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+        };
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var a = pool.submit(deliver);
+      var b = pool.submit(deliver);
+      a.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      b.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertThat(repository.find(customer, booking).status()).isEqualTo("CONFIRMED");
+    verify(port, times(1)).settle(release, "RELEASE", "pi", "USD", 11475);
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
   }
 
   @Test

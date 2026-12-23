@@ -10,6 +10,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,8 @@ class ProviderQuoteAdapterTest {
   private HttpServer server;
   private ProviderQuoteAdapter adapter;
   private int status = 200;
+  private final CountDownLatch received = new CountDownLatch(1);
+  private volatile CountDownLatch release;
   private String body;
 
   @BeforeEach
@@ -29,6 +33,15 @@ class ProviderQuoteAdapterTest {
         "/providers/" + provider + "/rooms",
         exchange -> {
           try (exchange) {
+            if (release != null) {
+              received.countDown();
+              try {
+                release.await(10, TimeUnit.SECONDS);
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+              }
+            }
             byte[] response = body.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, response.length);
             exchange.getResponseBody().write(response);
@@ -108,6 +121,17 @@ class ProviderQuoteAdapterTest {
     expectFailure(404);
     status = 503;
     expectFailure(503);
+  }
+
+  @Test
+  void anOwnerThatAnswersTooSlowlyIsUnavailableNotGuessed() {
+    release = new CountDownLatch(1);
+    try {
+      expectFailure(503);
+      assertThat(received.getCount()).isZero();
+    } finally {
+      release.countDown();
+    }
   }
 
   private void expectFailure(int expected) {
