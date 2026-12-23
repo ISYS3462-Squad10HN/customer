@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.env.MockEnvironment;
 
 class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   private static final Instant NOW = Instant.parse("2026-12-14T03:00:00Z");
@@ -485,7 +486,9 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
 
   @Test
   void browserBodyIsValidatedWithoutImplicitCoercion() {
-    var controller = new BookingController(service);
+    var demo = new MockEnvironment();
+    demo.setActiveProfiles("commerce-demo");
+    var controller = new BookingController(service, demo);
     var body =
         new HashMap<String, Object>(
             Map.of(

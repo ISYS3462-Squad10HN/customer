@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @Profile("commerce")
 public class CardPaymentController {
-  private static final String CARD_TOKEN = "ctoken_[A-Za-z0-9_]{1,190}";
+  static final String CARD_TOKEN = "ctoken_[A-Za-z0-9_]{1,190}";
   private final DemoPaymentProcessor processor;
   private final BookingPaymentService payments;
   private final JdbcTemplate db;

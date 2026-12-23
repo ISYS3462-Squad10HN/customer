@@ -10,6 +10,21 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles(value = "commerce", inheritProfiles = false)
 class CommerceWithoutDemoRouteTest extends CommercePaymentRouteTest {
   @Test
+  void customerRoutesNeedASession() throws Exception {
+    for (var path :
+        new String[] {"../booking-quotes", "../bookings", "../bookings/a", "../memberships/me"})
+      assertThat(send("GET", path, null).statusCode()).as(path).isEqualTo(401);
+  }
+
+  @Test
+  void identitySessionsAreRouted() throws Exception {
+    // No Identity instance is registered here: a missing route would answer 404 instead.
+    for (var path :
+        new String[] {"../auth/sessions", "../auth/sessions/current", "../auth/tokens/refresh"})
+      assertThat(send("POST", path, null).statusCode()).as(path).isEqualTo(503);
+  }
+
+  @Test
   void demoHelpersAreNotRouted() throws Exception {
     var token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
 

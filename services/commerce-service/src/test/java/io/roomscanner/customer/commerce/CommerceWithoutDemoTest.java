@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -206,39 +207,65 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
           "/demo/bookings/" + payment + "/outcome",
           "/demo/partner"
         }) send(as(OWNER, path).POST(body(Map.of("purpose", "PREMIUM"))), 404);
-    send(as(OWNER, "/demo/recover?quoteId=" + payment).GET(), 404);
+    // Commerce's own 404 names a code. This one comes from Spring, because no handler exists.
+    assertThat(send(as(OWNER, "/demo/recover?quoteId=" + payment).GET(), 404).has("code"))
+        .isFalse();
     assertThat(tier(OWNER)).isEqualTo("STANDARD");
   }
 
   @Test
   void bookingStaysClosedUntilAProviderCanQuote() throws Exception {
-    var arrival = LocalDate.now(ZoneOffset.UTC).plusDays(8);
-    var stay =
-        Map.of(
-            "providerId",
-            UUID.randomUUID(),
-            "roomId",
-            UUID.randomUUID(),
-            "cityCode",
-            "JP-TYO",
-            "checkInDate",
-            arrival.toString(),
-            "checkOutDate",
-            arrival.plusDays(2).toString(),
-            "adults",
-            2,
-            "children",
-            0,
-            "roomQuantity",
-            1);
-
-    var refusal = send(as(OWNER, "/booking-quotes").POST(body(stay)), 503);
+    var refusal = send(as(OWNER, "/booking-quotes").POST(body(stay())), 503);
 
     assertThat(refusal.get("code").asString()).isEqualTo("SERVICE_UNAVAILABLE");
     assertThat(send(as(OWNER, "/bookings?group=PENDING_AND_ACTIVE").GET(), 200).get("items"))
         .isEmpty();
     send(as(OWNER, "/bookings/" + UUID.randomUUID()).GET(), 404);
     verify(stripe, never()).capture(any(), any(), any(), anyLong());
+  }
+
+  @Test
+  void onlyACardFormTokenCanPayForABooking() throws Exception {
+    for (var token : new String[] {"demo_success", "demo_lost", "pm_card_visa"}) {
+      var refusal = send(as(OWNER, "/bookings").POST(body(checkout(token))), 400);
+      assertThat(refusal.get("code").asString()).as(token).isEqualTo("VALIDATION_FAILED");
+    }
+    // The card form's token passes this check, then stops at the unknown quote or closed price.
+    var request = as(OWNER, "/bookings").POST(body(checkout("ctoken_card")));
+    var response =
+        client.send(
+            request.timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).isGreaterThanOrEqualTo(400);
+    assertThat(response.body()).doesNotContain("VALIDATION_FAILED");
+    verify(stripe, never()).capture(any(), any(), any(), anyLong());
+  }
+
+  private static Map<String, Object> stay() {
+    var arrival = LocalDate.now(ZoneOffset.UTC).plusDays(8);
+    return Map.of(
+        "providerId",
+        UUID.randomUUID(),
+        "roomId",
+        UUID.randomUUID(),
+        "cityCode",
+        "JP-TYO",
+        "checkInDate",
+        arrival.toString(),
+        "checkOutDate",
+        arrival.plusDays(2).toString(),
+        "adults",
+        2,
+        "children",
+        0,
+        "roomQuantity",
+        1);
+  }
+
+  private static Map<String, Object> checkout(String token) {
+    var request = new HashMap<String, Object>(stay());
+    request.put("acceptedQuoteId", UUID.randomUUID().toString());
+    request.put("paymentMethodToken", token);
+    return request;
   }
 
   @Test

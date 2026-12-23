@@ -16,9 +16,7 @@ class CommerceConfiguration {
     return Clock.systemUTC();
   }
 
-  /**
-   * Without a provider to ask there is no price, so no booking can start and no card is charged.
-   */
+  /** Without a provider to ask there is no price, so no booking can start. */
   @Bean
   @Profile("!commerce-demo")
   OwnerQuotes closedQuotes() {

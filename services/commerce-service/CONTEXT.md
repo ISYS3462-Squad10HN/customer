@@ -29,9 +29,9 @@ Run the module with the root Maven reactor, then verify the feature and abnormal
 
 ### Profiles
 
-Commerce is off by default. `commerce` serves payments, Premium, order reads and signed Stripe webhooks. It needs `STRIPE_SECRET_KEY` with a test-mode key, `COMMERCE_WEBHOOK_SECRET` and `GATEWAY_COMMERCE_SECRET`, and refuses to start without them. Until a provider link is enabled, `POST /booking-quotes` answers 503, so no booking starts and no card is charged. The local relay does not run in this mode, so membership events stay in the outbox.
+Commerce is off by default. `commerce` serves payments, Premium, order reads and signed Stripe webhooks. It needs `STRIPE_SECRET_KEY` with a test-mode key, `COMMERCE_WEBHOOK_SECRET` and `GATEWAY_COMMERCE_SECRET`, and refuses to start without them. It also asks Stripe for the account at startup, so it cannot start while Stripe is unreachable. Set `STRIPE_PUBLISHABLE_KEY` too, or the card form cannot load. Until a provider link is enabled, `POST /booking-quotes` answers 503, so no booking starts. Premium still charges a Stripe test card. Bookings accept only a card form token here. The local relay does not run in this mode, so membership events stay in the outbox.
 
-`commerce-demo` turns on `commerce` and adds the fixtures: the payment ledger, the simulated owner and partner, the local relay and the `/demo/` helpers. Never use it in a release. Mark a class `commerce-demo` only when it answers for a system we do not own.
+`commerce-demo` turns on `commerce` and adds the fixtures: the payment ledger, the simulated owner and partner, the local relay and the `/demo/` helpers. Never use it in a release, and never point `commerce` at a database the demo has used: its simulated payments would count as real. Mark a class `commerce-demo` only when it answers for a system we do not own.
 
 ### Booking decline response compatibility
 
