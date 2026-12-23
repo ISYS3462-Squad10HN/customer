@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce.application;
 import io.roomscanner.customer.commerce.CommerceError;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,6 +15,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("commerce-demo")
 public class SettlementService {
+  /** How long a refund may stay unconfirmed before a person must look at it. */
+  private static final Duration REFUND_FOLLOW_UP = Duration.ofHours(24);
+
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final PaymentPort processor;
@@ -130,6 +134,28 @@ public class SettlementService {
             .log(System.Logger.Level.WARNING, "Refund verification pending for action {0}", action);
       }
     }
+    flagOverdueRefunds();
+  }
+
+  /**
+   * Flags each overdue refund once, for a person to check. It sends nothing and changes no status,
+   * so later lookups can still complete the original refund.
+   */
+  private void flagOverdueRefunds() {
+    var now = clock.instant();
+    var overdue =
+        jdbc.queryForList(
+            """
+        update commerce_settlement set flagged_at=?
+        where operation='REFUND' and status='PENDING' and flagged_at is null and pending_since<=?
+        returning action_id
+        """,
+            UUID.class,
+            Timestamp.from(now),
+            Timestamp.from(now.minus(REFUND_FOLLOW_UP)));
+    for (var action : overdue)
+      System.getLogger(SettlementService.class.getName())
+          .log(System.Logger.Level.ERROR, "Refund needs a manual check, action {0}", action);
   }
 
   /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
@@ -139,7 +165,7 @@ public class SettlementService {
             ignored ->
                 jdbc.query(
                     """
-      update commerce_settlement a set status='PENDING'
+      update commerce_settlement a set status='PENDING',pending_since=?
       from commerce_payment p join commerce_booking b on p.booking_id=b.id
       where a.payment_id=p.id and p.id=? and a.status='READY' and p.processor_account=?
         and (a.operation<>'RELEASE' or b.status='CONFIRMED')
@@ -152,6 +178,7 @@ public class SettlementService {
                             r.getString(3),
                             r.getString(4),
                             r.getLong(5)),
+                    Timestamp.from(clock.instant()),
                     payment,
                     processor.account()));
     for (var command : work) {

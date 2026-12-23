@@ -16,6 +16,7 @@ spring:
         - classpath:db/commerce/V11__decline_reason.sql
         - classpath:db/commerce/V12__unique_owner_action.sql
         - classpath:db/commerce/V13__booking_dispatch_attempt.sql
+        - classpath:db/commerce/V16__refund_follow_up.sql
   kafka:
     producer:
       acks: all

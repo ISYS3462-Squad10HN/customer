@@ -27,6 +27,18 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
 
+### Refunds that need a person
+
+Commerce looks for an unconfirmed refund every 30 seconds and never sends it twice. After 24 hours it sets `flagged_at` once and logs `Refund needs a manual check` with the action ID. List the open ones:
+
+```sql
+select action_id, original_reference, pending_since, flagged_at
+from commerce_settlement
+where operation = 'REFUND' and status = 'PENDING' and flagged_at is not null;
+```
+
+Search the Stripe sandbox for the payment in `original_reference`. If the refund exists, leave the row alone, because the next lookup completes it. If it does not exist, agree the next step with the owner before anyone refunds by hand. Do not edit the row or the booking.
+
 ### Booking decline response compatibility
 
 The optional `reason` property is off by default. Keep

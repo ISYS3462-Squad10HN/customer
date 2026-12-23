@@ -782,6 +782,50 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void aRefundMissingForADayIsFlaggedOnceAndCanStillComplete() {
+    var refund = pendingRefundAfterATimeout();
+    var day = now.plus(Duration.ofHours(24));
+
+    settlementAt(day.minusSeconds(1)).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNull();
+    settlementAt(day).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+
+    // A new instance stands in for a restart: the first flag stays and nothing is sent again.
+    var restarted = settlementAt(day.plusSeconds(60));
+    restarted.resume();
+    restarted.reconcileRefunds();
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+
+    when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
+    restarted.reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+    verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+  }
+
+  @Test
+  void aRefundFoundOnTheDeadlineIsNotFlagged() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    assertThat(flaggedAt(refund)).isNull();
+  }
+
+  private SettlementService settlementAt(Instant time) {
+    return new SettlementService(jdbc, tx, port, outbox, Clock.fixed(time, ZoneOffset.UTC));
+  }
+
+  private Timestamp flaggedAt(UUID refund) {
+    return jdbc.queryForObject(
+        "select flagged_at from commerce_settlement where action_id=? and operation='REFUND'",
+        Timestamp.class,
+        refund);
+  }
+
+  @Test
   void aMismatchedLookupLeavesTheRefundPendingForLaterVerification() {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi"))
