@@ -73,4 +73,25 @@ class SearchKafkaConfigurationTest {
             "spring.kafka.properties[security.protocol]=PLAINTEXT")
         .run(ctx -> assertThat(ctx).hasFailed());
   }
+
+  @Test
+  void eachTransportIsOptIn() {
+    context
+        .withPropertyValues(
+            "discovery.catalogue.rooms=true",
+            "discovery.catalogue.pms=true",
+            "discovery.catalogue.full-text=true",
+            "discovery.catalogue.reply-group=dedicated",
+            "spring.kafka.properties[security.protocol]=SASL_SSL")
+        .run(
+            ctx -> {
+              assertThat(ctx)
+                  .doesNotHaveBean(ProviderCatalogue.class)
+                  .hasSingleBean(ProviderRooms.class)
+                  .hasSingleBean(
+                      io.roomscanner.customer.discovery.application.SearchProviders.FullText.class);
+              assertThat(ctx.getBean(PmsGateway.class)).isNotSameAs(ctx.getBean(PmsGateway.class));
+              assertThat((String[]) ctx.getBean("discoveryReplyTopics")).hasSize(5);
+            });
+  }
 }
