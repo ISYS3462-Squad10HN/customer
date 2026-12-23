@@ -86,7 +86,7 @@ services:
       dockerfile: infra/docker/discovery.fixture.Dockerfile
     environment:
       SPRING_PROFILES_ACTIVE: default
-      # The gateway routes only to healthy registered services. The fixture has no cache.
+      # Search is routed through Eureka, which needs a healthy instance. The fixture has no cache.
       MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
       FIXTURE_OUTAGE_MARKET: ${FIXTURE_OUTAGE_MARKET:-}
   kafka:
