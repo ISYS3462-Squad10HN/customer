@@ -60,6 +60,20 @@ class FixtureProviderPortalWiringTest {
   }
 
   @Test
+  void bookingsHaveTheirOwnSwitch() {
+    var kafka =
+        runner.withPropertyValues(
+            "discovery.catalogue.enabled=true", "fixture.provider-kafka-password=" + PASSWORD);
+    kafka.run(context -> assertThat(context).doesNotHaveBean(FixtureBookingLink.class));
+    kafka
+        .withPropertyValues("fixture.bookings=true")
+        .run(context -> assertThat(context).hasSingleBean(FixtureBookingLink.class));
+    runner
+        .withPropertyValues("fixture.bookings=true")
+        .run(context -> assertThat(context).doesNotHaveBean(FixtureBookingLink.class));
+  }
+
+  @Test
   void keepsRoomsInProcessUntilTheirOwnSwitchIsOn() {
     runner
         .withPropertyValues(

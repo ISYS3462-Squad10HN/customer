@@ -28,8 +28,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Answers the published CP–PP Kafka messages with synthetic data. It lives on the test classpath,
- * so only the Testing image carries it.
+ * Answers the published CP–PP search and room messages with synthetic data. It lives on the test
+ * classpath, so only the Testing image carries it.
  */
 final class FixtureProviderPortal {
   @FunctionalInterface
@@ -44,7 +44,6 @@ final class FixtureProviderPortal {
   private static final String EXACT = "EXACT";
   private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
   private final Catalogue catalogue;
-  // Add a booking operation here once Commerce sends its contract request.
   private final Map<String, Exchange> exchanges =
       Map.of(
           "rs.cp.pp.room-search.request",

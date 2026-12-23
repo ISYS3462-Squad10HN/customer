@@ -386,8 +386,12 @@ public class FixtureDiscoveryApplication {
   }
 
   static boolean withinFixtureWindow(LocalDate checkIn, LocalDate checkOut) {
-    // Japan and South Korea share a calendar day. Keep the pinned January demo replayable.
-    LocalDate today = LocalDate.now(ZoneId.of("Asia/Tokyo"));
+    // Japan and South Korea share a calendar day.
+    return withinFixtureWindow(checkIn, checkOut, LocalDate.now(ZoneId.of("Asia/Tokyo")));
+  }
+
+  static boolean withinFixtureWindow(LocalDate checkIn, LocalDate checkOut, LocalDate today) {
+    // Keep the pinned January demo replayable.
     return checkIn == null
         || (!checkIn.isBefore(today) && !checkOut.isAfter(today.plusYears(1)))
         || (!checkIn.isBefore(LocalDate.of(2027, 1, 1))

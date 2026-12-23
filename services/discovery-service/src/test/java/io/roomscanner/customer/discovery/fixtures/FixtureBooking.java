@@ -1,0 +1,297 @@
+package io.roomscanner.customer.discovery.fixtures;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import io.roomscanner.customer.discovery.fixtures.FixtureQuote.Hotel;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * One order as the synthetic hotel sees it. The decisions are worked out again from the earliest
+ * copy of each request, so a repeated message or another reading order changes nothing.
+ */
+final class FixtureBooking {
+  static final String REJECTED = "REJECTED";
+  static final String CANCELLED_BY_CUSTOMER = "CANCELLED_BY_CUSTOMER";
+  private static final String PENDING = "PENDING_APPROVAL";
+  private static final String CONFIRMED = "CONFIRMED";
+
+  /** Long enough to see a booking waiting, and to cancel it before the hotel answers. */
+  private static final Duration APPROVAL_TIME = Duration.ofSeconds(15);
+
+  private static final Duration HOTEL_CANCELS_AFTER = Duration.ofSeconds(30);
+
+  /** A cancellation sent just before the hotel decides may arrive just after. It still counts. */
+  private static final Duration MESSAGE_DELAY = Duration.ofSeconds(2);
+
+  // Testers choose a result by choosing a hotel. Every Japanese and Korean city has one of each.
+  private static final Set<String> DECLINING_HOTELS = Set.of("Nami Hostel", "Nabi Hostel");
+  private static final Set<String> CANCELLING_HOTELS = Set.of("Tsubaki Villa", "Haebit Villa");
+
+  record Payment(String status, Long amountMinor, String currency, Instant capturedAt) {
+    @JsonIgnore
+    boolean isCaptured() {
+      return "CAPTURED".equals(status)
+          && amountMinor != null
+          && currency != null
+          && capturedAt != null;
+    }
+  }
+
+  record Create(
+      String originSquadId,
+      String orderId,
+      String quoteId,
+      String customerId,
+      String providerId,
+      String roomId,
+      LocalDate checkInDate,
+      LocalDate checkOutDate,
+      Integer roomQuantity,
+      Integer adults,
+      Integer children,
+      String membershipTier,
+      Payment payment) {
+    /** Without these a refund could not be authorised, so there is nothing safe to answer. */
+    boolean isUsable() {
+      return originSquadId != null
+          && orderId != null
+          && customerId != null
+          && payment != null
+          && payment.isCaptured();
+    }
+
+    private boolean matches(FixtureQuote.Request quoted) {
+      return Objects.equals(providerId, quoted.providerId())
+          && Objects.equals(roomId, quoted.roomId())
+          && Objects.equals(checkInDate, quoted.checkInDate())
+          && Objects.equals(checkOutDate, quoted.checkOutDate())
+          && Objects.equals(roomQuantity, quoted.roomQuantity())
+          && Objects.equals(adults, quoted.adults())
+          && Objects.equals(children, quoted.children())
+          && Objects.equals(membershipTier, quoted.membershipTier());
+    }
+  }
+
+  record Cancel(
+      String originSquadId, String orderId, String bookingId, String customerId, Payment payment) {
+    boolean isUsable() {
+      return originSquadId != null
+          && orderId != null
+          && customerId != null
+          && (bookingId != null || (payment != null && payment.isCaptured()));
+    }
+  }
+
+  enum CancelAnswer {
+    ACCEPTED,
+    REJECTED,
+    TERMINAL_REJECTION,
+    OUTCOME_UNKNOWN
+  }
+
+  record PaymentDecision(
+      String action, String paymentActionId, long amountMinor, String currency) {}
+
+  /** The payment is null while no money may move. */
+  record Decision(
+      int revision,
+      String status,
+      Instant at,
+      Instant visibleAt,
+      PaymentDecision payment,
+      String rejectionCode) {}
+
+  private record Received<T>(T request, Instant at) {
+    static <T> Received<T> earliest(Received<T> known, T request, Instant at) {
+      return known == null || at.isBefore(known.at()) ? new Received<>(request, at) : known;
+    }
+  }
+
+  private final String orderId;
+  private final List<Received<Cancel>> cancels = new ArrayList<>();
+  private Received<FixtureQuote.Request> quote;
+  private Received<Create> create;
+  private int sentRevision = 1;
+
+  FixtureBooking(String orderId) {
+    this.orderId = orderId;
+  }
+
+  static String stableId(String kind, String orderId, int revision) {
+    return UUID.nameUUIDFromBytes((kind + ":" + orderId + ":" + revision).getBytes(UTF_8))
+        .toString();
+  }
+
+  String id() {
+    return stableId("booking", orderId, 0);
+  }
+
+  Create request() {
+    return create.request();
+  }
+
+  Hotel hotel() {
+    return price().hotel();
+  }
+
+  FixtureQuote quote(FixtureQuote.Request request, Instant at) {
+    quote = Received.earliest(quote, request, at);
+    return price();
+  }
+
+  /** The answer to a create never changes. Later decisions reach CP as outcomes. */
+  Decision create(Create request, Instant at) {
+    create = Received.earliest(create, request, at);
+    return decisions().getFirst();
+  }
+
+  CancelAnswer cancel(Cancel request, Instant at) {
+    cancels.add(new Received<>(request, at));
+    if (create == null)
+      return request.bookingId() == null
+          ? CancelAnswer.TERMINAL_REJECTION
+          : CancelAnswer.OUTCOME_UNKNOWN;
+    if (!isAuthorised(request)) return CancelAnswer.REJECTED;
+    if (closure() != null) return CancelAnswer.TERMINAL_REJECTION;
+    return decisions().getLast().status().equals(CANCELLED_BY_CUSTOMER)
+        ? CancelAnswer.ACCEPTED
+        : CancelAnswer.REJECTED;
+  }
+
+  /** Set when the customer cancelled a paid order before any create arrived. */
+  Decision closure() {
+    var cancel = cancellation();
+    boolean cameFirst =
+        cancel != null
+            && cancel.request().bookingId() == null
+            && (create == null || cancel.at().isBefore(create.at()));
+    if (!cameFirst) return null;
+    return rejection(cancel.at(), cancel.request().payment(), "ERR_CANCELLED_BEFORE_CREATE");
+  }
+
+  /** The newest decision at that moment, or null for an order without a create or closure. */
+  Decision current(Instant now) {
+    return decisions().stream()
+        .filter(decision -> !decision.visibleAt().isAfter(now))
+        .reduce((earlier, later) -> later)
+        .orElse(null);
+  }
+
+  /** The first revision is always a reply, so only later ones are outcomes. */
+  List<Decision> unsentOutcomes(Instant now) {
+    var current = current(now);
+    if (current == null) return List.of();
+    var unsent =
+        decisions().stream()
+            .filter(decision -> decision.revision() > sentRevision)
+            .filter(decision -> decision.revision() <= current.revision())
+            .toList();
+    sentRevision = Math.max(sentRevision, current.revision());
+    return unsent;
+  }
+
+  private FixtureQuote price() {
+    return FixtureQuote.price(quote.request(), quote.at());
+  }
+
+  private boolean isAuthorised(Cancel cancel) {
+    if (create == null) return cancel.bookingId() == null;
+    return cancel.customerId().equals(create.request().customerId())
+        && (cancel.bookingId() == null || cancel.bookingId().equals(id()));
+  }
+
+  private Received<Cancel> cancellation() {
+    return cancels.stream()
+        .filter(cancel -> isAuthorised(cancel.request()))
+        .min(Comparator.comparing(Received::at))
+        .orElse(null);
+  }
+
+  private List<Decision> decisions() {
+    var closure = closure();
+    if (closure != null) return List.of(closure);
+    if (create == null) return List.of();
+    var payment = create.request().payment();
+    var mismatch = mismatch();
+    if (mismatch != null) return List.of(rejection(create.at(), payment, mismatch));
+
+    var decisions = new ArrayList<Decision>();
+    decisions.add(new Decision(1, PENDING, create.at(), create.at(), null, null));
+    var decided = create.at().plus(APPROVAL_TIME);
+    if (isAt(DECLINING_HOTELS)) {
+      decisions.add(scheduled(2, REJECTED, decided, "ERR_BOOKING_DECLINED"));
+    } else {
+      decisions.add(scheduled(2, CONFIRMED, decided, null));
+      if (isAt(CANCELLING_HOTELS))
+        decisions.add(
+            scheduled(3, "CANCELLED_BY_PROVIDER", decided.plus(HOTEL_CANCELS_AFTER), null));
+    }
+    return withCancellation(decisions);
+  }
+
+  private List<Decision> withCancellation(List<Decision> planned) {
+    var cancel = cancellation();
+    if (cancel == null) return planned;
+    var made =
+        new ArrayList<>(
+            planned.stream().filter(decision -> !decision.at().isAfter(cancel.at())).toList());
+    // A booking ID proves that the create came first, even if the clocks disagree.
+    if (made.isEmpty()) made.add(planned.getFirst());
+    var last = made.getLast();
+    if (!last.status().equals(PENDING) && !last.status().equals(CONFIRMED)) return planned;
+    int revision = last.revision() + 1;
+    made.add(
+        new Decision(
+            revision,
+            CANCELLED_BY_CUSTOMER,
+            cancel.at(),
+            cancel.at(),
+            payment("REFUND", revision, create.request().payment()),
+            null));
+    return made;
+  }
+
+  private String mismatch() {
+    if (quote == null) return "ERR_QUOTE_EXPIRED";
+    var terms = price().terms();
+    var request = create.request();
+    var payment = request.payment();
+    if (terms == null
+        || !terms.quoteId().equals(request.quoteId())
+        || !request.matches(quote.request())
+        || terms.amountMinor() != payment.amountMinor()
+        || !terms.currency().equals(payment.currency())) return "ERR_PRICE_MISMATCH";
+    return payment.capturedAt().isBefore(terms.expiresAt()) ? null : "ERR_QUOTE_EXPIRED";
+  }
+
+  private boolean isAt(Set<String> hotels) {
+    return hotels.stream().anyMatch(hotel().providerName()::endsWith);
+  }
+
+  private Decision scheduled(int revision, String status, Instant at, String rejectionCode) {
+    var action = status.equals(CONFIRMED) ? "RELEASE" : "REFUND";
+    var payment = payment(action, revision, create.request().payment());
+    return new Decision(revision, status, at, at.plus(MESSAGE_DELAY), payment, rejectionCode);
+  }
+
+  private Decision rejection(Instant at, Payment captured, String code) {
+    return new Decision(1, REJECTED, at, at, payment("REFUND", 1, captured), code);
+  }
+
+  private PaymentDecision payment(String action, int revision, Payment captured) {
+    return new PaymentDecision(
+        action,
+        stableId("payment-action", orderId, revision),
+        captured.amountMinor(),
+        captured.currency());
+  }
+}

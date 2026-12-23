@@ -11,4 +11,6 @@ services:
       # Turn on after PR 364 merges. Its room-list adapter accepts only Tokyo and Seoul for now.
       DISCOVERY_CATALOGUE_ROOMS: "${DISCOVERY_CATALOGUE_ROOMS:-false}"
       DISCOVERY_CATALOGUE_REPLY_GROUP: roomscanner.cp.discovery.testing-replies
+      # Turn on together with COMMERCE_PROVIDER_KAFKA_ENABLED. It waits until Commerce's topics exist.
+      FIXTURE_BOOKINGS: "${FIXTURE_BOOKINGS:-false}"
       FIXTURE_PROVIDER_KAFKA_PASSWORD: "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?set the provider fixture password}"

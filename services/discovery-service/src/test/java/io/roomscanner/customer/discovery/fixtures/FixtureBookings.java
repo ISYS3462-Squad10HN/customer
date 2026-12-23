@@ -1,0 +1,253 @@
+package io.roomscanner.customer.discovery.fixtures;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import io.roomscanner.customer.discovery.fixtures.FixtureBooking.Cancel;
+import io.roomscanner.customer.discovery.fixtures.FixtureBooking.Create;
+import io.roomscanner.customer.discovery.fixtures.FixtureBooking.Decision;
+import io.roomscanner.customer.discovery.fixtures.FixtureQuote.Terms;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Answers the published CP–PP booking messages for the synthetic hotels.
+ *
+ * <p>Every answer follows only from the requests and their timestamps. Nothing is stored, because
+ * reading the request topics again gives the same bookings. Not thread-safe.
+ */
+final class FixtureBookings {
+  private static final Logger LOG = LoggerFactory.getLogger(FixtureBookings.class);
+  private static final JsonMapper JSON = new JsonMapper();
+  private static final String QUOTE = "booking-quote";
+  private static final String CREATE = "booking-create";
+  private static final String STATUS = "booking-status";
+  private static final String CANCEL = "booking-cancel";
+  private static final String SETTLEMENT_TOPIC = "rs.cp.pp.payment-settlement";
+  private static final String OUTCOME_TOPIC = "rs.pp.cp.booking-outcome";
+  static final List<String> REQUEST_TOPICS =
+      List.of(
+          requestTopic(QUOTE),
+          requestTopic(CREATE),
+          requestTopic(STATUS),
+          requestTopic(CANCEL),
+          SETTLEMENT_TOPIC);
+
+  private record StatusRequest(String originSquadId, String orderId) {}
+
+  // Testing volumes only: every order from the topics' seven days stays in memory.
+  private final Map<String, FixtureBooking> orders = new HashMap<>();
+
+  private static String requestTopic(String exchange) {
+    return "rs.cp.pp." + exchange + ".request";
+  }
+
+  private static String replyTopic(String exchange) {
+    return "rs.pp.cp." + exchange + ".reply";
+  }
+
+  /** Learns from a request that CP no longer waits for. CP asks again when it still needs to. */
+  void remember(ConsumerRecord<String, byte[]> request) {
+    handle(request);
+  }
+
+  /** Returns null for a message without an answer, so CP takes its own timeout path. */
+  ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
+    if (request.topic().equals(SETTLEMENT_TOPIC)) {
+      LOG.info("Received a settlement report for order {}", request.key());
+      return null;
+    }
+    var exchange = request.topic().replace("rs.cp.pp.", "").replace(".request", "");
+    var correlation = request.headers().lastHeader("correlationId");
+    var replyTo = request.headers().lastHeader("replyTo");
+    if (correlation == null
+        || correlation.value() == null
+        || replyTo == null
+        || replyTo.value() == null
+        || !replyTopic(exchange).equals(new String(replyTo.value(), UTF_8))) {
+      LOG.warn("Ignored a request on {} without its contract headers", request.topic());
+      return null;
+    }
+    var body = handle(request);
+    if (body == null) {
+      LOG.warn("Ignored a request on {} that does not match the contract", request.topic());
+      return null;
+    }
+    var reply =
+        new ProducerRecord<>(
+            replyTopic(exchange), (String) body.get("orderId"), JSON.writeValueAsBytes(body));
+    reply.headers().add("correlationId", correlation.value());
+    return reply;
+  }
+
+  /** The hotels' decisions that CP has not been told about since this object was created. */
+  List<ProducerRecord<String, byte[]>> due(Instant now) {
+    var messages = new ArrayList<ProducerRecord<String, byte[]>>();
+    orders.forEach(
+        (orderId, booking) ->
+            booking.unsentOutcomes(now).stream()
+                .map(decision -> outcome(orderId, booking, decision))
+                .forEach(messages::add));
+    return messages;
+  }
+
+  private Map<String, Object> handle(ConsumerRecord<String, byte[]> request) {
+    var at = Instant.ofEpochMilli(request.timestamp());
+    var topic = request.topic();
+    if (topic.equals(requestTopic(QUOTE)))
+      return quote(read(request, FixtureQuote.Request.class), at);
+    if (topic.equals(requestTopic(CREATE))) return create(read(request, Create.class), at);
+    if (topic.equals(requestTopic(CANCEL))) return cancel(read(request, Cancel.class), at);
+    if (topic.equals(requestTopic(STATUS))) return status(read(request, StatusRequest.class), at);
+    return null;
+  }
+
+  /** Returns null when the body is missing, malformed or a JSON null. */
+  private static <T> T read(ConsumerRecord<String, byte[]> request, Class<T> type) {
+    if (request.value() == null) return null;
+    try {
+      return JSON.readValue(request.value(), type);
+    } catch (JacksonException malformed) {
+      return null;
+    }
+  }
+
+  private FixtureBooking order(String orderId) {
+    return orders.computeIfAbsent(orderId, FixtureBooking::new);
+  }
+
+  private Map<String, Object> quote(FixtureQuote.Request request, Instant at) {
+    if (request == null || request.orderId() == null) return null;
+    var quote = order(request.orderId()).quote(request, at);
+    var reply = reply(request.orderId());
+    if (quote.terms() == null) {
+      reply.put("status", "REJECTED");
+      reply.put("error", error(quote.errorCode()));
+      return reply;
+    }
+    Terms terms = quote.terms();
+    reply.put("status", "QUOTED");
+    reply.put("quoteId", terms.quoteId());
+    reply.put("amountMinor", terms.amountMinor());
+    reply.put("currency", terms.currency());
+    reply.put("appliedDiscountId", terms.discountId());
+    reply.put("discountAmountMinor", terms.discountMinor());
+    reply.put("expiresAt", terms.expiresAt());
+    return reply;
+  }
+
+  private Map<String, Object> create(Create request, Instant at) {
+    if (request == null || !request.isUsable()) return null;
+    var booking = order(request.orderId());
+    var decision = booking.create(request, at);
+    var reply = reply(request.orderId());
+    boolean rejected = decision.status().equals(FixtureBooking.REJECTED);
+    reply.put("bookingId", rejected ? null : booking.id());
+    reply.put("bookingStatus", decision.status());
+    reply.put("revision", decision.revision());
+    if (rejected) {
+      reply.put("paymentDecision", decision.payment());
+      reply.put("error", error(decision.rejectionCode()));
+    } else {
+      reply.put("reviewEligibleFrom", request.checkInDate());
+      reply.put("createdAt", decision.at());
+    }
+    return reply;
+  }
+
+  private Map<String, Object> cancel(Cancel request, Instant at) {
+    if (request == null || !request.isUsable()) return null;
+    var booking = order(request.orderId());
+    var answer = booking.cancel(request, at);
+    var reply = reply(request.orderId());
+    reply.put("bookingId", null);
+    reply.put("decision", answer.name());
+    switch (answer) {
+      case ACCEPTED -> {
+        reply.put("bookingId", booking.id());
+        reply.put("bookingStatus", FixtureBooking.CANCELLED_BY_CUSTOMER);
+      }
+      case TERMINAL_REJECTION -> {
+        var closure = booking.closure();
+        reply.put("revision", closure.revision());
+        reply.put("rejectionCode", closure.rejectionCode());
+        reply.put("paymentDecision", closure.payment());
+      }
+      case REJECTED -> {
+        reply.put("bookingId", request.bookingId());
+        reply.put("error", error("ERR_CANCELLATION_NOT_ALLOWED"));
+      }
+      case OUTCOME_UNKNOWN -> LOG.info("Cannot cancel unknown order {}", request.orderId());
+    }
+    return reply;
+  }
+
+  private Map<String, Object> status(StatusRequest request, Instant at) {
+    if (request == null || request.orderId() == null || request.originSquadId() == null)
+      return null;
+    var reply = reply(request.orderId());
+    var booking = orders.get(request.orderId());
+    var decision = booking == null ? null : booking.current(at);
+    if (decision == null) {
+      reply.put("result", "UNKNOWN");
+      return reply;
+    }
+    boolean rejected = decision.status().equals(FixtureBooking.REJECTED);
+    reply.put("result", rejected ? "TERMINAL_REJECTION" : "FOUND");
+    reply.put("revision", decision.revision());
+    if (rejected) reply.put("rejectionCode", decision.rejectionCode());
+    else
+      reply.put(
+          "reservation", Map.of("bookingId", booking.id(), "bookingStatus", decision.status()));
+    if (decision.payment() != null) reply.put("paymentDecision", decision.payment());
+    return reply;
+  }
+
+  private static ProducerRecord<String, byte[]> outcome(
+      String orderId, FixtureBooking booking, Decision decision) {
+    var request = booking.request();
+    var body = reply(orderId);
+    body.put("originSquadId", request.originSquadId());
+    body.put("bookingId", decision.status().equals(FixtureBooking.REJECTED) ? null : booking.id());
+    body.put("revision", decision.revision());
+    body.put("customerId", request.customerId());
+    body.put("providerId", request.providerId());
+    body.put("providerName", booking.hotel().providerName());
+    body.put("roomName", booking.hotel().roomName());
+    body.put("checkInDate", request.checkInDate());
+    body.put("checkOutDate", request.checkOutDate());
+    body.put("bookingStatus", decision.status());
+    body.put(
+        "decidedByRole",
+        decision.status().equals(FixtureBooking.CANCELLED_BY_CUSTOMER)
+            ? "CUSTOMER"
+            : "RECEPTIONIST");
+    body.put("paymentDecision", decision.payment());
+    body.put("reviewEligibleFrom", request.checkInDate());
+    body.put("decidedAt", decision.at());
+    var message = new ProducerRecord<>(OUTCOME_TOPIC, orderId, JSON.writeValueAsBytes(body));
+    var eventId = FixtureBooking.stableId("event", orderId, decision.revision());
+    message.headers().add("eventId", eventId.getBytes(UTF_8));
+    message.headers().add("occurredAt", decision.at().toString().getBytes(UTF_8));
+    return message;
+  }
+
+  private static LinkedHashMap<String, Object> reply(String orderId) {
+    var reply = new LinkedHashMap<String, Object>();
+    reply.put("orderId", orderId);
+    return reply;
+  }
+
+  private static Map<String, Object> error(String code) {
+    return Map.of("errorCode", code, "message", "Synthetic provider rejected the request.");
+  }
+}
