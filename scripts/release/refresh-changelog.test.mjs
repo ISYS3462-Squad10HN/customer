@@ -24,3 +24,21 @@ for (const [name, run] of Object.entries({
     } finally { rmSync(d, { recursive: true }); }
   });
 }
+
+for (const check of [false, true]) {
+  for (const generated of ['before', 'after']) {
+    test(`rejects a concurrent edit in ${check ? 'check' : 'write'} mode with ${generated === 'before' ? 'unchanged' : 'updated'} generated output`, () => {
+      const d = mkdtempSync(join(tmpdir(), 'changelog-test-'));
+      try {
+        const target = join(d, 'CHANGELOG.md');
+        writeFileSync(target, 'before');
+        let calls = 0;
+        assert.throws(() => refresh(target, () => {
+          if (++calls === 2) writeFileSync(target, 'manual edit');
+          return Buffer.from(generated);
+        }, check), /changed locally during generation/);
+        assert.equal(readFileSync(target, 'utf8'), 'manual edit');
+      } finally { rmSync(d, { recursive: true, force: true }); }
+    });
+  }
+}

@@ -10,13 +10,17 @@ export function refresh(target, generate, check = false) {
   if (!first.length || !first.equals(second)) {
     throw new Error('Generation was empty or changed between runs. Existing file was not modified. Finish publishing, fetch tags, and retry.');
   }
+  const ensureUnchanged = () => {
+    if (!readFileSync(target).equals(starting)) throw new Error('CHANGELOG.md changed locally during generation; review the edit and retry.');
+  };
+  ensureUnchanged();
   if (first.equals(starting)) return 'CHANGELOG.md is current.';
   if (check) throw new Error('CHANGELOG.md is stale. Fetch all published tags on the refresh branch, then run node scripts/release/refresh-changelog.mjs --write.');
   const dir = mkdtempSync(join(dirname(target), '.changelog-'));
   try {
     const pending = join(dir, 'CHANGELOG.md');
     writeFileSync(pending, first, { mode: statSync(target).mode & 0o777 });
-    if (!readFileSync(target).equals(starting)) throw new Error('CHANGELOG.md changed locally during generation; review the edit and retry.');
+    ensureUnchanged();
     renameSync(pending, target);
   } finally {
     rmSync(dir, { recursive: true, force: true });
