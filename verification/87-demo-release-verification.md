@@ -56,6 +56,6 @@ Use the signed Testing record to identify the rehearsal build. Under the [canary
 
 ## Final handoff
 
-- [ ] Hùng and the Team 20 reviewer record the exact archive reviewed, the manifest results, build revisions and any open item before Vinh uploads.
-- [ ] Confirm any GitHub copy intended for submission matches the reviewed archive by bytes and SHA-256. If Canvas provides a downloadable submitted copy, compare that too. Record the exact reviewed file and the actual Canvas receipt when a post-upload copy is unavailable.
+- [ ] Hùng and the Team 20 reviewer sign off on the filename, size and SHA-256 of the exact archive, the manifest results, build revisions and any open item before Vinh uploads. A changed checksum requires a new sign-off after the affected checks are repeated.
+- [ ] Download the squad ZIP attachment intended for submission and compare its length and SHA-256 with the reviewed copy. GitHub's generated source archives contain only the individual repository. If Canvas provides a downloadable copy, compare that too. Otherwise record the receipt and mark Canvas byte verification unavailable.
 - [ ] Record the final marker-access check, the sanitized evidence index, and the receipt location in [#87](https://github.com/ISYS3462-Squad10HN/customer/issues/87) and coordinate the Provider handoff in [Provider #115](https://github.com/ISYS3462-Squad10HN/provider/issues/115).
