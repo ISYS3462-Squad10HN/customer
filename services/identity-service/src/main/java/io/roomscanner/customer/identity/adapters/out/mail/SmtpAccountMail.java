@@ -41,12 +41,11 @@ public final class SmtpAccountMail implements AccountMail {
     for (String timeout : new String[] {"connectiontimeout", "timeout", "writetimeout"}) {
       settings.setProperty("mail.smtp." + timeout, "5000");
     }
-    return new SmtpAccountMail(Session.getInstance(settings), from, origin, username, password);
+    return new SmtpAccountMail(settings, from, origin, username, password);
   }
 
   private SmtpAccountMail(
-      Session session, String from, String origin, String username, String password) {
-    this.session = session;
+      Properties settings, String from, String origin, String username, String password) {
     this.username = username;
     this.password = password;
     try {
@@ -63,9 +62,13 @@ public final class SmtpAccountMail implements AccountMail {
         throw new IllegalArgumentException();
       }
       this.origin = "https://" + uri.getRawAuthority();
+      // Avoid local hostname lookups for Message-ID and EHLO on hosts without reverse DNS.
+      settings.setProperty("mail.from", this.from.getAddress());
+      settings.setProperty("mail.smtp.localhost", uri.getHost());
     } catch (MessagingException | RuntimeException invalid) {
       throw new IllegalArgumentException("Invalid account sender or portal origin");
     }
+    this.session = Session.getInstance(settings);
   }
 
   private static InternetAddress mailbox(String value) throws MessagingException {

@@ -97,6 +97,7 @@ class SmtpAccountMailTest {
       assertEquals(1, message.getAllRecipients().length);
       assertEquals(TO, message.getAllRecipients()[0].toString());
       assertEquals(FROM, message.getFrom()[0].toString());
+      assertTrue(message.getMessageID().endsWith("@example.test>"));
       boolean reset = purpose == MailPurpose.PASSWORD_RESET;
       assertEquals(
           reset ? "Reset your RoomScanner password" : "Activate your RoomScanner account",
@@ -196,7 +197,7 @@ class SmtpAccountMailTest {
       var in = reader(socket);
       var out = writer(socket);
       out.println("220 localhost");
-      assertTrue(in.readLine().startsWith("EHLO"));
+      assertEquals("EHLO portal.example.test", in.readLine());
       if (!advertiseTls) {
         out.println("250 localhost");
         String next = in.readLine();
@@ -219,8 +220,10 @@ class SmtpAccountMailTest {
         StringBuilder body = new StringBuilder();
         for (String line; (line = in.readLine()) != null; ) {
           if (!matchingHost) fail("Client continued after hostname mismatch");
-          if (line.startsWith("EHLO")) out.println("250 localhost");
-          else if (line.equals("QUIT")) {
+          if (line.startsWith("EHLO")) {
+            assertEquals("EHLO portal.example.test", line);
+            out.println("250 localhost");
+          } else if (line.equals("QUIT")) {
             out.println("221 bye");
             break;
           } else if (line.equals("DATA")) {
