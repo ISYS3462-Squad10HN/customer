@@ -100,13 +100,17 @@ export function PaymentRecovery({
     if (!isId(id) || publishableKey === undefined) return;
     void run(async (signal) => {
       // A card-form payment resumes the customer's own bank check; only the simulator is confirmed.
-      if (publishableKey)
-        await finishCardPayment(
+      if (publishableKey) {
+        const status = await finishCardPayment(
           (secret) => bankCheck(publishableKey, secret),
           id,
           signal,
         );
-      else
+        if (status !== 'CAPTURED' && status !== 'FAILED')
+          throw new Error(
+            'Your payment is still being checked. Try again shortly. You will not be charged twice.',
+          );
+      } else
         await api('demo/payments/' + id + '/confirm', signal, {
           purpose: 'BOOKING',
         });
@@ -470,7 +474,7 @@ function QuoteReview({
             'Order confirmation is incomplete. Check the original payment.',
           );
         // The order page shows the status the server recorded, including an unfinished bank check.
-        if (card)
+        if (card && result.paymentStatus !== 'CAPTURED')
           await finishCardPayment(
             card.challenge,
             result.paymentId,
