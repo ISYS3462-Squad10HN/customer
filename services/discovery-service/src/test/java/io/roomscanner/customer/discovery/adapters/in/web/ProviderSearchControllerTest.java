@@ -26,7 +26,8 @@ class ProviderSearchControllerTest {
             beans.getBeanProvider(SearchProviders.Catalogue.class),
             beans.getBeanProvider(SharedCatalogue.Gateway.class),
             beans.getBeanProvider(SearchProviders.FullText.class),
-            executor);
+            executor,
+            false);
 
     var response = (ResponseEntity<?>) controller.search(new LinkedMultiValueMap<>()).getResult();
     assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);

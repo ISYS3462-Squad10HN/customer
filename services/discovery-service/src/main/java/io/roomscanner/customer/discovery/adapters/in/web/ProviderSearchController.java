@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.CacheControl;
@@ -36,12 +37,15 @@ class ProviderSearchController {
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
   private final AsyncTaskExecutor executor;
+  private final boolean kafkaExactEnabled;
 
   ProviderSearchController(
       ObjectProvider<Catalogue> catalogue,
       ObjectProvider<SharedCatalogue.Gateway> partner,
       ObjectProvider<SearchProviders.FullText> fullText,
-      @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor) {
+      @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor,
+      @Value("${discovery.catalogue.enabled:false}") boolean kafkaExactEnabled) {
+    this.kafkaExactEnabled = kafkaExactEnabled;
     this.partner = partner;
     this.fullText = fullText;
     this.catalogue = catalogue;
@@ -50,8 +54,14 @@ class ProviderSearchController {
 
   @GetMapping("/providers/search")
   DeferredResult<ResponseEntity<?>> search(@RequestParam MultiValueMap<String, String> params) {
-    // The reviewed interactive search budget leaves room for gateway and browser deadlines.
-    var response = new DeferredResult<ResponseEntity<?>>(2000L);
+    // Four two-second Kafka attempts plus at most 697 ms of jittered backoff.
+    // Keep the existing two-second budget for other sources and disabled rollouts.
+    var countries = params.get("country");
+    boolean kafkaExact =
+        kafkaExactEnabled
+            && !params.containsKey("matchMode")
+            && (List.of("JP").equals(countries) || List.of("KR").equals(countries));
+    var response = new DeferredResult<ResponseEntity<?>>(kafkaExact ? 9000L : 2000L);
     try {
       var work =
           executor.submit(
