@@ -14,7 +14,7 @@ Four places decide what happens to a pre-release today:
 | Step | Current handling | Effect |
 |---|---|---|
 | [`release.yml`](../../.github/workflows/release.yml) | It starts on `published`, and its first job requires `prerelease == false`. Every other job needs that one. | All jobs skip. There is no build, scan, image or attestation. |
-| [`release-page.yml`](../../.github/workflows/release-page.yml) | It documents successful release runs and needs their `release-COMPONENT` artifact. | A pre-release has no artifact, so a manual run for it stops with an error that says so. |
+| [`release-page.yml`](../../.github/workflows/release-page.yml) | It documents successful release runs and needs their `release-COMPONENT` artifact. | A manual run for a pre-release stops at the tag check, or at the artifact download when its tag looks stable. The page is not edited. |
 | [`verify-bootstrap-set.py`](../../scripts/release/verify-bootstrap-set.py) | `verify_tag` refuses a draft or pre-release. `latest_release_tags` ignores both. The version must be `vX.Y.Z`. | A pre-release cannot be verified or selected, even if someone supplies its run ID. |
 | [`production-candidate.yml`](../../.github/workflows/production-candidate.yml) | It verifies the run that just succeeded, or the latest stable release of each component. | A pre-release never becomes a candidate. |
 
@@ -38,7 +38,7 @@ Look at this again when the stable rollout and its rollback have run on the targ
 - **Publishing.** Run the same component gates. Push to a separate package or a clearly marked tag, and never move a stable tag.
 - **Scan and attestation.** Keep the same scan rule and the same digest attestation. A canary gets no exception.
 - **Verification.** Give canaries their own policy with its own result. The production check must keep `prerelease is False`.
-- **Deployment.** Accept a canary only on a guest that is marked for it, with the same commit, tag and attestation checks.
+- **Deployment.** Accept a canary only on a guest that is marked for it, with the same commit, tag and attestation checks. Add a check of the pre-release flag on production guests.
 - **Promotion.** Release a new stable tag on the tested commit and run the full stable workflow. Do not clear the pre-release flag to promote. `release.yml` listens for `published`, and this team has not tested whether that edit starts it.
 
 ### Scenarios
@@ -53,7 +53,7 @@ Look at this again when the stable rollout and its rollback have run on the targ
 These negative cases must stay refused in any later change:
 
 - A pre-release run ID passed to the production verifier.
-- A stable-looking tag whose release has the pre-release flag. [`test_prerelease_is_not_stable`](../../scripts/release/test-verify-bootstrap-set.py) covers this today.
+- A stable-looking tag whose release has the pre-release flag. The verifier refuses it and [`test_prerelease_is_not_stable`](../../scripts/release/test-verify-bootstrap-set.py) covers that. The guest script does not read the flag. It relies on the approved commit, tag and attestation.
 - A pre-release with a higher number than the latest stable release. The selection tests in the same file cover this today.
 - A canary digest given to a production guest with a stable tag name.
 - A canary that passed its scan but was never approved.
