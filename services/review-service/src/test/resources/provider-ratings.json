@@ -1,0 +1,89 @@
+{
+  "calculated": {
+    "headers": {
+      "correlationId": "0194e08c-8a21-7bd0-8c15-1e33cb4d0007"
+    },
+    "name": "calculated",
+    "payload": {
+      "error": null,
+      "providers": [
+        {
+          "overallRating": 4.7,
+          "overallRatingCount": 42,
+          "providerId": "0194e08c-8a21-7bd0-8c15-1e33cb4d1011",
+          "subcategories": [
+            {
+              "averageScore": 4.8,
+              "category": "SERVICE",
+              "presetOptions": [
+                {
+                  "label": "The food is delicious",
+                  "optionCode": "SERVICE_FOOD_DELICIOUS",
+                  "percentage": 60.0,
+                  "selectionCount": 21,
+                  "starGroup": "4_5_STARS"
+                },
+                {
+                  "label": "The services are highly convenient and efficient",
+                  "optionCode": "SERVICE_CONVENIENT",
+                  "percentage": 80.0,
+                  "selectionCount": 28,
+                  "starGroup": "4_5_STARS"
+                }
+              ],
+              "ratingCount": 40
+            },
+            {
+              "averageScore": 4.9,
+              "category": "FRIENDLINESS",
+              "presetOptions": [],
+              "ratingCount": 39
+            },
+            {
+              "averageScore": 4.6,
+              "category": "ROOM",
+              "presetOptions": [],
+              "ratingCount": 41
+            }
+          ]
+        },
+        {
+          "overallRating": null,
+          "overallRatingCount": 0,
+          "providerId": "0194e08c-8a21-7bd0-8c15-1e33cb4d1022",
+          "subcategories": []
+        }
+      ],
+      "status": "SUCCESS"
+    }
+  },
+  "requiredShardUnavailable": {
+    "headers": {
+      "correlationId": "0194e08c-8a21-7bd0-8c15-1e33cb4d0007"
+    },
+    "name": "requiredShardUnavailable",
+    "payload": {
+      "error": {
+        "errorCode": "ERR_RATING_SHARD_UNAVAILABLE",
+        "message": "Could not read all requested ratings; retry the batch."
+      },
+      "providers": [],
+      "status": "FAILURE"
+    }
+  },
+  "twoProvidersDifferentShards": {
+    "headers": {
+      "correlationId": "0194e08c-8a21-7bd0-8c15-1e33cb4d0007",
+      "idempotencyKey": "rating-0194e08c-8a21-7bd0",
+      "replyTo": "rs.cp.pp.rating-statistics.reply",
+      "sentAt": "2026-12-01T09:00:00Z"
+    },
+    "name": "twoProvidersDifferentShards",
+    "payload": {
+      "providerIds": [
+        "0194e08c-8a21-7bd0-8c15-1e33cb4d1011",
+        "0194e08c-8a21-7bd0-8c15-1e33cb4d1022"
+      ]
+    }
+  }
+}
