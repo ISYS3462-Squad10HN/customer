@@ -41,6 +41,14 @@ test('the main seed includes the SBOM plugin version that Java jobs run', () => 
   assert.equal(workflow('maven-cache').match(plugin)?.[0], used);
 });
 
+test('the main seed runs one module online, then repeats it without Maven Central', () => {
+  // Surefire resolves its JUnit provider only when tests run, so go-offline misses it.
+  const runs = workflow('maven-cache').split('\n').filter((line) => /mvn .* -pl \S+ .*\bverify$/.test(line));
+  assert.deepEqual(runs.map((line) => /--offline/.test(line)), [false, true]);
+  const modules = runs.map((line) => line.match(/-pl (\S+)/)[1]);
+  assert.equal(modules[0], modules[1]);
+});
+
 test('PR summary labels the actual matched cache and distinguishes a cold miss', (t) => {
   const report = step('maven-report');
   assert.match(report, /EXACT_HIT:.*maven-seed\.outputs\.cache-hit/);
