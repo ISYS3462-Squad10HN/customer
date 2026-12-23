@@ -279,6 +279,12 @@ function BranchCheck({
   );
 }
 
+/** Shows a new total to keyboard users, unless they have moved on to another control. */
+function focusTotal(total: HTMLElement | null, step: HTMLElement | null) {
+  const active = document.activeElement;
+  if (active === document.body || active === step) total?.focus();
+}
+
 /**
  * Moves focus to the fallback when an update removes the control that held it.
  * A class, because only getSnapshotBeforeUpdate sees focus before the update; page load is not one.
@@ -335,6 +341,7 @@ function QuoteReview({
   const [message, setMessage] = useState('');
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const quoteRequest = useRef<QuoteRequest | null>(null);
 
   useEffect(() => {
@@ -346,7 +353,7 @@ function QuoteReview({
     }
     const delay = Date.parse(quote.expiresAt) - Date.now();
     const timer = setTimeout(expire, Math.max(0, delay));
-    if (previous) heading.current?.focus();
+    if (previous) focusTotal(heading.current, stepHeading.current);
     return () => clearTimeout(timer);
   }, [quote, previous]);
 
@@ -524,11 +531,9 @@ function QuoteReview({
     if (!canQuote) focusSummary.current = retried;
     else if (focusSummary.current && quote) {
       focusSummary.current = false;
-      heading.current?.focus();
+      focusTotal(heading.current, stepHeading.current);
     }
   }, [retried, canQuote, quote]);
-
-  const stepHeading = useRef<HTMLHeadingElement>(null);
 
   if (waitingForBranch && branchCheck) return branchCheck;
   const mustRefresh = expired || quoteUnverified;

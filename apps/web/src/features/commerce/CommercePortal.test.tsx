@@ -375,6 +375,8 @@ test('a signed-out stay returns through the shell and only its explicitly accept
   request.mockResolvedValueOnce(
     json({ ...quote, quoteId: replacement, amountMinor: 27450 }),
   );
+  // Browsers drop focus from the checkbox when it is disabled; jsdom does not.
+  (document.activeElement as HTMLElement).blur();
   await click('Simulate price change');
   expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
     quoteId,
@@ -651,6 +653,31 @@ test('a quote that expires moves focus only when it removes the focused control'
   await act(async () => vi.advanceTimersByTime(minutes));
   expect(host.textContent).toContain('This quote expired.');
   expect(document.activeElement).toBe(trips);
+});
+
+test('a refreshed quote does not take focus from another control', async () => {
+  await mount(checkout);
+  button('Refresh quote').focus();
+  let answer!: (reply: Response) => void;
+  request.mockImplementationOnce(
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  await click('Refresh quote');
+  const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+  trips.focus();
+  await act(async () =>
+    answer(json({ ...quote, quoteId: crypto.randomUUID() })),
+  );
+  expect(host.textContent).toContain('Review the new total');
+  expect(document.activeElement).toBe(trips);
+});
+
+test('refresh sends nothing while offline', async () => {
+  await mount(checkout);
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  await act(async () => window.dispatchEvent(new Event('offline')));
+  await click('Refresh quote');
+  expect(calls('booking-quotes')).toHaveLength(1);
 });
 
 test('a failed quote refresh keeps focus in the payment step', async () => {
