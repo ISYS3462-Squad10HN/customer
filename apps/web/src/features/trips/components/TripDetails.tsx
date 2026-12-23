@@ -65,9 +65,9 @@ export function TripDetails({
     error,
     retry,
   } = useBookingRead(load);
-  const stoppedBeforeDispatch =
+  // A rejection is final, so a provider that has not issued an ID never will.
+  const rejectedWithoutReference =
     booking?.status === 'REJECTED' &&
-    booking.paymentStatus === 'FAILED' &&
     booking.pmsBookingId == null &&
     booking.providerBookingId == null;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -134,7 +134,7 @@ export function TripDetails({
               <dt>Provider booking ID</dt>
               <dd>
                 {booking.providerBookingId ??
-                  (stoppedBeforeDispatch
+                  (rejectedWithoutReference
                     ? 'Not applicable'
                     : 'Not yet assigned')}
               </dd>

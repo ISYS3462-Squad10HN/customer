@@ -62,6 +62,16 @@ test.each<{
   {
     scenario: 'provider rejection with a failed refund',
     fields: { status: 'REJECTED', paymentStatus: 'REFUND_FAILED' },
+    reference: 'Not applicable',
+  },
+  {
+    scenario: 'provider rejection with a completed refund',
+    fields: { status: 'REJECTED', paymentStatus: 'REFUNDED' },
+    reference: 'Not applicable',
+  },
+  {
+    scenario: 'a paid order waiting for the provider',
+    fields: { status: 'PENDING_APPROVAL', paymentStatus: 'CAPTURED' },
     reference: 'Not yet assigned',
   },
   {
