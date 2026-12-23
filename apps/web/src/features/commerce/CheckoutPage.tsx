@@ -509,6 +509,14 @@ function QuoteReview({
     }
   }, [retried, canQuote, quote]);
 
+  // The order step replaces the button that held focus. On page load there is no quote yet, so focus stays put.
+  const orderHeading = useRef<HTMLHeadingElement>(null);
+  const isOrderStep = Boolean(booking) || (pending && !paying);
+  useEffect(() => {
+    if (quote && isOrderStep && document.activeElement === document.body)
+      orderHeading.current?.focus();
+  }, [quote, isOrderStep]);
+
   if (waitingForBranch && branchCheck) return branchCheck;
   const mustRefresh = expired || quoteUnverified;
   const paymentBlock = !online
@@ -562,7 +570,7 @@ function QuoteReview({
       <div className="checkout-main">
         <GuestDetails selection={selection} />
         <section className="purchase-summary checkout-payment" aria-busy={busy}>
-          <h2>
+          <h2 tabIndex={-1} ref={orderHeading}>
             {booking
               ? 'Your order'
               : pending
@@ -606,7 +614,10 @@ function QuoteReview({
                 type="button"
                 className="rs-button"
                 disabled={busy || !online}
-                onClick={() => load(quote)}
+                onClick={() => {
+                  orderHeading.current?.focus();
+                  load(quote);
+                }}
               >
                 Recover original order
               </button>
