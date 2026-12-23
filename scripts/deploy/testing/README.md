@@ -22,12 +22,12 @@ The guest checks target identity, visibility, exact base revision, bundle signat
 
 Use this when the poller reports a refused update for a commit whose bundle is already in the inbox. While the original signed bundle is in the inbox, only that bundle can finish the update. The poller cannot do it: a pending journal blocks its checkpoint read, and a CI re-run changes the manifest, which the guest refuses to swap in. A VM6 administrator approves and runs the replay.
 
-1. On the controller, stop `roomscanner-testing-poll.timer` and let any running poll finish. If VM6 has `roomscanner-retain.timer`, stop it too, because that clean-up removes a failed bundle that left no journal. If the bundle is already gone, skip the replay and start both timers: the poller can send a new one.
+1. On the controller, stop `roomscanner-testing-poll.timer` and let any running poll finish. If VM6 has `roomscanner-retain.timer`, stop it too, because that clean-up removes a failed bundle that left no journal. If the bundle is already gone and there is no `pending.json`, skip the replay and start both timers: the poller can send a new one. If `pending.json` exists without its bundle, stop and investigate.
 2. On VM6, fix what made the update fail, such as an unhealthy dependency. Do not edit or delete the bundle, the journal (`pending.json`) or the checkpoint (`active.json`).
 3. Replay with the same identity as the ingress service, because the deployment account only gets Docker access through that service:
 
    ```sh
-   SHA=<full SHA of the failed update: next_revision in pending.json, or the inbox folder name>
+   SHA=<full SHA of the failed update: next_revision in pending.json, or the newest inbox folder that is not the revision in active.json>
    sudo setpriv --reuid=roomscanner-deploy --regid=roomscanner-deploy --groups=docker \
      /usr/local/sbin/roomscanner-apply-testing \
      --source-sha "$SHA" --bundle "/var/lib/roomscanner-testing/inbox/$SHA"
@@ -37,6 +37,6 @@ Use this when the poller reports a refused update for a commit whose bundle is a
 4. Run the same `setpriv` command with only `--current`. It must print that SHA.
 5. Start the timers again. The next poll reports `already on exact main`, or moves on to a newer commit.
 
-If the signature or a checksum is refused, the bundle has changed. Nothing is updated and the journal stays. Keep the timers stopped and investigate. If the update itself is faulty, the replay restores the previous images again. Once `--current` prints the previous SHA, start the timers and fix the fault with a new commit on main, which gets its own bundle.
+If the signature or a checksum is refused, the bundle has changed. Nothing is updated and the journal stays. Keep the timers stopped and investigate. If the update itself is faulty, the replay restores the previous images again. Fix the fault with a new commit on main, which gets its own bundle. Once that commit is on main and `--current` prints the previous SHA, start the timers.
 
 Run fixture tests with python3 scripts/deploy/testing/test_apply.py. These tests do not use the Docker daemon, VM, or GitHub. The reviewed PR still needs a disposable Compose integration rehearsal and the first exact-main deployment after merge. A protected staging-domain 200 must be verified with an allowed tester and a signed-out negative test before reporting it externally live.
