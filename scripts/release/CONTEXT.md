@@ -4,7 +4,7 @@ GitHub-hosted CI publishes component images to GHCR. An operator on the private 
 
 ## Choose the version
 
-The Git tag `COMPONENT/vX.Y.Z` is the only source of a component's release version. Nothing reads the version from `apps/web/package.json` or from a Maven `pom.xml`, so those fields can stay behind the tag. Each component moves on its own. Raise only the component you release, by one step from its highest stable tag.
+The Git tag `COMPONENT/vX.Y.Z` is the only source of a component's release version. The release scripts and workflows do not take it from `apps/web/package.json` or a Maven `pom.xml`, so those fields can stay behind the tag. Each component moves on its own. Raise only the component you release, by one step from its highest stable tag.
 
 | Change since the last tag | From 1.0.0 onwards | Before 1.0.0 |
 |---|---|---|
@@ -12,7 +12,7 @@ The Git tag `COMPONENT/vX.Y.Z` is the only source of a component's release versi
 | New compatible behaviour, such as an optional field or a new page | Minor: `web/v1.4.3` to `web/v1.5.0` | Minor: `api-gateway/v0.0.3` to `api-gateway/v0.1.0` |
 | Change that breaks a consumer, stored data or a configuration name | Major: `web/v1.5.0` to `web/v2.0.0` | Minor: `api-gateway/v0.1.0` to `api-gateway/v0.2.0` |
 
-A `v0` release makes no compatibility promise, so a breaking change there raises the minor number and still needs a rollout note. Move a component to `v1.0.0` when its owner is ready to keep its interface stable. Reset the lower numbers to zero after a minor or major step. Never reuse or move a tag, even if its release failed. The highest group on the generated page is a prompt for the step, and the owner still decides: Breaking changes suggests major, Added suggests minor, and the rest suggest patch.
+A `v0` release makes no compatibility promise, so a breaking change there raises the minor number and still needs a rollout note. Move a component to `v1.0.0` when its owner is ready to keep its interface stable. Reset the lower numbers to zero after a minor or major step. Never move a tag or reuse its number for another commit, even if its release failed. Running `draft` again for the same tag and commit is fine when it stopped before it created the release. The highest group on the generated page is a prompt for the step, and the owner still decides: Breaking changes suggests major, or minor before 1.0.0. Added suggests minor, and the rest suggest patch.
 
 You do not type the previous tag. The script takes the highest well-formed lower tag of the same component and compares the numbers, so `v0.0.10` follows `v0.0.9`. For `changes` only, `--base COMPONENT/vX.Y.Z` names another tag of the same component when the page must cover a wider range. That tag must be an ancestor of the release tag. `draft` ignores `--base`.
 
