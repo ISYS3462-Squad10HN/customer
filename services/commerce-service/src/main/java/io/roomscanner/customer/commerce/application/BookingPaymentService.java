@@ -184,9 +184,9 @@ public class BookingPaymentService {
               bookingId,
               paymentId);
       if (expiresAt == null) throw mismatch();
-      if (capturedAt == null
-          || capturedAt.isAfter(clock.instant())
-          || !capturedAt.isBefore(expiresAt.toInstant())) {
+      // A time that has not happened yet proves nothing. Keep looking the same attempt up.
+      boolean unverified = capturedAt == null || capturedAt.isAfter(clock.instant());
+      if (unverified || !capturedAt.isBefore(expiresAt.toInstant())) {
         // Retain evidence without requesting a reservation, a new charge or a refund.
         jdbc.update(
             """
@@ -196,9 +196,7 @@ public class BookingPaymentService {
             """,
             result.account(),
             result.reference(),
-            capturedAt == null || capturedAt.isBefore(expiresAt.toInstant())
-                ? null
-                : Timestamp.from(capturedAt),
+            unverified ? null : Timestamp.from(capturedAt),
             paymentId);
         return;
       }
