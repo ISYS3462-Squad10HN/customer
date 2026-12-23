@@ -214,6 +214,17 @@ class PollTests(unittest.TestCase):
         self.poll()
         self.assertEqual(self.api.requests, [])
 
+    def test_signed_manifest_names_the_verified_runs_and_workflow(self):
+        self.api.add(B, A, COMMERCE, 10)
+        self.api.add(C, B, WEB, 11, run_attempt=2)
+        self.poll()
+        manifest = self.received[0]
+        self.assertEqual(manifest["runs"], [{"revision": C, "id": 11, "attempt": 2},
+                                            {"revision": B, "id": 10, "attempt": 1}])
+        self.assertEqual(manifest["workflow"], {"id": ID, "path": WORKFLOW})
+        self.assertEqual({image["source_revision"] for image in manifest["images"].values()},
+                         {run["revision"] for run in manifest["runs"]})
+
     def test_noncanonical_workflow_refused(self):
         self.api.add(C, A, WEB, 10, workflow_id=ID + 1)
         with self.assertRaises(Pending):
