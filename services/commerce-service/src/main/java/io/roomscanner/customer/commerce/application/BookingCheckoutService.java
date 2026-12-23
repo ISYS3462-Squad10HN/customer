@@ -2,9 +2,7 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository.Booking;
-import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter;
+import io.roomscanner.customer.commerce.application.CommerceStore.Booking;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import io.roomscanner.customer.commerce.domain.booking.CheckoutClaimPolicy;
@@ -33,16 +31,16 @@ public class BookingCheckoutService {
   private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final JsonMapper JSON = new JsonMapper();
-  private final CommerceRepository repository;
-  private final ProviderQuoteAdapter provider;
+  private final CommerceStore repository;
+  private final OwnerQuotes provider;
   private final PremiumMembershipService membership;
   private final BookingPaymentService payments;
   private final TransactionTemplate tx;
   private final Clock clock;
 
   public BookingCheckoutService(
-      CommerceRepository repository,
-      ProviderQuoteAdapter provider,
+      CommerceStore repository,
+      OwnerQuotes provider,
       PremiumMembershipService membership,
       BookingPaymentService payments,
       TransactionTemplate tx,
@@ -132,7 +130,8 @@ public class BookingCheckoutService {
           }
           boolean repriced = request.reprice() || (previous != null && previous.repriced());
           var offer = provider.quote(stay, until != null, repriced);
-          var expires = clock.instant().plusSeconds(600).truncatedTo(ChronoUnit.MILLIS);
+          // Stripe reports charge creation in whole seconds.
+          var expires = clock.instant().plusSeconds(600).truncatedTo(ChronoUnit.SECONDS);
           // A member price cannot outlive the membership that earned it (API #41, #24).
           if (until != null && until.isBefore(expires)) expires = until;
           var terms = new OwnerTerms(Ids.next().toString(), offer.price(), expires);
@@ -302,8 +301,7 @@ public class BookingCheckoutService {
     // POST returns the asynchronous receipt even if GET has already advanced past dispatch.
     if ("FAILED".equals(booking.paymentStatus())) {
       if (repository.expiredUnsent(booking.paymentId())) throw expired();
-      throw new CommerceError(
-          402, "PAYMENT_DECLINED", "Payment declined. Choose another payment method.");
+      throw DeclineReason.declined(repository.declineReason(booking.paymentId()));
     }
     String status =
         switch (booking.status()) {

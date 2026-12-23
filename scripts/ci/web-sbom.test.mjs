@@ -32,6 +32,26 @@ test('locked production and build packages are traceable without author data', (
   assert.equal(identity.revision, build.revision);
 });
 
+test('a ranged direct requirement uses its exact top-level locked package', () => {
+  const lock = structuredClone(packages);
+  lock[''].dependencies.react = '^1.0.0';
+  const bom = structuredClone(sample);
+  const verify = () => inventory(JSON.stringify(bom), JSON.stringify({ packages: lock }), build);
+  assert.doesNotThrow(verify);
+
+  // A nested version satisfies the range, but isn't the one resolved at the root.
+  lock['node_modules/vite/node_modules/react'] = { ...lock['node_modules/react'], version: '1.1.0' };
+  bom.components.push({ ...structuredClone(bom.components[0]), version: '1.1.0',
+    'bom-ref': 'react@1.1.0', purl: 'pkg:npm/react@1.1.0' });
+  bom.dependencies.push({ ref: 'react@1.1.0', dependsOn: [] });
+  bom.dependencies[0].dependsOn[0] = 'react@1.1.0';
+  assert.throws(verify, /missing direct dependency/);
+  bom.dependencies[0].dependsOn[0] = 'react@1.0.0';
+  assert.doesNotThrow(verify);
+  bom.dependencies[0].dependsOn.shift();
+  assert.throws(verify, /missing direct dependency/);
+});
+
 test('missing file fails closed', () => {
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('./web-sbom.mjs', import.meta.url)),
     'missing-sbom-for-test.json'], { encoding: 'utf8' });

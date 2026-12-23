@@ -536,6 +536,7 @@ test('an acknowledged create appears on an already-loaded empty list without a s
 });
 
 test('archiving the last loaded row preserves access to a continuation page and safe focus', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
   const next = { ...sampleReview, reviewId: eligibleBooking };
   fixture.service.list = vi.fn(async (cursor) =>
     cursor === null

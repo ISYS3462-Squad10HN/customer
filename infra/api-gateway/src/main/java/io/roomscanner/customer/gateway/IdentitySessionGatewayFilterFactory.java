@@ -1,0 +1,153 @@
+package io.roomscanner.customer.gateway;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cloud.gateway.filter.GatewayFilter;
+import org.springframework.cloud.gateway.filter.factory.AbstractGatewayFilterFactory;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+/**
+ * Route filter {@code IdentitySession}: admits a request only with a valid Identity access token
+ * whose session and token are not revoked (CP-LOGIN-M03/M04), then forwards the verified customer
+ * as {@code X-Customer-Id}. Any client-supplied copy of that header is replaced, and the bearer
+ * token is not passed on. Fails closed with 503 when the revocation store cannot be read.
+ */
+@Component
+public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
+  static final String CUSTOMER_HEADER = "X-Customer-Id";
+  private static final String CUSTOMER_ROLE = "CUSTOMER";
+  private static final Pattern BEARER =
+      Pattern.compile("^Bearer ([A-Za-z0-9_.-]+)$", Pattern.CASE_INSENSITIVE);
+  private static final Logger log =
+      LoggerFactory.getLogger(IdentitySessionGatewayFilterFactory.class);
+
+  private final IdentityAccessTokens tokens;
+  private final ReactiveStringRedisTemplate revocations;
+  private final Clock clock;
+
+  @Autowired
+  public IdentitySessionGatewayFilterFactory(
+      @Value("${roomscanner.gateway.access-key:}") String accessKey,
+      ReactiveStringRedisTemplate revocations) {
+    this(accessKey, revocations, Clock.systemUTC());
+  }
+
+  IdentitySessionGatewayFilterFactory(
+      String accessKey, ReactiveStringRedisTemplate revocations, Clock clock) {
+    super(Object.class);
+    this.tokens =
+        accessKey.isBlank()
+            ? null
+            : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
+    this.revocations = revocations;
+    this.clock = clock;
+  }
+
+  @Override
+  public GatewayFilter apply(Object config) {
+    if (tokens == null) {
+      throw new IllegalStateException(
+          "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
+    }
+    return (exchange, chain) -> {
+      var claims =
+          bearer(exchange.getRequest()).flatMap(token -> tokens.open(token, clock.instant()));
+      if (claims.isEmpty()) {
+        return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.");
+      }
+      var session = claims.get();
+      if (!CUSTOMER_ROLE.equals(session.role())) {
+        return reject(
+            exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "This account cannot use bookings.");
+      }
+      return isRevoked(session)
+          .flatMap(
+              revoked ->
+                  revoked.isEmpty()
+                      ? reject(
+                          exchange,
+                          HttpStatus.SERVICE_UNAVAILABLE,
+                          "SERVICE_UNAVAILABLE",
+                          "Sign-in can't be checked right now. Try again shortly.")
+                      : revoked.get()
+                          ? reject(
+                              exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
+                          : chain.filter(asCustomer(exchange, session.customerId())));
+    };
+  }
+
+  /** Present when the store answered; empty when it could not be read. */
+  private Mono<Optional<Boolean>> isRevoked(IdentityAccessTokens.Claims session) {
+    return revocations
+        .countExistingKeys(List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId())))
+        .map(found -> Optional.of(found > 0))
+        .defaultIfEmpty(Optional.empty())
+        .onErrorResume(
+            unreachable -> {
+              log.warn(
+                  "Identity revocation store unavailable: {}",
+                  unreachable.getClass().getSimpleName());
+              return Mono.just(Optional.empty());
+            });
+  }
+
+  private static String revokedKey(UUID id) {
+    return "identity:revoked:" + id;
+  }
+
+  private static Optional<String> bearer(ServerHttpRequest request) {
+    List<String> values = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
+    if (values == null || values.size() != 1) {
+      return Optional.empty();
+    }
+    var match = BEARER.matcher(values.getFirst());
+    return match.matches() ? Optional.of(match.group(1)) : Optional.empty();
+  }
+
+  private static ServerWebExchange asCustomer(ServerWebExchange exchange, UUID customerId) {
+    return exchange
+        .mutate()
+        .request(
+            request ->
+                request.headers(
+                    headers -> {
+                      headers.remove(HttpHeaders.AUTHORIZATION);
+                      headers.set(CUSTOMER_HEADER, customerId.toString());
+                    }))
+        .build();
+  }
+
+  private static Mono<Void> reject(
+      ServerWebExchange exchange, HttpStatus status, String code, String message) {
+    ServerHttpResponse response = exchange.getResponse();
+    response.setStatusCode(status);
+    response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+    response.getHeaders().setCacheControl("no-store");
+    if (status == HttpStatus.UNAUTHORIZED) {
+      response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+    }
+    // Fixed strings only, so no JSON escaping is needed.
+    byte[] body =
+        ("{\"code\":\"%s\",\"message\":\"%s\",\"traceId\":\"%s\"}"
+                .formatted(code, message, UUID.randomUUID()))
+            .getBytes(StandardCharsets.UTF_8);
+    return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
+  }
+}

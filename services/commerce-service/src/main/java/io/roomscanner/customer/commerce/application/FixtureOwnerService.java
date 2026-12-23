@@ -47,6 +47,21 @@ public class FixtureOwnerService {
     relay(id);
   }
 
+  /** BookingStatusReply (API 65f71cf) by CP order ID. No record is UNKNOWN, never a refusal. */
+  public record BookingStatus(String result, Long revision, String bookingStatus) {}
+
+  public BookingStatus status(UUID orderId) {
+    var rows =
+        db.queryForList(
+            "select revision,status from commerce_demo_owner where booking_id=?", orderId);
+    if (rows.isEmpty()) return new BookingStatus("UNKNOWN", null, null);
+    long revision = (long) rows.getFirst().get("revision");
+    String status = (String) rows.getFirst().get("status");
+    return "REJECTED".equals(status)
+        ? new BookingStatus("TERMINAL_REJECTION", revision, null)
+        : new BookingStatus("FOUND", revision, status);
+  }
+
   @Transactional
   public void decide(UUID customer, UUID id, String outcome) {
     var current =

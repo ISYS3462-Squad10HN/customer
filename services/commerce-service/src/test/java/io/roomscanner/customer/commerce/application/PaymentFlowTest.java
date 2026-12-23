@@ -8,8 +8,10 @@ import static org.mockito.Mockito.*;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
+import io.roomscanner.customer.commerce.adapters.in.CardPaymentController;
 import io.roomscanner.customer.commerce.adapters.in.MembershipController;
 import io.roomscanner.customer.commerce.adapters.in.PaymentController;
+import io.roomscanner.customer.commerce.adapters.in.StripeWebhookController;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.sql.Timestamp;
 import java.time.*;
@@ -26,7 +28,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   final UUID reservation = Ids.next();
   final Instant now = Instant.parse("2026-12-16T00:00:00Z");
   final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
-  final PaymentPort port = mock(PaymentPort.class);
+  final DemoPaymentProcessor port = mock(DemoPaymentProcessor.class);
   final CommerceOutbox outbox = mock(CommerceOutbox.class);
   final CommerceRepository repository = new CommerceRepository(jdbc);
   final String key = "local-idempotency-key";
@@ -86,6 +88,54 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         payment,
         customer,
         booking);
+  }
+
+  @Test
+  void refusedTokenFailsTheBookingWithoutResubmission() {
+    when(port.capture(payment, "ctoken_old", "USD", 11475))
+        .thenThrow(new PaymentPort.NotCharged("token expired"));
+    assertThatThrownBy(() -> payments.capture(payment, "ctoken_old"))
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.status()).isEqualTo(402);
+              assertThat(e.reason()).isNull();
+              assertThat(e.getMessage()).isEqualTo(DeclineReason.OTHER.message());
+            });
+    assertThat(payments.read(customer, payment)).containsEntry("status", "FAILED");
+    assertThat(repository.find(customer, booking).status()).isEqualTo("REJECTED");
+    payments.capture(payment, "ctoken_fresh");
+    verify(port, times(1)).capture(any(), any(), any(), anyLong());
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void expiredQuoteOnlyAllowsRecoveryOfAnExistingCapture() throws Exception {
+    var demo = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    var card = new CardPaymentController(port, payments, jdbc, "pk_test_public");
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now));
+    jdbc.update("update commerce_payment set provider_reference='pi'");
+    assertThatThrownBy(() -> demo.complete(customer, payment, Map.of("purpose", "BOOKING")))
+        .isInstanceOfSatisfying(
+            CommerceError.class, e -> assertThat(e.code()).isEqualTo("QUOTE_EXPIRED"));
+    assertThat(card.nextAction(customer, payment)).isEmpty();
+    verify(port, never()).nextActionSecret(any(), any());
+    when(port.lookup(payment, "pi")).thenReturn(Optional.of(success("pi")));
+    demo.complete(customer, payment, Map.of("purpose", "BOOKING"));
+    verify(port, never()).complete(any(), any(), any(), anyLong(), anyBoolean());
+    verify(outbox).enqueue(eq("BOOKING_CREATE"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void bookingCardCannotBeReplacedWithSimulatedPayment() {
+    when(port.capture(payment, "ctoken_card", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("PENDING", "pi", "platform", "USD", 11475));
+    payments.capture(payment, "ctoken_card");
+    var demo = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    assertThatThrownBy(() -> demo.complete(customer, payment, Map.of("purpose", "BOOKING")))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
+    verify(port, never()).complete(any(), any(), any(), anyLong(), anyBoolean());
+    verifyNoInteractions(outbox);
   }
 
   @Test
@@ -231,6 +281,14 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void wholeSecondCaptureCannotProveItBeatAFractionalExpiryInTheSameSecond() {
+    jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now.plusMillis(500)));
+    at(now.plusSeconds(1)).confirm(payment, captured("pi_boundary", now));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
   void equalityAndLaterCaptureStayWithTheOriginalAttemptAndDoNotDispatch() {
     jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now));
     payments.confirm(payment, captured("pi_equal", now));
@@ -322,6 +380,37 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void refundChecksAreBoundedAndEveryPendingRefundGetsItsTurn() {
+    var actions = new java.util.ArrayList<UUID>();
+    for (int i = 0; i < 60; i++) {
+      UUID premium = Ids.next(), action = Ids.next();
+      jdbc.update(
+          """
+          insert into commerce_payment(id,customer_id,purpose,status,currency,amount_minor,processor_account)
+          values(?,?,'PREMIUM','REFUND_PENDING','USD',10000,'platform')
+          """,
+          premium,
+          customer);
+      jdbc.update(
+          """
+          insert into commerce_settlement(action_id,operation,payment_id,original_reference,status)
+          values(?,'REFUND',?,?,'PENDING')
+          """,
+          action,
+          premium,
+          "pi_" + i);
+      actions.add(action);
+    }
+
+    settlement.reconcileRefunds();
+    verify(port, times(50)).lookupRefund(any(), any());
+
+    settlement.reconcileRefunds();
+    for (int i = 0; i < actions.size(); i++)
+      verify(port, atLeastOnce()).lookupRefund(actions.get(i), "pi_" + i);
+  }
+
+  @Test
   void paidRejectionWithoutAnOwnerIdRequiresADefinitiveOutcome() {
     payments.confirm(payment, success("pi"));
     outcomes.apply(booking, 1, "OUTCOME_UNKNOWN", null, null);
@@ -334,6 +423,17 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
     outcomes.apply(booking, 3, "REJECTED", null, refund);
     settlement.resume();
+    when(port.lookupRefund(refund, "pi"))
+        .thenThrow(new IllegalStateException("unavailable"))
+        .thenReturn(Optional.empty())
+        .thenReturn(Optional.of(success("re")));
+    settlement.reconcileRefunds();
+    settlement.reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+    settlement.reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    settlement.reconcileRefunds();
+    verify(port, times(3)).lookupRefund(refund, "pi");
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     settlement.resolve(refund, "REFUND", success("re"));
     settlement.resolve(refund, "REFUND", success("re"));
@@ -419,6 +519,116 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void anOlderRevisionArrivingLateCannotUndoTheOwnersNewerDecision() {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    // #93: out-of-order delivery of revision 1 is ignored, whatever it says.
+    outcomes.apply(booking, 1, "PENDING_APPROVAL", reservation, null);
+    outcomes.apply(booking, 1, "REJECTED", reservation, Ids.next());
+    assertThat(repository.find(customer, booking).status()).isEqualTo("CONFIRMED");
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+    verify(port, times(1)).settle(any(), anyString(), anyString(), anyString(), anyLong());
+    verify(outbox, never()).enqueue(eq("BOOKING_CANCELLED"), any(), anyString(), anyString());
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void theSameApprovalDeliveredConcurrentlyReleasesAndConfirmsOnce() throws Exception {
+    UUID release = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
+    var start = new java.util.concurrent.CyclicBarrier(2);
+    Runnable deliver =
+        () -> {
+          try {
+            start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+          outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+        };
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var a = pool.submit(deliver);
+      var b = pool.submit(deliver);
+      a.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      b.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    assertThat(repository.find(customer, booking).status()).isEqualTo("CONFIRMED");
+    verify(port, times(1)).settle(release, "RELEASE", "pi", "USD", 11475);
+    verify(outbox, times(1))
+        .enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
+  }
+
+  @Test
+  void aDeclineKeepsOnlyTheContractReasonAndItsCustomerWording() {
+    when(port.capture(payment, "declined", "USD", 11475))
+        .thenReturn(
+            new PaymentPort.Result(
+                "DECLINED",
+                "pi",
+                "platform",
+                "USD",
+                11475,
+                null,
+                DeclineReason.INSUFFICIENT_FUNDS));
+    assertThatThrownBy(() -> payments.capture(payment, "declined"))
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.code()).isEqualTo("PAYMENT_DECLINED");
+              assertThat(e.reason()).isEqualTo(DeclineReason.INSUFFICIENT_FUNDS);
+              assertThat(e.getMessage())
+                  .isEqualTo(
+                      "Your account has insufficient funds. Use a different payment method.");
+            });
+    assertThat(
+            jdbc.queryForObject(
+                "select decline_reason from commerce_payment where id=?", String.class, payment))
+        .isEqualTo("INSUFFICIENT_FUNDS");
+  }
+
+  @Test
+  void declineUsesTheReasonAlreadyCommittedByReconciliation() {
+    when(port.capture(payment, "slow", "USD", 11475))
+        .thenAnswer(
+            invocation -> {
+              payments.confirm(
+                  payment,
+                  new PaymentPort.Result(
+                      "DECLINED",
+                      "pi",
+                      "platform",
+                      "USD",
+                      11475,
+                      null,
+                      DeclineReason.CARD_EXPIRED));
+              return new PaymentPort.Result("DECLINED", "pi", "platform", "USD", 11475);
+            });
+    assertThatThrownBy(() -> payments.capture(payment, "slow"))
+        .isInstanceOfSatisfying(
+            CommerceError.class, e -> assertThat(e.reason()).isEqualTo(DeclineReason.CARD_EXPIRED));
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void aDeclineWithoutAReliableReasonUsesTheGeneralWording() {
+    when(port.capture(payment, "declined", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("DECLINED", "pi", "platform", "USD", 11475));
+    assertThatThrownBy(() -> payments.capture(payment, "declined"))
+        .isInstanceOfSatisfying(
+            CommerceError.class,
+            e -> {
+              assertThat(e.reason()).isNull();
+              assertThat(e.getMessage())
+                  .isEqualTo(
+                      "Your payment was declined. Check your payment details or use a different method.");
+            });
+  }
+
+  @Test
   void declineIsDefinitiveAndNeverDispatches() {
     when(port.capture(payment, "declined", "USD", 11475))
         .thenReturn(new PaymentPort.Result("DECLINED", "pi", "platform", "USD", 11475));
@@ -496,14 +706,14 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     for (var unverified : new Instant[] {null, now.plusSeconds(1)}) {
       var event =
           new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000, unverified);
-      assertThatThrownBy(() -> payments.confirm(checkout.paymentId(), event))
+      assertThatThrownBy(() -> payments.confirmSignedWebhook(checkout.paymentId(), event))
           .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
       assertThat(service.active(customer)).isFalse();
       verifyNoInteractions(outbox);
     }
     var paid = new PaymentPort.Result("SUCCESS", "pi_premium", "platform", "USD", 10000, now);
-    payments.confirm(checkout.paymentId(), paid);
-    payments.confirm(checkout.paymentId(), paid);
+    payments.confirmSignedWebhook(checkout.paymentId(), paid);
+    payments.confirmSignedWebhook(checkout.paymentId(), paid);
     assertThatThrownBy(() -> api.checkout(customer, key + "3", body))
         .isInstanceOf(CommerceError.class);
     assertThat(service.active(customer)).isTrue();
@@ -524,5 +734,88 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     verifyNoMoreInteractions(outbox);
     assertThat(expired.checkout(customer, key + "3", "/account/premium").paymentId())
         .isNotEqualTo(checkout.paymentId());
+  }
+
+  private UUID pendingRefundAfterATimeout() {
+    UUID refund = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    outcomes.apply(booking, 1, "REJECTED", null, refund);
+    return refund;
+  }
+
+  @Test
+  void aRefundTimeoutStaysPendingAndIsNeverSentAgain() {
+    pendingRefundAfterATimeout();
+    settlement.resume();
+    settlement.resume();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_PENDING")
+        .containsEntry("refundedAmountMinor", 0L);
+    verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aVerifiedLookupCompletesAPendingRefundWithoutSendingAnother() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
+    settlement.reconcileRefunds();
+    settlement.reconcileRefunds();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUNDED")
+        .containsEntry("refundedAmountMinor", 11475L);
+    verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aFailedLookupMarksTheRefundFailedAndDoesNotRetryItAutomatically() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi"))
+        .thenReturn(Optional.of(new PaymentPort.Result("FAILED", null, "platform", "USD", 11475)));
+    settlement.reconcileRefunds();
+    settlement.resume();
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_FAILED")
+        .containsEntry("refundedAmountMinor", 0L);
+    verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aMismatchedLookupLeavesTheRefundPendingForLaterVerification() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi"))
+        .thenReturn(Optional.of(new PaymentPort.Result("SUCCESS", "re", "platform", "USD", 999)));
+    settlement.reconcileRefunds();
+    verify(port).lookupRefund(refund, "pi");
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_PENDING")
+        .containsEntry("refundedAmountMinor", 0L);
+  }
+
+  @Test
+  void aStillPendingLookupChangesNothing() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi"))
+        .thenReturn(Optional.of(new PaymentPort.Result("PENDING", null, "platform", "USD", 11475)));
+    settlement.reconcileRefunds();
+    verify(port).lookupRefund(refund, "pi");
+    verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUND_PENDING")
+        .containsEntry("refundedAmountMinor", 0L);
+  }
+
+  @Test
+  void aPaymentCanOnlyBeReadByItsOwnerAndAnUnknownIdLooksTheSame() {
+    for (var id : new UUID[] {payment, Ids.next()}) {
+      var asStranger = Ids.next();
+      assertThatThrownBy(() -> payments.read(asStranger, id))
+          .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+    }
+    assertThatThrownBy(() -> payments.read(customer, Ids.next()))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+    assertThat(payments.read(customer, payment)).doesNotContainKey("customerId");
   }
 }

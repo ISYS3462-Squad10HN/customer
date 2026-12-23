@@ -33,7 +33,7 @@ class FixturePaymentAdapterTest extends CommerceDatabaseTest {
     var pending = processor.capture(id, "demo_pending", "USD", 5000);
     assertThat(pending.capturedAt()).isNull();
 
-    var completed = processor.complete(id, "USD", 5000, false);
+    var completed = processor.complete(id, pending.reference(), "USD", 5000, false);
 
     assertThat(completed.capturedAt()).isEqualTo(STORED);
     assertThat(processor.capturedAt(id, completed.reference())).isEqualTo(STORED);

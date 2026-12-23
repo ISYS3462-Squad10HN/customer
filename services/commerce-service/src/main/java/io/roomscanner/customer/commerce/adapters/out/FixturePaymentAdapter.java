@@ -1,6 +1,6 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
-import io.roomscanner.customer.commerce.application.PaymentPort;
+import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Profile("commerce-demo")
-public class FixturePaymentAdapter implements PaymentPort {
+public class FixturePaymentAdapter implements DemoPaymentProcessor {
   private final JdbcTemplate db;
   private final Clock clock;
 
@@ -30,6 +30,16 @@ public class FixturePaymentAdapter implements PaymentPort {
   @Override
   public String account() {
     return "acct_roomscanner_fixture";
+  }
+
+  @Override
+  public boolean acceptsCardTokens() {
+    return false;
+  }
+
+  @Override
+  public Optional<String> nextActionSecret(UUID id, String reference) {
+    return Optional.empty();
   }
 
   @Override
@@ -82,7 +92,9 @@ public class FixturePaymentAdapter implements PaymentPort {
         .findFirst();
   }
 
-  public Result complete(UUID id, String currency, long amount, boolean startPremium) {
+  @Override
+  public Result complete(
+      UUID id, String reference, String currency, long amount, boolean startPremium) {
     if (startPremium) return capture(id, "demo_success", currency, amount);
     return db.query(
         """
@@ -113,6 +125,7 @@ public class FixturePaymentAdapter implements PaymentPort {
   }
 
   /** Return evidence from the original capture, not when its callback arrived. */
+  @Override
   public Instant capturedAt(UUID id, String reference) {
     return db.query(
         """
@@ -122,6 +135,26 @@ public class FixturePaymentAdapter implements PaymentPort {
         rs -> rs.next() ? captureTime(rs) : null,
         id,
         reference);
+  }
+
+  @Override
+  public Optional<Result> lookupRefund(UUID actionId, String original) {
+    return db
+        .query(
+            """
+        select state,reference,currency,amount_minor from commerce_demo_processor
+        where operation='REFUND' and id=? and original=?""",
+            (row, n) ->
+                new Result(
+                    row.getString(1),
+                    row.getString(2),
+                    account(),
+                    row.getString(3),
+                    row.getLong(4)),
+            actionId,
+            original)
+        .stream()
+        .findFirst();
   }
 
   private static Instant captureTime(ResultSet rs) throws SQLException {

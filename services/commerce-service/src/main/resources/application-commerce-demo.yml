@@ -10,6 +10,12 @@ spring:
         - classpath:db/commerce/V5__partner_fixture.sql
         - classpath:db/commerce/V6__capture_time.sql
         - classpath:db/commerce/V7__capture_recovery.sql
+        - classpath:db/commerce/V8__partner_manual_finality.sql
+        - classpath:db/commerce/V9__refund_check_order.sql
+        - classpath:db/commerce/V10__card_attempts.sql
+        - classpath:db/commerce/V11__decline_reason.sql
+        - classpath:db/commerce/V12__unique_owner_action.sql
+        - classpath:db/commerce/V13__booking_dispatch_attempt.sql
   kafka:
     producer:
       acks: all
@@ -30,3 +36,9 @@ server:
   error:
     include-message: never
     include-stacktrace: never
+commerce:
+  stripe:
+    # Test-mode key only. Blank keeps the fixture ledger; a live key is refused at startup.
+    secret-key: ${STRIPE_SECRET_KEY:}
+    # Public test-mode key for the browser card form. Served only with a test secret key.
+    publishable-key: ${STRIPE_PUBLISHABLE_KEY:}
