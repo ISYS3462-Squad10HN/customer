@@ -48,7 +48,9 @@ where s.operation = 'REFUND' and s.status = 'PENDING' and s.flagged_at is not nu
 
 1. Open the Stripe account in `processor_account`. Commerce checks only the account it runs with, so a refund from another account never completes by itself.
 2. Find the payment in `original_reference` and look at its refunds.
-3. If one refund has `actionId` metadata equal to `action_id`, wait. Commerce completes the row once Stripe finishes that refund.
-4. If there is none, agree the next step with the owner. Refund only through the Stripe API, against the same payment and with `actionId` set to `action_id`, so that Commerce can find it.
+3. If exactly one refund has `actionId` metadata equal to `action_id`, wait. Commerce completes the row once Stripe finishes that refund.
+4. If two refunds have that `actionId`, or one has a different amount, stop and ask the owner. Commerce cannot complete the row.
+5. If a refund exists without `actionId`, do not refund again. Agree with the owner to add `actionId` to that refund.
+6. If there is no refund at all, agree the next step with the owner. Refund only through the Stripe API, for the full amount, against the same payment and with `actionId` set to `action_id`, so that Commerce can find it.
 
 Never refund outside Stripe while the row is pending, because the customer could be paid twice. Do not edit the row or the booking.
