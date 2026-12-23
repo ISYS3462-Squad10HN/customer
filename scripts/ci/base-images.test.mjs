@@ -41,3 +41,18 @@ test('every application Dockerfile pins its external bases, with one digest per 
     }
   }
 });
+
+test('the local and fixture Maven builders share the Maven pin and project Java major', () => {
+  const pom = readFileSync(new URL('../../pom.xml', import.meta.url), 'utf8');
+  const java = pom.match(/<java\.version>(\d+)<\/java\.version>/)?.[1];
+  assert.ok(java, 'pom.xml must declare a numeric Java major');
+  const builders = ['service.local.Dockerfile', 'discovery.fixture.Dockerfile'].map(name => {
+    const bases = externalBases(readFileSync(new URL(name, dockerfiles), 'utf8'));
+    const maven = bases.find(image => image.startsWith('maven:'));
+    assert.ok(maven, name + ' must use the Maven builder');
+    const tag = maven.split('@')[0];
+    assert.ok(tag.endsWith('-eclipse-temurin-' + java), name + ' must build with the Java major in pom.xml');
+    return maven;
+  });
+  assert.equal(builders[0], builders[1], 'local and fixture builders must share the exact Maven pin');
+});
