@@ -36,12 +36,17 @@ export function webBuild(
     if (!Array.isArray(row) || row.length !== 2)
       throw new Error('Invalid release record.');
     const entry = record(row[0], row[1]);
-    if (entry.version !== current.version && row[1] <= published)
-      previous.set(entry.version, entry.date);
+    if (entry.version !== current.version && row[1] < published)
+      previous.set(entry.version, row[1]);
   }
   return {
     ...current,
     revision,
-    previous: Array.from(previous, ([version, date]) => ({ version, date })),
+    previous: history
+      ? [...previous]
+          .sort((left, right) => right[1].localeCompare(left[1]))
+          .slice(0, 9)
+          .map(([version, stamp]) => ({ version, date: stamp.slice(0, 10) }))
+      : undefined,
   };
 }

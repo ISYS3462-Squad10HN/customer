@@ -23,14 +23,16 @@ Run npm lint, test and build. Exercise desktop, mobile, keyboard and each applic
 
 ### Web version and release history
 
-The footer identifies the web bundle the browser loaded. For support, open Release history
+The footer shows a short version label and a Release history link. The public /releases page
+keeps the dated records out of the navigation. For support, open Release history
 and quote the version and eight-character build ID. A cached tab can show an older build.
 A rollback restores the bundled record with the image. Backend components ship separately.
 
 The release workflow supplies the published web tag, publication time (UTC) and source SHA
 to Vite. It reads stable web tags and dates from GitHub Releases with the existing read
 permission. No token, release body, internal links or browser request is needed in the app.
-The release build lists the current version and up to nine earlier published versions.
+For replays, CI excludes records at or after the current publication instant before selecting
+the previous nine. An empty release list stays empty. The current version always appears first.
 An untagged CI build shows Web preview and a short ID. A local build without CI metadata
 shows Local web build. Those builds show the curated history bundled in the source.
 

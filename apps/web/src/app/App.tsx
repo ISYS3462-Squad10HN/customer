@@ -1,4 +1,4 @@
-import { WebReleases } from './WebReleases';
+import { WebReleases, webLabel } from './WebReleases';
 import {
   useCallback,
   useEffect,
@@ -259,6 +259,7 @@ function RouteContent({
         <Page href={href} navigate={navigate} requestFocus={requestFocus} />
       </PortalNotice>
     );
+  if (route.id === 'releases') return <WebReleases />;
   if (route.id === 'privacy') return <PrivacyPolicy />;
   if (route.id === 'terms') return <TermsOfService />;
   if (Page)
@@ -360,12 +361,15 @@ function PortalFooter({
         ))}
         <div className="portal-footer__legal">
           <span>© {copyrightYear} RoomScanner</span>
+          <div className="portal-footer__version">
+            <span>{webLabel()}</span>
+            {link('Release history', '/releases')}
+          </div>
           <div className="portal-footer__policy-links">
             {link('Privacy Policy', '/privacy')}
             {link('Terms of Service', '/terms')}
           </div>
         </div>
-        <WebReleases />
       </nav>
     </footer>
   );
@@ -524,10 +528,13 @@ export function App({
         ? requestedFocus.current
         : main.current
       )?.focus();
+      // A tall page can already intersect the viewport when opened from the footer.
+      if (route?.id === 'releases')
+        main.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
       previousPath.current = pathname;
     }
     requestedFocus.current = null;
-  }, [pathname, route?.title]);
+  }, [pathname, route?.title, route?.id]);
 
   useEffect(() => {
     if (session.status === 'signed-in' && route?.id === 'signIn') {

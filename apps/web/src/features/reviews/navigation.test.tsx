@@ -131,9 +131,7 @@ test('early creation shows the trusted date, retains draft and focus, and needs 
   });
   const reads = eligibility.mock.calls.length;
   await click('Publish review');
-  expect(host.querySelector<HTMLTimeElement>('main time')?.dateTime).toBe(
-    '2027-01-12',
-  );
+  expect(host.querySelector('time')?.dateTime).toBe('2027-01-12');
   expect(host.textContent).toContain('It is too early to review');
   expect(comment.value).toBe('Keep this draft');
   expect(field.value).toBe('4');
@@ -154,7 +152,7 @@ test('early creation shows the trusted date, retains draft and focus, and needs 
   );
   fixture.scenario('normal');
   await click('Check review eligibility');
-  expect(host.querySelector<HTMLTimeElement>('main time')).toBeNull();
+  expect(host.querySelector('time')).toBeNull();
   expect(comment.value).toBe('Keep this draft');
   expect(host.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(
     false,
