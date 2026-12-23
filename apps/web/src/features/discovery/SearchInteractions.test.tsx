@@ -722,3 +722,73 @@ test('full-text is opt-in and applying filters starts a new ranked search', asyn
   await click('.discovery-filters button[type=submit]');
   expect(navigate.mock.calls.at(-1)![0]).not.toContain('matchMode');
 });
+
+function disconnected() {
+  return Response.json(
+    {
+      code: 'SEARCH_UNAVAILABLE',
+      message: 'internal message',
+      traceId: 'catalogue-1234',
+      details: [{ field: 'catalogue', issue: 'NOT_CONNECTED' }],
+    },
+    { status: 503 },
+  );
+}
+
+test.each([
+  ['Tokyo', 'JP', 'JP-TYO'],
+  ['Hanoi', 'VN', 'VN-HAN'],
+])(
+  'disconnected %s keeps criteria without suggesting another filter',
+  async (city, country, code) => {
+    vi.mocked(fetch).mockResolvedValueOnce(disconnected());
+    await render(
+      '/search?city=' +
+        city +
+        '&country=' +
+        country +
+        '&cityCode=' +
+        code +
+        '&q=Lotus&amenities=FREE_WIFI',
+    );
+    expect(
+      host.querySelector('.discovery-matches [role=status]')?.textContent,
+    ).toContain('Listings for ' + city + ' are not connected yet');
+    expect(host.textContent).not.toMatch(
+      /No rooms found|Retry search|internal message|Local demo/,
+    );
+    expect(input('q').value).toBe('Lotus');
+    expect(
+      host.querySelector<HTMLInputElement>('[value=FREE_WIFI]')?.checked,
+    ).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+  },
+);
+
+test('disconnected later page retains confirmed results', async () => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(providerPage('First', 'later'))
+    .mockResolvedValueOnce(disconnected());
+  await render(stay);
+  await click('.discovery-matches button');
+  expect(host.textContent).toContain('First');
+  expect(host.textContent).toContain('Only the rooms already loaded');
+  expect(host.textContent).not.toContain('Retry loading more');
+});
+
+test('a generic 503 still offers retry and trace, followed by a genuine empty page', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json(
+      {
+        code: 'SEARCH_UNAVAILABLE',
+        message: 'not connected',
+        traceId: 'timeout-12345678',
+      },
+      { status: 503 },
+    ),
+  );
+  await render(stay);
+  expect(host.textContent).toContain('timeout-12345678');
+  await click('.discovery-search-error button');
+  expect(host.textContent).toContain('No rooms found');
+});

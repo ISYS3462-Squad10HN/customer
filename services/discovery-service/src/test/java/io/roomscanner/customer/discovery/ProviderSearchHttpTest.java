@@ -68,6 +68,19 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void installedLocalSourceDoesNotHideDisconnectedPartner() throws Exception {
+    assertThat(get(TOKYO + STAY).statusCode()).isEqualTo(200);
+    var partner = get("?city=Hanoi&country=VN&cityCode=VN-HAN");
+    assertThat(partner.statusCode()).isEqualTo(503);
+    assertThat(partner.body()).contains("NOT_CONNECTED");
+    var outage = get("?city=Abiko&country=JP&cityCode=JP-AAB");
+    assertThat(outage.statusCode()).isEqualTo(503);
+    assertThat(outage.body())
+        .contains("SEARCH_UNAVAILABLE", "traceId")
+        .doesNotContain("NOT_CONNECTED");
+  }
+
+  @Test
   void emptyResultIsSuccessful() throws Exception {
     var response = get(TOKYO + STAY + "&q=nonexistent");
     assertThat(response.statusCode()).isEqualTo(200);

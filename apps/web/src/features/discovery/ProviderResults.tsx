@@ -217,6 +217,13 @@ export function ProviderSearchFeedback({
       </div>
     );
   }
+  if (state.kind === 'unavailable' && state.disconnected)
+    return (
+      <p role="status" tabIndex={-1} ref={resultsStatus} className="rs-status">
+        Listings for {marketFor(stay.cityCode)?.city ?? 'this destination'} are
+        not connected yet. Your search details are still here.
+      </p>
+    );
   if (state.kind === 'unavailable') {
     return (
       <div className="discovery-search-error">
@@ -373,6 +380,11 @@ export function ProviderSearchFeedback({
             Start search again
           </button>
         </div>
+      ) : state.pageFailure?.disconnected ? (
+        <p role="status">
+          The catalogue is disconnected. Only the rooms already loaded are
+          shown.
+        </p>
       ) : state.pageFailure?.kind === 'invalid' ? (
         <div className="discovery-search-error">
           <p role="alert">
