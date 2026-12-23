@@ -3,8 +3,10 @@ package io.roomscanner.customer.commerce.adapters.out;
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
 import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,29 +15,37 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Only the local broker carries these event pointers. The partner wire has its own contract. */
+/**
+ * Only the local broker carries these event pointers. ProviderBookingDispatcher owns the partner
+ * wire and, once enabled, the three kinds that belong on it.
+ */
 @Component
 @Profile("commerce-demo")
 @ConditionalOnProperty(name = "commerce.relay.enabled", havingValue = "true")
 public class CommerceOutboxKafkaAdapter {
   static final String TOPIC = "roomscanner.cp.commerce.local";
+  private static final Set<String> PROVIDER_KINDS =
+      Set.of("BOOKING_CREATE", "BOOKING_CANCEL", "PAYMENT_SETTLEMENT");
   private final JdbcTemplate jdbc;
   private final KafkaTemplate<String, String> kafka;
   private final FixtureOwnerService owner;
   private final BookingOutcomeService outcomes;
   private final PartnerFixtureRelay partner;
+  private final boolean providerOnKafka;
 
   public CommerceOutboxKafkaAdapter(
       JdbcTemplate jdbc,
       KafkaTemplate<String, String> kafka,
       FixtureOwnerService owner,
       BookingOutcomeService outcomes,
-      PartnerFixtureRelay partner) {
+      PartnerFixtureRelay partner,
+      @Value("${commerce.provider.kafka.enabled:false}") boolean providerOnKafka) {
     this.jdbc = jdbc;
     this.kafka = kafka;
     this.owner = owner;
     this.outcomes = outcomes;
     this.partner = partner;
+    this.providerOnKafka = providerOnKafka;
   }
 
   @Scheduled(fixedDelay = 400)
@@ -49,7 +59,9 @@ public class CommerceOutboxKafkaAdapter {
        where (greatest(published_at,dispatch_started_at) is null
          or greatest(published_at,dispatch_started_at) < now()-interval '30 seconds')
          and not exists (select 1 from commerce_inbox i where source='local' and i.event_id=o.id::text)
-       order by id limit 32""")) {
+         and not (? and kind in ('BOOKING_CREATE','BOOKING_CANCEL','PAYMENT_SETTLEMENT'))
+       order by id limit 32""",
+            providerOnKafka)) {
       String id = row.get("id").toString();
       // Claim before sending. An acknowledgement can be lost even if the owner got the command.
       if ("BOOKING_CREATE".equals(row.get("kind"))
@@ -106,6 +118,8 @@ public class CommerceOutboxKafkaAdapter {
             event);
     if (rows.isEmpty()) return;
     var row = rows.getFirst();
+    // Published before the partner link was enabled. The Provider Portal answers it instead.
+    if (providerOnKafka && PROVIDER_KINDS.contains(row.get("kind"))) return;
     var id = (UUID) row.get("aggregate_id");
     switch ((String) row.get("kind")) {
       case "PMS_QUOTE", "PMS_CREATE", "PMS_CANCEL", "PMS_OUTCOME", "PMS_PAYMENT" -> {

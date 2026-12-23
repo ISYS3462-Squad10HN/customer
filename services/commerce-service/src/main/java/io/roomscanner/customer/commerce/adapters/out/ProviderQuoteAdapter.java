@@ -1,118 +1,80 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
+import static io.roomscanner.customer.commerce.adapters.out.RoomListing.unavailable;
+
 import io.roomscanner.customer.commerce.CommerceError;
+import io.roomscanner.customer.commerce.Ids;
+import io.roomscanner.customer.commerce.adapters.out.RoomListing.ListedRoom;
 import io.roomscanner.customer.commerce.application.OwnerQuotes;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
+import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerTerms;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.Currency;
-import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.json.JsonMapper;
 
-/** Synthetic owner for local rehearsals only. Live prices require Team 20's quote exchange. */
+/** Synthetic owner for local rehearsals only. ProviderQuoteExchange asks the real one. */
 @Component
 @Profile("commerce-demo")
+@ConditionalOnProperty(
+    name = "commerce.provider.kafka.enabled",
+    havingValue = "false",
+    matchIfMissing = true)
 public class ProviderQuoteAdapter implements OwnerQuotes {
-  private static final Duration TIMEOUT = Duration.ofSeconds(2);
-  private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
-  private final JsonMapper json = new JsonMapper();
-  private final String catalogue;
+  private static final String DISCOUNT = "demo-premium";
+  private static final Duration VALIDITY = Duration.ofMinutes(10);
+  private final RoomListing listing;
+  private final Clock clock;
 
-  public ProviderQuoteAdapter(
-      @Value("${commerce.catalogue:http://discovery-service:8082}") String catalogue) {
-    this.catalogue = catalogue;
+  public ProviderQuoteAdapter(RoomListing listing, Clock clock) {
+    this.listing = listing;
+    this.clock = clock;
   }
 
-  private record Listing(UUID providerId, String providerName, java.util.List<Room> rooms) {}
+  @Override
+  public Offer quote(Ask ask) {
+    var room = listing.find(ask.stay());
+    boolean premium = ask.membershipValidUntil() != null;
+    var price = price(ask.stay(), room, premium, ask.repriced());
+    var terms =
+        ask.accepted() == null
+            ? new OwnerTerms(Ids.next().toString(), price, clock.instant().plus(VALIDITY))
+            : new OwnerTerms(ask.accepted().ownerQuoteId(), price, ask.accepted().expiresAt());
+    return new Offer(room.providerName(), room.roomName(), terms, premium ? DISCOUNT : null);
+  }
 
-  private record Room(
-      UUID roomId,
-      String roomName,
-      BigDecimal pricePerNight,
-      String stockBasis,
-      Integer availableQuantity) {}
-
-  public Offer quote(Stay stay, boolean premium, boolean repriced) {
-    var uri =
-        URI.create(
-            catalogue
-                + "/providers/"
-                + stay.providerId()
-                + "/rooms"
-                + "?cityCode="
-                + stay.cityCode()
-                + "&checkInDate="
-                + stay.checkInDate()
-                + "&checkOutDate="
-                + stay.checkOutDate());
+  private static OwnerPrice price(Stay stay, ListedRoom room, boolean premium, boolean repriced) {
+    if (!"STAY_AVAILABILITY".equals(room.stockBasis())
+        || room.availableQuantity() == null
+        || room.pricePerNight() == null
+        || room.pricePerNight().signum() <= 0) throw unavailable();
+    if (room.availableQuantity() < stay.roomQuantity()) {
+      throw new CommerceError(422, "ROOM_UNAVAILABLE", "There are not enough rooms for this stay.");
+    }
+    // Fixture rates only. Discovery lists USD per night. KRW uses zero decimal places.
+    boolean korea = stay.cityCode().startsWith("KR-");
+    long nights = ChronoUnit.DAYS.between(stay.checkInDate(), stay.checkOutDate());
+    var total =
+        room.pricePerNight()
+            .multiply(BigDecimal.valueOf(korea ? 1400 : 100))
+            .multiply(BigDecimal.valueOf(nights))
+            .multiply(BigDecimal.valueOf(stay.roomQuantity()));
+    if (repriced) total = total.add(BigDecimal.valueOf(korea ? 20000 : 1500));
     try {
-      var response =
-          http.send(
-              HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build(),
-              HttpResponse.BodyHandlers.ofByteArray());
-      if (response.statusCode() == 404)
-        throw new CommerceError(404, "NOT_FOUND", "Room not found in this market.");
-      if (response.statusCode() != 200) throw unavailable();
-      var listing = json.readValue(response.body(), Listing.class);
-      if (listing == null
-          || !stay.providerId().equals(listing.providerId())
-          || listing.providerName() == null
-          || listing.providerName().isBlank()
-          || listing.rooms() == null) throw unavailable();
-      var room =
-          listing.rooms().stream()
-              .filter(r -> r != null && stay.roomId().equals(r.roomId()))
-              .findFirst()
-              .orElseThrow(ProviderQuoteAdapter::unavailable);
-      if (!"STAY_AVAILABILITY".equals(room.stockBasis())
-          || room.availableQuantity() == null
-          || room.roomName() == null
-          || room.roomName().isBlank()
-          || room.pricePerNight() == null
-          || room.pricePerNight().signum() <= 0) throw unavailable();
-      if (room.availableQuantity() < stay.roomQuantity()) {
-        throw new CommerceError(
-            422, "ROOM_UNAVAILABLE", "There are not enough rooms for this stay.");
-      }
-      // Fixture rates only. Discovery lists USD per night. KRW uses zero decimal places.
-      boolean korea = stay.cityCode().startsWith("KR-");
-      long nights = ChronoUnit.DAYS.between(stay.checkInDate(), stay.checkOutDate());
-      var total =
-          room.pricePerNight()
-              .multiply(BigDecimal.valueOf(korea ? 1400 : 100))
-              .multiply(BigDecimal.valueOf(nights))
-              .multiply(BigDecimal.valueOf(stay.roomQuantity()));
-      if (repriced) total = total.add(BigDecimal.valueOf(korea ? 20000 : 1500));
       long gross = total.longValueExact();
       if (gross > 9007199254740991L) throw unavailable();
       long discount =
           premium ? total.movePointLeft(1).setScale(0, RoundingMode.HALF_UP).longValueExact() : 0;
-      return new Offer(
-          listing.providerName(),
-          room.roomName(),
-          new OwnerPrice(Currency.getInstance(korea ? "KRW" : "USD"), gross - discount, discount));
-    } catch (IOException | JacksonException | ArithmeticException invalid) {
-      throw unavailable();
-    } catch (InterruptedException interrupted) {
-      Thread.currentThread().interrupt();
+      return new OwnerPrice(
+          Currency.getInstance(korea ? "KRW" : "USD"), gross - discount, discount);
+    } catch (ArithmeticException notWholeMinorUnits) {
       throw unavailable();
     }
-  }
-
-  private static CommerceError unavailable() {
-    return new CommerceError(
-        503, "SERVICE_UNAVAILABLE", "The owner could not verify this price. Try again.");
   }
 }

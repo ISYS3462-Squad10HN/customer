@@ -8,6 +8,7 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
 - [Commerce rehearsal and recovery checks](../../verification/commerce-demo.md) for the local fixture and its payment boundaries.
+- [Provider Portal exchanges over Kafka](../../verification/commerce-provider-kafka.md) for quotes, bookings, cancellations and settlements. Off by default.
 - Open the operation, event or data invariant affected by the issue. Read its own schema and fixtures.
 
 ## Process
@@ -17,7 +18,8 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 3. Keep initial health checks independent of undeployed dependencies. Add readiness for required adapters as they go live.
 4. Redis is a cache only. `ReplyCache` (`adapters/out/ReplyCacheRedisAdapter`) holds correlated Kafka replies for 120 s; Postgres stays authoritative, so treat a Redis miss or failure as a miss, never an error.
 5. For PMS requests, commit the inbox receipt, owner change and reply together. The local PP handlers record their receipts separately and handle replay by order, revision and payment action.
-6. Readiness includes `db` and `redis`. After changing data wiring, run `verification/commerce-data.ps1` against the demo stack.
+6. `commerce.provider.kafka.enabled` picks one owner for prices and decisions: the Provider Portal's topics (`adapters/out/kafka`) or the local simulation, never both. Send PP the quote's `order_id`, not the booking ID, and keep PP's own IDs as text.
+7. Readiness includes `db` and `redis`. After changing data wiring, run `verification/commerce-data.ps1` against the demo stack.
 
 ## Outputs
 
@@ -38,19 +40,21 @@ disable the property without discarding any stored categories.
 
 ### Refunds that need a person
 
-Commerce looks for an unconfirmed refund every 30 seconds and never sends it twice. After 24 hours it sets `flagged_at` once and logs `Refund needs a manual check` with the action ID. Trust this query over the log:
+Commerce runs refund reconciliation every 30 seconds, up to 50 least-recently-checked refunds per pass; the proposed 24-hour threshold is for investigation, not a refund SLA or authority to issue another transfer. It atomically flags the original pending action once; automatic reconciliation continues on that action. A log entry is not notification delivery. Proposed operational owner: CP Commerce owner (Vinh), with a team-confirmed backup before enablement. The owner/backup reviews the durable queue at least every working day and at service restart/incident handoff; record who reviewed which action and when in the restricted operations record. Agree threshold, coverage and how monitoring reaches that operator before deployed acceptance. No extra alert delivery is implemented.
+
+Use a read-only, authorized database session; the queue remains available even after restart/log loss. Do not paste identifiers or payment evidence in public issues or ordinary logs.
 
 ```sql
-select s.action_id, s.original_reference, p.processor_account, s.pending_since, s.flagged_at
+select s.action_id, s.original_reference, p.processor_account, p.currency,
+       p.amount_minor, s.pending_since, s.flagged_at
 from commerce_settlement s join commerce_payment p on p.id = s.payment_id
-where s.operation = 'REFUND' and s.status = 'PENDING' and s.flagged_at is not null;
+where s.operation = 'REFUND' and s.status = 'PENDING' and s.flagged_at is not null
+order by s.flagged_at, s.action_id;
 ```
 
-1. Open the Stripe account in `processor_account`. Commerce checks only the account it runs with, so a refund from another account never completes by itself.
-2. Find the payment in `original_reference` and look at its refunds.
-3. If exactly one refund has `actionId` metadata equal to `action_id`, wait. Commerce completes the row once Stripe finishes that refund.
-4. If two refunds have that `actionId`, or one has a different amount, stop and ask the owner. Commerce cannot complete the row.
-5. If a refund exists without `actionId`, do not refund again. Agree with the owner to add `actionId` to that refund.
-6. If there is no refund at all, agree the next step with the owner. Refund only through the Stripe API, for the full amount, against the same payment and with `actionId` set to `action_id`, so that Commerce can find it.
+1. Verify the durable owner-authorized action, original request/operation key, original captured payment, processor account, full amount and currency against the restricted records. Only use that account and payment's complete, paginated processor history (including pending, failed and unmatched refunds); any failed page or unknown scope means **stop and escalate**, not absence.
+2. If exactly one verified refund already matches the original action and terms, leave it to normal reconciliation. A pending refund remains pending; a proven final result completes the same action. If multiple, unmatched, mismatched, missing or ambiguous results exist, record evidence and escalate to the authorized operator plus payment owner. Never add or change metadata on an unmatched refund based on proximity, and never issue another refund merely because search returns none.
+3. An absent result is not evidence that the original request never executed, particularly outside the processor's idempotency retention. Keep booking/payment state unchanged and continue original reconciliation. No manual refund, off-platform compensation, or SQL update is authorized by this flag. Only a separately reviewed explicit owner decision, complete processor confirmation and exclusive action-level control with reconciliation can authorize a new send, if safe at all. It must use the original stable action/operation key and recorded decision with duplicate prevention; never invent a new effect/key or rely on an expired idempotency key as proof. If concurrent reconciliation could complete the action or any precondition is uncertain, stop. No such manual reissue mechanism is implemented by this change.
+4. Reconcile the operation outcome and booking separately; preserve evidence, keep the same action, and route unresolved cases through the owner. Record the incident/approval privately; publish only safe outcome/action status, not processor responses, tokens, payment identifiers or customer details. Logs use an action ID and safe error category only.
 
-Never refund outside Stripe while the row is pending, because the customer could be paid twice. Do not edit the row or the booking.
+No actual Stripe operation, notification, or operator rota is proven by the local fixture. Add the owner/backup and threshold agreement to #78 before enabling or claiming acceptance.

@@ -77,6 +77,9 @@ services:
       GATEWAY_COMMERCE_SECRET: ${GATEWAY_COMMERCE_SECRET:?set a separate internal gateway secret}
       COMMERCE_WEBHOOK_SECRET: ${COMMERCE_WEBHOOK_SECRET:?set a dedicated local fixture signing key}
       COMMERCE_RELAY_ENABLED: "true"
+      # Off: the simulated owner answers. On: the Provider Portal's topics must exist first.
+      COMMERCE_PROVIDER_KAFKA_ENABLED: ${COMMERCE_PROVIDER_KAFKA_ENABLED:-false}
+      COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP: ${COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP:-}
     depends_on:
       discovery-service:
         condition: service_started

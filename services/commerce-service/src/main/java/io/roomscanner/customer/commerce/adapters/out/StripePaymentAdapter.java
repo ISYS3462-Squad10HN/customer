@@ -230,18 +230,24 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     try {
       var query = RefundListParams.builder().setPaymentIntent(original).setLimit(100L);
       Refund match = null;
+      boolean ambiguous = false;
       var cursors = new java.util.HashSet<String>();
       while (true) {
         var page = stripe.v1().refunds().list(query.build());
         for (var refund : page.getData()) {
           if (!original.equals(refund.getPaymentIntent())
               || refund.getMetadata() == null
-              || !actionId.toString().equals(refund.getMetadata().get("actionId"))) continue;
-          if (match != null) return Optional.empty();
+              || !actionId.toString().equals(refund.getMetadata().get("actionId"))) {
+            // This is a full-refund-only flow. A foreign or unmatched record is not safe
+            // evidence to relabel or recreate an action, even beside an apparent match.
+            ambiguous = true;
+            continue;
+          }
+          if (match != null) ambiguous = true;
           match = refund;
         }
         if (Boolean.FALSE.equals(page.getHasMore())) {
-          return Optional.ofNullable(match).map(this::refundResult);
+          return ambiguous ? Optional.empty() : Optional.ofNullable(match).map(this::refundResult);
         }
         if (page.getHasMore() == null || page.getData().isEmpty()) return Optional.empty();
         String cursor = page.getData().getLast().getId();

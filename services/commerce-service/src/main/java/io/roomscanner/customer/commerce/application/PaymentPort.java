@@ -47,6 +47,11 @@ public interface PaymentPort {
   /** Read the known object, or search by original attempt. Absence is not a decline. */
   Optional<Result> lookup(UUID paymentId, String providerReference);
 
+  /**
+   * Read the original authorized refund in this processor account. Missing, unmatched, ambiguous or
+   * incompletely paginated records are not proof that a refund was never sent. No caller may use
+   * absence to authorize another refund.
+   */
   Optional<Result> lookupRefund(UUID actionId, String originalReference);
 
   Result settle(

@@ -5,7 +5,10 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -15,7 +18,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("commerce-demo")
 public class SettlementService {
-  /** How long a refund may stay unconfirmed before a person must look at it. */
+  private static final Logger LOG = LoggerFactory.getLogger(SettlementService.class);
+
+  /** Proposed internal investigation threshold, not a refund completion promise. */
   private static final Duration REFUND_FOLLOW_UP = Duration.ofHours(24);
 
   private final JdbcTemplate jdbc;
@@ -105,6 +110,17 @@ public class SettlementService {
    */
   @Scheduled(fixedDelay = 30000)
   public void reconcileRefunds() {
+    try {
+      reconcilePendingRefunds();
+      flagOverdueRefunds();
+    } catch (RuntimeException unavailable) {
+      // A batch-level query failure may leave no verified action ID. Let the scheduler try
+      // again without passing a database or processor stack trace to the scheduled-task logger.
+      LOG.warn("Refund reconciliation deferred: {}", verificationFailure(unavailable));
+    }
+  }
+
+  private void reconcilePendingRefunds() {
     var pending =
         jdbc.queryForList(
             """
@@ -132,15 +148,12 @@ public class SettlementService {
             .ifPresent(result -> resolve(action, "REFUND", result));
       } catch (RuntimeException unresolved) {
         // One failed check must not block other refunds or the follow-up below.
-        System.getLogger(SettlementService.class.getName())
-            .log(
-                System.Logger.Level.WARNING,
-                "Refund verification pending for action {0}: {1}",
-                action,
-                unresolved.toString());
+        LOG.warn(
+            "Refund verification pending for action {}: {}",
+            action,
+            verificationFailure(unresolved));
       }
     }
-    flagOverdueRefunds();
   }
 
   /**
@@ -159,9 +172,14 @@ public class SettlementService {
             UUID.class,
             Timestamp.from(now),
             Timestamp.from(now.minus(REFUND_FOLLOW_UP)));
-    for (var action : overdue)
-      System.getLogger(SettlementService.class.getName())
-          .log(System.Logger.Level.ERROR, "Refund needs a manual check, action {0}", action);
+    for (var action : overdue) LOG.error("Refund needs a manual check, action {}", action);
+  }
+
+  private static String verificationFailure(RuntimeException error) {
+    // Do not log exception messages, stack traces, provider responses or database diagnostics.
+    if (error instanceof CommerceError) return "RESULT_NOT_VERIFIED";
+    if (error instanceof DataAccessException) return "DATA_ACCESS_UNAVAILABLE";
+    return "PROCESSOR_LOOKUP_UNAVAILABLE";
   }
 
   /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
@@ -292,8 +310,10 @@ public class SettlementService {
     String json =
         jdbc.queryForObject(
             """
-      select jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'bookingId',b.provider_booking_id,
-        'paymentActionId',a.action_id,'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
+      select jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,
+        'bookingId',coalesce((select r.reference from commerce_owner_reference r where r.id=b.provider_booking_id),b.provider_booking_id::text),
+        'paymentActionId',coalesce((select r.reference from commerce_owner_reference r where r.id=a.action_id),a.action_id::text),
+        'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
         'settlementRevision',a.revision)
         ||jsonb_build_object(case when a.operation='REFUND' then 'customerRefund' else 'releaseResult' end,
           jsonb_strip_nulls(jsonb_build_object('status',case when a.status='READY' then 'PENDING' else a.status end,
@@ -304,6 +324,7 @@ public class SettlementService {
             when v.status in ('SUCCEEDED','FAILED') then v.status else 'PENDING' end,
             'providerReference',v.result_reference))) else '{}'::jsonb end
        from commerce_payment p join commerce_booking b on b.id=p.booking_id
+       join commerce_quote q on q.id=b.quote_id
        join commerce_settlement a on a.payment_id=p.id
        left join commerce_settlement t on t.payment_id=p.id and t.operation='RELEASE'
        left join commerce_settlement v on v.payment_id=p.id and v.operation='REVERSAL'
