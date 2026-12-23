@@ -47,7 +47,7 @@ To update a base:
 
 To revert, restore the previous digest from the Git history of this table in a new PR and let CI scan it again. A revert can bring back a fixed vulnerability, so read the scan before merging. A running guest keeps its published image digest and is not affected by either change.
 
-A pinned base does not make the whole image reproducible. Steps such as `apk upgrade` still fetch current packages during the build.
+A pinned base does not make the whole image reproducible. The web images still run `apk upgrade` during the build. A local Docker cache can keep an old result of that step for as long as the digest stays the same, so build the web image with `--no-cache` before a local scan. Hosted runners start without that cache.
 
 ## Instruction and project checks
 
