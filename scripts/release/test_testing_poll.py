@@ -328,6 +328,18 @@ class PollTests(unittest.TestCase):
         self.assertEqual(len(committed), 1)
         self.assertEqual((self.path / C / "testing-manifest.json").read_bytes(), b"attempt one")
 
+    def test_receiver_keeps_disk_headroom_before_writing_a_member(self):
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w", format=tarfile.USTAR_FORMAT) as out:
+            member = tarfile.TarInfo("testing-manifest.json")
+            member.size = 1
+            out.addfile(member, io.BytesIO(b"x"))
+        blob.seek(0)
+        with patch("testing_transport.shutil.disk_usage", return_value=Mock(free=2 * 1024**3)):
+            with self.assertRaisesRegex(OSError, "insufficient free space"):
+                receive(C, blob, self.path, self.fail)
+        self.assertFalse((self.path / C).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

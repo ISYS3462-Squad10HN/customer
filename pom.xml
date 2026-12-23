@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.2.0</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
     <groupId>io.roomscanner.customer</groupId>
@@ -16,7 +16,7 @@
 
     <properties>
         <java.version>25</java.version>
-        <spring-cloud.version>2026.0.0</spring-cloud.version>
+        <spring-cloud.version>2026.0.1</spring-cloud.version>
         <!-- Keep the embedded Tomcat family aligned until the Spring Boot BOM includes this security update. -->
         <tomcat.version>11.0.30</tomcat.version>
         <jacoco.version>0.8.16</jacoco.version>
@@ -39,7 +39,7 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.11.4</version>
+                <version>1.16.0</version>
             </dependency>
             <dependency>
                 <groupId>org.xerial.snappy</groupId>
