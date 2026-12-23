@@ -11,7 +11,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
@@ -57,6 +60,74 @@ class PartnerSearchRetryHttpTest {
 
   @MockitoBean(name = "searchTemplate")
   KafkaTemplate<String, byte[]> kafka;
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void saturatedKafkaSearchRejectsPromptlyWithoutBlockingPmsOrFullText() throws Exception {
+    var entered = new CountDownLatch(4);
+    var release = new CountDownLatch(1);
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            call -> {
+              ProducerRecord<String, byte[]> request = call.getArgument(0);
+              entered.countDown();
+              if (!release.await(6, TimeUnit.SECONDS))
+                throw new IllegalStateException("fixture was not released");
+              var body =
+                  """
+                  {"matchMode":"EXACT","status":"SUCCESS","items":[],"nextCursor":null,"hasMore":false}
+                  """;
+              var record =
+                  new ConsumerRecord<String, byte[]>(
+                      SearchExchange.REPLY, 0, 0, null, body.getBytes(UTF_8));
+              record.headers().add("correlationId", request.key().getBytes(UTF_8));
+              exchange.receive(record);
+              return CompletableFuture.completedFuture(null);
+            });
+    var tokyo = "city=Tokyo&country=JP&cityCode=JP-TYO";
+    var hanoi = "city=Hanoi&country=VN&cityCode=VN-HAN";
+    try (var client = HttpClient.newHttpClient()) {
+      var pmsBaseline = search(client, hanoi).get(3, TimeUnit.SECONDS);
+      var textBaseline =
+          search(client, tokyo + "&matchMode=FULL_TEXT_V1&q=Tokyo").get(3, TimeUnit.SECONDS);
+      var active = IntStream.range(0, 4).mapToObj(i -> search(client, tokyo)).toList();
+      try {
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        var extra = search(client, "city=Seoul&country=KR&cityCode=KR-SEL");
+        var pms = search(client, hanoi);
+        var text = search(client, tokyo + "&matchMode=FULL_TEXT_V1&q=Tokyo");
+        var refused = extra.get(2, TimeUnit.SECONDS);
+        assertThat(refused.statusCode()).isEqualTo(503);
+        assertThat(refused.headers().firstValue("cache-control")).contains("no-store");
+        assertThat(refused.body())
+            .contains("SEARCH_UNAVAILABLE", "traceId")
+            .doesNotContain("NOT_CONNECTED");
+        var pmsResponse = pms.get(2, TimeUnit.SECONDS);
+        assertThat(pmsResponse.statusCode()).isEqualTo(pmsBaseline.statusCode());
+        assertThat(pmsResponse.body()).contains("NOT_CONNECTED");
+        var textResponse = text.get(2, TimeUnit.SECONDS);
+        assertThat(textResponse.statusCode()).isEqualTo(textBaseline.statusCode());
+        assertThat(textResponse.body())
+            .contains("SEARCH_UNAVAILABLE")
+            .doesNotContain("NOT_CONNECTED");
+        assertThat(active).noneMatch(CompletableFuture::isDone);
+      } finally {
+        release.countDown();
+      }
+      for (var request : active)
+        assertThat(request.get(6, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+    }
+  }
+
+  private CompletableFuture<HttpResponse<String>> search(HttpClient client, String query) {
+    return client.sendAsync(
+        HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/providers/search?" + query))
+            .timeout(Duration.ofSeconds(10))
+            .GET()
+            .build(),
+        HttpResponse.BodyHandlers.ofString());
+  }
 
   @Test
   @SuppressWarnings("unchecked")
