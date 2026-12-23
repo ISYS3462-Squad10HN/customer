@@ -43,10 +43,17 @@ Keep DISCOVERY_CATALOGUE_ENABLED unset until both Kafka topics exist and the
 provider is ready, including the identity replay above. Configure authenticated Kafka over SASL_SSL with hostname
 verification. Grant Discovery write and describe on rs.cp.pp.room-search.request,
 read and describe on rs.pp.cp.room-search.reply and read access to its own
-consumer group. Give each concurrently active instance a distinct
+consumer group. Enabled startup refuses a blank group; there is no shared default.
+Give each concurrently active instance a distinct
 DISCOVERY_CATALOGUE_REPLY_GROUP under its approved group prefix. Never grant
-Discovery permission to produce provider replies. Set DISCOVERY_CATALOGUE_ENABLED
-to true in the approved deployment configuration and restart Discovery.
+Discovery permission to produce provider replies. For a reviewed activation,
+configure DISCOVERY_CATALOGUE_ENABLED consistently on
+Discovery and the public gateway. Only exact JP/KR search uses the longer HTTP
+budget: up to four 2-second Kafka attempts with jitter (under 8.7 seconds
+excluding scheduling), then 9 seconds at Discovery, 9.5 seconds at the gateway,
+and the existing 10 seconds in the browser. PMS, full text and the default-off
+path retain the 2/5/10-second budgets. After completion, late replies cannot complete a
+new request. This is a code configuration, not evidence the partner is ready.
 
 Require a known listing over HTTPS through the gateway, cursor continuity,
 invalid-cursor handling and recovery after a missing reply. A readiness check

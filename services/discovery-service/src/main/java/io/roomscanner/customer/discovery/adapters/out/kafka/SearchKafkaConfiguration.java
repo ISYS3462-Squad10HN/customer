@@ -7,6 +7,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
@@ -59,7 +60,13 @@ class SearchKafkaConfiguration {
   }
 
   @Bean
-  SearchExchange searchExchange(KafkaTemplate<String, byte[]> searchTemplate) {
+  SearchExchange searchExchange(
+      KafkaTemplate<String, byte[]> searchTemplate,
+      @Value("${discovery.catalogue.reply-group:}") String replyGroup) {
+    if (replyGroup.isBlank()) {
+      throw new IllegalStateException(
+          "Enabled partner search requires an explicit per-replica reply group");
+    }
     return new SearchExchange(searchTemplate);
   }
 

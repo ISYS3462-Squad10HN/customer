@@ -14,7 +14,6 @@ class SearchKafkaConfigurationTest {
       new ApplicationContextRunner()
           .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
           .withUserConfiguration(SearchKafkaConfiguration.class)
-          .withPropertyValues("discovery.catalogue.reply-group=roomscanner.cp.discovery.test")
           .withInitializer(
               ctx ->
                   ctx.getBeanFactory()
@@ -40,6 +39,7 @@ class SearchKafkaConfigurationTest {
     context
         .withPropertyValues(
             "discovery.catalogue.enabled=true",
+            "discovery.catalogue.reply-group=roomscanner.cp.discovery.test",
             "spring.kafka.properties[security.protocol]=SASL_SSL")
         .run(
             ctx ->
@@ -49,10 +49,27 @@ class SearchKafkaConfigurationTest {
   }
 
   @Test
+  void enabledSearchDoesNotSilentlyShareAReplyGroup() {
+    context
+        .withPropertyValues(
+            "discovery.catalogue.enabled=true",
+            "discovery.catalogue.reply-group=",
+            "spring.kafka.properties[security.protocol]=SASL_SSL")
+        .run(
+            ctx -> {
+              assertThat(ctx).hasFailed();
+              assertThat(ctx.getStartupFailure())
+                  .hasRootCauseMessage(
+                      "Enabled partner search requires an explicit per-replica reply group");
+            });
+  }
+
+  @Test
   void refusesPlaintextBroker() {
     context
         .withPropertyValues(
             "discovery.catalogue.enabled=true",
+            "discovery.catalogue.reply-group=roomscanner.cp.discovery.test",
             "spring.kafka.properties[security.protocol]=PLAINTEXT")
         .run(ctx -> assertThat(ctx).hasFailed());
   }
