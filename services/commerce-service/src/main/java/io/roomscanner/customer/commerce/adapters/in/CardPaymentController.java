@@ -2,6 +2,7 @@ package io.roomscanner.customer.commerce.adapters.in;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.BookingPaymentService;
+import io.roomscanner.customer.commerce.application.CheckoutAdmission;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.util.HashMap;
@@ -25,6 +26,9 @@ public class CardPaymentController {
   private final JdbcTemplate db;
   private final String publishableKey;
 
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
+
   public CardPaymentController(
       DemoPaymentProcessor processor,
       BookingPaymentService payments,
@@ -36,10 +40,16 @@ public class CardPaymentController {
     this.publishableKey = publishableKey;
   }
 
+  private boolean cardInputAvailable() {
+    return processor.acceptsCardTokens()
+        && publishableKey != null
+        && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
+  }
+
   /** The page shows the card form only when a test-mode key is set and Stripe takes payments. */
   @GetMapping("/payments/config")
   public Map<String, Object> config() {
-    var usable = processor.acceptsCardTokens() && publishableKey.startsWith("pk_test_");
+    var usable = cardInputAvailable();
     var config = new HashMap<String, Object>();
     config.put("publishableKey", usable ? publishableKey : null);
     return config;
@@ -57,10 +67,10 @@ public class CardPaymentController {
     var order = premiumOrder(customer, id);
     if (!"REQUIRES_ACTION".equals(order.get("status")))
       return Map.of("status", order.get("status"));
-    if (!processor.acceptsCardTokens())
+    if (!cardInputAvailable() && order.get("capture_started_at") == null)
       throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
     try {
-      var attempt = claimCapture(id);
+      var attempt = cardInputAvailable() ? claimCapture(id) : 0;
       if (attempt > 0) payments.confirm(id, capture(id, token, order, attempt));
       // An earlier attempt may have charged the card. Find it; never charge a second time.
       else
@@ -95,6 +105,15 @@ public class CardPaymentController {
    * @return this card attempt's number, or 0 when an earlier attempt still holds the payment
    */
   private int claimCapture(UUID id) {
+    if (!checkoutEnabled) {
+      var started =
+          db.queryForObject(
+              "select capture_started_at is not null from commerce_payment where id=?",
+              Boolean.class,
+              id);
+      if (Boolean.TRUE.equals(started)) return 0;
+      CheckoutAdmission.requireOpen(false);
+    }
     var claimed =
         db.queryForList(
             """
@@ -114,8 +133,9 @@ public class CardPaymentController {
       @RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
     var payment = payment(customer, id);
     var reference = (String) payment.get("provider_reference");
-    if (reference == null || payments.quoteExpired((UUID) payment.get("booking_id"), id))
-      return Map.of();
+    if (!active(payment)
+        || reference == null
+        || payments.quoteExpired((UUID) payment.get("booking_id"), id)) return Map.of();
     try {
       return processor
           .nextActionSecret(id, reference)
@@ -126,11 +146,26 @@ public class CardPaymentController {
     }
   }
 
+  private static boolean active(Map<String, Object> payment) {
+    return "PROCESSING".equals(payment.get("status"))
+        || "REQUIRES_ACTION".equals(payment.get("status"));
+  }
+
   /** After the bank challenge, read the outcome from Stripe rather than from the browser. */
   @PostMapping("/payments/{id}/verify")
   public Map<String, Object> verify(
-      @RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
+      @RequestAttribute("customerId") UUID customer,
+      @PathVariable UUID id,
+      @RequestBody(required = false) Map<String, Object> body) {
+    if (body != null && !body.isEmpty())
+      throw new CommerceError(400, "VALIDATION_FAILED", "Check this payment again.");
+    return verify(customer, id);
+  }
+
+  // The browser never supplies outcome or reference evidence.
+  Map<String, Object> verify(UUID customer, UUID id) {
     var payment = payment(customer, id);
+    if (!active(payment)) return Map.of("status", payment.get("status"));
     var reference = (String) payment.get("provider_reference");
     if (reference == null && payment.get("capture_started_at") == null)
       throw new CommerceError(409, "PAYMENT_NOT_STARTED", "This payment has not started yet.");
@@ -148,7 +183,7 @@ public class CardPaymentController {
     var rows =
         db.queryForList(
             """
-            select status,currency,amount_minor,provider_reference from commerce_payment
+            select status,currency,amount_minor,provider_reference,capture_started_at from commerce_payment
             where id=? and customer_id=? and purpose='PREMIUM'
             """,
             id,
@@ -160,7 +195,7 @@ public class CardPaymentController {
   private Map<String, Object> payment(UUID customer, UUID id) {
     var rows =
         db.queryForList(
-            "select provider_reference,booking_id,capture_started_at from commerce_payment where id=? and customer_id=?",
+            "select status,provider_reference,booking_id,capture_started_at from commerce_payment where id=? and customer_id=?",
             id,
             customer);
     if (rows.isEmpty()) throw new CommerceError(404, "NOT_FOUND", "Unknown payment.");

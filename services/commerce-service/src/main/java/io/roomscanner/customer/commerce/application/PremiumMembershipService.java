@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,6 +25,9 @@ public class PremiumMembershipService {
   private final CommerceStore repository;
   private final CommerceOutbox outbox;
   private final Clock clock;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
 
   public PremiumMembershipService(
       JdbcTemplate jdbc,
@@ -77,6 +81,7 @@ public class PremiumMembershipService {
             ignored -> {
               UUID replay = repository.reserveKey(customer, "PREMIUM", key, returnPath);
               if (replay != null) return replay;
+              CheckoutAdmission.requireOpen(checkoutEnabled);
               expireDue();
               UUID candidate = Ids.next();
               int added =

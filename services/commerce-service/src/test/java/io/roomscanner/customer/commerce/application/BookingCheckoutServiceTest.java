@@ -120,6 +120,28 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void drainAndMissingCardConfigurationRefuseOnlyNewBookingClaims() {
+    var price = service.quote(customer, KEY, request);
+    var card = new CheckoutRequest(stay, null, price.quoteId(), "ctoken_fixture");
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "demo", false);
+    error("CARD_PAYMENTS_OFF", () -> service.checkout(customer, KEY, card));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+    when(payments.cardInputAvailable("pk_test_fixture")).thenReturn(true);
+    org.springframework.test.util.ReflectionTestUtils.setField(
+        service, "publishableKey", "pk_test_fixture");
+    var accepted = service.checkout(customer, KEY, card);
+    var draining = restart(CLOCK);
+    org.springframework.test.util.ReflectionTestUtils.setField(draining, "checkoutEnabled", false);
+    org.springframework.test.util.ReflectionTestUtils.setField(draining, "demo", false);
+    assertThat(draining.checkout(customer, KEY, card)).isEqualTo(accepted);
+    error("SERVICE_UNAVAILABLE", () -> draining.quote(customer, SECOND, request));
+    verify(payments, times(1)).capture(any(), eq("ctoken_fixture"));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isEqualTo(1);
+  }
+
+  @Test
   void discountedQuoteEndsWithTheMembershipAndKeepsItsTermsOnReplay() {
     // Issued at 14:55 for a membership ending at 15:00: the 10-minute quote must not reach 15:05.
     var membershipEnd = NOW.plusSeconds(300);

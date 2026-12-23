@@ -4,6 +4,7 @@ import com.stripe.net.Webhook;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService;
 import io.roomscanner.customer.commerce.application.BookingPaymentService;
+import io.roomscanner.customer.commerce.application.CheckoutAdmission;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -28,6 +29,10 @@ public class DemoPaymentController {
   private final DemoPaymentProcessor processor;
   private final JdbcTemplate db;
   private final Clock clock;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
+
   private final JsonMapper json = JsonMapper.builder().build();
 
   public DemoPaymentController(
@@ -71,6 +76,7 @@ public class DemoPaymentController {
     if ("FAILED".equals(states.getFirst())) return;
     if (!"REQUIRES_ACTION".equals(states.getFirst()))
       throw new CommerceError(409, "PAYMENT_COMPLETED", "Check your membership status.");
+    CheckoutAdmission.requireOpen(checkoutEnabled);
     payments.confirm(id, processor.capture(id, "demo_decline", "USD", 10000));
   }
 
@@ -106,6 +112,7 @@ public class DemoPaymentController {
     }
     var startPremium =
         "PREMIUM".equals(row.get("purpose")) && "REQUIRES_ACTION".equals(row.get("status"));
+    if (startPremium) CheckoutAdmission.requireOpen(checkoutEnabled);
     var result =
         processor.complete(
             id,

@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -33,12 +34,14 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Commerce as a customer meets it: Stripe's reply is mocked, and no fixture can answer. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.springframework.test.annotation.DirtiesContext(
+    classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 @ActiveProfiles("commerce")
 class CommerceWithoutDemoTest extends CommerceDatabaseTest {
   private static final String SECRET = UUID.randomUUID().toString();
@@ -51,7 +54,14 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
   private final HttpClient client = HttpClient.newHttpClient();
   private final Instant capturedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
   @LocalServerPort int port;
-  @MockitoBean DemoPaymentProcessor stripe;
+  @TestBean DemoPaymentProcessor stripe;
+
+  static DemoPaymentProcessor stripe() {
+    var bean = org.mockito.Mockito.mock(DemoPaymentProcessor.class);
+    when(bean.account()).thenReturn("acct_test");
+    when(bean.acceptsCardTokens()).thenReturn(true);
+    return bean;
+  }
 
   @DynamicPropertySource
   static void configure(DynamicPropertyRegistry properties) {
@@ -67,6 +77,7 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
 
   @BeforeEach
   void stripeAccount() {
+    org.mockito.Mockito.reset(stripe);
     when(stripe.account()).thenReturn("acct_test");
     when(stripe.acceptsCardTokens()).thenReturn(true);
   }
@@ -139,6 +150,10 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
     var payment = startPremium();
     assertThat(tier(OWNER)).isEqualTo("STANDARD");
     deliver(payment, "evt_early", 503); // Stripe has no capture to verify yet.
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='stripe'", Integer.class))
+        .isZero();
     assertThat(tier(OWNER)).isEqualTo("STANDARD");
 
     stripeHasCaptured(payment);
@@ -152,6 +167,15 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
     deliver(payment, "evt_second_delivery", 204);
     assertThat(send(as(OWNER, "/memberships/me").GET(), 200)).isEqualTo(active);
     assertThat(tier(STRANGER)).isEqualTo("STANDARD");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='stripe'", Integer.class))
+        .isEqualTo(2);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='MEMBERSHIP_ACTIVATED'",
+                Integer.class))
+        .isOne();
   }
 
   @Test
@@ -238,6 +262,45 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
     assertThat(response.statusCode()).isGreaterThanOrEqualTo(400);
     assertThat(response.body()).doesNotContain("VALIDATION_FAILED");
     verify(stripe, never()).capture(any(), any(), any(), anyLong());
+  }
+
+  @Test
+  void paymentRoutesAuthenticateAndNeverCache() throws Exception {
+    var payment = "/payments/" + startPremium();
+    for (var path :
+        new String[] {
+          "/payments/config", payment + "/next-action", payment + "/verify", payment + "/card"
+        }) {
+      boolean post = path.endsWith("/verify") || path.endsWith("/card");
+      var unauthenticated = request(path);
+      var authenticated = as(OWNER, path);
+      if (post) {
+        unauthenticated.POST(body(Map.of()));
+        authenticated.POST(
+            body(path.endsWith("/card") ? Map.of("paymentMethodToken", "ctoken_card") : Map.of()));
+      } else {
+        unauthenticated.GET();
+        authenticated.GET();
+      }
+      var refused = client.send(unauthenticated.build(), HttpResponse.BodyHandlers.ofString());
+      assertThat(refused.statusCode()).isEqualTo(401);
+      assertThat(refused.headers().firstValue("Cache-Control")).contains("no-store");
+      var response = client.send(authenticated.build(), HttpResponse.BodyHandlers.ofString());
+      assertThat(response.statusCode()).isEqualTo(post ? 409 : 200);
+      assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+      if (path.endsWith("/config"))
+        assertThat(JSON.readTree(response.body()).get("publishableKey").isNull()).isTrue();
+    }
+    send(as(STRANGER, payment + "/next-action").GET(), 404);
+    send(as(STRANGER, payment + "/verify").POST(body(Map.of())), 404);
+    send(
+        as(STRANGER, payment + "/card").POST(body(Map.of("paymentMethodToken", "ctoken_card"))),
+        404);
+    send(as(OWNER, payment + "/verify").POST(body(Map.of("status", "CAPTURED"))), 400);
+    for (var token : new String[] {"demo_success", "demo_lost", "pm_card_visa"})
+      send(as(OWNER, payment + "/card").POST(body(Map.of("paymentMethodToken", token))), 400);
+    verify(stripe, never()).capture(any(), any(), any(), anyLong(), anyInt());
+    verify(stripe, never()).lookup(any(), any());
   }
 
   private static Map<String, Object> stay() {

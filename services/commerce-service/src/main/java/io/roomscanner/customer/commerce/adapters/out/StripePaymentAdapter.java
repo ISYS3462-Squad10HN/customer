@@ -59,7 +59,7 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
   }
 
   private static StripeClient testModeClient(String key) {
-    if (key == null || !key.startsWith("sk_test_"))
+    if (key == null || !key.matches("sk_test_[A-Za-z0-9_]+"))
       throw new IllegalArgumentException("Only a Stripe test-mode secret key is allowed");
     return StripeClient.builder().setApiKey(key).setMaxNetworkRetries(2).build();
   }

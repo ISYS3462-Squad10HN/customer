@@ -37,6 +37,13 @@ public class BookingPaymentService {
     this.clock = clock;
   }
 
+  boolean cardInputAvailable(String publishableKey) {
+    return processor instanceof DemoPaymentProcessor card
+        && card.acceptsCardTokens()
+        && publishableKey != null
+        && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
+  }
+
   private record Amount(String currency, long minor) {}
 
   /** Commit the send claim first. A lost response can be reconciled, never resubmitted. */
@@ -98,7 +105,9 @@ public class BookingPaymentService {
             """
         with due as (
           select id from commerce_payment
-          where purpose='BOOKING' and status='PROCESSING' and capture_started_at is not null
+          where ((purpose='BOOKING' and status='PROCESSING')
+              or (purpose='PREMIUM' and status='REQUIRES_ACTION' and not reconciliation_capture_seen))
+            and capture_started_at is not null
             and reconciliation_capture_at is null and coalesce(reconcile_checked_at,capture_started_at)<=?
           order by coalesce(reconcile_checked_at,capture_started_at),id limit 50 for update skip locked
         )

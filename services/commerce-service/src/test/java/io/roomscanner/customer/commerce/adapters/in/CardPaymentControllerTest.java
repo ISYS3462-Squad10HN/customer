@@ -152,6 +152,55 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void absentMalformedOrLivePublishableKeyCannotClaimANewCardAttempt() {
+    for (String key : new String[] {"", " ", "pk_test_", "pk_live_public", "pk_test_bad key"}) {
+      var closed = new CardPaymentController(processor, payments, jdbc, key);
+      assertThat(closed.config()).containsEntry("publishableKey", null);
+      assertThatThrownBy(
+              () -> closed.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_ok")))
+          .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
+      assertThat(
+              jdbc.queryForObject(
+                  "select capture_started_at is null and card_attempts=0 from commerce_payment where id=?",
+                  Boolean.class,
+                  premium))
+          .isTrue();
+    }
+    verify(processor, never()).capture(any(), any(), any(), anyLong(), anyInt());
+  }
+
+  @Test
+  void missingPublishableKeyStillAllowsOriginalAttemptRecoveryOnly() {
+    jdbc.update("update commerce_payment set capture_started_at=now() where id=?", premium);
+    var closed = new CardPaymentController(processor, payments, jdbc, "");
+    when(processor.lookup(premium, null))
+        .thenReturn(Optional.of(result("SUCCESS", "pi_recovered")));
+    assertThat(closed.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_retry")))
+        .containsEntry("status", "REQUIRES_ACTION");
+    verify(processor, never()).capture(any(), any(), any(), anyLong(), anyInt());
+    verify(processor).lookup(premium, null);
+  }
+
+  @Test
+  void terminalPaymentDoesNotExposeAChallengeOrContactStripeAgain() {
+    jdbc.update(
+        "update commerce_payment set status='FAILED',provider_reference='pi_old' where id=?",
+        premium);
+    when(processor.nextActionSecret(premium, "pi_old")).thenReturn(Optional.of("pi_old_secret"));
+    assertThat(controller.nextAction(customer, premium)).isEmpty();
+    assertThat(controller.verify(customer, premium)).containsEntry("status", "FAILED");
+    verify(processor, never()).nextActionSecret(any(), any());
+    verify(processor, never()).lookup(any(), any());
+  }
+
+  @Test
+  void verifyRejectsClientSuppliedOutcomeOrReference() {
+    assertThatThrownBy(() -> controller.verify(customer, premium, Map.of("status", "CAPTURED")))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(400));
+    verify(processor, never()).lookup(any(), any());
+  }
+
+  @Test
   void approvedCardWaitsForTheSignedWebhookEvenAfterAStaleDecline() throws Exception {
     when(processor.capture(premium, "ctoken_ok", "USD", 10000, 1))
         .thenReturn(result("SUCCESS", "pi_ok"));

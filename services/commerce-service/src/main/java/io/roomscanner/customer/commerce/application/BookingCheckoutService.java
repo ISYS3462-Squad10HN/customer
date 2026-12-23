@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,15 @@ public class BookingCheckoutService {
   private final BookingPaymentService payments;
   private final TransactionTemplate tx;
   private final Clock clock;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
+
+  @Value("#{environment.matchesProfiles('commerce-demo')}")
+  private boolean demo = true;
+
+  @Value("${commerce.stripe.publishable-key:}")
+  private String publishableKey = "";
 
   public BookingCheckoutService(
       CommerceStore repository,
@@ -95,6 +105,7 @@ public class BookingCheckoutService {
           UUID prior = repository.reserveKey(customer, "QUOTE", key, fingerprint(request));
           if (prior != null) return price(repository.lockQuote(customer, prior).quote());
 
+          CheckoutAdmission.requireOpen(checkoutEnabled);
           var stay = request.stay();
           checkMarketAndDates(stay);
           Snapshot previous =
@@ -188,6 +199,10 @@ public class BookingCheckoutService {
         || !accepted.stay().equals(request.stay())
         || !Objects.equals(snapshot.discountId(), request.appliedDiscountId())) throw changed();
 
+    CheckoutAdmission.requireOpen(checkoutEnabled);
+    if (!demo && !payments.cardInputAvailable(publishableKey)) {
+      throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    }
     checkMarketAndDates(accepted.stay());
     var offer = provider.quote(accepted.stay(), snapshot.validUntil() != null, snapshot.repriced());
     var owner =
