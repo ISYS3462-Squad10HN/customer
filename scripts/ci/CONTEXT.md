@@ -32,14 +32,14 @@ Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the
 
 | Base | Pinned index digest, 23 December 2026 |
 |---|---|
-| `maven:3.10.0-eclipse-temurin-25` | `sha256:84bd96155bf37d1be2858433aee89320f487c2d21faf06406640e7dc2b82d686` |
+| `maven:3.10.2-eclipse-temurin-25` | `sha256:25a72c8162e96dc6ed3a4e73abc5487bdf23860a57a0b5917f63ba6b8ff8eea2` |
 | `eclipse-temurin:25-jre-jammy` | `sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0` |
 | `nginxinc/nginx-unprivileged:1.31-alpine` | `sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` |
 | `node:26.15.1-bookworm-slim` | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 
-These are the first pins. Before them the files used the same tags without a digest, so no earlier digest was recorded. The digests above are the first rollback point.
+The previous Maven builder pin was maven:3.10.0-eclipse-temurin-25@sha256:84bd96155bf37d1be2858433aee89320f487c2d21faf06406640e7dc2b82d686. It is the Maven rollback point. Both Maven 3.10.2 builders retain Java 25; a JDK-major change requires a separate toolchain decision.
 
-Trivy 0.76.2 found no high or critical vulnerability with a fix in five images built from these pins: the web and service registry images from both the CI and local files, and the Discovery fixture. The web images were built without a cache.
+At the original 3.10.0 pin, Trivy 0.76.2 found no high or critical vulnerability with a fix in five images built from the original pins: the web and service registry images from both the CI and local files, and the Discovery fixture. The web images were built without a cache.
 
 To update a base:
 
