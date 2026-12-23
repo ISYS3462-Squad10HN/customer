@@ -1,8 +1,8 @@
 # ADR-003: Defer canary pre-releases
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-23
-- **Deciders:** @Vinhle1710, with @ncpz as proposed independent reviewer
+- **Deciders:** @Vinhle1710, with @ncpz as independent reviewer
 - **Tracking issue:** https://github.com/ISYS3462-Squad10HN/customer/issues/344
 
 ## Context
@@ -28,9 +28,9 @@ Four places decide what happens to a pre-release today:
 
 ## Decision
 
-Defer canaries. Stable releases stay the default and only release type. No workflow or script changes with this record.
+Defer canary pre-releases, as [confirmed in #344](https://github.com/ISYS3462-Squad10HN/customer/issues/344#issuecomment-7991490222). Stable publishing and Production candidate selection stay unchanged. This decision authorizes no canary implementation or deployment.
 
-Look at this again when the stable rollout and its rollback have run on the target guests under [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207), [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) can release the exact image digest that Testing accepted without rebuilding it, and a release owner can name what a canary would catch that CI and the readiness check do not. Open a separate implementation task at that point.
+Look at this again when the stable rollout and its rollback have run on the target guests under [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207), [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) can promote the exact immutable image digest named by a signed, unexpired Testing acceptance without rebuilding it, and a release owner can name what a canary would catch that CI and the readiness check do not. Open a separate implementation task at that point.
 
 ### What an approved canary would have to change together
 
