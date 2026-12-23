@@ -198,6 +198,12 @@ class ProviderKafkaBrokerTest extends CommerceDatabaseTest {
     var message = new ProducerRecord<>(topic, order, body.formatted(order).getBytes(UTF_8));
     if (request != null)
       message.headers().add("correlationId", request.headers().lastHeader("correlationId").value());
+    if (topic.equals(ProviderMessages.OUTCOME)) {
+      message
+          .headers()
+          .add("eventId", UUID.nameUUIDFromBytes(message.value()).toString().getBytes(UTF_8));
+      message.headers().add("occurredAt", "2026-12-23T00:00:00Z".getBytes(UTF_8));
+    }
     partner.send(message).get();
   }
 
@@ -253,6 +259,9 @@ class ProviderKafkaBrokerTest extends CommerceDatabaseTest {
                       client("SCRAM-SHA-512", PARTNER, PARTNER_PASSWORD),
                       new StringSerializer(),
                       new ByteArraySerializer())) {
+                await(
+                    "the quote reply group is positioned",
+                    context.getBean(ProviderQuoteAssignment.class)::ready);
                 bookOnce(checkout, partner);
               } finally {
                 running = false;

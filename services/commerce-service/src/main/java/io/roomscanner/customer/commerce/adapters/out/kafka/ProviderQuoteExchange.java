@@ -19,6 +19,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,19 +37,44 @@ class ProviderQuoteExchange implements OwnerQuotes {
   /** What the payment table can hold. */
   private static final Set<String> CHARGEABLE = Set.of("USD", "KRW");
 
+  // Includes the two-second listing lookup, all producer waits, reply waits and retry pauses.
+  // Leave time for Commerce and the gateway to answer the browser's ten-second request.
+  private static final Duration TOTAL_BUDGET = Duration.ofMillis(8500);
+  private static final long PRODUCER_MAX_BLOCK_NANOS = Duration.ofMillis(500).toNanos();
   private static final int MAX_WAITING = 64;
   private static final long MAX_AMOUNT = 9007199254740991L;
   private final ProviderMessages messages;
   private final RoomListing listing;
-  private final Duration deadline;
+  private final Duration attemptBudget;
+  private final LongSupplier clock;
+  private final ProviderQuoteAssignment assignment;
   private final JsonMapper json = new JsonMapper();
-  private final ConcurrentMap<UUID, CompletableFuture<byte[]>> pending = new ConcurrentHashMap<>();
+
+  private record Pending(
+      String orderId, Object assignment, long stop, CompletableFuture<byte[]> reply) {}
+
+  private final ConcurrentMap<UUID, Pending> pending = new ConcurrentHashMap<>();
   private final Semaphore capacity = new Semaphore(MAX_WAITING);
 
-  ProviderQuoteExchange(ProviderMessages messages, RoomListing listing, Duration deadline) {
+  ProviderQuoteExchange(
+      ProviderMessages messages,
+      RoomListing listing,
+      ProviderQuoteAssignment assignment,
+      Duration attemptBudget) {
+    this(messages, listing, assignment, attemptBudget, System::nanoTime);
+  }
+
+  ProviderQuoteExchange(
+      ProviderMessages messages,
+      RoomListing listing,
+      ProviderQuoteAssignment assignment,
+      Duration attemptBudget,
+      LongSupplier clock) {
     this.messages = messages;
     this.listing = listing;
-    this.deadline = deadline;
+    this.assignment = assignment;
+    this.attemptBudget = attemptBudget;
+    this.clock = clock;
   }
 
   private record Failure(String errorCode) {}
@@ -66,10 +92,16 @@ class ProviderQuoteExchange implements OwnerQuotes {
 
   @Override
   public Offer quote(Ask ask) {
-    // Names come first: without them a price could not be shown, so none is requested.
-    var room = ask.accepted() == null ? listing.find(ask.stay()) : null;
+    long stop = clock.getAsLong() + TOTAL_BUDGET.toNanos();
+    Object token = assignment.token();
+    if (token == null) throw unavailable();
     try {
-      var reply = json.readValue(exchange(ask), Reply.class);
+      // Names come first: without them a price could not be shown, so none is requested.
+      var room = ask.accepted() == null ? listing.find(ask.stay()) : null;
+      requireReady(token);
+      var reply = json.readValue(exchange(ask, stop, token), Reply.class);
+      remaining(stop);
+      requireReady(token);
       if (reply == null || !ask.orderId().toString().equals(reply.orderId())) throw unavailable();
       if ("REJECTED".equals(reply.status())) throw rejected(reply.error());
       return new Offer(
@@ -104,25 +136,47 @@ class ProviderQuoteExchange implements OwnerQuotes {
     return new OwnerTerms(reply.quoteId(), price, reply.expiresAt());
   }
 
-  private byte[] exchange(Ask ask) throws TimeoutException {
+  private long remaining(long deadline) throws TimeoutException {
+    long left = deadline - clock.getAsLong();
+    if (left <= 0) throw new TimeoutException("Quote deadline elapsed");
+    return left;
+  }
+
+  private void requireReady(Object token) throws TimeoutException {
+    if (token != assignment.token()) throw new TimeoutException("Quote reply consumer not ready");
+  }
+
+  private byte[] exchange(Ask ask, long stop, Object token) throws TimeoutException {
     var correlationId = UUID.randomUUID();
     var sentAt = Instant.now();
     var body = json.writeValueAsBytes(request(ask));
     var reply = new CompletableFuture<byte[]>();
     if (!capacity.tryAcquire()) throw new TimeoutException("Too many quotes are waiting");
-    pending.put(correlationId, reply);
+    pending.put(correlationId, new Pending(ask.orderId().toString(), token, stop, reply));
     try {
       for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-        if (attempt > 0) pause(attempt);
-        long started = System.nanoTime();
+        if (attempt > 0) pause(attempt, stop);
+        requireReady(token);
+        remaining(stop);
+        // A reply received between attempts may still be valid within the total quote deadline.
+        if (reply.isDone()) return completed(reply, stop, token);
+        // send() may spend up to 500 ms fetching producer metadata. Do not start it too late.
+        if (remaining(stop) <= PRODUCER_MAX_BLOCK_NANOS) throw new TimeoutException();
+        long now = clock.getAsLong();
+        long deadline = now + Math.min(stop - now, attemptBudget.toNanos());
         try {
-          if (!reply.isDone())
-            messages.request(
-                ProviderMessages.QUOTE, ask.orderId().toString(), correlationId, sentAt, body);
-          long left = deadline.toNanos() - (System.nanoTime() - started);
-          return reply.get(left, TimeUnit.NANOSECONDS);
+          messages.quoteRequest(
+              ask.orderId().toString(), correlationId, sentAt, body, deadline, clock);
+          requireReady(token);
+          var value = reply.get(remaining(deadline), TimeUnit.NANOSECONDS);
+          remaining(stop);
+          remaining(deadline);
+          requireReady(token);
+          return value;
         } catch (TimeoutException silent) {
           LOG.debug("Quote attempt {} for order {} had no answer", attempt + 1, ask.orderId());
+          requireReady(token);
+          remaining(stop);
         }
       }
       throw new TimeoutException("The Provider Portal did not answer");
@@ -137,9 +191,20 @@ class ProviderQuoteExchange implements OwnerQuotes {
     }
   }
 
-  private static void pause(int attempt) throws InterruptedException {
+  private byte[] completed(CompletableFuture<byte[]> reply, long stop, Object token)
+      throws ExecutionException, InterruptedException, TimeoutException {
+    var value = reply.get(remaining(stop), TimeUnit.NANOSECONDS);
+    remaining(stop);
+    requireReady(token);
+    return value;
+  }
+
+  private void pause(int attempt, long stop) throws InterruptedException, TimeoutException {
     int delay = 50 << (attempt - 1);
-    Thread.sleep(delay + ThreadLocalRandom.current().nextInt(delay));
+    long pause = TimeUnit.MILLISECONDS.toNanos(delay + ThreadLocalRandom.current().nextInt(delay));
+    if (pause >= remaining(stop)) throw new TimeoutException();
+    TimeUnit.NANOSECONDS.sleep(pause);
+    remaining(stop);
   }
 
   private static LinkedHashMap<String, Object> request(Ask ask) {
@@ -162,13 +227,21 @@ class ProviderQuoteExchange implements OwnerQuotes {
 
   /** Every running instance needs its own group, or a reply could reach an instance not waiting. */
   @KafkaListener(
+      id = ProviderQuoteAssignment.LISTENER_ID,
       topics = ProviderMessages.QUOTE_REPLY,
+      concurrency = "1",
       groupId = "${commerce.provider.kafka.quote-reply-group}",
       containerFactory = "providerQuoteReplies")
   void receive(ConsumerRecord<String, byte[]> message) {
     var correlationId = ProviderMessages.correlationId(message);
     var waiting = correlationId == null ? null : pending.get(correlationId);
-    if (waiting != null) waiting.complete(message.value());
+    if (waiting != null
+        && ProviderMessages.QUOTE_REPLY.equals(message.topic())
+        && waiting.orderId().equals(message.key())
+        && waiting.assignment() == assignment.token()
+        && waiting.stop() - clock.getAsLong() > 0
+        && message.value() != null
+        && message.value().length <= 262144) waiting.reply().complete(message.value());
   }
 
   private static CommerceError rejected(Failure error) {

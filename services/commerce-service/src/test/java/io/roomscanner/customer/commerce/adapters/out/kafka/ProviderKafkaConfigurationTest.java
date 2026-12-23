@@ -12,8 +12,11 @@ import io.roomscanner.customer.commerce.adapters.out.RoomListing;
 import io.roomscanner.customer.commerce.application.OwnerDecisionService;
 import io.roomscanner.customer.commerce.application.OwnerQuotes;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -24,9 +27,11 @@ import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ListenerExecutionFailedException;
 import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.backoff.BackOffExecution;
@@ -71,6 +76,45 @@ class ProviderKafkaConfigurationTest {
                   .isInstanceOf(ProviderQuoteExchange.class);
               assertThat(context).hasSingleBean(ProviderBookingDispatcher.class);
               assertThat(context).hasSingleBean(KafkaTemplate.class);
+              var assignment = context.getBean(ProviderQuoteAssignment.class);
+              var replies =
+                  context.getBean(
+                      "providerQuoteReplies", ConcurrentKafkaListenerContainerFactory.class);
+              assertThat(replies.getContainerProperties().getConsumerRebalanceListener())
+                  .isSameAs(assignment);
+              assertThat(replies.getRecordInterceptor()).isSameAs(assignment);
+              assertThat(assignment.ready()).isFalse();
+            });
+  }
+
+  @Test
+  void aStalledProviderDispatchDoesNotStarveLocalPaymentRecovery() {
+    enabled()
+        .run(
+            context -> {
+              var provider = context.getBean("providerBookingScheduler", TaskScheduler.class);
+              var recovery = context.getBean("taskScheduler", TaskScheduler.class);
+              assertThat(provider).isNotSameAs(recovery);
+              var entered = new CountDownLatch(1);
+              var release = new CountDownLatch(1);
+              var local = new CountDownLatch(1);
+              provider.schedule(
+                  () -> {
+                    entered.countDown();
+                    try {
+                      release.await();
+                    } catch (InterruptedException interrupted) {
+                      Thread.currentThread().interrupt();
+                    }
+                  },
+                  Instant.now());
+              try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                recovery.schedule(local::countDown, Instant.now());
+                assertThat(local.await(5, TimeUnit.SECONDS)).isTrue();
+              } finally {
+                release.countDown();
+              }
             });
   }
 

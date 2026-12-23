@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.kafka.KafkaException;
@@ -38,6 +39,34 @@ final class ProviderMessages {
   /** Repeating the same correlation ID, order and body repeats the same message. */
   void request(String exchange, String orderId, UUID correlationId, Instant sentAt, byte[] body)
       throws TimeoutException, InterruptedException {
+    send(requestMessage(exchange, orderId, correlationId, sentAt, body));
+  }
+
+  /**
+   * Quote requests share the caller's attempt deadline, including producer metadata and ack wait.
+   */
+  void quoteRequest(
+      String orderId,
+      UUID correlationId,
+      Instant sentAt,
+      byte[] body,
+      long deadline,
+      LongSupplier clock)
+      throws TimeoutException, InterruptedException {
+    try {
+      long remaining = deadline - clock.getAsLong();
+      if (remaining <= 0) throw new TimeoutException("Quote deadline elapsed");
+      var ack = kafka.send(requestMessage(QUOTE, orderId, correlationId, sentAt, body));
+      remaining = deadline - clock.getAsLong();
+      if (remaining <= 0) throw new TimeoutException("Quote deadline elapsed");
+      ack.get(remaining, TimeUnit.NANOSECONDS);
+    } catch (ExecutionException | KafkaException | org.apache.kafka.common.KafkaException failure) {
+      throw new TimeoutException("The broker did not acknowledge the quote");
+    }
+  }
+
+  private static ProducerRecord<String, byte[]> requestMessage(
+      String exchange, String orderId, UUID correlationId, Instant sentAt, byte[] body) {
     var message = new ProducerRecord<>("rs.cp.pp." + exchange + ".request", orderId, body);
     // A quote is confirmed by replaying it later, so its key is the order, not this one exchange.
     var idempotencyKey = exchange.equals(QUOTE) ? orderId : correlationId.toString();
@@ -47,7 +76,7 @@ final class ProviderMessages {
         .add("idempotencyKey", idempotencyKey.getBytes(UTF_8))
         .add("replyTo", ("rs.pp.cp." + exchange + ".reply").getBytes(UTF_8))
         .add("sentAt", sentAt.toString().getBytes(UTF_8));
-    send(message);
+    return message;
   }
 
   void event(String topic, String orderId, UUID eventId, Instant occurredAt, byte[] body)

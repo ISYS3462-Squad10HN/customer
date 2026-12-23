@@ -2,7 +2,6 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -11,6 +10,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -61,18 +63,22 @@ public class RoomListing {
                 + stay.checkInDate()
                 + "&checkOutDate="
                 + stay.checkOutDate());
+    // HttpRequest's timeout alone need not bound a stalled response body. Bound the full future.
+    var received =
+        http.sendAsync(
+            HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build(),
+            HttpResponse.BodyHandlers.ofByteArray());
     try {
-      var response =
-          http.send(
-              HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build(),
-              HttpResponse.BodyHandlers.ofByteArray());
+      var response = received.get(TIMEOUT.toNanos(), TimeUnit.NANOSECONDS);
       if (response.statusCode() == 404)
         throw new CommerceError(404, "NOT_FOUND", "Room not found in this market.");
       if (response.statusCode() != 200) throw unavailable();
       return listed(stay, json.readValue(response.body(), Listing.class));
-    } catch (IOException | JacksonException invalid) {
+    } catch (ExecutionException | TimeoutException | JacksonException invalid) {
+      received.cancel(true);
       throw unavailable();
     } catch (InterruptedException interrupted) {
+      received.cancel(true);
       Thread.currentThread().interrupt();
       throw unavailable();
     }

@@ -14,6 +14,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
@@ -31,6 +32,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ContainerProperties.AckMode;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -82,10 +84,18 @@ class ProviderKafkaConfiguration {
   }
 
   @Bean
+  ProviderQuoteAssignment providerQuoteAssignment() {
+    return new ProviderQuoteAssignment();
+  }
+
+  @Bean
   ConcurrentKafkaListenerContainerFactory<String, byte[]> providerQuoteReplies(
-      KafkaProperties properties) {
+      KafkaProperties properties, ProviderQuoteAssignment assignment) {
     // A customer is waiting for the newest reply. Older ones have nobody left to answer.
-    return listeners(properties, "latest");
+    var factory = listeners(properties, "latest");
+    factory.getContainerProperties().setConsumerRebalanceListener(assignment);
+    factory.setRecordInterceptor(assignment);
+    return factory;
   }
 
   @Bean
@@ -151,12 +161,34 @@ class ProviderKafkaConfiguration {
   ProviderQuoteExchange providerQuoteExchange(
       ProviderMessages messages,
       RoomListing listing,
+      ProviderQuoteAssignment assignment,
       @Value("${commerce.provider.kafka.quote-reply-group:}") String replyGroup) {
     if (replyGroup.isBlank())
       throw new IllegalStateException(
           "Provider quotes over Kafka need commerce.provider.kafka.quote-reply-group, unique to"
               + " each running instance");
-    return new ProviderQuoteExchange(messages, listing, Duration.ofSeconds(2));
+    return new ProviderQuoteExchange(messages, listing, assignment, Duration.ofSeconds(2));
+  }
+
+  // Preserve the default scheduler for local payment/settlement/recovery jobs. Kafka
+  // acknowledgement
+  // waits and a batch of Provider commands must not occupy its worker.
+  @Bean(name = "taskScheduler")
+  @ConditionalOnMissingBean(name = "taskScheduler")
+  ThreadPoolTaskScheduler commerceTaskScheduler() {
+    return scheduler("commerce-recovery-");
+  }
+
+  @Bean
+  ThreadPoolTaskScheduler providerBookingScheduler() {
+    return scheduler("provider-dispatch-");
+  }
+
+  private static ThreadPoolTaskScheduler scheduler(String prefix) {
+    var scheduler = new ThreadPoolTaskScheduler();
+    scheduler.setPoolSize(1);
+    scheduler.setThreadNamePrefix(prefix);
+    return scheduler;
   }
 
   @Bean

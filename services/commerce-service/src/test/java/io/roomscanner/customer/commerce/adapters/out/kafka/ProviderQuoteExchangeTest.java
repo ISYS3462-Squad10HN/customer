@@ -26,6 +26,8 @@ import java.util.Currency;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -62,11 +64,15 @@ class ProviderQuoteExchangeTest {
 
   private final RoomListing listing = mock(RoomListing.class);
   private final List<ProducerRecord<String, byte[]>> sent = new ArrayList<>();
-  private final ProviderQuoteExchange exchange =
-      new ProviderQuoteExchange(new ProviderMessages(kafka), listing, Duration.ofMillis(60));
+  private final ProviderQuoteAssignment assignment = mock(ProviderQuoteAssignment.class);
+  private final AtomicReference<Object> ready = new AtomicReference<>(new Object());
+  private ProviderQuoteExchange exchange =
+      new ProviderQuoteExchange(
+          new ProviderMessages(kafka), listing, assignment, Duration.ofMillis(100));
 
   @BeforeEach
   void listed() {
+    when(assignment.token()).thenAnswer(call -> ready.get());
     when(listing.find(STAY)).thenReturn(new ListedRoom("Han Hotel", "Twin", null, null, null));
   }
 
@@ -101,6 +107,95 @@ class ProviderQuoteExchangeTest {
     assertThatThrownBy(() -> exchange.quote(ask()))
         .isInstanceOfSatisfying(
             CommerceError.class, error -> assertThat(error.status()).isEqualTo(status));
+  }
+
+  @Test
+  void aFreshGroupCannotSendUntilItsConsumerHasResolvedLatestThenRecovers() {
+    ready.set(null);
+
+    fails(503);
+
+    verifyNoInteractions(kafka, listing);
+    ready.set(new Object());
+    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+    assertThat(exchange.quote(ask()).terms().ownerQuoteId()).isEqualTo("quote-7");
+    assertThat(sent).hasSize(1);
+  }
+
+  @Test
+  void aRebalanceCannotAcceptAnInFlightQuoteEvenWhenItHasAReply() {
+    onSend(
+        message -> {
+          answer(header(message, "correlationId"), QUOTED);
+          ready.set(null);
+          ready.set(new Object());
+        });
+
+    fails(503);
+
+    assertThat(sent).hasSize(1);
+    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+    assertThat(exchange.quote(ask()).terms().ownerQuoteId()).isEqualTo("quote-7");
+  }
+
+  @Test
+  void completedReplyCannotWinAfterTheAbsoluteDeadlineIncludingProducerWait() {
+    AtomicLong clock = new AtomicLong();
+    exchange =
+        new ProviderQuoteExchange(
+            new ProviderMessages(kafka), listing, assignment, Duration.ofSeconds(2), clock::get);
+    onSend(
+        message -> {
+          answer(header(message, "correlationId"), QUOTED);
+          // Simulate a blocked producer returning an already-completed future after the full
+          // budget.
+          clock.addAndGet(Duration.ofMillis(8500).toNanos());
+        });
+
+    fails(503);
+
+    assertThat(sent).hasSize(1);
+    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+    assertThat(exchange.quote(ask()).terms().ownerQuoteId()).isEqualTo("quote-7");
+  }
+
+  @Test
+  void theListingLookupConsumesTheSameAbsoluteBudgetAndDoesNotSendWhenItIsSpent() {
+    AtomicLong clock = new AtomicLong();
+    exchange =
+        new ProviderQuoteExchange(
+            new ProviderMessages(kafka), listing, assignment, Duration.ofSeconds(2), clock::get);
+    when(listing.find(STAY))
+        .thenAnswer(
+            call -> {
+              clock.addAndGet(Duration.ofMillis(8500).toNanos());
+              return new ListedRoom("Han Hotel", "Twin", null, null, null);
+            });
+
+    fails(503);
+
+    verifyNoInteractions(kafka);
+  }
+
+  @Test
+  void wrongTopicAndOrderKeyCannotCompleteAWaitingQuote() {
+    onSend(
+        message -> {
+          for (String[] wrong :
+              List.of(
+                  new String[] {ProviderMessages.CREATE_REPLY, ORDER.toString()},
+                  new String[] {ProviderMessages.QUOTE_REPLY, UUID.randomUUID().toString()})) {
+            var reply =
+                new ConsumerRecord<String, byte[]>(
+                    wrong[0], 0, 0, wrong[1], QUOTED.getBytes(UTF_8));
+            reply.headers().add("correlationId", header(message, "correlationId").getBytes(UTF_8));
+            exchange.receive(reply);
+          }
+        });
+
+    fails(503);
+
+    assertThat(sent).hasSize(3);
   }
 
   @Test

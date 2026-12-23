@@ -18,9 +18,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Sends booking commands and settlement reports from the outbox until each has a final answer.
  *
  * <p>An unanswered command alternates between a status check and a resend of the same message.
- * After three resends only a slow status check remains, and only a paid create is repeated, when
- * the Provider Portal answers that it does not know the order. Silence never cancels or refunds
- * anything.
+ * After three resends only a slow status check remains. Neither a lost acknowledgement nor an
+ * UNKNOWN status authorizes another create or a refund after exhaustion.
  */
 class ProviderBookingDispatcher {
   private static final Logger LOG = LoggerFactory.getLogger(ProviderBookingDispatcher.class);
@@ -74,7 +73,7 @@ class ProviderBookingDispatcher {
     void send() throws TimeoutException, InterruptedException;
   }
 
-  @Scheduled(fixedDelay = 400)
+  @Scheduled(fixedDelay = 400, scheduler = "providerBookingScheduler")
   void dispatch() {
     try {
       for (int sent = 0; sent < BATCH; sent++) {
@@ -108,7 +107,7 @@ class ProviderBookingDispatcher {
     if (due.isEmpty()) return null;
     var row = due.getFirst();
     if (row.kind().equals("PAYMENT_SETTLEMENT")) return settlement(row);
-    return row.checkNext() ? statusCheck(row) : command(row);
+    return row.checkNext() || row.sends() >= MAX_SENDS ? statusCheck(row) : command(row);
   }
 
   private Message settlement(Row row) {
@@ -129,21 +128,13 @@ class ProviderBookingDispatcher {
     int sends = row.sends() + 1;
     jdbc.update("update commerce_outbox set provider_sends=? where id=?", sends, row.id());
     if (sends < MAX_SENDS) schedule(row, null, true, COMMAND_DEADLINE.plus(backoff(sends)));
-    else if (sends == MAX_SENDS) scheduleFirstReconciliation(row);
-    else schedule(row, null, true, RECONCILE_EVERY);
+    else scheduleFirstReconciliation(row);
     var exchange =
         row.kind().equals("BOOKING_CREATE") ? ProviderMessages.CREATE : ProviderMessages.CANCEL;
-    return () -> {
-      try {
+    // An absent acknowledgement is ambiguous: the broker may have accepted the message. The
+    // committed claim and reconciliation schedule are retained even if sending throws or crashes.
+    return () ->
         messages.request(exchange, row.orderId(), row.correlationId(), row.createdAt(), body);
-      } catch (TimeoutException brokerDown) {
-        // Only acknowledged messages count as sent, or an outage would use up every resend.
-        jdbc.update(
-            "update commerce_outbox set provider_sends=? where id=?", row.sends(), row.id());
-        schedule(row, null, true, COMMAND_DEADLINE);
-        throw brokerDown;
-      }
-    };
   }
 
   /**
@@ -218,13 +209,5 @@ class ProviderBookingDispatcher {
     jdbc.update(
         "insert into commerce_inbox(source,event_id) values ('local',?) on conflict do nothing",
         Long.toString(outboxId));
-  }
-
-  static void resendNow(JdbcTemplate jdbc, long outboxId) {
-    jdbc.update(
-        """
-        update commerce_outbox set provider_check_next=false,provider_due_at=now() where id=?
-        """,
-        outboxId);
   }
 }
