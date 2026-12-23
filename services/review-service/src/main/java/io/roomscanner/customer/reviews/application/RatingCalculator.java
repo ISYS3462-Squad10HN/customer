@@ -2,6 +2,7 @@ package io.roomscanner.customer.reviews.application;
 
 import io.roomscanner.customer.reviews.domain.FeedbackOption;
 import io.roomscanner.customer.reviews.domain.RatingCategory;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.StarBand;
 import java.math.BigDecimal;
@@ -48,14 +49,14 @@ public final class RatingCalculator {
   }
 
   /** Pinned PP contract: all active reviews contribute to counts, averages and percentages. */
-  public Statistics calculate(String providerId, Iterable<Review> activeReviews) {
+  public Statistics calculate(String providerId, Iterable<? extends RatingInput> activeReviews) {
     requireProvider(providerId);
     Objects.requireNonNull(activeReviews, "activeReviews");
     var totals = new Totals();
     var bandCounts = new long[CATEGORIES.length][StarBand.values().length];
     var selections = new long[OPTIONS.length];
 
-    for (Review review : activeReviews) {
+    for (RatingInput review : activeReviews) {
       requireScope(providerId, review);
       totals.add(review);
       for (RatingCategory category : CATEGORIES) {
@@ -133,7 +134,7 @@ public final class RatingCalculator {
     }
   }
 
-  private static void requireScope(String providerId, Review review) {
+  private static void requireScope(String providerId, RatingInput review) {
     Objects.requireNonNull(review, "review");
     if (!providerId.equals(review.providerId())) {
       throw new IllegalArgumentException("Review belongs to another provider");
@@ -154,7 +155,7 @@ public final class RatingCalculator {
     private final long[] counts = new long[CATEGORIES.length];
     private final long[] sums = new long[CATEGORIES.length];
 
-    private void add(Review review) {
+    private void add(RatingInput review) {
       overallCount++;
       overallSum += review.scores().overall();
       for (RatingCategory category : CATEGORIES) {

@@ -5,6 +5,7 @@ import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence.ReservationStatus;
 import io.roomscanner.customer.reviews.domain.FeedbackOption;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.ReviewEligibility;
 import io.roomscanner.customer.reviews.domain.ReviewScores;
@@ -345,8 +346,11 @@ public final class ReviewPersistenceChecks {
     }
 
     @Override
-    public List<Review> activeForProvider(String provider) {
-      return active.values().stream().filter(r -> r.providerId().equals(provider)).toList();
+    public List<RatingInput.Row> ratingRows(String provider) {
+      return active.values().stream()
+          .filter(r -> r.providerId().equals(provider))
+          .map(r -> new RatingInput.Row(r.reviewId(), r.providerId(), r.scores(), r.feedback()))
+          .toList();
     }
 
     @Override
