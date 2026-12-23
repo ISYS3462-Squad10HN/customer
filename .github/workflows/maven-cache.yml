@@ -60,6 +60,9 @@ jobs:
       - name: Warm the formatter Spotless resolves at runtime
         if: steps.seed.outputs.cache-hit != 'true'
         run: mvn --batch-mode --no-transfer-progress -Pengineering-format spotless:check
+      - name: Warm the SBOM plugin that Java CI runs from the command line
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mvn --batch-mode --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
       - name: Verify the formatter works from the seed without Maven Central
         if: steps.seed.outputs.cache-hit != 'true'
         run: |
