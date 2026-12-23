@@ -1,4 +1,4 @@
-FROM nginxinc/nginx-unprivileged:1.31-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 # The unprivileged image can lag Alpine security fixes; patch, then drop back to the nginx user.
 USER root
 RUN apk upgrade --no-cache

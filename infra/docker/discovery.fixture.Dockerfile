@@ -1,4 +1,4 @@
-FROM maven:3.10.0-eclipse-temurin-25 AS build
+FROM maven:3.10.0-eclipse-temurin-25@sha256:84bd96155bf37d1be2858433aee89320f487c2d21faf06406640e7dc2b82d686 AS build
 WORKDIR /src
 COPY pom.xml .
 COPY services/discovery-service/ services/discovery-service/
@@ -6,7 +6,7 @@ COPY apps/web/src/features/discovery/fixtures/*.tsv apps/web/src/features/discov
 RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
     mvn -B -ntp -f services/discovery-service/pom.xml test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=/libs
 
-FROM eclipse-temurin:25-jre-jammy AS runtime
+FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0 AS runtime
 WORKDIR /app
 COPY --from=build /libs ./libs
 COPY --from=build /src/services/discovery-service/target/classes ./classes
