@@ -331,9 +331,30 @@ jobs:
           path: apps/web/coverage/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Collect public web release dates
+        id: web_history
+        if: needs.plan.outputs.web == 'true' && github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ github.event.release.published_at }}
+          CURRENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Keep the token out of the bundle step. Only stable web tags and UTC dates leave this step.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, .published_at]' \
+            | jq -sc --arg cutoff "$PUBLISHED" --arg current "$CURRENT_TAG" '
+              map(select(.[0] != $current and (.[0] | test("^web/v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$"))
+                and (.[1] | type == "string") and .[1] < $cutoff))
+              | sort_by(.[1]) | reverse | .[:9]' > "$RUNNER_TEMP/web-releases.json"
+          echo "records=$(cat "$RUNNER_TEMP/web-releases.json")" >> "$GITHUB_OUTPUT"
       - name: Type-check and bundle
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
+        env:
+          WEB_HISTORY: ${{ steps.web_history.outputs.records }}
+          WEB_RELEASE_TAG: ${{ github.event.release.tag_name }}
+          WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
+          WEB_REVISION: ${{ github.sha }}
         run: npm run build
       - name: Build and export the web image
         if: needs.plan.outputs.web == 'true'
