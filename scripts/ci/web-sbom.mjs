@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -81,9 +82,26 @@ export function inventory(raw, lockBytes, build) {
     webArchiveSha256: build.archive, lockSha256: createHash('sha256').update(lockBytes).digest('hex') } };
 }
 
+function generate() {
+  // npm diagnostics can include package metadata. Keep both streams out of Actions logs.
+  const args = ['sbom', '--sbom-format=cyclonedx', '--package-lock-only', '--offline',
+    '--ignore-scripts', '--include=dev', '--include=optional', '--include=peer', '--logs-max=0'];
+  const windows = process.platform === 'win32';
+  const result = spawnSync(windows ? 'cmd.exe' : 'npm',
+    windows ? ['/d', '/c', 'npm.cmd', ...args] : args, {
+      cwd: 'apps/web', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024,
+    });
+  if (result.error || result.status !== 0) {
+    console.error('Web SBOM: generation failed');
+    process.exit(1);
+  }
+  return result.stdout;
+}
+
 if (import.meta.main) {
   const [input, directory] = process.argv.slice(2);
-  const { report, identity } = inventory(readFileSync(input), readFileSync('apps/web/package-lock.json'), {
+  const raw = input === '--generate' ? generate() : readFileSync(input);
+  const { report, identity } = inventory(raw, readFileSync('apps/web/package-lock.json'), {
     revision: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT,
     archive: readFileSync('ci-images/web.sha256', 'utf8').split(/\s+/)[0],

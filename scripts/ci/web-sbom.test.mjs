@@ -61,6 +61,23 @@ for (const input of ['SBOM', 'lockfile']) {
   });
 }
 
+test('generation failure emits only a fixed message and leaves no evidence files', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'web-sbom-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const web = join(cwd, 'apps/web');
+  mkdirSync(web, { recursive: true });
+  mkdirSync(join(cwd, 'out'));
+  writeFileSync(join(web, 'package.json'), '{"name":"HARMLESS_MARKER", broken}');
+  writeFileSync(join(web, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}');
+  const cli = fileURLToPath(new URL('./web-sbom.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, '--generate', 'out'], { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr.trim(), 'Web SBOM: generation failed');
+  assert.deepEqual(readdirSync(join(cwd, 'out')), []);
+  assert.deepEqual(readdirSync(cwd).sort(), ['apps', 'out']);
+});
+
 test('reject format, package, graph, integrity and credential errors', () => {
   for (const mutate of [
     b => { b.bomFormat = 'wrong'; },
