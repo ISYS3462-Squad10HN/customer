@@ -21,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Discovery's listing of one room. A quote reply carries no names, so both transports need it. */
 @Component
-@Profile("commerce-demo")
+@Profile("commerce")
 public class RoomListing {
   private static final Duration TIMEOUT = Duration.ofSeconds(2);
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();

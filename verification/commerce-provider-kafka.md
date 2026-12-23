@@ -27,7 +27,7 @@ If PP leaves all four cancellation messages undecided and later still reports th
 
 ## Switch it on
 
-The link is off by default and the simulated owner answers. Enabling it turns the simulated prices, decisions and `/demo/bookings/{id}/outcome` off.
+The link is off by default. In `commerce-demo` the simulated owner then answers. In `commerce` quotes return 503. Enabling it turns the simulated prices, decisions and `/demo/bookings/{id}/outcome` off.
 
 | Setting | Meaning |
 | --- | --- |

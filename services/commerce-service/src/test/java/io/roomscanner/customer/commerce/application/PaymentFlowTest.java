@@ -12,6 +12,7 @@ import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.adapters.in.CardPaymentController;
+import io.roomscanner.customer.commerce.adapters.in.DemoPaymentController;
 import io.roomscanner.customer.commerce.adapters.in.MembershipController;
 import io.roomscanner.customer.commerce.adapters.in.PaymentController;
 import io.roomscanner.customer.commerce.adapters.in.StripeWebhookController;
@@ -118,9 +119,14 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     verifyNoInteractions(outbox);
   }
 
+  private DemoPaymentController demoPayments() {
+    var webhook = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    return new DemoPaymentController("whsec_test", webhook, null, payments, port, jdbc, clock);
+  }
+
   @Test
   void expiredQuoteOnlyAllowsRecoveryOfAnExistingCapture() throws Exception {
-    var demo = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    var demo = demoPayments();
     var card = new CardPaymentController(port, payments, jdbc, "pk_test_public");
     jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now));
     jdbc.update("update commerce_payment set provider_reference='pi'");
@@ -140,7 +146,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     when(port.capture(payment, "ctoken_card", "USD", 11475))
         .thenReturn(new PaymentPort.Result("PENDING", "pi", "platform", "USD", 11475));
     payments.capture(payment, "ctoken_card");
-    var demo = new StripeWebhookController("whsec_test", payments, port, jdbc, clock);
+    var demo = demoPayments();
     assertThatThrownBy(() -> demo.complete(customer, payment, Map.of("purpose", "BOOKING")))
         .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
     verify(port, never()).complete(any(), any(), any(), anyLong(), anyBoolean());

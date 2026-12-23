@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -27,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingCheckoutService {
   private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -38,6 +39,15 @@ public class BookingCheckoutService {
   private final BookingPaymentService payments;
   private final TransactionTemplate tx;
   private final Clock clock;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
+
+  @Value("#{environment.matchesProfiles('commerce-demo')}")
+  private boolean demo = true;
+
+  @Value("${commerce.stripe.publishable-key:}")
+  private String publishableKey = "";
 
   public BookingCheckoutService(
       CommerceStore repository,
@@ -104,6 +114,7 @@ public class BookingCheckoutService {
   private Draft draft(UUID customer, String key, QuoteRequest request) {
     UUID prior = repository.reserveKey(customer, "QUOTE", key, fingerprint(request));
     if (prior != null) return new Draft(price(repository.lockQuote(customer, prior).quote()), null);
+    CheckoutAdmission.requireOpen(checkoutEnabled);
     checkMarketAndDates(request.stay());
     var previous = refreshed(customer, request);
     var until = membership.validUntil(customer);
@@ -121,6 +132,7 @@ public class BookingCheckoutService {
       OwnerQuotes.Offer offer) {
     UUID prior = repository.reserveKey(customer, "QUOTE", key, fingerprint(request));
     if (prior != null) return price(repository.lockQuote(customer, prior).quote());
+    CheckoutAdmission.requireOpen(checkoutEnabled);
     var previous = refreshed(customer, request);
     if (request.appliedDiscountId() != null
         && !request.appliedDiscountId().equals(offer.appliedDiscountId())) throw changed();
@@ -231,6 +243,10 @@ public class BookingCheckoutService {
             && !Objects.equals(snapshot.discountId(), request.appliedDiscountId())))
       throw changed();
 
+    CheckoutAdmission.requireOpen(checkoutEnabled);
+    if (!demo && !payments.cardInputAvailable(publishableKey)) {
+      throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    }
     checkMarketAndDates(accepted.stay());
     if (!Objects.equals(snapshot.validUntil(), membership.validUntil(customer))) throw changed();
     if (confirmed == null) {

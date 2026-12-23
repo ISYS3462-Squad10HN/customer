@@ -1,6 +1,10 @@
 spring:
   application:
     name: commerce-service
+  profiles:
+    group:
+      # The demo is Commerce plus its fixtures. Commerce alone needs a Stripe test key.
+      commerce-demo: commerce
   cloud:
     discovery:
       enabled: ${DISCOVERY_ENABLED:false}

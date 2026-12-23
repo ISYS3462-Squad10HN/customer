@@ -28,14 +28,15 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Charges a Stripe test-mode account instead of the fixture ledger. Active only when a test key is
- * configured. The demo's payment choices map to Stripe's built-in test cards, so no card form is
- * needed and no real money moves.
+ * Charges a Stripe test-mode account, so no real money moves. Commerce refuses to start without a
+ * test key; only the demo may fall back to its fixture ledger. The demo's payment choices map to
+ * Stripe's built-in test cards, so it needs no card form.
  */
 @Component
 @Primary
-@Profile("commerce-demo")
-@ConditionalOnExpression("!'${commerce.stripe.secret-key:}'.isBlank()")
+@Profile("commerce")
+@ConditionalOnExpression(
+    "!'${commerce.stripe.secret-key:}'.isBlank() or !environment.matchesProfiles('commerce-demo')")
 public class StripePaymentAdapter implements DemoPaymentProcessor {
   private static final String LATEST_CHARGE = "latest_charge.balance_transaction";
   private static final String ENTRY = "entry";
@@ -58,7 +59,7 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
   }
 
   private static StripeClient testModeClient(String key) {
-    if (key == null || !key.startsWith("sk_test_"))
+    if (key == null || !key.matches("sk_test_[A-Za-z0-9_]+"))
       throw new IllegalArgumentException("Only a Stripe test-mode secret key is allowed");
     return StripeClient.builder().setApiKey(key).setMaxNetworkRetries(2).build();
   }

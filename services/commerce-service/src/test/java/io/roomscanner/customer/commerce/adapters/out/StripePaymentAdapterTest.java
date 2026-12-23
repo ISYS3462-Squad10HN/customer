@@ -211,6 +211,34 @@ class StripePaymentAdapterTest {
         .hasMessageNotContaining("sk_live_123");
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"", "sk_test_", "sk_test_has space", "pk_test_public", "rk_test_restricted"})
+  void absentMalformedOrWrongTypeSecretNeverCreatesStripeClient(String key) {
+    assertThatThrownBy(() -> new StripePaymentAdapter(key))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Only a Stripe test-mode secret key is allowed");
+  }
+
+  @Test
+  void aTokenFromAnotherAccountIsRefusedWithoutAnotherChargeOrFixtureFallback() {
+    // A test-mode publishable key cannot by its prefix prove it belongs to the configured
+    // secret's account. Exercise the provider rejection when that account cannot find the token.
+    reply(
+        "POST /v1/payment_intents",
+        400,
+        """
+        {"error":{"type":"invalid_request_error","code":"resource_missing",
+          "message":"No such ConfirmationToken","param":"confirmation_token"}}
+        """);
+    assertThatThrownBy(() -> adapter.capture(attempt, "ctoken_other_account", "USD", 25950))
+        .isInstanceOf(PaymentPort.NotCharged.class);
+    assertThat(calls.stream().filter(c -> c.method().equals("POST"))).hasSize(1);
+    assertThat(last("POST", "/v1/payment_intents").body())
+        .contains("confirmation_token=ctoken_other_account")
+        .doesNotContain("payment_method=");
+  }
+
   @Test
   void accountComesFromTheConfiguredStripeKey() {
     assertThat(adapter.account()).isEqualTo("acct_test_1");

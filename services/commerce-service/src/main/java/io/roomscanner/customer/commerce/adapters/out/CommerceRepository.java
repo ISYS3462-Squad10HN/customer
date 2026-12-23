@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("commerce-demo")
+@Profile("commerce")
 public class CommerceRepository implements CommerceStore {
   private final JdbcTemplate jdbc;
 

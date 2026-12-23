@@ -227,7 +227,7 @@ class ProviderKafkaBrokerTest extends CommerceDatabaseTest {
 
     new ApplicationContextRunner()
         .withPropertyValues(
-            "spring.profiles.active=commerce-demo",
+            "spring.profiles.active=commerce,commerce-demo",
             "commerce.provider.kafka.enabled=true",
             "commerce.provider.kafka.quote-reply-group=roomscanner.cp.commerce.quote-check",
             "spring.kafka.bootstrap-servers=" + env("KAFKA_BOOTSTRAP"))

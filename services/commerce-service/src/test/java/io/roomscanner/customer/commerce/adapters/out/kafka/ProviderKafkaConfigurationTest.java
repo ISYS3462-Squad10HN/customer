@@ -39,7 +39,7 @@ import org.springframework.util.backoff.BackOffExecution;
 class ProviderKafkaConfigurationTest {
   private final ApplicationContextRunner app =
       new ApplicationContextRunner()
-          .withPropertyValues("spring.profiles.active=commerce-demo")
+          .withPropertyValues("spring.profiles.active=commerce,commerce-demo")
           .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
           .withUserConfiguration(ProviderKafkaConfiguration.class, ProviderQuoteAdapter.class)
           .withBean(RoomListing.class, () -> new RoomListing("http://localhost"))

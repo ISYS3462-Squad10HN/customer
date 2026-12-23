@@ -42,7 +42,7 @@ import tools.jackson.core.JacksonException;
 
 /** Replaces the simulated owner with the Provider Portal's Kafka topics. Off by default. */
 @Configuration(proxyBeanMethods = false)
-@Profile("commerce-demo")
+@Profile("commerce")
 @ConditionalOnProperty(name = "commerce.provider.kafka.enabled", havingValue = "true")
 class ProviderKafkaConfiguration {
   /**
