@@ -146,6 +146,22 @@ function PremiumPurchase({
     refresh((id, signal) =>
       api('demo/payments/' + id + '/' + action, signal, { purpose: 'PREMIUM' }),
     );
+  const recoverPayment = (
+    action: (id: string, signal: AbortSignal) => Promise<unknown>,
+  ) =>
+    refresh(async (id, signal) => {
+      try {
+        await action(id, signal);
+      } catch (cause) {
+        // If the card request never arrived, re-read the order before enabling Pay.
+        if (
+          !(cause instanceof CheckoutError) ||
+          cause.status !== 409 ||
+          cause.code !== 'PAYMENT_NOT_STARTED'
+        )
+          throw cause;
+      }
+    });
   function payByCard() {
     if (!verified || !card || busy || !online) return;
     refresh(async (id, signal) => {
@@ -201,19 +217,9 @@ function PremiumPurchase({
         onRecoverCheckout={() => start(true)}
         onRefreshMembership={() =>
           paymentState === 'pending'
-            ? refresh(async (id, signal) => {
-                try {
-                  await api('payments/' + id + '/verify', signal, {});
-                } catch (cause) {
-                  // If the POST never arrived, re-read the order before enabling Pay.
-                  if (
-                    !(cause instanceof CheckoutError) ||
-                    cause.status !== 409 ||
-                    cause.code !== 'PAYMENT_NOT_STARTED'
-                  )
-                    throw cause;
-                }
-              })
+            ? recoverPayment((id, signal) =>
+                api('payments/' + id + '/verify', signal, {}),
+              )
             : refresh()
         }
       />
@@ -226,7 +232,7 @@ function PremiumPurchase({
           type="button"
           disabled={busy || !online}
           onClick={() =>
-            refresh((id, signal) =>
+            recoverPayment((id, signal) =>
               finishCardPayment(
                 (secret) => bankCheck(publishableKey, secret),
                 id,
