@@ -41,11 +41,51 @@ final class FixtureBookings {
           requestTopic(STATUS),
           requestTopic(CANCEL),
           SETTLEMENT_TOPIC);
+  static final List<String> REPLY_TOPICS =
+      List.of(
+          replyTopic(QUOTE),
+          replyTopic(CREATE),
+          replyTopic(STATUS),
+          replyTopic(CANCEL),
+          OUTCOME_TOPIC);
 
   private record StatusRequest(String originSquadId, String orderId) {}
 
+  /** CP's report of what happened to the money after a decision. */
+  record Settlement(
+      String orderId,
+      String paymentActionId,
+      String action,
+      Integer settlementRevision,
+      Result releaseResult,
+      Result customerRefund) {
+    record Result(String status) {}
+
+    private Result result() {
+      return "RELEASE".equals(action) ? releaseResult : customerRefund;
+    }
+
+    private boolean isUsable() {
+      return orderId != null
+          && paymentActionId != null
+          && settlementRevision != null
+          && result() != null;
+    }
+
+    /** Pending, failed or unknown money is not settled. */
+    boolean isSettled() {
+      return "SUCCEEDED".equals(result().status());
+    }
+  }
+
   // Testing volumes only: every order from the topics' seven days stays in memory.
   private final Map<String, FixtureBooking> orders = new HashMap<>();
+  private final Map<String, Settlement> settlements = new HashMap<>();
+
+  /** The newest report about one payment decision, or null. */
+  Settlement settlement(String paymentActionId) {
+    return settlements.get(paymentActionId);
+  }
 
   private static String requestTopic(String exchange) {
     return "rs.cp.pp." + exchange + ".request";
@@ -63,7 +103,7 @@ final class FixtureBookings {
   /** Returns null for a message without an answer, so CP takes its own timeout path. */
   ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
     if (request.topic().equals(SETTLEMENT_TOPIC)) {
-      LOG.info("Received a settlement report for order {}", request.key());
+      settle(request);
       return null;
     }
     var exchange = request.topic().replace("rs.cp.pp.", "").replace(".request", "");
@@ -108,7 +148,27 @@ final class FixtureBookings {
     if (topic.equals(requestTopic(CREATE))) return create(read(request, Create.class), at);
     if (topic.equals(requestTopic(CANCEL))) return cancel(read(request, Cancel.class), at);
     if (topic.equals(requestTopic(STATUS))) return status(read(request, StatusRequest.class), at);
+    settle(request);
     return null;
+  }
+
+  /** Only a newer revision counts. A report never changes a booking or sends anything. */
+  private void settle(ConsumerRecord<String, byte[]> request) {
+    var report = read(request, Settlement.class);
+    if (report == null || !report.isUsable()) {
+      LOG.warn("Ignored a settlement report that does not match the contract");
+      return;
+    }
+    var known = settlements.get(report.paymentActionId());
+    if (known != null && known.settlementRevision() >= report.settlementRevision()) return;
+    settlements.put(report.paymentActionId(), report);
+    LOG.info(
+        "Recorded {} {} for order {}, revision {}: {}",
+        report.action(),
+        report.paymentActionId(),
+        report.orderId(),
+        report.settlementRevision(),
+        report.isSettled() ? "settled" : "not settled");
   }
 
   /** Returns null when the body is missing, malformed or a JSON null. */

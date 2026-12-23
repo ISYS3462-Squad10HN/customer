@@ -5,145 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.common.header.internals.RecordHeaders;
-import org.apache.kafka.common.record.TimestampType;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /** The Testing stand-in must keep the published booking contract, whatever is lost or repeated. */
-class FixtureBookingsTest {
-  private static final JsonMapper JSON = new JsonMapper();
-  private static final Instant START = Instant.parse("2026-12-23T03:00:00Z");
-  private static final Duration LONG_AFTER = Duration.ofMinutes(5);
-  // Tuesday to Thursday, so the weekend rule does not reduce the stock.
-  private static final LocalDate ARRIVAL = LocalDate.of(2027, 1, 12);
-  private static final LocalDate DEPARTURE = LocalDate.of(2027, 1, 14);
-
-  private final String order = UUID.randomUUID().toString();
-  private final List<ConsumerRecord<String, byte[]>> history = new ArrayList<>();
-  private FixtureBookings bookings = new FixtureBookings();
-  private Instant now = START;
-
-  /** A hotel and one of its rooms as the room list shows them. */
-  private record Choice(String providerId, String roomId, int price) {}
-
-  private static Choice room(String market, String hotel) {
-    var provider =
-        FixtureDiscoveryApplication.providers(FixtureMarkets.get(market), ARRIVAL, DEPARTURE)
-            .stream()
-            .filter(candidate -> candidate.name().endsWith(hotel))
-            .findFirst()
-            .orElseThrow();
-    var room = provider.rooms().getFirst();
-    var listing = FixtureRoomList.project(market, provider.id(), room, true, true);
-    return new Choice(provider.id(), listing.roomId(), room.price());
-  }
-
-  private static final Choice BAY = room("JP-TYO", "Tokyo Bay Hotel");
-
-  private String stay(Choice choice, String tier) {
-    return """
-        "originSquadId":"SQUAD-10","orderId":"%s","providerId":"%s","roomId":"%s",
-        "checkInDate":"%s","checkOutDate":"%s","roomQuantity":1,"adults":2,"children":0,
-        "membershipTier":%s"""
-        .formatted(order, choice.providerId(), choice.roomId(), ARRIVAL, DEPARTURE, tier);
-  }
-
-  private String stay(Choice choice) {
-    return stay(choice, "\"STANDARD\"");
-  }
-
-  private static String payment(JsonNode quote) {
-    return payment(quote.path("amountMinor").asLong(), quote.path("currency").asString(), START);
-  }
-
-  private static String payment(long amount, String currency, Instant capturedAt) {
-    return """
-        "payment":{"paymentId":"pay-1","status":"CAPTURED","amountMinor":%d,"currency":"%s",
-        "providerReference":"pi_1","capturedAt":"%s"}"""
-        .formatted(amount, currency, capturedAt);
-  }
-
-  private String create(Choice choice, JsonNode quote, String payment) {
-    return "{%s,\"quoteId\":\"%s\",\"customerId\":\"cus-1\",%s}"
-        .formatted(stay(choice), quote.path("quoteId").asString(), payment);
-  }
-
-  private String cancel(String bookingId, String customer, String payment) {
-    return """
-        {"originSquadId":"SQUAD-10","orderId":"%s","bookingId":%s,"customerId":"%s",
-        "cancelledBy":"CUSTOMER","reason":null%s}"""
-        .formatted(
-            order,
-            bookingId == null ? "null" : "\"" + bookingId + "\"",
-            customer,
-            payment == null ? "" : "," + payment);
-  }
-
-  private String statusRequest() {
-    return "{\"originSquadId\":\"SQUAD-10\",\"orderId\":\"%s\"}".formatted(order);
-  }
-
-  private ConsumerRecord<String, byte[]> request(String exchange, String body) {
-    var headers = new RecordHeaders();
-    headers.add("correlationId", UUID.randomUUID().toString().getBytes(UTF_8));
-    headers.add("replyTo", ("rs.pp.cp." + exchange + ".reply").getBytes(UTF_8));
-    var record =
-        new ConsumerRecord<>(
-            "rs.cp.pp." + exchange + ".request",
-            0,
-            history.size(),
-            now.toEpochMilli(),
-            TimestampType.CREATE_TIME,
-            0,
-            0,
-            order,
-            body.getBytes(UTF_8),
-            headers,
-            Optional.empty());
-    history.add(record);
-    return record;
-  }
-
-  private JsonNode ask(String exchange, String body) {
-    return json(bookings.answer(request(exchange, body)));
-  }
-
-  private static JsonNode json(ProducerRecord<String, byte[]> message) {
-    return JSON.readTree(message.value());
-  }
-
-  private JsonNode status() {
-    return ask("booking-status", statusRequest());
-  }
-
-  private List<JsonNode> outcomes() {
-    return bookings.due(now).stream().map(FixtureBookingsTest::json).toList();
-  }
-
-  private JsonNode book(Choice choice) {
-    var quote = ask("booking-quote", "{" + stay(choice) + "}");
-    return ask("booking-create", create(choice, quote, payment(quote)));
-  }
-
-  private void later(Duration time) {
-    now = now.plus(time);
-  }
-
-  /** A deployment restarts the stand-in, which then only has the topics to learn from. */
-  private void restart(List<ConsumerRecord<String, byte[]>> messages) {
-    bookings = new FixtureBookings();
-    messages.forEach(bookings::remember);
-  }
-
+class FixtureBookingsTest extends FixtureBookingScenario {
   @Test
   void quoteUsesTheListedPriceAndTheContractEnvelope() {
     var request = request("booking-quote", "{" + stay(BAY) + "}");
@@ -456,12 +325,95 @@ class FixtureBookingsTest {
   }
 
   @Test
-  void aSettlementReportNeedsNoAnswer() {
+  void aCancellationSentBeforeTheDecisionWinsEvenIfItArrivesAfter() {
+    var bookingId = book(BAY).path("bookingId").asString();
+    later(Duration.ofMillis(14_900));
+    var cancellation = request("booking-cancel", cancel(bookingId, "cus-1", null));
+    later(Duration.ofMillis(1_100));
+    assertThat(outcomes()).as("a message may still be on its way").isEmpty();
+    assertThat(json(bookings.answer(cancellation)).path("decision").asString())
+        .isEqualTo("ACCEPTED");
+    later(LONG_AFTER);
+    assertThat(outcomes())
+        .extracting(outcome -> outcome.path("bookingStatus").asString())
+        .containsExactly("CANCELLED_BY_CUSTOMER");
+  }
+
+  @Test
+  void aCancellationSentJustAfterTheDecisionFollowsIt() {
+    var expected =
+        Map.of(
+            room("JP-TYO", "Tokyo Bay Hotel"), List.of("CONFIRMED", "CANCELLED_BY_CUSTOMER"),
+            room("JP-TYO", "Nami Hostel"), List.of("REJECTED"),
+            room("JP-TYO", "Tsubaki Villa"), List.of("CONFIRMED", "CANCELLED_BY_CUSTOMER"));
+    expected.forEach((hotel, decisions) -> assertCancelledAt(hotel, 16, decisions));
+    assertCancelledAt(
+        room("JP-TYO", "Tsubaki Villa"), 46, List.of("CONFIRMED", "CANCELLED_BY_PROVIDER"));
+  }
+
+  private void assertCancelledAt(Choice hotel, int seconds, List<String> decisions) {
+    bookings = new FixtureBookings();
+    now = START;
+    var bookingId = book(hotel).path("bookingId").asString();
+    later(Duration.ofSeconds(seconds));
+    var sent = new ArrayList<>(outcomes());
+    var reply = ask("booking-cancel", cancel(bookingId, "cus-1", null));
+    boolean accepted = decisions.getLast().equals("CANCELLED_BY_CUSTOMER");
+    assertThat(reply.path("decision").asString()).isEqualTo(accepted ? "ACCEPTED" : "REJECTED");
+    later(LONG_AFTER);
+    sent.addAll(outcomes());
+    assertThat(sent)
+        .extracting(outcome -> outcome.path("bookingStatus").asString())
+        .containsExactlyElementsOf(decisions);
+    assertThat(sent)
+        .extracting(outcome -> outcome.path("revision").asInt())
+        .doesNotHaveDuplicates();
+  }
+
+  @Test
+  void aSettlementResultIsRecordedOnceAndChangesNoBooking() {
     book(BAY);
-    var report =
-        new ConsumerRecord<>(
-            "rs.cp.pp.payment-settlement", 0, 0, order, "{\"orderId\":\"x\"}".getBytes(UTF_8));
-    assertThat(bookings.answer(report)).isNull();
+    later(LONG_AFTER);
+    var actionId = outcomes().getFirst().path("paymentDecision").path("paymentActionId").asString();
+    var before = status();
+
+    report(settlement(actionId, 2, "PENDING"));
+    assertThat(bookings.settlement(actionId).isSettled()).as("not settled yet").isFalse();
+    report(settlement(actionId, 3, "SUCCEEDED"));
+    var recorded = bookings.settlement(actionId);
+    assertThat(recorded.isSettled()).isTrue();
+    report(settlement(actionId, 3, "SUCCEEDED"));
+    report(settlement(actionId, 2, "PENDING"));
+    assertThat(bookings.settlement(actionId)).as("repeated or late").isSameAs(recorded);
+
+    restart(List.copyOf(history));
+    assertThat(bookings.settlement(actionId)).isEqualTo(recorded);
+    assertThat(outcomes()).as("only the decision itself is repeated").hasSize(1);
+    report(settlement(actionId, 3, "SUCCEEDED"));
+    assertThat(outcomes()).isEmpty();
+    assertThat(status()).isEqualTo(before);
+  }
+
+  @Test
+  void aSettlementOutsideTheContractIsNotRecorded() {
+    report("not json");
+    report("{\"orderId\":\"x\"}");
+    report(settlement("action-1", 1, "UNKNOWN").replace("releaseResult", "other"));
+    assertThat(bookings.settlement("action-1")).isNull();
+    report(settlement("action-1", 1, "UNKNOWN"));
+    assertThat(bookings.settlement("action-1").isSettled()).isFalse();
+  }
+
+  private void report(String body) {
+    assertThat(bookings.answer(request("payment-settlement", body))).isNull();
+  }
+
+  private String settlement(String actionId, int revision, String result) {
+    return """
+        {"originSquadId":"SQUAD-10","orderId":"%s","bookingId":"b","paymentActionId":"%s",
+        "action":"RELEASE","amountMinor":1,"currency":"USD","settlementRevision":%d,
+        "releaseResult":{"status":"%s"}}"""
+        .formatted(order, actionId, revision, result);
   }
 
   private JsonNode assertStatus(String bookingStatus, int revision) {

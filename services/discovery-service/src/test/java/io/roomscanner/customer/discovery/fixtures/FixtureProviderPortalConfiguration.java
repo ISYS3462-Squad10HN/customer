@@ -8,6 +8,7 @@ import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.config.SaslConfigs;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -85,6 +86,8 @@ class FixtureProviderPortalConfiguration {
     // Old messages may expire while they are being read again.
     consumer.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
     var producer = withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), password);
+    // A missing topic is reported after ten seconds instead of a minute.
+    producer.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 10_000);
     return new FixtureBookingLink(
         () -> new KafkaConsumer<>(consumer, new StringDeserializer(), new ByteArrayDeserializer()),
         new KafkaProducer<>(producer, new StringSerializer(), new ByteArraySerializer()),

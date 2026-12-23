@@ -93,10 +93,13 @@ final class FixtureBookingLink implements SmartLifecycle {
       consumer.poll(POLL).forEach(bookings::remember);
       if (Thread.currentThread().isInterrupted()) return;
     }
+    FixtureBookings.REPLY_TOPICS.forEach(producer::partitionsFor);
     LOG.info("The booking stand-in is ready");
     while (!Thread.currentThread().isInterrupted()) {
+      // Taken before reading, so a slow send cannot announce a decision ahead of a cancellation.
+      var readUpTo = clock.instant();
       inTimeOrder(consumer).map(bookings::answer).forEach(this::send);
-      bookings.due(clock.instant()).forEach(this::send);
+      bookings.due(readUpTo).forEach(this::send);
     }
   }
 

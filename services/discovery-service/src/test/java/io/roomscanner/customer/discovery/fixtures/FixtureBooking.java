@@ -119,6 +119,7 @@ final class FixtureBooking {
   private final String orderId;
   private final List<Received<Cancel>> cancels = new ArrayList<>();
   private Received<FixtureQuote.Request> quote;
+  private FixtureQuote price;
   private Received<Create> create;
   private int sentRevision = 1;
 
@@ -140,12 +141,14 @@ final class FixtureBooking {
   }
 
   Hotel hotel() {
-    return price().hotel();
+    return price.hotel();
   }
 
   FixtureQuote quote(FixtureQuote.Request request, Instant at) {
-    quote = Received.earliest(quote, request, at);
-    return price();
+    var earliest = Received.earliest(quote, request, at);
+    if (earliest != quote) price = FixtureQuote.price(earliest.request(), earliest.at());
+    quote = earliest;
+    return price;
   }
 
   /** The answer to a create never changes. Later decisions reach CP as outcomes. */
@@ -197,10 +200,6 @@ final class FixtureBooking {
             .toList();
     sentRevision = Math.max(sentRevision, current.revision());
     return unsent;
-  }
-
-  private FixtureQuote price() {
-    return FixtureQuote.price(quote.request(), quote.at());
   }
 
   private boolean isAuthorised(Cancel cancel) {
@@ -262,7 +261,7 @@ final class FixtureBooking {
 
   private String mismatch() {
     if (quote == null) return "ERR_QUOTE_EXPIRED";
-    var terms = price().terms();
+    var terms = price.terms();
     var request = create.request();
     var payment = request.payment();
     if (terms == null
