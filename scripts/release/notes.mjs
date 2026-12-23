@@ -556,7 +556,7 @@ export function changelog({ repo, cwd, api }) {
     + 'newest tag first, and each list starts at that component\'s first tag. A pull request that changed several '
     + 'components appears under each of them. The group names follow the release pages and the layout follows '
     + '[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Tags have the form `component/vX.Y.Z`. '
-    + 'Regenerate this file with `node scripts/release/notes.mjs changelog > CHANGELOG.md` after publishing a release.',
+    + 'Regenerate this file with `node scripts/release/refresh-changelog.mjs --write` after publishing a release. Verify without writing using `node scripts/release/refresh-changelog.mjs --check`.',
   ];
   for (const component of components) {
     const tags = localTags(component, cwd).sort(newestFirst(component));

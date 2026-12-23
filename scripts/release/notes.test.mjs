@@ -901,7 +901,7 @@ test('the changelog groups each component with its newest tag first', (t) => {
   assert.ok(text.startsWith('# Changelog\n\nAll notable changes to each Customer Portal component are listed here. Each component has its own section, '
     + 'newest tag first, and each list starts at that component\'s first tag. A pull request that changed several components appears under each of them. '
     + 'The group names follow the release pages and the layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). '
-    + 'Tags have the form `component/vX.Y.Z`. Regenerate this file with `node scripts/release/notes.mjs changelog > CHANGELOG.md` after publishing a release.'));
+    + 'Tags have the form `component/vX.Y.Z`. Regenerate this file with `node scripts/release/refresh-changelog.mjs --write` after publishing a release. Verify without writing using `node scripts/release/refresh-changelog.mjs --check`.'));
   assert.match(text, /\n\n## event-service\n\n### \[event-service\/v0\.0\.1\]\(https:\/\/github\.com\/example\/customer\/commits\/event-service\/v0\.0\.1\) - \d{4}-\d{2}-\d{2}\n\nFirst tagged release of this component\./);
   assert.match(text, /\n\n## web\n\n### \[web\/v0\.0\.2\]\(https:\/\/github\.com\/example\/customer\/compare\/web\/v0\.0\.1\.\.\.web\/v0\.0\.2\) - 2026-12-21\n\n1 pull request changed this component since \[web\/v0\.0\.1\.\.\.web\/v0\.0\.2\]\([^)]*\)\.\n\n#### Added\n- add favourites \(\[#10\]\(https:\/\/github\.com\/example\/customer\/pull\/10\)\)\n\n### \[web\/v0\.0\.1\]\(https:\/\/github\.com\/example\/customer\/commits\/web\/v0\.0\.1\) - 2026-12-19\n\nFirst tagged release of this component\./);
   assert.equal(text.match(/^## /gm).length, 2);
