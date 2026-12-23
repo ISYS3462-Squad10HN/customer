@@ -37,15 +37,17 @@ Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the
 | `nginxinc/nginx-unprivileged:1.31-alpine` | `sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` |
 | `node:26.15.1-bookworm-slim` | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 
-These are the first pins. Before them the files used the same tags without a digest, so no earlier digest was recorded.
+These are the first pins. Before them the files used the same tags without a digest, so no earlier digest was recorded. The digests above are the first rollback point.
+
+Trivy 0.76.2 found no high or critical vulnerability with a fix in five images built from these pins: the web and service registry images from both the CI and local files, and the Discovery fixture. The web images were built without a cache.
 
 To update a base:
 
 1. Read the current digest with `docker buildx imagetools inspect IMAGE:TAG --format '{{.Manifest.Digest}}'`. Check that the index still lists `linux/amd64` and `linux/arm64`.
 2. Replace the digest in every Dockerfile that uses the tag and in the table above, in one PR. The weekly Dependabot check covers `/infra/docker`. Review a PR from it the same way and update the table on its branch.
-3. Run `node --test scripts/ci/base-images.test.mjs`. Component CI then rebuilds and scans the affected images. [Local Docker smoke](../../.github/workflows/local-docker-smoke.yml) builds the `*.local.Dockerfile` files when they change, but does not scan them.
+3. Run `node --test scripts/ci/base-images.test.mjs`. Component CI rebuilds and scans the images that use the `eclipse-temurin` and `nginx-unprivileged` bases. The `maven` and `node` bases are only in the local and fixture files. [Local Docker smoke](../../.github/workflows/local-docker-smoke.yml) builds the `*.local.Dockerfile` files when they change, without a scan. No PR check builds the fixture file, so run `docker build -f infra/docker/discovery.fixture.Dockerfile --target testing .` before merging a new `maven` or `eclipse-temurin` digest.
 
-To revert, restore the previous digest from the Git history of this table in a new PR and let CI scan it again. A revert can bring back a fixed vulnerability, so read the scan before merging. A running guest keeps its published image digest and is not affected by either change.
+To revert, restore the previous digest from the Git history of this table in a new PR and repeat steps 2 and 3. A revert can bring back a fixed vulnerability, so scan the image before merging. A running guest keeps its published image digest and is not affected by either change.
 
 A pinned base does not make the whole image reproducible. The web images still run `apk upgrade` during the build. A local Docker cache can keep an old result of that step for as long as the digest stays the same, so build the web image with `--no-cache` before a local scan. Hosted runners start without that cache.
 
