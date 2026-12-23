@@ -353,6 +353,7 @@ export function github(repository, call = request) {
       return files.get(number);
     },
     release: tag => publishedRelease(allReleases(), tag),
+    releaseById: id => get(`repos/${repository}/releases/${id}`),
     releaseFor: tag => allReleases().find(item => item.tag_name === tag) || null,
     tagNames() {
       tagNames ??= pages(`repos/${repository}/tags`, page => page.map(tag => tag.name));
@@ -528,7 +529,17 @@ export function document({ repo, component, version, tag, options = {}, cwd, api
   if (!Buffer.isBuffer(existing) || !bytes.equals(existing)) {
     throw new Error('Published component-release.json does not match the verified input bytes; release page left unchanged.');
   }
-  if (body !== original) api.editRelease(release.id, body);
+  if (body !== original) {
+    // Narrow the race with a fresh read; GitHub does not guarantee an atomic compare-and-swap
+    // for release body edits. Exclude asset metadata, which the upload may have changed.
+    const fresh = api.releaseById(release.id);
+    const unchanged = ['id', 'tag_name', 'draft', 'prerelease', 'published_at', 'target_commitish', 'name', 'immutable', 'body']
+      .every(field => fresh?.[field] === release[field]);
+    if (!unchanged) {
+      throw new Error('Release changed while the asset was verified; body left unchanged. Re-run to preserve the latest page.');
+    }
+    api.editRelease(release.id, body);
+  }
   return body === original
     ? `Release page already current: ${release.html_url}`
     : `Release page updated: ${release.html_url}`;

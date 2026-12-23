@@ -507,6 +507,9 @@ function fakeApi(overrides = {}, commit = '') {
       closedPulls: () => pulls('a'.repeat(40), 'b'.repeat(40)),
       pullFiles: number => files[number],
       release: tag => publishedRelease(releases[tag] ? [{ ...releases[tag], tag_name: tag }] : [], tag),
+      releaseById: id => Object.entries(releases)
+        .map(([tag, release]) => ({ ...release, tag_name: tag }))
+        .find(release => release.id === id),
       releaseFor: tag => releases[tag] || null,
       tagNames: () => [],
       editRelease: (id, body) => calls.edits.push({ id, body }),
@@ -677,6 +680,59 @@ test('document never edits the body after a conflicting, failed or unverifiable 
   retry.releases[context.tag].body = retry.calls.edits[0].body;
   assert.match(document({ ...context, api: retry.api }), /already current/);
   assert.equal(retry.calls.edits.length, 1);
+});
+
+test('document re-reads the exact release after asset verification and guards concurrent edits', (t) => {
+  const repo = clone(t);
+  const record = recordFor(repo, repo.second);
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work, options: { record, run: '1' } };
+  const prose = 'Concurrent handwritten notes.';
+  for (const change of [{ body: prose }, { draft: true }, { tag_name: 'web/v0.0.3' }, { id: 8 }]) {
+    const { api, calls, releases } = fakeApi({}, repo.second);
+    const upload = api.upload;
+    let assetVerified = false;
+    const releaseRecord = api.releaseRecord;
+    api.releaseRecord = id => {
+      const bytes = releaseRecord(id);
+      assetVerified = !!bytes;
+      return bytes;
+    };
+    api.upload = (tag, bytes) => {
+      upload(tag, bytes);
+      Object.assign(releases[tag], change);
+    };
+    const releaseById = api.releaseById;
+    api.releaseById = id => {
+      assert.equal(id, 7);
+      assert.ok(assetVerified);
+      const fresh = releaseById(id);
+      return fresh && { ...fresh, ...change };
+    };
+    assert.throws(() => document({ ...context, api }), /Release changed .* body left unchanged/);
+    assert.equal(calls.uploads.length, 1);
+    assert.deepEqual(calls.edits, []);
+  }
+});
+
+test('document reruns after an ambiguous committed upload without overwriting the asset', (t) => {
+  const repo = clone(t);
+  const record = recordFor(repo, repo.second);
+  const context = { repo: REPO, component: 'web', version: 'v0.0.2', tag: 'web/v0.0.2', cwd: repo.work, options: { record, run: '1' } };
+  const { api, calls, releases } = fakeApi({}, repo.second);
+  const upload = api.upload;
+  api.upload = (tag, bytes) => {
+    upload(tag, bytes);
+    throw new Error('Connection lost after upload');
+  };
+  assert.throws(() => document({ ...context, api }), /Connection lost/);
+  assert.equal(calls.uploads.length, 1);
+  assert.deepEqual(calls.edits, []);
+  releases[context.tag].body = 'Retry must preserve this newer prose.\n';
+  api.upload = () => assert.fail('An identical stored asset must never be uploaded or overwritten');
+  assert.match(document({ ...context, api }), /Release page updated/);
+  assert.equal(calls.uploads.length, 1);
+  assert.equal(calls.edits.length, 1);
+  assert.match(calls.edits[0].body, /Retry must preserve this newer prose/);
 });
 
 test('the release page is updated only after a successful run with an attestation', (t) => {
