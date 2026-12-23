@@ -2,6 +2,32 @@
 
 GitHub-hosted CI publishes component images to GHCR. An operator on the private VM network verifies and pulls each approved digest. Use the [five-VM layout](../../infra/five-vm-layout.md) for workload placement. Keep guest addresses, credentials, backups and full deployment logs in the private environment.
 
+## Choose the version
+
+The Git tag `COMPONENT/vX.Y.Z` is the only source of a component's release version. The release scripts and workflows do not take it from `apps/web/package.json` or a Maven `pom.xml`, so those fields can stay behind the tag. Each component moves on its own. Raise only the component you release, by one step from its highest stable tag.
+
+| Change since the last tag | From 1.0.0 onwards | Before 1.0.0 |
+|---|---|---|
+| Fix, dependency update or internal change that keeps behaviour compatible | Patch: `web/v1.4.2` to `web/v1.4.3` | Patch: `commerce-service/v0.0.4` to `commerce-service/v0.0.5` |
+| New compatible behaviour, such as an optional field or a new page | Minor: `web/v1.4.3` to `web/v1.5.0` | Minor: `api-gateway/v0.0.3` to `api-gateway/v0.1.0` |
+| Change that breaks a consumer, stored data or a configuration name | Major: `web/v1.5.0` to `web/v2.0.0` | Minor: `api-gateway/v0.1.0` to `api-gateway/v0.2.0` |
+
+A `v0` release makes no compatibility promise, so a breaking change there raises the minor number and still needs a rollout note. Move a component to `v1.0.0` when its owner is ready to keep its interface stable. Reset the lower numbers to zero after a minor or major step. Never move a tag or reuse its number for another commit, even if its release failed. Running `draft` again for the same tag and commit is fine when it stopped before it created the release. The highest group on the generated page is a prompt for the step, and the owner still decides: Breaking changes suggests major, or minor before 1.0.0. Added suggests minor, and the rest suggest patch.
+
+You do not type the previous tag. The script takes the highest well-formed lower tag of the same component and compares the numbers, so `v0.0.10` follows `v0.0.9`. For `changes` only, `--base COMPONENT/vX.Y.Z` names another tag of the same component when the page must cover a wider range. That tag must be an ancestor of the release tag. `draft` ignores `--base`.
+
+`draft --dry-run` checks the version and the source without creating a tag. These results come from main at `66c6b60` on 23 December 2026:
+
+| Command after `node scripts/release/notes.mjs draft --dry-run` | Result |
+|---|---|
+| `--tag commerce-service/v0.0.5 --sha 66c6b60…` | Accepted. The preview starts from `commerce-service/v0.0.4`. |
+| `--tag api-gateway/v0.0.0 --sha 66c6b60…` | Refused: `The version must advance from api-gateway/v0.0.3.` |
+| `--tag commerce-service/v0.0.3 --sha 66c6b60…` | Refused: `commerce-service/v0.0.3 already points at another commit.` |
+| `--tag commerce-service/v0.0.5` with the commit of `v0.0.2` | Refused: `The release commit must be at or after commerce-service/v0.0.4 on the same history.` |
+| `--tag commerce-service/v0.0.5-rc.1 --sha 66c6b60…` | Refused: `Expected a release tag of the form component/vX.Y.Z` |
+
+`--sha` needs the full 40-character commit. The script checks that a version advances. It does not check that the size of the step matches the change, so the reviewer of the release confirms that.
+
 ## Publish
 
 Run the steps from a clone whose `origin` is this repository, with the GitHub CLI signed in and the tags fetched with `git fetch origin --tags`. `node scripts/release/notes.mjs --help` lists the commands and options.
