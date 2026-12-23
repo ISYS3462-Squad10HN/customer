@@ -1,0 +1,15 @@
+[Unit]
+Description=Keep the current and previous successful RoomScanner Testing releases
+After=docker.service
+
+[Service]
+Type=oneshot
+User=roomscanner-deploy
+Group=roomscanner-deploy
+SupplementaryGroups=docker
+ExecStart=/usr/local/sbin/roomscanner-apply-testing --retain apply
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/roomscanner-testing
