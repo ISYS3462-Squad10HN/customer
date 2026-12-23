@@ -82,6 +82,7 @@ class SmtpAccountMailTest {
   }
 
   private static final String TOKEN = "B." + "x".repeat(43);
+  private static final String CLIENT = "mailer.example.test";
   private static final String FROM = "accounts@example.test";
   private static final String TO = "guest@example.test";
   private static final String ORIGIN = "https://portal.example.test";
@@ -130,18 +131,18 @@ class SmtpAccountMailTest {
         }) {
       assertThrows(
           IllegalArgumentException.class,
-          () -> SmtpAccountMail.create("localhost", 587, FROM, origin, null, null));
+          () -> SmtpAccountMail.create("localhost", 587, CLIENT, FROM, origin, null, null));
     }
     assertThrows(
         IllegalArgumentException.class,
-        () -> SmtpAccountMail.create("localhost", 587, FROM, ORIGIN, "user", null));
+        () -> SmtpAccountMail.create("localhost", 587, CLIENT, FROM, ORIGIN, "user", null));
     assertThrows(
         IllegalArgumentException.class,
-        () -> SmtpAccountMail.create("localhost", 587, "bad", ORIGIN, null, null));
+        () -> SmtpAccountMail.create("localhost", 587, CLIENT, "bad", ORIGIN, null, null));
     assertThrows(
         IllegalArgumentException.class,
-        () -> SmtpAccountMail.create("", 587, FROM, ORIGIN, null, null));
-    var mail = SmtpAccountMail.create("localhost", 587, FROM, ORIGIN, null, null);
+        () -> SmtpAccountMail.create("", 587, CLIENT, FROM, ORIGIN, null, null));
+    var mail = SmtpAccountMail.create("localhost", 587, CLIENT, FROM, ORIGIN, null, null);
     for (String recipient :
         new String[] {
           TO + ",other@example.test",
@@ -162,6 +163,49 @@ class SmtpAccountMailTest {
 
   private static String exercise(
       MailPurpose purpose, String host, boolean advertiseTls, boolean accepted) throws Exception {
+    return exercise(purpose, host, advertiseTls, accepted, ORIGIN);
+  }
+
+  @Test
+  void portalAddressesOnlyAffectTheLink() throws Exception {
+    for (String origin :
+        new String[] {"https://127.0.0.1:8443", "https://[::1]", "https://localhost"}) {
+      String raw = exercise(MailPurpose.ACTIVATION, "localhost", true, true, origin);
+      var message =
+          new MimeMessage(
+              Session.getInstance(new Properties()),
+              new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII)));
+      assertTrue(message.getContent().toString().contains(origin + "/activate#token=" + TOKEN));
+      assertTrue(message.getMessageID().endsWith("@example.test>"));
+    }
+  }
+
+  @Test
+  void requiresAnIndependentClientHostname() {
+    for (String invalid :
+        new String[] {
+          null,
+          "",
+          "localhost",
+          "127.0.0.1",
+          "[::1]",
+          "::1",
+          "a..test",
+          "-x.test",
+          "x-.test",
+          "x.test\r\nQUIT",
+          "a".repeat(64) + ".test",
+          "x.test:587"
+        }) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> SmtpAccountMail.create("localhost", 587, invalid, FROM, ORIGIN, null, null));
+    }
+  }
+
+  private static String exercise(
+      MailPurpose purpose, String host, boolean advertiseTls, boolean accepted, String origin)
+      throws Exception {
     var previous = SSLContext.getDefault();
     try (var server = new ServerSocket(0, 1, InetAddress.getByName(host));
         var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -170,7 +214,8 @@ class SmtpAccountMailTest {
       var result =
           executor.submit(() -> receive(server, advertiseTls, accepted, host.equals("localhost")));
       var sender =
-          SmtpAccountMail.create(host, server.getLocalPort(), FROM, ORIGIN + "/", null, null);
+          SmtpAccountMail.create(
+              host, server.getLocalPort(), CLIENT, FROM, origin + "/", null, null);
       boolean sent = sender.send(purpose, TO, TOKEN);
       String raw = result.get();
       assertEquals(accepted, sent);
@@ -197,7 +242,7 @@ class SmtpAccountMailTest {
       var in = reader(socket);
       var out = writer(socket);
       out.println("220 localhost");
-      assertEquals("EHLO portal.example.test", in.readLine());
+      assertEquals("EHLO " + CLIENT, in.readLine());
       if (!advertiseTls) {
         out.println("250 localhost");
         String next = in.readLine();
@@ -217,13 +262,14 @@ class SmtpAccountMailTest {
         secure.startHandshake();
         in = reader(secure);
         out = writer(secure);
+        if (matchingHost) {
+          assertEquals("EHLO " + CLIENT, in.readLine());
+          out.println("250 localhost");
+        }
         StringBuilder body = new StringBuilder();
         for (String line; (line = in.readLine()) != null; ) {
           if (!matchingHost) fail("Client continued after hostname mismatch");
-          if (line.startsWith("EHLO")) {
-            assertEquals("EHLO portal.example.test", line);
-            out.println("250 localhost");
-          } else if (line.equals("QUIT")) {
+          if (line.equals("QUIT")) {
             out.println("221 bye");
             break;
           } else if (line.equals("DATA")) {

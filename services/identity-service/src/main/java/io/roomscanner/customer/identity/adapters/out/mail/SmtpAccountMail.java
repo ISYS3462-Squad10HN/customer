@@ -22,9 +22,16 @@ public final class SmtpAccountMail implements AccountMail {
   private final String password;
 
   public static SmtpAccountMail create(
-      String host, int port, String from, String origin, String username, String password) {
+      String host,
+      int port,
+      String clientHostname,
+      String from,
+      String origin,
+      String username,
+      String password) {
     if (host == null
         || host.isBlank()
+        || !validClientHostname(clientHostname)
         || port < 1
         || port > 65535
         || (username == null) != (password == null)
@@ -33,6 +40,7 @@ public final class SmtpAccountMail implements AccountMail {
     }
     Properties settings = new Properties();
     settings.setProperty("mail.smtp.host", host);
+    settings.setProperty("mail.smtp.localhost", clientHostname);
     settings.setProperty("mail.smtp.port", Integer.toString(port));
     settings.setProperty("mail.smtp.auth", Boolean.toString(username != null));
     settings.setProperty("mail.smtp.starttls.enable", "true");
@@ -62,13 +70,22 @@ public final class SmtpAccountMail implements AccountMail {
         throw new IllegalArgumentException();
       }
       this.origin = "https://" + uri.getRawAuthority();
-      // Avoid local hostname lookups for Message-ID and EHLO on hosts without reverse DNS.
+      // Use the sender for Message-ID without resolving the machine hostname.
       settings.setProperty("mail.from", this.from.getAddress());
-      settings.setProperty("mail.smtp.localhost", uri.getHost());
     } catch (MessagingException | RuntimeException invalid) {
       throw new IllegalArgumentException("Invalid account sender or portal origin");
     }
     this.session = Session.getInstance(settings);
+  }
+
+  private static boolean validClientHostname(String name) {
+    if (name == null || name.length() > 253) return false;
+    String[] labels = name.split("\\.", -1);
+    if (labels.length < 2 || !labels[labels.length - 1].matches(".*[A-Za-z].*")) return false;
+    for (String label : labels) {
+      if (!label.matches("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")) return false;
+    }
+    return true;
   }
 
   private static InternetAddress mailbox(String value) throws MessagingException {
