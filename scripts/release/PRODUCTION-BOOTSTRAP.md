@@ -1,5 +1,7 @@
 # First Production bootstrap and verified release gate
 
+This applies to a guest that is updated by hand with `deploy.sh`. On a guest with the [automatic production controller](../../infra/production-cd/README.md), a published stable release is the approval, and the approval file and smoke script below are not used.
+
 This supersedes the first-bootstrap patch without smoke. It builds on the existing runbook in production-first-bootstrap.md, including exact reviewed coherent revision, one canary, no automatic timer, and no fabricated prior release.
 
 Every Production approval (bootstrap or normal upgrade) also requires "smoke": {"scope":"REVIEWED-SCOPE-ID","sha256":"<sha256 of guest-local release-smoke>"}. Review the actual script and environment access separately. Install as the deploy operator's mode-0500/0700 regular executable at $ROOMSCANNER_DEPLOY_ROOT/production-probes/release-smoke (directory mode 0700). No symlinks. Missing/wrong SHA refuses before Compose apply and is checked again at execution. Set ROOMSCANNER_REQUIRE_PRODUCTION_APPROVAL=1 in the production launcher.

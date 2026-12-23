@@ -57,6 +57,10 @@ A failed page run does not change the published image or the release run, and it
 | The hourly API limit | Text unchanged, the verified file may already be attached | Run the workflow again after the reset time. |
 | Any other network or GitHub error | Usually unchanged. The verified file may be attached, and the text may be updated if only the reply was lost. | Check the page, then run the workflow again. |
 
+## Automatic production delivery
+
+Once [the production controller](../../infra/production-cd/README.md) is enabled, publishing a stable release deploys it to production without a separate approval. Review the notes and the commit before you publish. The rollout below is the manual path for a guest without that controller. Do not use both on one guest: `deploy.sh` looks for the registry image digest, and the controller loads the same build from its release run under a local tag.
+
 ## Roll out on a private guest
 
 Install Docker Engine 28.1 or newer with Compose 2.36 or newer, Git, Bash, jq, flock and the GitHub CLI on an x86-64 Linux guest. Provision the deployment root from a trusted clone of reviewed main. Fetch `origin/main` before verifying a new release so the operator can check ancestry locally. Use a dedicated operator with local Docker access, which grants control of the guest. Keep the guest isolated from the host management plane, home LAN and NAS shares. Allow egress to GHCR, the GitHub attestation service and the approved base image registries, or stage the pinned dependency images locally. If authentication is required, use read-only registry and GitHub credentials stored on the guest.
