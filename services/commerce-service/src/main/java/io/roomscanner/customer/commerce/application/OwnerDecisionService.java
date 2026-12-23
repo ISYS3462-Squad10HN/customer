@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
  * Applies what the Provider Portal decided about a paid order, known by the order ID it was sent.
  */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class OwnerDecisionService {
   private final JdbcTemplate jdbc;
   private final BookingOutcomeService outcomes;

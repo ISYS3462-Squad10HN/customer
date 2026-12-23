@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-/** The demo controls drive either the local fixture ledger or a Stripe test-mode account. */
+/** A Stripe test-mode account, or the local fixture ledger when the demo runs without a key. */
 public interface DemoPaymentProcessor extends PaymentPort {
   /**
    * A card-form charge. Attempt 1 shares the payment's idempotency key with every other capture; a

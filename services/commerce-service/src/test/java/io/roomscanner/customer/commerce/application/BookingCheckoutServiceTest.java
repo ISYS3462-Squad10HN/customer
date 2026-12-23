@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.env.MockEnvironment;
 
 class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   private static final Instant NOW = Instant.parse("2026-12-14T03:00:00Z");
@@ -122,6 +123,28 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
         "SERVICE_UNAVAILABLE",
         () -> service.quote(customer, SECOND, new QuoteRequest(partner, null, null, false)));
     verifyNoInteractions(payments);
+  }
+
+  @Test
+  void drainAndMissingCardConfigurationRefuseOnlyNewBookingClaims() {
+    var price = service.quote(customer, KEY, request);
+    var card = new CheckoutRequest(stay, null, price.quoteId(), "ctoken_fixture");
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "demo", false);
+    error("CARD_PAYMENTS_OFF", () -> service.checkout(customer, KEY, card));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+    when(payments.cardInputAvailable("pk_test_fixture")).thenReturn(true);
+    org.springframework.test.util.ReflectionTestUtils.setField(
+        service, "publishableKey", "pk_test_fixture");
+    var accepted = service.checkout(customer, KEY, card);
+    var draining = restart(CLOCK);
+    org.springframework.test.util.ReflectionTestUtils.setField(draining, "checkoutEnabled", false);
+    org.springframework.test.util.ReflectionTestUtils.setField(draining, "demo", false);
+    assertThat(draining.checkout(customer, KEY, card)).isEqualTo(accepted);
+    error("SERVICE_UNAVAILABLE", () -> draining.quote(customer, SECOND, request));
+    verify(payments, times(1)).capture(any(), eq("ctoken_fixture"));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isEqualTo(1);
   }
 
   @Test
@@ -665,7 +688,9 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
 
   @Test
   void browserBodyIsValidatedWithoutImplicitCoercion() {
-    var controller = new BookingController(service);
+    var demo = new MockEnvironment();
+    demo.setActiveProfiles("commerce-demo");
+    var controller = new BookingController(service, demo);
     var body =
         new HashMap<String, Object>(
             Map.of(
@@ -706,7 +731,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     var result = controller.checkout(customer, KEY, body);
     assertThat(controller.detail(customer, result.bookingId()).paymentId())
         .isEqualTo(result.paymentId());
-    assertThat(controller.recover(customer, price.quoteId())).isEqualTo(result);
+    assertThat(service.recover(customer, price.quoteId())).isEqualTo(result);
     assertThat(controller.list(customer, "PENDING_AND_ACTIVE", null, 10).items()).isEmpty();
   }
 }

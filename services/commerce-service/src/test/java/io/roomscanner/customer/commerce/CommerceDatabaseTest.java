@@ -46,6 +46,16 @@ public abstract class CommerceDatabaseTest {
 
   @AfterAll
   static void disconnect() {
+    // Isolate Spring contexts using different payment modes from earlier class fixtures.
+    new JdbcTemplate(pool)
+        .execute(
+            "truncate table "
+                + new JdbcTemplate(pool)
+                    .queryForObject(
+                        "select string_agg(quote_ident(tablename), ',') from pg_tables where schemaname='public' and tablename like 'commerce_%' and tablename <> 'commerce_database_identity'",
+                        String.class)
+                + " restart identity cascade");
+    new JdbcTemplate(pool).execute("drop table if exists commerce_database_identity");
     pool.close();
   }
 
@@ -71,7 +81,7 @@ public abstract class CommerceDatabaseTest {
     // This data source always belongs to the ephemeral instance above.
     String tables =
         jdbc.queryForObject(
-            "select string_agg(quote_ident(tablename), ',') from pg_tables where schemaname='public' and tablename like 'commerce_%'",
+            "select string_agg(quote_ident(tablename), ',') from pg_tables where schemaname='public' and tablename like 'commerce_%' and tablename <> 'commerce_database_identity'",
             String.class);
     jdbc.execute("truncate table " + tables + " restart identity cascade");
   }

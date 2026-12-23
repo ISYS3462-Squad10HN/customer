@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Accepts normalized replies only from the trusted local provider adapter. */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingOutcomeService {
   private static final Set<String> TERMINAL =
       Set.of("REJECTED", "CANCELLED_BY_PROVIDER", "CANCELLED_BY_CUSTOMER");

@@ -40,7 +40,7 @@ import reactor.core.publisher.Mono;
 class CommercePaymentRouteTest {
   static final String ACCESS_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
   private static final String GATEWAY_KEY = UUID.randomUUID().toString();
-  private static final UUID CUSTOMER = UUID.fromString("019af234-5100-7000-8d00-00000000000a");
+  static final UUID CUSTOMER = UUID.fromString("019af234-5100-7000-8d00-00000000000a");
   private static HttpServer commerce;
 
   @LocalServerPort int port;
@@ -89,9 +89,10 @@ class CommercePaymentRouteTest {
     when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(0L));
   }
 
-  private HttpResponse<Void> send(String method, String path, String token) throws Exception {
+  HttpResponse<Void> send(String method, String path, String token) throws Exception {
     var request =
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/payments/" + path))
+        HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/payments/").resolve(path))
             .timeout(Duration.ofSeconds(6))
             .header("X-Customer-Id", "019af234-5100-7000-8d00-00000000000b")
             .header("X-Commerce-Gateway", "forged")
