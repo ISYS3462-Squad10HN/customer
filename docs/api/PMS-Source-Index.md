@@ -27,12 +27,12 @@ All four files in our copy are byte-identical to upstream at `feeb30d`.
 
 ## PMS messages
 
-Squad 9 published these messages as one numbered series, [`external-systems`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems), in 31 files numbered 03 to 32. It is the only such series we found, and it probably matches the roughly 30 notes in #202. Squad 9 has not confirmed that, and we have not compared any source attachments. The state is the one written in each file. Many replies are still marked `draft`, so use the contract parts for the rules, not these messages.
+Squad 9 published these messages as one numbered series, [`external-systems`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems), in 31 files numbered 03 to 32. Number 30 has two files, which is why 30 numbers give 31 messages. It is the only such series we found, and it probably matches the roughly 30 notes in #202. Squad 9 has not confirmed that, and we have not compared any source attachments. The state is the one written in each file. Many replies are still marked `draft`, so use the contract parts for the rules, not these messages.
 
 | No. | Subject | State | Result |
 |---|---|---|---|
 | [01](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems/01-pp-kafka-message-catalog.md) | Squad 9's internal Provider Portal Kafka catalogue | approved | Present, but not a message and not a shared contract. Its text says some parts still await approval |
-| 02 | PMS questionnaire for Squad 4, named in 03 as `02-squad-4-pms-questionnaire.md` | unknown | Unavailable: never published in `pms-master` |
+| 02 | PMS questionnaire for Squad 4, named in 03 as `02-squad-4-pms-questionnaire.md` | unknown | Unavailable: not found in the published history we checked |
 | [03](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems/phase-1-squad-4-joins-pms/answers/03-squad-4-answers.md) | Squad 4 answers the PMS questionnaire | not stated | Present |
 | [04](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems/phase-1-squad-4-joins-pms/questions/04-squad-4-questions.md) | To Squad 4: joining the shared PMS | sent | Present |
 | [05](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems/phase-1-squad-4-joins-pms/questions/05-squad-4-questions.md) | To Squad 4: joining the shared PMS | draft | Present: a draft of 04 with Squad 4's reply added |
