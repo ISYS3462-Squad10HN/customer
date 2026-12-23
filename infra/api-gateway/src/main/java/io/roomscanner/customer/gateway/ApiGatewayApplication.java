@@ -73,7 +73,7 @@ public class ApiGatewayApplication {
                             "/api/providers/{providerId}/rooms/{roomId}")
                         .and()
                         .method(HttpMethod.GET),
-                    kafkaExactEnabled ? 9500 : 5000))
+                    5000))
         .build();
   }
 

@@ -9,24 +9,28 @@ target=$2
   exit 2
 }
 
-# Streams the application files as an uncompressed archive, so names and text stay searchable.
+# Copies the application files into one uncompressed archive, so names and text stay searchable.
+archive=$(mktemp)
+container=
+trap 'rm -f "$archive"; [[ -z "$container" ]] || docker rm "$container" >/dev/null' EXIT
 if [[ -d "$target" ]]; then
-  archive() { tar -cf - -C "$target" .; }
+  tar -cf - -C "$target" . > "$archive"
 else
   container=$(docker create "$target")
-  trap 'docker rm "$container" >/dev/null' EXIT
   path=/app
   [[ "$target" != roomscanner/web:* ]] || path=/usr/share/nginx/html
-  archive() { docker cp "$container:$path" -; }
+  docker cp "$container:$path" - > "$archive"
 fi
-files=$(archive | tar -tf - | grep -vc '/$' || true)
+# grep exits 1 when nothing matches. Any other failure must stop the check.
+files=$(tar -tf - < "$archive" | { grep -vc '/$' || [[ $? -eq 1 ]]; })
 [[ "$files" -gt 0 ]] || {
   echo "No application files found in $target" >&2
   exit 2
 }
 
-# A JAR keeps its class names readable. Amakusa exists only in the fixture city list.
-matches=$(archive | grep -acE 'discovery/fixtures/|Amakusa' || true)
+# A JAR keeps its file names readable, but compresses their content. Amakusa exists only in the
+# fixture city list, so it finds that list inside a web bundle.
+matches=$(grep -acE 'discovery/fixtures/|markets\.tsv|branches\.tsv|Amakusa' "$archive" || [[ $? -eq 1 ]])
 found=absent
 [[ "$matches" -eq 0 ]] || found=present
 if [[ "$found" != "$expected" ]]; then

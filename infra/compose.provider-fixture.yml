@@ -1,4 +1,5 @@
-# Testing only. Apply last, after infra/data/provider-fixture.sh has created the topics and login.
+# Testing only. Use after infra/data/provider-fixture.sh has created the topics and login.
+# The Testing VM's deployer ignores this file: copy these settings into its compose.feature.yml.
 # Production must never load this file: a real Provider Portal answers these topics there.
 services:
   api-gateway:

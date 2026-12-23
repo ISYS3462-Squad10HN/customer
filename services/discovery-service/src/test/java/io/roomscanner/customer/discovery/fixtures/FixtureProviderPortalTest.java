@@ -134,6 +134,67 @@ class FixtureProviderPortalTest {
     assertThat(missing.path("rooms").isEmpty()).isTrue();
   }
 
+  @Test
+  void readableButInvalidRequestsKeepTheirModeAndProvider() {
+    assertFailure(
+        body(answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"limit\":0}")), "ERR_INVALID_REQUEST");
+    String provider = FixtureDiscoveryApplication.SPLIT_ID;
+    for (String fields :
+        new String[] {
+          ",\"cityCode\":\"JP-TYO\",\"roomQuantity\":0",
+          ",\"cityCode\":\"JP-TYO\",\"checkInDate\":\"2027-01-15\",\"checkOutDate\":\"2027-01-12\""
+        }) {
+      var rooms =
+          body(answer(ROOMS, ROOMS_REPLY, "{\"providerId\":\"" + provider + "\"" + fields + "}"));
+      assertThat(rooms.path("status").asString()).isEqualTo("FAILURE");
+      assertThat(rooms.path("providerId").asString()).isEqualTo(provider);
+      assertThat(rooms.path("error").path("errorCode").asString()).isEqualTo("ERR_INVALID_REQUEST");
+    }
+  }
+
+  /** The published schema has no cityCode, so such a request covers all of the provider's rooms. */
+  @Test
+  void requestWithoutCityReturnsEveryRoomOfTheProvider() {
+    String provider = FixtureDiscoveryApplication.ELIGIBLE_ID;
+    String stay = ",\"checkInDate\":\"2027-01-12\",\"checkOutDate\":\"2027-01-15\"";
+    var expected = new java.util.HashSet<String>();
+    for (var market : FixtureMarkets.all()) {
+      String city = ",\"cityCode\":\"" + market.code() + "\"";
+      rooms(provider, city + stay)
+          .path("rooms")
+          .forEach(r -> expected.add(r.path("roomId").asString()));
+    }
+
+    var all = rooms(provider, stay);
+
+    assertThat(all.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(all.has("cityCode")).isFalse();
+    assertThat(all.path("rooms").valueStream().map(r -> r.path("roomId").asString()))
+        .doesNotHaveDuplicates()
+        .containsExactlyInAnyOrderElementsOf(expected);
+    for (String room : expected) {
+      var detail = rooms(provider, ",\"roomId\":\"" + room + "\"" + stay);
+      assertThat(detail.path("status").asString()).isEqualTo("SUCCESS");
+      assertThat(detail.path("rooms")).hasSize(1);
+    }
+  }
+
+  private JsonNode rooms(String provider, String fields) {
+    return body(answer(ROOMS, ROOMS_REPLY, "{\"providerId\":\"" + provider + "\"" + fields + "}"));
+  }
+
+  @Test
+  void missingBodyOrHeaderValueNeverEscapesTheListener() {
+    for (String[] exchange : new String[][] {{SEARCH, SEARCH_REPLY}, {ROOMS, ROOMS_REPLY}}) {
+      var record = new ConsumerRecord<String, byte[]>(exchange[0], 0, 0, id, null);
+      record.headers().add("correlationId", id.getBytes(UTF_8));
+      record.headers().add("replyTo", exchange[1].getBytes(UTF_8));
+      assertThat(body(portal.answer(record)).path("status").asString()).isEqualTo("FAILURE");
+      record.headers().remove("replyTo").add("replyTo", null);
+      assertThat(portal.answer(record)).isNull();
+    }
+  }
+
   private void assertFailure(JsonNode page, String code) {
     assertThat(page.path("matchMode").asString()).isEqualTo("EXACT");
     assertThat(page.path("status").asString()).isEqualTo("FAILURE");

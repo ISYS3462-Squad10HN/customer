@@ -9,7 +9,7 @@ const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const script = 'scripts/ci/check-fixture-boundary.sh';
 
-function check(expected, files) {
+function check(expected, files, { target = '.', docker = '' } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'fixture-boundary-'));
   try {
     for (const [name, content] of Object.entries(files)) {
@@ -17,8 +17,8 @@ function check(expected, files) {
       writeFileSync(join(folder, name), content);
     }
     // Run inside the folder so Windows drive letters never reach tar.
-    return spawnSync('bash', ['-s', '--', expected, '.'], { cwd: folder, input: read(script) })
-      .status;
+    const input = docker + read(script);
+    return spawnSync('bash', ['-s', '--', expected, target], { cwd: folder, input }).status;
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -29,6 +29,7 @@ test('finds fixture classes, city data and photos, and refuses to pass on nothin
     class: { 'app.jar': 'PK io/roomscanner/customer/discovery/fixtures/FixtureMarkets.class' },
     cities: { 'assets/index.js': 'JP-AAB\tAmakusa' },
     photo: { 'src/features/discovery/fixtures/double.webp': 'image' },
+    moved: { 'app.jar': 'PK BOOT-INF/classes/markets.tsv' },
   };
   for (const [name, files] of Object.entries(fixtures)) {
     assert.equal(check('absent', files), 1, name);
@@ -38,6 +39,16 @@ test('finds fixture classes, city data and photos, and refuses to pass on nothin
   assert.equal(check('absent', product), 0);
   assert.equal(check('present', product), 1);
   assert.equal(check('absent', {}), 2);
+});
+
+test('fails when Docker reports an error, even if it copied some files', () => {
+  const files = { 'index.html': 'product page' };
+  const image = (result) => ({
+    target: 'roomscanner/web:test',
+    docker: `docker() { case "$1" in create) echo id ;; cp) tar -cf - .; return ${result} ;; esac; }\n`,
+  });
+  assert.equal(check('absent', files, image(0)), 0);
+  assert.notEqual(check('absent', files, image(1)), 0);
 });
 
 test('only main validation can request the Testing fixtures', () => {

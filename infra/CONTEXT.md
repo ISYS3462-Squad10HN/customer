@@ -26,16 +26,16 @@ The Testing Discovery image carries a synthetic Provider Portal (PP). It receive
 The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requests and read replies, but cannot write replies. To turn it on, on Testing only:
 
 1. Choose a new password of at least 16 letters, digits, `-` or `_` and set it as `FIXTURE_PROVIDER_KAFKA_PASSWORD` in the Testing environment file. Keep it out of Git.
-2. After `kafka-init` has finished, create the topics, login and permissions. The script is safe to run again:
+2. On the Testing VM, first copy `data/provider-fixture.sh` into the stack's `data` folder. After `kafka-init` has finished, create the topics, login and permissions. The script is safe to run again:
 
    `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint "bash /bootstrap/provider-fixture.sh" kafka-init`
 
-3. Add `compose.provider-fixture.yml` as the last Compose file and recreate Discovery and the gateway. Discovery refuses to start if a topic or permission is missing.
-4. Search Tokyo through the gateway, then check that both room-search topics received a message.
+3. On the Testing VM, copy the settings from `compose.provider-fixture.yml` into the guest's `compose.feature.yml`. The [deployer](../scripts/deploy/testing/README.md) loads only its three fixed Compose files, so a separate overlay would be dropped at the next deployment without an error. Elsewhere, add the overlay as the last Compose file. Then recreate Discovery and the gateway. On the Testing VM, also pass the deployer's generated `images.json` as the last `-f` file and use `--no-deps --no-build --pull never`. Otherwise the running images change and the next deployment stops. Discovery refuses to start if a topic or permission is missing.
+4. Search Tokyo through the gateway, then check that both room-search topics received a message. The deployer's own Tokyo Bay check passes in both modes, so it does not prove that Kafka is in use.
 
 Set `DISCOVERY_CATALOGUE_ROOMS=true` once Discovery has its room-list exchange. That adapter accepts only Tokyo and Seoul, so room lists for other sample cities stop working while it is on.
 
-To roll back, remove the overlay and recreate the two services. The topics and login can stay. Never load the overlay or run the script on Production, where the real PP answers these topics.
+To roll back, remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
 
 ## Service networks
 

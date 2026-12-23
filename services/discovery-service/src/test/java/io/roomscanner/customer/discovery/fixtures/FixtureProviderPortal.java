@@ -42,6 +42,7 @@ final class FixtureProviderPortal {
   private static final Logger LOG = LoggerFactory.getLogger(FixtureProviderPortal.class);
   private static final JsonMapper JSON = new JsonMapper();
   private static final String EXACT = "EXACT";
+  private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
   private final Catalogue catalogue;
   // Add a booking operation here once Commerce sends its contract request.
   private final Map<String, Exchange> exchanges =
@@ -66,7 +67,9 @@ final class FixtureProviderPortal {
     Header replyTo = request.headers().lastHeader("replyTo");
     if (exchange == null
         || correlation == null
+        || correlation.value() == null
         || replyTo == null
+        || replyTo.value() == null
         || !exchange.replyTopic().equals(new String(replyTo.value(), UTF_8))) {
       LOG.warn("Ignored a request on {} without its contract headers", request.topic());
       return null;
@@ -83,21 +86,27 @@ final class FixtureProviderPortal {
   }
 
   private Map<String, Object> search(byte[] body) throws TimeoutException {
-    Query query;
+    var request = read(body, SearchRequest.class);
+    if (request == null || !EXACT.equals(request.matchMode()))
+      return searchFailure(null, INVALID_REQUEST);
+    if (!request.isValid()) return searchFailure(EXACT, INVALID_REQUEST);
     try {
-      var request = JSON.readValue(body, SearchRequest.class);
-      if (!EXACT.equals(request.matchMode())) return searchFailure(null, "ERR_INVALID_REQUEST");
-      query = request.query();
-    } catch (JacksonException | NullPointerException | IllegalArgumentException malformed) {
-      return searchFailure(null, "ERR_INVALID_REQUEST");
-    }
-    try {
-      var page = catalogue.findExact(query);
+      var page = catalogue.findExact(request.query());
       var items = page.matches().stream().map(FixtureProviderPortal::item).toList();
       return searchReply(EXACT, "SUCCESS", items, page.nextCursor());
     } catch (InvalidSelection invalid) {
       return searchFailure(
           EXACT, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION");
+    }
+  }
+
+  /** Returns null when the body is missing, malformed or a JSON null. */
+  private static <T> T read(byte[] body, Class<T> type) {
+    if (body == null) return null;
+    try {
+      return JSON.readValue(body, type);
+    } catch (JacksonException malformed) {
+      return null;
     }
   }
 
@@ -133,25 +142,27 @@ final class FixtureProviderPortal {
   }
 
   private Map<String, Object> rooms(byte[] body) {
-    RoomsRequest request;
-    try {
-      request = JSON.readValue(body, RoomsRequest.class);
-      if (request.providerId() == null || !request.hasValidStay()) return roomsFailure();
-    } catch (JacksonException | NullPointerException malformed) {
-      return roomsFailure();
-    }
-    // The published request has no market yet. CP adds cityCode while API #22 is open.
+    var request = read(body, RoomsRequest.class);
+    if (request == null || !request.isValid())
+      return roomsFailure(request == null ? null : request.providerId());
     var markets =
         request.cityCode() == null
             ? FixtureMarkets.all().stream()
             : Stream.ofNullable(FixtureMarkets.get(request.cityCode()));
-    return markets
-        .flatMap(market -> listing(request, market))
-        .findFirst()
-        .orElseGet(() -> roomsReply("NOT_FOUND", request, request.cityCode(), List.of()));
+    var offers = markets.flatMap(market -> offers(request, market)).toList();
+    var rooms = offers.stream().flatMap(offer -> offer.rooms().stream()).toList();
+    if (offers.isEmpty() || (request.roomId() != null && rooms.isEmpty()))
+      return roomsReply("NOT_FOUND", request, List.of());
+    var reply = roomsReply("SUCCESS", request, rooms);
+    reply.put("providerName", offers.getFirst().providerName());
+    reply.put("category", offers.getFirst().category());
+    return reply;
   }
 
-  private static Stream<Map<String, Object>> listing(RoomsRequest request, FixtureMarkets market) {
+  /** One provider's matching rooms in one market. */
+  private record Offer(String providerName, Category category, List<Map<String, Object>> rooms) {}
+
+  private static Stream<Offer> offers(RoomsRequest request, FixtureMarkets market) {
     boolean dated = request.checkInDate() != null;
     boolean open =
         FixtureDiscoveryApplication.withinFixtureWindow(
@@ -162,41 +173,37 @@ final class FixtureProviderPortal {
     return providers.stream()
         .filter(provider -> provider.id().equalsIgnoreCase(request.providerId()))
         .map(
-            provider -> {
-              var rooms =
-                  provider.rooms().stream()
-                      .filter(room -> request.wants(room.quantity(), open))
-                      .map(
-                          room ->
-                              FixtureRoomList.project(
-                                  market.code(), provider.id(), room, dated, open))
-                      .filter(room -> request.matches(room.roomId()))
-                      .map(FixtureProviderPortal::room)
-                      .toList();
-              boolean missing = request.roomId() != null && rooms.isEmpty();
-              var reply =
-                  roomsReply(missing ? "NOT_FOUND" : "SUCCESS", request, market.code(), rooms);
-              reply.put("providerName", provider.name());
-              reply.put("category", provider.category());
-              return reply;
-            });
+            provider ->
+                new Offer(
+                    provider.name(),
+                    provider.category(),
+                    provider.rooms().stream()
+                        .filter(room -> request.wants(room.quantity(), open))
+                        .map(
+                            room ->
+                                FixtureRoomList.project(
+                                    market.code(), provider.id(), room, dated, open))
+                        .filter(room -> request.matches(room.roomId()))
+                        .map(FixtureProviderPortal::room)
+                        .toList()));
   }
 
-  private static Map<String, Object> roomsFailure() {
+  private static Map<String, Object> roomsFailure(String providerId) {
     var reply = new LinkedHashMap<String, Object>();
     reply.put("status", "FAILURE");
-    reply.put("providerId", "unknown");
+    // The contract requires a value here even when the request had none.
+    reply.put("providerId", providerId == null ? "unknown" : providerId);
     reply.put("rooms", List.of());
-    reply.put("error", error("ERR_INVALID_REQUEST"));
+    reply.put("error", error(INVALID_REQUEST));
     return reply;
   }
 
   private static Map<String, Object> roomsReply(
-      String status, RoomsRequest request, String cityCode, List<Map<String, Object>> rooms) {
+      String status, RoomsRequest request, List<Map<String, Object>> rooms) {
     var reply = new LinkedHashMap<String, Object>();
     reply.put("status", status);
     reply.put("providerId", request.providerId());
-    if (cityCode != null) reply.put("cityCode", cityCode);
+    if (request.cityCode() != null) reply.put("cityCode", request.cityCode());
     reply.put("rooms", rooms);
     return reply;
   }
@@ -237,11 +244,16 @@ final class FixtureProviderPortal {
       Integer children,
       String cursor,
       int limit) {
+    boolean isValid() {
+      return city != null
+          && country != null
+          && cityCode != null
+          && limit >= 1
+          && limit <= 50
+          && isValidStay(checkInDate, checkOutDate);
+    }
+
     Query query() {
-      if (city == null || country == null || cityCode == null || limit < 1 || limit > 50)
-        throw new IllegalArgumentException("Missing required search fields");
-      if (!isValidStay(checkInDate, checkOutDate))
-        throw new IllegalArgumentException("Invalid stay");
       return new Query(
           city,
           country,
@@ -263,8 +275,11 @@ final class FixtureProviderPortal {
       LocalDate checkInDate,
       LocalDate checkOutDate,
       Integer roomQuantity) {
-    boolean hasValidStay() {
-      return isValidStay(checkInDate, checkOutDate) && (roomQuantity == null || roomQuantity > 0);
+    // cityCode is optional here: CP sends it, but the published schema lacks it until API #22.
+    boolean isValid() {
+      return providerId != null
+          && isValidStay(checkInDate, checkOutDate)
+          && (roomQuantity == null || roomQuantity > 0);
     }
 
     // A direct room lookup still reports a sold-out room. A list omits it.

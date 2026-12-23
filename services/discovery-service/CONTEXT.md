@@ -25,8 +25,9 @@ Run the module with the root Maven reactor, then verify the feature and abnormal
 
 ## Exact provider search
 
-The public gateway accepts GET /api/providers/search and passes the query to
-Discovery without browser authorization or cookies. JP and KR use the
+The public gateway accepts GET /api/providers/search, /api/providers/{providerId}/rooms and
+/api/providers/{providerId}/rooms/{roomId}. It passes the query to Discovery without browser
+authorization or cookies. JP and KR use the
 [exact search exchange](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-provider.asyncapi.yaml).
 The provider must confirm the contract and supply real data before activation.
 Local listings follow the [agreed ID mapping](https://github.com/ISYS3462-Squad10HN/api-contract/blob/77f6065/API%20contracts/local-search-id-proposal.md)
