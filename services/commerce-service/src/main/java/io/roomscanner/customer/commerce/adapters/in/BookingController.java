@@ -15,7 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingController {
   private final BookingCheckoutService bookings;
   private static final Set<String> STAY_FIELDS =
@@ -64,11 +64,6 @@ public class BookingController {
         customer,
         key,
         new CheckoutRequest(stay, discount(body), id(body, "acceptedQuoteId"), token));
-  }
-
-  @GetMapping("/demo/recover")
-  public Result recover(@RequestAttribute("customerId") UUID customer, @RequestParam UUID quoteId) {
-    return bookings.recover(customer, quoteId);
   }
 
   @GetMapping("/bookings/{bookingId}")

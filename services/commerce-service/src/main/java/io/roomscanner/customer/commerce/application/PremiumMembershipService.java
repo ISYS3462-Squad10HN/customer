@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class PremiumMembershipService {
   public record Membership(String tier, String status, Instant startedAt, Instant validUntil) {}
 

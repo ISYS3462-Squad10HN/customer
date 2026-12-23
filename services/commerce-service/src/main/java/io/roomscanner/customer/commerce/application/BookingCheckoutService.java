@@ -26,7 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingCheckoutService {
   private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");

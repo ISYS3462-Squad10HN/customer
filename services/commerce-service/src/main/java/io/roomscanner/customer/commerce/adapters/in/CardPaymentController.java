@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
  * the amount and currency always come from the customer's own order.
  */
 @RestController
-@Profile("commerce-demo")
+@Profile("commerce")
 public class CardPaymentController {
   private static final String CARD_TOKEN = "ctoken_[A-Za-z0-9_]{1,190}";
   private final DemoPaymentProcessor processor;

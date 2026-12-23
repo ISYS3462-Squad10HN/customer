@@ -526,7 +526,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     var result = controller.checkout(customer, KEY, body);
     assertThat(controller.detail(customer, result.bookingId()).paymentId())
         .isEqualTo(result.paymentId());
-    assertThat(controller.recover(customer, price.quoteId())).isEqualTo(result);
+    assertThat(service.recover(customer, price.quoteId())).isEqualTo(result);
     assertThat(controller.list(customer, "PENDING_AND_ACTIVE", null, 10).items()).isEmpty();
   }
 }

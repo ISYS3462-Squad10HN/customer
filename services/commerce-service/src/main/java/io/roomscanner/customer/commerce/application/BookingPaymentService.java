@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingPaymentService {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;

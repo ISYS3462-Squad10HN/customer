@@ -72,8 +72,8 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
                     customer, premium, Map.of("paymentMethodToken", "ctoken_lost")))
         .isInstanceOf(CommerceError.class);
     var demo =
-        new StripeWebhookController(
-            "whsec_test", null, processor, jdbc, Clock.fixed(now, ZoneOffset.UTC));
+        new DemoPaymentController(
+            "whsec_test", null, null, null, processor, jdbc, Clock.fixed(now, ZoneOffset.UTC));
 
     assertThatThrownBy(() -> demo.complete(customer, premium, Map.of("purpose", "PREMIUM")))
         .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
@@ -122,8 +122,8 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
                     customer, premium, Map.of("paymentMethodToken", "ctoken_expired")))
         .isInstanceOf(CommerceError.class);
     var demo =
-        new StripeWebhookController(
-            "whsec_test", null, processor, jdbc, Clock.fixed(now, ZoneOffset.UTC));
+        new DemoPaymentController(
+            "whsec_test", null, null, null, processor, jdbc, Clock.fixed(now, ZoneOffset.UTC));
 
     assertThatThrownBy(() -> demo.complete(customer, premium, Map.of("purpose", "PREMIUM")))
         .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));

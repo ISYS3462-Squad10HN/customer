@@ -27,6 +27,12 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
 
+### Profiles
+
+Commerce is off by default. `commerce` serves payments, Premium, order reads and signed Stripe webhooks. It needs `STRIPE_SECRET_KEY` with a test-mode key, `COMMERCE_WEBHOOK_SECRET` and `GATEWAY_COMMERCE_SECRET`, and refuses to start without them. Until a provider link is enabled, `POST /booking-quotes` answers 503, so no booking starts and no card is charged. The local relay does not run in this mode, so membership events stay in the outbox.
+
+`commerce-demo` turns on `commerce` and adds the fixtures: the payment ledger, the simulated owner and partner, the local relay and the `/demo/` helpers. Never use it in a release. Mark a class `commerce-demo` only when it answers for a system we do not own.
+
 ### Booking decline response compatibility
 
 The optional `reason` property is off by default. Keep

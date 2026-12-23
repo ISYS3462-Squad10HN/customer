@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingCancellationService {
   private static final Set<String> CANCELLABLE =
       Set.of("RECONCILING_DISPATCH", "AWAITING_PROVIDER", "PENDING_APPROVAL", "CONFIRMED");

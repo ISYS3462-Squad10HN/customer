@@ -38,7 +38,8 @@ server:
     include-stacktrace: never
 commerce:
   stripe:
-    # Test-mode key only. Blank keeps the fixture ledger; a live key is refused at startup.
+    # Test-mode key only; a live key is refused at startup. Blank starts only the demo, on its
+    # fixture ledger.
     secret-key: ${STRIPE_SECRET_KEY:}
     # Public test-mode key for the browser card form. Served only with a test secret key.
     publishable-key: ${STRIPE_PUBLISHABLE_KEY:}
