@@ -61,7 +61,7 @@ jobs:
       matrix:
         run: ${{ fromJSON(needs.select.outputs.runs) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       # Use the default branch verifier, never execute the triggering tag's code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,6 +96,36 @@ jobs:
           done
           [[ "$name" == "$(python3 -B scripts/release/verify-bootstrap-set.py --candidate-artifact-name "$RELEASE_RUN")" ]]
           printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+      - name: Export the exact attested image for the production controller
+        id: image
+        env:
+          RELEASE_RUN: ${{ matrix.run }}
+          DOCKER_CONFIG: ${{ runner.temp }}/registry
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image=$(jq -er '.record.image' candidate.json)
+          digest=$(jq -er '.record.digest' candidate.json)
+          skopeo copy --authfile "$DOCKER_CONFIG/config.json" --preserve-digests "docker://$image@$digest" dir:image
+          cmp image/manifest.json "evidence/${digest#sha256:}.manifest"
+          rm image/manifest.json image/version
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN" --jq .run_attempt)
+          printf 'name=production-image-%s-%s\n' "$RELEASE_RUN" "$attempt" >> "$GITHUB_OUTPUT"
+      # Uploaded before the candidate record: a run that fails here is verified again by the next schedule.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.image.outputs.name }}
+          overwrite: true
+          path: |
+            candidate.json
+            evidence/
+            image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.evidence.outputs.name }}

@@ -1,56 +1,109 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
+from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import apply
-from apply import Server, serve
+from apply import Halted, Server, serve
 
-COMMIT = "a" * 40
-IMAGE = b"image archive"
+COMMIT, OLD_COMMIT = "a" * 40, "0" * 40
+REPOSITORY = "ghcr.io/isys3462-squad10hn/customer-"
+
+
+def sha(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def registry_manifest(*blobs):
+    config, *layers = [{"mediaType": "x", "size": len(blob), "digest": sha(blob)} for blob in blobs]
+    return json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                       "config": config, "layers": layers}).encode()
+
+
+BLOBS = (b"config", b"layer one", b"layer two")
+IMAGE = registry_manifest(*BLOBS)
+
+
+def record(component, version, commit=OLD_COMMIT, digest=None):
+    return {"component": component, "version": version, "commit": commit, "image": REPOSITORY + component,
+            "digest": digest or sha(f"{component} {version}".encode())}
 
 
 class Docker:
-    """Records Compose activity; the running image is whatever the last overlay named."""
+    """The running build is whatever the last overlay named."""
 
-    def __init__(self, running):
-        self.running = dict(running)
+    def __init__(self, *records):
+        self.running = {row["component"]: row["digest"] for row in records}
         self.loaded, self.ups, self.removed = [], [], []
-        self.unhealthy = set()
-        self.label = COMMIT
+        self.unhealthy, self.drifted = set(), set()
         self.stop_before_up = self.stop_after_up = False
 
-    def load(self, archive):
-        self.loaded.append(archive.read_bytes())
+    def load(self, archive, _record):
+        with tarfile.open(archive) as layout:
+            self.loaded.append({item.name: layout.extractfile(item).read() for item in layout})
 
-    def tag_release(self, component, commit, version):
-        apply.need(self.label == commit, "image was built from another commit")
-        return f"roomscanner-production/{component}:{version}"
+    def runs(self, component, expected):
+        return self.running[component] == expected["digest"] and component not in self.drifted
 
-    def image(self, component):
-        return self.running[component]
+    def container_id(self, component):
+        return f"{component}@{self.running[component]}"
 
     def up(self, component, overlay):
         if self.stop_before_up:
             self.stop_before_up = False
             raise KeyboardInterrupt
-        image = json.loads(overlay.read_text())["services"][component]["image"]
-        self.ups.append(image)
-        self.running[component] = image
+        self.ups.append(self.start(component, overlay))
         if self.stop_after_up:
             self.stop_after_up = False
             raise KeyboardInterrupt
 
+    def start(self, component, overlay):
+        image = json.loads(overlay.read_text())["services"][component]["image"]
+        self.running[component] = image.partition("@")[2]
+        return self.running[component]
+
     def ready(self, component, _seconds):
         return self.running[component] not in self.unhealthy
 
-    def remove_old(self, component, keep):
-        self.removed.append((component, keep))
+    def remove_old(self, repository, keep):
+        self.removed.append((repository, keep))
+
+
+class Peers:
+    def __init__(self):
+        self.down, self.not_joined = set(), set()
+
+    def reachable(self, component):
+        return component not in self.down
+
+    def joined(self, _component, container, _seconds):
+        return container.partition("@")[2] not in self.not_joined
+
+
+class Provenance:
+    """Stands in for GitHub's attestation check: only these builds were attested."""
+
+    def __init__(self, *records):
+        self.attested = [(row["digest"], row["commit"], row["version"]) for row in records]
+        self.kept = {}
+        self.settings_valid = True
+
+    def verify(self, row, evidence=None):
+        apply.need((row["digest"], row["commit"], row["version"]) in self.attested, "no valid attestation")
+        if evidence:
+            self.kept[row["digest"]] = tuple(path.read_bytes() for path in evidence)
+
+    def check_settings(self, _row, _folder):
+        apply.need(self.settings_valid, "invalid settings")
 
 
 class ProductionApply(unittest.TestCase):
@@ -63,230 +116,347 @@ class ProductionApply(unittest.TestCase):
                        check=True, capture_output=True)
         subprocess.run(["openssl", "pkey", "-in", self.private, "-pubout", "-out", self.root / "handoff.pub"],
                        check=True, capture_output=True)
-        self.records = self.root / "deployed"
+        self.records, self.state = self.root / "deployed", self.root / "state"
         self.records.mkdir()
-        for component in ("commerce-service", "review-service"):
-            self.record(component, "v0.0.2")
-        self.docker = Docker({"commerce-service": "old-commerce", "review-service": "old-review"})
-        (self.root / "state").mkdir()
-
-    def record(self, component, version):
-        (self.records / f"{component}.json").write_text(json.dumps({"component": component, "version": version}))
+        self.state.mkdir()
+        self.old = record("commerce-service", "v0.0.2")
+        self.old_review = record("review-service", "v0.0.2")
+        for row in (self.old, self.old_review):
+            (self.records / f"{row['component']}.json").write_text(json.dumps(row))
+        self.new = record("commerce-service", "v0.0.3", COMMIT, sha(IMAGE))
+        self.docker, self.peers = Docker(self.old, self.old_review), Peers()
+        self.provenance = Provenance(self.old, self.old_review, self.new)
 
     def server(self):
-        return Server(role="backend-a", components=("commerce-service", "review-service"),
-                      records=self.records, state=self.root / "state", key=self.root / "handoff.pub",
-                      docker=self.docker)
+        return Server(role="backend-a", components=("commerce-service", "review-service"), records=self.records,
+                      state=self.state, key=self.root / "handoff.pub", docker=self.docker, peers=self.peers,
+                      provenance=self.provenance)
 
-    def manifest(self, **changes):
-        return {"schema": 1, "target": "roomscanner-production", "role": "backend-a",
-                "component": "commerce-service", "version": "v0.0.3", "commit": COMMIT,
-                "image": "ghcr.io/isys3462-squad10hn/customer-commerce-service",
-                "digest": "sha256:" + "d" * 64, "archive": hashlib.sha256(IMAGE).hexdigest(), **changes}
+    def request(self, **changes):
+        return {"schema": 2, "target": "roomscanner-production", "role": "backend-a", **self.new, **changes}
 
-    def upload(self, manifest=None, image=IMAGE, tamper=False):
-        source, signature = self.root / "m.json", self.root / "m.sig"
-        source.write_text(json.dumps(manifest or self.manifest()))
+    def upload(self, request=None, image=IMAGE, blobs=BLOBS, tamper=False):
+        source, signature = self.root / "request.json", self.root / "request.sig"
+        source.write_text(json.dumps(request or self.request()))
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.private, "-out", signature, source], check=True)
         body = source.read_bytes().replace(b"v0.0.3", b"v0.0.4") if tamper else source.read_bytes()
-        parts = (body, signature.read_bytes(), image)
-        return io.BytesIO(b"apply %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts))
+        parts = (body, signature.read_bytes(), image, b"attestation")
+        return io.BytesIO(b"apply %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
+
+    def deploy(self, **changes):
+        return serve(self.server(), self.upload(**changes))
+
+    def newer(self, version="v0.0.4", component="commerce-service"):
+        """Attest another release of the same image contents and return its request."""
+        row = record(component, version, COMMIT, sha(IMAGE))
+        self.provenance.attested.append((row["digest"], row["commit"], row["version"]))
+        return self.request(**row)
 
     def current(self):
         return json.loads(serve(self.server(), io.BytesIO(b"current\n")))
 
+    def service(self, component="commerce-service"):
+        return self.current()["services"][component]
+
     def version(self, component="commerce-service"):
         return json.loads((self.records / f"{component}.json").read_text())["version"]
 
-    def assert_refused_untouched(self, upload):
-        with self.assertRaises((RuntimeError, ValueError, subprocess.SubprocessError)):
+    def assert_refused_untouched(self, upload, reason=""):
+        with self.assertRaisesRegex((RuntimeError, ValueError, OSError, subprocess.SubprocessError), reason):
             serve(self.server(), upload)
         self.assertEqual([], self.docker.ups)
         self.assertEqual("v0.0.2", self.version())
+        self.assertFalse((self.state / "pending.json").exists())
+
+    # Reporting and the normal path
 
     def test_current_reports_each_service(self):
-        self.assertEqual({"commerce-service": {"version": "v0.0.2", "failed": None},
-                          "review-service": {"version": "v0.0.2", "failed": None}}, self.current())
+        old = {"version": "v0.0.2", "commit": OLD_COMMIT, "failed": None}
+        self.assertEqual({"halted": None, "services": {"commerce-service": old, "review-service": old}},
+                         self.current())
 
     def test_signed_release_replaces_only_its_service(self):
-        serve(self.server(), self.upload())
-        self.assertEqual([IMAGE], self.docker.loaded)
-        self.assertEqual("roomscanner-production/commerce-service:v0.0.3", self.docker.running["commerce-service"])
-        self.assertEqual("old-review", self.docker.running["review-service"])
-        self.assertEqual({k: v for k, v in self.manifest().items()
-                          if k in ("component", "version", "commit", "image", "digest")},
-                         json.loads((self.records / "commerce-service.json").read_text()))
-        self.assertEqual([("commerce-service", {"old-commerce", "roomscanner-production/commerce-service:v0.0.3"})],
-                         self.docker.removed)
+        self.deploy()
+        self.assertEqual(sha(IMAGE), self.docker.running["commerce-service"])
+        self.assertEqual(self.old_review["digest"], self.docker.running["review-service"])
+        self.assertEqual(self.new, json.loads((self.records / "commerce-service.json").read_text()))
+        self.assertEqual([(REPOSITORY + "commerce-service", {self.old["digest"], sha(IMAGE)})], self.docker.removed)
+
+    def test_docker_receives_exactly_the_attested_image(self):
+        self.deploy()
+        layout, = self.docker.loaded
+        entry, = json.loads(layout.pop("index.json"))["manifests"]
+        self.assertEqual((sha(IMAGE), len(IMAGE)), (entry["digest"], entry["size"]))
+        self.assertEqual({"imageLayoutVersion": "1.0.0"}, json.loads(layout.pop("oci-layout")))
+        self.assertEqual({"blobs/sha256/" + sha(blob)[7:]: blob for blob in (IMAGE, *BLOBS)}, layout)
+
+    def test_layer_used_twice_is_sent_once(self):
+        image = registry_manifest(b"config", b"layer", b"layer")
+        self.provenance.attested.append((sha(image), COMMIT, "v0.0.3"))
+        self.deploy(request=self.request(digest=sha(image)), image=image, blobs=(b"config", b"layer"))
+        self.assertEqual("v0.0.3", self.version())
+
+    def test_evidence_is_kept_for_a_later_rollback(self):
+        self.deploy()
+        self.assertEqual((IMAGE, b"attestation"), self.provenance.kept[sha(IMAGE)])
 
     def test_uploads_are_deleted_after_use(self):
-        serve(self.server(), self.upload())
-        self.assertEqual([], [p for p in (self.root / "state").rglob("*") if p.name == "image.tar.gz"])
+        self.deploy()
+        self.assertEqual(["commerce-service.image.json"], [path.name for path in self.state.iterdir()])
 
-    def test_changed_manifest_is_refused_before_the_image_loads(self):
+    # The attested digest
+
+    def test_image_without_a_valid_attestation_is_refused_before_it_loads(self):
+        self.provenance.attested.remove((sha(IMAGE), COMMIT, "v0.0.3"))
+        self.assert_refused_untouched(self.upload(), "no valid attestation")
+        self.assertEqual([], self.docker.loaded)
+
+    def test_attestation_of_another_commit_or_version_is_refused(self):
+        for change in ({"commit": "c" * 40}, {"version": "v0.0.9"}):
+            with self.subTest(change):
+                self.assert_refused_untouched(self.upload(self.request(**change)), "no valid attestation")
+
+    def test_manifest_that_is_not_the_attested_digest_is_refused(self):
+        self.assert_refused_untouched(self.upload(image=registry_manifest(b"config", b"evil")), "digest")
+
+    def test_changed_layer_is_refused_before_the_image_loads(self):
+        self.assert_refused_untouched(self.upload(blobs=(b"config", b"layer one", b"layer EVIL")), "layer")
+        self.assertEqual([], self.docker.loaded)
+
+    def test_manifest_with_unusable_contents_is_refused(self):
+        whole = json.loads(IMAGE)
+        for change in ({"layers": []}, {"config": {**whole["config"], "digest": "../../etc/passwd"}},
+                       {"config": {**whole["config"], "size": -1}},
+                       {"config": {**whole["config"], "size": apply.MAX_IMAGE}}):
+            with self.subTest(change):
+                image = json.dumps({**whole, **change}).encode()
+                self.provenance.attested.append((sha(image), COMMIT, "v0.0.3"))
+                self.assert_refused_untouched(self.upload(self.request(digest=sha(image)), image=image))
+
+    # The signed request
+
+    def test_changed_request_is_refused_before_the_image_loads(self):
+        self.newer("v0.0.4")  # Attested, so only the signature can catch the change.
         self.assert_refused_untouched(self.upload(tamper=True))
         self.assertEqual([], self.docker.loaded)
 
-    def test_changed_image_is_refused_before_it_loads(self):
-        self.assert_refused_untouched(self.upload(image=b"something else"))
-        self.assertEqual([], self.docker.loaded)
-
     def test_requests_for_another_target_are_refused(self):
-        for change in ({"role": "backend-b"}, {"target": "roomscanner-main-testing"}, {"schema": 2},
-                       {"component": "web"}, {"version": "../v1"}, {"commit": "main"}):
+        for change in ({"role": "backend-b"}, {"target": "roomscanner-main-testing"}, {"schema": 1},
+                       {"component": "web"}, {"version": "../v1"}, {"commit": "main"}, {"digest": "latest"},
+                       {"image": "ghcr.io/other/customer-commerce-service"}, {"extra": "x"}):
             with self.subTest(change):
-                self.assert_refused_untouched(self.upload(self.manifest(**change)))
+                self.assert_refused_untouched(self.upload(self.request(**change)))
 
     def test_replayed_or_older_release_is_refused(self):
         for version in ("v0.0.2", "v0.0.1"):
             with self.subTest(version):
-                self.assert_refused_untouched(self.upload(self.manifest(version=version)))
+                self.assert_refused_untouched(self.upload(self.newer(version)), "not newer")
 
     def test_unexpected_sizes_are_refused_before_anything_is_read(self):
-        for sizes in (b"", b" 1 1", b" 0 1 1", b" -1 1 1", b" 65537 1 1", b" 1 65537 1", b" 1 1 1800000001",
-                      b" 1 1 " + b"9" * 100):
+        for sizes in (b"", b" 1 1 1", b" 0 1 1 1", b" -1 1 1 1", b" 65537 1 1 1", b" 1 65537 1 1",
+                      b" 1 1 1 " + b"9" * 100):
             with self.subTest(sizes):
                 stream = io.BytesIO(b"apply" + sizes + b"\nrest")
                 self.assert_refused_untouched(stream)
                 self.assertLessEqual(stream.tell(), apply.MAX_REQUEST_LINE)
 
-    def test_image_from_another_commit_is_refused(self):
-        self.docker.label = "c" * 40
-        self.assert_refused_untouched(self.upload())
+    def test_unknown_request_is_refused(self):
+        with self.assertRaises(ValueError):
+            serve(self.server(), io.BytesIO(b"shell\n"))
 
-    def test_release_can_repair_a_service_that_is_already_down(self):
-        self.docker.unhealthy = {"old-commerce"}
-        serve(self.server(), self.upload())
-        self.assertEqual({"version": "v0.0.3", "failed": None}, self.current()["commerce-service"])
+    # The starting point must be healthy and verified
 
-    def test_release_that_does_not_repair_a_service_can_be_retried(self):
-        self.docker.unhealthy = {"old-commerce", "roomscanner-production/commerce-service:v0.0.3"}
-        with self.assertRaisesRegex(RuntimeError, "already down"):
-            serve(self.server(), self.upload())
-        self.assertEqual("old-commerce", self.docker.running["commerce-service"])
-        self.assertEqual({"version": "v0.0.2", "failed": None}, self.current()["commerce-service"])
-        self.docker.unhealthy = set()
-        serve(self.server(), self.upload())
-        self.assertEqual("v0.0.3", self.version())
+    def test_release_is_refused_when_the_running_build_is_not_proven(self):
+        cases = {
+            "unhealthy": lambda: self.docker.unhealthy.add(self.old["digest"]),
+            "another image is running": lambda: self.docker.drifted.add("commerce-service"),
+            "not registered with the other services": lambda: self.peers.not_joined.add(self.old["digest"]),
+            "no attestation": lambda: self.provenance.attested.remove((self.old["digest"], OLD_COMMIT, "v0.0.2")),
+        }
+        for name, damage in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                damage()
+                self.assert_refused_untouched(self.upload(), "current build")
+                self.assertEqual([], self.docker.loaded)
+                self.assertIsNone(self.service()["failed"])
+
+    def test_running_build_is_checked_again_after_the_upload(self):
+        original = self.docker.load
+        def break_during_load(archive, row):
+            original(archive, row)
+            self.docker.unhealthy.add(self.old["digest"])
+        self.docker.load = break_during_load
+        self.assert_refused_untouched(self.upload(), "current build")
+
+    def test_release_is_refused_when_a_dependency_is_down(self):
+        self.peers.down.add("commerce-service")
+        self.assert_refused_untouched(self.upload(), "depends on")
+
+    def test_release_is_refused_when_the_server_settings_are_invalid(self):
+        self.provenance.settings_valid = False
+        self.assert_refused_untouched(self.upload(), "invalid settings")
+
+    def test_damaged_record_is_refused(self):
+        for change in ({"digest": "latest"}, {"image": "ghcr.io/other/x"}, {"component": "web"}):
+            with self.subTest(change):
+                self.setUp()
+                path = self.records / "commerce-service.json"
+                path.write_text(json.dumps({**self.old, **change}))
+                self.assert_refused_untouched(self.upload(), "record")
+
+    # A failed release goes back to the previous build
 
     def test_failed_release_rolls_back_and_is_remembered(self):
-        self.docker.unhealthy = {"roomscanner-production/commerce-service:v0.0.3"}
-        with self.assertRaisesRegex(RuntimeError, "rolled back"):
-            serve(self.server(), self.upload())
-        self.assertEqual("old-commerce", self.docker.running["commerce-service"])
-        self.assertEqual({"version": "v0.0.2", "failed": "v0.0.3"}, self.current()["commerce-service"])
-        ups = len(self.docker.ups)
-        with self.assertRaisesRegex(RuntimeError, "already failed"):
-            serve(self.server(), self.upload())
-        self.assertEqual(ups, len(self.docker.ups))
+        for name, find_failures in (("unhealthy", lambda: self.docker.unhealthy),
+                                    ("not registered", lambda: self.peers.not_joined)):
+            with self.subTest(name):
+                self.setUp()
+                find_failures().add(sha(IMAGE))
+                with self.assertRaisesRegex(RuntimeError, "rolled back"):
+                    self.deploy()
+                self.assertEqual(self.old["digest"], self.docker.running["commerce-service"])
+                self.assertEqual({"version": "v0.0.2", "commit": OLD_COMMIT, "failed": "v0.0.3"}, self.service())
+                self.assertIsNone(self.current()["halted"])
+                ups = len(self.docker.ups)
+                with self.assertRaisesRegex(RuntimeError, "already failed"):
+                    self.deploy()
+                self.assertEqual(ups, len(self.docker.ups))
 
     def test_next_release_clears_the_failure(self):
-        self.docker.unhealthy = {"roomscanner-production/commerce-service:v0.0.3"}
+        self.docker.unhealthy = {sha(IMAGE)}
         with self.assertRaises(RuntimeError):
-            serve(self.server(), self.upload())
-        serve(self.server(), self.upload(self.manifest(version="v0.0.4")))
-        self.assertEqual({"version": "v0.0.4", "failed": None}, self.current()["commerce-service"])
+            self.deploy()
+        self.docker.unhealthy = set()
+        self.deploy(request=self.newer())
+        self.assertEqual({"version": "v0.0.4", "commit": COMMIT, "failed": None}, self.service())
+
+    def test_rehearsal_rolls_back_a_healthy_release_once(self):
+        rehearsal = self.state / "rehearse-rollback"
+        rehearsal.touch()
+        with self.assertRaisesRegex(RuntimeError, "rolled back: rehearsal"):
+            self.deploy()
+        self.assertEqual([sha(IMAGE), self.old["digest"]], self.docker.ups)
+        self.assertEqual("v0.0.3", self.service()["failed"])
+        self.assertFalse(rehearsal.exists())
+        (self.state / "commerce-service.failed").unlink()
+        self.deploy()
+        self.assertEqual("v0.0.3", self.version())
+
+    # A failed rollback stops everything
+
+    def fail_rollback(self):
+        """Deploy a bad release after which the old version is unhealthy too, as a migration can cause."""
+        self.docker.unhealthy = {sha(IMAGE)}
+        original = self.docker.start
+        def break_old_image(component, overlay):
+            self.docker.unhealthy.add(self.old["digest"])
+            return original(component, overlay)
+        with patch.object(self.docker, "start", break_old_image), self.assertRaises(Halted):
+            self.deploy()
+
+    def test_failed_rollback_stops_every_release_on_the_server(self):
+        self.fail_rollback()
+        self.assertIn("commerce-service", self.current()["halted"])
+        ups = len(self.docker.ups)
+        for request in (self.newer(), self.newer("v0.0.3", "review-service")):
+            with self.assertRaises(Halted):
+                self.deploy(request=request)
+        self.assertEqual(ups, len(self.docker.ups))
+        self.assertEqual("v0.0.2", self.version("review-service"))
+
+    def test_rollback_must_restore_the_exact_previous_build(self):
+        self.docker.unhealthy = {sha(IMAGE)}
+        original = self.docker.start
+        def drift(component, overlay):
+            self.docker.drifted.add(component)
+            return original(component, overlay)
+        with patch.object(self.docker, "start", drift), self.assertRaises(Halted):
+            self.deploy()
+
+    def test_rollback_that_cannot_start_stops_every_release(self):
+        self.docker.unhealthy = {sha(IMAGE)}
+        original = self.docker.start
+        def refuse_old_image(component, overlay):
+            if self.old["digest"] in overlay.read_text():
+                raise OSError("Docker is not running")
+            return original(component, overlay)
+        with patch.object(self.docker, "start", refuse_old_image), self.assertRaises(Halted):
+            self.deploy()
+        self.assertIsNotNone(self.current()["halted"])
+
+    def test_a_restart_does_not_clear_the_stop(self):
+        self.fail_rollback()
+        self.docker.unhealthy = {sha(IMAGE)}
+        ups = len(self.docker.ups)
+        self.assertIsNotNone(self.current()["halted"])
+        self.assertIsNotNone(self.current()["halted"])
+        self.assertEqual(ups, len(self.docker.ups))
+
+    def test_clearing_the_stop_verifies_the_rollback_again(self):
+        self.fail_rollback()
+        (self.state / "halted").unlink()
+        self.assertIsNotNone(self.current()["halted"], "the old version is still unhealthy")
+        self.docker.unhealthy = {sha(IMAGE)}
+        (self.state / "halted").unlink()
+        self.assertEqual((None, "v0.0.3"), (self.current()["halted"], self.service()["failed"]))
+        self.docker.unhealthy = set()
+        self.deploy(request=self.newer())
+        self.assertEqual("v0.0.4", self.version())
+
+    def test_stop_that_cannot_be_written_still_blocks(self):
+        original = apply.write_text
+        def full_disk(path, text):
+            if path.name == "halted":
+                raise OSError("no space left")
+            original(path, text)
+        self.docker.unhealthy = {sha(IMAGE)}
+        original_start = self.docker.start
+        def break_old_image(component, overlay):
+            self.docker.unhealthy.add(self.old["digest"])
+            return original_start(component, overlay)
+        with patch.object(apply, "write_text", full_disk), patch.object(self.docker, "start", break_old_image):
+            for request in (self.upload(), io.BytesIO(b"current\n")):
+                with self.assertRaises(OSError):
+                    serve(self.server(), request)
+
+    # Interruptions
 
     def interrupt(self):
         with self.assertRaises(KeyboardInterrupt):
-            serve(self.server(), self.upload())
+            self.deploy()
 
     def test_restart_after_the_switch_keeps_a_healthy_release(self):
         self.docker.stop_after_up = True
         self.interrupt()
-        self.assertEqual({"version": "v0.0.3", "failed": None}, self.current()["commerce-service"])
-        self.assertEqual("roomscanner-production/commerce-service:v0.0.3", self.docker.running["commerce-service"])
+        self.assertEqual({"version": "v0.0.3", "commit": COMMIT, "failed": None}, self.service())
 
     def test_restart_after_the_switch_rolls_back_an_unhealthy_release(self):
         self.docker.stop_after_up = True
-        self.docker.unhealthy = {"roomscanner-production/commerce-service:v0.0.3"}
+        self.docker.unhealthy = {sha(IMAGE)}
         self.interrupt()
-        self.assertEqual({"version": "v0.0.2", "failed": "v0.0.3"}, self.current()["commerce-service"])
-        self.assertEqual("old-commerce", self.docker.running["commerce-service"])
+        self.assertEqual({"version": "v0.0.2", "commit": OLD_COMMIT, "failed": "v0.0.3"}, self.service())
+        self.assertEqual(self.old["digest"], self.docker.running["commerce-service"])
 
     def test_restart_before_the_switch_allows_a_retry(self):
         self.docker.stop_before_up = True
         self.interrupt()
-        self.assertEqual({"version": "v0.0.2", "failed": None}, self.current()["commerce-service"])
-        serve(self.server(), self.upload())
+        self.assertEqual({"version": "v0.0.2", "commit": OLD_COMMIT, "failed": None}, self.service())
+        self.deploy()
         self.assertEqual("v0.0.3", self.version())
 
-    def test_restart_before_the_switch_does_not_blame_the_release_for_a_slow_old_version(self):
-        self.docker.stop_before_up = True
-        self.interrupt()
-        self.docker.unhealthy = {"old-commerce"}
-        self.assertEqual({"version": "v0.0.2", "failed": None}, self.current()["commerce-service"])
-
-    def test_restart_starts_a_container_that_was_only_created(self):
-        self.docker.stop_after_up = True
-        self.interrupt()
-        self.current()
-        self.assertEqual(["roomscanner-production/commerce-service:v0.0.3"] * 2, self.docker.ups)
-
-    def test_restart_that_lost_the_container_restores_the_old_version(self):
-        self.docker.stop_before_up = True
-        self.interrupt()
-        with patch.object(self.docker, "image", side_effect=RuntimeError("expected one container")):
-            self.current()
-        self.assertEqual(["old-commerce"], self.docker.ups)
-
-    def test_files_left_by_a_restart_are_removed(self):
-        left_over = self.root / "state" / "incoming-old"
-        left_over.mkdir()
-        (left_over / "image.tar.gz").write_text("x")
-        self.current()
-        self.assertFalse(left_over.exists())
-
-    def test_connection_lost_during_upload_changes_nothing(self):
-        whole = self.upload(image=b"x" * 50_000).getvalue()
-        self.assert_refused_untouched(io.BytesIO(whole[:30_000]))
-
-    def test_full_disk_is_refused_before_anything_changes(self):
-        with patch.object(apply.shutil, "disk_usage") as usage:
-            usage.return_value.free = apply.SPARE_BYTES
-            self.assert_refused_untouched(self.upload())
-        self.assertEqual([], self.docker.loaded)
-
-    def test_failed_clean_up_does_not_undo_a_deployment(self):
-        self.docker.remove_old = lambda *_: (_ for _ in ()).throw(OSError("busy"))
-        serve(self.server(), self.upload())
-        self.assertEqual("v0.0.3", self.version())
-
-    def fail_rollback(self):
-        """Deploy a bad release after which the old version is unhealthy too, as a migration can cause."""
-        self.docker.unhealthy = {"roomscanner-production/commerce-service:v0.0.3"}
-        original_up = self.docker.up
-        def break_old_image(component, overlay):
-            original_up(component, overlay)
-            self.docker.unhealthy.add("old-commerce")
-        with patch.object(self.docker, "up", break_old_image), \
-                self.assertRaisesRegex(RuntimeError, "rollback not verified"):
-            serve(self.server(), self.upload())
-
-    def test_newer_release_can_fix_a_failed_rollback(self):
-        self.fail_rollback()
-        self.assertEqual({"version": "v0.0.2", "failed": "v0.0.3"}, self.current()["commerce-service"])
-        serve(self.server(), self.upload(self.manifest(version="v0.0.4")))
-        self.assertEqual({"version": "v0.0.4", "failed": None}, self.current()["commerce-service"])
-
-    def test_failed_rollback_does_not_block_other_services(self):
-        self.fail_rollback()
-        serve(self.server(), self.upload(self.manifest(component="review-service")))
-        self.assertEqual("v0.0.3", self.version("review-service"))
-
-    def test_rollback_that_could_not_start_is_tried_again(self):
-        self.docker.unhealthy = {"roomscanner-production/commerce-service:v0.0.3"}
-        original_up = self.docker.up
-        def refuse_old_image(component, overlay):
-            if "old-commerce" in overlay.read_text():
-                raise OSError("Docker is not running")
-            original_up(component, overlay)
-        with patch.object(self.docker, "up", refuse_old_image):
-            for request in (self.upload(), io.BytesIO(b"current\n")):
-                with self.assertRaisesRegex(RuntimeError, "rollback not verified"):
-                    serve(self.server(), request)
-        self.assertEqual({"version": "v0.0.2", "failed": "v0.0.3"}, self.current()["commerce-service"])
-        self.assertEqual("old-commerce", self.docker.running["commerce-service"])
+    def test_restart_during_a_rollback_finishes_it(self):
+        self.docker.unhealthy = {sha(IMAGE)}
+        original = self.docker.up
+        def stop_at_rollback(component, overlay):
+            if self.old["digest"] in overlay.read_text():
+                raise KeyboardInterrupt
+            original(component, overlay)
+        with patch.object(self.docker, "up", stop_at_rollback):
+            self.interrupt()
+        self.docker.unhealthy = set()
+        self.assertEqual("v0.0.3", self.service()["failed"])
+        self.assertEqual(self.old["digest"], self.docker.running["commerce-service"])
 
     def test_recorded_release_is_never_rolled_back(self):
         original_unlink = Path.unlink
@@ -295,25 +465,183 @@ class ProductionApply(unittest.TestCase):
                 raise OSError("disk error")
             original_unlink(path, **options)
         with patch.object(Path, "unlink", fail_on_journal), self.assertRaises(OSError):
-            serve(self.server(), self.upload())
-        self.docker.unhealthy = {"roomscanner-production/commerce-service:v0.0.3"}
-        self.assertEqual({"version": "v0.0.3", "failed": None}, self.current()["commerce-service"])
-        self.assertEqual("roomscanner-production/commerce-service:v0.0.3", self.docker.running["commerce-service"])
+            self.deploy()
+        self.docker.unhealthy = {sha(IMAGE)}
+        self.assertEqual({"version": "v0.0.3", "commit": COMMIT, "failed": None}, self.service())
+        self.assertEqual(sha(IMAGE), self.docker.running["commerce-service"])
+
+    def test_files_left_by_a_restart_are_removed(self):
+        left_over = self.state / "incoming-old"
+        left_over.mkdir()
+        (left_over / "image.tar").write_text("x")
+        self.current()
+        self.assertFalse(left_over.exists())
+
+    def test_connection_lost_during_upload_changes_nothing(self):
+        whole = self.upload().getvalue()
+        for length in (100, len(whole) - 1):
+            with self.subTest(length):
+                self.assert_refused_untouched(io.BytesIO(whole[:length]))
 
     def test_stalled_upload_is_abandoned(self):
-        for sent in (b"", b"apply 100 100 100\n", self.upload().getvalue()[:-1]):
+        for sent in (b"", b"apply 100 100 100 100\n", self.upload().getvalue()[:-1]):
             with self.subTest(sent[:20]), patch.multiple(apply, REQUEST_SECONDS=1, UPLOAD_SECONDS=1):
                 read_end, write_end = os.pipe()
                 with os.fdopen(read_end, "rb") as stream, os.fdopen(write_end, "wb", buffering=0) as sender:
                     sender.write(sent)
                     with self.assertRaisesRegex(RuntimeError, "took too long"):
                         serve(self.server(), stream)
-        self.assertEqual([], self.docker.ups)
-        self.assertEqual([], list((self.root / "state").iterdir()))
+        self.assertEqual(([], []), (self.docker.ups, list(self.state.iterdir())))
 
-    def test_unknown_request_is_refused(self):
-        with self.assertRaises(ValueError):
-            serve(self.server(), io.BytesIO(b"shell\n"))
+    def test_full_disk_is_refused_before_anything_changes(self):
+        with patch.object(apply.shutil, "disk_usage") as usage:
+            usage.return_value.free = apply.SPARE_BYTES
+            self.assert_refused_untouched(self.upload(), "disk space")
+        self.assertEqual([], self.docker.loaded)
+
+    def test_failed_clean_up_does_not_undo_a_deployment(self):
+        self.docker.remove_old = lambda *_: (_ for _ in ()).throw(OSError("busy"))
+        self.deploy()
+        self.assertEqual("v0.0.3", self.version())
+
+
+class ReleaseScripts(unittest.TestCase):
+    """The repository's own release scripts make the decision; these stand-ins record how they are called."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root, self.source = Path(temp.name) / "root", Path(temp.name) / "source"
+        for folder in (self.root / "production-trust", self.root / "production-evidence",
+                       self.source / "scripts/release"):
+            folder.mkdir(parents=True)
+        (self.root / "production-trust/roots.jsonl").write_text("roots")
+        self.folder = Path(temp.name) / "incoming"
+        self.folder.mkdir(mode=0o700)
+        self.row = record("web", "v0.0.3", COMMIT, sha(IMAGE))
+        self.scripts = apply.Provenance(self.source, self.root)
+
+    def script(self, name, body):
+        (self.source / "scripts/release" / name).write_text("set -eu\n" + body)
+
+    def evidence(self):
+        paths = self.folder / "manifest", self.folder / "attestation"
+        for path in paths:
+            path.write_text(path.name)
+        return paths
+
+    def test_new_evidence_is_trusted_only_after_it_is_verified(self):
+        name = self.row["digest"][7:]
+        self.script("verify-image.sh", f"""
+            test "$ROOMSCANNER_DEPLOY_ROOT" != "{self.root}"
+            test "$*" = "{self.row['image']} {self.row['digest']} {COMMIT} web/v0.0.3"
+            cd "$ROOMSCANNER_DEPLOY_ROOT"
+            test "$(cat production-trust/roots.jsonl production-evidence/{name}.manifest)" = rootsmanifest
+            test "$(stat -c %a . production-trust production-evidence | sort -u)" = 700
+            test "$(stat -c %a production-trust/* production-evidence/* | sort -u)" = 600
+            test ! -e "{self.root}/production-evidence/{name}.manifest"
+        """)
+        self.scripts.verify(self.row, self.evidence())
+        kept = self.root / "production-evidence"
+        self.assertEqual(["attestation", "manifest"],
+                         [(kept / f"{name}{end}").read_text() for end in (".jsonl", ".manifest")])
+
+    def test_refused_evidence_is_not_kept(self):
+        self.script("verify-image.sh", "exit 1")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.scripts.verify(self.row, self.evidence())
+        self.assertEqual([], list((self.root / "production-evidence").iterdir()))
+
+    def test_running_build_is_verified_with_the_kept_evidence(self):
+        self.script("verify-image.sh", f'test "$ROOMSCANNER_DEPLOY_ROOT" = "{self.root}"')
+        self.scripts.verify(self.row)
+
+    def test_missing_trust_root_never_falls_back_to_an_online_check(self):
+        (self.root / "production-trust/roots.jsonl").unlink()
+        self.script("verify-image.sh", "exit 0")
+        for evidence in (None, self.evidence()):
+            with self.subTest(evidence), self.assertRaises((RuntimeError, OSError)):
+                self.scripts.verify(self.row, evidence)
+
+    def test_settings_use_the_existing_release_check(self):
+        self.script("deploy.sh", f"""
+            test "$1 $3 $4" = "--check-prerequisites {COMMIT} web/v0.0.3"
+            grep -q '"component": "web"' "$2"
+            test "$ROOMSCANNER_DEPLOY_ROOT $ROOMSCANNER_SOURCE_ROOT" = "{self.root} {self.source}"
+        """)
+        self.scripts.check_settings(self.row, self.folder)
+
+
+class Connections(unittest.TestCase):
+    """Asks a local HTTP server that answers like the registry, the gateway or a service."""
+
+    CONTAINER = "0123456789abcdef"
+
+    def setUp(self):
+        test = self
+        self.status, self.answer, self.login = 200, b"", None
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.login = self.headers["Authorization"]
+                self.send_response(test.status)
+                self.end_headers()
+                self.wfile.write(test.answer)
+
+            def log_message(self, *_):
+                pass
+
+        self.http = HTTPServer(("127.0.0.1", 0), Handler)
+        Thread(target=self.http.serve_forever, daemon=True).start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env_file = Path(temp.name) / ".env.vm"
+        env_file.write_text("OTHER=x\nREGISTRY_PASSWORD=abc123\n")
+        self.port = self.http.server_port
+        address = f"http://127.0.0.1:{self.port}"
+        self.peers = apply.Peers(address, env_file, {"web": [f"127.0.0.1:{self.port}"]},
+                                 SimpleNamespace(address=lambda _: address))
+
+    def register(self, *instances):
+        self.answer = json.dumps({"applications": {"application": [{"instance": [
+            {"instanceId": name, "status": status} for name, status in instances]}]}}).encode()
+
+    def joined(self, component):
+        with patch.object(apply, "RETRY_DELAY", 0):
+            return self.peers.joined(component, self.CONTAINER, 0)
+
+    def test_service_must_be_registered_from_its_new_container(self):
+        for name, status, expected in (("event-service:0123456789ab:8084", "UP", True),
+                                       ("event-service:0123456789ab:8084", "DOWN", False),
+                                       ("event-service:ffffffffffff:8084", "UP", False),
+                                       ("review-service:0123456789ab:8085", "UP", False)):
+            with self.subTest(name=name, status=status):
+                self.register((name, status))
+                self.assertEqual(expected, self.joined("event-service"))
+        self.assertEqual("Basic cmVnaXN0cnk6YWJjMTIz", self.login)
+
+    def test_registry_must_be_used_by_the_gateway_again(self):
+        self.register()
+        self.assertFalse(self.joined("service-registry"))
+        self.register(("api-gateway:ffffffffffff:8080", "UP"))
+        self.assertTrue(self.joined("service-registry"))
+
+    def test_web_must_reach_the_gateway(self):
+        for self.status, expected in ((200, True), (404, True), (502, False), (504, False)):
+            with self.subTest(self.status):
+                self.assertEqual(expected, self.joined("web"))
+
+    def test_unusable_registry_answer_is_not_a_connection(self):
+        for self.status, self.answer in ((401, b""), (200, b"not json"), (200, b"{}")):
+            with self.subTest(self.answer):
+                self.assertFalse(self.joined("event-service"))
+
+    def test_dependency_must_accept_a_connection(self):
+        self.assertTrue(self.peers.reachable("web"))
+        self.peers.dependencies["web"].append("127.0.0.1:1")
+        self.assertFalse(self.peers.reachable("web"))
 
 
 if __name__ == "__main__":

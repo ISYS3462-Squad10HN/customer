@@ -3,6 +3,10 @@
 Install this reviewed copy next to testing_poll.py. Never run a release's checkout.
 """
 import argparse
+from collections.abc import Callable
+from functools import partial
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,10 +16,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Timer
+from typing import BinaryIO, NamedTuple
 from zipfile import ZipFile
 
 from testing_poll import (DIGEST, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
-                          image_id, insist, locked, materialize, sign_manifest)
+                          insist, locked, sign_manifest)
 
 HOSTS = {
     "backend-a": ("identity-service", "discovery-service", "commerce-service", "review-service"),
@@ -27,13 +32,27 @@ HOSTS = {
 ORDER = ("service-registry", "identity-service", "discovery-service", "commerce-service", "event-service",
          "notification-service", "review-service", "api-gateway", "web")
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
+# Verifies each release's attestation, then keeps the exact registry image as an artifact.
+CANDIDATE_WORKFLOW = ".github/workflows/production-candidate.yml"
+CANDIDATE_EVENTS = ("push", "workflow_run", "workflow_dispatch", "schedule")
 NUMBER = "(0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
-BUNDLE = ("manifest.json", "manifest.sig", "image.tar.gz")
+MAX_RECORD = 8192
+MAX_MANIFEST = 65536
+MAX_ATTESTATION = 4 * 1024**2
 # A server may first finish an earlier rollback. Applying also covers the upload and its own rollback.
 CURRENT_SECONDS = 900
 APPLY_SECONDS = 2700
+
+
+class ApplyFailed(Refused):
+    """A server did not confirm a deployment, so its state is unknown until it reports again."""
+
+
+class Part(NamedTuple):
+    size: int
+    open: Callable[[], BinaryIO]
 
 
 def version_key(version):
@@ -46,16 +65,16 @@ class ReleaseGithub(Github):
     def release_runs(self, tag):
         return self.many("/actions/workflows/release.yml/runs", {"event": "release", "branch": tag}, "workflow_runs")
 
+    def candidates(self, name):
+        return self.many("/actions/artifacts", {"name": name}, "artifacts")
+
 
 def poll(api, servers, state, key, sign):
     """Return a line per service that needed attention, and whether all is well."""
-    messages, healthy, current = [], True, {}
-    for role in HOSTS:
-        try:
-            current[role] = servers.current(role)
-        except (Refused, OSError, ValueError, subprocess.SubprocessError):
-            messages.append(f"{role}: server did not report its versions; its services were skipped")
-            healthy = False
+    current, stopped = server_reports(servers)
+    if stopped:
+        return [*stopped, "no release is deployed until every server reports that it is not stopped"], False
+    messages, healthy = [], True
     newest = newest_releases(api)
     for component in ORDER:
         if component not in newest:
@@ -64,10 +83,13 @@ def poll(api, servers, state, key, sign):
         try:
             roles = outdated(component, version, current)
             if roles:
-                deploy(api, servers, (component, version, roles), state, lambda data, out: sign(key, data, out))
+                deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
         except Pending as error:
             messages.append(f"waiting: {component} {version}: {error}")
+        except ApplyFailed as error:
+            # The server may have failed to roll back. The next check asks every server before it continues.
+            return [*messages, f"stopped: {component} {version}: {error}"], False
         except Refused as error:
             messages.append(f"refused: {component} {version}: {error}")
             healthy = False
@@ -77,6 +99,21 @@ def poll(api, servers, state, key, sign):
             messages.append(f"failed: {component} {version}: {type(error).__name__}")
             healthy = False
     return messages, healthy
+
+
+def server_reports(servers):
+    """Ask every server for its versions, and list the ones that are stopped or cannot say."""
+    current, stopped = {}, []
+    for role in HOSTS:
+        try:
+            report = servers.current(role)
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
+            stopped.append(f"{role}: server did not report its state")
+            continue
+        current[role] = report["services"]
+        if report["halted"] is not None:
+            stopped.append(f"{role}: stopped: {report['halted']}")
+    return current, stopped
 
 
 def newest_releases(api):
@@ -95,35 +132,33 @@ def newest_releases(api):
 
 def outdated(component, version, current):
     """List the servers that need this version, or refuse when one cannot take it."""
-    roles = [role for role, components in HOSTS.items() if component in components]
-    insist(all(role in current for role in roles), "a server that runs it is unavailable")
-    installed = {role: current[role][component] for role in roles}
-    behind = [role for role in roles if version_key(installed[role]["version"]) < version_key(version)]
+    installed = {role: services[component] for role, services in current.items() if component in services}
+    behind = [role for role, service in installed.items() if version_key(service["version"]) < version_key(version)]
     failed = [role for role in behind if installed[role]["failed"] == version]
     insist(not failed, f"it failed on {', '.join(failed)} and was rolled back; publish a newer release")
     return behind
 
 
-def deploy(api, servers, target, state, sign):
+def deploy(api, servers, target, state, current, sign):
     component, version, roles = target
     run = release_run(api, f"{component}/{version}")
+    for role in roles:
+        deployed = current[role][component]["commit"]
+        insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
+               f"its commit does not include the one deployed on {role}")
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
-        record = release_record(api, run, (component, version), temp)
-        archive_zip = temp / "image.zip"
-        api.download(artifact(api, run, f"image-{component}"), archive_zip)
-        archive, checksum = materialize(archive_zip, temp, component)
-        archive_zip.unlink()
-        image_id(archive, component, record["commit"])
-        bundle = temp / "bundle"
-        bundle.mkdir()
-        archive.rename(bundle / "image.tar.gz")
-        for role in roles:
-            manifest = bundle / "manifest.json"
-            manifest.write_text(json.dumps({"schema": 1, "target": "roomscanner-production", "role": role,
-                                            "archive": checksum, **record}, sort_keys=True))
-            sign(manifest, bundle / "manifest.sig")
-            servers.apply(role, bundle)
+        path = temp / "candidate.zip"
+        api.download(candidate(api, run), path)
+        with ZipFile(path) as archive:
+            record = candidate_record(archive, run, (component, version))
+            image = image_parts(archive, record["digest"])
+            for role in roles:
+                request, signature = temp / "request.json", temp / "request.sig"
+                request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": role,
+                                               **record}, sort_keys=True))
+                sign(request, signature)
+                servers.apply(role, [*map(file_part, (request, signature)), *image])
 
 
 def release_run(api, tag):
@@ -142,29 +177,56 @@ def release_run(api, tag):
     return run
 
 
-def artifact(api, run, name):
-    matches = [item for item in api.artifacts(run) if item["name"] == name]
-    insist(matches, f"missing artifact {name}")
-    newest = max(matches, key=lambda item: item["id"])  # Re-running a build adds a second copy.
-    insist(newest["expired"] is False and DIGEST.fullmatch(newest.get("digest") or ""),
-           f"artifact {name} has expired; publish a newer release")
-    return newest
+def candidate(api, run):
+    """Find the image that the candidate workflow on main exported after it verified the attestation."""
+    name = f"production-image-{run['id']}-{run['run_attempt']}"
+    matches = [item for item in api.candidates(name) if item["name"] == name and item["expired"] is False
+               and DIGEST.fullmatch(item.get("digest") or "") and verified_on_main(api, item["workflow_run"]["id"])]
+    if not matches:
+        raise Pending("its attestation has not been verified by production-candidate.yml yet")
+    return max(matches, key=lambda item: item["id"])
 
 
-def release_record(api, run, release, temp):
+def verified_on_main(api, run_id):
+    # Any workflow can upload an artifact with this name, so the name alone proves nothing.
+    run = api.data(f"/actions/runs/{int(run_id)}")
+    return (run["path"] == CANDIDATE_WORKFLOW and run["event"] in CANDIDATE_EVENTS and run["head_branch"] == "main"
+            and run["conclusion"] == "success"
+            and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository")))
+
+
+def candidate_record(archive, run, release):
     component, version = release
-    path = temp / "release.zip"
-    api.download(artifact(api, run, f"release-{component}"), path)
-    with ZipFile(path) as archive:
-        files = archive.infolist()
-        insist([f.filename for f in files] == ["component-release.json"] and files[0].file_size <= 4096,
-               "unexpected release record contents")
-        record = json.loads(archive.read(files[0]))
+    record = json.loads(read_small(archive, "candidate.json", MAX_RECORD))["record"]
     expected = {"component": component, "version": version, "commit": run["head_sha"],
-                "image": f"ghcr.io/isys3462-squad10hn/customer-{component}"}
-    insist(isinstance(record, dict) and DIGEST.fullmatch(str(record.get("digest")))
-           and record == {**expected, "digest": record["digest"]}, "release record does not match its tag and commit")
-    return record
+                "image": f"ghcr.io/isys3462-squad10hn/customer-{component}", "digest": record["digest"]}
+    insist(DIGEST.fullmatch(str(record["digest"])) and all(record[key] == value for key, value in expected.items()),
+           "verified candidate does not match its tag and commit")
+    return expected
+
+
+def image_parts(archive, digest):
+    """List what a server needs, in the order it reads them: manifest, attestation, then each image part once."""
+    evidence = "evidence/" + digest.removeprefix("sha256:")
+    manifest = read_small(archive, f"{evidence}.manifest", MAX_MANIFEST)
+    insist("sha256:" + hashlib.sha256(manifest).hexdigest() == digest, "manifest is not the released digest")
+    attestation = read_small(archive, f"{evidence}.jsonl", MAX_ATTESTATION)
+    content = json.loads(manifest)
+    parts = [Part(len(data), partial(io.BytesIO, data)) for data in (manifest, attestation)]
+    for part in dict.fromkeys((part["digest"], part["size"]) for part in (content["config"], *content["layers"])):
+        name = "image/" + part[0].removeprefix("sha256:")
+        insist(name in archive.namelist() and archive.getinfo(name).file_size == part[1], "image is incomplete")
+        parts.append(Part(part[1], partial(archive.open, name)))
+    return parts
+
+
+def read_small(archive, name, limit):
+    insist(name in archive.namelist() and 0 < archive.getinfo(name).file_size <= limit, f"unusable {Path(name).name}")
+    return archive.read(name)
+
+
+def file_part(path):
+    return Part(path.stat().st_size, partial(path.open, "rb"))
 
 
 class SshServers:
@@ -178,30 +240,33 @@ class SshServers:
                                 timeout=CURRENT_SECONDS, check=True).stdout
         insist(len(answer) <= 4096, "oversized version report")
         report = json.loads(answer)
-        insist(isinstance(report, dict) and set(report) == set(HOSTS[role]), "unexpected services in version report")
-        for service in report.values():
+        insist(isinstance(report, dict) and set(report) == {"halted", "services"}
+               and set(report["services"]) == set(HOSTS[role]), "unexpected services in version report")
+        for service in report["services"].values():
             version_key(service["version"])
+            insist(SHA.fullmatch(str(service["commit"])), "invalid commit in version report")
             if service["failed"] is not None:
                 version_key(service["failed"])
         return report
 
-    def apply(self, role, bundle):
-        files = [bundle / name for name in BUNDLE]
+    def apply(self, role, parts):
         with subprocess.Popen(self.command(role), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as link:
             deadline = Timer(APPLY_SECONDS, link.kill)  # Also ends a write that the server never reads.
             deadline.start()
             try:
                 with link.stdin as request:
-                    request.write(b"apply %d %d %d\n" % tuple(path.stat().st_size for path in files))
-                    for path in files:
-                        with path.open("rb") as source:
+                    # The attested manifest states the size of every later part.
+                    request.write(b"apply %d %d %d %d\n" % tuple(part.size for part in parts[:4]))
+                    for part in parts:
+                        with part.open() as source:
                             shutil.copyfileobj(source, request, 1024**2)
             except BrokenPipeError:
                 pass  # The server refused early or was given up; the exit status below says so.
             finally:
                 status = link.wait()
                 deadline.cancel()
-        insist(status == 0, f"{role} did not accept it; its reason is in the log line above")
+        if status:
+            raise ApplyFailed(f"{role} did not accept it; its reason is in the log line above")
 
 
 def main():

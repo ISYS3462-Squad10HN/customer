@@ -59,7 +59,7 @@ A failed page run does not change the published image or the release run, and it
 
 ## Automatic production delivery
 
-Once [the production controller](../../infra/production-cd/README.md) is enabled, publishing a stable release deploys it to production without a separate approval. Review the notes and the commit before you publish. The rollout below is the manual path for a guest without that controller. Do not use both on one guest: `deploy.sh` looks for the registry image digest, and the controller loads the same build from its release run under a local tag.
+Once [the production controller](../../infra/production-cd/README.md) is enabled, publishing a stable release deploys it to production without a separate approval. Review the notes and the commit before you publish. The server still verifies the attestation, the running build and the settings with the scripts described below, and it stops all releases after a rollback that it cannot verify. The rollout below is the manual path. Both paths use the same records and registry digests, but do not run them at the same time.
 
 ## Roll out on a private guest
 
