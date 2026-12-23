@@ -1,4 +1,10 @@
-import { useState, useEffect, useSyncExternalStore, useCallback } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  useCallback,
+} from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { PremiumMembership } from '../premium/PremiumMembership';
@@ -54,6 +60,8 @@ function PremiumPurchase({
   const paymentConfig = usePaymentConfig();
   const publishableKey = paymentConfig.key;
   const [card, setCard] = useState<Card>();
+  const buyButton = useRef<HTMLButtonElement>(null);
+  const paymentStarted = useRef(false);
   const [checkout] = useState(() => {
     return createPremiumCheckout({
       readKey: () => localStorage.getItem(key),
@@ -94,6 +102,7 @@ function PremiumPurchase({
       void run(async (signal) => {
         // Keep the card frame until tokenization finishes.
         if (!pay) setPaymentState(undefined);
+        paymentStarted.current = pay !== undefined;
         if (pay && isId(order)) await pay(order, signal);
         const account = await api<Membership>('memberships/me', signal);
         if (
@@ -142,6 +151,12 @@ function PremiumPurchase({
   useEffect(() => {
     refresh();
   }, [refresh]);
+  useEffect(() => {
+    // A decline removes the payment button that held focus. Never move focus on page load.
+    if (!declined || busy || !paymentStarted.current) return;
+    paymentStarted.current = false;
+    if (document.activeElement === document.body) buyButton.current?.focus();
+  }, [declined, busy]);
   const simulate = (action: 'confirm' | 'decline') => () =>
     refresh((id, signal) =>
       api('demo/payments/' + id + '/' + action, signal, { purpose: 'PREMIUM' }),
@@ -213,6 +228,7 @@ function PremiumPurchase({
                 ? 'pending'
                 : state
         }
+        startButton={buyButton}
         onStartCheckout={() => start()}
         onRecoverCheckout={() => start(true)}
         onRefreshMembership={() =>
@@ -230,16 +246,17 @@ function PremiumPurchase({
         <button
           className="rs-button rs-button--primary"
           type="button"
-          disabled={busy || !online}
-          onClick={() =>
+          aria-disabled={busy || !online}
+          onClick={() => {
+            if (busy || !online) return;
             recoverPayment((id, signal) =>
               finishCardPayment(
                 (secret) => bankCheck(publishableKey, secret),
                 id,
                 signal,
               ),
-            )
-          }
+            );
+          }}
         >
           Finish bank check
         </button>
