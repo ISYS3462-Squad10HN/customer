@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import {
@@ -279,6 +279,31 @@ function BranchCheck({
   );
 }
 
+/** Shows a new total to keyboard users, unless they have moved on to another control. */
+function focusTotal(total: HTMLElement | null, step: HTMLElement | null) {
+  const active = document.activeElement;
+  if (active === document.body || active === step) total?.focus();
+}
+
+/**
+ * Moves focus to the fallback when an update removes the control that held it.
+ * A class, because only getSnapshotBeforeUpdate sees focus before the update; page load is not one.
+ */
+class KeepFocus extends Component<{
+  fallback: React.RefObject<HTMLElement | null>;
+}> {
+  getSnapshotBeforeUpdate() {
+    return document.activeElement !== document.body;
+  }
+  componentDidUpdate(_props: unknown, _state: unknown, heldFocus: boolean) {
+    if (heldFocus && document.activeElement === document.body)
+      this.props.fallback.current?.focus();
+  }
+  render() {
+    return null;
+  }
+}
+
 function QuoteReview({
   selection,
   customer,
@@ -316,6 +341,7 @@ function QuoteReview({
   const [message, setMessage] = useState('');
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const quoteRequest = useRef<QuoteRequest | null>(null);
 
   useEffect(() => {
@@ -327,7 +353,7 @@ function QuoteReview({
     }
     const delay = Date.parse(quote.expiresAt) - Date.now();
     const timer = setTimeout(expire, Math.max(0, delay));
-    if (previous) heading.current?.focus();
+    if (previous) focusTotal(heading.current, stepHeading.current);
     return () => clearTimeout(timer);
   }, [quote, previous]);
 
@@ -505,7 +531,7 @@ function QuoteReview({
     if (!canQuote) focusSummary.current = retried;
     else if (focusSummary.current && quote) {
       focusSummary.current = false;
-      heading.current?.focus();
+      focusTotal(heading.current, stepHeading.current);
     }
   }, [retried, canQuote, quote]);
 
@@ -525,9 +551,11 @@ function QuoteReview({
   const refresh = quote && !booking && !pending && (
     <button
       className={mustRefresh ? 'rs-button rs-button--primary' : 'purchase-link'}
-      disabled={busy || !online}
+      aria-disabled={busy || !online}
       type="button"
-      onClick={() => load(quote)}
+      onClick={() => {
+        if (!busy && online) load(quote);
+      }}
     >
       Refresh quote
     </button>
@@ -562,7 +590,7 @@ function QuoteReview({
       <div className="checkout-main">
         <GuestDetails selection={selection} />
         <section className="purchase-summary checkout-payment" aria-busy={busy}>
-          <h2>
+          <h2 tabIndex={-1} ref={stepHeading}>
             {booking
               ? 'Your order'
               : pending
@@ -605,8 +633,10 @@ function QuoteReview({
               <button
                 type="button"
                 className="rs-button"
-                disabled={busy || !online}
-                onClick={() => load(quote)}
+                aria-disabled={busy || !online}
+                onClick={() => {
+                  if (!busy && online) load(quote);
+                }}
               >
                 Recover original order
               </button>
@@ -748,6 +778,7 @@ function QuoteReview({
           {mustRefresh && refresh}
         </section>
       </div>
+      <KeepFocus fallback={stepHeading} />
     </>
   );
 }

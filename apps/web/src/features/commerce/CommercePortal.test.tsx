@@ -375,6 +375,8 @@ test('a signed-out stay returns through the shell and only its explicitly accept
   request.mockResolvedValueOnce(
     json({ ...quote, quoteId: replacement, amountMinor: 27450 }),
   );
+  // Browsers drop focus from the checkbox when it is disabled; jsdom does not.
+  (document.activeElement as HTMLElement).blur();
   await click('Simulate price change');
   expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
     quoteId,
@@ -585,6 +587,177 @@ test('a lost payment response only recovers the original order, including after 
   expect(calls('demo/recover?quoteId=' + quoteId)).toHaveLength(2);
   expect(calls('bookings')).toHaveLength(1);
   expect(calls('booking-quotes')).toHaveLength(1);
+});
+
+test('recovering a lost payment keeps keyboard focus on the order step', async () => {
+  await mount(checkout);
+  await accept();
+  button('Pay').focus();
+  request.mockRejectedValueOnce(new Error('lost response'));
+  await click('Pay');
+  expect(document.activeElement?.textContent).toBe('Checking your payment');
+  button('Recover original order').focus();
+  request.mockResolvedValueOnce(json(receipt));
+  await click('Recover original order');
+  expect(document.activeElement?.textContent).toBe('Your order');
+});
+
+test('a lost payment reply does not take focus from another control', async () => {
+  await mount(checkout);
+  await accept();
+  button('Pay').focus();
+  let loseReply!: (cause: Error) => void;
+  request.mockImplementationOnce(
+    () => new Promise((_, reject) => (loseReply = reject)),
+  );
+  await click('Pay');
+  const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+  trips.focus();
+  await act(async () => loseReply(new Error('lost response')));
+  expect(host.textContent).toContain('Payment may still be processing');
+  expect(document.activeElement).toBe(trips);
+});
+
+test.each([
+  ['QUOTE_EXPIRED', 409],
+  ['PRICE_CHANGED', 409],
+])(
+  'a payment refused with %s keeps focus in the payment step',
+  async (code, status) => {
+    await mount(checkout);
+    await accept();
+    button('Pay').focus();
+    request.mockResolvedValueOnce(json({ code }, status));
+    await click('Pay');
+    expect(document.activeElement?.textContent).toBe('Payment');
+    button('Refresh quote').focus();
+    await click('Refresh quote');
+    expect(document.activeElement?.textContent).toBe('Review the new total');
+  },
+);
+
+test('a quote that expires moves focus only when it removes the focused control', async () => {
+  const minutes = 10 * 60 * 1000;
+  await mount(checkout);
+  host.querySelector<HTMLInputElement>('[type=checkbox]')!.focus();
+  await act(async () => vi.advanceTimersByTime(minutes));
+  expect(host.textContent).toContain('This quote expired.');
+  expect(document.activeElement?.textContent).toBe('Payment');
+
+  act(() => root.unmount());
+  root = createRoot(host);
+  vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
+  await mount(checkout);
+  const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+  trips.focus();
+  await act(async () => vi.advanceTimersByTime(minutes));
+  expect(host.textContent).toContain('This quote expired.');
+  expect(document.activeElement).toBe(trips);
+});
+
+test('a refreshed quote does not take focus from another control', async () => {
+  await mount(checkout);
+  button('Refresh quote').focus();
+  let answer!: (reply: Response) => void;
+  request.mockImplementationOnce(
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  await click('Refresh quote');
+  const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+  trips.focus();
+  await act(async () =>
+    answer(json({ ...quote, quoteId: crypto.randomUUID() })),
+  );
+  expect(host.textContent).toContain('Review the new total');
+  expect(document.activeElement).toBe(trips);
+});
+
+test('refresh sends nothing while offline', async () => {
+  await mount(checkout);
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  await act(async () => window.dispatchEvent(new Event('offline')));
+  await click('Refresh quote');
+  expect(calls('booking-quotes')).toHaveLength(1);
+});
+
+test('a failed quote refresh keeps focus in the payment step', async () => {
+  await mount(checkout);
+  button('Refresh quote').focus();
+  request.mockRejectedValueOnce(new Error('unavailable'));
+  await click('Refresh quote');
+  expect(host.textContent).toContain('Refresh to verify the latest price');
+  expect(document.activeElement?.textContent).toBe('Payment');
+
+  let fail!: (cause: Error) => void;
+  request.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  const refresh = button('Refresh quote');
+  refresh.focus();
+  await click('Refresh quote');
+  // Browsers drop focus from a disabled button, so it stays enabled and ignores presses.
+  expect(refresh.disabled).toBe(false);
+  expect(refresh.getAttribute('aria-disabled')).toBe('true');
+  const attempts = calls('booking-quotes').length;
+  await click('Refresh quote');
+  expect(calls('booking-quotes')).toHaveLength(attempts);
+  await act(async () => fail(new Error('unavailable')));
+  expect(document.activeElement).toBe(refresh);
+});
+
+test('recovery keeps focus on its button while offline or failing, then follows the order after reconnecting', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockRejectedValueOnce(new Error('lost response'));
+  await click('Pay');
+  act(() => root.unmount());
+  root = createRoot(host);
+  const original = request.getMockImplementation()!;
+  let found = false;
+  request.mockImplementation(async (url, init) =>
+    url.startsWith('/api/demo/recover')
+      ? found
+        ? json(receipt)
+        : json({ message: 'Unavailable' }, 503)
+      : original(url, init),
+  );
+  await mount(checkout);
+  const recover = button('Recover original order');
+  recover.focus();
+  await click('Recover original order');
+  expect(document.activeElement).toBe(recover);
+
+  const onLine = vi
+    .spyOn(window.navigator, 'onLine', 'get')
+    .mockReturnValue(false);
+  await act(async () => window.dispatchEvent(new Event('offline')));
+  expect(recover.disabled).toBe(false);
+  expect(recover.getAttribute('aria-disabled')).toBe('true');
+  const attempts = calls('demo/recover?quoteId=' + quoteId).length;
+  await click('Recover original order');
+  expect(calls('demo/recover?quoteId=' + quoteId)).toHaveLength(attempts);
+  expect(document.activeElement).toBe(recover);
+
+  found = true;
+  onLine.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event('online')));
+  expect(document.activeElement?.textContent).toBe('Your order');
+});
+
+test('an order found while the page loads does not take focus', async () => {
+  await mount(checkout);
+  await accept();
+  request.mockRejectedValueOnce(new Error('lost response'));
+  await click('Pay');
+  act(() => root.unmount());
+  root = createRoot(host);
+  const original = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url.startsWith('/api/demo/recover') ? json(receipt) : original(url, init),
+  );
+  await mount(checkout);
+  expect(host.textContent).toContain('Your order');
+  expect(document.activeElement).toBe(document.body);
 });
 
 test('refresh recovers a checkout already claimed in another tab', async () => {
