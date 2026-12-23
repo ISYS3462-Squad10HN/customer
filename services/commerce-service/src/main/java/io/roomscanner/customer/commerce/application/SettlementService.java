@@ -115,7 +115,9 @@ public class SettlementService {
           order by a.checked_at nulls first, a.action_id limit 50
           for update of a skip locked
         )
-        update commerce_settlement a set checked_at=? from due
+        update commerce_settlement a
+          set checked_at=now.at,pending_since=coalesce(a.pending_since,now.at)
+          from due,(select ?::timestamptz as at) now
         where a.action_id=due.action_id and a.operation='REFUND'
         returning a.action_id,a.original_reference
         """,
@@ -128,10 +130,14 @@ public class SettlementService {
             .lookupRefund(action, (String) command.get("original_reference"))
             .filter(result -> !"PENDING".equals(result.status()))
             .ifPresent(result -> resolve(action, "REFUND", result));
-      } catch (IllegalStateException | CommerceError unresolved) {
-        // One unavailable or mismatched result must not block other refunds.
+      } catch (RuntimeException unresolved) {
+        // One failed check must not block other refunds or the follow-up below.
         System.getLogger(SettlementService.class.getName())
-            .log(System.Logger.Level.WARNING, "Refund verification pending for action {0}", action);
+            .log(
+                System.Logger.Level.WARNING,
+                "Refund verification pending for action {0}: {1}",
+                action,
+                unresolved.toString());
       }
     }
     flagOverdueRefunds();

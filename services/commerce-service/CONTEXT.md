@@ -27,18 +27,6 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
 
-### Refunds that need a person
-
-Commerce looks for an unconfirmed refund every 30 seconds and never sends it twice. After 24 hours it sets `flagged_at` once and logs `Refund needs a manual check` with the action ID. List the open ones:
-
-```sql
-select action_id, original_reference, pending_since, flagged_at
-from commerce_settlement
-where operation = 'REFUND' and status = 'PENDING' and flagged_at is not null;
-```
-
-Search the Stripe sandbox for the payment in `original_reference`. If the refund exists, leave the row alone, because the next lookup completes it. If it does not exist, agree the next step with the owner before anyone refunds by hand. Do not edit the row or the booking.
-
 ### Booking decline response compatibility
 
 The optional `reason` property is off by default. Keep
@@ -47,3 +35,20 @@ have moved to the compatible decline schema at API Contract `77f6065`. The
 existing `code`, customer-safe `message`, and `traceId` are always sent. A
 missing reliable category still omits `reason` when enabled; rollback is to
 disable the property without discarding any stored categories.
+
+### Refunds that need a person
+
+Commerce looks for an unconfirmed refund every 30 seconds and never sends it twice. After 24 hours it sets `flagged_at` once and logs `Refund needs a manual check` with the action ID. Trust this query over the log:
+
+```sql
+select s.action_id, s.original_reference, p.processor_account, s.pending_since, s.flagged_at
+from commerce_settlement s join commerce_payment p on p.id = s.payment_id
+where s.operation = 'REFUND' and s.status = 'PENDING' and s.flagged_at is not null;
+```
+
+1. Open the Stripe account in `processor_account`. Commerce checks only the account it runs with, so a refund from another account never completes by itself.
+2. Find the payment in `original_reference` and look at its refunds.
+3. If one refund has `actionId` metadata equal to `action_id`, wait. Commerce completes the row once Stripe finishes that refund.
+4. If there is none, agree the next step with the owner. Refund only through the Stripe API, against the same payment and with `actionId` set to `action_id`, so that Commerce can find it.
+
+Never refund outside Stripe while the row is pending, because the customer could be paid twice. Do not edit the row or the booking.

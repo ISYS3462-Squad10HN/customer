@@ -814,6 +814,24 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     assertThat(flaggedAt(refund)).isNull();
   }
 
+  @Test
+  void aRefundLeftByAnOlderVersionIsAgedFromItsNextCheck() {
+    var refund = pendingRefundAfterATimeout();
+    jdbc.update("update commerce_settlement set pending_since=null where action_id=?", refund);
+    settlement.reconcileRefunds();
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNotNull();
+  }
+
+  @Test
+  void anUnexpectedLookupErrorDoesNotStopTheFlag() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi")).thenThrow(new UnsupportedOperationException("broken"));
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNotNull();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+  }
+
   private SettlementService settlementAt(Instant time) {
     return new SettlementService(jdbc, tx, port, outbox, Clock.fixed(time, ZoneOffset.UTC));
   }
