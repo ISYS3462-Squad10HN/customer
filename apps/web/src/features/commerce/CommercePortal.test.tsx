@@ -1281,6 +1281,64 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
   expect(document.activeElement?.textContent).toBe('Price summary');
 });
 
+test.each([false, true])(
+  'recovery yielding to a failed room check preserves focus (moved: %s)',
+  async (moveFocus) => {
+    const branchId = '01a1f640-bc00-7aaa-8aaa-0c2ace5710e9';
+    const path = checkout + '&branchId=' + branchId;
+    const base = request.getMockImplementation()!;
+    let roomDown = false;
+    let finish: ((response: Response) => void) | undefined;
+    let deferred = false;
+    request.mockImplementation(async (url, init) => {
+      if (url.startsWith('/api/providers/'))
+        return roomDown
+          ? json({}, 503)
+          : json({
+              roomId: stay.roomId,
+              branchId,
+              roomName: 'Double',
+              roomType: 'DOUBLE_BED',
+              stockBasis: 'STAY_AVAILABILITY',
+              discountPolicy: null,
+              images: [],
+              amenities: [],
+              pricePerNight: 95,
+              availableQuantity: 3,
+            });
+      if (url === '/api/bookings') return json({}, 503);
+      if (url.startsWith('/api/demo/recover?'))
+        return deferred
+          ? new Promise<Response>((resolve) => {
+              finish = resolve;
+            })
+          : json({}, 503);
+      return base(url, init);
+    });
+    await mount(path);
+    await accept();
+    await click('Pay');
+    roomDown = true;
+    await act(async () => navigate('/account'));
+    await act(async () => navigate(path));
+    const recover = button('Recover original order');
+    expect(document.activeElement?.textContent).not.toBe(
+      'Recover original order',
+    );
+    deferred = true;
+    recover.focus();
+    await click('Recover original order');
+    const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
+    if (moveFocus) trips.focus();
+    await act(async () => finish!(json({}, 404)));
+    expect(document.activeElement).toBe(
+      moveFocus ? trips : button('Check the room again'),
+    );
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+  },
+);
+
 test('a retry that finds the room moved leaves focus on the way out', async () => {
   const base = request.getMockImplementation()!;
   let answer = () => json({ message: 'down' }, 503);
