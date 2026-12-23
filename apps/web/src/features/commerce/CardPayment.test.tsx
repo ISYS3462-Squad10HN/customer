@@ -581,6 +581,30 @@ test.each(['Pay USD 100', 'Finish bank check'])(
   },
 );
 
+test.each([
+  ['Pay USD 100', 'Finish bank check'],
+  ['Finish bank check', 'Pay USD 100'],
+])(
+  'when Premium replaces %s, focus moves to %s',
+  async (action, replacement) => {
+    const payment = '/api/payments/' + paymentId;
+    const paying = action === 'Pay USD 100';
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: !paying });
+    routes[payment + '/card'] = () => json({ status: 'PROCESSING' });
+    routes[payment + '/verify'] = () =>
+      json({ code: 'PAYMENT_NOT_STARTED' }, 409);
+    await mount('/account/premium?paymentId=' + paymentId);
+    await settle();
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: paying });
+    button(action).focus();
+    await click(action);
+    await settle();
+    expect(document.activeElement).toBe(button(replacement));
+  },
+);
+
 test('opening an already declined Premium payment does not move focus', async () => {
   routes['/api/payments/' + paymentId] = () =>
     json({ ...premiumPayment, status: 'FAILED' });
