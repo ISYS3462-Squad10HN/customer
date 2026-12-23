@@ -86,7 +86,8 @@ services:
       dockerfile: infra/docker/discovery.fixture.Dockerfile
     environment:
       SPRING_PROFILES_ACTIVE: default
-      DISCOVERY_ENABLED: "false"
+      # The gateway routes only to healthy registered services. The fixture has no cache.
+      MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
       FIXTURE_OUTAGE_MARKET: ${FIXTURE_OUTAGE_MARKET:-}
   kafka:
     # Check the broker certificate as a client would. kafka-init separately tests authentication.
