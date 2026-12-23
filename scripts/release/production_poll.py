@@ -32,8 +32,8 @@ VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
 BUNDLE = ("manifest.json", "manifest.sig", "image.tar.gz")
 # A server may first finish an earlier rollback. Applying also covers the upload and its own rollback.
-CURRENT_SECONDS = 600
-APPLY_SECONDS = 1800
+CURRENT_SECONDS = 900
+APPLY_SECONDS = 2700
 
 
 def version_key(version):

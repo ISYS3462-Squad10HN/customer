@@ -26,7 +26,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | Changed request or image, or a request for another server | Refused before the image is loaded. |
 | GitHub is down or limits requests | Nothing changes. The next check tries again. |
 | The connection drops or stalls during the upload | Nothing changes. The server gives up after 15 minutes, and a later check tries again. |
-| A server stops answering during a deployment | The controller gives up after 30 minutes and goes on with the other services. |
+| A server stops answering during a deployment | The controller gives up after 45 minutes and goes on with the other services. |
 | A restart in the middle of a deployment | The next check keeps the new version if it is healthy, retries if the switch had not happened, and otherwise rolls back. |
 | The disk is nearly full | Refused before the image is loaded. |
 | The new version is unhealthy | Rolled back. The same version is not tried again, so a broken release cannot restart production every two minutes. Publish a newer release. |
