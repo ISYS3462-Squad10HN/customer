@@ -20,3 +20,22 @@ Responsive feature code, tests and production bundle.
 ## Check
 
 Run npm lint, test and build. Exercise desktop, mobile, keyboard and each applicable loading, empty, pending and recoverable error state.
+
+### Web version and release history
+
+The footer identifies the web bundle the browser loaded. For support, open Release history
+and quote the version and eight-character build ID. A cached tab can show an older build.
+A rollback restores the bundled record with the image. Backend components ship separately.
+
+The release workflow supplies the published web tag, publication time (UTC) and source SHA
+to Vite. It reads stable web tags and dates from GitHub Releases with the existing read
+permission. No token, release body, internal links or browser request is needed in the app.
+The release build lists the current version and up to nine earlier published versions.
+An untagged CI build shows Web preview and a short ID. A local build without CI metadata
+shows Local web build. Those builds show the curated history bundled in the source.
+
+For customer-facing changes, add a short highlight to src/app/WebReleases.tsx, newest
+first, with the confirmed tag and UTC publication date. Check the tagged changes against
+the release record. Leave experimental and disabled features out. Future releases without
+a highlight still show the version and date. Follow the [component tag policy](../../scripts/release/CONTEXT.md).
+On the first rollout, compare the footer with the web tag, source revision and image receipt.

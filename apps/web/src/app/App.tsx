@@ -1,3 +1,4 @@
+import { WebReleases } from './WebReleases';
 import {
   useCallback,
   useEffect,
@@ -364,6 +365,7 @@ function PortalFooter({
             {link('Terms of Service', '/terms')}
           </div>
         </div>
+        <WebReleases />
       </nav>
     </footer>
   );
