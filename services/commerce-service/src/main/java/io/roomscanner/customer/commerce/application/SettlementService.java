@@ -95,6 +95,43 @@ public class SettlementService {
     work.forEach(this::execute);
   }
 
+  /**
+   * A lost acknowledgement never authorizes a second refund. Each pass checks at most 50 refunds,
+   * least recently checked first, so a large backlog is worked through in turn.
+   */
+  @Scheduled(fixedDelay = 30000)
+  public void reconcileRefunds() {
+    var pending =
+        jdbc.queryForList(
+            """
+        with due as (
+          select a.action_id from commerce_settlement a
+          join commerce_payment p on p.id=a.payment_id
+          where a.operation='REFUND' and a.status='PENDING' and p.processor_account=?
+          order by a.checked_at nulls first, a.action_id limit 50
+          for update of a skip locked
+        )
+        update commerce_settlement a set checked_at=? from due
+        where a.action_id=due.action_id and a.operation='REFUND'
+        returning a.action_id,a.original_reference
+        """,
+            processor.account(),
+            Timestamp.from(clock.instant()));
+    for (var command : pending) {
+      var action = (UUID) command.get("action_id");
+      try {
+        processor
+            .lookupRefund(action, (String) command.get("original_reference"))
+            .filter(result -> !"PENDING".equals(result.status()))
+            .ifPresent(result -> resolve(action, "REFUND", result));
+      } catch (IllegalStateException | CommerceError unresolved) {
+        // One unavailable or mismatched result must not block other refunds.
+        System.getLogger(SettlementService.class.getName())
+            .log(System.Logger.Level.WARNING, "Refund verification pending for action {0}", action);
+      }
+    }
+  }
+
   /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
   void execute(UUID payment) {
     var work =

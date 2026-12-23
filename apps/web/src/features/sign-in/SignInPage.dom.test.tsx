@@ -67,6 +67,31 @@ test('CP-LOGIN-S01: focuses the first field to fix before calling Identity', asy
   expect(document.activeElement).toBe(page.field('email'));
 });
 
+test('sign-in has persistent floating labels and does not send credentials offline', async () => {
+  const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  try {
+    const page = mount({ kind: 'rejected' });
+    const email = page.field('email');
+    email.value = 'guest@example.test';
+    page.field('password').value = 'Synthetic1!';
+    expect(email.labels?.[0]?.textContent).toBe('Email');
+    expect(email.parentElement?.matches('.rs-float')).toBe(true);
+    expect(
+      email.parentElement
+        ?.querySelector('.rs-tick')
+        ?.getAttribute('aria-hidden'),
+    ).toBe('true');
+    await page.submit();
+    expect(page.api.signIn).not.toHaveBeenCalled();
+    expect(host!.querySelector('.rs-state--offline')?.textContent).toContain(
+      'Reconnect to sign in',
+    );
+    expect(email.value).toBe('guest@example.test');
+  } finally {
+    onLine.mockRestore();
+  }
+});
+
 test('CP-LOGIN-M02: keeps the typed identifier after a rejected attempt', async () => {
   const page = mount({ kind: 'rejected' });
   page.field('email').value = 'synthetic_user@example.com';

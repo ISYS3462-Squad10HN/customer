@@ -41,7 +41,14 @@ public abstract class CommerceDatabaseTest {
               new ClassPathResource("db/commerce/V3__relay.sql"),
               new ClassPathResource("db/commerce/V4__provider_name.sql"),
               new ClassPathResource("db/commerce/V5__partner_fixture.sql"),
-              new ClassPathResource("db/commerce/V6__capture_time.sql"))
+              new ClassPathResource("db/commerce/V6__capture_time.sql"),
+              new ClassPathResource("db/commerce/V7__capture_recovery.sql"),
+              new ClassPathResource("db/commerce/V8__partner_manual_finality.sql"),
+              new ClassPathResource("db/commerce/V9__refund_check_order.sql"),
+              new ClassPathResource("db/commerce/V10__card_attempts.sql"),
+              new ClassPathResource("db/commerce/V11__decline_reason.sql"),
+              new ClassPathResource("db/commerce/V12__unique_owner_action.sql"),
+              new ClassPathResource("db/commerce/V13__booking_dispatch_attempt.sql"))
           .execute(pg.getPostgresDatabase());
       return pg;
     } catch (IOException e) {

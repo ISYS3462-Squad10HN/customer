@@ -1,3 +1,4 @@
+import { authenticatedApi } from '../../shared/http';
 import { portalSession, sessionHint, sessionHintKey } from './session';
 import type { SessionHint, SessionStore } from './session';
 import { createSessionApi } from './sessionApi';
@@ -124,4 +125,11 @@ export const portalKeeper = createSessionKeeper(
   portalSession,
   createSessionApi(),
   sessionHint,
+);
+
+export const portalRequest = authenticatedApi(
+  portalSession,
+  undefined,
+  10000,
+  portalKeeper.refresh,
 );

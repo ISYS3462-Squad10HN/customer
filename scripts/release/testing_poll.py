@@ -319,7 +319,11 @@ def poll(api, workflow, transport, state, key, sign):
                             "id": image_id(archive, unit, source)}
         manifest = {"schema": 1, "target": "roomscanner-main-testing",
                     "repository": f"https://github.com/{REPOSITORY}", "ref": "refs/heads/main",
-                    "revision": sha, "base_revision": current, "images": images}
+                    "revision": sha, "base_revision": current, "images": images,
+                    # Each image's source_revision names the run here that built it.
+                    "workflow": {"id": workflow, "path": WORKFLOW},
+                    "runs": [{"revision": revision, "id": run, "attempt": attempt}
+                             for revision, run, attempt, _, _ in release.runs]}
         data = bundle / "testing-manifest.json"
         data.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
         sign(key, data, bundle / "testing-manifest.sig")

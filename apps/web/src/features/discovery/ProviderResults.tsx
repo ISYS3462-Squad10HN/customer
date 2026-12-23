@@ -1,4 +1,5 @@
 import { recoveryHint } from './discoveryRequest';
+import '../../shared/ui/states.css';
 import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
@@ -197,8 +198,14 @@ export function ProviderSearchFeedback({
         <p role="status" tabIndex={-1} ref={resultsStatus}>
           Searching for rooms…
         </p>
-        <div aria-hidden="true" />
-        <div aria-hidden="true" />
+        {[0, 1, 2].map((card) => (
+          <div key={card} className="search-skeleton-card" aria-hidden="true">
+            <span className="search-skeleton-card__photo rs-skeleton__line" />
+            <span className="rs-skeleton__line" />
+            <span className="rs-skeleton__line" />
+            <span className="rs-skeleton__line" />
+          </div>
+        ))}
       </div>
     );
   if (state.kind === 'invalid') {
@@ -249,9 +256,19 @@ export function ProviderSearchFeedback({
   }
   if (state.providers.length === 0)
     return (
-      <p role="status" tabIndex={-1} ref={resultsStatus}>
-        No rooms found. Try different dates or fewer filters.
-      </p>
+      <section className="rs-state rs-state--empty">
+        <p
+          className="rs-state__title"
+          role="status"
+          tabIndex={-1}
+          ref={resultsStatus}
+        >
+          No rooms found. Try different dates or fewer filters.
+        </p>
+        <a className="rs-button rs-button--primary" href="/search">
+          Start a new search
+        </a>
+      </section>
     );
   return (
     <section aria-label="Provider results">

@@ -253,7 +253,7 @@ test.each(['footer', 'booking'] as const)(
     );
     history.replaceState(null, '', '/trips');
     await render();
-    await click('Not Reviewed');
+    await click('Not reviewed');
     await act(async () =>
       host
         .querySelector<HTMLButtonElement>(
@@ -280,7 +280,7 @@ test.each(['footer', 'booking'] as const)(
     await act(async () => finish());
     expect(location.pathname).toBe('/trips');
     expect(host.querySelector('[aria-pressed=true]')?.textContent).toBe(
-      'Not Reviewed',
+      'Not reviewed',
     );
     expect(host.textContent).toContain('No bookings in this group.');
     expect(bookings.list.mock.calls.length).toBeGreaterThan(before);
