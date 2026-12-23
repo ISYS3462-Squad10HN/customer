@@ -210,7 +210,9 @@ class StripePaymentAdapterTest {
 
     assertThat(last("POST", "/v1/payment_intents").body())
         .contains("confirmation_token=ctoken_card1", "confirm=true")
-        .doesNotContain("payment_method=");
+        // Stripe refuses a card-only form's token unless the intent names the same types.
+        .contains("allowed_payment_method_types[0]=card")
+        .doesNotContain("payment_method=", "automatic_payment_methods");
     assertThat(result.status()).isEqualTo("SUCCESS");
     assertThat(adapter.acceptsCardTokens()).isTrue();
   }

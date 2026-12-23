@@ -1,12 +1,12 @@
 import type { Booking } from '../model/booking.types';
-import { bookingLabels, paymentLabels } from '../model/bookingStatus';
+import { paymentLabels, reservationLabel } from '../model/bookingStatus';
 
 export function BookingStates({ booking }: { booking: Booking }) {
   return (
     <dl className="trips-states">
       <div>
         <dt>Reservation</dt>
-        <dd>{bookingLabels[booking.status]}</dd>
+        <dd>{reservationLabel(booking)}</dd>
       </div>
       <div>
         <dt>Payment</dt>
