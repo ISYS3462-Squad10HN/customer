@@ -644,8 +644,8 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/memberships/premium/checkout", Map.of(), 400);
     var declined = book("demo_decline", 402);
     assertThat(declined.get("code").asString()).isEqualTo("PAYMENT_DECLINED");
-    // BookingPaymentDecline allows only code, reason, message and traceId.
-    assertThat(declined.propertyNames()).isSubsetOf("code", "reason", "message", "traceId");
+    // Default off: strict readers on the original contract must still accept the response.
+    assertThat(declined.propertyNames()).containsExactlyInAnyOrder("code", "message", "traceId");
     assertThat(declined.get("message").asString())
         .isIn(
             java.util.Arrays.stream(
