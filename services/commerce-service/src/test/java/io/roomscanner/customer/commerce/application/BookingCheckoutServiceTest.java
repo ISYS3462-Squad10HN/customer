@@ -9,10 +9,10 @@ import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.adapters.in.BookingController;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
-import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.*;
 import io.roomscanner.customer.commerce.application.OwnerQuotes.Offer;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
+import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerTerms;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.time.*;
 import java.util.Currency;
@@ -31,8 +31,14 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
   private static final String KEY = "0000000000000001";
   private static final String SECOND = "0000000000000002";
-  private static final Offer OFFER =
-      new Offer("Demo hotel", "Twin", new OwnerPrice(Currency.getInstance("USD"), 9000, 0));
+  private static final Offer OFFER = offer("Twin", "USD", 9000);
+
+  private static Offer offer(String room, String currency, long amount) {
+    var price = new OwnerPrice(Currency.getInstance(currency), amount, 0);
+    var terms = new OwnerTerms("owner-quote", price, NOW.plusSeconds(600));
+    return new Offer("Demo hotel", room, terms, null);
+  }
+
   private final UUID customer = Ids.next();
   private final Stay stay =
       new Stay(
@@ -45,7 +51,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
           2,
           0);
   private final QuoteRequest request = new QuoteRequest(stay, null, null, false);
-  private final ProviderQuoteAdapter provider = mock(ProviderQuoteAdapter.class);
+  private final OwnerQuotes provider = mock(OwnerQuotes.class);
   private final PremiumMembershipService premium = mock(PremiumMembershipService.class);
   private final BookingPaymentService payments = mock(BookingPaymentService.class);
   private BookingCheckoutService service;
@@ -58,7 +64,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   @BeforeEach
   void setup() {
     service = restart(CLOCK);
-    when(provider.quote(eq(stay), anyBoolean(), anyBoolean())).thenReturn(OFFER);
+    when(provider.quote(argThat(ask -> ask != null && ask.stay().equals(stay)))).thenReturn(OFFER);
   }
 
   private CheckoutRequest charge(Price price) {
@@ -138,6 +144,133 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     verifyNoInteractions(payments);
   }
 
+  private Offer discounted(String id) {
+    return new Offer(
+        "Demo hotel",
+        "Twin",
+        new OwnerTerms(
+            "owner-quote",
+            new OwnerPrice(Currency.getInstance("USD"), 9000, 1000),
+            NOW.plusSeconds(600)),
+        id);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void ownerDiscountIsStoredEvenIfBrowserOmitsItAndSurvivesRestart(boolean sendId) {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    String supplied = sendId ? "dsc-102938" : null;
+
+    var price = service.quote(customer, KEY, new QuoteRequest(stay, supplied, null, false));
+    assertThat(price.discountAmountMinor()).isEqualTo(1000);
+    assertThat(jdbc.queryForObject("select discount_id from commerce_quote", String.class))
+        .isEqualTo("dsc-102938");
+
+    var restarted = restart(CLOCK);
+    var result =
+        restarted.checkout(
+            customer, KEY, new CheckoutRequest(stay, supplied, price.quoteId(), "demo_success"));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  @Test
+  void customerProvidedDiscountMustMatchOwnerBeforeQuoteAndBeforeCapture() {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    error(
+        "PRICE_CHANGED",
+        () -> service.quote(customer, KEY, new QuoteRequest(stay, "dsc-wrong", null, false)));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
+    var price = service.quote(customer, KEY, request);
+    error(
+        "PRICE_CHANGED",
+        () ->
+            service.checkout(
+                customer,
+                KEY,
+                new CheckoutRequest(stay, "dsc-wrong", price.quoteId(), "demo_success")));
+    assertNoCapture();
+    verify(provider, times(2)).quote(any());
+  }
+
+  @Test
+  void ownerChangesDiscountIdentityAtSamePriceOrOmitsItAndNoCaptureStarts() {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var price = service.quote(customer, KEY, request);
+    for (String changed : new String[] {"dsc-102939", null}) {
+      when(provider.quote(any())).thenReturn(discounted(changed));
+      error("PRICE_CHANGED", () -> restart(CLOCK).checkout(customer, KEY, charge(price)));
+      assertNoCapture();
+    }
+  }
+
+  @Test
+  void standardFirstQuoteAndRefreshRejectPremiumDiscountsEvenWithoutABrowserDiscountId() {
+    var unexpected = new Offer("Demo hotel", "Twin", OFFER.terms(), "dsc-102938");
+    for (Offer invalid : List.of(unexpected, discounted(null))) {
+      when(provider.quote(any())).thenReturn(invalid);
+      error("PRICE_CHANGED", () -> service.quote(customer, KEY, request));
+    }
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
+
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var oldPremiumQuote = service.quote(customer, KEY, request);
+    when(premium.validUntil(customer)).thenReturn(null);
+    error(
+        "PRICE_CHANGED",
+        () ->
+            service.quote(
+                customer, SECOND, new QuoteRequest(stay, null, oldPremiumQuote.quoteId(), false)));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isOne();
+    assertNoCapture();
+  }
+
+  @Test
+  void standardQuoteBindsNullAndRejectsAnUnexpectedOwnerDiscountAtSamePrice() {
+    var price = service.quote(customer, KEY, request);
+    assertThat(jdbc.queryForObject("select discount_id from commerce_quote", String.class))
+        .isNull();
+    when(provider.quote(any()))
+        .thenReturn(new Offer("Demo hotel", "Twin", OFFER.terms(), "dsc-102938"));
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(price)));
+    assertNoCapture();
+    when(provider.quote(any())).thenReturn(OFFER);
+    var result = service.checkout(customer, KEY, charge(price));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  @Test
+  void refreshedQuoteBindsNewDiscountButOnlyNewHandleCanBePaidBeforeMembershipExpiry() {
+    var until = NOW.plusSeconds(300);
+    when(premium.validUntil(customer)).thenReturn(until);
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var initial = service.quote(customer, KEY, request);
+    when(provider.quote(any())).thenReturn(discounted("dsc-102939"));
+    var replacement =
+        service.quote(customer, SECOND, new QuoteRequest(stay, null, initial.quoteId(), false));
+    assertThat(replacement.expiresAt()).isEqualTo(until);
+    assertThat(jdbc.queryForList("select discount_id from commerce_quote", String.class))
+        .containsExactlyInAnyOrder("dsc-102938", "dsc-102939");
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(initial)));
+    error(
+        "QUOTE_EXPIRED",
+        () ->
+            restart(Clock.fixed(until, ZoneOffset.UTC))
+                .checkout(customer, KEY, charge(replacement)));
+    assertNoCapture();
+    var result = service.checkout(customer, KEY, charge(replacement));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  private void assertNoCapture() {
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+    verifyNoInteractions(payments);
+  }
+
   @Test
   void quoteWithoutMembershipKeepsTheNormalExpiry() {
     assertThat(service.quote(customer, KEY, request).expiresAt()).isEqualTo(NOW.plusSeconds(600));
@@ -151,9 +284,8 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(price)));
     var replacement =
         service.quote(customer, SECOND, new QuoteRequest(stay, null, price.quoteId(), true));
-    when(provider.quote(stay, false, true))
-        .thenReturn(
-            new Offer("Demo hotel", "Twin", new OwnerPrice(Currency.getInstance("USD"), 12000, 0)))
+    when(provider.quote(argThat(ask -> ask != null && ask.accepted() != null)))
+        .thenReturn(offer("Twin", "USD", 12000))
         .thenThrow(new CommerceError(503, "SERVICE_UNAVAILABLE", "owner outage"));
     error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(replacement)));
     error("SERVICE_UNAVAILABLE", () -> service.checkout(customer, KEY, charge(replacement)));
@@ -345,7 +477,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
       assertThat(submitted.get(5, TimeUnit.SECONDS)).isEqualTo(recovered);
     }
     verify(payments).capture(recovered.paymentId(), "demo_success");
-    verify(provider, times(3)).quote(stay, false, false);
+    verify(provider, times(3)).quote(any());
   }
 
   @Test
@@ -362,10 +494,16 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
             0);
     var beforeMidnight =
         restart(Clock.fixed(Instant.parse("2027-01-15T14:59:59Z"), ZoneOffset.UTC));
-    when(provider.quote(seoul, false, false))
+    when(provider.quote(argThat(ask -> ask != null && ask.stay().equals(seoul))))
         .thenReturn(
             new Offer(
-                "Demo hotel", "Double", new OwnerPrice(Currency.getInstance("KRW"), 165000, 0)));
+                "Demo hotel",
+                "Double",
+                new OwnerTerms(
+                    "owner-quote",
+                    new OwnerPrice(Currency.getInstance("KRW"), 165000, 0),
+                    Instant.parse("2027-01-15T15:09:59Z")),
+                null));
     var quote = beforeMidnight.quote(customer, KEY, new QuoteRequest(seoul, null, null, false));
     assertThat(quote.currency()).isEqualTo("KRW");
     assertThat(quote.amountMinor()).isEqualTo(165000);
@@ -435,52 +573,94 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void refreshAndCaptureSerializeOnOneDurableIntent(boolean refreshFirst) throws Exception {
+  void whicheverOfRefreshAndCaptureCommitsWhileTheOwnerIsSlowWins(boolean refreshIsSlow)
+      throws Exception {
     Price initial = service.quote(customer, KEY, request);
-    var inside = new CountDownLatch(1);
+    var waiting = new CountDownLatch(1);
     var release = new CountDownLatch(1);
-    when(provider.quote(stay, false, false))
+    when(provider.quote(any()))
         .thenAnswer(
             i -> {
-              inside.countDown();
-              if (!release.await(10, TimeUnit.SECONDS))
-                throw new AssertionError("Winner not released");
+              waiting.countDown();
+              if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("Not released");
               return OFFER;
-            });
+            })
+        .thenReturn(OFFER);
     Callable<Price> refresh =
         () ->
             service.quote(customer, SECOND, new QuoteRequest(stay, null, initial.quoteId(), false));
     Callable<Result> checkout = () -> service.checkout(customer, KEY, charge(initial));
     try (var pool = Executors.newFixedThreadPool(2)) {
-      Future<?> winner = refreshFirst ? pool.submit(refresh) : pool.submit(checkout);
-      assertThat(inside.await(5, TimeUnit.SECONDS)).isTrue();
-      Future<?> loser = refreshFirst ? pool.submit(checkout) : pool.submit(refresh);
+      Future<?> slow = refreshIsSlow ? pool.submit(refresh) : pool.submit(checkout);
+      assertThat(waiting.await(5, TimeUnit.SECONDS)).isTrue();
+      Future<?> quick = refreshIsSlow ? pool.submit(checkout) : pool.submit(refresh);
       try {
-        long stop = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!jdbc.queryForObject(
-            """
-            select exists(select 1 from pg_stat_activity where datname=current_database()
-            and query like '%for update of i%' and cardinality(pg_blocking_pids(pid))>0)
-            """,
-            Boolean.class)) {
-          if (loser.isDone() || System.nanoTime() > stop) fail("No competing intent lock observed");
-        }
+        // Nothing is locked while the owner thinks, so the other request finishes.
+        quick.get(5, TimeUnit.SECONDS);
       } finally {
         release.countDown();
       }
-      winner.get(5, TimeUnit.SECONDS);
-      assertThatThrownBy(() -> loser.get(5, TimeUnit.SECONDS))
+      assertThatThrownBy(() -> slow.get(5, TimeUnit.SECONDS))
           .isInstanceOfSatisfying(
               ExecutionException.class,
               e ->
                   assertThat(((CommerceError) e.getCause()).code())
-                      .isEqualTo(refreshFirst ? "PRICE_CHANGED" : "CHECKOUT_IN_PROGRESS"));
+                      .isEqualTo(refreshIsSlow ? "CHECKOUT_IN_PROGRESS" : "PRICE_CHANGED"));
     }
     assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
-        .isEqualTo(refreshFirst ? 0 : 1);
+        .isEqualTo(refreshIsSlow ? 1 : 0);
     assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class))
-        .isEqualTo(refreshFirst ? 2 : 1);
-    verify(payments, times(refreshFirst ? 0 : 1)).capture(any(), anyString());
+        .isEqualTo(refreshIsSlow ? 1 : 2);
+    verify(payments, times(refreshIsSlow ? 1 : 0)).capture(any(), anyString());
+  }
+
+  @Test
+  void anUnchangedOwnerExpiryFinerThanTheDatabaseKeepsStillConfirms() {
+    var terms = OFFER.terms();
+    var nanos =
+        new OwnerTerms(terms.ownerQuoteId(), terms.price(), terms.expiresAt().plusNanos(123456789));
+    when(provider.quote(any())).thenReturn(new Offer("Hotel", "Twin", nanos, null));
+
+    var price = service.quote(customer, KEY, request);
+
+    assertThat(service.checkout(customer, KEY, charge(price)).bookingId()).isNotNull();
+  }
+
+  @Test
+  void anOwnerExpiryBroughtForwardStopsTheCharge() {
+    var price = service.quote(customer, KEY, request);
+    var terms = OFFER.terms();
+    var sooner =
+        new OwnerTerms(terms.ownerQuoteId(), terms.price(), price.expiresAt().minusSeconds(1));
+    when(provider.quote(argThat(ask -> ask != null && ask.accepted() != null)))
+        .thenReturn(new Offer("Hotel", "Twin", sooner, null));
+
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(price)));
+    verifyNoInteractions(payments);
+  }
+
+  @Test
+  void theOrderKeepsOneIdFromItsFirstQuoteAndConfirmsTheSameTerms() {
+    var price = service.quote(customer, KEY, request);
+    var order = service.checkout(customer, KEY, charge(price));
+
+    var asks = org.mockito.ArgumentCaptor.forClass(OwnerQuotes.Ask.class);
+    verify(provider, times(2)).quote(asks.capture());
+    var first = asks.getAllValues().getFirst();
+    var confirmation = asks.getAllValues().getLast();
+    assertThat(first.accepted()).isNull();
+    assertThat(confirmation.accepted().ownerQuoteId()).isEqualTo("owner-quote");
+    assertThat(order.bookingId()).isEqualTo(first.orderId()).isEqualTo(confirmation.orderId());
+  }
+
+  @Test
+  void aDifferentOwnerQuoteAtCheckoutIsNotCharged() {
+    var price = service.quote(customer, KEY, request);
+    var other = new OwnerTerms("another-quote", OFFER.terms().price(), OFFER.terms().expiresAt());
+    when(provider.quote(any())).thenReturn(new Offer(null, null, other, null));
+
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(price)));
+    verifyNoInteractions(payments);
   }
 
   @Test

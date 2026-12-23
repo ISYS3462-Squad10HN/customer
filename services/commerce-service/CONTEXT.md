@@ -8,6 +8,7 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
 - [Commerce rehearsal and recovery checks](../../verification/commerce-demo.md) for the local fixture and its payment boundaries.
+- [Provider Portal exchanges over Kafka](../../verification/commerce-provider-kafka.md) for quotes, bookings, cancellations and settlements. Off by default.
 - Open the operation, event or data invariant affected by the issue. Read its own schema and fixtures.
 
 ## Process
@@ -17,7 +18,8 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 3. Keep initial health checks independent of undeployed dependencies. Add readiness for required adapters as they go live.
 4. Redis is a cache only. `ReplyCache` (`adapters/out/ReplyCacheRedisAdapter`) holds correlated Kafka replies for 120 s; Postgres stays authoritative, so treat a Redis miss or failure as a miss, never an error.
 5. For PMS requests, commit the inbox receipt, owner change and reply together. The local PP handlers record their receipts separately and handle replay by order, revision and payment action.
-6. Readiness includes `db` and `redis`. After changing data wiring, run `verification/commerce-data.ps1` against the demo stack.
+6. `commerce.provider.kafka.enabled` picks one owner for prices and decisions: the Provider Portal's topics (`adapters/out/kafka`) or the local simulation, never both. Send PP the quote's `order_id`, not the booking ID, and keep PP's own IDs as text.
+7. Readiness includes `db` and `redis`. After changing data wiring, run `verification/commerce-data.ps1` against the demo stack.
 
 ## Outputs
 
