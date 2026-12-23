@@ -312,20 +312,41 @@ test('Premium finishes a bank check before checking the membership', async () =>
   expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
 });
 
-test('a Premium card request lost before reaching Commerce can be retried after verification', async () => {
+test('Premium offers a new purchase as soon as a bank check fails', async () => {
   const payment = '/api/payments/' + paymentId;
-  routes[payment + '/card'] = () => json({}, 503);
-  routes[payment + '/verify'] = () =>
-    json({ code: 'PAYMENT_NOT_STARTED' }, 409);
+  localStorage.setItem('roomscanner:demo:premium:guest-a', 'attempt-1');
+  localStorage.setItem('roomscanner:demo:premium:guest-a:payment', paymentId);
+  routes[payment + '/card'] = () => json({ status: 'REQUIRES_ACTION' });
+  routes[payment + '/next-action'] = () => json({ clientSecret: 'challenge' });
+  routes[payment + '/verify'] = () => json({ status: 'FAILED' });
+  card.challenge.mockRejectedValue(new Error('Authentication failed.'));
   await mount('/account/premium?paymentId=' + paymentId);
   await settle();
+  routes[payment] = () => json({ ...premiumPayment, status: 'FAILED' });
   await click('Pay USD 100');
-  expect(host.textContent).not.toContain('Pay USD 100');
-  await click('Check membership status');
   await settle();
-  expect(host.textContent).toContain('Pay USD 100');
-  expect(calls('payments/' + paymentId + '/card')).toHaveLength(1);
+  expect(host.textContent).toContain('The payment was declined.');
+  expect(host.textContent).not.toContain('Finish bank check');
+  expect(button('Buy Premium').disabled).toBe(false);
 });
+
+test.each(['Check membership status', 'Finish bank check'])(
+  'a Premium card request lost before reaching Commerce can be retried with %s',
+  async (action) => {
+    const payment = '/api/payments/' + paymentId;
+    routes[payment + '/card'] = () => json({}, 503);
+    routes[payment + '/verify'] = () =>
+      json({ code: 'PAYMENT_NOT_STARTED' }, 409);
+    await mount('/account/premium?paymentId=' + paymentId);
+    await settle();
+    await click('Pay USD 100');
+    expect(host.textContent).not.toContain('Pay USD 100');
+    await click(action);
+    await settle();
+    expect(host.textContent).toContain('Pay USD 100');
+    expect(calls('payments/' + paymentId + '/card')).toHaveLength(1);
+  },
+);
 
 test('Premium explains an unconfirmed payment without offering a second charge', async () => {
   routes['/api/payments/' + paymentId + '/card'] = () =>
@@ -385,7 +406,7 @@ test('Premium accepts fresh details after the processor proves no charge was mad
   expect(button('Pay USD 100').getAttribute('aria-disabled')).toBe('false');
 });
 
-test("recovering a card payment resumes Stripe's bank check, never the demo confirmation", async () => {
+const awaitBankCheck = () => {
   routes['/api/bookings/' + bookingId] = () =>
     json({
       ...stay,
@@ -395,6 +416,10 @@ test("recovering a card payment resumes Stripe's bank check, never the demo conf
       currency: 'USD',
       amountMinor: 25950,
     });
+};
+
+test("recovering a card payment resumes Stripe's bank check, never the demo confirmation", async () => {
+  awaitBankCheck();
   routes['/api/payments/' + paymentId + '/next-action'] = () =>
     json({ clientSecret: 'pi_3ds_secret_z' });
   await mount('/checkout?reconcile=' + bookingId);
@@ -404,4 +429,187 @@ test("recovering a card payment resumes Stripe's bank check, never the demo conf
   expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
   expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(0);
   expect(location.pathname).toBe('/trips/' + bookingId);
+});
+
+test('Premium shows a decline found after reload when no bank check remains', async () => {
+  const payment = '/api/payments/' + paymentId;
+  localStorage.setItem('roomscanner:demo:premium:guest-a', 'attempt-1');
+  localStorage.setItem('roomscanner:demo:premium:guest-a:payment', paymentId);
+  routes[payment] = () => json({ ...premiumPayment, cardAttemptPending: true });
+  routes[payment + '/verify'] = () => {
+    routes[payment] = () => json({ ...premiumPayment, status: 'FAILED' });
+    return json({ status: 'FAILED' });
+  };
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  await click('Finish bank check');
+  await settle();
+  expect(bankCheck).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('The payment was declined.');
+  expect(button('Buy Premium').disabled).toBe(false);
+  expect(calls('payments/' + paymentId + '/card')).toHaveLength(0);
+});
+
+test('booking recovery opens the order another tab already paid', async () => {
+  awaitBankCheck();
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'challenge' });
+  vi.mocked(bankCheck).mockRejectedValue(new Error('Already completed.'));
+  await mount('/checkout?reconcile=' + bookingId);
+  await click('Finish bank check');
+  expect(location.pathname).toBe('/trips/' + bookingId);
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('booking recovery reads the outcome when no bank check remains', async () => {
+  awaitBankCheck();
+  await mount('/checkout?reconcile=' + bookingId);
+  await click('Finish bank check');
+  expect(bankCheck).not.toHaveBeenCalled();
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+  expect(location.pathname).toBe('/trips/' + bookingId);
+});
+
+test('an unverified booking payment stays pending and can be checked again', async () => {
+  awaitBankCheck();
+  routes['/api/payments/' + paymentId + '/verify'] = () =>
+    json({ status: 'PROCESSING' });
+  await mount('/checkout?reconcile=' + bookingId);
+  await click('Finish bank check');
+  expect(location.pathname).toBe('/checkout');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(
+    'still being checked',
+  );
+  await click('Finish bank check');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(2);
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('booking recovery opens the order when the bank check failed', async () => {
+  awaitBankCheck();
+  routes['/api/payments/' + paymentId + '/verify'] = () =>
+    json({ status: 'FAILED' });
+  await mount('/checkout?reconcile=' + bookingId);
+  await click('Finish bank check');
+  expect(location.pathname).toBe('/trips/' + bookingId);
+});
+
+test('a closed bank check with no recorded outcome asks for a status retry', async () => {
+  awaitBankCheck();
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'challenge' });
+  routes['/api/payments/' + paymentId + '/verify'] = () =>
+    json({ status: 'PROCESSING' });
+  vi.mocked(bankCheck).mockRejectedValue(new Error('Bank check closed.'));
+  await mount('/checkout?reconcile=' + bookingId);
+  await click('Finish bank check');
+  expect(location.pathname).toBe('/checkout');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(
+    'still being checked',
+  );
+  expect(button('Finish bank check').disabled).toBe(false);
+});
+
+test('checkout skips the bank check when the booking is already paid', async () => {
+  routes['/api/bookings'] = () =>
+    json({ ...receipt, paymentStatus: 'CAPTURED' }, 202);
+  await acceptQuote();
+  await click('Pay');
+  expect(location.pathname).toBe('/trips/' + bookingId);
+  expect(calls('payments/' + paymentId + '/next-action')).toHaveLength(0);
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(0);
+});
+
+function holdBankCheck() {
+  let finish = () => {};
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'challenge' });
+  vi.mocked(bankCheck).mockImplementation(
+    () => new Promise<void>((resolve) => (finish = resolve)),
+  );
+  return () => act(async () => finish());
+}
+
+test.each(['booking', 'Premium'])(
+  'an unresolved %s bank check keeps keyboard focus on its retry button',
+  async (purpose) => {
+    if (purpose === 'booking') awaitBankCheck();
+    const payment = '/api/payments/' + paymentId;
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: true });
+    routes[payment + '/verify'] = () => json({ status: 'PROCESSING' });
+    const finish = holdBankCheck();
+    await mount(
+      purpose === 'booking'
+        ? '/checkout?reconcile=' + bookingId
+        : '/account/premium?paymentId=' + paymentId,
+    );
+    await settle();
+    const retry = button('Finish bank check');
+    retry.focus();
+    await click('Finish bank check');
+    // A disabled button loses focus in browsers, so it stays focusable and ignores repeats.
+    expect(retry.disabled).toBe(false);
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    await click('Finish bank check');
+    expect(bankCheck).toHaveBeenCalledTimes(1);
+    await finish();
+    await settle();
+    expect(document.activeElement).toBe(button('Finish bank check'));
+    expect(retry.getAttribute('aria-disabled')).toBe('false');
+  },
+);
+
+test.each(['Pay USD 100', 'Finish bank check'])(
+  'a Premium decline after %s moves focus to Buy Premium',
+  async (action) => {
+    const payment = '/api/payments/' + paymentId;
+    localStorage.setItem('roomscanner:demo:premium:guest-a', 'attempt-1');
+    localStorage.setItem('roomscanner:demo:premium:guest-a:payment', paymentId);
+    const pending = action === 'Finish bank check';
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: pending });
+    routes[payment + '/card'] = () => json({ status: 'FAILED' });
+    routes[payment + '/verify'] = () => json({ status: 'FAILED' });
+    await mount('/account/premium?paymentId=' + paymentId);
+    await settle();
+    routes[payment] = () => json({ ...premiumPayment, status: 'FAILED' });
+    button(action).focus();
+    await click(action);
+    await settle();
+    expect(document.activeElement).toBe(button('Buy Premium'));
+  },
+);
+
+test.each([
+  ['Pay USD 100', 'Finish bank check'],
+  ['Finish bank check', 'Pay USD 100'],
+])(
+  'when Premium replaces %s, focus moves to %s',
+  async (action, replacement) => {
+    const payment = '/api/payments/' + paymentId;
+    const paying = action === 'Pay USD 100';
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: !paying });
+    routes[payment + '/card'] = () => json({ status: 'PROCESSING' });
+    routes[payment + '/verify'] = () =>
+      json({ code: 'PAYMENT_NOT_STARTED' }, 409);
+    await mount('/account/premium?paymentId=' + paymentId);
+    await settle();
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: paying });
+    button(action).focus();
+    await click(action);
+    await settle();
+    expect(document.activeElement).toBe(button(replacement));
+  },
+);
+
+test('opening an already declined Premium payment does not move focus', async () => {
+  routes['/api/payments/' + paymentId] = () =>
+    json({ ...premiumPayment, status: 'FAILED' });
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  expect(host.textContent).toContain('The payment was declined.');
+  expect(document.activeElement).not.toBe(button('Buy Premium'));
 });

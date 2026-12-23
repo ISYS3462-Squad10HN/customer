@@ -94,17 +94,23 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
             .setCurrency(currency.toLowerCase(Locale.ROOT))
             .setConfirm(true)
             .setCaptureMethod(PaymentIntentCreateParams.CaptureMethod.AUTOMATIC)
-            .setAutomaticPaymentMethods(
-                AutomaticPaymentMethods.builder()
-                    .setEnabled(true)
-                    .setAllowRedirects(AutomaticPaymentMethods.AllowRedirects.NEVER)
-                    .build())
             .putMetadata("attemptId", id.toString())
             .addExpand(LATEST_CHARGE);
     // A card-form token carries the customer's card; the demo choices map to Stripe test cards.
     if (token.startsWith("ctoken_"))
-      params.setConfirmationToken(token).putMetadata(ENTRY, CUSTOMER_CARD);
-    else params.setPaymentMethod(testCard(token));
+      // Must match the card-only form in stripeCard.ts, or Stripe refuses its token.
+      params
+          .setConfirmationToken(token)
+          .addAllowedPaymentMethodType(PaymentIntentCreateParams.AllowedPaymentMethodType.CARD)
+          .putMetadata(ENTRY, CUSTOMER_CARD);
+    else
+      params
+          .setPaymentMethod(testCard(token))
+          .setAutomaticPaymentMethods(
+              AutomaticPaymentMethods.builder()
+                  .setEnabled(true)
+                  .setAllowRedirects(AutomaticPaymentMethods.AllowRedirects.NEVER)
+                  .build());
     // Sharing the key makes Stripe refuse a second charge for the same payment.
     var key = "capture-" + id + (attempt > 1 ? "-" + attempt : "");
     PaymentIntent intent;

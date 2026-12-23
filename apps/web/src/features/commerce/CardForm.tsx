@@ -142,6 +142,11 @@ export function CardForm({
   );
 }
 
+export const paymentPending = () =>
+  new Error(
+    'Your payment is still being checked. Try again shortly. You will not be charged twice.',
+  );
+
 /**
  * After the server starts a card payment, show the bank check if Stripe asks for one, then ask the
  * server to read the outcome from Stripe. The browser never reports the result itself.
@@ -155,11 +160,19 @@ export async function finishCardPayment(
     'payments/' + paymentId + '/next-action',
     signal,
   );
-  if (typeof clientSecret !== 'string') return;
-  try {
-    await challenge(clientSecret);
-  } finally {
-    // A failed or abandoned check is still recorded by Stripe; the server reads that outcome.
-    await api('payments/' + paymentId + '/verify', signal, {});
-  }
+  // After a reload no check may remain, or another tab may have finished it. Stripe still knows.
+  let interrupted = false;
+  if (typeof clientSecret === 'string')
+    await challenge(clientSecret).catch(() => {
+      interrupted = true;
+    });
+  const { status } = await api<{ status: string }>(
+    'payments/' + paymentId + '/verify',
+    signal,
+    {},
+  );
+  // A recorded outcome outranks what the browser saw.
+  if (interrupted && status !== 'FAILED' && status !== 'CAPTURED')
+    throw paymentPending();
+  return status;
 }
