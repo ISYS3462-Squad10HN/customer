@@ -20,7 +20,7 @@ if "deploy" not in globals():
     deploy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deploy)
 
-A, B, C = "a" * 40, "b" * 40, "c" * 40
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
 
@@ -368,6 +368,36 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text())["previous"],
                          {"revision": A, "images": self.previous})
 
+    def test_update_without_image_changes_keeps_the_last_different_release(self):
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            self.go()
+        images = json.loads(self.state.read_text())["images"]
+        self.stack.inspect.side_effect = lambda unit: {"Image": images[unit]}
+        self.candidate.clear()
+        for revision, base in ((C, B), (D, C)):
+            self.go(revision, base)
+        active = json.loads(self.state.read_text())
+        self.assertEqual(active["previous"], {"revision": A, "images": self.previous})
+        self.assertEqual((active["images"], active["unchanged"]), (images, [C, B]))
+
+        # A later failed update restores the running images and leaves the checkpoint alone.
+        self.candidate["api-gateway"] = (self.root / "gw", "roomscanner/api-gateway:ci-" + B, NEW, B)
+        self.stack.verify.side_effect = (None, RuntimeError("new unhealthy"), None)
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
+                self.go("e" * 40, D)
+        self.stack.use_images.assert_called_with(images, ["api-gateway"])
+        self.assertEqual(json.loads(self.state.read_text()), active)
+
+        # The next image change makes the running release the checkpoint and restarts the list.
+        self.stack.verify.side_effect = None
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            self.go("e" * 40, D)
+        active = json.loads(self.state.read_text())
+        self.assertEqual((active["previous"]["revision"], active["previous"]["images"]), (D, images))
+        self.assertNotIn("unchanged", active)
+        self.assertNotIn("unchanged", active["previous"])
+
 
 class RetentionTest(unittest.TestCase):
     def setUp(self):
@@ -429,6 +459,25 @@ class RetentionTest(unittest.TestCase):
     def test_keeps_active_and_previous_and_expires_older_release(self):
         self.retain()
         self.assertEqual((self.kept(), self.removed), ({A, B}, [self.expired]))
+
+    def test_rollback_set_survives_updates_without_image_changes(self):
+        self.folder(D, B)
+        deploy.atomic_json(self.state, self.active | {"revision": D, "unchanged": [B]})
+        self.retain()
+        self.assertEqual((self.kept(), self.removed), ({A, B, D}, [self.expired]))
+
+    def test_broken_chain_to_the_rollback_set_stops_before_deleting(self):
+        self.folder(D, C)
+        deploy.atomic_json(self.state, self.active | {"revision": D, "unchanged": [B]})
+        with self.assertRaisesRegex(RuntimeError, "rollback base mismatch"):
+            self.retain()
+        self.assertEqual((self.kept(), self.removed), ({A, B, C, D}, []))
+
+    def test_checkpoint_with_the_running_images_defers_cleanup(self):
+        same = self.active["previous"] | {"images": self.active["images"]}
+        deploy.atomic_json(self.state, self.active | {"previous": same})
+        self.assertIn("no different release to roll back to", self.retain())
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
 
     def test_image_used_by_any_container_is_kept(self):
         self.container_image = "sha256:" + "c" * 64

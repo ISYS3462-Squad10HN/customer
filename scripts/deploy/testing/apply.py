@@ -472,7 +472,13 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
         verify_testing_fixture()
         checkpoint = {"revision": revision, "images": next_images, "source_revisions": source_revisions}
         if state:
-            checkpoint["previous"] = {k: v for k, v in state.items() if k != "previous"}
+            if not changed and "previous" in state:
+                # Same images: keep the last different set, and the signed revisions since it.
+                checkpoint["previous"] = state["previous"]
+                checkpoint["unchanged"] = [state["revision"], *state.get("unchanged", [])]
+            else:
+                checkpoint["previous"] = {k: v for k, v in state.items()
+                                          if k not in ("previous", "unchanged")}
         atomic_json(state_file, checkpoint)
     except BaseException:
         committed = (state_file.exists() and
@@ -525,12 +531,14 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
         if not previous:
             print("Retention deferred: no rollback checkpoint")
             return
-        need(previous["revision"] != active["revision"], "no rollback checkpoint")
+        if previous["images"] == active["images"]:
+            print("Retention deferred: no different release to roll back to")
+            return
+        lineage = [active["revision"], *active.get("unchanged", []), previous["revision"]]
+        need(len(set(lineage)) == len(lineage), "no rollback checkpoint")
         keep, protected = set(), set()
-        for release in (active, previous):
-            revision = release["revision"]
-            need(REV.fullmatch(revision) and set(release["images"]) == set(PORTS),
-                 "incomplete rollback checkpoint")
+        for revision, base in zip(lineage, [*lineage[1:], None]):
+            need(REV.fullmatch(revision), "incomplete rollback checkpoint")
             bundle = inbox / revision
             need(bundle.is_dir() and not bundle.is_symlink(), "missing retained bundle")
             manifest = bundle / "testing-manifest.json"
@@ -543,12 +551,13 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
             need(data["revision"] == revision and data["target"] == TARGET_INTENT and
                  data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
                  "wrong retained manifest")
-            if release is active:
-                need(data["base_revision"] == previous["revision"], "rollback base mismatch")
+            need(base is None or data["base_revision"] == base, "rollback base mismatch")
             for unit in data["images"]:
                 need(unit in PORTS, "unknown service")
                 secure(bundle / f"{unit}.tar.gz", os.geteuid())
             keep.add(revision)
+        for release in (active, previous):
+            need(set(release["images"]) == set(PORTS), "incomplete rollback checkpoint")
             for unit, image in release["images"].items():
                 need(ID.fullmatch(image), "invalid checkpoint image")
                 protected.add(image)

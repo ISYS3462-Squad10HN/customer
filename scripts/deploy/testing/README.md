@@ -17,9 +17,9 @@ The rollback gate checks exact matching runtime image IDs, all six private servi
 
 Install the matching guest `apply.py` and `testing_transport.py` together. Install `roomscanner-retain.service` and `roomscanner-retain.timer` in `/etc/systemd/system`, then run `systemctl daemon-reload` and `systemctl enable --now roomscanner-retain.timer`. Read `journalctl -u roomscanner-retain.service` for clean-up results. To preview, run the service's command as the deployment account with `--retain preview` in place of `--retain apply`.
 
-- A successful deployment records the preceding release under `previous` in `active.json`, in the same write. A replay or failed deployment leaves both unchanged.
-- Clean-up starts once two releases are recorded. It checks both manifest signatures, the signed base and the running image IDs. It is deferred while a deployment, an upload or a recovery journal is pending.
-- Every ten minutes it removes every other revision's inbox bundle and unused application CI and Testing tags. That includes a newer bundle that failed without leaving a recovery journal, so copy one you want to inspect. Images used by either release or by any container stay, including images a partial release inherited. Volumes are never pruned.
+- A successful deployment records the preceding release under `previous` in `active.json`, in the same write. An update that changes no images keeps the last release with different images there, and lists the revisions since it under `unchanged`. A replay or failed deployment changes nothing.
+- Clean-up starts once two releases are recorded. It checks the manifest signature and signed base of every revision from the active release back to `previous`, and the running image IDs. It is deferred when both hold the same images, and while a deployment, an upload or a recovery journal is pending.
+- Every ten minutes it removes the inbox bundle of every revision outside that chain and unused application CI and Testing tags. That includes a newer bundle that failed without leaving a recovery journal, so copy one you want to inspect. Images used by either release or by any container stay, including images a partial release inherited. Volumes are never pruned.
 - An upload stops if writing the next file would leave less than 2 GiB free.
 - The previous release keeps the images needed for a manual image rollback. There is no rollback command, and replaying its old bundle is refused as stale. Databases and configuration are not covered.
 
