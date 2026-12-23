@@ -98,7 +98,7 @@ export function PaymentRecovery({
   }, [bookingId, service, run]);
   function confirm() {
     const id = order?.paymentId;
-    if (!isId(id) || publishableKey === undefined) return;
+    if (!online || busy || !isId(id) || publishableKey === undefined) return;
     void run(async (signal) => {
       // A card-form payment resumes the customer's own bank check; only the simulator is confirmed.
       if (publishableKey) {
@@ -139,7 +139,7 @@ export function PaymentRecovery({
               <button
                 type="button"
                 className="rs-button rs-button--primary"
-                disabled={!online || busy}
+                aria-disabled={!online || busy}
                 onClick={confirm}
               >
                 {publishableKey ? 'Finish bank check' : 'Confirm test payment'}

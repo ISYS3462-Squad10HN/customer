@@ -519,3 +519,73 @@ test('checkout skips the bank check when the booking is already paid', async () 
   expect(calls('payments/' + paymentId + '/next-action')).toHaveLength(0);
   expect(calls('payments/' + paymentId + '/verify')).toHaveLength(0);
 });
+
+function holdBankCheck() {
+  let finish = () => {};
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'challenge' });
+  vi.mocked(bankCheck).mockImplementation(
+    () => new Promise<void>((resolve) => (finish = resolve)),
+  );
+  return () => act(async () => finish());
+}
+
+test.each(['booking', 'Premium'])(
+  'an unresolved %s bank check keeps keyboard focus on its retry button',
+  async (purpose) => {
+    if (purpose === 'booking') awaitBankCheck();
+    const payment = '/api/payments/' + paymentId;
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: true });
+    routes[payment + '/verify'] = () => json({ status: 'PROCESSING' });
+    const finish = holdBankCheck();
+    await mount(
+      purpose === 'booking'
+        ? '/checkout?reconcile=' + bookingId
+        : '/account/premium?paymentId=' + paymentId,
+    );
+    await settle();
+    const retry = button('Finish bank check');
+    retry.focus();
+    await click('Finish bank check');
+    // A disabled button loses focus in browsers, so it stays focusable and ignores repeats.
+    expect(retry.disabled).toBe(false);
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    await click('Finish bank check');
+    expect(bankCheck).toHaveBeenCalledTimes(1);
+    await finish();
+    await settle();
+    expect(document.activeElement).toBe(button('Finish bank check'));
+    expect(retry.getAttribute('aria-disabled')).toBe('false');
+  },
+);
+
+test.each(['Pay USD 100', 'Finish bank check'])(
+  'a Premium decline after %s moves focus to Buy Premium',
+  async (action) => {
+    const payment = '/api/payments/' + paymentId;
+    localStorage.setItem('roomscanner:demo:premium:guest-a', 'attempt-1');
+    localStorage.setItem('roomscanner:demo:premium:guest-a:payment', paymentId);
+    const pending = action === 'Finish bank check';
+    routes[payment] = () =>
+      json({ ...premiumPayment, cardAttemptPending: pending });
+    routes[payment + '/card'] = () => json({ status: 'FAILED' });
+    routes[payment + '/verify'] = () => json({ status: 'FAILED' });
+    await mount('/account/premium?paymentId=' + paymentId);
+    await settle();
+    routes[payment] = () => json({ ...premiumPayment, status: 'FAILED' });
+    button(action).focus();
+    await click(action);
+    await settle();
+    expect(document.activeElement).toBe(button('Buy Premium'));
+  },
+);
+
+test('opening an already declined Premium payment does not move focus', async () => {
+  routes['/api/payments/' + paymentId] = () =>
+    json({ ...premiumPayment, status: 'FAILED' });
+  await mount('/account/premium?paymentId=' + paymentId);
+  await settle();
+  expect(host.textContent).toContain('The payment was declined.');
+  expect(document.activeElement).not.toBe(button('Buy Premium'));
+});
