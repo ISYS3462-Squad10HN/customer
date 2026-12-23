@@ -540,7 +540,7 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
         for revision, base in zip(lineage, [*lineage[1:], None]):
             need(REV.fullmatch(revision), "incomplete rollback checkpoint")
             bundle = inbox / revision
-            need(bundle.is_dir() and not bundle.is_symlink(), "missing retained bundle")
+            need(bundle.is_dir() and not bundle.is_symlink(), f"missing retained bundle: {revision}")
             manifest = bundle / "testing-manifest.json"
             signature = bundle / "testing-manifest.sig"
             for path in (manifest, signature):
@@ -550,8 +550,8 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
             data = json.loads(manifest.read_text())
             need(data["revision"] == revision and data["target"] == TARGET_INTENT and
                  data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
-                 "wrong retained manifest")
-            need(base is None or data["base_revision"] == base, "rollback base mismatch")
+                 f"wrong retained manifest: {revision}")
+            need(base is None or data["base_revision"] == base, f"rollback base mismatch: {revision}")
             for unit in data["images"]:
                 need(unit in PORTS, "unknown service")
                 secure(bundle / f"{unit}.tar.gz", os.geteuid())

@@ -466,10 +466,37 @@ class RetentionTest(unittest.TestCase):
         self.retain()
         self.assertEqual((self.kept(), self.removed), ({A, B, D}, [self.expired]))
 
+    def test_rollback_images_survive_a_real_no_image_update_then_a_failed_one(self):
+        images = self.active["images"]
+        stack = Mock()
+        stack.inspect.side_effect = lambda unit: {"Image": images[unit]}
+        with patch.object(deploy, "verify_testing_fixture"):
+            deploy.transact(stack, self.state, self.journal, D, B, {}, {})
+            self.folder(D, B)
+            self.retain()
+            settled = json.loads(self.state.read_text())
+            self.assertEqual((self.kept(), self.removed), ({A, B, D}, [self.expired]))
+
+            # The next image fails its readiness check, and the running images are restored.
+            broken = "sha256:" + "f" * 64
+            loaded = json.dumps([{"Id": broken, "Config": {"Labels": {
+                "org.opencontainers.image.revision": "f" * 40,
+                "org.opencontainers.image.source": deploy.REPOSITORY}}}])
+            stack.verify.side_effect = (None, RuntimeError("new unhealthy"), None)
+            candidate = {"web": (self.inbox / "web", "roomscanner/web:ci-" + "f" * 40, broken, "f" * 40)}
+            with patch.object(deploy, "run", return_value=loaded):
+                with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
+                    deploy.transact(stack, self.state, self.journal, "f" * 40, D, candidate, {})
+        stack.use_images.assert_called_with(images, ["web"])
+        self.assertEqual(json.loads(self.state.read_text()), settled)
+        self.retain()
+        self.assertEqual(self.kept(), {A, B, D})
+        self.assertFalse(any(OLD[7:] in tag for tag in self.removed))
+
     def test_broken_chain_to_the_rollback_set_stops_before_deleting(self):
         self.folder(D, C)
         deploy.atomic_json(self.state, self.active | {"revision": D, "unchanged": [B]})
-        with self.assertRaisesRegex(RuntimeError, "rollback base mismatch"):
+        with self.assertRaisesRegex(RuntimeError, "rollback base mismatch: " + D):
             self.retain()
         self.assertEqual((self.kept(), self.removed), ({A, B, C, D}, []))
 
