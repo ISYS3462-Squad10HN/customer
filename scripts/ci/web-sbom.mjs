@@ -68,8 +68,12 @@ export function inventory(raw, lockBytes, build) {
   });
   check(dependencies.length === refs.size && unique(dependencies.map(d => d.ref)), 'incomplete graph');
   const direct = dependencies.find(d => d.ref === app).dependsOn;
-  for (const [name, version] of Object.entries({ ...root.dependencies, ...root.devDependencies })) {
-    check(direct.includes(name + '@' + version), 'missing direct dependency');
+  for (const name of Object.keys({ ...root.dependencies, ...root.devDependencies })) {
+    // Root requirements may be ranges. The graph names the exact package resolved at the root,
+    // not the declared range or another version nested under a different dependency.
+    const entry = lock.packages['node_modules/' + name];
+    check(entry && (entry.name ?? name) === name && direct.includes(name + '@' + entry.version),
+      'missing direct dependency');
   }
   const report = {
     bomFormat: 'CycloneDX', specVersion: '1.5', version: 1,
