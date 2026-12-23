@@ -1,8 +1,8 @@
 import type { Booking } from '../model/booking.types';
 import { formatBookingMoney } from '../model/bookingMoney';
 import {
-  bookingLabels,
   paymentLabels,
+  reservationLabel,
   reviewStatus,
 } from '../model/bookingStatus';
 
@@ -38,7 +38,7 @@ export function TripCard({
         <span className="trips-mobile-label" aria-hidden="true">
           Reservation
         </span>
-        {bookingLabels[booking.status]}
+        {reservationLabel(booking)}
       </td>
       <td role="cell">
         <span className="trips-mobile-label" aria-hidden="true">

@@ -31,6 +31,7 @@ import {
   PaymentOptionsStatus,
   PaymentLabel,
   finishCardPayment,
+  paymentPending,
   usePaymentConfig,
 } from './CardForm';
 import { bankCheck } from './stripeCard';
@@ -97,16 +98,18 @@ export function PaymentRecovery({
   }, [bookingId, service, run]);
   function confirm() {
     const id = order?.paymentId;
-    if (!isId(id) || publishableKey === undefined) return;
+    if (!online || busy || !isId(id) || publishableKey === undefined) return;
     void run(async (signal) => {
       // A card-form payment resumes the customer's own bank check; only the simulator is confirmed.
-      if (publishableKey)
-        await finishCardPayment(
+      if (publishableKey) {
+        const status = await finishCardPayment(
           (secret) => bankCheck(publishableKey, secret),
           id,
           signal,
         );
-      else
+        if (status !== 'CAPTURED' && status !== 'FAILED')
+          throw paymentPending();
+      } else
         await api('demo/payments/' + id + '/confirm', signal, {
           purpose: 'BOOKING',
         });
@@ -136,7 +139,7 @@ export function PaymentRecovery({
               <button
                 type="button"
                 className="rs-button rs-button--primary"
-                disabled={!online || busy}
+                aria-disabled={!online || busy}
                 onClick={confirm}
               >
                 {publishableKey ? 'Finish bank check' : 'Confirm test payment'}
@@ -470,7 +473,7 @@ function QuoteReview({
             'Order confirmation is incomplete. Check the original payment.',
           );
         // The order page shows the status the server recorded, including an unfinished bank check.
-        if (card)
+        if (card && result.paymentStatus !== 'CAPTURED')
           await finishCardPayment(
             card.challenge,
             result.paymentId,

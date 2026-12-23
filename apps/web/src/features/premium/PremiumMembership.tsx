@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type RefObject } from 'react';
 import { useMembershipTime } from './useMembershipTime';
 import { useOnline } from '../../shared/headless/useOnline';
 import {
@@ -19,6 +19,7 @@ type PremiumMembershipProps = {
   account: MembershipState;
   checkout: CheckoutState;
   now?: number;
+  startButton?: RefObject<HTMLButtonElement | null>;
   onStartCheckout?: () => void;
   onRecoverCheckout?: () => void;
   onRefreshMembership: () => void;
@@ -71,6 +72,7 @@ export function PremiumMembership({
   account,
   checkout,
   now,
+  startButton,
   onStartCheckout,
   onRecoverCheckout,
   onRefreshMembership,
@@ -158,6 +160,7 @@ export function PremiumMembership({
         )}
         {onStartCheckout && membership?.tier !== 'Premium' && (
           <button
+            ref={startButton}
             className="rs-button rs-button--primary"
             type="button"
             onClick={() => runAction(onStartCheckout)}
