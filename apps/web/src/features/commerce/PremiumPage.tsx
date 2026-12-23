@@ -61,6 +61,7 @@ function PremiumPurchase({
   const publishableKey = paymentConfig.key;
   const [card, setCard] = useState<Card>();
   const buyButton = useRef<HTMLButtonElement>(null);
+  const paymentButton = useRef<HTMLButtonElement>(null);
   const paymentStarted = useRef(false);
   const [checkout] = useState(() => {
     return createPremiumCheckout({
@@ -152,10 +153,11 @@ function PremiumPurchase({
     refresh();
   }, [refresh]);
   useEffect(() => {
-    // A decline removes the payment button that held focus. Never move focus on page load.
-    if (!declined || busy || !paymentStarted.current) return;
+    // A payment result can replace the button that held focus. Never move focus on page load.
+    if (busy || !paymentStarted.current) return;
     paymentStarted.current = false;
-    if (document.activeElement === document.body) buyButton.current?.focus();
+    if (document.activeElement === document.body)
+      (declined ? buyButton : paymentButton).current?.focus();
   }, [declined, busy]);
   const simulate = (action: 'confirm' | 'decline') => () =>
     refresh((id, signal) =>
@@ -244,6 +246,7 @@ function PremiumPurchase({
       )}
       {paymentState === 'pending' && isId(order) && publishableKey && (
         <button
+          ref={paymentButton}
           className="rs-button rs-button--primary"
           type="button"
           aria-disabled={busy || !online}
@@ -275,6 +278,7 @@ function PremiumPurchase({
               <strong className="rs-figure__value">USD 100</strong>
             </span>
             <button
+              ref={paymentButton}
               className="rs-button rs-button--primary"
               type="button"
               aria-disabled={!card || busy || !online}
