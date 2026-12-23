@@ -46,6 +46,7 @@ export function PmsOrderPage({
       {!online && (
         <p role="status">
           You’re offline. This stay updates when you reconnect.
+          {!order && stay.isReturning.current && returnWarning}
         </p>
       )}
       {!order && busy && <p role="status">Loading your stay…</p>}
@@ -119,9 +120,11 @@ function OrderStatus(props: StatusProps) {
   const isExpired = useHasExpired(order);
   const heading = useRef<HTMLHeadingElement>(null);
   const hasActed = useRef(false);
-  // A finished step removes its button. Without this, keyboard users would start over.
+  const focused = useRef<Element>(null);
+  // An action or an update can remove the focused button. Without this, keyboard users start over.
   useEffect(() => {
-    if (!hasActed.current || busy) return;
+    const lostFocus = focused.current?.isConnected === false;
+    if (busy || !(hasActed.current || lostFocus)) return;
     hasActed.current = false;
     if (document.activeElement === document.body) heading.current?.focus();
   }, [busy, order]);
@@ -135,7 +138,17 @@ function OrderStatus(props: StatusProps) {
   const payment = paymentText(order);
   const cancellation = cancellationText(order);
   return (
-    <div className="purchase-summary">
+    <div
+      className="purchase-summary"
+      onFocus={({ target }) => (focused.current = target)}
+      // Removing a focused control also blurs it. Only one that is still there was left on purpose.
+      onBlur={({ target }) =>
+        queueMicrotask(() => {
+          if (target.isConnected && focused.current === target)
+            focused.current = null;
+        })
+      }
+    >
       <div className="partner-status" role="status">
         <h2 ref={heading} tabIndex={-1}>
           {title(order, isExpired)}

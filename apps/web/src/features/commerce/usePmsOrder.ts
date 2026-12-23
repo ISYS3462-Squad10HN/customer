@@ -18,15 +18,24 @@ export type OrderAction = 'quote' | 'payment-return' | 'cancellation';
 /** Reads one partner stay, keeps it current while its owner decides, and sends the customer's steps. */
 export function usePmsOrder(id: string, hasReturned: boolean) {
   const online = useOnline();
-  const { run, busy, error } = useAsyncAction();
+  const { run: runAction, busy, error } = useAsyncAction();
   const [order, setOrder] = useState<PmsOrder>();
   const [isStale, setIsStale] = useState(false);
   // A lost reply may hide a change, so even a settled order is read again after one.
   const [failures, setFailures] = useState(0);
+  // Whether a later check already showed what became of the failed action.
+  const [hasRecovered, setHasRecovered] = useState(false);
   // The return from the payment page is reported until Commerce has recorded it.
   const mustReportReturn = useRef(hasReturned);
   const url = partnerPath + '/' + id;
 
+  const run = useCallback(
+    (action: Parameters<typeof runAction>[0]) => {
+      setHasRecovered(false);
+      return runAction(action);
+    },
+    [runAction],
+  );
   const send = useCallback(
     (action?: OrderAction, body: unknown = {}) =>
       run(async (signal) => {
@@ -64,6 +73,7 @@ export function usePmsOrder(id: string, hasReturned: boolean) {
         const latest = readOrder(await api<PmsOrder>(url, request.signal), id);
         setOrder(latest);
         setIsStale(false);
+        if (failures > 0) setHasRecovered(true);
         setFailures(0);
       } catch {
         if (request.signal.aborted) return;
@@ -90,7 +100,7 @@ export function usePmsOrder(id: string, hasReturned: boolean) {
   return {
     order,
     busy,
-    error,
+    error: hasRecovered ? undefined : error,
     online,
     isStale,
     isReturning: mustReportReturn,

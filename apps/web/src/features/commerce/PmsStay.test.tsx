@@ -376,6 +376,23 @@ test('a lost reply is retried as the same request although the earlier order is 
   expect(location.search).toBe('?partner=' + nextId);
 });
 
+test('a refused request reads the earlier order again before the next try', async () => {
+  current = quoted;
+  replies['POST '] = () => {
+    current = waiting;
+    return json(
+      { code: 'ORDER_ALREADY_BOOKING', message: 'Already being booked.' },
+      409,
+    );
+  };
+  await mount(form + '&from=' + id);
+  await fill(guest);
+  await submit();
+  await submit();
+  expect(sent('POST', '')).toHaveLength(1);
+  expect(location.pathname + location.search).toBe(page);
+});
+
 test('a dial code typed by hand comes back as typed', async () => {
   replies['POST '] = () => json(asked);
   await mount(form);
@@ -515,6 +532,23 @@ test('a return warns against paying again even when the first request fails', as
   replies['GET /link'] = lost;
   await mount(page + '&payment=returned');
   expect(alert()).toContain('Don’t pay again');
+});
+
+test('coming back offline warns against paying again', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  await mount(page + '&payment=returned');
+  expect(text()).toContain('You’re offline');
+  expect(text()).toContain('Don’t pay again');
+});
+
+test('going offline before the return is recorded keeps the warning', async () => {
+  replies['POST /' + id + '/payment-return'] = lost;
+  await mount(page + '&payment=returned');
+  await setOnline(false);
+  const offline = Array.from(host.querySelectorAll('[role=status]'));
+  expect(offline.map((line) => line.textContent).join()).toContain(
+    'Don’t pay again',
+  );
 });
 
 test('once the payment page was opened, no new price is offered until the hotel has checked', async () => {
@@ -697,6 +731,18 @@ test('a cancellation whose reply was lost still shows its result', async () => {
   expect(alert()).toContain('Connection interrupted');
   await wait(10_000);
   expect(heading()).toBe('Stay cancelled');
+  expect(alert()).toBeUndefined();
+});
+
+test('an update that removes the focused button moves focus to the status', async () => {
+  current = { ...waiting, cancellation: 'REQUESTED' };
+  await mount(page);
+  control('Ask the hotel again')!.focus();
+  current = { ...waiting, status: 'CANCELLED', cancelledBy: 'CUSTOMER' };
+  await wait(10_000);
+  expect(document.activeElement).toBe(
+    host.querySelector('.purchase-summary h2'),
+  );
 });
 
 test('cancelling takes a second, named step with an optional reason and keeps focus', async () => {

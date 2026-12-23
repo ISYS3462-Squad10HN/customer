@@ -48,6 +48,7 @@ function PartnerMode({
       {!online && (
         <p role="status">
           You’re offline. Partner stays will load when you reconnect.
+          {hasReturned && returnWarning}
         </p>
       )}
       {error && (

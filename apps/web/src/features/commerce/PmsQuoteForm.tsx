@@ -12,7 +12,7 @@ import { DialCodeField } from '../registration/DialCodeField';
 import { FieldShell, describedBy } from '../registration/FieldShell';
 import { countries } from '../registration/countries';
 import '../registration/registration.css';
-import { api } from './commerceService';
+import { CheckoutError, api } from './commerceService';
 import {
   canAskNewPrice,
   guestErrors,
@@ -121,7 +121,8 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
   const { run, busy, error } = useAsyncAction();
   const form = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<GuestErrors>({});
-  // A request whose reply was lost must reach Commerce as the same request.
+  // A request whose reply was lost must reach Commerce as the same request. It is not checked
+  // again first, so a payment page opened in between is left to the hotel, which refunds it.
   const attempt = useRef<{ typed: string; key: string; request: object }>(
     undefined,
   );
@@ -168,7 +169,12 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
         signal,
         attempt.current.request,
         attempt.current.key,
-      );
+      ).catch((cause: unknown) => {
+        // Commerce refused it, so the next try starts from the earlier order's current state.
+        if (cause instanceof CheckoutError && cause.status === 409)
+          attempt.current = undefined;
+        throw cause;
+      });
       // Back must not return to a filled form that would ask for the same stay again.
       navigate(partnerLink(readOrder(answer, answer.orderId).orderId), true);
     });
