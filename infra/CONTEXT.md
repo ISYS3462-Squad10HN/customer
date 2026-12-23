@@ -33,7 +33,7 @@ The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requ
 3. On the Testing VM, copy the settings from `compose.provider-fixture.yml` into the guest's `compose.feature.yml`. The [deployer](../scripts/deploy/testing/README.md) loads only its three fixed Compose files, so a separate overlay would be dropped at the next deployment without an error. Elsewhere, add the overlay as the last Compose file. Then recreate Discovery and the gateway. On the Testing VM, also pass the deployer's generated `images.json` as the last `-f` file and use `--no-deps --no-build --pull never`. Otherwise the running images change and the next deployment stops. Discovery refuses to start if a topic or permission is missing.
 4. Check that Kafka is really in use. The deployer's own Tokyo Bay check passes in both modes, so it does not prove this.
    1. Search Tokyo through the gateway. Find the request and the reply with the same `correlationId` on the two room-search topics.
-   2. Stop the stand-in by taking away its permission to write the reply, then search again. The gateway must answer 503 with no hotels. Give the permission back.
+   2. Use `kafka-acls.sh` to remove the `Write` permission of `User:pp-fixture` on `rs.pp.cp.room-search.reply`, then make a search you have not made before. It must answer 503 `SEARCH_UNAVAILABLE` with no hotels. Run `provider-fixture.sh` again to give the permission back.
    3. Roll back as described below and search once more to prove recovery.
 
 Leave the stand-in off on the shared Testing site until this check has passed there. Adding it to the deployer belongs to [issue 229](https://github.com/ISYS3462-Squad10HN/customer/issues/229).
