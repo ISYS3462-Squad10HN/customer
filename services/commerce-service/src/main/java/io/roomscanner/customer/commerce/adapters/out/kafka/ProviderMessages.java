@@ -62,6 +62,12 @@ final class ProviderMessages {
 
   private void send(ProducerRecord<String, byte[]> message)
       throws TimeoutException, InterruptedException {
+    send(kafka, message);
+  }
+
+  /** Returns once the broker has the message. */
+  static void send(KafkaTemplate<String, byte[]> kafka, ProducerRecord<String, byte[]> message)
+      throws TimeoutException, InterruptedException {
     try {
       kafka.send(message).get(SEND_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
     } catch (ExecutionException | KafkaException | org.apache.kafka.common.KafkaException failure) {

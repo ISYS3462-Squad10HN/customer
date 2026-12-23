@@ -66,6 +66,10 @@ class ProviderKafkaConfiguration {
 
   @Bean
   Producer providerProducer(KafkaProperties properties) {
+    return producer(properties);
+  }
+
+  static Producer producer(KafkaProperties properties) {
     var config = KafkaConfigBuilder.of(properties).producer().build();
     requireSecure(config);
     config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
@@ -129,7 +133,7 @@ class ProviderKafkaConfiguration {
     return false;
   }
 
-  private static ConcurrentKafkaListenerContainerFactory<String, byte[]> listeners(
+  static ConcurrentKafkaListenerContainerFactory<String, byte[]> listeners(
       KafkaProperties properties, String offsetReset) {
     var config = KafkaConfigBuilder.of(properties).consumer().build();
     requireSecure(config);
@@ -176,6 +180,6 @@ class ProviderKafkaConfiguration {
     if (!"SASL_SSL".equals(config.get("security.protocol"))
         || !"https".equalsIgnoreCase(hostnameCheck))
       throw new IllegalStateException(
-          "The Provider link requires authenticated TLS and hostname verification");
+          "A partner Kafka link requires authenticated TLS and hostname verification");
   }
 }

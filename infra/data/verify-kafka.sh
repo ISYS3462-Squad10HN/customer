@@ -28,8 +28,10 @@ for service in identity discovery commerce event notification review; do
 done
 
 client_config commerce
-/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
-  --list | grep -Fx -- rs.cp.pp.booking-create.request >/dev/null
+visible=$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" --list)
+for topic in rs.cp.pp.booking-create.request pms.booking.outcome; do
+  grep -Fx -- "$topic" <<< "$visible" >/dev/null
+done
 
 client_config identity
 topic=roomscanner.cp.identity.local
@@ -48,7 +50,7 @@ if grep -Fx -- roomscanner.cp.review.local <<< "$visible" >/dev/null; then
   echo 'The identity principal can see the review topic' >&2
   exit 1
 fi
-if grep -F -- rs.cp.pp. <<< "$visible" >/dev/null; then
-  echo 'The identity principal can see the Provider topics' >&2
+if grep -E -- '^(rs|pms)\.' <<< "$visible" >/dev/null; then
+  echo 'The identity principal can see partner topics' >&2
   exit 1
 fi

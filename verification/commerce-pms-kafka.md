@@ -1,0 +1,83 @@
+# Commerce and the PMS over Kafka
+
+Commerce books rooms owned by Squad 4 and Squad 9 through the PMS. The room's owner sets the price, collects the payment and pays any refund. Commerce holds the customer's order, sends the requests and shows what the owner decided. The messages follow PMS contract [part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479/technical-documents/pms-contract), part 2 and part 4 at `0ebe479`.
+
+That contract is still marked as proposed. Keep this link off in shared environments until the squads agree on [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203).
+
+## What is sent
+
+| Exchange | Commerce writes | Commerce reads | If nothing comes back |
+| --- | --- | --- | --- |
+| Quote | `pms.booking.quote.request` | `pms.booking.quote.response` | The order becomes `QUOTE_UNANSWERED`. Sending the same request with the same key asks again. |
+| Create | `pms.booking.create.request` | `pms.booking.create.response` | The order stays `OUTCOME_UNKNOWN` until an outcome arrives. |
+| Cancel | `pms.booking.cancel.request` | `pms.booking.cancel.response` | The cancellation stays `REQUESTED`. The customer can ask again. |
+| Outcome | | `pms.booking.outcome` | |
+
+Each request is sent at most four times. An attempt waits ten seconds for its answer, then two, four and eight seconds before the next one. Every resend keeps its correlation ID and payload and gets a new message ID. A send the broker did not acknowledge does not count.
+
+Quotes use the room ID as the Kafka key. Everything else uses the order ID.
+
+The first create must leave within three minutes of the quote's expiry, and the last resend within 3 minutes 44 seconds. A create that Commerce never tried to send in time becomes `NOT_BOOKED` with `CREATE_WINDOW_MISSED`. If the broker was down and never acknowledged it, Commerce stops at three minutes and the order stays `OUTCOME_UNKNOWN`, because the message may still have arrived. The customer can cancel such an order, and the PMS accepts that at once when it never saw a create. Silence never counts as a failure, because the owner may have taken the money.
+
+## What the customer's order goes through
+
+The `/demo/partner` endpoints keep their address. With the link on they answer at once, and the browser reads the order until it changes.
+
+1. `POST /demo/partner` stores the order as `QUOTE_PENDING`. The body needs the stay, the owner's squad code and the guest's name, email, phone and country, which the owner requires for the booking.
+2. `POST /demo/partner/{id}/payment` returns the owner's payment page once the order is `QUOTED`. Only `checkout.stripe.com` for Squad 4 and the configured PayPal host for Squad 9 are accepted.
+3. `POST /demo/partner/{id}/payment-return` asks the owner to check the payment and create the booking. Coming back from the page proves nothing, so the payment shows as `UNVERIFIED`. If the customer opened the page and never came back, Commerce asks within a minute of the quote's expiry.
+4. The owner's answer moves the order to `PENDING_APPROVAL`, `CONFIRMED` or `NOT_BOOKED`.
+5. `POST /demo/partner/{id}/cancellation` asks the owner to cancel. Refund news arrives with the answer or later as an outcome.
+
+Asking for a new price with `replacesOrderId` closes the earlier order first, so its payment can no longer start a booking.
+
+Orders and requests are stored before anything is sent, so a restart continues where it stopped. Two instances can run together because each request is claimed in the database. Repeated outcomes are recognised by their ID, a cancelled order never reopens, and the highest refund version wins. A price that does not match the requested stay, or does not add up, is refused.
+
+The guest's details are erased once the owner has answered the create, or once the order can no longer become a booking.
+
+A message Commerce cannot use goes to `<topic>.dlq`. Nothing reads those topics automatically. Fix the cause first. The PMS can replay outcomes, which also carry the final result of a create or a cancellation. It cannot replay a price, so the customer asks for a new one.
+
+## Switch it on
+
+The link is off by default and a simulated partner answers. The two sides use separate tables, so an order made on one does not appear on the other. Finish open partner stays before changing the setting, and use the same setting on every instance.
+
+| Setting | Meaning |
+| --- | --- |
+| `COMMERCE_PMS_KAFKA_ENABLED=true` | Use the PMS topics for partner stays. |
+| `COMMERCE_PMS_RETURN_ORIGIN` | Portal origin the owner's payment page returns to. It has no default, and Commerce refuses to start without it when the link is on. It must be `https`, or `http://localhost` for local work. |
+| `COMMERCE_PMS_PAYPAL_HOST` | `www.sandbox.paypal.com` by default, or `www.paypal.com`. |
+
+`infra/data/kafka.sh` creates the response and outcome topics, their dead-letter topics and Commerce's permissions. The PMS creates the three request topics. Commerce refuses to start if a topic it reads is missing, or if the broker connection is not `SASL_SSL` with hostname checks.
+
+These queries list what is still open:
+
+```sql
+SELECT id, squad_code, status, cancellation FROM commerce_partner_order
+WHERE status IN ('QUOTE_PENDING', 'QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL')
+   OR (status = 'CONFIRMED' AND check_out >= current_date)
+   OR (cancellation = 'REQUESTED' AND status <> 'CANCELLED')
+   OR refund_status = 'PENDING';
+
+SELECT order_id, kind, attempt, state FROM commerce_partner_command WHERE state <> 'ANSWERED';
+```
+
+To roll back, wait until both queries are empty, stop every instance and set the switch to `false`. A confirmed stay keeps the link needed until check-out. With the link off, the customer cannot see or cancel it, and the owner's messages about it are lost after seven days.
+
+## Check it
+
+`PmsBookingFlowTest` and `PmsKafkaConfigurationTest` run in the normal build with a mocked broker.
+
+`PmsKafkaBrokerTest` completes one stay on a real broker. Set it up as described for the [Provider Portal check](commerce-provider-kafka.md#check-it), then run `mvn -pl services/commerce-service -Dtest=PmsKafkaBrokerTest test` with the same variables. It adds a `pms-check` login, so use a throwaway broker.
+
+It loses the first price request on purpose, restarts Commerce between the price and the payment, sends a broken outcome and a repeated one, then cancels and refunds the stay. It also checks that Commerce's login cannot write the outcome topic.
+
+The PMS, Squad 4 and Squad 9 have not taken part in any of these checks.
+
+## Still open
+
+- The portal's partner page still drives the simulated partner. It needs a guest form, a link to the owner's payment page and the waiting states before this link can be used from the browser.
+- The contract says the PMS issues its booking ID with the price, but the quote answer has no field for it. Commerce learns it from the create answer.
+- The browser contract has no fields yet for the payment page or the guest's details of a partner stay.
+- The PMS needs its own login and permissions on our broker. `kafka.sh` does not create them.
+- Commerce does not yet notify the customer about a confirmation or a failed refund, or flag a refund that stays pending for 26 hours.
+- The squads still have to agree on Squad 10's return addresses for Testing and production.

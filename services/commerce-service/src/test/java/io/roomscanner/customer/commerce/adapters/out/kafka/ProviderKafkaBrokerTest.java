@@ -1,5 +1,9 @@
 package io.roomscanner.customer.commerce.adapters.out.kafka;
 
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.await;
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.client;
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.env;
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.with;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,24 +31,11 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
-import java.util.function.BooleanSupplier;
-import org.apache.kafka.clients.admin.Admin;
-import org.apache.kafka.clients.admin.NewTopic;
-import org.apache.kafka.clients.admin.ScramCredentialInfo;
-import org.apache.kafka.clients.admin.ScramMechanism;
-import org.apache.kafka.clients.admin.UserScramCredentialUpsertion;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.common.acl.AccessControlEntry;
-import org.apache.kafka.common.acl.AclBinding;
-import org.apache.kafka.common.acl.AclOperation;
-import org.apache.kafka.common.acl.AclPermissionType;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
-import org.apache.kafka.common.resource.PatternType;
-import org.apache.kafka.common.resource.ResourcePattern;
-import org.apache.kafka.common.resource.ResourceType;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -93,66 +84,6 @@ class ProviderKafkaBrokerTest extends CommerceDatabaseTest {
   private final List<ConsumerRecord<String, byte[]>> received = new CopyOnWriteArrayList<>();
   private volatile boolean running = true;
 
-  private static String env(String name) {
-    return java.util.Objects.requireNonNull(System.getenv(name), name);
-  }
-
-  private static Map<String, Object> client(String mechanism, String user, String password) {
-    String module = mechanism.equals("PLAIN") ? "plain.PlainLoginModule" : "scram.ScramLoginModule";
-    return Map.of(
-        "bootstrap.servers",
-        env("KAFKA_BOOTSTRAP"),
-        "security.protocol",
-        "SASL_SSL",
-        "ssl.truststore.type",
-        "PEM",
-        "ssl.truststore.location",
-        env("KAFKA_CA"),
-        "sasl.mechanism",
-        mechanism,
-        "sasl.jaas.config",
-        "org.apache.kafka.common.security.%s required username=\"%s\" password=\"%s\";"
-            .formatted(module, user, password));
-  }
-
-  /** What the Provider Portal's side does for itself: its login, reply topics and permissions. */
-  private static void provisionPartner() throws Exception {
-    try (var admin = Admin.create(client("PLAIN", "admin", env("DATA_ADMIN_PASSWORD")))) {
-      admin
-          .alterUserScramCredentials(
-              List.of(
-                  new UserScramCredentialUpsertion(
-                      PARTNER,
-                      new ScramCredentialInfo(ScramMechanism.SCRAM_SHA_512, 8192),
-                      PARTNER_PASSWORD)))
-          .all()
-          .get();
-      var existing = admin.listTopics().names().get();
-      admin
-          .createTopics(
-              REPLY_TOPICS.stream()
-                  .filter(topic -> !existing.contains(topic))
-                  .map(topic -> new NewTopic(topic, 3, (short) 1))
-                  .toList())
-          .all()
-          .get();
-      admin
-          .createAcls(
-              List.of(
-                  allow(ResourceType.TOPIC, "rs.", AclOperation.READ),
-                  allow(ResourceType.TOPIC, "rs.", AclOperation.WRITE),
-                  allow(ResourceType.GROUP, PARTNER, AclOperation.READ)))
-          .all()
-          .get();
-    }
-  }
-
-  private static AclBinding allow(ResourceType type, String prefix, AclOperation operation) {
-    return new AclBinding(
-        new ResourcePattern(type, prefix, PatternType.PREFIXED),
-        new AccessControlEntry("User:" + PARTNER, "*", operation, AclPermissionType.ALLOW));
-  }
-
   private void consume() {
     try (var consumer =
         new KafkaConsumer<>(
@@ -165,20 +96,6 @@ class ProviderKafkaBrokerTest extends CommerceDatabaseTest {
       topics.add(ProviderMessages.OUTCOME + ".dlq");
       consumer.subscribe(topics);
       while (running) consumer.poll(Duration.ofMillis(200)).forEach(received::add);
-    }
-  }
-
-  private static Map<String, Object> with(Map<String, Object> base, Map<String, Object> extra) {
-    var all = new java.util.HashMap<>(base);
-    all.putAll(extra);
-    return all;
-  }
-
-  private static void await(String what, BooleanSupplier condition) throws InterruptedException {
-    long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-    while (!condition.getAsBoolean()) {
-      if (System.nanoTime() > end) throw new AssertionError("Timed out waiting for " + what);
-      Thread.sleep(50);
     }
   }
 
@@ -203,7 +120,7 @@ class ProviderKafkaBrokerTest extends CommerceDatabaseTest {
 
   @Test
   void aBookingSurvivesLostMessagesAndSettlesOverARealBroker() throws Exception {
-    provisionPartner();
+    SecuredBroker.provision(PARTNER, PARTNER_PASSWORD, REPLY_TOPICS, "rs.");
     var processor = mock(DemoPaymentProcessor.class);
     var captured = new PaymentPort.Result("SUCCESS", "pi", "platform", "USD", 11475, Instant.now());
     when(processor.account()).thenReturn("platform");

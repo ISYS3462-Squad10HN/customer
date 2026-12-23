@@ -17,6 +17,7 @@ spring:
         - classpath:db/commerce/V12__unique_owner_action.sql
         - classpath:db/commerce/V13__booking_dispatch_attempt.sql
         - classpath:db/commerce/V14__provider_exchange.sql
+        - classpath:db/commerce/V15__pms_orders.sql
   kafka:
     producer:
       acks: all
