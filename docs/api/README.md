@@ -27,6 +27,7 @@ This reference maps the published squad API contract to Customer Portal (CP) ser
 
 The 2 December joint meeting selected the [shared snapshot at `feeb30d`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/feeb30d87d7943bafb6379cb48843a2f1c8f491c/technical-documents/pms-contract) as the M1 design baseline. This Team 19 copy keeps the upstream **Proposed** status and open points. It is separate from the local CP–PP contract above and does not claim live integration.
 
+- [PMS source index](PMS-Source-Index.md): every PMS document, its status and where the current version is
 - [PMS proposed M1 baseline index](pms-contract/00-index.md)
 - [Search operations](pms-contract/01-search-operations.md)
 - [Booking operations](pms-contract/02-booking-operations.md)

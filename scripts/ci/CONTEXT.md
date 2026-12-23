@@ -32,14 +32,14 @@ Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the
 
 | Base | Pinned index digest, 23 December 2026 |
 |---|---|
-| `maven:3.10.0-eclipse-temurin-25` | `sha256:84bd96155bf37d1be2858433aee89320f487c2d21faf06406640e7dc2b82d686` |
+| `maven:3.10.2-eclipse-temurin-25` | `sha256:25a72c8162e96dc6ed3a4e73abc5487bdf23860a57a0b5917f63ba6b8ff8eea2` |
 | `eclipse-temurin:25-jre-jammy` | `sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0` |
 | `nginxinc/nginx-unprivileged:1.31-alpine` | `sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` |
 | `node:26.15.1-bookworm-slim` | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 
-These are the first pins. Before them the files used the same tags without a digest, so no earlier digest was recorded. The digests above are the first rollback point.
+The previous Maven builder pin was maven:3.10.0-eclipse-temurin-25@sha256:84bd96155bf37d1be2858433aee89320f487c2d21faf06406640e7dc2b82d686. It is the Maven rollback point. Both Maven 3.10.2 builders retain Java 25; a JDK-major change requires a separate toolchain decision.
 
-Trivy 0.76.2 found no high or critical vulnerability with a fix in five images built from these pins: the web and service registry images from both the CI and local files, and the Discovery fixture. The web images were built without a cache.
+At the original 3.10.0 pin, Trivy 0.76.2 found no high or critical vulnerability with a fix in five images built from the original pins: the web and service registry images from both the CI and local files, and the Discovery fixture. The web images were built without a cache.
 
 To update a base:
 
@@ -77,8 +77,8 @@ Use a single-service PR to confirm that only its component jobs run. After manua
 
 ## Maven dependency caching
 
-Java jobs hash their Maven build inputs. On a miss they can reuse dependencies from an earlier run of the same component or the seed populated on protected main. Only the seed workflow writes the shared main seed, after dependency-definition or seed-recipe changes, or a manual run on main. On a new seed key it resolves build dependencies, runs Spotless to populate its dynamically resolved formatter, and proves it can repeat that formatting check offline before saving. GitHub scopes PR cache writes to the PR merge ref; do not run unreviewed PR code in a privileged main-branch cache job. Only the Maven repository is cached, not `target/`, credentials, test results, or release images. The seed is best effort: Maven still resolves required versions normally and any missing artifact still needs Central.
+PR Java jobs restore one shared Maven seed from protected main. If the PR changes a Maven input, they fall back to the newest older main seed and download what is missing. PR jobs never save a cache, because eight copies of about 500 MB per PR pushed the repository past GitHub's 10 GB limit. Main and release jobs keep a cache per component and can fall back to the same seed. Only the seed workflow writes the shared main seed, after dependency-definition or seed-recipe changes, or a manual run on main. On a new seed key it resolves build dependencies, runs Spotless to populate its dynamically resolved formatter, downloads the SBOM plugin, and runs the service registry tests because Surefire resolves its JUnit provider only when tests run. It repeats the formatting check and those tests offline before saving. Do not run unreviewed PR code in a privileged main-branch cache job. Only the Maven repository is cached, not `target/`, credentials, test results, or release images. The seed is best effort: Maven still resolves required versions normally and any missing artifact still needs Central.
 
-For a failed run, open the CI summary to see what ran, what was not selected, and which revision was tested. If Central returns HTTP 429 after Maven's own backoff, rerun failed jobs once rather than restarting all successful builds. For the cache rollout, compare cold, fallback and exact restores across two runs and one new PR after the main seed is available. Do not infer runner-minute savings from elapsed time alone.
+For a failed run, open the CI summary to see what ran, what was not selected, and which revision was tested. If Central returns HTTP 429 after Maven's own backoff, rerun failed jobs once rather than restarting all successful builds. Do not infer runner-minute savings from elapsed time alone.
 
-For PRs, the first lookup is the exact component cache for the current Maven inputs and resolved Java version. On a miss, CI checks the matching protected-main seed in a separate lookup, preferring the formatter-ready recipe when available and then allowing the same-input legacy seed during rollout. Only after those lookups miss can an older verified cache for the same component and Java version be used. This ordering avoids a stale PR-branch cache shadowing the current main seed. The job summary identifies the matched key and tier; the legacy seed does not prove the formatter was prewarmed. Only PR jobs that pass Spotless, Maven verification and changed-line coverage save a verified component cache. Image-only jobs can read these caches but cannot save them. Release jobs retain their existing cache behavior.
+The PR job summary says whether the job used the current main seed, an older main seed or no cache, and names the matched key. GitHub removes a cache that nothing has read for seven days. If a summary says "Cold miss", run the **Warm Maven dependency cache** workflow on `main` to restore the seed.
