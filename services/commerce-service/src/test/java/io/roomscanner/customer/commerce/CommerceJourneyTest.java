@@ -120,7 +120,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
               sent.add(call.getArgument(2, String.class));
               return CompletableFuture.completedFuture(null);
             });
-    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes, partner);
+    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes, partner, false);
   }
 
   void deliver() throws Exception {
@@ -373,6 +373,88 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 404);
     post(endpoint, Map.of("outcome", "CONFIRMED"), 404);
     call("/demo/recover?quoteId=" + handle, null, 404);
+  }
+
+  @Test
+  void declinedBookingRetryRecoversOnePaidStayWithoutChangingOwnerOrder() throws Exception {
+    login("a");
+    var request = stay();
+    var quote = post("/booking-quotes", request, 200);
+    var handle = quote.get("quoteId").asString();
+    var quoteId = UUID.fromString(handle);
+    var ownerOrder =
+        jdbc.queryForObject("select order_id from commerce_quote where id=?", UUID.class, quoteId);
+
+    request.put("acceptedQuoteId", handle);
+    request.put("paymentMethodToken", "demo_decline");
+    var failedKey = UUID.randomUUID().toString();
+    call("/bookings", request, 402, "Idempotency-Key", failedKey);
+    call("/bookings", request, 402, "Idempotency-Key", failedKey);
+    assertThat(call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items").size()).isZero();
+    var first =
+        jdbc.queryForMap(
+            "select id,provider_reference,processor_account,currency,amount_minor from"
+                + " commerce_payment where status='FAILED'");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class)).isOne();
+
+    request.put("paymentMethodToken", "demo_success");
+    var paidKey = UUID.randomUUID().toString();
+    var paid = call("/bookings", request, 202, "Idempotency-Key", paidKey);
+    assertThat(paid.get("paymentId").asString()).isNotEqualTo(first.get("id").toString());
+    assertThat(call("/bookings", request, 202, "Idempotency-Key", paidKey)).isEqualTo(paid);
+    assertThat(call("/demo/recover?quoteId=" + handle, null, 200)).isEqualTo(paid);
+    assertThat(
+            jdbc.queryForList(
+                "select distinct q.order_id from commerce_booking b join commerce_quote q on"
+                    + " b.quote_id=q.id",
+                UUID.class))
+        .containsExactly(ownerOrder);
+
+    // A signed but stale event for the failed attempt must not revive it, create another stay,
+    // or update the current payment. This is a synthetic fixture, not a real Stripe transaction.
+    var stale =
+        JSON.writeValueAsString(
+            Map.of(
+                "type",
+                "payment_intent.succeeded",
+                "id",
+                "evt_declined_late",
+                "account",
+                first.get("processor_account"),
+                "livemode",
+                false,
+                "data",
+                Map.of(
+                    "object",
+                    Map.of(
+                        "id", first.get("provider_reference"),
+                        "status", "succeeded",
+                        "amount_received", first.get("amount_minor"),
+                        "currency", first.get("currency"),
+                        "metadata", Map.of("attemptId", first.get("id").toString())))));
+    call(
+        "/webhooks/payments/stripe",
+        stale,
+        204,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(stale, SECRET, Instant.now().getEpochSecond()));
+    deliver();
+    deliver();
+    var trips = call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items");
+    assertThat(trips.size()).isOne();
+    assertThat(trips.get(0).get("bookingId").asString())
+        .isEqualTo(paid.get("bookingId").asString());
+    var recovered = call("/demo/recover?quoteId=" + handle, null, 200);
+    assertThat(recovered.get("bookingId")).isEqualTo(paid.get("bookingId"));
+    assertThat(recovered.get("paymentId")).isEqualTo(paid.get("paymentId"));
+    assertThat(
+            jdbc.queryForObject(
+                "select status from commerce_payment where id=?", String.class, first.get("id")))
+        .isEqualTo("FAILED");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
   }
 
   @Test

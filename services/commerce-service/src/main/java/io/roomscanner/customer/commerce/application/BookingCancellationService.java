@@ -54,11 +54,13 @@ public class BookingCancellationService {
           String payload =
               jdbc.queryForObject(
                   """
-          select jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'bookingId',b.provider_booking_id,
+          select jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,
+          'bookingId',coalesce((select r.reference from commerce_owner_reference r where r.id=b.provider_booking_id),b.provider_booking_id::text),
           'customerId',b.customer_id,'cancelledBy','CUSTOMER','reason',?::text,
           'payment',jsonb_build_object('paymentId',p.id,'status','CAPTURED','currency',p.currency,
           'amountMinor',p.amount_minor,'providerReference',p.provider_reference,'capturedAt',p.captured_at))::text
-          from commerce_booking b join commerce_payment p on b.payment_id=p.id where b.id=?
+          from commerce_booking b join commerce_payment p on b.payment_id=p.id
+            join commerce_quote q on q.id=b.quote_id where b.id=?
           """,
                   String.class,
                   reason,

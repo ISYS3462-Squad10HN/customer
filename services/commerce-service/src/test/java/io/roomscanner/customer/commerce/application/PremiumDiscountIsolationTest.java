@@ -2,10 +2,8 @@ package io.roomscanner.customer.commerce.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -14,11 +12,11 @@ import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
-import io.roomscanner.customer.commerce.adapters.out.ProviderQuoteAdapter;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.CheckoutRequest;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.QuoteRequest;
 import io.roomscanner.customer.commerce.application.OwnerQuotes.Offer;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
+import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerTerms;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.time.Clock;
 import java.time.Instant;
@@ -48,7 +46,7 @@ class PremiumDiscountIsolationTest extends CommerceDatabaseTest {
           1,
           2,
           0);
-  private final ProviderQuoteAdapter provider = mock(ProviderQuoteAdapter.class);
+  private final OwnerQuotes provider = mock(OwnerQuotes.class);
   private final PremiumMembershipService premium = mock(PremiumMembershipService.class);
   private final BookingPaymentService payments = mock(BookingPaymentService.class);
   private BookingCheckoutService service;
@@ -64,10 +62,25 @@ class PremiumDiscountIsolationTest extends CommerceDatabaseTest {
             tx,
             Clock.fixed(NOW, ZoneOffset.UTC));
     when(premium.validUntil(member)).thenReturn(NOW.plusSeconds(7200));
-    when(provider.quote(eq(stay), eq(true), anyBoolean()))
-        .thenReturn(new Offer("Demo hotel", "Twin", new OwnerPrice(USD, 8000, 1000)));
-    when(provider.quote(eq(stay), eq(false), anyBoolean()))
-        .thenReturn(new Offer("Demo hotel", "Twin", new OwnerPrice(USD, 9000, 0)));
+    when(provider.quote(asked(true))).thenReturn(offer(8000, 1000, "demo-premium"));
+    when(provider.quote(asked(false))).thenReturn(offer(9000, 0, null));
+  }
+
+  private OwnerQuotes.Ask asked(boolean member) {
+    return argThat(
+        ask ->
+            ask != null
+                && ask.stay().equals(stay)
+                && (ask.membershipValidUntil() != null) == member);
+  }
+
+  private static Offer offer(long amount, long discount, String discountId) {
+    var price = new OwnerPrice(USD, amount, discount);
+    return new Offer(
+        "Demo hotel",
+        "Twin",
+        new OwnerTerms("owner-quote", price, NOW.plusSeconds(600)),
+        discountId);
   }
 
   private QuoteRequest plain() {
@@ -88,8 +101,8 @@ class PremiumDiscountIsolationTest extends CommerceDatabaseTest {
     assertThat(discounted.amountMinor()).isEqualTo(8000);
     assertThat(full.discountAmountMinor()).isZero();
     assertThat(full.amountMinor()).isEqualTo(9000);
-    verify(provider).quote(stay, true, false);
-    verify(provider).quote(stay, false, false);
+    verify(provider).quote(asked(true));
+    verify(provider).quote(asked(false));
   }
 
   @Test
@@ -122,7 +135,7 @@ class PremiumDiscountIsolationTest extends CommerceDatabaseTest {
         () ->
             service.quote(
                 member, "0000000000000004", new QuoteRequest(stay, "gold-forever", null, false)));
-    verify(provider, never()).quote(eq(stay), eq(true), anyBoolean());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
   }
 
   @Test

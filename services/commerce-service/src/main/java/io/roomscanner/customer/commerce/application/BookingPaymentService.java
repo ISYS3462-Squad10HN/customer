@@ -295,7 +295,7 @@ public class BookingPaymentService {
     String payload =
         jdbc.queryForObject(
             """
-      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'customerId',b.customer_id,
+      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,'customerId',b.customer_id,
         'quoteId',q.owner_quote_id,'providerId',b.provider_id,'roomId',b.room_id,
         'checkInDate',b.check_in,'checkOutDate',b.check_out,'roomQuantity',b.room_quantity,
         'adults',b.adults,'children',b.children,'membershipTier',case when q.premium then 'PREMIUM' else 'STANDARD' end,

@@ -2,6 +2,7 @@ package io.roomscanner.customer.commerce;
 
 import io.roomscanner.customer.commerce.application.OwnerQuotes;
 import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -19,8 +20,12 @@ class CommerceConfiguration {
   /** Without a provider to ask there is no price, so no booking can start. */
   @Bean
   @Profile("!commerce-demo")
+  @ConditionalOnProperty(
+      name = "commerce.provider.kafka.enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   OwnerQuotes closedQuotes() {
-    return (stay, premium, repriced) -> {
+    return ask -> {
       throw new CommerceError(
           503, "SERVICE_UNAVAILABLE", "The owner could not verify this price. Try again.");
     };
