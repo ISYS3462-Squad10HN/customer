@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -108,7 +109,8 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
 
   // Commerce checks capture time against its own clock; a database clock can read ahead of it.
   private Timestamp now() {
-    return Timestamp.from(clock.instant());
+    // PostgreSQL stores microseconds. Never let rounding persist a future instant.
+    return Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS));
   }
 
   /** Return evidence from the original capture, not when its callback arrived. */
