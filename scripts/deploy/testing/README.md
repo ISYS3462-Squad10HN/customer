@@ -19,9 +19,9 @@ Install the matching guest `apply.py` and `testing_transport.py` together. Insta
 
 - A successful deployment records the preceding release under `previous` in `active.json`, in the same write. A replay or failed deployment leaves both unchanged.
 - Clean-up starts once two releases are recorded. It checks both manifest signatures, the signed base and the running image IDs. It is deferred while a deployment, an upload or a recovery journal is pending.
-- Every ten minutes it removes older inbox bundles and unused application CI and Testing tags. Images used by either release or by any container stay, including images a partial release inherited. Volumes are never pruned.
+- Every ten minutes it removes every other revision's inbox bundle and unused application CI and Testing tags. That includes a newer bundle that failed without leaving a recovery journal, so copy one you want to inspect. Images used by either release or by any container stay, including images a partial release inherited. Volumes are never pruned.
 - An upload stops if writing the next file would leave less than 2 GiB free.
-- The previous release supports image rollback, not database or configuration rollback.
+- The previous release keeps the images needed for a manual image rollback. There is no rollback command, and replaying its old bundle is refused as stale. Databases and configuration are not covered.
 
 ## Scope, rollback and checks
 

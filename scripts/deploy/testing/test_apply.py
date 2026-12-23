@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Local deterministic test fixtures; no Docker daemon, network, or live VM."""
+import fcntl
 import importlib.util
 import io
 import hashlib
 import json
+import os
 import tarfile
 import subprocess
 import tempfile
@@ -341,6 +343,23 @@ class DeploymentTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "does not bind"):
                     deploy.check_archive(path, "web", tag, B, config_id)
 
+    def test_loaded_image_must_match_the_signed_or_bound_id(self):
+        bound = "sha256:" + "c" * 64
+        for loaded, accepted in ((bound, True), (OLD, False)):
+            with self.subTest(accepted=accepted):
+                deploy.atomic_json(self.state, {"revision": A, "images": self.previous})
+                self.candidate["web"] = (self.root / "disk.tar.gz", "roomscanner/web:ci-" + B,
+                                         (NEW, bound), B)
+                self.stack.inspect.return_value = {"Image": OLD}
+                with patch.object(deploy, "run", return_value=self.image_ok().replace(NEW, loaded)):
+                    if accepted:
+                        self.go()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "image-id mismatch: web"):
+                            self.go()
+                active = json.loads(self.state.read_text())
+                self.assertEqual(active["images"]["web"], bound if accepted else OLD)
+
     def test_checkpoint_keeps_only_the_preceding_release(self):
         deploy.atomic_json(self.state, {"revision": A, "images": self.previous,
                                         "previous": {"revision": C, "images": self.previous}})
@@ -369,6 +388,7 @@ class RetentionTest(unittest.TestCase):
         rows += [f"roomscanner/web ci-{C} sha256:{'c' * 64}", f"postgres 17 sha256:{'e' * 64}"]
         self.rows = rows
         self.removed = []
+        self.container_image = ""
         for name, value in (("root_chain", None), ("current_revision", B)):
             patcher = patch.object(deploy, name, return_value=value)
             patcher.start()
@@ -392,6 +412,10 @@ class RetentionTest(unittest.TestCase):
         command = args[len(deploy.DOCKER):] if args[0] != "openssl" else ("openssl",)
         if command[:2] == ("image", "rm"):
             self.removed += [arg for arg in command[2:] if not arg.startswith("-")]
+        if command[0] == "ps":
+            return "container" if self.container_image else ""
+        if command[:2] == ("container", "inspect"):
+            return self.container_image
         return "\n".join(self.rows) if command[:2] == ("image", "ls") else ""
 
     def retain(self, preview=False):
@@ -405,6 +429,18 @@ class RetentionTest(unittest.TestCase):
     def test_keeps_active_and_previous_and_expires_older_release(self):
         self.retain()
         self.assertEqual((self.kept(), self.removed), ({A, B}, [self.expired]))
+
+    def test_image_used_by_any_container_is_kept(self):
+        self.container_image = "sha256:" + "c" * 64
+        self.retain()
+        self.assertEqual(self.removed, [])
+
+    def test_upload_in_progress_defers_cleanup(self):
+        fd = os.open(self.inbox, os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.assertIn("upload in progress", self.retain())
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
 
     def test_preview_changes_nothing(self):
         self.assertIn("expire bundle " + C, self.retain(preview=True))
