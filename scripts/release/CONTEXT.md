@@ -14,18 +14,22 @@ Run the steps from a clone whose `origin` is this repository, with the GitHub CL
 
 ## Recover a release page
 
-A failed page run never changes the published image, the release run or the hand-written notes. Open the failed step, fix the cause below, then run the release page workflow from the Actions page, on `main`, with the ID of the release run. A repeated run replaces only its own two blocks and does not add a second file.
+A failed page run does not change the published image or the release run, and it leaves hand-written notes alone. Open the failed step, fix the cause below, then run the release page workflow from the Actions page, on `main`, with the ID of the release run. A repeated run replaces the image block, keeps an existing change list and does not add a second file.
 
 | What failed | What the page looks like | What to do |
 |---|---|---|
-| The tag check, because the run ID is not a release run ([example](https://github.com/ISYS3462-Squad10HN/customer/actions/runs/51260933026)) | Unchanged, no file added | Find the run with `gh run list --workflow release.yml --event release` and use its ID. |
-| The download, because the release run failed or built no image | Unchanged, no file added | Re-run the failed jobs of the release run, or release from a new tag. A pre-release never has a record. |
-| The download, because the record expired 90 days after the run | Unchanged, no file added | Leave the page as it is. Do not rebuild the tag or attach a record made by hand. Take the digest from the deployment change record. |
-| The record names another component, version, image or commit, or no hosted attestation matches it | Unchanged, no file added | Check that the run ID belongs to this tag. If it does, stop and treat the record as untrusted. |
-| The attached `component-release.json` differs from the run's record | Text unchanged, file kept as it was | Do not overwrite the file. Compare both with the artifact from the release run and find out who changed the page. |
+| The tag check, because the run ID is not a stable release run ([example](https://github.com/ISYS3462-Squad10HN/customer/actions/runs/51260933026)) | Unchanged, no file added | Find the run with `gh run list --workflow release.yml --branch COMPONENT/vX.Y.Z` and use its ID. A pre-release has no record, so leave its page as it is. |
+| Nothing ran, because the release run failed | Unchanged, no file added | Re-run the failed jobs of the release run, or release from a new tag. The page workflow starts again when the release run succeeds. |
+| The download, because the release run has not finished or uploaded no record | Unchanged, no file added | Wait for the release run to succeed, or fix it as above. |
+| The download, because the record expired 90 days after the run | Unchanged, no file added | Leave the page as it is. Do not rebuild the tag or attach a record made by hand. If the release was deployed, its digest is in the deployment change record. |
+| The record is unreadable or names another component, version, image or commit, or no hosted attestation matches it | Unchanged, no file added | Check whether the tag was moved after the run. If it was not, stop and treat the record as untrusted. |
+| No published release exists for the tag | No page to change | Publish the release, then run the workflow again. |
+| The attached `component-release.json` differs from the run's record | Text unchanged, file kept as it was | Compare both with the artifact from the release run, and find out whether the release was re-run or someone replaced the file. When the cause is known, a release approver removes the wrong file and runs the workflow again. |
+| GitHub reports the attached file as incomplete or duplicated | Text unchanged | A release approver removes that file and runs the workflow again. |
 | The page was edited during the run | Text unchanged, the verified file may already be attached | Run the workflow again. It keeps the new text. |
 | A nested, repeated or unclosed release marker on the page | Unchanged, no file added | Repair the marker lines by hand, then run the workflow again. |
-| The hourly API limit | Unchanged, or only the verified file attached | Run the workflow again after the reset time. |
+| The hourly API limit | Text unchanged, the verified file may already be attached | Run the workflow again after the reset time. |
+| Any other network or GitHub error | Usually unchanged. The verified file may be attached, and the text may be updated if only the reply was lost. | Check the page, then run the workflow again. |
 
 ## Roll out on a private guest
 
