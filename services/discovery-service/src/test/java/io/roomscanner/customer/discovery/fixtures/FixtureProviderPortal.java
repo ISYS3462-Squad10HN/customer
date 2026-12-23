@@ -1,0 +1,288 @@
+package io.roomscanner.customer.discovery.fixtures;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
+import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
+import io.roomscanner.customer.discovery.application.SearchProviders.Category;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
+import io.roomscanner.customer.discovery.application.SearchProviders.Match;
+import io.roomscanner.customer.discovery.application.SearchProviders.Query;
+import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
+import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
+import io.roomscanner.customer.discovery.fixtures.FixtureRoomList.RoomListing;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.header.Header;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Answers the published CP–PP Kafka messages with synthetic data. It lives on the test classpath,
+ * so only the Testing image carries it.
+ */
+final class FixtureProviderPortal {
+  @FunctionalInterface
+  private interface Operation {
+    Map<String, Object> reply(byte[] request) throws TimeoutException;
+  }
+
+  private record Exchange(String replyTopic, Operation operation) {}
+
+  private static final Logger LOG = LoggerFactory.getLogger(FixtureProviderPortal.class);
+  private static final JsonMapper JSON = new JsonMapper();
+  private static final String EXACT = "EXACT";
+  private final Catalogue catalogue;
+  // Add a booking operation here once Commerce sends its contract request.
+  private final Map<String, Exchange> exchanges =
+      Map.of(
+          "rs.cp.pp.room-search.request",
+          new Exchange("rs.pp.cp.room-search.reply", this::search),
+          "rs.cp.pp.provider-rooms.request",
+          new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
+
+  FixtureProviderPortal(Catalogue catalogue) {
+    this.catalogue = catalogue;
+  }
+
+  String[] requestTopics() {
+    return exchanges.keySet().toArray(String[]::new);
+  }
+
+  /** Returns null when the provider must stay silent, so CP takes its own timeout path. */
+  ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
+    var exchange = exchanges.get(request.topic());
+    Header correlation = request.headers().lastHeader("correlationId");
+    Header replyTo = request.headers().lastHeader("replyTo");
+    if (exchange == null
+        || correlation == null
+        || replyTo == null
+        || !exchange.replyTopic().equals(new String(replyTo.value(), UTF_8))) {
+      LOG.warn("Ignored a request on {} without its contract headers", request.topic());
+      return null;
+    }
+    try {
+      var body = JSON.writeValueAsBytes(exchange.operation().reply(request.value()));
+      var reply = new ProducerRecord<>(exchange.replyTopic(), request.key(), body);
+      reply.headers().add("correlationId", correlation.value());
+      return reply;
+    } catch (TimeoutException outage) {
+      LOG.info("Synthetic provider outage on {}", request.topic());
+      return null;
+    }
+  }
+
+  private Map<String, Object> search(byte[] body) throws TimeoutException {
+    Query query;
+    try {
+      var request = JSON.readValue(body, SearchRequest.class);
+      if (!EXACT.equals(request.matchMode())) return searchFailure(null, "ERR_INVALID_REQUEST");
+      query = request.query();
+    } catch (JacksonException | NullPointerException | IllegalArgumentException malformed) {
+      return searchFailure(null, "ERR_INVALID_REQUEST");
+    }
+    try {
+      var page = catalogue.findExact(query);
+      var items = page.matches().stream().map(FixtureProviderPortal::item).toList();
+      return searchReply(EXACT, "SUCCESS", items, page.nextCursor());
+    } catch (InvalidSelection invalid) {
+      return searchFailure(
+          EXACT, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION");
+    }
+  }
+
+  private static Map<String, Object> searchFailure(String mode, String code) {
+    var reply = searchReply(mode, "FAILURE", List.of(), null);
+    reply.put("error", error(code));
+    return reply;
+  }
+
+  private static Map<String, Object> searchReply(
+      String mode, String status, List<Map<String, Object>> items, String nextCursor) {
+    var reply = new LinkedHashMap<String, Object>();
+    if (mode != null) reply.put("matchMode", mode);
+    reply.put("status", status);
+    reply.put("items", items);
+    reply.put("nextCursor", nextCursor);
+    reply.put("hasMore", nextCursor != null);
+    return reply;
+  }
+
+  private static Map<String, Object> item(Match match) {
+    return Map.of(
+        "providerId", match.id(),
+        "providerName", match.name(),
+        "category", match.category(),
+        "city", match.city(),
+        "country", match.country(),
+        "cityCode", match.cityCode(),
+        "offeredRoomTypes", match.roomTypes(),
+        "amenities", match.amenities(),
+        "totalAvailableRooms", match.quantity(),
+        "startingPricePerNight", match.fromPrice());
+  }
+
+  private Map<String, Object> rooms(byte[] body) {
+    RoomsRequest request;
+    try {
+      request = JSON.readValue(body, RoomsRequest.class);
+      if (request.providerId() == null || !request.hasValidStay()) return roomsFailure();
+    } catch (JacksonException | NullPointerException malformed) {
+      return roomsFailure();
+    }
+    // The published request has no market yet. CP adds cityCode while API #22 is open.
+    var markets =
+        request.cityCode() == null
+            ? FixtureMarkets.all().stream()
+            : Stream.ofNullable(FixtureMarkets.get(request.cityCode()));
+    return markets
+        .flatMap(market -> listing(request, market))
+        .findFirst()
+        .orElseGet(() -> roomsReply("NOT_FOUND", request, request.cityCode(), List.of()));
+  }
+
+  private static Stream<Map<String, Object>> listing(RoomsRequest request, FixtureMarkets market) {
+    boolean dated = request.checkInDate() != null;
+    boolean open =
+        FixtureDiscoveryApplication.withinFixtureWindow(
+            request.checkInDate(), request.checkOutDate());
+    var providers =
+        FixtureDiscoveryApplication.providers(
+            market, open ? request.checkInDate() : null, open ? request.checkOutDate() : null);
+    return providers.stream()
+        .filter(provider -> provider.id().equalsIgnoreCase(request.providerId()))
+        .map(
+            provider -> {
+              var rooms =
+                  provider.rooms().stream()
+                      .filter(room -> request.wants(room.quantity(), open))
+                      .map(
+                          room ->
+                              FixtureRoomList.project(
+                                  market.code(), provider.id(), room, dated, open))
+                      .filter(room -> request.matches(room.roomId()))
+                      .map(FixtureProviderPortal::room)
+                      .toList();
+              boolean missing = request.roomId() != null && rooms.isEmpty();
+              var reply =
+                  roomsReply(missing ? "NOT_FOUND" : "SUCCESS", request, market.code(), rooms);
+              reply.put("providerName", provider.name());
+              reply.put("category", provider.category());
+              return reply;
+            });
+  }
+
+  private static Map<String, Object> roomsFailure() {
+    var reply = new LinkedHashMap<String, Object>();
+    reply.put("status", "FAILURE");
+    reply.put("providerId", "unknown");
+    reply.put("rooms", List.of());
+    reply.put("error", error("ERR_INVALID_REQUEST"));
+    return reply;
+  }
+
+  private static Map<String, Object> roomsReply(
+      String status, RoomsRequest request, String cityCode, List<Map<String, Object>> rooms) {
+    var reply = new LinkedHashMap<String, Object>();
+    reply.put("status", status);
+    reply.put("providerId", request.providerId());
+    if (cityCode != null) reply.put("cityCode", cityCode);
+    reply.put("rooms", rooms);
+    return reply;
+  }
+
+  private static Map<String, Object> room(RoomListing listing) {
+    boolean dated = listing.availableQuantity() != null;
+    var room = new LinkedHashMap<String, Object>();
+    room.put("roomId", listing.roomId());
+    room.put("branchId", listing.branchId());
+    if (listing.branchAddress() != null) room.put("branchAddress", listing.branchAddress());
+    room.put("roomName", listing.roomName());
+    room.put("roomType", listing.roomType());
+    room.put("availableQuantity", dated ? listing.availableQuantity() : listing.listedQuantity());
+    room.put("pricePerNight", listing.pricePerNight());
+    room.put("amenities", listing.amenities());
+    room.put("images", listing.images());
+    room.put("discountPolicy", listing.discountPolicy());
+    return room;
+  }
+
+  private static Map<String, Object> error(String code) {
+    return Map.of("errorCode", code, "message", "Synthetic provider rejected the request.");
+  }
+
+  private record SearchRequest(
+      String matchMode,
+      String q,
+      String city,
+      String country,
+      String cityCode,
+      Set<RoomType> roomTypes,
+      Set<Category> categories,
+      Set<Amenity> amenities,
+      LocalDate checkInDate,
+      LocalDate checkOutDate,
+      Integer roomQuantity,
+      Integer adults,
+      Integer children,
+      String cursor,
+      int limit) {
+    Query query() {
+      if (city == null || country == null || cityCode == null || limit < 1 || limit > 50)
+        throw new IllegalArgumentException("Missing required search fields");
+      if (!isValidStay(checkInDate, checkOutDate))
+        throw new IllegalArgumentException("Invalid stay");
+      return new Query(
+          city,
+          country,
+          cityCode,
+          q == null ? null : q.strip(),
+          orEmpty(categories),
+          orEmpty(roomTypes),
+          orEmpty(amenities),
+          limit,
+          new Stay(checkInDate, checkOutDate, roomQuantity, adults, children),
+          cursor);
+    }
+  }
+
+  private record RoomsRequest(
+      String providerId,
+      String cityCode,
+      String roomId,
+      LocalDate checkInDate,
+      LocalDate checkOutDate,
+      Integer roomQuantity) {
+    boolean hasValidStay() {
+      return isValidStay(checkInDate, checkOutDate) && (roomQuantity == null || roomQuantity > 0);
+    }
+
+    // A direct room lookup still reports a sold-out room. A list omits it.
+    boolean wants(int quantity, boolean open) {
+      return roomId != null || (open && quantity >= (roomQuantity == null ? 1 : roomQuantity));
+    }
+
+    boolean matches(String id) {
+      return roomId == null || roomId.equalsIgnoreCase(id);
+    }
+  }
+
+  private static boolean isValidStay(LocalDate arrival, LocalDate departure) {
+    return (arrival == null) == (departure == null)
+        && (arrival == null || departure.isAfter(arrival));
+  }
+
+  private static <T> Set<T> orEmpty(Set<T> values) {
+    return values == null ? Set.of() : values;
+  }
+}

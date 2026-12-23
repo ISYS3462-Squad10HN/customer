@@ -3,6 +3,10 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 const fixtureTarget = process.env.WEB_DISCOVERY_FIXTURE_TARGET;
+// CI sets WEB_TESTING_FIXTURES for the Testing image only. It keeps the real portal and sign-in.
+const bundlesFixtures =
+  process.env.VITE_COMMERCE_DEMO === 'true' ||
+  process.env.WEB_TESTING_FIXTURES === 'true';
 
 export default defineConfig({
   plugins: [
@@ -10,7 +14,7 @@ export default defineConfig({
     {
       name: 'roomscanner-demo-assets',
       generateBundle() {
-        if (process.env.VITE_COMMERCE_DEMO !== 'true') return;
+        if (!bundlesFixtures) return;
         const folder = 'src/features/discovery/fixtures';
         for (const file of readdirSync(folder).filter((name) =>
           name.endsWith('.webp'),
@@ -27,7 +31,7 @@ export default defineConfig({
   ],
   define: {
     'import.meta.env.DISCOVERY_FIXTURES':
-      process.env.VITE_COMMERCE_DEMO === 'true' ||
+      bundlesFixtures ||
       Boolean(fixtureTarget && process.env.NODE_ENV !== 'production'),
   },
   test: {

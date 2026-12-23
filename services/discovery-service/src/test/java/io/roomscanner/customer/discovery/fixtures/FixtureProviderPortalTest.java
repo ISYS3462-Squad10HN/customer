@@ -1,0 +1,156 @@
+package io.roomscanner.customer.discovery.fixtures;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.LocalDate;
+import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** The Testing stand-in must keep the published CP–PP message contract. */
+class FixtureProviderPortalTest {
+  private static final String SEARCH = "rs.cp.pp.room-search.request";
+  private static final String SEARCH_REPLY = "rs.pp.cp.room-search.reply";
+  private static final String ROOMS = "rs.cp.pp.provider-rooms.request";
+  private static final String ROOMS_REPLY = "rs.pp.cp.provider-rooms.reply";
+  private static final String TOKYO =
+      "\"matchMode\":\"EXACT\",\"city\":\"Tokyo\",\"country\":\"JP\",\"cityCode\":\"JP-TYO\"";
+  private static final JsonMapper JSON = new JsonMapper();
+  private final String id = UUID.randomUUID().toString();
+  private final FixtureProviderPortal portal =
+      new FixtureProviderPortal(FixtureDiscoveryApplication.syntheticCatalogue("JP-AAB", ""));
+
+  @Test
+  void searchRepliesOnTheContractTopicWithTheSameCorrelation() {
+    var reply = answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"limit\":2}");
+    assertThat(reply.topic()).isEqualTo(SEARCH_REPLY);
+    assertThat(reply.key()).isEqualTo(id);
+    assertThat(new String(reply.headers().lastHeader("correlationId").value(), UTF_8))
+        .isEqualTo(id);
+    var page = body(reply);
+    assertThat(page.path("matchMode").asString()).isEqualTo("EXACT");
+    assertThat(page.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(page.path("items").size()).isEqualTo(2);
+    assertThat(page.path("hasMore").asBoolean()).isTrue();
+    var provider = page.path("items").get(0);
+    assertThat(provider.path("cityCode").asString()).isEqualTo("JP-TYO");
+    assertThat(provider.path("totalAvailableRooms").isInt()).isTrue();
+    assertThat(provider.path("startingPricePerNight").isNumber()).isTrue();
+    // CP owns ratings. The contract forbids PP from sending them.
+    assertThat(provider.has("overallRating") || provider.has("reviewCount")).isFalse();
+  }
+
+  @Test
+  void emptyMarketIsASuccessWithAnExplicitNullCursor() {
+    var page = body(answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"q\":\"none\",\"limit\":10}"));
+    assertThat(page.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(page.path("items").isEmpty()).isTrue();
+    assertThat(page.get("nextCursor").isNull()).isTrue();
+    assertThat(page.path("hasMore").asBoolean()).isFalse();
+  }
+
+  @Test
+  void typedFailuresKeepTheModeAndCarryNoRows() {
+    var cursor = answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"cursor\":\"old\",\"limit\":10}");
+    assertFailure(body(cursor), "ERR_INVALID_CURSOR");
+    var market = TOKYO.replace("\"JP\"", "\"KR\"");
+    assertFailure(
+        body(answer(SEARCH, SEARCH_REPLY, "{" + market + ",\"limit\":10}")),
+        "ERR_INVALID_LOCATION");
+  }
+
+  @Test
+  void unknownModeOrUnreadableBodyFailsWithoutGuessingTheMode() {
+    for (String request : new String[] {"{\"matchMode\":\"FULL_TEXT_V1\"}", "not json", "[]"}) {
+      var page = body(answer(SEARCH, SEARCH_REPLY, request));
+      assertThat(page.has("matchMode")).isFalse();
+      assertThat(page.path("status").asString()).isEqualTo("FAILURE");
+      assertThat(page.path("error").path("errorCode").asString()).isEqualTo("ERR_INVALID_REQUEST");
+    }
+  }
+
+  @Test
+  void unavailableProviderSendsNothingSoCpExercisesItsTimeout() {
+    var amakusa =
+        "{\"matchMode\":\"EXACT\",\"city\":\""
+            + FixtureMarkets.get("JP-AAB").city()
+            + "\",\"country\":\"JP\",\"cityCode\":\"JP-AAB\",\"limit\":10}";
+    assertThat(answer(SEARCH, SEARCH_REPLY, amakusa)).isNull();
+  }
+
+  @Test
+  void refusesAReplyAddressOutsideTheContract() {
+    assertThat(answer(SEARCH, "rs.cp.pp.payment-settlement", "{" + TOKYO + ",\"limit\":1}"))
+        .isNull();
+    assertThat(answer("rs.cp.pp.booking-create.request", SEARCH_REPLY, "{}")).isNull();
+  }
+
+  @Test
+  void roomsBindTheProviderMarketAndRequestedRoom() {
+    String provider = FixtureDiscoveryApplication.SPLIT_ID;
+    String request = "\"providerId\":\"" + provider + "\",\"cityCode\":\"JP-TYO\"";
+    var list = body(answer(ROOMS, ROOMS_REPLY, "{" + request + ",\"roomQuantity\":1}"));
+    assertThat(list.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(list.path("providerId").asString()).isEqualTo(provider);
+    assertThat(list.path("cityCode").asString()).isEqualTo("JP-TYO");
+    assertThat(list.path("rooms").size()).isEqualTo(2);
+    var room = list.path("rooms").get(0);
+    assertThat(room.path("availableQuantity").isInt()).isTrue();
+    assertThat(room.path("images").isArray()).isTrue();
+    assertThat(room.get("discountPolicy").isNull()).isTrue();
+
+    String roomId = room.path("roomId").asString();
+    var detail =
+        body(answer(ROOMS, ROOMS_REPLY, "{" + request + ",\"roomId\":\"" + roomId + "\"}"));
+    assertThat(detail.path("rooms").size()).isEqualTo(1);
+    assertThat(detail.path("rooms").get(0).path("roomId").asString()).isEqualTo(roomId);
+  }
+
+  @Test
+  void roomsUseStayAvailabilityAndReportAnUnknownProvider() {
+    var arrival = LocalDate.now().plusDays(30);
+    String stay =
+        ",\"cityCode\":\"JP-TYO\",\"checkInDate\":\""
+            + arrival
+            + "\",\"checkOutDate\":\""
+            + arrival.plusDays(2)
+            + "\",\"roomQuantity\":3}";
+    var available =
+        body(
+            answer(
+                ROOMS,
+                ROOMS_REPLY,
+                "{\"providerId\":\"" + FixtureDiscoveryApplication.SPLIT_ID + "\"" + stay));
+    assertThat(available.path("rooms").size()).isEqualTo(1);
+    assertThat(available.path("rooms").get(0).path("availableQuantity").asInt()).isEqualTo(3);
+
+    var missing =
+        body(answer(ROOMS, ROOMS_REPLY, "{\"providerId\":\"" + UUID.randomUUID() + "\"" + stay));
+    assertThat(missing.path("status").asString()).isEqualTo("NOT_FOUND");
+    assertThat(missing.path("rooms").isEmpty()).isTrue();
+  }
+
+  private void assertFailure(JsonNode page, String code) {
+    assertThat(page.path("matchMode").asString()).isEqualTo("EXACT");
+    assertThat(page.path("status").asString()).isEqualTo("FAILURE");
+    assertThat(page.path("items").isEmpty()).isTrue();
+    assertThat(page.get("nextCursor").isNull()).isTrue();
+    assertThat(page.path("hasMore").asBoolean()).isFalse();
+    assertThat(page.path("error").path("errorCode").asString()).isEqualTo(code);
+  }
+
+  private ProducerRecord<String, byte[]> answer(String topic, String replyTo, String request) {
+    var record = new ConsumerRecord<String, byte[]>(topic, 0, 0, id, request.getBytes(UTF_8));
+    record.headers().add("correlationId", id.getBytes(UTF_8));
+    record.headers().add("replyTo", replyTo.getBytes(UTF_8));
+    return portal.answer(record);
+  }
+
+  private static JsonNode body(ProducerRecord<String, byte[]> reply) {
+    return JSON.readTree(reply.value());
+  }
+}

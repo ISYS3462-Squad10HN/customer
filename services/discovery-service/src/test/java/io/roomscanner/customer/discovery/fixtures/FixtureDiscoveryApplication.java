@@ -26,15 +26,18 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
 
 /** Synthetic catalogue on the test classpath. Run it explicitly with spring-boot:test-run. */
 @TestConfiguration(proxyBeanMethods = false)
+@Import(FixtureProviderPortalConfiguration.class)
 public class FixtureDiscoveryApplication {
   public static final String NO_DATABASE =
       "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration";
@@ -98,10 +101,19 @@ public class FixtureDiscoveryApplication {
         .run(args);
   }
 
+  // With Kafka on, Discovery must reach the same data through its real adapter instead.
   @Bean
+  @ConditionalOnProperty(
+      name = "discovery.catalogue.enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   Catalogue fixtureCatalogue(
       @Value("${fixture.outage-market:}") String outageMarket,
       @Value("${fixture.retry-market:}") String retryMarket) {
+    return syntheticCatalogue(outageMarket, retryMarket);
+  }
+
+  static Catalogue syntheticCatalogue(String outageMarket, String retryMarket) {
     var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return query -> {
       var code = FixtureMarkets.resolve(query).code();
@@ -114,6 +126,10 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
+  @ConditionalOnProperty(
+      name = "discovery.catalogue.rooms",
+      havingValue = "false",
+      matchIfMissing = true)
   RouterFunction<ServerResponse> fixtureProviderRooms(
       @Value("${fixture.retry-market:}") String retryMarket,
       @Value("${fixture.outage-market:}") String outageMarket) {

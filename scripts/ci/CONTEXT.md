@@ -26,6 +26,12 @@ The required check accepts a skip only when the planner deliberately omitted tha
 
 Reviews verification provisions a digest-pinned PostgreSQL 17 service on the disposable hosted runner. It uses a dedicated `review_test` database/role, a run-scoped synthetic password and a random loopback port. Only the Reviews verification step receives `REVIEW_TEST_JDBC_*`; other Java modules and package-only jobs do not start this service. The fixture applies the real Reviews migrations to random schemas, exercises independent transactions and removes those schemas. Check the JUnit report for `PostgresReviewPersistenceTest` with zero skips. A local run without the test database is not equivalent and cannot establish the adapter coverage gate. No deployed database, runtime credentials or persistent service volume is used.
 
+## Testing fixtures
+
+Main validation passes `testing_discovery_fixture: true`. The Discovery job then builds the fixture image, and the web job bundles the sample cities and photos with `WEB_TESTING_FIXTURES=true`. Both refuse any other branch and any release. The web build keeps the real portal and sign-in.
+
+[`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every service and web image before upload. It fails if a Testing Discovery or web image has no fixtures, or if any other image has fixture classes, city data or photos. Release builds use the same jobs without the flag, so they always take the strict path. [`fixture-boundary.test.mjs`](fixture-boundary.test.mjs) runs with the planner tests on every PR.
+
 ## Container base images
 
 Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the digest of its multi-platform index, as `image:tag@sha256:...`. Docker uses the digest, so a rebuild starts from the reviewed base even if the tag moves. [`base-images.test.mjs`](base-images.test.mjs) runs with the planner tests on every PR. It fails when an external base has no tag or digest, or when two Dockerfiles pin different digests for one tag. It does not read `COPY --from` or Compose files.

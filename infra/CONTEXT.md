@@ -19,6 +19,24 @@ Redis instances have one of two roles, capped by `ROOMSCANNER_REDIS_MAXMEMORY` (
 
 Each application receives only its own local data password. Notification uses its own Postgres role/database, Redis cache and bootstrap Kafka principal. It has no public gateway route or SMTP configuration in this scaffold. The administrator credentials are confined to bootstrap and verification. Each service authenticates to Kafka with SASL/SCRAM-SHA-512 over TLS, so its password never crosses the network and messages are encrypted. The `kafka-tls` job creates a squad CA and the broker certificate once in the git-ignored `infra/.kafka-tls`; clients mount only the public `ca/` folder, and only the broker mounts `broker/`. Only the bootstrap admin uses SASL/PLAIN, and only to create topics, ACLs and SCRAM users. The gateway and Eureka are infrastructure components with readiness and discovery responsibilities.
 
+## Provider Portal stand-in on Testing
+
+The Testing Discovery image carries a synthetic Provider Portal (PP). It receives the room-search and provider-rooms requests from Kafka and sends the contract's replies, so Discovery uses its real adapter. It is off by default. Without it, the Testing image answers from the same data inside its own process. Production images contain neither, and [CI checks this](../scripts/ci/CONTEXT.md#testing-fixtures).
+
+The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requests and read replies, but cannot write replies. To turn it on, on Testing only:
+
+1. Choose a new password of at least 16 letters, digits, `-` or `_` and set it as `FIXTURE_PROVIDER_KAFKA_PASSWORD` in the Testing environment file. Keep it out of Git.
+2. After `kafka-init` has finished, create the topics, login and permissions. The script is safe to run again:
+
+   `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint "bash /bootstrap/provider-fixture.sh" kafka-init`
+
+3. Add `compose.provider-fixture.yml` as the last Compose file and recreate Discovery and the gateway. Discovery refuses to start if a topic or permission is missing.
+4. Search Tokyo through the gateway, then check that both room-search topics received a message.
+
+Set `DISCOVERY_CATALOGUE_ROOMS=true` once Discovery has its room-list exchange. That adapter accepts only Tokyo and Seoul, so room lists for other sample cities stop working while it is on.
+
+To roll back, remove the overlay and recreate the two services. The topics and login can stay. Never load the overlay or run the script on Production, where the real PP answers these topics.
+
 ## Service networks
 
 | Network | Members | Traffic |
