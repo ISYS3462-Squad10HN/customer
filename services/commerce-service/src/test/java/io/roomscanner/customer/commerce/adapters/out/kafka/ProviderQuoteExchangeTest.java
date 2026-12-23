@@ -54,7 +54,7 @@ class ProviderQuoteExchangeTest {
   private static final String QUOTED =
       """
       {"orderId":"%s","status":"QUOTED","quoteId":"quote-7","amountMinor":148500,"currency":"KRW",
-       "appliedDiscountId":"premium-10","discountAmountMinor":16500,
+       "appliedDiscountId":"dsc-102938","discountAmountMinor":16500,
        "expiresAt":"2027-01-10T10:15:00+07:00","addedLater":true}
       """
           .formatted(ORDER);
@@ -199,6 +199,20 @@ class ProviderQuoteExchangeTest {
   }
 
   @Test
+  void explicitNullIsAValidNoDiscountOwnerReply() {
+    onSend(
+        message ->
+            answer(
+                header(message, "correlationId"),
+                QUOTED
+                    .replace("\"dsc-102938\"", "null")
+                    .replace("\"discountAmountMinor\":16500", "\"discountAmountMinor\":0")));
+    var offer = exchange.quote(new Ask(ORDER, STAY, null, false, null));
+    assertThat(offer.appliedDiscountId()).isNull();
+    assertThat(offer.terms().price().discountAmountMinor()).isZero();
+  }
+
+  @Test
   void sendsTheContractRequestAndReturnsTheProvidersTerms() {
     onSend(message -> answer(header(message, "correlationId"), QUOTED));
 
@@ -209,7 +223,7 @@ class ProviderQuoteExchangeTest {
             "quote-7",
             new OwnerPrice(Currency.getInstance("KRW"), 148500, 16500),
             Instant.parse("2027-01-10T03:15:00Z"));
-    assertThat(offer).isEqualTo(new Offer("Han Hotel", "Twin", terms, "premium-10"));
+    assertThat(offer).isEqualTo(new Offer("Han Hotel", "Twin", terms, "dsc-102938"));
     var message = sent.getFirst();
     assertThat(message.topic()).isEqualTo("rs.cp.pp.booking-quote.request");
     assertThat(message.key()).isEqualTo(ORDER.toString());
@@ -317,6 +331,8 @@ class ProviderQuoteExchangeTest {
         "ORDER",
         "\"status\":\"QUOTED\"|\"status\":\"MAYBE\"",
         "\"quoteId\":\"quote-7\",|",
+        "\"appliedDiscountId\":\"dsc-102938\",|",
+        "\"appliedDiscountId\":\"dsc-102938\"|\"appliedDiscountId\":102938",
         "\"amountMinor\":148500|\"amountMinor\":-1",
         "\"amountMinor\":148500|\"amountMinor\":9007199254740992",
         "\"amountMinor\":148500|\"amountMinor\":0",

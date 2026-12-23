@@ -144,6 +144,133 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     verifyNoInteractions(payments);
   }
 
+  private Offer discounted(String id) {
+    return new Offer(
+        "Demo hotel",
+        "Twin",
+        new OwnerTerms(
+            "owner-quote",
+            new OwnerPrice(Currency.getInstance("USD"), 9000, 1000),
+            NOW.plusSeconds(600)),
+        id);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void ownerDiscountIsStoredEvenIfBrowserOmitsItAndSurvivesRestart(boolean sendId) {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    String supplied = sendId ? "dsc-102938" : null;
+
+    var price = service.quote(customer, KEY, new QuoteRequest(stay, supplied, null, false));
+    assertThat(price.discountAmountMinor()).isEqualTo(1000);
+    assertThat(jdbc.queryForObject("select discount_id from commerce_quote", String.class))
+        .isEqualTo("dsc-102938");
+
+    var restarted = restart(CLOCK);
+    var result =
+        restarted.checkout(
+            customer, KEY, new CheckoutRequest(stay, supplied, price.quoteId(), "demo_success"));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  @Test
+  void customerProvidedDiscountMustMatchOwnerBeforeQuoteAndBeforeCapture() {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    error(
+        "PRICE_CHANGED",
+        () -> service.quote(customer, KEY, new QuoteRequest(stay, "dsc-wrong", null, false)));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
+    var price = service.quote(customer, KEY, request);
+    error(
+        "PRICE_CHANGED",
+        () ->
+            service.checkout(
+                customer,
+                KEY,
+                new CheckoutRequest(stay, "dsc-wrong", price.quoteId(), "demo_success")));
+    assertNoCapture();
+    verify(provider, times(2)).quote(any());
+  }
+
+  @Test
+  void ownerChangesDiscountIdentityAtSamePriceOrOmitsItAndNoCaptureStarts() {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var price = service.quote(customer, KEY, request);
+    for (String changed : new String[] {"dsc-102939", null}) {
+      when(provider.quote(any())).thenReturn(discounted(changed));
+      error("PRICE_CHANGED", () -> restart(CLOCK).checkout(customer, KEY, charge(price)));
+      assertNoCapture();
+    }
+  }
+
+  @Test
+  void standardFirstQuoteAndRefreshRejectPremiumDiscountsEvenWithoutABrowserDiscountId() {
+    var unexpected = new Offer("Demo hotel", "Twin", OFFER.terms(), "dsc-102938");
+    for (Offer invalid : List.of(unexpected, discounted(null))) {
+      when(provider.quote(any())).thenReturn(invalid);
+      error("PRICE_CHANGED", () -> service.quote(customer, KEY, request));
+    }
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
+
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var oldPremiumQuote = service.quote(customer, KEY, request);
+    when(premium.validUntil(customer)).thenReturn(null);
+    error(
+        "PRICE_CHANGED",
+        () ->
+            service.quote(
+                customer, SECOND, new QuoteRequest(stay, null, oldPremiumQuote.quoteId(), false)));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isOne();
+    assertNoCapture();
+  }
+
+  @Test
+  void standardQuoteBindsNullAndRejectsAnUnexpectedOwnerDiscountAtSamePrice() {
+    var price = service.quote(customer, KEY, request);
+    assertThat(jdbc.queryForObject("select discount_id from commerce_quote", String.class))
+        .isNull();
+    when(provider.quote(any()))
+        .thenReturn(new Offer("Demo hotel", "Twin", OFFER.terms(), "dsc-102938"));
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(price)));
+    assertNoCapture();
+    when(provider.quote(any())).thenReturn(OFFER);
+    var result = service.checkout(customer, KEY, charge(price));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  @Test
+  void refreshedQuoteBindsNewDiscountButOnlyNewHandleCanBePaidBeforeMembershipExpiry() {
+    var until = NOW.plusSeconds(300);
+    when(premium.validUntil(customer)).thenReturn(until);
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var initial = service.quote(customer, KEY, request);
+    when(provider.quote(any())).thenReturn(discounted("dsc-102939"));
+    var replacement =
+        service.quote(customer, SECOND, new QuoteRequest(stay, null, initial.quoteId(), false));
+    assertThat(replacement.expiresAt()).isEqualTo(until);
+    assertThat(jdbc.queryForList("select discount_id from commerce_quote", String.class))
+        .containsExactlyInAnyOrder("dsc-102938", "dsc-102939");
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(initial)));
+    error(
+        "QUOTE_EXPIRED",
+        () ->
+            restart(Clock.fixed(until, ZoneOffset.UTC))
+                .checkout(customer, KEY, charge(replacement)));
+    assertNoCapture();
+    var result = service.checkout(customer, KEY, charge(replacement));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  private void assertNoCapture() {
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+    verifyNoInteractions(payments);
+  }
+
   @Test
   void quoteWithoutMembershipKeepsTheNormalExpiry() {
     assertThat(service.quote(customer, KEY, request).expiresAt()).isEqualTo(NOW.plusSeconds(600));

@@ -99,7 +99,17 @@ class ProviderQuoteExchange implements OwnerQuotes {
       // Names come first: without them a price could not be shown, so none is requested.
       var room = ask.accepted() == null ? listing.find(ask.stay()) : null;
       requireReady(token);
-      var reply = json.readValue(exchange(ask, stop, token), Reply.class);
+      var body = json.readTree(exchange(ask, stop, token));
+      // QUOTED requires an explicit nullable discount ID. Missing is not the same as null,
+      // and a number must never be coerced to an opaque Provider reference.
+      if (body != null
+          && body.path("status").isString()
+          && "QUOTED".equals(body.path("status").asString())) {
+        var discount = body.path("appliedDiscountId");
+        if (!discount.isNull() && !discount.isString())
+          throw new IllegalArgumentException("Invalid discount ID");
+      }
+      var reply = json.treeToValue(body, Reply.class);
       remaining(stop);
       requireReady(token);
       if (reply == null || !ask.orderId().toString().equals(reply.orderId())) throw unavailable();

@@ -125,6 +125,7 @@ public class BookingCheckoutService {
     if (request.appliedDiscountId() != null
         && !request.appliedDiscountId().equals(offer.appliedDiscountId())) throw changed();
     var until = ask.membershipValidUntil();
+    checkDiscountEligibility(until, offer);
     // Stripe reports charge creation in whole seconds, and the database keeps only microseconds.
     var expires = offer.terms().expiresAt().truncatedTo(ChronoUnit.SECONDS);
     // A member price cannot outlive the membership that earned it (API #41, #24).
@@ -140,7 +141,7 @@ public class BookingCheckoutService {
             null,
             offer.providerName(),
             offer.roomName(),
-            request.appliedDiscountId(),
+            offer.appliedDiscountId(),
             until,
             ask.repriced()),
         previous == null);
@@ -226,7 +227,9 @@ public class BookingCheckoutService {
     if (decision == Refusal.QUOTE_EXPIRED) throw expired();
     if (decision != NewClaim.INSTANCE
         || !accepted.stay().equals(request.stay())
-        || !Objects.equals(snapshot.discountId(), request.appliedDiscountId())) throw changed();
+        || (request.appliedDiscountId() != null
+            && !Objects.equals(snapshot.discountId(), request.appliedDiscountId())))
+      throw changed();
 
     checkMarketAndDates(accepted.stay());
     if (!Objects.equals(snapshot.validUntil(), membership.validUntil(customer))) throw changed();
@@ -241,6 +244,10 @@ public class BookingCheckoutService {
               snapshot.repriced(),
               accepted.terms()));
     }
+    // The owner is authoritative even when the browser omits an optional discount ID.
+    // Equal prices do not imply the same accepted discount.
+    checkDiscountEligibility(snapshot.validUntil(), confirmed);
+    if (!Objects.equals(snapshot.discountId(), confirmed.appliedDiscountId())) throw changed();
     // CP may have shortened the owner's expiry. An owner expiry before that is a changed term.
     var expires = accepted.terms().expiresAt();
     if (confirmed.terms().expiresAt().isBefore(expires)) expires = confirmed.terms().expiresAt();
@@ -328,6 +335,13 @@ public class BookingCheckoutService {
     if (stay.checkInDate().isBefore(today) || stay.checkOutDate().isAfter(today.plusYears(1))) {
       throw new CommerceError(400, "VALIDATION_FAILED", "Select a stay within the next year.");
     }
+  }
+
+  private static void checkDiscountEligibility(Instant membershipUntil, OwnerQuotes.Offer offer) {
+    // The pinned Provider discount policy is Premium-only; a Standard price cannot carry it.
+    if (membershipUntil == null
+        && (offer.appliedDiscountId() != null || offer.terms().price().discountAmountMinor() > 0))
+      throw changed();
   }
 
   private static Price price(AcceptedQuote quote) {
