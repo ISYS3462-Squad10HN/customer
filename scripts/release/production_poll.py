@@ -16,6 +16,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Timer
+import time
 from typing import BinaryIO, NamedTuple
 from zipfile import ZipFile
 
@@ -38,6 +39,8 @@ CANDIDATE_EVENTS = ("push", "workflow_run", "workflow_dispatch", "schedule")
 NUMBER = "(0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
+# A refused release is a large download, so it is not tried again at every check.
+RETRY_SECONDS = 600
 MAX_RECORD = 8192
 MAX_MANIFEST = 65536
 MAX_ATTESTATION = 4 * 1024**2
@@ -69,7 +72,7 @@ class ReleaseGithub(Github):
         return self.many("/actions/artifacts", {"name": name}, "artifacts")
 
 
-def poll(api, servers, state, key, sign):
+def poll(api, servers, state, key, sign, only=None):
     """Return a line per service that needed attention, and whether all is well."""
     current, stopped = server_reports(servers)
     if stopped:
@@ -77,19 +80,27 @@ def poll(api, servers, state, key, sign):
     messages, healthy = [], True
     newest = newest_releases(api)
     for component in ORDER:
-        if component not in newest:
+        if component not in newest or only not in (None, component):
             continue
         version = newest[component]
+        refusal = state / f"{component}.refused"
         try:
             roles = outdated(component, version, current)
             if roles:
+                insist(not refused_recently(refusal, version),
+                       f"a server refused it; tries again within {RETRY_SECONDS // 60} minutes")
                 deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
         except Pending as error:
             messages.append(f"waiting: {component} {version}: {error}")
         except ApplyFailed as error:
-            # The server may have failed to roll back. The next check asks every server before it continues.
-            return [*messages, f"stopped: {component} {version}: {error}"], False
+            messages.append(f"failed: {component} {version}: {error}")
+            healthy = False
+            refusal.write_text(version)
+            # The server may have failed to roll back, so ask before anything else is deployed.
+            current, stopped = server_reports(servers)
+            if stopped:
+                return [*messages, *stopped], False
         except Refused as error:
             messages.append(f"refused: {component} {version}: {error}")
             healthy = False
@@ -99,6 +110,11 @@ def poll(api, servers, state, key, sign):
             messages.append(f"failed: {component} {version}: {type(error).__name__}")
             healthy = False
     return messages, healthy
+
+
+def refused_recently(refusal, version):
+    return (refusal.exists() and refusal.read_text() == version
+            and time.time() - refusal.stat().st_mtime < RETRY_SECONDS)
 
 
 def server_reports(servers):
@@ -172,8 +188,7 @@ def release_run(api, tag):
     if run["status"] != "completed":
         raise Pending("its release build is still running")
     insist(run["conclusion"] == "success", "its release build did not succeed")
-    main = api.branch()
-    insist(run["head_sha"] == main or api.ancestor(run["head_sha"], main), "its commit is not on reviewed main")
+    insist(on_main(api, run["head_sha"]), "its commit is not on reviewed main")
     return run
 
 
@@ -192,7 +207,13 @@ def verified_on_main(api, run_id):
     run = api.data(f"/actions/runs/{int(run_id)}")
     return (run["path"] == CANDIDATE_WORKFLOW and run["event"] in CANDIDATE_EVENTS and run["head_branch"] == "main"
             and run["conclusion"] == "success"
-            and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository")))
+            and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository"))
+            and on_main(api, run["head_sha"]))  # A tag can be named main too.
+
+
+def on_main(api, commit):
+    main = api.branch()
+    return commit == main or api.ancestor(commit, main)
 
 
 def candidate_record(archive, run, release):
@@ -273,6 +294,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--ssh-config", type=Path, required=True)
+    parser.add_argument("--only", choices=ORDER, help="deploy this service and leave the others, for a rehearsal")
     args = parser.parse_args()
     os.umask(0o077)
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
@@ -284,7 +306,7 @@ def main():
             for left_over in args.state_dir.glob("release-*"):
                 shutil.rmtree(left_over)
             messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
-                                     credentials / "production-signing-key", sign_manifest)
+                                     credentials / "production-signing-key", sign_manifest, args.only)
     except BlockingIOError:
         print("waiting: another check is still running")
         return 0

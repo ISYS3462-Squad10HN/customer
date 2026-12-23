@@ -119,13 +119,17 @@ class Servers:
 
 
 class ProductionPoll(unittest.TestCase):
-    def tick(self, api, servers):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name)
+
+    def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
-        with TemporaryDirectory() as state:
-            result = poll(api, servers, Path(state), Path("key"), sign)
-            self.assertEqual([], list(Path(state).iterdir()), "downloads must be cleaned up")
-            return result
+        result = poll(api, servers, self.state, Path("key"), sign, **options)
+        self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
+        return result
 
     def test_new_release_is_deployed_without_approval(self):
         servers = Servers()
@@ -259,7 +263,8 @@ class ProductionPoll(unittest.TestCase):
 
     def test_candidate_from_another_workflow_is_refused(self):
         for change in ({"path": ".github/workflows/ci.yml"}, {"event": "pull_request"}, {"head_branch": "feature"},
-                       {"conclusion": "failure"}, {"head_repository": {"id": 1, "full_name": "x/y"}}):
+                       {"conclusion": "failure"}, {"head_sha": "d" * 40},
+                       {"head_repository": {"id": 1, "full_name": "x/y"}}):
             with self.subTest(change):
                 api, servers = API("web/v0.0.3"), Servers()
                 api.producer_changes = change
@@ -329,7 +334,46 @@ class ProductionPoll(unittest.TestCase):
         self.assertFalse(self.tick(API("web/v0.0.3"), servers)[1])
         self.assertEqual([], servers.applied)
 
-    def test_failed_deployment_ends_the_check_before_the_next_service(self):
+    def test_refusal_by_a_server_does_not_block_the_other_services(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        messages, healthy = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers)
+        self.assertFalse(healthy)
+        self.assertIn("backend-a did not accept it", messages[0])
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3"), ("web", "web", "v0.0.3")], servers.applied)
+
+    def test_refused_release_is_reported_but_not_downloaded_at_every_check(self):
+        api, servers = API("commerce-service/v0.0.3"), Servers()
+        servers.rejecting = {"backend-a"}
+        self.tick(api, servers)
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("tries again", messages[0])
+        self.assertEqual(1, len(api.downloads))
+        with patch.object(production_poll, "RETRY_SECONDS", 0):
+            self.tick(api, servers)
+        self.assertEqual(2, len(api.downloads))
+        api.releases.append(release("commerce-service/v0.0.4"))
+        self.tick(api, servers)
+        self.assertEqual("v0.0.4", servers.applied[-1][2], "a newer release does not wait")
+
+    def test_only_the_chosen_service_deploys_during_a_rehearsal(self):
+        servers = Servers()
+        self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers, only="web")
+        self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
+
+    def test_server_that_goes_silent_after_a_failure_ends_the_check(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        original = servers.apply
+        def lose_server(role, parts):
+            servers.unreachable.add(role)
+            original(role, parts)
+        servers.apply = lose_server
+        self.assertFalse(self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers)[1])
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_failed_rollback_ends_the_check_before_the_next_service(self):
         servers = Servers()
         servers.halting = {"backend-a"}
         api = API("commerce-service/v0.0.3", "web/v0.0.3")

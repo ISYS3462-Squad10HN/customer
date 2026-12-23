@@ -24,7 +24,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 
 | Case | Result |
 |---|---|
-| Several services release together | Each deploys in order. A refused release does not block the others. A failed deployment ends the check, and the next check continues only if every server reports that it is not stopped. |
+| Several services release together | Each deploys in order. A refused release does not block the others. After any failure the controller asks every server for its state, and continues only if none is stopped or silent. |
+| A server refuses a release | The other services continue. Every check reports the refusal, and the release is tried again after ten minutes, because each attempt downloads the image. |
 | A release arrives during a deployment | The next check deploys it. |
 | Two checks overlap | The second one waits for the next tick. Each server also refuses a second request while one is running. |
 | The release build or its verification is running, or has not started | The controller waits. A failed build is refused until it is re-run or a newer release is published. |
@@ -37,6 +38,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | A server cannot be reached | Nothing deploys to any server, because it might be stopped after a failed rollback. |
 | A server stops answering during a deployment | The controller gives up after 45 minutes. The next check asks every server for its state first. |
 | A restart in the middle of a deployment | The next check keeps the new version if it is healthy, retries if the switch had not happened, and otherwise rolls back. |
+| A restart in the middle of a rollback | The server stops, as after a failed rollback, because nobody knows whether the rollback worked. |
 | The disk is nearly full | Refused before the image is loaded. |
 | The new version is unhealthy | Rolled back. The same version is not tried again, so a broken release cannot restart production every two minutes. Publish a newer release. |
 | The service is already unhealthy, or is not running its recorded build | Refused, because there would be no verified build to roll back to. Recover it by hand first. |
@@ -51,6 +53,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 - **Images expire 14 days after they were verified.** `production-candidate.yml` runs on a schedule and uploads a new copy, so an older release waits for its next run.
 - **The checks do not prove a customer journey.** They cover readiness, registration and the running digest. Dependencies are only checked for an open connection, not a login.
 - **Coordinated releases are not recognised.** If two services must change together, make each version work with the other's previous version.
+- **Nobody is notified.** Failures and stops are only in the controller's journal, and the service unit shows as failed.
+- **The stop only binds automatic deployments.** `deploy.sh` still works by hand, so that a person can repair a server. The two cannot replace the same service at the same time, because they share its lock.
 - **The controller holds both the GitHub token and the keys to the servers.** Someone who controls it can choose when to deploy, but each server still refuses an image that `release.yml` did not attest for that tag and commit. The server cannot check that the commit is on `main` or includes the deployed one. Only the controller does that.
 - **Anyone who can publish a release of a commit on `main` can deploy it.**
 
@@ -68,7 +72,7 @@ Each server:
 
 1. Install `apply.py` as `/usr/local/sbin/roomscanner-apply-production`, mode 0755, owned by root. Create `/var/lib/roomscanner-production`, mode 0700.
 2. Put a checkout of reviewed `main` in a root-owned folder. The server uses its `scripts/release/verify-image.sh` and `scripts/release/deploy.sh`.
-3. Check that `production-trust/roots.jsonl` and `production-evidence/` exist in the deployment root, as described in [the release guide](../../scripts/release/CONTEXT.md). Docker must use the containerd image store.
+3. Check that `production-trust/roots.jsonl` and `production-evidence/` exist in the deployment root, as described in [the release guide](../../scripts/release/CONTEXT.md). They, `.env.vm` and `vm-role` must be owned by root, because the scripts only accept files owned by the user who runs them. Run `deploy.sh` as root on this server too. Docker must use the containerd image store, on the same disk as `/var/lib`, because the free space check looks there.
 4. Create the user `roomscanner-production-ingest` with the shell `/bin/sh` and no password. A `nologin` shell would also block the forced command. Allow it one command in sudoers: `roomscanner-production-ingest ALL=(root) NOPASSWD: /usr/local/sbin/roomscanner-apply-production ""`.
 5. In a root-owned `authorized_keys`, add the controller's transport key with `restrict,command="/usr/bin/sudo -n /usr/local/sbin/roomscanner-apply-production"`.
 6. Put the public signing key at `/etc/roomscanner-production/handoff.pub`, and create `/etc/roomscanner-production/target.json`:
@@ -93,13 +97,15 @@ Each server:
 The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
 
 1. Send `current` to each server.
-2. Choose a server with a release waiting, and create `/var/lib/roomscanner-production/rehearse-rollback` on it.
-3. Start `roomscanner-production-poll.service` once. The new version starts and passes its checks. The server then treats it as failed, restores the previous digest and verifies it. The file is used once.
-4. Confirm that the previous version is running and that `current` reports the new one as failed. Delete `/var/lib/roomscanner-production/COMPONENT.failed`, start the service again and confirm that the release stays.
-5. Create `rollback-verified` with the date and the release in it, then enable the timer.
+2. Choose a service that runs on one server and has a release waiting. On the controller, write `ONLY=--only=COMPONENT` to `/etc/roomscanner-production-controller/rehearsal`, so that no other service deploys.
+3. On that server, create `/var/lib/roomscanner-production/rehearse-rollback`.
+4. Start `roomscanner-production-poll.service` once. The new version starts and passes its checks. The server then treats it as failed, restores the previous digest and verifies it. The file on the server is used once.
+5. Confirm that the previous version is running and that `current` reports the new one as failed.
+6. Delete `/var/lib/roomscanner-production/COMPONENT.failed` on the server, and `COMPONENT.refused` in `/var/lib/roomscanner-production-poll` on the controller. Start the service again and confirm that the release stays.
+7. Delete the `rehearsal` file. Create `rollback-verified` with the date and the release in it, then enable the timer. The other waiting releases deploy at the first check.
 
 ## Look into a failure
 
-`journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server.
+`journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 
-**To clear a stop** after a failed rollback, read `/var/lib/roomscanner-production/halted` on that server and repair the cause. Then delete only that file. The next check starts the previous version again and verifies it. If that fails, the server stops again.
+**To clear a stop** after a failed rollback, read `/var/lib/roomscanner-production/halted` on that server and repair the cause. Then delete only that file. The next check starts the previous version again and verifies it. If that fails, the server stops again. If you deployed another build with `deploy.sh` meanwhile, the next check keeps it.

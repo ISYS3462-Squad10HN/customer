@@ -44,15 +44,18 @@ class Docker:
     def __init__(self, *records):
         self.running = {row["component"]: row["digest"] for row in records}
         self.loaded, self.ups, self.removed = [], [], []
-        self.unhealthy, self.drifted = set(), set()
+        self.unhealthy, self.drifted, self.stopped = set(), set(), set()
         self.stop_before_up = self.stop_after_up = False
 
     def load(self, archive, _record):
         with tarfile.open(archive) as layout:
             self.loaded.append({item.name: layout.extractfile(item).read() for item in layout})
 
-    def runs(self, component, expected):
+    def uses(self, component, expected):
         return self.running[component] == expected["digest"] and component not in self.drifted
+
+    def runs(self, component, expected):
+        return self.uses(component, expected) and component not in self.stopped
 
     def container_id(self, component):
         return f"{component}@{self.running[component]}"
@@ -420,6 +423,35 @@ class ProductionApply(unittest.TestCase):
                 with self.assertRaises(OSError):
                     serve(self.server(), request)
 
+    def test_failed_rollback_is_not_forgotten_when_the_stop_could_not_be_written(self):
+        original = apply.write_text
+        def full_disk(path, text):
+            if path.name == "halted":
+                raise OSError("no space left")
+            original(path, text)
+        self.docker.unhealthy = {sha(IMAGE)}
+        with patch.object(apply, "write_text", full_disk), self.assertRaises(OSError), \
+                patch.object(self.docker, "start", self.break_old_image(self.docker.start)):
+            self.deploy()
+        self.docker.unhealthy = {sha(IMAGE)}
+        self.assertIsNotNone(self.current()["halted"], "a later success must not hide the failed rollback")
+
+    def break_old_image(self, start):
+        def broken(component, overlay):
+            self.docker.unhealthy.add(self.old["digest"])
+            return start(component, overlay)
+        return broken
+
+    def test_manual_deployment_after_a_failed_rollback_is_kept(self):
+        self.fail_rollback()
+        by_hand = record("commerce-service", "v0.0.5")
+        (self.records / "commerce-service.json").write_text(json.dumps(by_hand))
+        self.docker.running["commerce-service"] = by_hand["digest"]
+        (self.state / "halted").unlink()
+        self.assertEqual("v0.0.5", self.service()["version"])
+        self.assertEqual(by_hand["digest"], self.docker.running["commerce-service"])
+        self.assertFalse((self.state / "pending.json").exists())
+
     # Interruptions
 
     def interrupt(self):
@@ -445,7 +477,19 @@ class ProductionApply(unittest.TestCase):
         self.deploy()
         self.assertEqual("v0.0.3", self.version())
 
-    def test_restart_during_a_rollback_finishes_it(self):
+    def test_release_whose_container_died_with_the_restart_is_not_repeated(self):
+        self.docker.stop_after_up = True
+        self.docker.unhealthy = {sha(IMAGE)}
+        self.interrupt()
+        self.docker.stopped.add("commerce-service")
+        original = self.docker.start
+        def starts(component, overlay):
+            self.docker.stopped.discard(component)
+            return original(component, overlay)
+        with patch.object(self.docker, "start", starts):
+            self.assertEqual("v0.0.3", self.service()["failed"])
+
+    def test_restart_during_a_rollback_stops_every_release(self):
         self.docker.unhealthy = {sha(IMAGE)}
         original = self.docker.up
         def stop_at_rollback(component, overlay):
@@ -455,7 +499,9 @@ class ProductionApply(unittest.TestCase):
         with patch.object(self.docker, "up", stop_at_rollback):
             self.interrupt()
         self.docker.unhealthy = set()
-        self.assertEqual("v0.0.3", self.service()["failed"])
+        self.assertIsNotNone(self.current()["halted"])
+        (self.state / "halted").unlink()
+        self.assertEqual((None, "v0.0.3"), (self.current()["halted"], self.service()["failed"]))
         self.assertEqual(self.old["digest"], self.docker.running["commerce-service"])
 
     def test_recorded_release_is_never_rolled_back(self):
@@ -503,6 +549,37 @@ class ProductionApply(unittest.TestCase):
         self.docker.remove_old = lambda *_: (_ for _ in ()).throw(OSError("busy"))
         self.deploy()
         self.assertEqual("v0.0.3", self.version())
+
+
+class Locks(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def test_second_request_and_manual_deployment_are_refused(self):
+        paths = [self.folder / "lock", self.folder / "web.lock"]
+        for held in paths:
+            with self.subTest(held.name), apply.locked([held]), self.assertRaises(BlockingIOError):
+                with apply.locked(paths):
+                    self.fail("entered while another deployment held a lock")
+        with apply.locked(paths):
+            pass
+
+
+class LoadedImage(unittest.TestCase):
+    def test_labels_must_name_the_released_source(self):
+        good = {"org.opencontainers.image.revision": COMMIT, "org.opencontainers.image.source": apply.SOURCE}
+        docker = apply.Docker("env", {})
+        for change, accepted in (({}, True), ({"org.opencontainers.image.revision": OLD_COMMIT}, False),
+                                 ({"org.opencontainers.image.source": "https://github.com/other/repo"}, False)):
+            with self.subTest(change), patch.object(apply, "run"), \
+                    patch.object(docker, "inspect", return_value={"Config": {"Labels": good | change}}):
+                if accepted:
+                    docker.load("image.tar", record("web", "v0.0.3", COMMIT))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "another commit"):
+                        docker.load("image.tar", record("web", "v0.0.3", COMMIT))
 
 
 class ReleaseScripts(unittest.TestCase):

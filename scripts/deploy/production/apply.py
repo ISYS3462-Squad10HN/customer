@@ -6,7 +6,7 @@ four sizes, followed by the signed request, its signature, the registry manifest
 and then the image parts that the manifest lists.
 """
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import fcntl
 import hashlib
 from io import BytesIO
@@ -184,7 +184,8 @@ class Server:
         record = self.record(component)
         try:
             self.provenance.verify(record)
-            self.check(record, BASELINE_SECONDS, BASELINE_SECONDS)
+            # Services need a moment to register again after the registry itself was replaced.
+            self.check(record, BASELINE_SECONDS, JOIN_SECONDS)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             raise RuntimeError(f"the current build of {component} is not healthy and verified: "
                                f"{describe(error)}") from error
@@ -216,11 +217,16 @@ class Server:
         pending = json.loads(self.journal.read_text())
         record = pending["record"]
         component = record["component"]
-        if self.record(component) == record:
+        recorded = self.record(component)
+        if recorded == record:
             self.finish(pending)  # Recorded means it passed its check; undoing it would make the record wrong.
+        elif recorded != pending["previous"]:
+            self.journal.unlink()  # A person has deployed another build since, so there is nothing left to restore.
+        elif pending.get("rolling_back"):
+            self.halt(pending, "it was interrupted")
         elif self.failed(component) == record["version"]:
             self.roll_back(pending)
-        elif self.docker.runs(component, record):
+        elif self.docker.uses(component, record):
             try:
                 self.switch(record)
             except (OSError, RuntimeError, subprocess.SubprocessError):
@@ -246,13 +252,20 @@ class Server:
         self.restore(pending)
 
     def restore(self, pending):
+        # Written first, so that a crash or a full disk cannot hide a rollback that did not work.
+        write_json(self.journal, {**pending, "rolling_back": True})
         try:
             self.switch(pending["previous"])
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            reason = f"rollback of {pending['record']['component']} was not verified: {describe(error)}"
-            write_text(self.stop, reason)
-            raise Halted(reason) from error
+            self.halt(pending, describe(error), error)
         self.journal.unlink()
+
+    def halt(self, pending, detail, cause=None):
+        reason = f"rollback of {pending['record']['component']} was not verified: {detail}"
+        write_text(self.stop, reason)
+        # From here the stop file is the record. When a person deletes it, the rollback is tried again.
+        write_json(self.journal, {**pending, "rolling_back": False})
+        raise Halted(reason) from cause
 
 
 def save(stream, size, path, limit):
@@ -427,12 +440,15 @@ class Docker:
              and labels.get("org.opencontainers.image.source") == SOURCE, "image was built from another commit")
 
     def runs(self, component, record):
-        """Is this component's container up and running exactly the recorded build?"""
+        return self.uses(component, record) and self.container(component)["State"]["Running"]
+
+    def uses(self, component, record):
+        """Was this component's container created from exactly the recorded build?"""
         try:
             container, image = self.container(component), self.inspect("image", reference(record))
         except (RuntimeError, subprocess.SubprocessError):
             return False
-        return (container["Image"] == image["Id"] and container["State"]["Running"]
+        return (container["Image"] == image["Id"]
                 and (image["Config"]["Labels"] or {}).get("org.opencontainers.image.revision") == record["commit"])
 
     def container_id(self, component):
@@ -534,12 +550,21 @@ def configured_server():
                   peers=Peers(target["registry"], root / ".env.vm", target["dependencies"], docker))
 
 
+@contextmanager
+def locked(paths):
+    with ExitStack() as held:
+        for path in paths:
+            lock = held.enter_context(path.open("w"))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 def main():
     os.umask(0o077)
     try:
         server = configured_server()
-        with (STATE / "lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # deploy.sh takes the same lock for the component that it replaces.
+        with locked([STATE / "lock", *(server.records / f"{name}.lock" for name in server.components)]):
             print(serve(server, sys.stdin.buffer))
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"production deployment refused: {describe(error)}", file=sys.stderr)
