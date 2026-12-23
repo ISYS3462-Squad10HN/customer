@@ -58,8 +58,8 @@ Auth: 🔓 = public, 🔑 = `bearerJwe` access token, 🍪 = `refreshCookie`.
 | POST | `/auth/registrations` | 🔓 | Register a local account | CP-REG-S01–S03, M01–M04, U03 |
 | POST | `/auth/activations` | 🔓 | Activate from the email link | CP-REG-S03 |
 | POST | `/auth/sessions` | 🔓 | Log in with email or phone + password | CP-LOGIN-S01, M01, M02, U02–U04, U06 |
-| POST | `/auth/password-resets` | 🔓 | Send reset email (also clears lockout) | CP-LOGIN-M02 |
-| POST | `/auth/password-resets/confirm` | 🔓 | Set new password with emailed token | CP-LOGIN-M02 |
+| POST | `/auth/password-resets` | 🔓 | Queue a reset email; the password and any lockout stay unchanged | CP-LOGIN-M02 |
+| POST | `/auth/password-resets/confirm` | 🔓 | Set a new password with the emailed token; clears lockout and ends every session | CP-LOGIN-M02 |
 | GET | `/auth/sso/{provider}/authorization` | 🔓 | Redirect to SSO provider (302) | CP-REG-U01, CP-LOGIN-U01 |
 | GET | `/auth/sso/{provider}/callback` | 🔓 | Finish SSO, return JWE or missing fields | CP-REG-U02, CP-LOGIN-U01, U02 |
 | POST | `/auth/sso/registrations` | 🔓 | Complete an SSO account | CP-REG-U02, U03 |

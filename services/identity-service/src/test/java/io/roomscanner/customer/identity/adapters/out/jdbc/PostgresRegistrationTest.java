@@ -78,6 +78,69 @@ class PostgresRegistrationTest {
     }
   }
 
+  /** #19: one link changes the password once, and no session survives or slips in behind it. */
+  @Test
+  void concurrentResetsUseALinkOnceAndNoOldSessionSurvives() throws Exception {
+    UUID id =
+        service(Clock.fixed(NOW, ZoneOffset.UTC))
+            .register(
+                new RegistrationForm(
+                    "reset@example.com",
+                    "+81",
+                    "312345679",
+                    "JP",
+                    "1990-01-01",
+                    null,
+                    "Synthetic1!",
+                    "Synthetic1!"))
+            .customerId();
+    var sql = stores.shardSql(ShardId.A);
+    sql.sql("UPDATE customer_account SET status = 'ACTIVE'").update();
+    String oldHash =
+        sql.sql("SELECT password_hash FROM customer_account").query(String.class).single();
+    var transactions =
+        new TransactionTemplate(
+            new DataSourceTransactionManager(stores.shardSources.get(ShardId.A)));
+    var sessions = new JdbcRefreshSessions(sql, transactions);
+    var resets = new JdbcPasswordResets(sql, transactions);
+    String link = ActivationTokens.hash("synthetic-reset");
+    assertThat(
+            resets.queue(
+                id,
+                new ActivationToken(link, NOW.plusSeconds(3600)),
+                new OutboxMail(UUID.randomUUID(), "reset@example.com", new byte[] {1}),
+                NOW))
+        .isTrue();
+
+    List<Callable<Object>> tasks = new ArrayList<>();
+    for (int i = 0; i < 6; i++) {
+      String newHash = "synthetic-hash-" + i;
+      tasks.add(
+          () -> resets.complete(link, newHash, Clock.fixed(NOW, ZoneOffset.UTC), change -> {}));
+      UUID family = UUID.randomUUID();
+      tasks.add(
+          () -> {
+            sessions.open(
+                new RefreshSession(
+                    UUID.randomUUID(),
+                    id,
+                    ActivationTokens.hash(family.toString()),
+                    family,
+                    NOW.plusSeconds(3600)),
+                oldHash,
+                NOW);
+            return "sign-in";
+          });
+    }
+
+    assertThat(run(tasks).stream().filter(Boolean.TRUE::equals).count()).isEqualTo(1);
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM refresh_session WHERE revoked_at IS NULL")
+                .query(Integer.class)
+                .single())
+        .isZero();
+  }
+
   /** #82: a concurrent retry never creates a second successor, and sign-out always wins. */
   @Test
   void concurrentRefreshesCreateOneSuccessorAndNoneSurvivesSignOut() throws Exception {
@@ -105,7 +168,9 @@ class PostgresRegistrationTest {
       UUID family = UUID.randomUUID();
       String hash = ActivationTokens.hash(family.toString());
       sessions.open(
-          new RefreshSession(UUID.randomUUID(), id, hash, family, NOW.plusSeconds(3600)), NOW);
+          new RefreshSession(UUID.randomUUID(), id, hash, family, NOW.plusSeconds(3600)),
+          sql.sql("SELECT password_hash FROM customer_account").query(String.class).single(),
+          NOW);
       List<Callable<Object>> tasks = new ArrayList<>();
       for (int i = 0; i < 12; i++) {
         String successor = ActivationTokens.hash(family + "." + i);
@@ -338,7 +403,7 @@ class PostgresRegistrationTest {
         stores.shards::get,
         raw -> "test-hash-" + raw.length(),
         new AesGcmSecretSealer(new byte[32], random),
-        (recipient, token) -> sent.add(token),
+        (purpose, recipient, token) -> sent.add(token),
         new ActivationTokens(random),
         UUID::randomUUID,
         clock,

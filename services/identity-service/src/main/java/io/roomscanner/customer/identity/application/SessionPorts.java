@@ -17,7 +17,11 @@ public final class SessionPorts {
   /** Starts a session for an identity that has already been authenticated. */
   @FunctionalInterface
   public interface SessionOpener {
-    SignedIn open(ShardId shard, SessionIdentity identity, Instant now);
+    /**
+     * @param passwordHash the stored hash that the password was verified against
+     * @throws SessionFailure UNAUTHENTICATED when the password has been changed since
+     */
+    SignedIn open(ShardId shard, SessionIdentity identity, String passwordHash, Instant now);
   }
 
   /** Inbound port for an existing session, implemented by {@link SessionService}. */
@@ -68,7 +72,12 @@ public final class SessionPorts {
 
   /** Refresh sessions in one account shard. Each method is a single local transaction. */
   public interface RefreshSessions {
-    void open(RefreshSession session, Instant now);
+    /**
+     * Stores a new session, unless the account's password hash is no longer the verified one.
+     *
+     * @return false when nothing was stored
+     */
+    boolean open(RefreshSession session, String passwordHash, Instant now);
 
     /** The family of a stored token, whatever its state. */
     Optional<UUID> familyOf(UUID customerId, String tokenHash);

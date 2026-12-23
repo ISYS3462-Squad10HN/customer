@@ -136,7 +136,16 @@ public final class LocalSignInService implements LocalSignIn {
       throw SignInFailure.notActivated();
     }
     var identity = new SessionIdentity(account.customerId(), account.role(), account.email());
-    return guarded(() -> sessions.open(located.shard(), identity, now));
+    try {
+      return sessions.open(located.shard(), identity, account.passwordHash(), now);
+    } catch (SessionFailure ex) {
+      // The password was changed while it was being verified, so it is now the wrong one.
+      throw ex.kind() == SessionFailure.Kind.UNAUTHENTICATED
+          ? SignInFailure.rejected()
+          : SignInFailure.unavailable(ex);
+    } catch (RuntimeException ex) {
+      throw SignInFailure.unavailable(ex);
+    }
   }
 
   /** The account for the identifier, read from its routed shard only. */

@@ -103,19 +103,7 @@ public final class RegistrationPolicy {
         && (passport.isBlank() || passport.codePointCount(0, passport.length()) > PASSPORT_MAX)) {
       issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
     }
-    String password = form.password();
-    if (password == null
-        || password.length() > PASSWORD_MAX
-        || !PASSWORD.matcher(password).matches()) {
-      issues.add(
-          new FieldIssue(
-              "password",
-              "Use 8 to 128 characters with an uppercase letter, a number and a special"
-                  + " character"));
-    }
-    if (form.repeatPassword() == null || !form.repeatPassword().equals(password)) {
-      issues.add(new FieldIssue("repeatPassword", "Must match the password"));
-    }
+    issues.addAll(passwordIssues(form.password(), form.repeatPassword()));
     if (!issues.isEmpty()) {
       throw new Invalid(issues);
     }
@@ -128,7 +116,25 @@ public final class RegistrationPolicy {
         country,
         birthday,
         passport,
-        password);
+        form.password());
+  }
+
+  /** Problems with a new password (CP-REG-M01), for registration and password reset. */
+  public static List<FieldIssue> passwordIssues(String password, String repeatPassword) {
+    List<FieldIssue> issues = new ArrayList<>();
+    if (password == null
+        || password.length() > PASSWORD_MAX
+        || !PASSWORD.matcher(password).matches()) {
+      issues.add(
+          new FieldIssue(
+              "password",
+              "Use 8 to 128 characters with an uppercase letter, a number and a special"
+                  + " character"));
+    }
+    if (repeatPassword == null || !repeatPassword.equals(password)) {
+      issues.add(new FieldIssue("repeatPassword", "Must match the password"));
+    }
+    return issues;
   }
 
   /** True if the email has the contract's shape, so it could belong to a registered account. */

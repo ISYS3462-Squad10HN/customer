@@ -49,7 +49,7 @@ public final class SessionService implements SessionOpener, Sessions {
   private static final Pattern REFRESH_TOKEN =
       Pattern.compile("^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\.[A-Za-z0-9_-]{43}$");
   // Covers a token issued by a request that was already running when the session was revoked.
-  private static final Duration REVOCATION_MARGIN = Duration.ofMinutes(1);
+  static final Duration REVOCATION_MARGIN = Duration.ofMinutes(1);
 
   /**
    * @param accessTtl access token lifetime; a revocation is kept a little longer than this
@@ -96,17 +96,26 @@ public final class SessionService implements SessionOpener, Sessions {
   }
 
   @Override
-  public SignedIn open(ShardId shard, SessionIdentity identity, Instant now) {
+  public SignedIn open(ShardId shard, SessionIdentity identity, String passwordHash, Instant now) {
     UUID family = ids.get();
     String token = refreshToken(identity.customerId());
     // A whole second, like the exp claim, so both can end at exactly the same time.
     Instant expiresAt = now.plus(settings.refreshTtl()).truncatedTo(ChronoUnit.SECONDS);
-    shards
-        .shard(shard)
-        .open(
-            new RefreshSession(
-                ids.get(), identity.customerId(), ActivationTokens.hash(token), family, expiresAt),
-            now);
+    boolean opened =
+        shards
+            .shard(shard)
+            .open(
+                new RefreshSession(
+                    ids.get(),
+                    identity.customerId(),
+                    ActivationTokens.hash(token),
+                    family,
+                    expiresAt),
+                passwordHash,
+                now);
+    if (!opened) {
+      throw unauthenticated();
+    }
     return new SignedIn(
         accessTokens.issue(identity, family, now, expiresAt),
         new IssuedToken(token, Duration.between(now, expiresAt)),
