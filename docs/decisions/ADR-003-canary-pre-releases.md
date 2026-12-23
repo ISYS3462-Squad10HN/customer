@@ -1,0 +1,67 @@
+# ADR-003: Defer canary pre-releases
+
+- **Status:** proposed
+- **Date:** 2026-12-23
+- **Deciders:** @Vinhle1710, with @ncpz as proposed independent reviewer
+- **Tracking issue:** https://github.com/ISYS3462-Squad10HN/customer/issues/344
+
+## Context
+
+A canary would let one guest run a component image before the team calls that version stable. GitHub has a pre-release flag for this, but the release path accepts stable releases only. [DEP-M02](../design/Requirements-Coverage.md) asks the team to Dockerize every service, data store and the frontend. It does not ask for a canary stage. The question came from the [CI/CD decisions on #320](https://github.com/ISYS3462-Squad10HN/customer/pull/320#issuecomment-7961436472).
+
+Four places decide what happens to a pre-release today:
+
+| Step | Current handling | Effect |
+|---|---|---|
+| [`release.yml`](../../.github/workflows/release.yml) | It starts on `published`, and its first job requires `prerelease == false`. Every other job needs that one. | All jobs skip. There is no build, scan, image or attestation. |
+| [`release-page.yml`](../../.github/workflows/release-page.yml) | It documents successful release runs and needs their `release-COMPONENT` artifact. | A pre-release has no artifact, so a manual run for it stops with an error that says so. |
+| [`verify-bootstrap-set.py`](../../scripts/release/verify-bootstrap-set.py) | `verify_tag` refuses a draft or pre-release. `latest_release_tags` ignores both. The version must be `vX.Y.Z`. | A pre-release cannot be verified or selected, even if someone supplies its run ID. |
+| [`production-candidate.yml`](../../.github/workflows/production-candidate.yml) | It verifies the run that just succeeded, or the latest stable release of each component. | A pre-release never becomes a candidate. |
+
+[`plan.mjs`](../../scripts/release/plan.mjs) and [`deploy.sh`](../../scripts/release/deploy.sh) also refuse a tag such as `web/v0.1.0-rc.1`. The guest checks the approved commit, tag and attestation again before it changes a container.
+
+## Options considered
+
+1. **Keep stable releases only (chosen).** One path stays tested and every refusal above stays simple. A problem found after publishing needs a new patch version, and the guest falls back to its last healthy digest.
+2. **Publish pre-releases through the same workflow.** Removing the one condition in `release.yml` looks small, but the image would share the stable registry path and signer. The verifier would then be the only thing that separates a canary from a production candidate.
+3. **Add a separate canary channel.** This gives a clear boundary. It also needs changes in every step listed below, a guest to run it on and someone to watch it. The guests for #75 and #207 are not running this release path yet.
+
+## Decision
+
+Defer canaries. Stable releases stay the default and only release type. No workflow or script changes with this record.
+
+Look at this again when the stable rollout and its rollback have run on the target guests under [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207), and a release owner can name what a canary would catch that CI and the readiness check do not. Open a separate implementation task at that point.
+
+### What an approved canary would have to change together
+
+- **Tag.** Use `COMPONENT/vX.Y.Z-rc.N` and extend the parser and its order, so that `v0.1.0-rc.1` sorts before `v0.1.0`. Leave the stable `VERSION` rule in the verifier alone.
+- **Publishing.** Run the same component gates. Push to a separate package or a clearly marked tag, and never move a stable tag.
+- **Scan and attestation.** Keep the same scan rule and the same digest attestation. A canary gets no exception.
+- **Verification.** Give canaries their own policy with its own result. The production check must keep `prerelease is False`.
+- **Deployment.** Accept a canary only on a guest that is marked for it, with the same commit, tag and attestation checks.
+- **Promotion.** Release a new stable tag on the tested commit and run the full stable workflow. Do not clear the pre-release flag to promote. `release.yml` listens for `published`, and this team has not tested whether that edit starts it.
+
+### Scenarios
+
+| Scenario | Today | Required if canaries are approved |
+|---|---|---|
+| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | No change |
+| Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
+| Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
+| Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
+
+These negative cases must stay refused in any later change:
+
+- A pre-release run ID passed to the production verifier.
+- A stable-looking tag whose release has the pre-release flag. [`test_prerelease_is_not_stable`](../../scripts/release/test-verify-bootstrap-set.py) covers this today.
+- A pre-release with a higher number than the latest stable release. The selection tests in the same file cover this today.
+- A canary digest given to a production guest with a stable tag name.
+- A canary that passed its scan but was never approved.
+
+## Consequences
+
+The team keeps one release path and cannot try an image on a guest under a pre-release label. Checks before a stable release stay with component CI, the manual end-to-end run and staging. Marking a release as a pre-release by mistake is safe but publishes nothing, so the owner has to release a new stable version.
+
+## Affected requirements / contract entries
+
+Supports DEP-M02 through [#205](https://github.com/ISYS3462-Squad10HN/customer/issues/205) and [#319](https://github.com/ISYS3462-Squad10HN/customer/issues/319). No CP–PP or PMS contract entry changes. The [release runbook](../../scripts/release/CONTEXT.md) already says that a pre-release builds no image.
