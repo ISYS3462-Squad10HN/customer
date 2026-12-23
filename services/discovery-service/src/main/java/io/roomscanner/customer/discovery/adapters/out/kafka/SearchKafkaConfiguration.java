@@ -62,6 +62,7 @@ class SearchKafkaConfiguration {
             config, new StringDeserializer(), new ByteArrayDeserializer()));
     factory.getContainerProperties().setMissingTopicsFatal(true);
     factory.getContainerProperties().setConsumerRebalanceListener(assignment);
+    factory.setRecordInterceptor(assignment);
     return factory;
   }
 
