@@ -122,6 +122,7 @@ Auth: 🔓 = public, 🔑 = `bearerJwe` access token, 🍪 = `refreshCookie`.
 |---|---|---|---|---|
 | Provider search | `rs.cp.pp.room-search.request` → `rs.pp.cp.room-search.reply` | sends | Discovery | CP-SEARCH-S01, S02, M01, M02 |
 | Provider rooms / room price | `rs.cp.pp.provider-rooms.request` → `rs.pp.cp.provider-rooms.reply` | sends | Discovery, Commerce (checkout price) | CP-SEARCH-S03 |
+| Booking quote | `rs.cp.pp.booking-quote.request` → `rs.pp.cp.booking-quote.reply` | sends | Commerce | CP-BOOK-S01 |
 | Create reservation | `rs.cp.pp.booking-create.request` → `rs.pp.cp.booking-create.reply` | sends | Commerce | CP-BOOK-S01, S02, CP-MONEY-U01 |
 | Status after timeout | `rs.cp.pp.booking-status.request` → `rs.pp.cp.booking-status.reply` | sends | Commerce | CP-MONEY-U02 |
 | Customer cancellation | `rs.cp.pp.booking-cancel.request` → `rs.pp.cp.booking-cancel.reply` | sends | Commerce | CP-MONEY-M03, U03 |

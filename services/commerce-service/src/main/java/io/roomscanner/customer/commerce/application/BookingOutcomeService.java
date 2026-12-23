@@ -31,7 +31,7 @@ public class BookingOutcomeService {
   }
 
   public void apply(
-      UUID bookingId, long revision, String outcome, UUID providerBookingId, UUID action) {
+      UUID bookingId, long revision, String outcome, UUID namedBookingId, UUID action) {
     if ("OUTCOME_UNKNOWN".equals(outcome) || "BOOKING_NOT_FOUND".equals(outcome)) return;
     UUID payment =
         tx.execute(
@@ -50,7 +50,10 @@ public class BookingOutcomeService {
               if (TERMINAL.contains(state) || revision <= (long) booking.get("revision"))
                 return null;
               if (booking.get("captured_at") == null || outcome == null) throw invalid();
-              var previous = booking.get("provider_booking_id");
+              var previous = (UUID) booking.get("provider_booking_id");
+              // A rejection never names a booking, even one that was waiting for approval.
+              var providerBookingId =
+                  namedBookingId == null && "REJECTED".equals(outcome) ? previous : namedBookingId;
               if (previous != null && !previous.equals(providerBookingId)) throw invalid();
               boolean cancelling = state.equals("CANCELLATION_REQUESTED");
               String restore = (String) booking.get("before_cancel");
@@ -109,6 +112,28 @@ public class BookingOutcomeService {
               return paymentId;
             });
     if (payment != null) settlement.execute(payment);
+  }
+
+  /** A refused cancellation is not an order change, so the owner's revision stays as it is. */
+  void cancelRefused(UUID bookingId) {
+    tx.executeWithoutResult(
+        ignored -> {
+          var restored =
+              jdbc.queryForList(
+                  """
+        with refused as (
+          select id,before_cancel,payment_id from commerce_booking
+          where id=? and status='CANCELLATION_REQUESTED' for update
+        )
+        update commerce_booking b set status=refused.before_cancel,before_cancel=null
+        from refused join commerce_payment p on p.id=refused.payment_id where b.id=refused.id
+        returning b.status='CONFIRMED' and p.released_at is not null
+        """,
+                  Boolean.class,
+                  bookingId);
+          // A release may have completed while the owner was considering cancellation.
+          if (restored.contains(true)) settlement.notifyConfirmation(bookingId);
+        });
   }
 
   private static CommerceError invalid() {

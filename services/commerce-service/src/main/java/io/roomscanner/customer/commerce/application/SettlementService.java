@@ -259,8 +259,10 @@ public class SettlementService {
     String json =
         jdbc.queryForObject(
             """
-      select jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'bookingId',b.provider_booking_id,
-        'paymentActionId',a.action_id,'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
+      select jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,
+        'bookingId',coalesce((select r.reference from commerce_owner_reference r where r.id=b.provider_booking_id),b.provider_booking_id::text),
+        'paymentActionId',coalesce((select r.reference from commerce_owner_reference r where r.id=a.action_id),a.action_id::text),
+        'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
         'settlementRevision',a.revision)
         ||jsonb_build_object(case when a.operation='REFUND' then 'customerRefund' else 'releaseResult' end,
           jsonb_strip_nulls(jsonb_build_object('status',case when a.status='READY' then 'PENDING' else a.status end,
@@ -271,6 +273,7 @@ public class SettlementService {
             when v.status in ('SUCCEEDED','FAILED') then v.status else 'PENDING' end,
             'providerReference',v.result_reference))) else '{}'::jsonb end
        from commerce_payment p join commerce_booking b on b.id=p.booking_id
+       join commerce_quote q on q.id=b.quote_id
        join commerce_settlement a on a.payment_id=p.id
        left join commerce_settlement t on t.payment_id=p.id and t.operation='RELEASE'
        left join commerce_settlement v on v.payment_id=p.id and v.operation='REVERSAL'
