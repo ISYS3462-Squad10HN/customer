@@ -34,6 +34,13 @@ export const paymentLabels: Record<PaymentStatus, string> = {
   FAILED: 'Payment failed',
 };
 
+/** A provider rejection always leads to a refund, so a failed payment means the order never reached the provider. */
+export function reservationLabel({ status, paymentStatus }: Booking): string {
+  return status === 'REJECTED' && paymentStatus === 'FAILED'
+    ? 'Booking not submitted'
+    : bookingLabels[status];
+}
+
 export function reviewStatus(booking: Booking): string {
   if (booking.reviewId) return 'Review recorded';
   if (booking.status === 'CONFIRMED' && booking.reviewEligibleFrom) {
