@@ -126,13 +126,16 @@ def load_bundle(path, target, source_sha):
         source = spec.get("source_revision", "")
         need(REV.fullmatch(source), f"invalid component source revision: {unit}")
         tag = f"roomscanner/{unit}:ci-{source}"
-        check_archive(file, unit, tag, source, spec["id"])
-        candidates[unit] = (file, tag, spec["id"], source)
+        ids = check_archive(file, unit, tag, source, spec["id"])
+        candidates[unit] = (file, tag, ids, source)
     return revision, base, candidates
 
 
 def check_archive(path, unit, tag, revision, expected):
-    metadata = config_bytes = None
+    metadata = config_bytes = index = None
+    manifest_blobs = {}
+    duplicate_blobs = set()
+    seen_blobs = set()
     digest = expected[7:]
     candidates = {f"blobs/sha256/{digest}", f"{digest}.json"}
     config_name = None
@@ -142,11 +145,25 @@ def check_archive(path, unit, tag, revision, expected):
                 need(metadata is None and member.isfile() and member.size < 65536,
                      "invalid Docker manifest")
                 metadata = json.load(archive.extractfile(member))
+            elif member.name == "index.json":
+                need(index is None and member.isfile() and 0 < member.size < 65536,
+                     "invalid OCI image index")
+                index = json.load(archive.extractfile(member))
+                need(isinstance(index, dict), "invalid OCI image index")
             elif member.name in candidates:
                 need(config_bytes is None and member.isfile() and member.size < 1024 * 1024,
                      "invalid Docker config member")
                 config_name = member.name
                 config_bytes = archive.extractfile(member).read()
+            elif re.fullmatch(r"blobs/sha256/[0-9a-f]{64}", member.name):
+                if member.name in seen_blobs:
+                    duplicate_blobs.add(member.name)
+                seen_blobs.add(member.name)
+                if member.isfile() and 0 < member.size < 65536:
+                    contents = archive.extractfile(member).read()
+                    if contents.lstrip().startswith(b"{"):
+                        need(len(manifest_blobs) < 128, "too many OCI metadata blobs")
+                        manifest_blobs[member.name] = contents
     need(isinstance(metadata, list) and len(metadata) == 1 and
          metadata[0].get("RepoTags") == [tag], f"non-canonical archive tag: {unit}")
     need(config_bytes and metadata[0].get("Config") == config_name and
@@ -155,6 +172,33 @@ def check_archive(path, unit, tag, revision, expected):
     need(labels.get("org.opencontainers.image.revision") == revision and
          labels.get("org.opencontainers.image.source") == REPOSITORY,
          f"archive provenance mismatch: {unit}")
+    if index is None:
+        return expected
+    oci_media = "application/vnd.oci.image.manifest.v1+json"
+    descriptors = index.get("manifests")
+    need(index.get("schemaVersion") == 2 and isinstance(descriptors, list) and
+         len(descriptors) == 1 and isinstance(descriptors[0], dict),
+         f"ambiguous OCI manifest: {unit}")
+    desc = descriptors[0]
+    oci_id = desc.get("digest", "")
+    need(desc.get("mediaType") == oci_media and isinstance(oci_id, str) and
+         ID.fullmatch(oci_id), f"invalid OCI descriptor: {unit}")
+    path = f"blobs/sha256/{oci_id[7:]}"
+    body = manifest_blobs.get(path)
+    need(path not in duplicate_blobs and body is not None and
+         len(body) == desc.get("size") and hashlib.sha256(body).hexdigest() == oci_id[7:],
+         f"archive OCI manifest digest mismatch: {unit}")
+    manifest = json.loads(body)
+    conf = manifest.get("config", {})
+    layers = manifest.get("layers")
+    need(manifest.get("schemaVersion") == 2 and
+         manifest.get("mediaType", oci_media) == oci_media and
+         conf.get("digest") == expected and conf.get("size") == len(config_bytes) and
+         isinstance(layers, list) and all(isinstance(x, dict) and
+         isinstance(x.get("digest"), str) and ID.fullmatch(x["digest"]) for x in layers) and
+         metadata[0].get("Layers") == [f"blobs/sha256/{x['digest'][7:]}" for x in layers],
+         f"archive OCI manifest does not bind the verified config and layers: {unit}")
+    return (expected, oci_id)
 
 
 def verify_testing_fixture_once():
@@ -180,6 +224,10 @@ def verify_testing_fixture():
             if attempt == 5:
                 raise
             time.sleep(2)
+
+
+def accepted_image(actual, expected):
+    return actual == expected if isinstance(expected, str) else actual in expected
 
 
 def browser_search_status():
@@ -372,7 +420,7 @@ class Stack:
             need(ID.fullmatch(image), "invalid persisted image id")
             tag = f"roomscanner/{unit}:testing-{image[7:]}"
             run(*DOCKER, "image", "tag", image, tag)
-            services[unit] = {"image": tag, "pull_policy": "never"}
+            services[unit] = {"image": tag, "pull_policy": "never", "restart": "unless-stopped"}
         atomic_json(self.overlay, {"services": services})
         for unit in ORDER:
             if unit in changed:
@@ -391,7 +439,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
             stack.verify(journal["previous"], config)
         journal_file.unlink()
     if state and state["revision"] == revision:
-        need(all(state["images"].get(unit) == image for unit, (_, _, image, _) in candidates.items()),
+        need(all(accepted_image(state["images"].get(unit), image) for unit, (_, _, image, _) in candidates.items()),
              "replayed revision has conflicting image IDs")
         stack.verify(state["images"], config)
         return []
@@ -400,16 +448,18 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
     previous = {unit: stack.inspect(unit)["Image"] for unit in PORTS}
     need(not state or previous == state["images"], "runtime drift since last known good")
     stack.verify(previous, config)
+    next_images = previous.copy()
     for unit, (archive, tag, expected, source) in candidates.items():
-        if previous[unit] != expected:
+        already_running = accepted_image(previous[unit], expected)
+        if not already_running:
             run(*DOCKER, "image", "load", "-i", str(archive), timeout=1800)
-        meta = json.loads(run(*DOCKER, "image", "inspect", expected if previous[unit] == expected
+        meta = json.loads(run(*DOCKER, "image", "inspect", previous[unit] if already_running
                               else tag))[0]
         labels = meta["Config"]["Labels"] or {}
-        need(meta["Id"] == expected and labels.get("org.opencontainers.image.revision") == source
+        need(accepted_image(meta["Id"], expected) and labels.get("org.opencontainers.image.revision") == source
              and labels.get("org.opencontainers.image.source") == REPOSITORY,
              f"provenance or image-id mismatch: {unit}")
-    next_images = previous | {unit: image for unit, (_, _, image, _) in candidates.items()}
+        next_images[unit] = meta["Id"]
     source_revisions = (state or {}).get("source_revisions", {}) | {
         unit: source for unit, (_, _, _, source) in candidates.items()}
     changed = [unit for unit in ORDER if next_images[unit] != previous[unit]]
@@ -420,8 +470,16 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
             stack.use_images(next_images, changed)
         stack.verify(next_images, config)
         verify_testing_fixture()
-        atomic_json(state_file, {"revision": revision, "images": next_images,
-                                 "source_revisions": source_revisions})
+        checkpoint = {"revision": revision, "images": next_images, "source_revisions": source_revisions}
+        if state:
+            if not changed and "previous" in state:
+                # Same images: keep the last different set, and the signed revisions since it.
+                checkpoint["previous"] = state["previous"]
+                checkpoint["unchanged"] = [state["revision"], *state.get("unchanged", [])]
+            else:
+                checkpoint["previous"] = {k: v for k, v in state.items()
+                                          if k not in ("previous", "unchanged")}
+        atomic_json(state_file, checkpoint)
     except BaseException:
         committed = (state_file.exists() and
                      json.loads(state_file.read_text())["revision"] == revision)
@@ -451,13 +509,112 @@ def current_revision(stack, state_file, journal_file):
     return state["revision"]
 
 
+def retain(stack, state_file, journal_file, inbox, *, preview):
+    """Called with the deployment lock held. Uploads hold the inbox lock through apply."""
+    root_chain(inbox.parent)
+    info = inbox.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+         "unsafe testing inbox")
+    fd = os.open(inbox, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Retention deferred: upload in progress")
+            return
+        if journal_file.exists() or not state_file.exists():
+            print("Retention deferred: no settled deployment")
+            return
+        current_revision(stack, state_file, journal_file)
+        active = json.loads(state_file.read_text())
+        previous = active.get("previous")
+        if not previous:
+            print("Retention deferred: no rollback checkpoint")
+            return
+        if previous["images"] == active["images"]:
+            print("Retention deferred: no different release to roll back to")
+            return
+        lineage = [active["revision"], *active.get("unchanged", []), previous["revision"]]
+        need(len(set(lineage)) == len(lineage), "no rollback checkpoint")
+        keep, protected = set(), set()
+        for revision, base in zip(lineage, [*lineage[1:], None]):
+            need(REV.fullmatch(revision), "incomplete rollback checkpoint")
+            bundle = inbox / revision
+            need(bundle.is_dir() and not bundle.is_symlink(), f"missing retained bundle: {revision}")
+            manifest = bundle / "testing-manifest.json"
+            signature = bundle / "testing-manifest.sig"
+            for path in (manifest, signature):
+                secure(path, os.geteuid())
+            run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature),
+                str(manifest))
+            data = json.loads(manifest.read_text())
+            need(data["revision"] == revision and data["target"] == TARGET_INTENT and
+                 data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
+                 f"wrong retained manifest: {revision}")
+            need(base is None or data["base_revision"] == base, f"rollback base mismatch: {revision}")
+            for unit in data["images"]:
+                need(unit in PORTS, "unknown service")
+                secure(bundle / f"{unit}.tar.gz", os.geteuid())
+            keep.add(revision)
+        for release in (active, previous):
+            need(set(release["images"]) == set(PORTS), "incomplete rollback checkpoint")
+            for unit, image in release["images"].items():
+                need(ID.fullmatch(image), "invalid checkpoint image")
+                protected.add(image)
+
+        # A partial deployment may still use images built many revisions ago.
+        inventory = run(*DOCKER, "image", "ls", "--no-trunc", "--format",
+                        "{{.Repository}} {{.Tag}} {{.ID}}").splitlines()
+        rows = [line.split() for line in inventory]
+        tags = {f"{repo}:{tag}": image for repo, tag, image in rows}
+        for release in (active, previous):
+            for unit, image in release["images"].items():
+                need(tags.get(f"roomscanner/{unit}:testing-{image[7:]}") == image,
+                     f"missing rollback image: {unit}")
+        used = run(*DOCKER, "ps", "-aq", "--no-trunc").splitlines()
+        if used:
+            protected.update(run(*DOCKER, "container", "inspect", "--format", "{{.Image}}",
+                                 *used).splitlines())
+        expired = []
+        repositories = {f"roomscanner/{u}" for u in PORTS}
+        for repo, tag, image in rows:
+            if image in protected or repo not in repositories:
+                continue
+            if tag == f"testing-{image[7:]}" or re.fullmatch(r"ci-[a-f0-9]{40}", tag):
+                expired.append(f"{repo}:{tag}")
+        allowed = {"testing-manifest.json", "testing-manifest.sig"} | {f"{u}.tar.gz" for u in PORTS}
+        for folder in sorted(inbox.iterdir()):
+            if folder.name in keep or not REV.fullmatch(folder.name):
+                continue
+            if folder.is_symlink() or not folder.is_dir() or folder.stat().st_uid != os.geteuid():
+                continue
+            files = list(folder.iterdir())
+            if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in files):
+                continue
+            print("expire bundle", folder.name)
+            if not preview:
+                for path in files:
+                    path.unlink()
+                folder.rmdir()
+        print("keep", active["revision"], previous["revision"], "expire tags", len(expired))
+        if expired and not preview:
+            run(*DOCKER, "image", "rm", "--no-prune", *expired, timeout=180)
+    finally:
+        os.close(fd)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--current", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--current", action="store_true")
+    modes.add_argument("--retain", choices=("preview", "apply"))
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.current and (args.source_sha or args.bundle) or not args.current and not (
+    if args.retain:
+        if args.source_sha or args.bundle:
+            parser.error("retention does not accept a bundle")
+    elif args.current and (args.source_sha or args.bundle) or not args.current and not (
             args.source_sha and args.bundle and args.bundle.is_absolute()):
         parser.error("use --current or --source-sha FULL_SHA --bundle /absolute/path")
     os.umask(0o077)
@@ -472,7 +629,16 @@ def main():
     lock_path = state_dir / "lock"
     secure(lock_path, os.geteuid())
     with lock_path.open("r" if args.current else "a") as lock:
-        fcntl.flock(lock, (fcntl.LOCK_SH if args.current else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, (fcntl.LOCK_SH if args.current else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not args.retain:
+                raise
+            print("Retention deferred: deployment busy")
+            return
+        if args.retain:
+            retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview")
+            return
         if args.current:
             stack.config()
             print(current_revision(stack, state_file, journal_file))
