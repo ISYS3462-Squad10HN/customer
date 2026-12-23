@@ -233,4 +233,121 @@ class SearchExchangeTest {
     assertThat(exchange.ranked(new byte[0])).isEqualTo("ranked".getBytes(UTF_8));
     verify(kafka).send(any(ProducerRecord.class));
   }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void saturatedCatalogueStillLeavesExactCapacity() throws Exception {
+    KafkaTemplate<String, byte[]> kafka = mock(KafkaTemplate.class);
+    var gate = ready();
+    when(gate.ready(SearchExchange.ROOM_REPLY)).thenReturn(true);
+    var exchange = new SearchExchange(kafka, gate, () -> 0L);
+    var occupied = new AtomicInteger();
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            invocation -> {
+              ProducerRecord<String, byte[]> record = invocation.getArgument(0);
+              if (record.topic().equals(SearchExchange.REQUEST)) {
+                exchange.receive(reply(record.key(), "exact"));
+              } else {
+                // Nest synchronous calls so every outer request still holds its permit.
+                if (occupied.incrementAndGet() < 60) {
+                  exchange.rooms(new byte[0]);
+                } else {
+                  assertThatThrownBy(() -> exchange.rooms(new byte[0]))
+                      .isInstanceOf(TimeoutException.class);
+                  assertThat(exchange.request(new byte[0])).isEqualTo("exact".getBytes(UTF_8));
+                }
+                var response =
+                    new ConsumerRecord<String, byte[]>(
+                        SearchExchange.ROOM_REPLY, 0, 0, null, new byte[] {1});
+                response.headers().add("correlationId", record.key().getBytes(UTF_8));
+                exchange.receive(response);
+              }
+              return CompletableFuture.completedFuture(null);
+            });
+    assertThat(exchange.rooms(new byte[0])).containsExactly(1);
+    assertThat(occupied.get()).isEqualTo(60);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void expiredSendWithCompletedAckAndReplyCannotRetry() {
+    KafkaTemplate<String, byte[]> kafka = mock(KafkaTemplate.class);
+    var time = new java.util.concurrent.atomic.AtomicLong();
+    var exchange = new SearchExchange(kafka, ready(), time::get);
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            invocation -> {
+              ProducerRecord<String, byte[]> record = invocation.getArgument(0);
+              time.set(8_700_000_000L);
+              exchange.receive(reply(record.key(), "late"));
+              return CompletableFuture.completedFuture(null);
+            });
+    assertThatThrownBy(() -> exchange.request(new byte[0])).isInstanceOf(TimeoutException.class);
+    verify(kafka).send(any(ProducerRecord.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void pmsRejectsCompletedReplyAtSharedDeadline() {
+    KafkaTemplate<String, byte[]> kafka = mock(KafkaTemplate.class);
+    var gate = ready();
+    String topic = "pms.search.rooms.response";
+    when(gate.ready(topic)).thenReturn(true);
+    var id = UUID.randomUUID().toString();
+    var reads = new AtomicInteger();
+    var exchange =
+        new SearchExchange(kafka, gate, () -> reads.incrementAndGet() < 5 ? 0L : 1_850_000_000L);
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            invocation -> {
+              exchange.receive(
+                  new ConsumerRecord<>(
+                      topic,
+                      0,
+                      0,
+                      "owner",
+                      ProviderCatalogue.JSON.writeValueAsBytes(
+                          java.util.Map.of("correlationId", id))));
+              return CompletableFuture.completedFuture(null);
+            });
+    assertThatThrownBy(
+            () ->
+                exchange.pms(
+                    "pms.search.rooms.request", topic, id, "owner", new byte[0], 1_850_000_000L))
+        .isInstanceOf(TimeoutException.class);
+    verify(kafka).send(any(ProducerRecord.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void pmsSendReturningAfterSharedBudgetCannotUseCompletedReply() {
+    KafkaTemplate<String, byte[]> kafka = mock(KafkaTemplate.class);
+    var gate = ready();
+    String topic = "pms.search.rooms.response";
+    when(gate.ready(topic)).thenReturn(true);
+    var id = UUID.randomUUID().toString();
+    var time = new java.util.concurrent.atomic.AtomicLong();
+    var exchange = new SearchExchange(kafka, gate, time::get);
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            invocation -> {
+              time.set(1_850_000_001L);
+              exchange.receive(
+                  new ConsumerRecord<>(
+                      topic,
+                      0,
+                      0,
+                      "owner",
+                      ProviderCatalogue.JSON.writeValueAsBytes(
+                          java.util.Map.of("correlationId", id))));
+              return CompletableFuture.completedFuture(null);
+            });
+    assertThatThrownBy(
+            () ->
+                exchange.pms(
+                    "pms.search.rooms.request", topic, id, "owner", new byte[0], 1_850_000_000L))
+        .isInstanceOf(TimeoutException.class);
+    verify(kafka).send(any(ProducerRecord.class));
+  }
 }

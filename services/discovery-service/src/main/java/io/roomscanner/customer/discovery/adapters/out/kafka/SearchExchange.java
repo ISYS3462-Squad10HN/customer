@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -20,38 +21,75 @@ final class SearchExchange implements ProviderCatalogue.Exchange {
 
   private final KafkaTemplate<String, byte[]> kafka;
   private final ConcurrentMap<String, Pending> pending = new ConcurrentHashMap<>();
-  private final Semaphore capacity = new Semaphore(64);
+  // Reserve one slot per exact worker, even when synchronous catalogue calls saturate.
+  private final Semaphore exact = new Semaphore(4);
+  private final Semaphore catalogue = new Semaphore(60);
+  private final LongSupplier clock;
 
   SearchExchange(KafkaTemplate<String, byte[]> kafka, ReplyAssignment assignment) {
+    this(kafka, assignment, System::nanoTime);
+  }
+
+  SearchExchange(
+      KafkaTemplate<String, byte[]> kafka, ReplyAssignment assignment, LongSupplier clock) {
+    this.clock = clock;
     this.assignment = assignment;
     this.kafka = kafka;
   }
 
   @Override
   public byte[] request(byte[] body) throws TimeoutException {
-    return exchange(REQUEST, REPLY, body, 4);
+    return call(
+        exact,
+        REQUEST,
+        REPLY,
+        UUID.randomUUID().toString(),
+        null,
+        body,
+        4,
+        clock.getAsLong() + 8_700_000_000L);
   }
 
   byte[] rooms(byte[] body) throws TimeoutException {
-    return exchange("rs.cp.pp.provider-rooms.request", ROOM_REPLY, body, 1);
+    return exchange("rs.cp.pp.provider-rooms.request", ROOM_REPLY, body);
   }
 
   byte[] ranked(byte[] body) throws TimeoutException {
-    return exchange(REQUEST, REPLY, body, 1);
+    return exchange(REQUEST, REPLY, body);
   }
 
-  private byte[] exchange(String topic, String replyTopic, byte[] body, int attempts)
-      throws TimeoutException {
-    return call(topic, replyTopic, UUID.randomUUID().toString(), null, body, attempts, 0);
+  private byte[] exchange(String topic, String replyTopic, byte[] body) throws TimeoutException {
+    return call(
+        catalogue,
+        topic,
+        replyTopic,
+        UUID.randomUUID().toString(),
+        null,
+        body,
+        1,
+        clock.getAsLong() + 1_700_000_000L);
   }
 
   byte[] pms(String topic, String response, String id, String key, byte[] data, long deadline)
       throws TimeoutException {
-    return call(topic, response, id, key, data, 1, deadline);
+    return call(catalogue, topic, response, id, key, data, 1, deadline);
   }
 
-  byte[] call(
-      String topic, String replyTopic, String id, String key, byte[] body, int attempts, long stop)
+  private long remaining(long deadline) throws TimeoutException {
+    long left = deadline - clock.getAsLong();
+    if (left <= 0) throw new TimeoutException();
+    return left;
+  }
+
+  private byte[] call(
+      Semaphore capacity,
+      String topic,
+      String replyTopic,
+      String id,
+      String key,
+      byte[] body,
+      int attempts,
+      long stop)
       throws TimeoutException {
     if (!assignment.ready(replyTopic)) throw new TimeoutException();
     String sent = Instant.now().toString();
@@ -62,8 +100,16 @@ final class SearchExchange implements ProviderCatalogue.Exchange {
       for (int attempt = 0; attempt < attempts; attempt++) {
         if (attempt > 0) {
           int delay = 50 << (attempt - 1);
-          Thread.sleep(delay + ThreadLocalRandom.current().nextInt(delay));
-          if (reply.isDone()) return reply.get();
+          long pause =
+              TimeUnit.MILLISECONDS.toNanos(delay + ThreadLocalRandom.current().nextInt(delay));
+          if (pause >= remaining(stop)) throw new TimeoutException();
+          TimeUnit.NANOSECONDS.sleep(pause);
+          remaining(stop);
+          if (reply.isDone()) {
+            var value = reply.get();
+            remaining(stop);
+            return value;
+          }
         }
         if (!assignment.ready(replyTopic)) throw new TimeoutException();
         var request = new ProducerRecord<>(topic, key == null ? id : key, body);
@@ -74,19 +120,21 @@ final class SearchExchange implements ProviderCatalogue.Exchange {
               .add("idempotencyKey", id.getBytes(UTF_8))
               .add("replyTo", replyTopic.getBytes(UTF_8))
               .add("sentAt", sent.getBytes(UTF_8));
-        long deadline =
-            stop == 0
-                ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(attempts == 1 ? 1700 : 2000)
-                : stop;
-        if (deadline - System.nanoTime() <= 0) throw new TimeoutException();
+        long now = clock.getAsLong();
+        long deadline = now + Math.min(stop - now, 2_000_000_000L);
+        remaining(deadline);
         try {
-          kafka.send(request).get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
-          return reply.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+          var ack = kafka.send(request);
+          ack.get(remaining(deadline), TimeUnit.NANOSECONDS);
+          var value = reply.get(remaining(deadline), TimeUnit.NANOSECONDS);
+          remaining(deadline);
+          return value;
         } catch (ExecutionException
             | TimeoutException
             | org.apache.kafka.common.KafkaException
             | org.springframework.kafka.KafkaException failure) {
           if (attempt == attempts - 1) throw new TimeoutException();
+          remaining(stop);
         }
       }
       throw new TimeoutException();

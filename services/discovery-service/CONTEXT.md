@@ -91,7 +91,10 @@ removes shared choices. Without it the existing disconnected Hanoi shortcut rema
 Refresh the build snapshot after registration changes. Discovery checks the current PMS registry
 again on search and cold room links. An old browser option is not authority to read a listing.
 
-Room and ranked requests make one bounded attempt. PMS uses one 1.85-second budget shared by
+Four of the 64 pending slots are reserved for the four exact workers. Room, ranked and PMS
+requests share the other 60. Each send and reply must finish within the remaining budget,
+even when the producer returns an already completed future. Exact retries and backoff share
+an absolute 8.7-second limit. Room and ranked requests make one bounded attempt. PMS uses one 1.85-second budget shared by
 the registry, provider and room reads for an interactive request. The PMS contract permits
 stopping early. Overload and incomplete replies do not select a fixture or another owner.
 Turn off browser sends first, drain in-flight calls, then disable the corresponding service flag.
