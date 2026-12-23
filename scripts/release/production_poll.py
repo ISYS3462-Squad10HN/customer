@@ -77,7 +77,7 @@ def poll(api, servers, state, key, sign, only=None):
     current, stopped = server_reports(servers)
     if stopped:
         return [*stopped, "no release is deployed until every server reports that it is not stopped"], False
-    messages, healthy = [], True
+    messages, healthy = [f"rehearsal: only {only} is checked"] if only else [], True
     newest = newest_releases(api)
     for component in ORDER:
         if component not in newest or only not in (None, component):

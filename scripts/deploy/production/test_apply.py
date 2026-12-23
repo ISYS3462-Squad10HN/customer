@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 from threading import Thread
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -535,7 +536,7 @@ class ProductionApply(unittest.TestCase):
                 read_end, write_end = os.pipe()
                 with os.fdopen(read_end, "rb") as stream, os.fdopen(write_end, "wb", buffering=0) as sender:
                     sender.write(sent)
-                    with self.assertRaisesRegex(RuntimeError, "took too long"):
+                    with self.assertRaisesRegex(apply.TooSlow, "took too long"):
                         serve(self.server(), stream)
         self.assertEqual(([], []), (self.docker.ups, list(self.state.iterdir())))
 
@@ -714,6 +715,13 @@ class Connections(unittest.TestCase):
         for self.status, self.answer in ((401, b""), (200, b"not json"), (200, b"{}")):
             with self.subTest(self.answer):
                 self.assertFalse(self.joined("event-service"))
+
+    def test_time_limit_is_not_mistaken_for_a_failed_connection(self):
+        def never_answers():
+            time.sleep(5)
+        with patch.object(self.peers, "registered", never_answers), self.assertRaises(apply.TooSlow):
+            with apply.time_limit(1):
+                self.joined("event-service")
 
     def test_dependency_must_accept_a_connection(self):
         self.assertTrue(self.peers.reachable("web"))

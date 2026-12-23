@@ -359,7 +359,8 @@ class ProductionPoll(unittest.TestCase):
 
     def test_only_the_chosen_service_deploys_during_a_rehearsal(self):
         servers = Servers()
-        self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers, only="web")
+        messages, _ = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers, only="web")
+        self.assertIn("only web", messages[0])
         self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
 
     def test_server_that_goes_silent_after_a_failure_ends_the_check(self):

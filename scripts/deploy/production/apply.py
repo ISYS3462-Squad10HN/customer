@@ -55,6 +55,10 @@ BASELINE_SECONDS = 10
 RETRY_DELAY = 3
 
 
+class TooSlow(Exception):
+    """Not a RuntimeError, so that a health check cannot mistake it for an unhealthy service."""
+
+
 class Halted(RuntimeError):
     """A rollback was not verified, so nothing may be deployed until a person clears it."""
 
@@ -103,7 +107,7 @@ def serve(server, stream):
 def time_limit(seconds):
     """A sender that goes silent must not hold this server's lock."""
     def expire(*_):
-        raise RuntimeError("the request took too long to arrive")
+        raise TooSlow("the request took too long to arrive")
     signal.signal(signal.SIGALRM, expire)
     signal.alarm(seconds)
     try:
@@ -530,7 +534,7 @@ def describe(error):
     """Compose output can repeat configuration values, so name only the command."""
     if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
         return f"{' '.join(Path(part).name for part in error.cmd[:2])} failed"
-    return str(error) if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__
+    return str(error) if isinstance(error, (RuntimeError, TooSlow, ValueError)) else type(error).__name__
 
 
 def configured_server():
@@ -566,7 +570,7 @@ def main():
         # deploy.sh takes the same lock for the component that it replaces.
         with locked([STATE / "lock", *(server.records / f"{name}.lock" for name in server.components)]):
             print(serve(server, sys.stdin.buffer))
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, TooSlow, subprocess.SubprocessError) as error:
         print(f"production deployment refused: {describe(error)}", file=sys.stderr)
         return 1
     return 0
