@@ -599,6 +599,45 @@ test.each([
     expect(host.textContent).not.toContain('Start search again');
   },
 );
+test.each(['initial', 'continuation'] as const)(
+  'a rejected %s destination returns focus to the existing picker without resetting the stay',
+  async (stage) => {
+    const rejected = Response.json(
+      {
+        code: 'VALIDATION_FAILED',
+        details: [{ field: 'cityCode', issue: 'ERR_INVALID_LOCATION' }],
+      },
+      { status: 400 },
+    );
+    const requests = vi.mocked(fetch);
+    if (stage === 'continuation')
+      requests.mockResolvedValueOnce(providerPage('First', 'more'));
+    requests.mockResolvedValueOnce(rejected);
+    await render(stay);
+    if (stage === 'continuation') {
+      await click('.discovery-matches button');
+      expect(host.textContent).toContain('First');
+    }
+    const change = host.querySelector<HTMLButtonElement>(
+      '.discovery-matches button',
+    )!;
+    expect(change.textContent).toBe('Change destination');
+    await click('.discovery-matches button');
+    const picker = host.querySelector<HTMLInputElement>('input[role=combobox]');
+    expect(document.activeElement).toBe(picker);
+    expect(picker?.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      host.querySelector<HTMLInputElement>('input[name=checkInDate]')?.value,
+    ).toBe(
+      new URL(stay, 'https://roomscanner.invalid').searchParams.get(
+        'checkInDate',
+      ),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    expect(requests).toHaveBeenCalledTimes(stage === 'initial' ? 1 : 2);
+  },
+);
+
 test.each(['3', new Date('2026-12-15T03:00:03Z').toUTCString()])(
   'preserves the cursor until Retry-After %s',
   async (value) => {
@@ -682,4 +721,74 @@ test('full-text is opt-in and applying filters starts a new ranked search', asyn
   await click('[name=matchMode]');
   await click('.discovery-filters button[type=submit]');
   expect(navigate.mock.calls.at(-1)![0]).not.toContain('matchMode');
+});
+
+function disconnected() {
+  return Response.json(
+    {
+      code: 'SEARCH_UNAVAILABLE',
+      message: 'internal message',
+      traceId: 'catalogue-1234',
+      details: [{ field: 'catalogue', issue: 'NOT_CONNECTED' }],
+    },
+    { status: 503 },
+  );
+}
+
+test.each([
+  ['Tokyo', 'JP', 'JP-TYO'],
+  ['Hanoi', 'VN', 'VN-HAN'],
+])(
+  'disconnected %s keeps criteria without suggesting another filter',
+  async (city, country, code) => {
+    vi.mocked(fetch).mockResolvedValueOnce(disconnected());
+    await render(
+      '/search?city=' +
+        city +
+        '&country=' +
+        country +
+        '&cityCode=' +
+        code +
+        '&q=Lotus&amenities=FREE_WIFI',
+    );
+    expect(
+      host.querySelector('.discovery-matches [role=status]')?.textContent,
+    ).toContain('Listings for ' + city + ' are not connected yet');
+    expect(host.textContent).not.toMatch(
+      /No rooms found|Retry search|internal message|Local demo/,
+    );
+    expect(input('q').value).toBe('Lotus');
+    expect(
+      host.querySelector<HTMLInputElement>('[value=FREE_WIFI]')?.checked,
+    ).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+  },
+);
+
+test('disconnected later page retains confirmed results', async () => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(providerPage('First', 'later'))
+    .mockResolvedValueOnce(disconnected());
+  await render(stay);
+  await click('.discovery-matches button');
+  expect(host.textContent).toContain('First');
+  expect(host.textContent).toContain('Only the rooms already loaded');
+  expect(host.textContent).not.toContain('Retry loading more');
+});
+
+test('a generic 503 still offers retry and trace, followed by a genuine empty page', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json(
+      {
+        code: 'SEARCH_UNAVAILABLE',
+        message: 'not connected',
+        traceId: 'timeout-12345678',
+      },
+      { status: 503 },
+    ),
+  );
+  await render(stay);
+  expect(host.textContent).toContain('timeout-12345678');
+  await click('.discovery-search-error button');
+  expect(host.textContent).toContain('No rooms found');
 });

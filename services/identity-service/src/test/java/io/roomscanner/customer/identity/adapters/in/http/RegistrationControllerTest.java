@@ -49,7 +49,7 @@ class RegistrationControllerTest {
             stores.shards::get,
             raw -> "test-hash",
             new AesGcmSecretSealer(new byte[32], random),
-            (recipient, token) -> tokens.add(token),
+            (purpose, recipient, token) -> tokens.add(token),
             new ActivationTokens(random),
             UUID::randomUUID,
             Clock.systemUTC(),

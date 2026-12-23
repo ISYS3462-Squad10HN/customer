@@ -12,6 +12,7 @@ import { followPortalLink } from '../../app/navigation';
 import { AuthSwitch } from '../registration/RegisterPage';
 import '../registration/registration.css';
 import './sign-in.css';
+import { passwordResetEnabled } from '../password-reset/availability';
 import { portalSession } from './session';
 import { acrossTabs } from './sessionKeeper';
 import { createSignInApi } from './signInApi';
@@ -186,9 +187,11 @@ export function SignInForm({
           required
           errors={errors}
           after={
-            <PortalAnchor href="/forgot-password" className="auth__link">
-              Forgot your password?
-            </PortalAnchor>
+            passwordResetEnabled() && (
+              <PortalAnchor href="/forgot-password" className="auth__link">
+                Forgot your password?
+              </PortalAnchor>
+            )
           }
         />
         {message && (

@@ -30,9 +30,11 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
+import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPage';
+import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
+import { passwordResetEnabled } from '../features/password-reset/availability';
 import { ActivatePage } from '../features/registration/ActivatePage';
-import { RegisterPage } from '../features/registration/RegisterPage';
-import { SignInPage } from '../features/sign-in/SignInPage';
+import { AuthRoute } from './AuthRoute';
 import {
   TripsProvider,
   useTripsMemory,
@@ -240,7 +242,7 @@ function RegionalEvents({ href }: PortalPageProps) {
   );
 }
 
-const pages: PortalPages = {
+const basePages: PortalPages = {
   events: RegionalEvents,
   favourites: RegionalEvents,
   event: RegionalEvents,
@@ -255,10 +257,26 @@ const pages: PortalPages = {
   order: Order,
   inbox: Inbox,
   premium: MembershipPage,
-  register: RegisterPage,
+  // One component for both addresses keeps the card mounted between them.
+  register: AuthRoute,
   activate: ActivatePage,
-  signIn: SignInPage,
+  signIn: AuthRoute,
 };
+
+/** The reset pages join only when the build enables them; see `passwordResetEnabled`. */
+export function availablePages(
+  resetEnabled = passwordResetEnabled(),
+): PortalPages {
+  return resetEnabled
+    ? {
+        ...basePages,
+        forgotPassword: ForgotPasswordPage,
+        resetPassword: ResetPasswordPage,
+      }
+    : basePages;
+}
+
+const pages = availablePages();
 
 export function CustomerPortal({
   session = { status: 'signed-out' },

@@ -70,7 +70,14 @@ public final class RegistrationPorts {
 
   public record OutboxMail(UUID messageId, String recipient, byte[] sealedToken) {}
 
-  public record PendingMail(UUID messageId, String recipient, byte[] sealedToken, int attempts) {}
+  /** Which message a queued link belongs to. The names are the stored token purposes. */
+  public enum MailPurpose {
+    ACTIVATION,
+    PASSWORD_RESET
+  }
+
+  public record PendingMail(
+      UUID messageId, MailPurpose purpose, String recipient, byte[] sealedToken, int attempts) {}
 
   public enum ActivationOutcome {
     ACTIVATED,
@@ -129,13 +136,13 @@ public final class RegistrationPorts {
     /** Unsent messages whose link still works at the given time. */
     List<PendingMail> pendingMail(int limit, Instant now);
 
-    /** True if this message is still unsent and its link still works at the given time. */
-    boolean isDeliverable(UUID messageId, Instant now);
+    /** Atomically lease an unsent message with a still usable link before calling SMTP. */
+    boolean claimMail(UUID messageId, UUID claim, Instant now);
 
-    /** Clears the sealed token so the raw activation token is no longer stored. */
-    void markSent(UUID messageId, Instant now);
+    /** Clears the sealed token so the raw token is no longer stored. */
+    void markSent(UUID messageId, UUID claim, Instant now);
 
-    void recordFailedAttempt(UUID messageId);
+    void recordFailedAttempt(UUID messageId, UUID claim);
   }
 
   @FunctionalInterface
@@ -156,13 +163,13 @@ public final class RegistrationPorts {
   }
 
   @FunctionalInterface
-  public interface ActivationMail {
+  public interface AccountMail {
     /**
-     * Hands the activation delivery intent to the delivery channel. Notification owns templates and
-     * channel adapters (architecture/notification-boundary.md). Returns true once accepted.
+     * Hands one private link to the Identity sender until the cutover described in
+     * notification-service/Delivery-flows.md. Returns true once accepted.
      *
      * @return false, or throw, to leave the mail pending for a later retry
      */
-    boolean send(String recipient, String activationToken);
+    boolean send(MailPurpose purpose, String recipient, String token);
   }
 }

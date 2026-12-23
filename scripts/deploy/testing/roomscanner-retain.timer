@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic RoomScanner Testing artifact retention
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+Unit=roomscanner-retain.service
+
+[Install]
+WantedBy=timers.target

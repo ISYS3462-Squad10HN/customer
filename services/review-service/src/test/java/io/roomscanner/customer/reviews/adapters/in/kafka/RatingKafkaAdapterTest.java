@@ -8,7 +8,6 @@ import io.roomscanner.customer.reviews.application.RatingCalculator;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.domain.*;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -131,25 +130,20 @@ class RatingKafkaAdapterTest {
 
   @Test
   void serializesFull105ReviewStatisticsWithOnlyPinnedFields() {
-    var rows = new ArrayList<Review>();
+    var rows = new ArrayList<RatingInput.Row>();
     for (int i = 0; i < 105; i++) {
       rows.add(
-          new Review(
-              UUID.randomUUID(),
+          new RatingInput.Row(
               UUID.randomUUID(),
               "prv-A",
-              UUID.randomUUID(),
               i < 5 ? new ReviewScores(1, 1, 1, 1) : new ReviewScores(5, 4, null, 3),
               i < 5
                   ? List.of(FeedbackOption.SERVICE_SLOW)
-                  : i < 55 ? List.of(FeedbackOption.SERVICE_CONVENIENT) : List.of(),
-              "PRIVATE comment and identity",
-              Instant.EPOCH.plusSeconds(i),
-              Instant.EPOCH.plusSeconds(i)));
+                  : i < 55 ? List.of(FeedbackOption.SERVICE_CONVENIENT) : List.of()));
     }
     var shard = mock(ReviewShardRepository.class);
     var session = mock(ReviewShardRepository.Session.class);
-    when(session.activeForProvider("prv-A")).thenReturn(rows);
+    when(session.ratingRows("prv-A")).thenReturn(rows);
     when(shard.transaction(any()))
         .thenAnswer(
             call -> {
@@ -194,7 +188,7 @@ class RatingKafkaAdapterTest {
     assertTrue(replay.path("overallRating").isNull());
     assertEquals(0, replay.path("overallRatingCount").asInt());
     assertEquals(0, replay.path("subcategories").size());
-    verify(session, times(2)).activeForProvider("prv-A");
+    verify(session, times(2)).ratingRows("prv-A");
   }
 
   @Test

@@ -19,10 +19,13 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,32 +39,56 @@ class ProviderSearchController {
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
   private final AsyncTaskExecutor executor;
+  private final boolean kafkaExactEnabled;
+  private final AsyncTaskExecutor kafkaExactExecutor;
+
+  @Bean(name = "discoveryKafkaExactExecutor", defaultCandidate = false)
+  static ThreadPoolTaskExecutor discoveryKafkaExactExecutor() {
+    var pool = new ThreadPoolTaskExecutor();
+    // Do not queue behind the Kafka retry budget or consume shared request workers.
+    pool.setCorePoolSize(4);
+    pool.setMaxPoolSize(4);
+    pool.setQueueCapacity(0);
+    pool.setThreadNamePrefix("discovery-kafka-exact-");
+    return pool;
+  }
 
   ProviderSearchController(
       ObjectProvider<Catalogue> catalogue,
       ObjectProvider<SharedCatalogue.Gateway> partner,
       ObjectProvider<SearchProviders.FullText> fullText,
-      @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor) {
+      @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor,
+      @Qualifier("discoveryKafkaExactExecutor") AsyncTaskExecutor kafkaExactExecutor,
+      @Value("${discovery.catalogue.enabled:false}") boolean kafkaExactEnabled) {
+    this.kafkaExactEnabled = kafkaExactEnabled;
     this.partner = partner;
     this.fullText = fullText;
     this.catalogue = catalogue;
     this.executor = executor;
+    this.kafkaExactExecutor = kafkaExactExecutor;
   }
 
   @GetMapping("/providers/search")
   DeferredResult<ResponseEntity<?>> search(@RequestParam MultiValueMap<String, String> params) {
-    // The reviewed interactive search budget leaves room for gateway and browser deadlines.
-    var response = new DeferredResult<ResponseEntity<?>>(2000L);
+    // Four two-second Kafka attempts plus at most 697 ms of jittered backoff.
+    // Keep the existing two-second budget for other sources and disabled rollouts.
+    var countries = params.get("country");
+    boolean kafkaExact =
+        kafkaExactEnabled
+            && !params.containsKey("matchMode")
+            && (List.of("JP").equals(countries) || List.of("KR").equals(countries));
+    var response = new DeferredResult<ResponseEntity<?>>(kafkaExact ? 9000L : 2000L);
     try {
       var work =
-          executor.submit(
-              () -> {
-                try {
-                  response.setResult(searchWithinBudget(params));
-                } catch (Exception failure) {
-                  response.setErrorResult(failure);
-                }
-              });
+          (kafkaExact ? kafkaExactExecutor : executor)
+              .submit(
+                  () -> {
+                    try {
+                      response.setResult(searchWithinBudget(params));
+                    } catch (Exception failure) {
+                      response.setErrorResult(failure);
+                    }
+                  });
       response.onTimeout(
           () -> {
             // Commit the typed timeout before interrupting a possibly slow source.
@@ -96,14 +123,14 @@ class ProviderSearchController {
         if (SharedCatalogue.owner(query.cityCode()) == null)
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         var gateway = partner.getIfAvailable();
-        if (gateway == null) return unavailable();
+        if (gateway == null) return disconnected();
         source = new SharedCatalogue(gateway);
       } else {
         if (!Set.of("JP", "KR").contains(query.country()))
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         source = catalogue.getIfAvailable();
       }
-      if (source == null) return unavailable();
+      if (source == null) return disconnected();
       var page = new SearchProviders(source).search(query);
       var items =
           page.matches().stream()
@@ -129,6 +156,15 @@ class ProviderSearchController {
         | io.roomscanner.customer.discovery.application.RoomLookup.InvalidReply timeout) {
       return unavailable();
     }
+  }
+
+  // An absent adapter is a configuration state. Timeouts and rejected work remain retryable.
+  private static ResponseEntity<ApiError> disconnected() {
+    return error(
+        503,
+        "SEARCH_UNAVAILABLE",
+        "Listings are not connected yet.",
+        new Detail("catalogue", "NOT_CONNECTED"));
   }
 
   private static ResponseEntity<ApiError> unavailable() {

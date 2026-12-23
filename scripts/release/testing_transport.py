@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Narrow link-local SSH transport and socket-activated ingestion (separate users)."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -58,6 +59,8 @@ def receive(revision, source, inbox, deploy):
                 if (not f.isfile() or f.pax_headers or not safe_name(f.name) or f.name in names
                         or not 0 < f.size <= limit or total > MAX_TOTAL):
                     raise ValueError("unsafe or oversized upload")
+                if shutil.disk_usage(inbox).free < f.size + 2 * 1024**3:
+                    raise OSError("insufficient free space for testing upload")
                 names.add(f.name)
                 with archive.extractfile(f) as src, (pending / f.name).open("xb") as out:
                     shutil.copyfileobj(src, out, 1024**2)
@@ -94,7 +97,13 @@ def serve(source):
     mode, _, revision = command.partition(" ")
     if mode != "apply":
         raise ValueError("unrecognised request")
-    receive(revision, source, INBOX, local_apply)
+    # Serialize intake with retention, including the rename-to-apply interval.
+    fd = os.open(INBOX, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        receive(revision, source, INBOX, local_apply)
+    finally:
+        os.close(fd)
     return "applied"
 
 

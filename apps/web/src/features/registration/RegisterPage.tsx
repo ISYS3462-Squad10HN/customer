@@ -56,7 +56,13 @@ type TextFieldProps = InputHTMLAttributes<HTMLInputElement> & {
   errors: FieldErrors;
 };
 
-function TextField({ name, label, hint, errors, ...input }: TextFieldProps) {
+export function TextField({
+  name,
+  label,
+  hint,
+  errors,
+  ...input
+}: TextFieldProps) {
   const id = useId();
   const error = errors[name];
   return (

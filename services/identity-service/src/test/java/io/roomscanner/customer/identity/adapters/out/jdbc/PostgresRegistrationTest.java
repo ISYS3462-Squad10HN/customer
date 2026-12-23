@@ -7,6 +7,7 @@ import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
@@ -33,6 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -78,6 +80,69 @@ class PostgresRegistrationTest {
     }
   }
 
+  /** #19: one link changes the password once, and no session survives or slips in behind it. */
+  @Test
+  void concurrentResetsUseALinkOnceAndNoOldSessionSurvives() throws Exception {
+    UUID id =
+        service(Clock.fixed(NOW, ZoneOffset.UTC))
+            .register(
+                new RegistrationForm(
+                    "reset@example.com",
+                    "+81",
+                    "312345679",
+                    "JP",
+                    "1990-01-01",
+                    null,
+                    "Synthetic1!",
+                    "Synthetic1!"))
+            .customerId();
+    var sql = stores.shardSql(ShardId.A);
+    sql.sql("UPDATE customer_account SET status = 'ACTIVE'").update();
+    String oldHash =
+        sql.sql("SELECT password_hash FROM customer_account").query(String.class).single();
+    var transactions =
+        new TransactionTemplate(
+            new DataSourceTransactionManager(stores.shardSources.get(ShardId.A)));
+    var sessions = new JdbcRefreshSessions(sql, transactions);
+    var resets = new JdbcPasswordResets(sql, transactions);
+    String link = ActivationTokens.hash("synthetic-reset");
+    assertThat(
+            resets.queue(
+                id,
+                new ActivationToken(link, NOW.plusSeconds(3600)),
+                new OutboxMail(UUID.randomUUID(), "reset@example.com", new byte[] {1}),
+                NOW))
+        .isTrue();
+
+    List<Callable<Object>> tasks = new ArrayList<>();
+    for (int i = 0; i < 6; i++) {
+      String newHash = "synthetic-hash-" + i;
+      tasks.add(
+          () -> resets.complete(link, newHash, Clock.fixed(NOW, ZoneOffset.UTC), change -> {}));
+      UUID family = UUID.randomUUID();
+      tasks.add(
+          () -> {
+            sessions.open(
+                new RefreshSession(
+                    UUID.randomUUID(),
+                    id,
+                    ActivationTokens.hash(family.toString()),
+                    family,
+                    NOW.plusSeconds(3600)),
+                oldHash,
+                NOW);
+            return "sign-in";
+          });
+    }
+
+    assertThat(run(tasks).stream().filter(Boolean.TRUE::equals).count()).isEqualTo(1);
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM refresh_session WHERE revoked_at IS NULL")
+                .query(Integer.class)
+                .single())
+        .isZero();
+  }
+
   /** #82: a concurrent retry never creates a second successor, and sign-out always wins. */
   @Test
   void concurrentRefreshesCreateOneSuccessorAndNoneSurvivesSignOut() throws Exception {
@@ -105,7 +170,9 @@ class PostgresRegistrationTest {
       UUID family = UUID.randomUUID();
       String hash = ActivationTokens.hash(family.toString());
       sessions.open(
-          new RefreshSession(UUID.randomUUID(), id, hash, family, NOW.plusSeconds(3600)), NOW);
+          new RefreshSession(UUID.randomUUID(), id, hash, family, NOW.plusSeconds(3600)),
+          sql.sql("SELECT password_hash FROM customer_account").query(String.class).single(),
+          NOW);
       List<Callable<Object>> tasks = new ArrayList<>();
       for (int i = 0; i < 12; i++) {
         String successor = ActivationTokens.hash(family + "." + i);
@@ -133,7 +200,8 @@ class PostgresRegistrationTest {
               .count();
       int live =
           sql.sql(
-                  "SELECT COUNT(*) FROM refresh_session WHERE family_id = :f AND revoked_at IS NULL")
+                  "SELECT COUNT(*) FROM refresh_session WHERE family_id = :f AND revoked_at IS"
+                      + " NULL")
               .param("f", family)
               .query(Integer.class)
               .single();
@@ -331,14 +399,68 @@ class PostgresRegistrationTest {
     return service(clock, new ArrayList<>());
   }
 
+  @Test
+  void concurrentRelaysDeliverOneMessageOutsideTheClaimTransaction() throws Exception {
+    var clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    service(clock, (purpose, to, token) -> false)
+        .register(
+            new RegistrationForm(
+                "relay@example.com",
+                "+81",
+                "312345679",
+                "JP",
+                "1990-01-01",
+                null,
+                "Synthetic1!",
+                "Synthetic1!"));
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var sends = new AtomicInteger();
+    AccountMail sender =
+        (purpose, to, token) -> {
+          sends.incrementAndGet();
+          started.countDown();
+          try {
+            return release.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+          }
+        };
+    var first = pool.submit(() -> service(clock, sender).retryPendingMail(10));
+    try {
+      assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+      var second = pool.submit(() -> service(clock, sender).retryPendingMail(10));
+      assertThat(second.get(5, TimeUnit.SECONDS)).isZero();
+      assertThat(
+              stores
+                  .shardSql(ShardId.A)
+                  .sql(
+                      "SELECT COUNT(*) FROM outbox WHERE mail_claim IS NOT NULL AND sent_at IS"
+                          + " NULL")
+                  .query(Integer.class)
+                  .single())
+          .isOne();
+    } finally {
+      release.countDown();
+    }
+    assertThat(first.get(5, TimeUnit.SECONDS)).isOne();
+    assertThat(sends.get()).isOne();
+    assertThat(service(clock, sender).retryPendingMail(10)).isZero();
+  }
+
   private LocalRegistrationService service(Clock clock, List<String> sent) {
+    return service(clock, (purpose, recipient, token) -> sent.add(token));
+  }
+
+  private LocalRegistrationService service(Clock clock, AccountMail sender) {
     var random = new SecureRandom();
     return new LocalRegistrationService(
         stores.directory,
         stores.shards::get,
         raw -> "test-hash-" + raw.length(),
         new AesGcmSecretSealer(new byte[32], random),
-        (recipient, token) -> sent.add(token),
+        sender,
         new ActivationTokens(random),
         UUID::randomUUID,
         clock,

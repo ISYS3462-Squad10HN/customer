@@ -6,6 +6,7 @@ import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence.ReservationStatus;
 import io.roomscanner.customer.reviews.domain.FeedbackOption;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.ReviewEligibility;
 import io.roomscanner.customer.reviews.domain.ReviewScores;
@@ -101,28 +102,33 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
         result.getLong("highest_observed_revision"));
   }
 
-  private static Review review(ResultSet result) throws SQLException {
+  private static List<FeedbackOption> feedback(ResultSet result) throws SQLException {
     var array = result.getArray("feedback_codes");
-    List<FeedbackOption> feedback;
     try {
-      feedback =
-          Arrays.stream((Object[]) array.getArray())
-              .map(code -> FeedbackOption.valueOf(code.toString()))
-              .toList();
+      return Arrays.stream((Object[]) array.getArray())
+          .map(code -> FeedbackOption.valueOf(code.toString()))
+          .toList();
     } finally {
       array.free();
     }
+  }
+
+  private static ReviewScores scores(ResultSet result) throws SQLException {
+    return new ReviewScores(
+        result.getInt("overall"),
+        result.getObject("service", Integer.class),
+        result.getObject("friendliness", Integer.class),
+        result.getObject("room", Integer.class));
+  }
+
+  private static Review review(ResultSet result) throws SQLException {
     return new Review(
         uuid(result, "review_id"),
         uuid(result, "order_id"),
         result.getString("provider_id"),
         uuid(result, "customer_id"),
-        new ReviewScores(
-            result.getInt("overall"),
-            result.getObject("service", Integer.class),
-            result.getObject("friendliness", Integer.class),
-            result.getObject("room", Integer.class)),
-        feedback,
+        scores(result),
+        feedback(result),
         result.getString("comment"),
         instant(result, "created_at"),
         instant(result, "updated_at"));
@@ -382,10 +388,17 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
     }
 
     @Override
-    public List<Review> activeForProvider(String providerId) {
+    public List<RatingInput.Row> ratingRows(String providerId) {
       return query(
-          REVIEW_SELECT + " WHERE r.provider_id = ? ORDER BY r.created_at DESC, r.review_id DESC",
-          JdbcReviewShardRepository::review,
+          """
+          SELECT r.review_id, r.provider_id, r.overall, r.service, r.friendliness, r.room,
+              ARRAY(SELECT f.option_code FROM review_feedback f
+                  WHERE f.review_id = r.review_id) AS feedback_codes
+          FROM review r WHERE r.provider_id = ?
+          """,
+          row ->
+              new RatingInput.Row(
+                  uuid(row, "review_id"), row.getString("provider_id"), scores(row), feedback(row)),
           providerId);
     }
 

@@ -140,6 +140,68 @@ test('an aborted page cannot overwrite retained data after the list unmounts', a
   expect(memory.read('PAST')).toBeUndefined();
 });
 
+test('advances an invalid-only page, retains the warning and retries the same cursor', async () => {
+  const list = vi
+    .fn<BookingService['list']>()
+    .mockResolvedValueOnce(page([order], 'a'))
+    .mockResolvedValueOnce({ ...page([], 'b'), partial: true })
+    .mockResolvedValueOnce({ ...page([], 'a'), partial: true })
+    .mockResolvedValueOnce(page([next], null))
+    .mockRejectedValueOnce(new BookingReadError('invalid'))
+    .mockResolvedValueOnce(page([order, next], null));
+  const service = { list, detail: vi.fn<BookingService['detail']>() };
+  const memory = new TripsMemory(service, 'login');
+  const driver = harness(() => useTrips(service, 'PAST', memory));
+  driver.render();
+  await settle();
+  driver.render().loadMore();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    items: [order],
+    partial: true,
+    hasMore: true,
+  });
+  driver.render().loadMore();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    items: [order],
+    partial: true,
+    error: 'invalid',
+  });
+  driver.render().retry();
+  driver.render();
+  await settle();
+  expect(list.mock.calls.map(([request]) => request.cursor)).toEqual([
+    null,
+    'a',
+    'b',
+    'b',
+  ]);
+  expect(driver.render()).toMatchObject({
+    items: [order, next],
+    partial: true,
+  });
+  expect(memory.read('PAST')?.page.partial).toBe(true);
+  driver.render().refresh();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    items: [order, next],
+    partial: true,
+    error: 'invalid',
+  });
+  driver.render().retry();
+  driver.render();
+  await settle();
+  expect(driver.render()).toMatchObject({
+    items: [order, next],
+    partial: false,
+  });
+  driver.unmount();
+});
+
 test('memory copies traversal arrays, forgets refreshed groups and discards all pages on refusal', () => {
   const service = { list: vi.fn(), detail: vi.fn() };
   const memory = new TripsMemory(service, 'login');

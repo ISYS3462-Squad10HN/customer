@@ -22,6 +22,7 @@ This Milestone 1 trace links the design to expected results for walkthroughs and
 | M1-D01–D02, M1-P01–P04, ARCH-D01–D06 | Report, linked data models, exactly six assessed C4 diagrams, sample traces, six quality trade-offs, charter, contract, workflow and contribution evidence. | #2, #4–#12 |
 | TW-S01–S09, TW-M01–M03, TW-U01–U06, TW-E01–E03 | GitHub history records member contributions, stand-ups, sprint evidence and reviewer assignments. Common Requirements v1.1 sets the charter deadline at the M1 submission and includes the charter in the final GitHub ZIP. | #2, #3, #12 |
 | DEP-U01–U06 | M1 design includes five-machine placement with separate frontend. Verify shared Machines 4 and 5 and PP booking-instance failover in M2. Validate Docker Compose first, then target the Kubernetes bonus under DEP-U06. | #5, #13 |
+| DEP-M02 | Common Requirements v1.1 §6.2, Medium tier: "Dockerize all monoliths/microservices, databases, caches and the frontend." The release workflow builds, scans, publishes and attests each component image from an approved stable tag. Its release page records the image, digest, source commit and run, and the deployment gate verifies the signature. | #205, #319 |
 
 GitHub issue numbers refer to [the customer repository](https://github.com/ISYS3462-Squad10HN/customer/issues).
 

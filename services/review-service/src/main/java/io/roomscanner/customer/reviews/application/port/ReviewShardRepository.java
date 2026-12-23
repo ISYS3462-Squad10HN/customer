@@ -1,6 +1,7 @@
 package io.roomscanner.customer.reviews.application.port;
 
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.ReviewEligibility;
 import java.time.Instant;
@@ -43,7 +44,7 @@ public interface ReviewShardRepository {
 
     Page listOwned(UUID customerId, Cursor cursor, int limit);
 
-    List<Review> activeForProvider(String providerId);
+    List<RatingInput.Row> ratingRows(String providerId);
 
     List<IndexChange> pendingIndexChanges(int limit);
 

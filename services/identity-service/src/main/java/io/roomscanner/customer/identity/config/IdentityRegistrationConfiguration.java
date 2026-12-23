@@ -5,8 +5,10 @@ import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.crypto.Argon2PasswordHasher;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountShard;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcPasswordResets;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
-import io.roomscanner.customer.identity.adapters.out.mail.UnconfiguredActivationMail;
+import io.roomscanner.customer.identity.adapters.out.mail.SmtpAccountMail;
+import io.roomscanner.customer.identity.adapters.out.mail.UnconfiguredAccountMail;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisLoginAttempts;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRevokedIds;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRouteCache;
@@ -15,6 +17,8 @@ import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.CircuitBreaker;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
 import io.roomscanner.customer.identity.application.LocalSignInService;
+import io.roomscanner.customer.identity.application.PasswordResetService;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
 import io.roomscanner.customer.identity.application.SessionService;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
@@ -40,6 +44,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -57,6 +62,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnableConfigurationProperties(IdentityRegistrationProperties.class)
 @EnableScheduling
 class IdentityRegistrationConfiguration {
+  // Shorter than an activation link, because this one opens an account that is already in use.
+  private static final Duration PASSWORD_RESET_TTL = Duration.ofHours(1);
 
   /** Owns the connection pools and closes them on shutdown. */
   static final class IdentityDatabases implements AutoCloseable {
@@ -118,17 +125,38 @@ class IdentityRegistrationConfiguration {
 
   @Bean
   LocalRegistrationService localRegistrationService(
-      IdentityDatabases databases, IdentityRegistrationProperties properties) {
-    return create(databases.directory, databases.shards, properties);
+      IdentityDatabases databases,
+      IdentityRegistrationProperties properties,
+      Environment environment) {
+    return create(databases.directory, databases.shards, properties, accountMail(environment));
+  }
+
+  static AccountMail accountMail(Environment environment) {
+    String key = "roomscanner.identity.mail.";
+    if (!environment.getProperty(key + "enabled", Boolean.class, false)) {
+      return new UnconfiguredAccountMail();
+    }
+    return SmtpAccountMail.create(
+        environment.getRequiredProperty(key + "host"),
+        environment.getProperty(key + "port", Integer.class, 587),
+        environment.getRequiredProperty(key + "from"),
+        environment.getRequiredProperty(key + "portal-origin"),
+        environment.getProperty(key + "username"),
+        environment.getProperty(key + "password"));
   }
 
   static LocalRegistrationService create(
       DataSource directory,
       Map<ShardId, DataSource> shardSources,
       IdentityRegistrationProperties properties) {
-    if (properties.sealingKey() == null || properties.sealingKey().isBlank()) {
-      throw new IllegalStateException("roomscanner.identity.sealing-key is required");
-    }
+    return create(directory, shardSources, properties, new UnconfiguredAccountMail());
+  }
+
+  private static LocalRegistrationService create(
+      DataSource directory,
+      Map<ShardId, DataSource> shardSources,
+      IdentityRegistrationProperties properties,
+      AccountMail mail) {
     var random = new SecureRandom();
     Map<ShardId, AccountShard> shards = new EnumMap<>(ShardId.class);
     shardSources.forEach((id, source) -> shards.put(id, shard(source)));
@@ -136,13 +164,21 @@ class IdentityRegistrationConfiguration {
         new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
         shards::get,
         new Argon2PasswordHasher(),
-        new AesGcmSecretSealer(Base64.getDecoder().decode(properties.sealingKey()), random),
-        new UnconfiguredActivationMail(),
+        sealer(properties, random),
+        mail,
         new ActivationTokens(random),
         UUID::randomUUID,
         Clock.systemUTC(),
         new LocalRegistrationService.Settings(
             properties.activationTtl(), properties.staleReservation()));
+  }
+
+  private static AesGcmSecretSealer sealer(
+      IdentityRegistrationProperties properties, SecureRandom random) {
+    if (properties.sealingKey() == null || properties.sealingKey().isBlank()) {
+      throw new IllegalStateException("roomscanner.identity.sealing-key is required");
+    }
+    return new AesGcmSecretSealer(Base64.getDecoder().decode(properties.sealingKey()), random);
   }
 
   private static JdbcAccountShard shard(DataSource source) {
@@ -154,9 +190,9 @@ class IdentityRegistrationConfiguration {
   }
 
   /**
-   * Local sign-in (#77) and its session (#82). Needs the registration databases, so it is only
-   * available when registration is enabled, plus the Identity Redis (spring.data.redis.*) for
-   * routing, lockout and revocation.
+   * Local sign-in (#77), its session (#82) and password reset (#19). Needs the registration
+   * databases, so it is only available when registration is enabled, plus the Identity Redis
+   * (spring.data.redis.*) for routing, lockout and revocation.
    */
   @Configuration(proxyBeanMethods = false)
   @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
@@ -177,6 +213,38 @@ class IdentityRegistrationConfiguration {
         SessionService sessions) {
       return createSignIn(databases.directory, databases.shards, properties, redis, sessions);
     }
+
+    @Bean
+    PasswordResetService passwordResetService(
+        IdentityDatabases databases,
+        IdentityRegistrationProperties properties,
+        StringRedisTemplate redis) {
+      return createPasswordResets(databases.directory, databases.shards, properties, redis);
+    }
+  }
+
+  static PasswordResetService createPasswordResets(
+      DataSource directory,
+      Map<ShardId, DataSource> shardSources,
+      IdentityRegistrationProperties properties,
+      StringRedisTemplate redis) {
+    var random = new SecureRandom();
+    Map<ShardId, JdbcPasswordResets> shards = new EnumMap<>(ShardId.class);
+    shardSources.forEach(
+        (id, source) ->
+            shards.put(
+                id, new JdbcPasswordResets(JdbcClient.create(source), transactions(source))));
+    return new PasswordResetService(
+        new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory))::locate,
+        shards::get,
+        new Argon2PasswordHasher(),
+        sealer(properties, random),
+        new ActivationTokens(random),
+        new RedisLoginAttempts(redis, RedisLoginAttempts.Settings.CONTRACT),
+        new RedisRevokedIds(redis),
+        UUID::randomUUID,
+        Clock.systemUTC(),
+        new PasswordResetService.Settings(PASSWORD_RESET_TTL, properties.session().accessTtl()));
   }
 
   static SessionService createSessions(
@@ -268,7 +336,7 @@ class IdentityRegistrationConfiguration {
     return new ActivationMailRelay(registration);
   }
 
-  /** Resends activation mail left pending by a mail outage. */
+  /** Retries pending activation and password reset mail. */
   static final class ActivationMailRelay {
     private final LocalRegistrationService registration;
 
