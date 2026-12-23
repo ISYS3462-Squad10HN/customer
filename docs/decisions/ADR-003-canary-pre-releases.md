@@ -39,13 +39,13 @@ Look at this again when the stable rollout and its rollback have run on the targ
 - **Scan and attestation.** Keep the same scan rule and the same digest attestation. A canary gets no exception.
 - **Verification.** Give canaries their own policy with its own result. The production check must keep `prerelease is False`.
 - **Deployment.** Accept a canary only on a guest that is marked for it, with the same commit, tag and attestation checks. Add a check of the pre-release flag on production guests.
-- **Promotion.** Put the stable tag on the same immutable digest that Testing accepted, under [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300). Require a signed Testing acceptance that names that digest. Refuse a different digest even when it comes from the same commit. A rebuilt image is a new candidate and must pass Testing again. `release.yml` rebuilds the image today, so this depends on #300. Do not clear the pre-release flag to promote. `release.yml` listens for `published`, and this team has not tested whether that edit starts it.
+- **Promotion.** Put the stable tag on the same immutable digest that Testing accepted, under [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300). Require a signed, unexpired Testing acceptance that names that digest. Testing does not sign an acceptance or record a registry digest today, so #300 must add both. Refuse a different digest even when it comes from the same commit. A rebuilt image is a new candidate and must pass Testing again. Refuse fixture builds. Testing runs Discovery with [synthetic search data](../../.github/workflows/main-validation.yml), so that image can never be promoted, and Discovery needs its real image accepted in Testing first. `release.yml` rebuilds the image today, so this depends on #300. Do not clear the pre-release flag to promote. `release.yml` listens for `published`, and this team has not tested whether that edit starts it.
 
 ### Scenarios
 
 | Scenario | Today | Required if canaries are approved |
 |---|---|---|
-| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | No change |
+| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. |
 | Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
 | Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
 | Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
@@ -60,7 +60,8 @@ These negative cases must stay refused in any later change:
 - A canary digest given to a production guest with a stable tag name.
 - A canary that passed its scan but was never approved.
 - A rebuilt image from the commit that Testing accepted, because its digest is different.
-- A digest with no signed Testing acceptance, or with an acceptance for another digest.
+- A digest with no signed Testing acceptance, or with an acceptance that has expired or names another digest.
+- An image built from a test fixture, even if Testing accepted it.
 
 ## Consequences
 
