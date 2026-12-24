@@ -5,7 +5,8 @@ COPY services/registry-client-security/ services/registry-client-security/
 COPY services/discovery-service/ services/discovery-service/
 COPY apps/web/src/features/discovery/fixtures/*.tsv apps/web/src/features/discovery/fixtures/
 RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
-    mvn -B -ntp -f services/registry-client-security/pom.xml -Dmaven.test.skip=true install \
+    mvn -B -ntp -N -f pom.xml -Dmaven.test.skip=true install \
+    && mvn -B -ntp -f services/registry-client-security/pom.xml -Dmaven.test.skip=true install \
     && mvn -B -ntp -f services/discovery-service/pom.xml test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=/libs
 
 FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0 AS runtime
