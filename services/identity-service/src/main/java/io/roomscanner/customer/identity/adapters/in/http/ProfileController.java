@@ -12,7 +12,12 @@ import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -40,6 +45,8 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/customers/me")
 @ConditionalOnProperty(name = "roomscanner.identity.profile.enabled", havingValue = "true")
 public final class ProfileController {
+  private static final Logger LOG = Logger.getLogger(ProfileController.class.getName());
+
   private final CustomerAuthenticator sessions;
   private final Profiles profiles;
 
@@ -163,7 +170,7 @@ public final class ProfileController {
               "UNAUTHENTICATED",
               "Your session has ended. Please sign in again.",
               null);
-      case UNAVAILABLE -> unavailable();
+      case UNAVAILABLE -> unavailable(ex);
     };
   }
 
@@ -173,16 +180,28 @@ public final class ProfileController {
       case PHONE_TAKEN ->
           RegistrationController.error(
               HttpStatus.CONFLICT, "PHONE_TAKEN", "This phone number is already registered", null);
-      case UNAVAILABLE -> unavailable();
+      case UNAVAILABLE -> unavailable(ex);
     };
   }
 
-  private static ResponseEntity<ApiError> unavailable() {
-    return RegistrationController.error(
-        HttpStatus.SERVICE_UNAVAILABLE,
-        "SERVICE_UNAVAILABLE",
-        "Your profile is temporarily unavailable. Please try again.",
-        null);
+  private static ResponseEntity<ApiError> unavailable(RuntimeException ex) {
+    ResponseEntity<ApiError> answer =
+        RegistrationController.error(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Your profile is temporarily unavailable. Please try again.",
+            null);
+    // Names the store that did not answer. A database message could contain a phone number, so only
+    // the types are logged.
+    String causes =
+        Stream.iterate((Throwable) ex, Objects::nonNull, Throwable::getCause)
+            .map(cause -> cause.getClass().getSimpleName())
+            .collect(Collectors.joining(", caused by "));
+    LOG.log(
+        Level.WARNING,
+        "Profile unavailable (trace {0}): {1}",
+        new Object[] {answer.getBody().traceId(), causes});
+    return answer;
   }
 
   public record PhoneResult(String dialCode, String number) {}

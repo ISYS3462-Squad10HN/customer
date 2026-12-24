@@ -23,6 +23,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -203,6 +207,48 @@ class ProfileControllerTest {
     }
     mvc.perform(get("/customers/me")).andExpect(status().isUnauthorized());
     assertThat(edits).isEmpty();
+  }
+
+  @Test
+  void anOutageLeavesItsCauseInTheLogWithoutCustomerData() throws Exception {
+    List<LogRecord> records = new ArrayList<>();
+    Handler handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord entry) {
+            records.add(entry);
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    Logger logger = Logger.getLogger(ProfileController.class.getName());
+    logger.addHandler(handler);
+    try {
+      failure =
+          new ProfileFailure(
+              ProfileFailure.Kind.UNAVAILABLE,
+              new IllegalStateException("Key (phone_number)=(912345678) already exists"));
+      String body =
+          edit("{\"birthday\": \"1998-04-13\"}")
+              .andExpect(status().isServiceUnavailable())
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+      assertThat(records).hasSize(1);
+      String line = new SimpleFormatter().formatMessage(records.getFirst());
+      assertThat(line)
+          .contains("ProfileFailure, caused by IllegalStateException")
+          .doesNotContain("912345678");
+      // The answer and the log share the trace id, so a customer's report leads to the cause.
+      String trace = line.replaceAll(".*\\(trace (\\w+)\\).*", "$1");
+      assertThat(body).contains("\"traceId\":\"" + trace + "\"").doesNotContain("912345678");
+    } finally {
+      logger.removeHandler(handler);
+    }
   }
 
   @Test
