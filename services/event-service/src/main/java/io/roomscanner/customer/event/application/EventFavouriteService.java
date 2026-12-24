@@ -108,8 +108,7 @@ public final class EventFavouriteService {
   // For save/list, map EntitlementUnavailable to 503 and PREMIUM_REQUIRED to 403.
   public Favourite save(UUID customerId, UUID eventId) {
     requireCustomer(customerId);
-    Instant now = clock.instant();
-    requirePremium(customerId, now);
+    Instant now = requirePremium(customerId);
     return store
         .save(customerId, eventId, ids.get(), now)
         .orElseThrow(() -> new Rejected(Failure.EVENT_NOT_FOUND));
@@ -133,7 +132,7 @@ public final class EventFavouriteService {
     if (limit < 1 || limit > 50) {
       throw new IllegalArgumentException("Page size must be between 1 and 50");
     }
-    requirePremium(customerId, clock.instant());
+    requirePremium(customerId);
     return store.list(customerId, cursor, limit);
   }
 
@@ -144,30 +143,29 @@ public final class EventFavouriteService {
     }
   }
 
-  /**
-   * Resolves the recipient from trusted job state immediately before preparing delivery. An empty
-   * result is a definitive rejection of this reply.
-   *
-   * @throws EntitlementUnavailable to defer and retry the same reply without completing its job
-   */
   /** Notification passes the original immutable intent ID on every acceptance and read. */
   public boolean authorizesSuggestion(UUID customer, UUID event, UUID correlation) {
-    // The plan can change during the remote Premium lookup. Read its generation last.
-    return activePremium(customer)
-        && store
-            .findCurrentSuggestion(correlation)
+    requireCustomer(customer);
+    var period = entitlements.find(customer);
+    if (period.isEmpty()) return false;
+    // A removal or reschedule can race Commerce. Check the generation again and
+    // use one decision instant for both the entitlement and the event window.
+    var current = store.findCurrentSuggestion(correlation);
+    Instant decision = clock.instant();
+    return period.get().includes(decision)
+        && current
             .filter(r -> r.customerId().equals(customer) && r.event().id().equals(event))
-            .filter(r -> currentEventAllowsSuggestion(r, clock.instant()))
+            .filter(r -> currentEventAllowsSuggestion(r, decision))
             .isPresent();
   }
 
+  /** Resolve the owner first. An unavailable lookup must propagate so the same job can retry. */
   public Optional<UUID> eligibleSuggestionRecipient(UUID correlationId) {
-    Optional<SuggestionRecipient> target = store.findCurrentSuggestion(correlationId);
-    Instant now = clock.instant();
-    return target
-        .filter(recipient -> currentEventAllowsSuggestion(recipient, now))
-        .map(SuggestionRecipient::customerId)
-        .filter(customerId -> hasPremium(customerId, now));
+    return store
+        .findCurrentSuggestion(correlationId)
+        .filter(r -> currentEventAllowsSuggestion(r, clock.instant()))
+        .filter(r -> authorizesSuggestion(r.customerId(), r.event().id(), correlationId))
+        .map(SuggestionRecipient::customerId);
   }
 
   private static boolean currentEventAllowsSuggestion(SuggestionRecipient target, Instant now) {
@@ -181,17 +179,17 @@ public final class EventFavouriteService {
 
   public boolean activePremium(UUID customerId) {
     requireCustomer(customerId);
-    return hasPremium(customerId, clock.instant());
+    return premiumDecision(customerId).isPresent();
   }
 
-  private boolean hasPremium(UUID customerId, Instant now) {
-    return entitlements.find(customerId).filter(period -> period.includes(now)).isPresent();
+  private Optional<Instant> premiumDecision(UUID customerId) {
+    var period = entitlements.find(customerId);
+    Instant decision = clock.instant();
+    return period.filter(p -> p.includes(decision)).map(p -> decision);
   }
 
-  private void requirePremium(UUID customerId, Instant now) {
-    if (!hasPremium(customerId, now)) {
-      throw new Rejected(Failure.PREMIUM_REQUIRED);
-    }
+  private Instant requirePremium(UUID customerId) {
+    return premiumDecision(customerId).orElseThrow(() -> new Rejected(Failure.PREMIUM_REQUIRED));
   }
 
   private static void requireCustomer(UUID customerId) {

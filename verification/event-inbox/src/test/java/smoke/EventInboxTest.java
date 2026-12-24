@@ -221,6 +221,7 @@ class EventInboxTest {
       assertThat(items.getFirst().event().cityCode()).isEqualTo("KR-SEL");
       assertThat(items.getFirst().topProviders().getFirst().name()).isEqualTo("Riverside");
       var favourites = new JdbcEventFavouriteStore(sql, tx);
+      verifyExpiryDuringLookup(favourites, bytes);
       favourites.remove(user, event);
       favourites.save(user, event, UUID.randomUUID(), Instant.now());
       new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now());
@@ -243,6 +244,37 @@ class EventInboxTest {
           hint -> {
             throw new AssertionError("Old suggestion visible after re-favourite");
           });
+    }
+  }
+
+  private void verifyExpiryDuringLookup(JdbcEventFavouriteStore favourites, byte[] bytes) {
+    var expiry = Instant.now().plusSeconds(1);
+    for (long offset : new long[] {-1, 0, 1}) {
+      var start = expiry.minusMillis(2);
+      var now = new AtomicReference<>(start);
+      Clock clock = org.mockito.Mockito.mock(Clock.class);
+      org.mockito.Mockito.when(clock.instant()).thenAnswer(call -> now.get());
+      var authority =
+          new EventFavouriteService(
+              favourites,
+              customer -> {
+                assertThat(now.get()).isEqualTo(start);
+                now.set(expiry.plusMillis(offset));
+                return Optional.of(
+                    new EventFavouriteService.PremiumPeriod(start.minusSeconds(60), expiry));
+              },
+              UUID::randomUUID,
+              clock);
+      var notifications =
+          new NotificationStore(pg, Clock.systemUTC(), authority::authorizesSuggestion);
+      boolean active = offset < 0;
+      assertThat(new SuggestionReceiver(notifications, () -> true).accept(bytes)).isEqualTo(active);
+      now.set(start);
+      assertThat(notifications.inbox(user, null, 10).items()).hasSize(active ? 1 : 0);
+      now.set(start);
+      var hints = new ArrayList<Object>();
+      notifications.push(user, 0, hints::add);
+      assertThat(hints).hasSize(active ? 1 : 0);
     }
   }
 }

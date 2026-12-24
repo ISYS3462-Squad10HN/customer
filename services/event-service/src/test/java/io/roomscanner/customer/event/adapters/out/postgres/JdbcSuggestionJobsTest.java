@@ -603,4 +603,54 @@ class JdbcSuggestionJobsTest {
                 customer, event, published.getFirst().correlationId()))
         .isFalse();
   }
+
+  private EventFavouriteService lookupReturningAt(long millisFromExpiry) {
+    Instant expiry = NOW.plusSeconds(30);
+    Clock clock = org.mockito.Mockito.mock(Clock.class);
+    var time = new java.util.concurrent.atomic.AtomicReference<>(expiry.minusMillis(2));
+    org.mockito.Mockito.when(clock.instant()).thenAnswer(call -> time.get());
+    return new EventFavouriteService(
+        store,
+        id -> {
+          time.set(expiry.plusMillis(millisFromExpiry));
+          return Optional.of(new PremiumPeriod(NOW.minusSeconds(1), expiry));
+        },
+        UUID::randomUUID,
+        clock);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 0, 1})
+  void dispatchUsesPremiumAtLookupReturn(long millisFromExpiry) {
+    var dispatcher =
+        new JdbcSuggestionJobs(
+            sql, tx, lookupReturningAt(millisFromExpiry), Clock.fixed(NOW, ZoneOffset.UTC));
+    assertThat(dispatcher.dispatchNext(published::add)).isTrue();
+    assertThat(published).hasSize(millisFromExpiry < 0 ? 1 : 0);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 0, 1})
+  void authorizationAndDeliveryUsePremiumAtLookupReturn(long millisFromExpiry) {
+    jobs.dispatchNext(published::add);
+    var request = published.getFirst();
+    var id = request.correlationId();
+    boolean active = millisFromExpiry < 0;
+    assertThat(lookupReturningAt(millisFromExpiry).authorizesSuggestion(customer, event, id))
+        .isEqualTo(active);
+    assertThat(lookupReturningAt(millisFromExpiry).eligibleSuggestionRecipient(id).isPresent())
+        .isEqualTo(active);
+    assertThat(replies.accept(reply(request, "SUCCESS"))).isTrue();
+    var worker =
+        new JdbcSuggestionJobs(
+            sql, tx, lookupReturningAt(millisFromExpiry), Clock.fixed(NOW, ZoneOffset.UTC));
+    var messages = new ArrayList<byte[]>();
+    assertThat(worker.deliverNext(messages::add)).isTrue();
+    assertThat(messages).hasSize(active ? 1 : 0);
+    assertThat(
+            sql.sql("SELECT delivery_state FROM regional_event_exchange")
+                .query(String.class)
+                .single())
+        .isEqualTo(active ? "ACCEPTED" : "SUPPRESSED");
+  }
 }
