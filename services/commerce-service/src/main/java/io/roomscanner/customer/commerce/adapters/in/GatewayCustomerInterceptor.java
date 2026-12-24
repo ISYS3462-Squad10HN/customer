@@ -22,7 +22,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * client relies on that to retry a refused write once after refreshing the token.
  */
 @Component
-@Profile("commerce-demo")
+@Profile("commerce")
 public class GatewayCustomerInterceptor implements HandlerInterceptor, WebMvcConfigurer {
   static final String CUSTOMER_HEADER = "X-Customer-Id";
   private final byte[] gatewayKey;

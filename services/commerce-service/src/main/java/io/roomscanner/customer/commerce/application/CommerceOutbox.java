@@ -6,7 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("commerce-demo")
+@Profile("commerce")
 public class CommerceOutbox {
   private final JdbcTemplate jdbc;
 

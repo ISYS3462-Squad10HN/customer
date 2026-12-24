@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Accepts normalized replies only from the trusted local provider adapter. */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingOutcomeService {
   private static final Set<String> TERMINAL =
       Set.of("REJECTED", "CANCELLED_BY_PROVIDER", "CANCELLED_BY_CUSTOMER");
@@ -32,6 +32,16 @@ public class BookingOutcomeService {
 
   public void apply(
       UUID bookingId, long revision, String outcome, UUID namedBookingId, UUID action) {
+    apply(bookingId, revision, outcome, namedBookingId, action, null);
+  }
+
+  void apply(
+      UUID bookingId,
+      long revision,
+      String outcome,
+      UUID namedBookingId,
+      UUID action,
+      UUID eventId) {
     if ("OUTCOME_UNKNOWN".equals(outcome) || "BOOKING_NOT_FOUND".equals(outcome)) return;
     UUID payment =
         tx.execute(
@@ -46,6 +56,13 @@ public class BookingOutcomeService {
                       bookingId);
               if (rows.isEmpty()) throw invalid();
               var booking = rows.getFirst();
+              // Persist PP's stable event ID in the same transaction as the order revision.
+              // A retry after rollback is allowed; a committed duplicate never moves money.
+              if (eventId != null
+                  && jdbc.update(
+                          "insert into commerce_inbox(source,event_id) values ('provider-outcome',?) on conflict do nothing",
+                          eventId.toString())
+                      == 0) return null;
               String state = (String) booking.get("status");
               if (TERMINAL.contains(state) || revision <= (long) booking.get("revision"))
                 return null;
@@ -115,9 +132,22 @@ public class BookingOutcomeService {
   }
 
   /** A refused cancellation is not an order change, so the owner's revision stays as it is. */
-  void cancelRefused(UUID bookingId) {
+  void cancelRefused(UUID bookingId, long outboxId) {
     tx.executeWithoutResult(
         ignored -> {
+          // The refusal and its consumed-command receipt commit together. A replay of an older
+          // cancellation must never restore a newly requested cancellation after a crash.
+          int consumed =
+              jdbc.update(
+                  """
+              insert into commerce_inbox(source,event_id)
+              select 'local',id::text from commerce_outbox
+              where id=? and kind='BOOKING_CANCEL' and aggregate_id=?
+              on conflict do nothing
+              """,
+                  outboxId,
+                  bookingId);
+          if (consumed == 0) return;
           var restored =
               jdbc.queryForList(
                   """

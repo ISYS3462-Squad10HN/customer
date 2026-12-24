@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -27,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingCheckoutService {
   private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -38,6 +39,15 @@ public class BookingCheckoutService {
   private final BookingPaymentService payments;
   private final TransactionTemplate tx;
   private final Clock clock;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
+
+  @Value("#{environment.matchesProfiles('commerce-demo')}")
+  private boolean demo = true;
+
+  @Value("${commerce.stripe.publishable-key:}")
+  private String publishableKey = "";
 
   public BookingCheckoutService(
       CommerceStore repository,
@@ -104,6 +114,7 @@ public class BookingCheckoutService {
   private Draft draft(UUID customer, String key, QuoteRequest request) {
     UUID prior = repository.reserveKey(customer, "QUOTE", key, fingerprint(request));
     if (prior != null) return new Draft(price(repository.lockQuote(customer, prior).quote()), null);
+    CheckoutAdmission.requireOpen(checkoutEnabled);
     checkMarketAndDates(request.stay());
     var previous = refreshed(customer, request);
     var until = membership.validUntil(customer);
@@ -121,10 +132,12 @@ public class BookingCheckoutService {
       OwnerQuotes.Offer offer) {
     UUID prior = repository.reserveKey(customer, "QUOTE", key, fingerprint(request));
     if (prior != null) return price(repository.lockQuote(customer, prior).quote());
+    CheckoutAdmission.requireOpen(checkoutEnabled);
     var previous = refreshed(customer, request);
     if (request.appliedDiscountId() != null
         && !request.appliedDiscountId().equals(offer.appliedDiscountId())) throw changed();
     var until = ask.membershipValidUntil();
+    checkDiscountEligibility(until, offer);
     // Stripe reports charge creation in whole seconds, and the database keeps only microseconds.
     var expires = offer.terms().expiresAt().truncatedTo(ChronoUnit.SECONDS);
     // A member price cannot outlive the membership that earned it (API #41, #24).
@@ -140,7 +153,7 @@ public class BookingCheckoutService {
             null,
             offer.providerName(),
             offer.roomName(),
-            request.appliedDiscountId(),
+            offer.appliedDiscountId(),
             until,
             ask.repriced()),
         previous == null);
@@ -226,8 +239,14 @@ public class BookingCheckoutService {
     if (decision == Refusal.QUOTE_EXPIRED) throw expired();
     if (decision != NewClaim.INSTANCE
         || !accepted.stay().equals(request.stay())
-        || !Objects.equals(snapshot.discountId(), request.appliedDiscountId())) throw changed();
+        || (request.appliedDiscountId() != null
+            && !Objects.equals(snapshot.discountId(), request.appliedDiscountId())))
+      throw changed();
 
+    CheckoutAdmission.requireOpen(checkoutEnabled);
+    if (!demo && !payments.cardInputAvailable(publishableKey)) {
+      throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    }
     checkMarketAndDates(accepted.stay());
     if (!Objects.equals(snapshot.validUntil(), membership.validUntil(customer))) throw changed();
     if (confirmed == null) {
@@ -241,6 +260,10 @@ public class BookingCheckoutService {
               snapshot.repriced(),
               accepted.terms()));
     }
+    // The owner is authoritative even when the browser omits an optional discount ID.
+    // Equal prices do not imply the same accepted discount.
+    checkDiscountEligibility(snapshot.validUntil(), confirmed);
+    if (!Objects.equals(snapshot.discountId(), confirmed.appliedDiscountId())) throw changed();
     // CP may have shortened the owner's expiry. An owner expiry before that is a changed term.
     var expires = accepted.terms().expiresAt();
     if (confirmed.terms().expiresAt().isBefore(expires)) expires = confirmed.terms().expiresAt();
@@ -328,6 +351,13 @@ public class BookingCheckoutService {
     if (stay.checkInDate().isBefore(today) || stay.checkOutDate().isAfter(today.plusYears(1))) {
       throw new CommerceError(400, "VALIDATION_FAILED", "Select a stay within the next year.");
     }
+  }
+
+  private static void checkDiscountEligibility(Instant membershipUntil, OwnerQuotes.Offer offer) {
+    // The pinned Provider discount policy is Premium-only; a Standard price cannot carry it.
+    if (membershipUntil == null
+        && (offer.appliedDiscountId() != null || offer.terms().price().discountAmountMinor() > 0))
+      throw changed();
   }
 
   private static Price price(AcceptedQuote quote) {

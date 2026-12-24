@@ -45,6 +45,8 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
       "\"paymentDecision\":{\"action\":\"RELEASE\",\"paymentActionId\":\"act-1\",\"amountMinor\":11475,\"currency\":\"USD\"}";
   private static final String REFUND =
       RELEASE.replace("RELEASE", "REFUND").replace("act-1", "act-2");
+  private static final String ERROR =
+      "\"error\":{\"errorCode\":\"ERR_QUOTE_EXPIRED\",\"message\":\"Quote expired\"}";
 
   private final UUID customer = Ids.next();
   private final UUID booking = Ids.next();
@@ -157,7 +159,10 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
 
   private void outcome(String fields) {
     replies.receive(
-        message(ProviderMessages.OUTCOME, null, "\"originSquadId\":\"SQUAD-10\"," + fields));
+        message(
+            ProviderMessages.OUTCOME,
+            null,
+            "\"originSquadId\":\"SQUAD-10\",\"decidedAt\":\"2026-12-16T00:00:00Z\"," + fields));
   }
 
   private ConsumerRecord<String, byte[]> message(String topic, String correlation, String fields) {
@@ -165,6 +170,12 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
     var record =
         new ConsumerRecord<String, byte[]>(topic, 0, 0, order.toString(), body.getBytes(UTF_8));
     if (correlation != null) record.headers().add("correlationId", correlation.getBytes(UTF_8));
+    if (topic.equals(ProviderMessages.OUTCOME)) {
+      record
+          .headers()
+          .add("eventId", UUID.nameUUIDFromBytes(body.getBytes(UTF_8)).toString().getBytes(UTF_8));
+      record.headers().add("occurredAt", NOW.toString().getBytes(UTF_8));
+    }
     return record;
   }
 
@@ -271,11 +282,59 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void aReusedOutcomeEventIdNeverChangesTheCommittedDecision() {
+    createAccepted();
+    String fields =
+        "\"originSquadId\":\"SQUAD-10\",\"decidedAt\":\"2026-12-16T00:00:00Z\",\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"CONFIRMED\",\"revision\":2,"
+            + RELEASE;
+    var accepted = message(ProviderMessages.OUTCOME, null, fields);
+    replies.receive(accepted);
+    var contradictory =
+        message(
+            ProviderMessages.OUTCOME,
+            null,
+            fields
+                .replace("CONFIRMED", "CANCELLED_BY_PROVIDER")
+                .replace("\"revision\":2", "\"revision\":3")
+                .replace(RELEASE, REFUND));
+    contradictory
+        .headers()
+        .remove("eventId")
+        .add("eventId", accepted.headers().lastHeader("eventId").value());
+    replies.receive(contradictory);
+    assertThat(status()).isEqualTo("CONFIRMED");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='provider-outcome'", Long.class))
+        .isEqualTo(1);
+    neverRefunded();
+  }
+
+  @Test
+  void anOutcomeMissingItsStableEventHeaderNeverSettles() {
+    createAccepted();
+    var invalid =
+        message(
+            ProviderMessages.OUTCOME,
+            null,
+            "\"originSquadId\":\"SQUAD-10\",\"decidedAt\":\"2026-12-16T00:00:00Z\",\"bookingId\":\""
+                + BOOKING_ID
+                + "\",\"bookingStatus\":\"CONFIRMED\",\"revision\":2,"
+                + RELEASE);
+    invalid.headers().remove("eventId");
+    assertThatThrownBy(() -> replies.receive(invalid)).isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("PENDING_APPROVAL");
+    verify(processor, never()).settle(any(), anyString(), anyString(), anyString(), eq(11475L));
+  }
+
+  @Test
   void anImmediateRejectionRefundsTheCustomer() {
     dispatcher.dispatch();
     reply(
         ProviderMessages.CREATE_REPLY,
-        "\"bookingId\":null,\"bookingStatus\":\"REJECTED\",\"revision\":1," + REFUND);
+        "\"bookingId\":null,\"bookingStatus\":\"REJECTED\",\"revision\":1," + REFUND + "," + ERROR);
     assertThat(status()).isEqualTo("REJECTED");
     verify(processor).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
   }
@@ -322,16 +381,17 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void aProviderThatDoesNotKnowTheOrderGetsTheSameCreateAgainEvenLate() {
+  void repeatedUnknownAfterTheCapOnlyReconcilesEvenAfterRestart() {
     for (int step = 0; step < 8; step++) dispatchNext();
-    assertThat(sent.getLast().topic()).isEqualTo(STATUS);
-
-    reply(ProviderMessages.STATUS_REPLY, "\"result\":\"UNKNOWN\"");
-
-    int before = sent.size();
-    dispatcher.dispatch();
-    assertThat(sent).hasSize(before + 1);
-    assertThat(sent.getLast().topic()).isEqualTo(CREATE);
+    for (int step = 0; step < 6; step++) {
+      assertThat(sent.getLast().topic()).isEqualTo(STATUS);
+      reply(ProviderMessages.STATUS_REPLY, "\"result\":\"UNKNOWN\"");
+      reply(ProviderMessages.STATUS_REPLY, "\"result\":\"UNKNOWN\"");
+      dispatcher = new ProviderBookingDispatcher(jdbc, tx, new ProviderMessages(kafka));
+      assertThat(dispatchNext()).containsExactly(STATUS);
+    }
+    assertThat(sent.stream().filter(message -> message.topic().equals(CREATE))).hasSize(4);
+    assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
     neverRefunded();
   }
 
@@ -372,15 +432,34 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void aLongBrokerOutageDoesNotUseUpTheResends() {
+  void aLostAcknowledgementStillConsumesTheSendAndRestartKeepsTheLimit() {
+    var possiblyDelivered = new ArrayList<ProducerRecord<String, byte[]>>();
     when(kafka.send(any(ProducerRecord.class)))
-        .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
-    for (int step = 0; step < 12; step++) dispatchNext();
+        .thenAnswer(
+            call -> {
+              possiblyDelivered.add(call.getArgument(0));
+              return CompletableFuture.failedFuture(new IllegalStateException("lost ack"));
+            });
+    for (int step = 0; step < 12; step++) {
+      dispatchNext();
+      dispatcher = new ProviderBookingDispatcher(jdbc, tx, new ProviderMessages(kafka));
+    }
+    var creates =
+        possiblyDelivered.stream().filter(message -> message.topic().equals(CREATE)).toList();
+    assertThat(creates)
+        .hasSize(4)
+        .allSatisfy(
+            message -> {
+              assertThat(message.value()).isEqualTo(creates.getFirst().value());
+              assertThat(message.headers()).isEqualTo(creates.getFirst().headers());
+            });
     brokerAccepts();
-
-    var topics = new ArrayList<String>();
-    for (int step = 0; step < 10; step++) topics.addAll(dispatchNext());
-    assertThat(topics.stream().filter(CREATE::equals)).hasSize(4);
+    for (int step = 0; step < 6; step++) {
+      assertThat(dispatchNext()).containsExactly(STATUS);
+      reply(ProviderMessages.STATUS_REPLY, "\"result\":\"UNKNOWN\"");
+    }
+    assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
+    neverRefunded();
   }
 
   @Test
@@ -462,7 +541,11 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
     createAccepted();
     cancellations.request(customer, booking, "cancel-key-000001", null);
     dispatchNext();
-    reply(ProviderMessages.CANCEL_REPLY, "\"decision\":\"ACCEPTED\"");
+    reply(
+        ProviderMessages.CANCEL_REPLY,
+        "\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"decision\":\"ACCEPTED\",\"bookingStatus\":\"CANCELLED_BY_CUSTOMER\"");
     neverRefunded();
 
     assertThat(dispatchNext()).containsExactly(STATUS);
@@ -493,6 +576,7 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
     }
     assertThat(sent.stream().filter(message -> message.topic().equals(CANCEL))).hasSize(4);
     assertThat(dispatchNext()).containsExactly(STATUS);
+    assertThat(status()).isEqualTo("CANCELLATION_REQUESTED");
     neverRefunded();
   }
 
@@ -520,6 +604,43 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
         "\"bookingId\":\"" + BOOKING_ID + "\",\"decision\":\"REJECTED\"");
     assertThat(status()).isEqualTo("PENDING_APPROVAL");
     assertThat(dispatchNext()).isEmpty();
+  }
+
+  @Test
+  void anOldCancellationRefusalCannotUndoANewerRequestEvenIfItsReplyHandlerReplays() {
+    createAccepted();
+    cancellations.request(customer, booking, "cancel-key-000001", null);
+    dispatchNext();
+    long oldCommand =
+        jdbc.queryForObject(
+            "select id from commerce_outbox where kind='BOOKING_CANCEL'", Long.class);
+    var service =
+        new OwnerDecisionService(
+            jdbc,
+            new BookingOutcomeService(
+                jdbc,
+                tx,
+                new SettlementService(
+                    jdbc,
+                    tx,
+                    processor,
+                    new CommerceOutbox(jdbc),
+                    Clock.fixed(NOW, ZoneOffset.UTC)),
+                new CommerceOutbox(jdbc)));
+    service.cancelRefused(order, oldCommand);
+    assertThat(status()).isEqualTo("PENDING_APPROVAL");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='local' and event_id=?",
+                Long.class,
+                Long.toString(oldCommand)))
+        .isEqualTo(1);
+    cancellations.request(customer, booking, "cancel-key-000002", null);
+    // A consumer that had already performed the old lookup can still reach the service.
+    service.cancelRefused(order, oldCommand);
+    assertThat(status()).isEqualTo("CANCELLATION_REQUESTED");
+    assertThat(dispatchNext()).containsExactly(CANCEL);
+    neverRefunded();
   }
 
   @Test
@@ -594,6 +715,142 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
     assertThat(dispatchNext()).containsExactly(STATUS);
+  }
+
+  @Test
+  void wrongReplyKindCannotCompleteCreateOrCancel() {
+    var create = dispatchNext();
+    assertThat(create).containsExactly(CREATE);
+    assertThatThrownBy(
+            () ->
+                reply(
+                    ProviderMessages.CANCEL_REPLY,
+                    "\"bookingId\":null,\"decision\":\"TERMINAL_REJECTION\",\"revision\":1,\"rejectionCode\":\"ERR_CANCELLED_BEFORE_CREATE\","
+                        + REFUND))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
+    assertThat(dispatchNext()).containsExactly(STATUS);
+    assertThat(dispatchNext()).containsExactly(CREATE);
+    reply(
+        ProviderMessages.CREATE_REPLY,
+        "\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"PENDING_APPROVAL\",\"revision\":1");
+    cancellations.request(customer, booking, "cancel-key-000001", null);
+    assertThat(dispatchNext()).containsExactly(CANCEL);
+    assertThatThrownBy(
+            () ->
+                reply(
+                    ProviderMessages.CREATE_REPLY,
+                    "\"bookingId\":null,\"bookingStatus\":\"REJECTED\",\"revision\":2,"
+                        + REFUND
+                        + ","
+                        + ERROR))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("CANCELLATION_REQUESTED");
+    assertThat(dispatchNext()).containsExactly(STATUS);
+    neverRefunded();
+  }
+
+  @Test
+  void matchingCorrelationButWrongPartitionKeyCannotRefund() {
+    dispatchNext();
+    var valid =
+        message(
+            ProviderMessages.CREATE_REPLY,
+            header(sent.getLast(), "correlationId"),
+            "\"bookingId\":null,\"bookingStatus\":\"REJECTED\",\"revision\":1,"
+                + REFUND
+                + ","
+                + ERROR);
+    var invalid =
+        new ConsumerRecord<String, byte[]>(
+            valid.topic(), 0, 0, Ids.next().toString(), valid.value());
+    valid.headers().forEach(h -> invalid.headers().add(h));
+    assertThatThrownBy(() -> replies.receive(invalid)).isInstanceOf(IllegalArgumentException.class);
+    var otherOrder = Ids.next().toString();
+    var wrongOrder =
+        new ConsumerRecord<String, byte[]>(
+            valid.topic(),
+            0,
+            0,
+            otherOrder,
+            new String(valid.value(), UTF_8).replace(order.toString(), otherOrder).getBytes(UTF_8));
+    valid.headers().forEach(h -> wrongOrder.headers().add(h));
+    assertThatThrownBy(() -> replies.receive(wrongOrder))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
+    assertThat(dispatchNext()).containsExactly(STATUS);
+    neverRefunded();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "\"bookingId\":null,\"bookingStatus\":\"REJECTED\",\"revision\":1",
+        "\"bookingId\":null,\"bookingStatus\":\"REJECTED\",\"revision\":1,\"paymentDecision\":{\"action\":\"REFUND\",\"paymentActionId\":\"act-2\",\"amountMinor\":11475,\"currency\":\"USD\"}",
+        "\"bookingStatus\":\"REJECTED\",\"revision\":1,\"paymentDecision\":{\"action\":\"REFUND\",\"paymentActionId\":\"act-2\",\"amountMinor\":11475,\"currency\":\"USD\"},"
+            + ERROR,
+        "\"bookingId\":\"other\",\"bookingStatus\":\"REJECTED\",\"revision\":1,\"paymentDecision\":{\"action\":\"REFUND\",\"paymentActionId\":\"act-2\",\"amountMinor\":11475,\"currency\":\"USD\"},"
+            + ERROR
+      })
+  void incompleteOrContradictoryRejectionsNeverRefund(String fields) {
+    dispatchNext();
+    assertThatThrownBy(() -> reply(ProviderMessages.CREATE_REPLY, fields))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
+    assertThat(dispatchNext()).containsExactly(STATUS);
+    neverRefunded();
+  }
+
+  @Test
+  void unknownWithRefundAndTerminalWithoutCodeAreRejected() {
+    dispatchNext();
+    dispatchNext();
+    assertThatThrownBy(
+            () -> reply(ProviderMessages.STATUS_REPLY, "\"result\":\"UNKNOWN\"," + REFUND))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                reply(
+                    ProviderMessages.STATUS_REPLY,
+                    "\"result\":\"TERMINAL_REJECTION\",\"revision\":1," + REFUND))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("RECONCILING_DISPATCH");
+    neverRefunded();
+  }
+
+  @Test
+  void cancellationRefusalForAnotherBookingCannotRestore() {
+    createAccepted();
+    cancellations.request(customer, booking, "cancel-key-000001", null);
+    dispatchNext();
+    assertThatThrownBy(
+            () ->
+                reply(
+                    ProviderMessages.CANCEL_REPLY,
+                    "\"bookingId\":\"wrong-booking\",\"decision\":\"REJECTED\""))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(status()).isEqualTo("CANCELLATION_REQUESTED");
+    assertThat(dispatchNext()).containsExactly(STATUS);
+    neverRefunded();
+  }
+
+  @Test
+  void olderTerminalStatusCannotConsumeANewerPendingCancellation() {
+    confirmed();
+    cancellations.request(customer, booking, "cancel-key-000001", null);
+    dispatchNext();
+    assertThat(dispatchNext()).containsExactly(STATUS);
+    reply(
+        ProviderMessages.STATUS_REPLY,
+        "\"result\":\"FOUND\",\"revision\":1,\"reservation\":{\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"CANCELLED_BY_CUSTOMER\"},"
+            + REFUND);
+    assertThat(status()).isEqualTo("CANCELLATION_REQUESTED");
+    assertThat(dispatchNext()).containsExactly(CANCEL);
+    neverRefunded();
   }
 
   @Test

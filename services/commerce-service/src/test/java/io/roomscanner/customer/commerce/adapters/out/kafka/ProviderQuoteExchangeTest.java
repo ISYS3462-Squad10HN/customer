@@ -26,6 +26,8 @@ import java.util.Currency;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -52,7 +54,7 @@ class ProviderQuoteExchangeTest {
   private static final String QUOTED =
       """
       {"orderId":"%s","status":"QUOTED","quoteId":"quote-7","amountMinor":148500,"currency":"KRW",
-       "appliedDiscountId":"premium-10","discountAmountMinor":16500,
+       "appliedDiscountId":"dsc-102938","discountAmountMinor":16500,
        "expiresAt":"2027-01-10T10:15:00+07:00","addedLater":true}
       """
           .formatted(ORDER);
@@ -62,11 +64,15 @@ class ProviderQuoteExchangeTest {
 
   private final RoomListing listing = mock(RoomListing.class);
   private final List<ProducerRecord<String, byte[]>> sent = new ArrayList<>();
-  private final ProviderQuoteExchange exchange =
-      new ProviderQuoteExchange(new ProviderMessages(kafka), listing, Duration.ofMillis(60));
+  private final ProviderQuoteAssignment assignment = mock(ProviderQuoteAssignment.class);
+  private final AtomicReference<Object> ready = new AtomicReference<>(new Object());
+  private ProviderQuoteExchange exchange =
+      new ProviderQuoteExchange(
+          new ProviderMessages(kafka), listing, assignment, Duration.ofMillis(100));
 
   @BeforeEach
   void listed() {
+    when(assignment.token()).thenAnswer(call -> ready.get());
     when(listing.find(STAY)).thenReturn(new ListedRoom("Han Hotel", "Twin", null, null, null));
   }
 
@@ -104,6 +110,109 @@ class ProviderQuoteExchangeTest {
   }
 
   @Test
+  void aFreshGroupCannotSendUntilItsConsumerHasResolvedLatestThenRecovers() {
+    ready.set(null);
+
+    fails(503);
+
+    verifyNoInteractions(kafka, listing);
+    ready.set(new Object());
+    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+    assertThat(exchange.quote(ask()).terms().ownerQuoteId()).isEqualTo("quote-7");
+    assertThat(sent).hasSize(1);
+  }
+
+  @Test
+  void aRebalanceCannotAcceptAnInFlightQuoteEvenWhenItHasAReply() {
+    onSend(
+        message -> {
+          answer(header(message, "correlationId"), QUOTED);
+          ready.set(null);
+          ready.set(new Object());
+        });
+
+    fails(503);
+
+    assertThat(sent).hasSize(1);
+    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+    assertThat(exchange.quote(ask()).terms().ownerQuoteId()).isEqualTo("quote-7");
+  }
+
+  @Test
+  void completedReplyCannotWinAfterTheAbsoluteDeadlineIncludingProducerWait() {
+    AtomicLong clock = new AtomicLong();
+    exchange =
+        new ProviderQuoteExchange(
+            new ProviderMessages(kafka), listing, assignment, Duration.ofSeconds(2), clock::get);
+    onSend(
+        message -> {
+          answer(header(message, "correlationId"), QUOTED);
+          // Simulate a blocked producer returning an already-completed future after the full
+          // budget.
+          clock.addAndGet(Duration.ofMillis(8500).toNanos());
+        });
+
+    fails(503);
+
+    assertThat(sent).hasSize(1);
+    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+    assertThat(exchange.quote(ask()).terms().ownerQuoteId()).isEqualTo("quote-7");
+  }
+
+  @Test
+  void theListingLookupConsumesTheSameAbsoluteBudgetAndDoesNotSendWhenItIsSpent() {
+    AtomicLong clock = new AtomicLong();
+    exchange =
+        new ProviderQuoteExchange(
+            new ProviderMessages(kafka), listing, assignment, Duration.ofSeconds(2), clock::get);
+    when(listing.find(STAY))
+        .thenAnswer(
+            call -> {
+              clock.addAndGet(Duration.ofMillis(8500).toNanos());
+              return new ListedRoom("Han Hotel", "Twin", null, null, null);
+            });
+
+    fails(503);
+
+    verifyNoInteractions(kafka);
+  }
+
+  @Test
+  void wrongTopicAndOrderKeyCannotCompleteAWaitingQuote() {
+    onSend(
+        message -> {
+          for (String[] wrong :
+              List.of(
+                  new String[] {ProviderMessages.CREATE_REPLY, ORDER.toString()},
+                  new String[] {ProviderMessages.QUOTE_REPLY, UUID.randomUUID().toString()})) {
+            var reply =
+                new ConsumerRecord<String, byte[]>(
+                    wrong[0], 0, 0, wrong[1], QUOTED.getBytes(UTF_8));
+            reply.headers().add("correlationId", header(message, "correlationId").getBytes(UTF_8));
+            exchange.receive(reply);
+          }
+        });
+
+    fails(503);
+
+    assertThat(sent).hasSize(3);
+  }
+
+  @Test
+  void explicitNullIsAValidNoDiscountOwnerReply() {
+    onSend(
+        message ->
+            answer(
+                header(message, "correlationId"),
+                QUOTED
+                    .replace("\"dsc-102938\"", "null")
+                    .replace("\"discountAmountMinor\":16500", "\"discountAmountMinor\":0")));
+    var offer = exchange.quote(new Ask(ORDER, STAY, null, false, null));
+    assertThat(offer.appliedDiscountId()).isNull();
+    assertThat(offer.terms().price().discountAmountMinor()).isZero();
+  }
+
+  @Test
   void sendsTheContractRequestAndReturnsTheProvidersTerms() {
     onSend(message -> answer(header(message, "correlationId"), QUOTED));
 
@@ -114,7 +223,7 @@ class ProviderQuoteExchangeTest {
             "quote-7",
             new OwnerPrice(Currency.getInstance("KRW"), 148500, 16500),
             Instant.parse("2027-01-10T03:15:00Z"));
-    assertThat(offer).isEqualTo(new Offer("Han Hotel", "Twin", terms, "premium-10"));
+    assertThat(offer).isEqualTo(new Offer("Han Hotel", "Twin", terms, "dsc-102938"));
     var message = sent.getFirst();
     assertThat(message.topic()).isEqualTo("rs.cp.pp.booking-quote.request");
     assertThat(message.key()).isEqualTo(ORDER.toString());
@@ -222,6 +331,8 @@ class ProviderQuoteExchangeTest {
         "ORDER",
         "\"status\":\"QUOTED\"|\"status\":\"MAYBE\"",
         "\"quoteId\":\"quote-7\",|",
+        "\"appliedDiscountId\":\"dsc-102938\",|",
+        "\"appliedDiscountId\":\"dsc-102938\"|\"appliedDiscountId\":102938",
         "\"amountMinor\":148500|\"amountMinor\":-1",
         "\"amountMinor\":148500|\"amountMinor\":9007199254740992",
         "\"amountMinor\":148500|\"amountMinor\":0",

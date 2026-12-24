@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
  * Applies what the Provider Portal decided about a paid order, known by the order ID it was sent.
  */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class OwnerDecisionService {
   private final JdbcTemplate jdbc;
   private final BookingOutcomeService outcomes;
@@ -30,6 +30,14 @@ public class OwnerDecisionService {
   private record PaidBooking(UUID id, long amountMinor, String currency) {}
 
   public void apply(UUID orderId, Decision decision) {
+    apply(orderId, decision, null);
+  }
+
+  public void applyOutcome(UUID orderId, Decision decision, UUID eventId) {
+    apply(orderId, decision, java.util.Objects.requireNonNull(eventId));
+  }
+
+  private void apply(UUID orderId, Decision decision, UUID eventId) {
     var booking = paidBooking(orderId);
     var action = decision.action();
     // Only a full release or refund of the captured payment is supported.
@@ -44,11 +52,12 @@ public class OwnerDecisionService {
         decision.revision(),
         decision.status(),
         localId(decision.bookingId()),
-        action == null ? null : localId(action.id()));
+        action == null ? null : localId(action.id()),
+        eventId);
   }
 
-  public void cancelRefused(UUID orderId) {
-    outcomes.cancelRefused(paidBooking(orderId).id());
+  public void cancelRefused(UUID orderId, long outboxId) {
+    outcomes.cancelRefused(paidBooking(orderId).id(), outboxId);
   }
 
   private PaidBooking paidBooking(UUID orderId) {
