@@ -26,6 +26,8 @@ permissions:
 env:
   CI_BASE: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
   CI_COMPONENT: ${{ inputs.component }}
+  # Newer Docker would add an index around each image, which hides the config digest that Testing checks.
+  BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
 
 defaults:
   run:
@@ -71,6 +73,8 @@ jobs:
           bash scripts/release/deploy.test.sh
           bash scripts/release/deploy-infra-policy.test.sh
           python3 -B scripts/release/test-verify-bootstrap-set.py -v
+      - name: Rehearse publishing from main and releasing the same image
+        run: bash scripts/release/promote.test.sh
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs

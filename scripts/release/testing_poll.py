@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from typing import Callable
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
@@ -31,6 +33,10 @@ FULL = (1 << len(UNITS)) - 1
 MAX_BYTES = 1_800_000_000
 MAX_HISTORY = 30
 ADAPTER = "/usr/local/libexec/roomscanner-testing-transport"
+TARGET = "roomscanner-main-testing"
+FIXTURE_LABEL = "io.roomscanner.fixture"
+REGISTRY_MANIFESTS = "registry-manifests"
+ACCEPTANCE_LIFETIME = timedelta(days=14)
 
 
 class Refused(RuntimeError):
@@ -238,11 +244,15 @@ def resolve(api, workflow, sha, current):
 
 
 def select_artifact(api, run, unit):
-    match = [a for a in api.artifacts(run) if a["name"] == f"image-{unit}"]
-    insist(len(match) == 1, f"missing or duplicate image artifact for {unit}")
+    return named_artifact(api, run, f"image-{unit}")
+
+
+def named_artifact(api, run, name):
+    match = [a for a in api.artifacts(run) if a["name"] == name]
+    insist(len(match) == 1, f"missing or duplicate artifact {name}")
     a = match[0]
     insist(type(a["id"]) is int and a["id"] > 0 and a["expired"] is False
-           and DIGEST.fullmatch(a.get("digest") or ""), f"invalid or expired image artifact for {unit}")
+           and DIGEST.fullmatch(a.get("digest") or ""), f"invalid or expired artifact {name}")
     return a
 
 
@@ -264,8 +274,8 @@ def materialize(zip_path, bundle, unit):
         return archive, parts[0]
 
 
-def image_id(archive, unit, source):
-    """Read bounded Docker metadata in isolation; no Docker daemon or tar extraction."""
+def inspect_image(archive, unit, source):
+    """Return the image ID and whether it is a fixture build. Uses no Docker daemon or tar extraction."""
     records = {}
     manifest = None
     with tarfile.open(archive, "r|gz") as stream:
@@ -292,13 +302,106 @@ def image_id(archive, unit, source):
     insist(info["os"] == "linux" and info["architecture"] == "amd64"
            and labels["org.opencontainers.image.source"] == f"https://github.com/{REPOSITORY}"
            and labels["org.opencontainers.image.revision"] == source, "Docker image provenance mismatch")
-    return "sha256:" + check[1]
+    return "sha256:" + check[1], FIXTURE_LABEL in labels
 
 
-def poll(api, workflow, transport, state, key, sign):
+def registry_manifests(api, run, scratch):
+    """Read the registry manifests of the images that this main run published, by component."""
+    if not any(artifact["name"] == REGISTRY_MANIFESTS for artifact in api.artifacts(run)):
+        return {}
+    path = scratch / f"{REGISTRY_MANIFESTS}-{run['id']}.zip"
+    api.download(named_artifact(api, run, REGISTRY_MANIFESTS), path)
+    with ZipFile(path) as z:
+        files = z.infolist()
+        insist(len({f.filename for f in files}) == len(files)
+               and {f.filename for f in files} <= {f"{unit}.json" for unit in UNITS}
+               and all(0 < f.file_size <= 1_000_000 for f in files), "unexpected registry manifest entries")
+        return {f.filename.removesuffix(".json"): z.read(f) for f in files}
+
+
+def acceptance_records(api, release, inspected, scratch):
+    """Describe each deployed image that a release could promote. Fixture builds never qualify."""
+    published = {}
+    records = []
+    for unit, (source, run) in sorted(release.images.items()):
+        config_id, fixture = inspected[unit]
+        if fixture:
+            continue
+        if run["id"] not in published:
+            published[run["id"]] = registry_manifests(api, run, scratch)
+        manifest = published[run["id"]].get(unit)
+        if manifest is None:
+            print(f"{unit} has no registry copy from its main run, so it cannot be accepted", file=sys.stderr)
+            continue
+        # The digest is the hash of these bytes, so they prove which image the registry holds.
+        insist(json.loads(manifest)["config"]["digest"] == config_id, f"registry holds a different image for {unit}")
+        records.append({"schema": 1, "target": TARGET, "repository": f"https://github.com/{REPOSITORY}",
+                        "component": unit, "source_revision": source,
+                        "image": f"ghcr.io/{REPOSITORY.lower()}-{unit}",
+                        "registry_digest": "sha256:" + hashlib.sha256(manifest).hexdigest(),
+                        "image_config_id": config_id, "testing_revision": release.sha,
+                        "build_run": {"id": run["id"], "attempt": run["run_attempt"]}})
+    return records
+
+
+@dataclass(frozen=True)
+class Acceptances:
+    """Signs what passed on Testing. Records stay in the state folder until they are delivered."""
+
+    state: Path
+    folder: Path
+    key: Path
+    sign: Callable
+    now: Callable = lambda: datetime.now(timezone.utc)
+
+    def prepare(self, revision, records):
+        (self.state / f"prepared-{revision}.json").write_text(json.dumps(records))
+
+    def settle(self, current):
+        """Accept the update that Testing now runs, drop any that failed, then deliver what is waiting."""
+        for prepared in self.state.glob("prepared-*.json"):
+            if prepared.name == f"prepared-{current}.json":
+                self.accept(prepared, current)
+            prepared.unlink()
+        try:
+            for waiting in sorted(self.state.glob("accepted-*.json")):
+                for record in json.loads(waiting.read_text()):
+                    self.deliver(record)
+                waiting.unlink()
+        except (OSError, subprocess.SubprocessError) as error:
+            # Testing itself is healthy, so a missing folder must not stop its deployments.
+            print(f"acceptance not delivered ({type(error).__name__}); the next poll will retry", file=sys.stderr)
+
+    def accept(self, prepared, revision):
+        now = self.now()
+        times = {"accepted_at": utc(now), "expires_at": utc(now + ACCEPTANCE_LIFETIME)}
+        records = [{**record, **times} for record in json.loads(prepared.read_text())]
+        partial = self.state / f"partial-{revision}"
+        partial.write_text(json.dumps(records))
+        partial.replace(self.state / f"accepted-{revision}.json")
+
+    def deliver(self, record):
+        name = f"testing-acceptance-{record['component']}-{record['source_revision']}.json"
+        with TemporaryDirectory(prefix=".incoming-", dir=self.folder) as tmp:
+            data, signature = Path(tmp) / name, Path(tmp) / f"{name}.sig"
+            data.write_text(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
+            self.sign(self.key, data, signature)
+            # The record goes last, so a reader that finds one always finds its signature.
+            for path in (signature, data):
+                path.chmod(0o644)
+                path.replace(self.folder / path.name)
+
+
+def utc(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def poll(api, workflow, transport, state, key, sign, acceptances=None):
     insist(api.workflow_id() == workflow, "installed workflow identity no longer matches GitHub")
     sha = api.branch()
     current = transport("--current").strip()
+    if acceptances:
+        acceptances.settle(current)
     release = resolve(api, workflow, sha, current)
     if not release.runs:
         return "already on exact main"
@@ -307,6 +410,7 @@ def poll(api, workflow, transport, state, key, sign):
         bundle = Path(tmp) / sha
         bundle.mkdir(mode=0o700)
         images = {}
+        inspected = {}
         for unit in sorted(release.images):
             source, run = release.images[unit]
             artifact = select_artifact(api, run, unit)
@@ -315,9 +419,10 @@ def poll(api, workflow, transport, state, key, sign):
             api.download(artifact, archive_zip)
             archive, compressed_hash = materialize(archive_zip, bundle, unit)
             archive_zip.unlink()
-            images[unit] = {"sha256": compressed_hash, "source_revision": source,
-                            "id": image_id(archive, unit, source)}
-        manifest = {"schema": 1, "target": "roomscanner-main-testing",
+            inspected[unit] = inspect_image(archive, unit, source)
+            images[unit] = {"sha256": compressed_hash, "source_revision": source, "id": inspected[unit][0]}
+        records = acceptance_records(api, release, inspected, Path(tmp)) if acceptances else []
+        manifest = {"schema": 1, "target": TARGET,
                     "repository": f"https://github.com/{REPOSITORY}", "ref": "refs/heads/main",
                     "revision": sha, "base_revision": current, "images": images,
                     # Each image's source_revision names the run here that built it.
@@ -336,8 +441,12 @@ def poll(api, workflow, transport, state, key, sign):
             raise Pending("another run attempt superseded the release")
         if api.branch() != sha:
             raise Pending("main advanced immediately before activation")
+        if records:
+            acceptances.prepare(sha, records)
         transport("--source-sha", sha, "--bundle", str(bundle))
         insist(transport("--current").strip() == sha, "transport returned without verified activation")
+        if acceptances:
+            acceptances.settle(sha)
     return f"testing applied {sha} ({len(images)} changed app images)"
 
 
@@ -370,10 +479,13 @@ def main():
     token = (creds / "github-read-token").read_text().strip()
     insist(token and not re.search(r"\s", token), "GitHub read credential unavailable")
     os.umask(0o077)
+    folder = os.environ.get("ROOMSCANNER_ACCEPTANCE_DIR")
+    acceptances = Acceptances(args.state_dir, Path(folder), creds / "testing-acceptance-key",
+                              sign_manifest) if folder else None
     try:
         with locked(args.state_dir / "testing.lock"):
             print(poll(Github(token), args.workflow_id, transport_cmd, args.state_dir,
-                       creds / "testing-signing-key", sign_manifest))
+                       creds / "testing-signing-key", sign_manifest, acceptances))
     except (Pending, BlockingIOError) as error:
         print(f"waiting: {error}")
     except (Refused, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):

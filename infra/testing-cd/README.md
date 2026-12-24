@@ -84,3 +84,31 @@ main. If fresh full-build evidence is needed, set
 `ROOMSCANNER_TESTING_FORCE_FULL='true'` before that push. Manual dispatch
 cannot promote. Verify the signed guest checkpoint and unset the
 flag after successful recovery; never advance the checkpoint by hand.
+
+## Signed acceptance
+
+With the optional drop-in `roomscanner-testing-acceptance.conf`, the controller signs one record for each component image that a deployment replaced. It signs only after the guest reports the new revision, so a failed or rolled-back update gets no record. Without the drop-in, deployments work as before.
+
+| Field | Meaning |
+|---|---|
+| `schema`, `target`, `repository`, `component` | `1`, `roomscanner-main-testing`, the Customer repository URL and the component name |
+| `source_revision` | The commit that built the image. The release tag must point at it |
+| `image`, `registry_digest` | The GHCR name and the digest that a release promotes |
+| `image_config_id` | The image that Testing ran. It equals `config.digest` in the registry manifest |
+| `testing_revision` | The main commit that Testing ran when it passed |
+| `build_run` | `id` and `attempt` of the main validation run |
+| `accepted_at`, `expires_at` | UTC times like `2026-12-24T04:30:00Z`, 14 days apart |
+
+Each `testing-acceptance-COMPONENT-SOURCE_REVISION.json` has a detached SHA-256 signature in `.json.sig`. The signature arrives first. Check it with the public key:
+
+```bash
+openssl dgst -sha256 -verify testing-acceptance.pub -signature FILE.json.sig FILE.json
+```
+
+To set it up, a controller administrator:
+
+1. Creates a new key pair for this purpose only. Never reuse the handoff key or a production key. The private key stays on the controller and production gets only the public key.
+2. Provides the folder in the drop-in. The poller account may write to it. Production reads it and must not write to it.
+3. Installs the current poller and the drop-in, reloads systemd, and checks the next deployment for a record that verifies.
+
+A missing folder never blocks Testing. The records wait in the controller's state folder and the next poll tries again. An image without a registry copy, such as fixture Discovery, is deployed and gets no record. If the registry copy differs from the image that Testing would run, the rollout stops.

@@ -13,8 +13,6 @@ const internal = new Set(['build', 'chore', 'ci', 'docs', 'refactor', 'style', '
 const sections = ['Breaking changes', 'Added', 'Changed', 'Dependencies', 'Fixed', 'Removed', 'Deprecated', 'Security', 'Other changes', 'Internal'];
 export const requiredJobs = [
   'Validate the component tag',
-  'Verify and scan the selected component',
-  'Verify and scan selected images',
   'Publish and attest the verified component image',
 ];
 const commands = ['changes', 'draft', 'document', 'changelog'];
@@ -256,13 +254,13 @@ export function renderArtifact({ repository, commit, record, run, published, tag
     ['Digest', `\`${record.digest}\``],
     ['Source commit', `\`${commit}\``],
     ['Release run', runLink],
-    ['Image scan', `The scan job passed in ${runLink}. It fails only on a critical finding with a fix available`],
+    ['Image scan', `The scan passed in ${runLink}. It fails only on a critical finding with a fix available`],
     ['Attestation', `Present in GitHub's attestation store for this digest. It names the release workflow, ${tag} and this commit. The deployment gate checks its signature`],
   ];
   return [
     '### Published image',
     '',
-    `Published ${published} by release run ${runLink}, whose tag check, build, scan, publish and attestation jobs all succeeded. `
+    `Published ${published} by release run ${runLink}, whose tag check, image scan, publish and attestation all succeeded. `
     + 'Record rollout and rollback evidence on the task that owns the deployment.',
     '',
     '| | |',

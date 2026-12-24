@@ -23,11 +23,6 @@ const releaseRun = (commit, extra = {}) => ({
 });
 const passedRun = () => [
   job('Validate the component tag', 'success'),
-  job('Verify and scan the selected component / Select affected components', 'success'),
-  job('Verify and scan the selected component / Frontend / web', 'success'),
-  job('Verify and scan the selected component / Java / event-service', 'skipped'),
-  job('Verify and scan the selected component / Verify and scan selected images', 'success'),
-  job('Verify and scan the selected component / CI required', 'success'),
   job('Publish and attest the verified component image', 'success'),
 ];
 
@@ -201,25 +196,30 @@ test('every required job of the release run must have passed', () => {
   const without = name => passedRun().filter(item => !item.name.split(' / ').includes(name));
   assert.throws(() => verifyRun(without('Publish and attest the verified component image')), /did not succeed at "Publish and attest/);
   assert.throws(() => verifyRun(without('Validate the component tag')), /did not succeed at "Validate the component tag"/);
-  assert.throws(() => verifyRun(without('Verify and scan selected images')), /did not succeed at "Verify and scan selected images"/);
   assert.throws(() => verifyRun([]), /did not succeed at "Validate the component tag"/);
   const failed = passedRun().map(item => (item.name === 'Publish and attest the verified component image' ? job(item.name, 'failure') : item));
   assert.throws(() => verifyRun(failed), /did not succeed at "Publish and attest/);
-  const cancelled = passedRun().map(item => (item.name.endsWith('Frontend / web') ? job(item.name, 'cancelled') : item));
-  assert.throws(() => verifyRun(cancelled), /did not succeed at "Verify and scan the selected component"/);
-  const scanSkipped = passedRun().map(item => (item.name.endsWith('Verify and scan selected images') ? job(item.name, 'skipped') : item));
-  assert.throws(() => verifyRun(scanSkipped), /did not succeed at "Verify and scan selected images"/);
+  const skipped = passedRun().map(item => (item.name === 'Validate the component tag' ? job(item.name, 'skipped') : item));
+  assert.throws(() => verifyRun(skipped), /did not succeed at "Validate the component tag"/);
   // A job that has not concluded yet does not count as passed.
   const running = passedRun().map(item => (item.name === 'Publish and attest the verified component image' ? job(item.name, null) : item));
   assert.throws(() => verifyRun(running), /did not succeed at "Publish and attest/);
 });
 
-test('every required job name is a job name in the workflow files', () => {
-  const text = ['release', 'ci'].map(name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8')).join('\n');
+test('every required job name is a job name in the release workflow', () => {
+  const text = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8');
   for (const name of requiredJobs) {
     assert.match(text, new RegExp(`^\\s+name: ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm'), name);
   }
-  assert.equal(requiredJobs.length, 4);
+  assert.equal(requiredJobs.length, 2);
+});
+
+test('a release promotes the image from main and never builds one', () => {
+  const text = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const steps = ['promote.sh find', 'scan-images.sh', 'actions/attest@', 'promote.sh tag'].map(step => text.indexOf(step));
+  assert.ok(steps.every(position => position > 0));
+  assert.deepEqual(steps, [...steps].sort((left, right) => left - right));
+  assert.doesNotMatch(text, /ci\.yml|docker build(?!x)|docker push/);
 });
 
 test('a draft release is not a published release', () => {
@@ -249,14 +249,14 @@ test('the artifact block names the image, digest, commit, run, scan result and a
   const record = { image: 'ghcr.io/example/customer-web', digest: DIGEST };
   const text = renderArtifact({ repository: REPO, commit, record, run: '50819228747', published: '2026-12-21', tag: 'web/v0.0.3' });
   assert.ok(text.startsWith('### Published image\n\nPublished 2026-12-21 by release run '
-    + '[50819228747](' + REPO_URL + '/actions/runs/50819228747), whose tag check, build, scan, publish and attestation jobs all succeeded. '
+    + '[50819228747](' + REPO_URL + '/actions/runs/50819228747), whose tag check, image scan, publish and attestation all succeeded. '
     + 'Record rollout and rollback evidence on the task that owns the deployment.'));
   for (const row of [
     `| Image | \`ghcr.io/example/customer-web\` |`,
     `| Digest | \`${DIGEST}\` |`,
     `| Source commit | \`${commit}\` |`,
     `| Release run | [50819228747](${REPO_URL}/actions/runs/50819228747) |`,
-    `| Image scan | The scan job passed in [50819228747](${REPO_URL}/actions/runs/50819228747). It fails only on a critical finding with a fix available |`,
+    `| Image scan | The scan passed in [50819228747](${REPO_URL}/actions/runs/50819228747). It fails only on a critical finding with a fix available |`,
     '| Attestation | Present in GitHub\'s attestation store for this digest. It names the release workflow, web/v0.0.3 and this commit. '
     + 'The deployment gate checks its signature |',
     `\`component-release.json\` from that run is attached to this release. Deploy only through the gate in the `

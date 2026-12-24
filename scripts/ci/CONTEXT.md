@@ -4,11 +4,10 @@
 
 - The PR test merge commit and target branch SHA for component CI.
 - The open PR number and suite for [manual PR validation](../../.github/workflows/pr-validation.yml).
-- The requested component when the release workflow calls component CI.
 
 ## Web dependency evidence (DEP-M02)
 
-For a web release, open the Actions run for its release tag and select **Verify and scan the selected component → Frontend / web**. In the run summary download `sbom-web-<revision>-<run ID>-<attempt>` within seven days. For a PR use its Component CI run and tested merge SHA. Retain the artifact with release evidence before it expires. On a partial rerun use the attempt that built the web image.
+For a web release, open the main validation run of the released commit and select **Verify main components → Frontend / web**. In the run summary download `sbom-web-<revision>-<run ID>-<attempt>` within seven days. For a PR use its Component CI run and tested merge SHA. Retain the artifact with release evidence before it expires. On a partial rerun use the attempt that built the web image.
 
 - `web.cdx.json` is a CycloneDX 1.5 inventory of unique locked npm packages. Required entries cover production dependencies. Optional entries are development-only tools such as Vite, TypeScript and Vitest. Platform-specific packages are included even when the runner skips installation. This is a pre-build inventory, not a list of files shipped in nginx. The separate image scan covers the container.
 - `build.json` records the Git revision, run, attempt, lockfile SHA-256 and SHA-256 of the compressed `image-web` archive. Compare the latter with `web.sha256` in the same run. The archive checksum differs from a published registry digest.
@@ -73,7 +72,7 @@ The active default-branch ruleset requires one PR approval and **CI required**. 
 
 The **stress** option is available from the same manual workflow. It runs the bounded k6 profile and uploads its results. Its result has no merge requirement.
 
-The [independent release workflow](../release/CONTEXT.md) runs when a stable GitHub Release is published for a component tag on main. It runs the same checks for that component, publishes the scanned image and attests its digest. After it succeeds, a separate [release page workflow](../../.github/workflows/release-page.yml) records the image and the change list on the release page. The private guest checks the exact approved commit against its deployment record.
+The [independent release workflow](../release/CONTEXT.md) runs when a stable GitHub Release is published for a component tag on main. It finds the image that main validation already tested and published for that commit, scans it again and attests the same digest for the release tag. After it succeeds, a separate [release page workflow](../../.github/workflows/release-page.yml) records the image and the change list on the release page. The private guest checks the exact approved commit against its deployment record.
 
 ## Outputs
 

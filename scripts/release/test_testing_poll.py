@@ -1,8 +1,11 @@
+from contextlib import redirect_stderr
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
@@ -10,18 +13,18 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from testing_poll import (FULL, Pending, Refused, REPOSITORY, REPO_ID, WORKFLOW,
-                          image_id, materialize, poll, resolve, select_artifact)
+from testing_poll import (Acceptances, FIXTURE_LABEL, FULL, Pending, Refused, REPOSITORY, REPO_ID, WORKFLOW,
+                          inspect_image, materialize, poll, resolve, select_artifact, sign_manifest)
 from testing_transport import receive
 
 A, B, C, D = (x * 40 for x in "abcd")
 ID = 43
 WEB = 1 << 8
 COMMERCE = 1 << 1
-def gz_image(path, unit, source, tag=None, label=None):
+def gz_image(path, unit, source, tag=None, label=None, extra=None):
     data = json.dumps({"os": "linux", "architecture": "amd64", "config": {"Labels": {
         "org.opencontainers.image.source": f"https://github.com/{REPOSITORY}",
-        "org.opencontainers.image.revision": label or source}}}).encode()
+        "org.opencontainers.image.revision": label or source, **(extra or {})}}}).encode()
     docker_id = hashlib.sha256(data).hexdigest()
     manifest = json.dumps([{"Config": f"blobs/sha256/{docker_id}",
                             "RepoTags": [tag or f"roomscanner/{unit}:ci-{source}"]}]).encode()
@@ -276,10 +279,12 @@ class PollTests(unittest.TestCase):
     def test_archive_config_revision_authentication(self):
         archive = self.path / "test.tar.gz"
         expected = gz_image(archive, "web", C)
-        self.assertEqual(image_id(archive, "web", C), "sha256:" + expected)
+        self.assertEqual(inspect_image(archive, "web", C), ("sha256:" + expected, False))
+        fixture = gz_image(archive, "web", C, extra={FIXTURE_LABEL: "true"})
+        self.assertEqual(inspect_image(archive, "web", C), ("sha256:" + fixture, True))
         gz_image(archive, "web", C, label=B)
         with self.assertRaisesRegex(Refused, "provenance"):
-            image_id(archive, "web", C)
+            inspect_image(archive, "web", C)
 
     def test_zip_extra_path_refused(self):
         bundle = self.path / "bundle"
@@ -339,6 +344,191 @@ class PollTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "insufficient free space"):
                 receive(C, blob, self.path, self.fail)
         self.assertFalse((self.path / C).exists())
+
+
+class AcceptanceAPI(API):
+    """The same releases, plus the registry manifests that main publishes for each run."""
+
+    def __init__(self):
+        super().__init__()
+        self.labels = {}
+        self.published = {"commerce-service", "web"}
+        self.wrong_config = False
+        self.extra_entry = None
+
+    def artifacts(self, run):
+        manifests = {"id": 9, "name": "registry-manifests", "expired": False,
+                     "digest": "sha256:" + "f" * 64, "_source": run["head_sha"]}
+        return super().artifacts(run) + ([manifests] if self.published else [])
+
+    def manifest(self, unit, source):
+        config = "0" * 64 if self.wrong_config else gz_image(
+            self.scratch / "config.tar.gz", unit, source, extra=self.labels)
+        return json.dumps({"schemaVersion": 2, "config": {"digest": f"sha256:{config}"}, "layers": []}).encode()
+
+    def download(self, artifact, dest):
+        source = artifact["_source"]
+        with ZipFile(dest, "w") as z:
+            if artifact["name"] == "registry-manifests":
+                for unit in self.published:
+                    z.writestr(f"{unit}.json", self.manifest(unit, source))
+                if self.extra_entry:
+                    z.writestr(self.extra_entry, "{}")
+                return
+            unit = artifact["name"].removeprefix("image-")
+            archive = self.scratch / "image.tar.gz"
+            gz_image(archive, unit, source, extra=self.labels)
+            z.writestr(f"{unit}.sha256", f"{hashlib.sha256(archive.read_bytes()).hexdigest()} ci-images/{unit}.tar.gz\n")
+            z.write(archive, f"{unit}.tar.gz")
+
+
+class AcceptanceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state, self.folder = self.root / "state", self.root / "folder"
+        self.state.mkdir()
+        self.folder.mkdir()
+        self.api = AcceptanceAPI()
+        self.api.scratch = self.root
+        self.api.add(C, A, WEB, 11, run_attempt=2)
+        self.current = A
+        self.after_apply = lambda: None
+        self.now = datetime(2026, 12, 24, 4, 30, tzinfo=timezone.utc)
+
+    def transport(self, *args):
+        if args == ("--current",):
+            return self.current
+        self.after_apply()
+        self.current = args[1]
+
+    @staticmethod
+    def sign(key, data, signature):
+        signature.write_bytes(key.name.encode() + b":" + hashlib.sha256(data.read_bytes()).digest())
+
+    def poll(self):
+        acceptances = Acceptances(self.state, self.folder, self.root / "acceptance-key", self.sign, lambda: self.now)
+        with redirect_stderr(io.StringIO()) as self.log:
+            return poll(self.api, ID, self.transport, self.state, self.root / "handoff-key", self.sign, acceptances)
+
+    def written(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def refuse(self):
+        raise Refused("simulated effective rollback")
+
+    def test_healthy_deployment_signs_the_agreed_record(self):
+        self.poll()
+        name = f"testing-acceptance-web-{C}.json"
+        self.assertEqual(self.written(), [name, name + ".sig"])
+        data = (self.folder / name).read_bytes()
+        manifest = self.api.manifest("web", C)
+        self.assertEqual(json.loads(data), {
+            "schema": 1, "target": "roomscanner-main-testing",
+            "repository": f"https://github.com/{REPOSITORY}", "component": "web", "source_revision": C,
+            "image": "ghcr.io/isys3462-squad10hn/customer-web",
+            "registry_digest": "sha256:" + hashlib.sha256(manifest).hexdigest(),
+            "image_config_id": json.loads(manifest)["config"]["digest"],
+            "testing_revision": C, "build_run": {"id": 11, "attempt": 2},
+            "accepted_at": "2026-12-24T04:30:00Z", "expires_at": "2027-01-07T04:30:00Z"})
+        self.assertEqual((self.folder / (name + ".sig")).read_bytes(),
+                         b"acceptance-key:" + hashlib.sha256(data).digest())
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_record_verifies_with_the_acceptance_public_key_only(self):
+        for name in ("acceptance-key", "handoff-key"):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+                            "-out", str(self.root / name)], check=True, capture_output=True)
+            subprocess.run(["openssl", "pkey", "-in", str(self.root / name), "-pubout",
+                            "-out", str(self.root / f"{name}.pub")], check=True)
+        self.sign = sign_manifest
+        self.poll()
+        record = self.folder / f"testing-acceptance-web-{C}.json"
+
+        def verified(key):
+            return subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(self.root / f"{key}.pub"), "-signature",
+                                   f"{record}.sig", str(record)], capture_output=True).returncode == 0
+        self.assertTrue(verified("acceptance-key"))
+        self.assertFalse(verified("handoff-key"))
+        record.write_text(record.read_text().replace('"component":"web"', '"component":"api-gateway"'))
+        self.assertFalse(verified("acceptance-key"))
+
+    def test_carried_forward_image_keeps_its_own_source_and_run(self):
+        self.api.history.clear()
+        self.api.add(B, A, COMMERCE, 10)
+        self.api.add(C, B, WEB, 11)
+        self.poll()
+        record = json.loads((self.folder / f"testing-acceptance-commerce-service-{B}.json").read_text())
+        self.assertEqual((record["source_revision"], record["testing_revision"], record["build_run"]),
+                         (B, C, {"id": 10, "attempt": 1}))
+
+    def test_failed_deployment_is_never_accepted(self):
+        self.after_apply = self.refuse
+        with self.assertRaises(Refused):
+            self.poll()
+        self.assertEqual(self.written(), [])
+        self.api.history.clear()
+        self.api.tip = A
+        self.poll()
+        self.assertEqual((self.written(), list(self.state.iterdir())), ([], []))
+
+    def test_crash_after_activation_is_accepted_by_the_next_poll(self):
+        def crash():
+            self.current = C
+            raise OSError("connection lost after activation")
+        self.after_apply = crash
+        with self.assertRaises(OSError):
+            self.poll()
+        self.assertEqual(self.written(), [])
+        self.assertIn("already", self.poll())
+        self.assertEqual(len(self.written()), 2)
+
+    def test_unavailable_folder_does_not_block_testing_and_is_retried(self):
+        self.folder.rmdir()
+        self.assertIn("applied", self.poll())
+        self.assertIn("will retry", self.log.getvalue())
+        self.api.tip = D
+        self.api.add(D, C, COMMERCE, 12)
+        self.poll()
+        self.folder.mkdir()
+        self.now += timedelta(days=1)
+        self.poll()
+        self.assertEqual(len(self.written()), 4)
+        record = json.loads((self.folder / f"testing-acceptance-web-{C}.json").read_text())
+        self.assertEqual((record["testing_revision"], record["accepted_at"]), (C, "2026-12-24T04:30:00Z"))
+
+    def test_signature_is_in_place_before_the_record(self):
+        order = []
+        replace = Path.replace
+        with patch.object(Path, "replace", lambda path, to: (order.append(Path(to)), replace(path, to))[1]):
+            self.poll()
+        self.assertEqual([path.suffix for path in order if path.parent == self.folder], [".sig", ".json"])
+
+    def test_fixture_image_is_never_accepted_even_if_published(self):
+        self.api.labels = {FIXTURE_LABEL: "true"}
+        self.assertIn("applied", self.poll())
+        self.assertEqual(self.written(), [])
+
+    def test_image_without_a_registry_copy_is_deployed_but_not_accepted(self):
+        for published in ({"commerce-service"}, set()):
+            with self.subTest(published=published):
+                self.current, self.api.published = A, published
+                self.assertIn("applied", self.poll())
+                self.assertEqual(self.written(), [])
+                self.assertIn("no registry copy", self.log.getvalue())
+
+    def test_registry_copy_of_another_image_stops_the_rollout(self):
+        self.api.wrong_config = True
+        with self.assertRaisesRegex(Refused, "different image"):
+            self.poll()
+        self.assertEqual((self.current, self.written()), (A, []))
+
+    def test_unexpected_registry_manifest_entry_is_refused(self):
+        self.api.extra_entry = "../../escape.json"
+        with self.assertRaisesRegex(Refused, "entries"):
+            self.poll()
+        self.assertEqual(self.current, A)
 
 
 if __name__ == "__main__":

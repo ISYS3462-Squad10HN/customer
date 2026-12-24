@@ -36,22 +36,13 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: node scripts/release/plan.mjs identify
 
-  build:
-    name: Verify and scan the selected component
-    needs: identify
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
-    with:
-      component: ${{ needs.identify.outputs.component }}
-
   publish:
     name: Publish and attest the verified component image
-    needs: [identify, build]
+    needs: identify
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      actions: read
+      contents: read
       packages: write
       attestations: write
       id-token: write
@@ -60,41 +51,44 @@ jobs:
       VERSION: ${{ needs.identify.outputs.version }}
       IMAGE_REPO: ${{ needs.identify.outputs.image }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: image-${{ needs.identify.outputs.component }}
-          path: ci-images
-      - name: Publish the scanned image and record its digest
-        id: push
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Sign in to the registry for this job
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           umask 077
-          export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d)
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          sha256sum --check "ci-images/$COMPONENT.sha256"
-          docker load --input "ci-images/$COMPONENT.tar.gz"
-          source="roomscanner/$COMPONENT:ci-$GITHUB_SHA"
-          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$source")" = "$GITHUB_SHA"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          tag="$IMAGE_REPO:git-$GITHUB_SHA"
-          docker tag "$source" "$tag"
-          push_log=$(docker push "$tag")
-          digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size: .*/\1/p' <<< "$push_log")
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-          jq -n --arg component "$COMPONENT" --arg version "$VERSION" --arg commit "$GITHUB_SHA" \
-            --arg image "$IMAGE_REPO" --arg digest "$digest" \
-            '{component: $component, version: $version, commit: $commit, image: $image, digest: $digest}' > component-release.json
-      - name: Attest the image digest
+      - name: Find the image that main built and attested for this commit
+        id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release/promote.sh find
+      - name: Scan it again for high and critical vulnerabilities
+        run: bash scripts/ci/scan-images.sh
+      - name: Attest the same digest for this release
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ needs.identify.outputs.image }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.main.outputs.digest }}
+      - name: Add the version tag to that digest
+        env:
+          DIGEST: ${{ steps.main.outputs.digest }}
+        run: bash scripts/release/promote.sh tag
       - name: Upload the release record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ needs.identify.outputs.component }}
           path: component-release.json
           if-no-files-found: error
+      - name: Remove the registry sign-in
+        if: always()
+        run: if [[ -n "${DOCKER_CONFIG:-}" ]]; then rm -rf -- "$DOCKER_CONFIG"; fi
