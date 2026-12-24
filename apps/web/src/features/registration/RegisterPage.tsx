@@ -23,9 +23,15 @@ import {
 import type { FieldErrors, RegistrationField } from './registrationRules';
 import './registration.css';
 
-export function SignInLink({ children }: { children: ReactNode }) {
+export function SignInLink({
+  href = '/sign-in',
+  children,
+}: {
+  href?: string;
+  children: ReactNode;
+}) {
   return (
-    <a href="/sign-in" onClick={(event) => followPortalLink(event, '/sign-in')}>
+    <a href={href} onClick={(event) => followPortalLink(event, href)}>
       {children}
     </a>
   );

@@ -22,7 +22,9 @@
   opacity: 0.4;
 }
 
-.sso__google {
+/* Google's button is always dark on white, so it must win over the link colours of the page and of
+   the teal account card. */
+.auth .sso a.sso__google {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -35,11 +37,6 @@
   text-decoration: none;
 }
 
-.sso__google:hover {
+.auth .sso a.sso__google:hover {
   background: #f2f2f2;
-}
-
-.sso__google:focus-visible {
-  outline: 3px solid var(--rs-focus, #ffd59a);
-  outline-offset: 2px;
 }

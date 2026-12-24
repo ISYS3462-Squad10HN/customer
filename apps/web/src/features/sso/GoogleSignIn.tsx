@@ -17,16 +17,21 @@ export function returnToOf(href: string) {
 export function GoogleSignIn({
   href,
   label = 'Continue with Google',
+  divider = true,
 }: {
   href: string;
   label?: string;
+  /** Off where no form comes before the button. */
+  divider?: boolean;
 }) {
   const returnTo = returnToOf(href);
   return (
     <div className="sso">
-      <p className="sso__divider">
-        <span>or</span>
-      </p>
+      {divider && (
+        <p className="sso__divider">
+          <span>or</span>
+        </p>
+      )}
       <a
         className="rs-button sso__google"
         href={ssoStartHref(returnTo)}

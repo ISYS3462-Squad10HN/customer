@@ -24,7 +24,15 @@ import type { SsoApi, SsoCompletion, SsoProfile } from './ssoApi';
 
 export type CompleteState =
   | { status: 'checking' | 'signed-in' }
-  | { status: 'cancelled' | 'expired' | 'denied' | 'unavailable' }
+  | {
+      status:
+        | 'cancelled'
+        | 'failed'
+        | 'expired'
+        | 'denied'
+        | 'unavailable'
+        | 'registered';
+    }
   | {
       status: 'details';
       token: string;
@@ -42,6 +50,20 @@ export function providerReply(href: string) {
     state: query.get('state') ?? '',
     error: query.get('error'),
   };
+}
+
+/**
+ * What the page shows first. Only access_denied means the customer said no; any other error is a
+ * fault on Google's side or ours (RFC 6749, section 4.1.2.1). Neither has a code to redeem, so an
+ * error never reaches Identity.
+ */
+export function firstState(
+  reply: ReturnType<typeof providerReply>,
+): CompleteState {
+  if (reply.error !== null) {
+    return { status: reply.error === 'access_denied' ? 'cancelled' : 'failed' };
+  }
+  return { status: reply.code && reply.state ? 'checking' : 'expired' };
 }
 
 function text(form: FormData, name: string) {
@@ -65,13 +87,21 @@ export function readProfile(form: FormData): SsoProfile {
 // per page load and both runs share the answer.
 const redeemed = new Map<string, Promise<SsoCompletion>>();
 
-function savedReturn() {
+/** The sign-in address that still leads back to the page the customer came from. */
+function savedSignIn() {
   try {
-    const value = window.sessionStorage.getItem(ssoReturnKey);
-    window.sessionStorage.removeItem(ssoReturnKey);
-    return value ?? undefined;
+    const returnTo = window.sessionStorage.getItem(ssoReturnKey);
+    return returnTo ? signInHref(returnTo) : '/sign-in';
   } catch {
-    return undefined;
+    return '/sign-in';
+  }
+}
+
+function forgetReturn() {
+  try {
+    window.sessionStorage.removeItem(ssoReturnKey);
+  } catch {
+    // Storage may be blocked; then nothing was saved either.
   }
 }
 
@@ -87,27 +117,17 @@ export function CompleteSignIn({
   navigate: (href: string, replace?: boolean) => void;
 }) {
   const [reply] = useState(() => providerReply(href));
-  const [state, setState] = useState<CompleteState>(() =>
-    reply.error
-      ? { status: 'cancelled' }
-      : reply.code && reply.state
-        ? { status: 'checking' }
-        : { status: 'expired' },
-  );
+  const [state, setState] = useState(() => firstState(reply));
+  const [signIn] = useState(savedSignIn);
   const form = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef<CompleteState['status']>(undefined);
 
   const finish = (signedIn: SignedInSession) => {
     session.signIn(signedIn);
     setState({ status: 'signed-in' });
-    const returnTo = savedReturn();
-    navigate(
-      afterSignIn(
-        returnTo ? signInHref(returnTo) : '/sign-in',
-        session.getSession(),
-      ),
-      true,
-    );
+    forgetReturn();
+    navigate(afterSignIn(signIn, session.getSession()), true);
   };
 
   useEffect(() => {
@@ -139,12 +159,12 @@ export function CompleteSignIn({
   }, []);
 
   useEffect(() => {
-    if (state.status === 'details' && !state.submitting) {
-      if (Object.keys(state.errors).length)
-        focusFirstError(form.current, state.errors);
-    } else if (state.status !== 'checking') {
-      heading.current?.focus();
-    }
+    const replaced = shown.current !== state.status;
+    shown.current = state.status;
+    // A new view replaces the one that had focus. Within the form, focus moves only to an error.
+    if (replaced) heading.current?.focus();
+    else if (state.status === 'details')
+      focusFirstError(form.current, state.errors);
   }, [state]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -179,13 +199,8 @@ export function CompleteSignIn({
         setState({ ...state, submitting: false, errors: {}, emailTaken: true });
         return;
       case 'account-exists':
-        setState({
-          ...state,
-          submitting: false,
-          errors: {},
-          message:
-            'This Google account is already registered. Continue with Google again to sign in.',
-        });
+        // For example, this form was already sent from another tab.
+        setState({ status: 'registered' });
         return;
       case 'expired':
         setState({ status: 'expired' });
@@ -220,6 +235,10 @@ export function CompleteSignIn({
         'Google sign-in was cancelled',
         'Nothing was changed. You can try again or sign in with your password.',
       ],
+      failed: [
+        'Google sign-in did not finish',
+        'Something went wrong before Google could confirm your account. Nothing was changed. Try again shortly, or sign in with your password.',
+      ],
       expired: [
         'This sign-in has expired',
         'For your security, each Google sign-in works once and for 10 minutes. Start again.',
@@ -232,6 +251,10 @@ export function CompleteSignIn({
         'Google sign-in is temporarily unavailable',
         'Try again shortly, or sign in with your email or phone number.',
       ],
+      registered: [
+        'You already have an account',
+        'This Google account is already registered with RoomScanner. Continue with Google to sign in.',
+      ],
     }[state.status];
     return (
       <section className="portal-page rs-stay auth registration-result">
@@ -241,9 +264,17 @@ export function CompleteSignIn({
         <p role={state.status === 'cancelled' ? 'status' : 'alert'}>
           {copy[1]}
         </p>
-        <GoogleSignIn href="/sign-in" label="Try Google again" />
+        <GoogleSignIn
+          href={signIn}
+          divider={false}
+          label={
+            state.status === 'registered'
+              ? 'Continue with Google'
+              : 'Try Google again'
+          }
+        />
         <AuthSwitch>
-          <SignInLink>Sign in with your password</SignInLink>
+          <SignInLink href={signIn}>Sign in with your password</SignInLink>
         </AuthSwitch>
       </section>
     );
@@ -252,7 +283,9 @@ export function CompleteSignIn({
   const submitting = state.submitting === true;
   return (
     <section className="portal-page rs-stay auth">
-      <h1>Finish creating your account</h1>
+      <h1 tabIndex={-1} ref={heading}>
+        Finish creating your account
+      </h1>
       <p className="auth__lead">
         Google confirmed your email. Add the details RoomScanner needs for
         bookings. You will sign in with Google, so there is no password to set.
@@ -302,7 +335,8 @@ export function CompleteSignIn({
           <p className="rs-status rs-status--error" role="alert">
             This Google email already has a RoomScanner account. Accounts are
             never joined automatically, so{' '}
-            <SignInLink>sign in with your password</SignInLink> instead.
+            <SignInLink href={signIn}>sign in with your password</SignInLink>{' '}
+            instead.
           </p>
         )}
         {state.message && (

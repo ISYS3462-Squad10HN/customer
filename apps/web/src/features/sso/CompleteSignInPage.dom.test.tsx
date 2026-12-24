@@ -114,15 +114,47 @@ test('without a return path the customer lands on Account', async () => {
   expect(page.navigate).toHaveBeenCalledWith('/account', true);
 });
 
+// Only access_denied is the customer's choice. The others are RFC 6749 and OpenID Connect faults, an
+// error this page does not know, and an error that comes with a code.
 test.each([
-  ['/sign-in/complete?error=access_denied&state=s', 'was cancelled'],
-  ['/sign-in/complete', 'has expired'],
-])('%s is not sent to Identity', async (query, title) => {
-  const page = await mount(signedIn, [], query);
+  ['?error=access_denied&state=s', 'was cancelled', 'status'],
+  ['?error=server_error&state=s', 'did not finish', 'alert'],
+  ['?error=temporarily_unavailable&state=s', 'did not finish', 'alert'],
+  ['?error=invalid_request', 'did not finish', 'alert'],
+  ['?error=interaction_required&state=s', 'did not finish', 'alert'],
+  ['?error=something_new&state=s', 'did not finish', 'alert'],
+  ['?error=&state=s', 'did not finish', 'alert'],
+  ['?error=server_error&code=c&state=s', 'did not finish', 'alert'],
+  ['?error=access_denied&code=c&state=s', 'was cancelled', 'status'],
+  ['', 'has expired', 'alert'],
+  ['?code=c', 'has expired', 'alert'],
+])('%s is not sent to Identity', async (query, title, role) => {
+  const page = await mount(signedIn, [], '/sign-in/complete' + query);
   expect(page.api.complete).not.toHaveBeenCalled();
+  expect(page.api.register).not.toHaveBeenCalled();
+  expect(page.session.signIn).not.toHaveBeenCalled();
   expect(page.host.querySelector('h1')!.textContent).toContain(title);
+  expect(page.host.querySelector(`[role="${role}"]`)).not.toBeNull();
   expect(document.activeElement).toBe(page.host.querySelector('h1'));
+  expect(page.host.textContent).toContain('Try Google again');
   expect(page.host.textContent).toContain('Sign in with your password');
+  expect(window.location.search).toBe('');
+});
+
+test('both ways to try again still lead back to the page the customer came from', async () => {
+  window.sessionStorage.setItem(ssoReturnKey, '/trips');
+  const page = await mount(
+    signedIn,
+    [],
+    '/sign-in/complete?error=server_error&state=s',
+  );
+  const links = [...page.host.querySelectorAll('a')].map((link) =>
+    link.getAttribute('href'),
+  );
+  expect(links).toEqual([
+    '/api/auth/sso/google/authorization?returnTo=%2Ftrips',
+    '/sign-in?returnTo=%2Ftrips',
+  ]);
 });
 
 test.each([
@@ -144,6 +176,8 @@ test('a new customer adds the missing fields and sets no password', async () => 
   });
 
   expect(page.host.querySelector('h1')!.textContent).toContain('Finish');
+  // The form replaced the "Signing you in" page, so focus starts at its heading.
+  expect(document.activeElement).toBe(page.host.querySelector('h1'));
   expect(page.host.querySelector('input[type="password"]')).toBeNull();
   for (const name of [
     'phone.number',
@@ -170,6 +204,23 @@ test('a new customer adds the missing fields and sets no password', async () => 
   expect(page.navigate).toHaveBeenCalledWith('/account', true);
 });
 
+test('a form that was already sent offers the way in instead of a dead end', async () => {
+  const page = await mount(
+    { kind: 'registration', registrationToken: 'sealed', missingFields: [] },
+    [{ kind: 'account-exists' }],
+  );
+  fill(page.field);
+  await page.submit();
+  const heading = page.host.querySelector('h1')!;
+  expect(heading.textContent).toContain('already have an account');
+  expect(document.activeElement).toBe(heading);
+  expect(page.host.querySelector('.sso__google')!.textContent).toBe(
+    'Continue with Google',
+  );
+  expect(page.host.querySelector('form')).toBeNull();
+  expect(page.session.signIn).not.toHaveBeenCalled();
+});
+
 test('registration answers keep the form and never join accounts', async () => {
   const page = await mount(
     { kind: 'registration', registrationToken: 'sealed', missingFields: [] },
@@ -177,7 +228,6 @@ test('registration answers keep the form and never join accounts', async () => {
       { kind: 'email-taken' },
       { kind: 'phone-taken' },
       { kind: 'invalid', errors: { birthday: 'Too old' } },
-      { kind: 'account-exists' },
       { kind: 'unavailable' },
       { kind: 'expired' },
     ],
@@ -194,9 +244,8 @@ test('registration answers keep the form and never join accounts', async () => {
   await page.submit();
   expect(document.activeElement).toBe(page.field('birthday'));
   await page.submit();
-  expect(page.host.textContent).toContain('already registered');
-  await page.submit();
   expect(page.host.textContent).toContain('could not create your account');
+  expect(page.field('phone.number').value).toBe('912 345 678');
   await page.submit();
   expect(page.host.querySelector('h1')!.textContent).toContain('has expired');
   expect(page.session.signIn).not.toHaveBeenCalled();
