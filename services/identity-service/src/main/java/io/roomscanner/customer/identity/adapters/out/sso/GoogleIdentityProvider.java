@@ -48,12 +48,7 @@ public final class GoogleIdentityProvider implements IdentityProvider {
    * @param redirectUri the web app's callback page, registered with Google, for example {@code
    *     https://portal.example/sign-in/complete}
    */
-  public record Settings(
-      String clientId,
-      String clientSecret,
-      URI redirectUri,
-      URI authorizationEndpoint,
-      URI tokenEndpoint) {
+  public record Settings(String clientId, String clientSecret, URI redirectUri) {
     public Settings {
       if (clientId == null
           || clientId.isBlank()
@@ -62,13 +57,9 @@ public final class GoogleIdentityProvider implements IdentityProvider {
         throw new IllegalArgumentException("Google SSO needs a client ID and secret");
       }
       Objects.requireNonNull(redirectUri, "Google SSO needs a redirect URI");
-      authorizationEndpoint =
-          authorizationEndpoint == null ? AUTHORIZATION_ENDPOINT : authorizationEndpoint;
-      tokenEndpoint = tokenEndpoint == null ? TOKEN_ENDPOINT : tokenEndpoint;
-      for (URI uri : new URI[] {redirectUri, authorizationEndpoint, tokenEndpoint}) {
-        if (!"https".equalsIgnoreCase(uri.getScheme()) && !"localhost".equals(uri.getHost())) {
-          throw new IllegalArgumentException("Google SSO endpoints must use https");
-        }
+      if (!"https".equalsIgnoreCase(redirectUri.getScheme())
+          && !"localhost".equals(redirectUri.getHost())) {
+        throw new IllegalArgumentException("The Google SSO redirect URI must use https");
       }
     }
 
@@ -81,11 +72,21 @@ public final class GoogleIdentityProvider implements IdentityProvider {
   private final Settings settings;
   private final HttpClient http;
   private final Clock clock;
+  private final URI tokenEndpoint;
 
   public GoogleIdentityProvider(Settings settings, HttpClient http, Clock clock) {
+    this(settings, http, clock, TOKEN_ENDPOINT);
+  }
+
+  /**
+   * For the stub in this package's tests. No setting reaches this constructor: the TLS connection
+   * to Google replaces the signature check, so a deployment must not be able to change the host.
+   */
+  GoogleIdentityProvider(Settings settings, HttpClient http, Clock clock, URI tokenEndpoint) {
     this.settings = Objects.requireNonNull(settings);
     this.http = Objects.requireNonNull(http);
     this.clock = Objects.requireNonNull(clock);
+    this.tokenEndpoint = Objects.requireNonNull(tokenEndpoint);
   }
 
   @Override
@@ -105,7 +106,7 @@ public final class GoogleIdentityProvider implements IdentityProvider {
     query.put("code_challenge", codeChallenge);
     query.put("code_challenge_method", "S256");
     query.put("prompt", "select_account");
-    return URI.create(settings.authorizationEndpoint() + "?" + form(query));
+    return URI.create(AUTHORIZATION_ENDPOINT + "?" + form(query));
   }
 
   @Override
@@ -121,7 +122,7 @@ public final class GoogleIdentityProvider implements IdentityProvider {
     try {
       response =
           http.send(
-              HttpRequest.newBuilder(settings.tokenEndpoint())
+              HttpRequest.newBuilder(tokenEndpoint)
                   .timeout(Duration.ofSeconds(5))
                   .header("Content-Type", "application/x-www-form-urlencoded")
                   .header("Accept", "application/json")
@@ -183,22 +184,29 @@ public final class GoogleIdentityProvider implements IdentityProvider {
     return new ProviderIdentity(ISSUER, subject, email, name);
   }
 
-  /** aud must name this client; with several audiences, azp must be this client too. */
+  /**
+   * OpenID Connect Core 3.1.3.7, steps 3 to 5. This client trusts no other audience, so aud may be
+   * its ID or a list that holds nothing else. An azp must be this client too.
+   */
   private boolean audienceIsUs(JsonNode claims) {
+    JsonNode azp = claims.get("azp");
     JsonNode aud = claims.get("aud");
-    String azp = text(claims, "azp");
-    if (aud != null && aud.isTextual()) {
-      return settings.clientId().equals(aud.stringValue())
-          && (azp == null || settings.clientId().equals(azp));
+    if (aud == null || (azp != null && !isThisClient(azp))) {
+      return false;
     }
-    if (aud != null && aud.isArray()) {
-      boolean listed = false;
-      for (JsonNode entry : aud) {
-        listed |= entry.isTextual() && settings.clientId().equals(entry.stringValue());
+    if (!aud.isArray()) {
+      return isThisClient(aud);
+    }
+    for (JsonNode entry : aud) {
+      if (!isThisClient(entry)) {
+        return false;
       }
-      return listed && settings.clientId().equals(azp);
     }
-    return false;
+    return !aud.isEmpty();
+  }
+
+  private boolean isThisClient(JsonNode value) {
+    return value.isTextual() && settings.clientId().equals(value.stringValue());
   }
 
   /** True when the claim is a whole number strictly between the two bounds. */

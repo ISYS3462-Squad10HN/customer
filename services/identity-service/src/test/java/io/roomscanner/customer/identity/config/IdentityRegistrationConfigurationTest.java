@@ -65,9 +65,7 @@ class IdentityRegistrationConfigurationTest {
         new IdentitySsoProperties.Google(
             "synthetic-client",
             "synthetic-secret",
-            URI.create("https://portal.example/sign-in/complete"),
-            null,
-            null);
+            URI.create("https://portal.example/sign-in/complete"));
     assertThat(google.toString()).doesNotContain("synthetic-secret");
     var configured =
         IdentityRegistrationConfiguration.createSso(

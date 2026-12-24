@@ -16,7 +16,7 @@ Customer identity and accounts bounded context: registration, authentication, se
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
 - `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
 
-Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1` to `V5`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1` to `V6`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
 
 - `registration_reservation` (directory) marks a route whose account is not confirmed yet.
 - `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
@@ -27,7 +27,7 @@ A resend replaces the link of a pending account and queues one message in the sa
 
 Identity sends activation and password reset links privately from the shard outbox. Keep both out of the shared Inbox and never run a second sender for the same flow. See [delivery ownership](../notification-service/Delivery-flows.md).
 
-Apply `db/shard/V6__account_mail_claim.sql` to both account shards before starting the updated workers. V5 is reserved for Google SSO (#325). For a combined rollout, apply the SSO migration before V6. Immediate sends and scheduled retries acquire the same 120-second lease in a single conditional update. SMTP runs outside the transaction. Only the current claim may clear the sealed token on acceptance or release the message for retry on failure. A replacement worker can take over an expired lease after a crash.
+Apply `db/shard/V6__account_mail_claim.sql` to both account shards before starting the updated workers. `V5` (Google SSO) and `V6` change different tables, so a shard that already has `V6` can still take `V5`. Immediate sends and scheduled retries acquire the same 120-second lease in a single conditional update. SMTP runs outside the transaction. Only the current claim may clear the sealed token on acceptance or release the message for retry on failure. A replacement worker can take over an expired lease after a crash.
 
 Delivery attempts are **at least once** while a link is valid. A lost acknowledgement or a send that outlasts the lease may repeat the same one-time link. SMTP acceptance does not prove mailbox receipt.
 
@@ -58,11 +58,12 @@ Behaviour:
 - `roomscanner.identity.sso.google.redirect-uri`: the web page `https://<portal>/sign-in/complete`, registered with Google
 
 - **Flow.** Start redirects to Google with a random state, nonce and PKCE S256 challenge, and seals them (AES-256-GCM, the sealing key) into the `rs_sso` cookie (`Secure`, `HttpOnly`, `SameSite=Lax`, path `/api/auth/sso`, 10 minutes). Google returns the browser to the web callback page, which calls the callback operation with the same code and state. The state must match the cookie, and every answer clears the cookie, so an attempt cannot be finished twice or from another browser. A request marked cross-site is refused.
-- **Identity checks.** The ID token comes straight from Google's token endpoint over TLS, so TLS stands in for the signature check (OpenID Connect Core 3.1.3.7, step 6). Issuer, audience, authorized party, expiry, issue time and nonce are checked, and Google must report the email as verified. A failed check is 401.
+- **Identity checks.** The ID token comes straight from Google's token endpoint over TLS, so TLS stands in for the signature check (OpenID Connect Core 3.1.3.7, step 6). For that reason Google's addresses are fixed in the code and no setting can change them. Issuer, audience, authorized party, expiry, issue time and nonce are checked, and Google must report the email as verified. No other audience is trusted: a token that also names another client is refused, even when `azp` is this client. A failed check is 401.
 - **New and returning customers.** A known issuer and subject get a session at once. A new one gets `REGISTRATION_REQUIRED`, the three fields Google does not supply, and a sealed registration token valid for 10 minutes. Registration uses the local reserve, fence and commit workflow with the provider identity as a third login identifier (`SSO`, `issuer|subject`) and adds a `sso_identity` row (`V5`). The account is active at once, has no password and gets no email (CP-REG-U03).
 - **No implicit linking.** An email or phone that already has an account is 409 `EMAIL_TAKEN` or `PHONE_TAKEN`; the customer signs in with the existing method instead. A provider identity that already has an account is 409 `ACCOUNT_EXISTS`.
 - **No password access.** Local sign-in, activation resend and password reset read only `LOCAL` accounts, and a session for a passwordless account opens only through SSO. `V5` adds a check that a non-local account has no password hash.
 - **Session.** SSO sessions use the same refresh, sign-out and revocation as local ones. The access token adds `amr: sso` and an `idp` claim with Google's issuer, subject, email and name; refresh keeps it.
+- **Rollout.** Every session, local or SSO, reads `sso_identity`, so apply `V5` to both shards before deploying this version, even while SSO stays off.
 
 ## Sessions (#82)
 
@@ -76,7 +77,5 @@ Behaviour:
 - **Cross-site requests.** If the browser sends `Sec-Fetch-Site`, refresh accepts only `same-origin`.
 
 **For the gateway (#19).** A protected route must decrypt the access token, check `exp`, then refuse it if either revocation key exists, and answer 503 if Redis cannot be reached. Until the gateway does this, a signed-out access token is refused only by sign-out itself and works elsewhere until it expires.
-
-Not done yet: SSO sessions (#20), which will open a session through the same `SessionOpener`.
 
 `RedisSignInStoresTest` checks routing, lockout and revocation on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.

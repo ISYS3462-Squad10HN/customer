@@ -12,21 +12,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("roomscanner.identity.sso")
 public record IdentitySsoProperties(Google google) {
   public IdentitySsoProperties {
-    google = google == null ? new Google(null, null, null, null, null) : google;
+    google = google == null ? new Google(null, null, null) : google;
   }
 
   /**
    * @param redirectUri the web app's callback page, for example {@code
    *     https://portal.example/sign-in/complete}; it must be registered with Google
-   * @param authorizationEndpoint optional override, for a local provider stub only
-   * @param tokenEndpoint optional override, for a local provider stub only
    */
-  public record Google(
-      String clientId,
-      String clientSecret,
-      URI redirectUri,
-      URI authorizationEndpoint,
-      URI tokenEndpoint) {
+  public record Google(String clientId, String clientSecret, URI redirectUri) {
     public boolean configured() {
       return clientId != null && !clientId.isBlank();
     }

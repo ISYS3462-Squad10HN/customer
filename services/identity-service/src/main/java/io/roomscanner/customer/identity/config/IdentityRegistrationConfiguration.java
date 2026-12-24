@@ -260,11 +260,7 @@ class IdentityRegistrationConfiguration {
       providers.add(
           new GoogleIdentityProvider(
               new GoogleIdentityProvider.Settings(
-                  google.clientId(),
-                  google.clientSecret(),
-                  google.redirectUri(),
-                  google.authorizationEndpoint(),
-                  google.tokenEndpoint()),
+                  google.clientId(), google.clientSecret(), google.redirectUri()),
               HttpClient.newBuilder()
                   .connectTimeout(Duration.ofSeconds(5))
                   .followRedirects(HttpClient.Redirect.NEVER)
