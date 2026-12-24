@@ -33,12 +33,72 @@ test('finds fixture classes, city data and photos, and refuses to pass on nothin
   };
   for (const [name, files] of Object.entries(fixtures)) {
     assert.equal(check('absent', files), 1, name);
-    assert.equal(check('present', files), 0, name);
   }
   const product = { 'app.jar': 'PK io/roomscanner/customer/discovery/Main.class' };
   assert.equal(check('absent', product), 0);
-  assert.equal(check('present', product), 1);
   assert.equal(check('absent', {}), 2);
+});
+
+// The repository files that decide what each Testing image must carry.
+const web = 'apps/web/src/features/discovery/fixtures/';
+const java =
+  'services/discovery-service/src/test/java/io/roomscanner/customer/discovery/fixtures/';
+const sources = {
+  [web + 'markets.tsv']: 'JP-TYO\tTokyo\nJP-ABQ\tAmakusa\n',
+  [web + 'branches.tsv']: 'JP-TYO\towner\tDOUBLE_BED\tbranch-1\nJP-TYO\towner\tBUNK_BED\tbranch-2\n',
+  [web + 'double.webp']: 'double photo',
+  [web + 'twin.webp']: 'twin photo',
+  [java + 'FixtureMarkets.java']: 'source',
+  [java + 'FixtureProviderPortal.java']: 'source',
+  [java + 'FixtureProviderPortalTest.java']: 'source',
+};
+const classes = 'app/fixtures/io/roomscanner/customer/discovery/fixtures/';
+const images = {
+  'discovery-service': {
+    [classes + 'FixtureMarkets.class']: 'bytecode',
+    [classes + 'FixtureProviderPortal.class']: 'bytecode',
+    'app/fixtures/markets.tsv': sources[web + 'markets.tsv'],
+    'app/fixtures/branches.tsv': sources[web + 'branches.tsv'],
+  },
+  web: {
+    'html/index.html': 'portal',
+    'html/assets/index.js': 'x=`JP-TYO\\tTokyo\\nJP-ABQ\\tAmakusa`',
+    'html/src/features/discovery/fixtures/double.webp': 'double photo',
+    'html/src/features/discovery/fixtures/twin.webp': 'twin photo',
+  },
+};
+
+function checkImage(name, contents, repository = sources) {
+  const inImage = Object.entries(contents).map(([path, content]) => ['image/' + path, content]);
+  return check('present', { ...repository, ...Object.fromEntries(inImage) }, {
+    target: `roomscanner/${name}:test`,
+    docker: 'docker() { case "$1" in create) echo id ;; cp) tar -cf - -C image . ;; esac; }\n',
+  });
+}
+
+const without = (files, path) =>
+  Object.fromEntries(Object.entries(files).filter(([name]) => name !== path));
+
+test('a Testing image needs every fixture of its own component', () => {
+  for (const [name, contents] of Object.entries(images)) {
+    assert.equal(checkImage(name, contents), 0, name);
+    for (const path of Object.keys(contents).filter((file) => file !== 'html/index.html')) {
+      assert.equal(checkImage(name, without(contents, path)), 1, `${name} without ${path}`);
+      assert.equal(checkImage(name, { ...contents, [path]: '' }), 1, `${name}, empty ${path}`);
+    }
+  }
+});
+
+test("one component's fixtures never satisfy the other", () => {
+  assert.equal(checkImage('web', images['discovery-service']), 1);
+  assert.equal(checkImage('discovery-service', images.web), 1);
+  // No other component may be a fixture image, and an unknown list must not pass.
+  assert.notEqual(checkImage('identity-service', images['discovery-service']), 0);
+  for (const name of Object.keys(images)) assert.notEqual(checkImage(name, images[name], {}), 0);
+});
+
+test('a Testing web bundle needs every sample city', () => {
+  assert.equal(checkImage('web', { ...images.web, 'html/assets/index.js': 'Tokyo' }), 1);
 });
 
 test('fails when Docker reports an error, even if it copied some files', () => {
