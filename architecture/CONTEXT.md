@@ -35,7 +35,7 @@ Deployment: the [five-machine table](../docs/design/M2-C4-Views.md#deployment-ul
 
 The agreed design is in [PR #42](https://github.com/ISYS3462-Squad10HN/customer/pull/42) (`docs/design`). The bootstrap already matches it on one Redis per service with a dedicated session store, the Discovery database, Kafka SCRAM over TLS and the five-machine placement. These design elements arrive with their features, not with the bootstrap:
 
-- Gateway revocation check against the session Redis, failing closed when it is unreachable, and gateway rate limits: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
+- Gateway rate limits for signed-in customers and for anonymous requests outside `/auth`: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19). The `/auth` limit and the revocation check are in the [gateway](../infra/api-gateway/CONTEXT.md).
 - Identity's separate route Redis for email-to-shard lookups: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
 - MinIO avatar storage with short-lived signed links: [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21).
 

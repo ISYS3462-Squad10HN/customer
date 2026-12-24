@@ -23,7 +23,7 @@ Apply `db/directory` to the directory database and `db/shard` to both shards, in
 
 `PostgresRegistrationTest` checks these guarantees on PostgreSQL. It runs when `IDENTITY_TEST_JDBC_URL`, `_USER` and `_PASSWORD` point at a disposable database, which CI provides, and is skipped otherwise.
 
-A resend replaces the link of a pending account and queues one message in the same transaction. The previous link then returns 410. While a message with a usable link is queued, further requests do nothing. Delivery skips links that expired, were used or were replaced. The answer is 202 for every valid email; a shard outage is only logged, because reporting it would reveal that the account exists. Keep the feature off until the gateway rate limit for these routes and a delivery adapter are in place.
+A resend replaces the link of a pending account and queues one message in the same transaction. The previous link then returns 410. While a message with a usable link is queued, further requests do nothing. Delivery skips links that expired, were used or were replaced. The answer is 202 for every valid email; a shard outage is only logged, because reporting it would reveal that the account exists. The [gateway](../../infra/api-gateway/CONTEXT.md) limits these routes to 10 requests a minute per address. Keep the feature off for real customers until mail delivery is configured.
 
 Identity sends activation and password reset links privately from the shard outbox. Keep both out of the shared Inbox and never run a second sender for the same flow. See [delivery ownership](../notification-service/Delivery-flows.md).
 

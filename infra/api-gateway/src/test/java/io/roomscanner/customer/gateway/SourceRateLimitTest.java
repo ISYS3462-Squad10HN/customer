@@ -1,0 +1,167 @@
+package io.roomscanner.customer.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.net.InetSocketAddress;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import reactor.core.publisher.Mono;
+
+class SourceRateLimitTest {
+  private static final String INGRESS = ", 10.0.0.2";
+
+  /** Starts near the end of the range, because System.nanoTime may be any value and wrap. */
+  private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - Duration.ofSeconds(5).toNanos());
+
+  private final AtomicInteger forwarded = new AtomicInteger();
+  private final SourceRateLimit limit = new SourceRateLimit(3, 2, now::get);
+
+  @Test
+  void acceptsTheLimitInAnySixtySecondsAndSaysWhenToTryAgain() {
+    accepted("203.0.113.7"); // 0 s
+    advance(10_000);
+    accepted("203.0.113.7"); // 10 s
+    advance(10_000);
+    accepted("203.0.113.7"); // 20 s
+    advance(10_000);
+    refused("203.0.113.7", 30);
+    advance(29_500);
+    // Refused requests did not extend the wait.
+    refused("203.0.113.7", 1);
+    advance(500);
+    accepted("203.0.113.7"); // 60 s: the first one has left the window
+    refused("203.0.113.7", 10);
+    advance(60_000);
+    for (int i = 0; i < 3; i++) accepted("203.0.113.7");
+    refused("203.0.113.7", 60);
+  }
+
+  @Test
+  void countsTheAddressTheIngressSawAndNotTheOnesTheBrowserSent() {
+    for (int i = 0; i < 3; i++) accepted("192.0.2." + i + ", 203.0.113.7");
+    refused("192.0.2.9, 203.0.113.7", 60);
+
+    accepted("203.0.113.8");
+    accepted("203.0.113.7, 203.0.113.9");
+  }
+
+  @Test
+  void countsAnIpv6NetworkOnce() {
+    accepted("2001:db8:1:2::1");
+    accepted("2001:db8:1:2:ffff::2");
+    accepted("2001:DB8:1:2::3");
+    refused("2001:db8:1:2:abcd::4", 60);
+    accepted("2001:db8:1:3::1");
+  }
+
+  @Test
+  void usesTheConnectionWithoutAProxyAndOneKeyForWhatIsNoAddress() {
+    for (int i = 0; i < 3; i++) assertThat(status(direct("127.0.0.1"))).isNull();
+    assertThat(status(direct("127.0.0.1"))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    assertThat(status(direct("127.0.0.2"))).isNull();
+
+    for (String text : new String[] {"unknown", "example.test", ""}) accepted(text);
+    refused("another.test", 60);
+    assertThat(status(direct(null))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  @Test
+  void forgetsTheSourceSeenLongestAgoWhenFull() {
+    for (int i = 0; i < 3; i++) accepted("203.0.113.7");
+    for (int i = 0; i < SourceRateLimit.MAX_SOURCES - 1; i++) {
+      accepted("10.1." + i / 256 + "." + i % 256);
+    }
+    refused("203.0.113.7", 60);
+    // That was the latest use of the first source, so the next new one replaces another.
+    accepted("10.2.0.1");
+    refused("203.0.113.7", 60);
+
+    for (int i = 0; i < SourceRateLimit.MAX_SOURCES; i++) {
+      accepted("10.3." + i / 256 + "." + i % 256);
+    }
+    accepted("203.0.113.7");
+  }
+
+  @Test
+  void neverAcceptsMoreThanTheLimitAtTheSameTime() throws Exception {
+    var ready = new CountDownLatch(20);
+    var start = new CountDownLatch(1);
+    try (var pool = Executors.newFixedThreadPool(20)) {
+      for (int i = 0; i < 20; i++) {
+        pool.submit(
+            () -> {
+              ready.countDown();
+              start.await();
+              return status(through("203.0.113.7"));
+            });
+      }
+      ready.await();
+      start.countDown();
+    }
+    assertThat(forwarded).hasValue(3);
+  }
+
+  @Test
+  void refusesASettingThatWouldBlockEveryoneOrTrustTheBrowser() {
+    assertThatThrownBy(() -> new SourceRateLimit(0, 2, now::get))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SourceRateLimit(10, 0, now::get))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  private void accepted(String addresses) {
+    int before = forwarded.get();
+    assertThat(status(through(addresses))).as(addresses).isNull();
+    assertThat(forwarded).hasValue(before + 1);
+  }
+
+  private void refused(String addresses, long retryAfter) {
+    int before = forwarded.get();
+    var exchange = through(addresses);
+
+    assertThat(status(exchange)).as(addresses).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    assertThat(forwarded).hasValue(before);
+    var response = exchange.getResponse();
+    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("" + retryAfter);
+    assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+    assertThat(response.getBodyAsString().block())
+        .matches(
+            "\\{\"code\":\"RATE_LIMITED\",\"message\":\"[^\"]+\",\"traceId\":\"[0-9a-f-]{36}\"}");
+  }
+
+  /** The browser's own values, then the address the ingress saw, then the ingress itself. */
+  private static MockServerWebExchange through(String addresses) {
+    return exchange("10.0.0.3", addresses + INGRESS);
+  }
+
+  private static MockServerWebExchange direct(String peer) {
+    return exchange(peer, null);
+  }
+
+  private static MockServerWebExchange exchange(String peer, String forwardedFor) {
+    var request = MockServerHttpRequest.post("/api/auth/sessions");
+    if (peer != null) request.remoteAddress(new InetSocketAddress(peer, 40000));
+    if (forwardedFor != null) request.header("X-Forwarded-For", forwardedFor);
+    return MockServerWebExchange.from(request);
+  }
+
+  private HttpStatus status(MockServerWebExchange exchange) {
+    limit
+        .filter(exchange, forward -> Mono.fromRunnable(forwarded::incrementAndGet))
+        .block(Duration.ofSeconds(5));
+    var status = exchange.getResponse().getStatusCode();
+    return status == null ? null : HttpStatus.valueOf(status.value());
+  }
+
+  private void advance(long millis) {
+    now.addAndGet(Duration.ofMillis(millis).toNanos());
+  }
+}

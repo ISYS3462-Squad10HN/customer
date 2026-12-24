@@ -1,0 +1,135 @@
+package io.roomscanner.customer.gateway;
+
+import static org.springframework.cloud.gateway.support.RouteMetadataUtils.CONNECT_TIMEOUT_ATTR;
+import static org.springframework.cloud.gateway.support.RouteMetadataUtils.RESPONSE_TIMEOUT_ATTR;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cloud.gateway.filter.GatewayFilter;
+import org.springframework.cloud.gateway.route.Route;
+import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.cloud.gateway.route.builder.BooleanSpec;
+import org.springframework.cloud.gateway.route.builder.Buildable;
+import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.util.unit.DataSize;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+/**
+ * The contract's {@code /auth} operations (#18, #19, #20, #82), the same in every profile. Identity
+ * checks the credentials, link or cookie of each one, so none needs a session here. All of them
+ * share one request limit per source address. Identity answers 404 for an operation it has not
+ * enabled.
+ */
+@Configuration(proxyBeanMethods = false)
+class IdentityRoutes {
+  private static final DataSize MAX_BODY = DataSize.ofKilobytes(16);
+
+  @Bean
+  RouteLocator identityOperations(
+      RouteLocatorBuilder routes,
+      @Value("${roomscanner.gateway.auth.requests-per-minute}") int requestsPerMinute,
+      @Value("${roomscanner.gateway.trusted-proxies}") int trustedProxies,
+      @Value("${roomscanner.gateway.auth.response-timeout}") Duration responseTimeout) {
+    var limit = new SourceRateLimit(requestsPerMinute, trustedProxies, System::nanoTime);
+    int timeout = Math.toIntExact(responseTimeout.toMillis());
+    return routes
+        .routes()
+        .route(
+            "identity-auth",
+            route ->
+                toIdentity(
+                    route
+                        .path(
+                            "/api/auth/registrations",
+                            "/api/auth/activations",
+                            "/api/auth/activations/resend",
+                            "/api/auth/sessions",
+                            "/api/auth/tokens/refresh",
+                            "/api/auth/password-resets",
+                            "/api/auth/password-resets/confirm",
+                            "/api/auth/sso/registrations")
+                        .and()
+                        .method(HttpMethod.POST),
+                    limit,
+                    timeout))
+        .route(
+            "identity-sign-out",
+            route ->
+                toIdentity(
+                    route.path("/api/auth/sessions/current").and().method(HttpMethod.DELETE),
+                    limit,
+                    timeout))
+        .route(
+            "identity-sso",
+            route ->
+                toIdentity(
+                    route
+                        .path(
+                            "/api/auth/sso/{provider}/authorization",
+                            "/api/auth/sso/{provider}/callback")
+                        .and()
+                        .method(HttpMethod.GET),
+                    limit,
+                    timeout))
+        .build();
+  }
+
+  private static Buildable<Route> toIdentity(BooleanSpec route, GatewayFilter limit, int timeout) {
+    return route
+        .filters(
+            filters ->
+                filters
+                    .filter(limit)
+                    .filter(
+                        (exchange, chain) ->
+                            chain
+                                .filter(exchange)
+                                .onErrorResume(failure -> withoutAnswer(exchange, failure)))
+                    // Only the gateway may set these, on routes that require a session.
+                    .removeRequestHeader(IdentitySessionGatewayFilterFactory.CUSTOMER_HEADER)
+                    .removeRequestHeader("X-Commerce-Gateway")
+                    .setRequestSize(MAX_BODY)
+                    .stripPrefix(1))
+        .metadata(CONNECT_TIMEOUT_ATTR, 2000)
+        .metadata(RESPONSE_TIMEOUT_ATTR, timeout)
+        .uri("lb://identity-service");
+  }
+
+  /**
+   * 503 when the request never reached Identity, so nothing happened. 504 when it was sent but no
+   * answer came back: a registration may still have been saved, and the web app says so.
+   */
+  private static Mono<Void> withoutAnswer(ServerWebExchange exchange, Throwable failure) {
+    if (exchange.getResponse().isCommitted()) {
+      return Mono.error(failure);
+    }
+    if (failure instanceof ConnectException || hasStatus(failure, HttpStatus.SERVICE_UNAVAILABLE)) {
+      return ApiErrors.answer(
+          exchange,
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "SERVICE_UNAVAILABLE",
+          "Accounts are unavailable right now. Try again shortly.");
+    }
+    if (failure instanceof IOException || hasStatus(failure, HttpStatus.GATEWAY_TIMEOUT)) {
+      return ApiErrors.answer(
+          exchange,
+          HttpStatus.GATEWAY_TIMEOUT,
+          "GATEWAY_TIMEOUT",
+          "Accounts did not answer in time. The request may still have gone through.");
+    }
+    return Mono.error(failure);
+  }
+
+  private static boolean hasStatus(Throwable failure, HttpStatus status) {
+    return failure instanceof ResponseStatusException answer
+        && answer.getStatusCode().isSameCodeAs(status);
+  }
+}

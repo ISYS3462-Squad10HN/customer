@@ -1,4 +1,4 @@
-# Only for a disposable local demo. Registration stays off the public gateway.
+# Only for a disposable local demo. Registers with Identity directly and activates without email.
 param([ValidatePattern('^[a-z0-9][a-z0-9_-]+$')][string]$Project = 'roomscanner-commerce-m2')
 $ErrorActionPreference = 'Stop'
 $db = "$Project-postgres-1"

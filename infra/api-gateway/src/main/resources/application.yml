@@ -50,3 +50,12 @@ eureka:
     service-url:
       defaultZone: ${EUREKA_DEFAULT_ZONE:http://127.0.0.1:8761/eureka/}
 
+roomscanner:
+  gateway:
+    # Proxies in front of the gateway that append to X-Forwarded-For: the ingress, then the web server.
+    trusted-proxies: ${GATEWAY_TRUSTED_PROXIES:2}
+    auth:
+      # BE-U04: requests to /api/auth from one address in any 60 seconds.
+      requests-per-minute: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:10}
+      # Below the browser's own 15 seconds, so the page still gets a typed answer.
+      response-timeout: 12s
