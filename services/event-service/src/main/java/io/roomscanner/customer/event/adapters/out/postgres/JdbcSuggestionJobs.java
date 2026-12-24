@@ -7,6 +7,7 @@ import io.roomscanner.customer.event.application.ProviderSuggestionExchange.Repl
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange.Request;
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange.RequestPayload;
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange.Status;
+import io.roomscanner.customer.event.application.SuggestionInbox;
 import io.roomscanner.customer.event.domain.FavouriteSuggestionSchedule;
 import io.roomscanner.customer.event.domain.RegionalEvent;
 import java.time.Clock;
@@ -186,15 +187,85 @@ public final class JdbcSuggestionJobs implements Jobs {
               boolean notify = reply.status() != Status.INVALID_LOCATION;
               return sql.sql(
                           """
-                          UPDATE regional_event_exchange SET completed_at=:now,recipient_id=:customer,delivery_body=:body
+                          UPDATE regional_event_exchange SET completed_at=:now,recipient_id=:customer,delivery_body=:body, delivery_state=:state, retry_at=:now
                           WHERE correlation_id=:id AND completed_at IS NULL
                           """)
                       .param("id", id)
                       .param("now", clock.instant().atOffset(ZoneOffset.UTC))
                       .param("customer", notify ? customer : null)
+                      .param("state", notify ? "PENDING" : null)
                       .param("body", notify ? json.writeValueAsString(reply) : null)
                       .update()
                   == 1;
             }));
+  }
+
+  private record Pending(UUID id, UUID recipient, String reply, int attempt) {}
+
+  public boolean deliverNext(SuggestionInbox inbox) {
+    var now = clock.instant().atOffset(ZoneOffset.UTC);
+    var pending =
+        tx.execute(
+            status -> {
+              var row =
+                  sql.sql(
+                          """
+                          SELECT correlation_id,recipient_id,delivery_body,delivery_attempt
+                          FROM regional_event_exchange WHERE delivery_state='PENDING' AND retry_at<=:now
+                          ORDER BY retry_at,correlation_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                          """)
+                      .param("now", now)
+                      .query(
+                          (r, i) ->
+                              new Pending(
+                                  r.getObject(1, UUID.class),
+                                  r.getObject(2, UUID.class),
+                                  r.getString(3),
+                                  r.getInt(4) + 1))
+                      .optional();
+              if (row.isEmpty()) return null;
+              var item = row.get();
+              sql.sql(
+                      "UPDATE regional_event_exchange SET delivery_attempt=:attempt,retry_at=:retry"
+                          + " WHERE correlation_id=:id")
+                  .param("attempt", item.attempt())
+                  .param("retry", now.plusSeconds(60))
+                  .param("id", item.id())
+                  .update();
+              return item;
+            });
+    if (pending == null) return false;
+    String outcome;
+    if (favourites
+        .eligibleSuggestionRecipient(pending.id())
+        .filter(pending.recipient()::equals)
+        .isEmpty()) {
+      outcome = "SUPPRESSED";
+    } else {
+      var request = read(pending.id());
+      var reply = json.readValue(pending.reply(), ReplyPayload.class);
+      SuggestionInbox.V1 intent;
+      try {
+        intent = SuggestionInbox.V1.project(request, pending.recipient(), reply);
+      } catch (IllegalArgumentException incompatible) {
+        finish(pending, "BLOCKED");
+        return true;
+      }
+      outcome = inbox.accept(json.writeValueAsBytes(intent)) ? "ACCEPTED" : "SUPPRESSED";
+    }
+    finish(pending, outcome);
+    return true;
+  }
+
+  private void finish(Pending item, String outcome) {
+    sql.sql(
+            """
+            UPDATE regional_event_exchange SET delivery_state=:state
+            WHERE correlation_id=:id AND delivery_state='PENDING' AND delivery_attempt=:attempt
+            """)
+        .param("state", outcome)
+        .param("attempt", item.attempt())
+        .param("id", item.id())
+        .update();
   }
 }

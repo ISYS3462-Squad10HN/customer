@@ -43,6 +43,46 @@ class NotificationPostgresTest {
   private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
   @LocalServerPort int port;
   @Autowired NotificationStore store;
+  @Autowired io.roomscanner.customer.notification.adapters.in.SuggestionReceiver receiver;
+  private static final UUID HANDOFF = UUID.randomUUID();
+
+  @Test
+  void privateSuggestionReplayPersistsOnceWithoutMail() {
+    var id = UUID.randomUUID();
+    var body =
+        """
+        {"version":1,"intentId":"%s","recipient":"%s","event":{"eventId":"%s","name":"Festival","city":"Seoul","country":"KR","cityCode":"KR-SEL","startDate":"2027-01-10"},"topProviders":[{"providerId":"01a1f640-bc00-7816-b49d-46440c8b3ace","accommodationProviderName":"Seoul Group","name":"Riverside","type":"HOTEL","logoUrl":null,"pricePerNight":52,"overallRating":4.9}]}
+        """
+            .formatted(id, HANDOFF, FESTIVAL);
+    var bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(receiver.accept(bytes)).isTrue();
+    assertThat(receiver.accept(bytes)).isTrue();
+    assertThat(
+            receiver.accept(
+                body.replace(HANDOFF.toString(), BOB.toString())
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+        .isFalse();
+    for (var invalid :
+        List.of(
+            body.replace("\"version\":1", "\"version\":2"),
+            body.replace("\"version\":1", "\"kind\":\"ACTIVATION\",\"version\":1"),
+            body + body)) {
+      Assertions.assertThrows(
+          IllegalArgumentException.class,
+          () -> receiver.accept(invalid.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM notification_delivery WHERE intent_id=? AND in_inbox AND"
+                    + " mail_state='NONE' AND kind='EVENT_ROOMS_SUGGESTED'",
+                Integer.class,
+                id))
+        .isOne();
+    var hints = new ArrayList<Hint>();
+    store.push(HANDOFF, 0, hints::add);
+    assertThat(hints).hasSize(1);
+  }
+
   @Autowired JdbcTemplate jdbc;
   final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
 
@@ -71,7 +111,8 @@ class NotificationPostgresTest {
     @Bean
     Eligibility eligibility() {
       return (recipient, event) ->
-          recipient.equals(SEOUL_USER) && event.equals(FESTIVAL) && eligible.get();
+          event.equals(FESTIVAL)
+              && (recipient.equals(HANDOFF) || (recipient.equals(SEOUL_USER) && eligible.get()));
     }
 
     @Bean

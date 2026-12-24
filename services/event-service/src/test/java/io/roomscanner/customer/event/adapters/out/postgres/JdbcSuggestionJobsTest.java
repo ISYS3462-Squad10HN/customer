@@ -105,7 +105,7 @@ class JdbcSuggestionJobsTest {
     var providers =
         status.equals("SUCCESS")
             ? """
-            [{"providerId":"hotel","accommodationProviderName":"Seoul Group","name":"Riverside","type":"HOTEL","pricePerNight":52,"overallRating":4.9,"availableRooms":6.0}]
+            [{"providerId":"01a1f640-bc00-7816-b49d-46440c8b3ace","accommodationProviderName":"Seoul Group","name":"Riverside","type":"HOTEL","pricePerNight":52,"overallRating":4.9,"availableRooms":6.0}]
             """
             : "[]";
     var body =
@@ -212,6 +212,104 @@ class JdbcSuggestionJobsTest {
                 .query(String.class)
                 .single())
         .contains("KR-SEL", "Riverside", fav.toString());
+  }
+
+  @Test
+  void lostInboxAcknowledgementReplaysTheSameMinimalIntent() {
+    jobs.dispatchNext(published::add);
+    var request = published.getFirst();
+    assertThat(replies.accept(reply(request, "SUCCESS"))).isTrue();
+    var sent = new ArrayList<String>();
+    assertThatThrownBy(
+            () ->
+                jobs.deliverNext(
+                    bytes -> {
+                      sent.add(new String(bytes, StandardCharsets.UTF_8));
+                      throw new IllegalStateException("unknown result");
+                    }))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(
+            jobs.deliverNext(
+                bytes -> {
+                  throw new AssertionError();
+                }))
+        .isFalse();
+    restart(60);
+    assertThat(jobs.deliverNext(bytes -> sent.add(new String(bytes, StandardCharsets.UTF_8))))
+        .isTrue();
+    assertThat(sent).hasSize(2);
+    assertThat(sent.getLast())
+        .isEqualTo(sent.getFirst())
+        .contains(
+            "\"version\":1",
+            request.correlationId().toString(),
+            customer.toString(),
+            event.toString(),
+            "Festival",
+            "2027-01-10",
+            "KR-SEL",
+            "Riverside")
+        .doesNotContain("availableRooms", "favoriteId", fav.toString(), "publishedAt");
+    restart(180);
+    assertThat(
+            jobs.deliverNext(
+                bytes -> {
+                  throw new AssertionError();
+                }))
+        .isFalse();
+  }
+
+  @Test
+  void outageDefersAndExpirySuppressesDelivery() {
+    jobs.dispatchNext(published::add);
+    assertThat(replies.accept(reply(published.getFirst(), "NO_AVAILABLE_PROVIDERS"))).isTrue();
+    outage = true;
+    assertThatThrownBy(
+            () ->
+                jobs.deliverNext(
+                    bytes -> {
+                      throw new AssertionError();
+                    }))
+        .isInstanceOf(EntitlementUnavailable.class);
+    restart(60);
+    outage = false;
+    premium = false;
+    assertThat(
+            jobs.deliverNext(
+                bytes -> {
+                  throw new AssertionError();
+                }))
+        .isTrue();
+    assertThat(
+            sql.sql("SELECT delivery_state FROM regional_event_exchange")
+                .query(String.class)
+                .single())
+        .isEqualTo("SUPPRESSED");
+  }
+
+  @Test
+  void neverMakeUpBrowserIdsForOpaquePartnerIds() {
+    jobs.dispatchNext(published::add);
+    var record = reply(published.getFirst(), "SUCCESS");
+    var text =
+        new String(record.value(), StandardCharsets.UTF_8)
+            .replace("01a1f640-bc00-7816-b49d-46440c8b3ace", "hotel");
+    var opaque =
+        new ConsumerRecord<>(
+            record.topic(), 0, 0L, record.key(), text.getBytes(StandardCharsets.UTF_8));
+    record.headers().forEach(opaque.headers()::add);
+    assertThat(replies.accept(opaque)).isTrue();
+    assertThat(
+            jobs.deliverNext(
+                bytes -> {
+                  throw new AssertionError();
+                }))
+        .isTrue();
+    assertThat(
+            sql.sql("SELECT delivery_state FROM regional_event_exchange")
+                .query(String.class)
+                .single())
+        .isEqualTo("BLOCKED");
   }
 
   @Test

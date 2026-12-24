@@ -4,6 +4,7 @@ import io.roomscanner.customer.event.adapters.out.kafka.EventSuggestionRequestAd
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcSuggestionJobs;
 import io.roomscanner.customer.event.application.EventFavouriteService;
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange;
+import io.roomscanner.customer.event.application.SuggestionInbox;
 import java.time.Clock;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -16,6 +17,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -42,6 +45,26 @@ class SuggestionTransport {
             favourites,
             Clock.systemUTC());
     replies = new EventSuggestionReplyAdapter(new ProviderSuggestionExchange(jobs, favourites));
+  }
+
+  @Bean
+  static KafkaAdmin.NewTopics suggestionTopics() {
+    return new KafkaAdmin.NewTopics(
+        TopicBuilder.name(EventSuggestionRequestAdapter.REQUEST_TOPIC).build(),
+        TopicBuilder.name(ProviderSuggestionExchange.REPLY_TOPIC).build());
+  }
+
+  @Bean
+  @ConditionalOnProperty(name = "roomscanner.event.exchange.inbox-enabled", havingValue = "true")
+  InboxWorker inboxWorker(SuggestionInbox inbox) {
+    return new InboxWorker(jobs, inbox);
+  }
+
+  record InboxWorker(JdbcSuggestionJobs jobs, SuggestionInbox inbox) {
+    @Scheduled(fixedDelayString = "${roomscanner.event.exchange.delay-ms:1000}")
+    public void forward() {
+      jobs.deliverNext(inbox);
+    }
   }
 
   // Invalid and stale records return normally. A transient failure must not advance the offset.
