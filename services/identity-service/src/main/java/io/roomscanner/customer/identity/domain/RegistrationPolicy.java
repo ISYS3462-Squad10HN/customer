@@ -150,6 +150,24 @@ public final class RegistrationPolicy {
         && PHONE_NUMBER.matcher(number).matches();
   }
 
+  static boolean isDialCode(String dialCode) {
+    return dialCode != null && DIAL_CODE.matcher(dialCode).matches();
+  }
+
+  static boolean isPhoneNumber(String number) {
+    return number != null && PHONE_NUMBER.matcher(number).matches();
+  }
+
+  /** True for an ISO 3166-1 alpha-2 country code. */
+  static boolean isCountry(String country) {
+    return COUNTRIES.contains(country);
+  }
+
+  /** True if a passport number that was entered has the contract's shape. */
+  static boolean isPassport(String passport) {
+    return !passport.isBlank() && passport.codePointCount(0, passport.length()) <= PASSPORT_MAX;
+  }
+
   /** Returns the uniqueness key of one email, or throws {@link Invalid}. */
   public static String requireEmailKey(String email) {
     if (!isEmail(email)) {
@@ -167,7 +185,7 @@ public final class RegistrationPolicy {
     return dialCode + number;
   }
 
-  private static LocalDate birthday(String value, LocalDate latestToday, List<FieldIssue> issues) {
+  static LocalDate birthday(String value, LocalDate latestToday, List<FieldIssue> issues) {
     if (value != null && ISO_DATE.matcher(value).matches()) {
       try {
         LocalDate date = LocalDate.parse(value);

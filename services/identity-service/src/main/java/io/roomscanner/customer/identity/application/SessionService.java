@@ -4,6 +4,7 @@ import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
 import io.roomscanner.customer.identity.application.SessionFailure.Kind;
 import io.roomscanner.customer.identity.application.SessionPorts.AccessClaims;
 import io.roomscanner.customer.identity.application.SessionPorts.AccountLocator;
+import io.roomscanner.customer.identity.application.SessionPorts.CustomerAuthenticator;
 import io.roomscanner.customer.identity.application.SessionPorts.RefreshSession;
 import io.roomscanner.customer.identity.application.SessionPorts.RefreshSessionStores;
 import io.roomscanner.customer.identity.application.SessionPorts.RevokedIds;
@@ -44,7 +45,7 @@ import java.util.regex.Pattern;
  *       does not answer the result is UNAVAILABLE, and the same request can be repeated.
  * </ul>
  */
-public final class SessionService implements SessionOpener, Sessions {
+public final class SessionService implements SessionOpener, Sessions, CustomerAuthenticator {
   private static final Logger LOG = Logger.getLogger(SessionService.class.getName());
   private static final Pattern REFRESH_TOKEN =
       Pattern.compile("^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\.[A-Za-z0-9_-]{43}$");
@@ -169,12 +170,7 @@ public final class SessionService implements SessionOpener, Sessions {
   @Override
   public void signOut(String accessToken) {
     Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-    AccessClaims claims =
-        accessTokens.read(accessToken, now).orElseThrow(SessionService::unauthenticated);
-    List<UUID> revocable = List.of(claims.sessionId(), claims.tokenId());
-    if (guarded(() -> revoked.anyRevoked(revocable))) {
-      throw unauthenticated();
-    }
+    AccessClaims claims = live(accessToken, now);
     // Refresh tokens first: if the second step fails, the access token still works and the customer
     // can repeat the request. The other order would answer 401 and leave the session refreshable.
     Optional<ShardId> shard = guarded(() -> directory.shardOf(claims.customerId()));
@@ -185,7 +181,26 @@ public final class SessionService implements SessionOpener, Sessions {
                   shards.shard(id).revokeFamily(claims.customerId(), claims.sessionId(), now);
                   return true;
                 }));
-    revokeAccess(revocable);
+    revokeAccess(revocable(claims));
+  }
+
+  @Override
+  public UUID authenticate(String accessToken) {
+    return live(accessToken, clock.instant()).customerId();
+  }
+
+  /** The claims of an access token that is intact, unexpired and not revoked. */
+  private AccessClaims live(String accessToken, Instant now) {
+    AccessClaims claims =
+        accessTokens.read(accessToken, now).orElseThrow(SessionService::unauthenticated);
+    if (guarded(() -> revoked.anyRevoked(revocable(claims)))) {
+      throw unauthenticated();
+    }
+    return claims;
+  }
+
+  private static List<UUID> revocable(AccessClaims claims) {
+    return List.of(claims.sessionId(), claims.tokenId());
   }
 
   private void revokeAccess(List<UUID> revocable) {

@@ -66,3 +66,19 @@ Behaviour:
 Not done yet: SSO sessions (#20), which will open a session through the same `SessionOpener`.
 
 `RedisSignInStoresTest` checks routing, lockout and revocation on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.
+
+## Profile (#102)
+
+`GET /customers/me` and `PATCH /customers/me` (`getMyProfile`, `updateMyProfile`) are off unless `roomscanner.identity.profile.enabled=true`. They also need registration and sign-in enabled, and `db/directory/V2__phone_change.sql` applied to the directory. Every request needs the access token. An ended session gets 401, and 503 means that Redis could not confirm the session.
+
+**Open contract question.** The contract requires `membership` in the answer. Commerce owns it and sends Identity nothing about it, so the field is left out instead of showing every customer as Standard. Keep the profile off until the contract settles where the portal reads membership; `GET /memberships/me` already has it.
+
+Also wait for the gateway's limit for signed-in customers. A 409 tells whether a phone number is registered, so without that limit an account could be used to look up many numbers.
+
+- **Fields (CP-PROFILE-S01, U01).** A merge patch changes only the fields it names, with the registration rules. `passportNumber: null` clears the passport number; `null` is invalid for any other field. Email, password and unknown fields get 400, for local and SSO accounts alike. One invalid field refuses the whole edit.
+- **Saving.** An edit is saved in the account's shard before the answer, and only if the account did not change after it was read. Otherwise it is applied again to the newer account, so edits of different fields at the same moment are all kept.
+- **New phone number.** The directory and the shards are separate databases, so the number is claimed in the directory first (409 `PHONE_TAKEN` if another account has it), then saved in the shard, and then the old number is released. Sign-in compares the number with the shard, so only the saved number signs in at any point. `phone_change` in the directory marks a change that is not finished. Every minute a job settles the ones older than 2 minutes, with the shard's number as the truth.
+- **Country of residence.** A country on the other shard gets 400 until accounts can move (#97).
+- **Avatar (CP-PROFILE-M01).** Not built yet.
+
+`PostgresProfileTest` checks simultaneous edits on PostgreSQL, under the same conditions as `PostgresRegistrationTest`.

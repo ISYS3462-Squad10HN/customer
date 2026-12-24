@@ -1,0 +1,222 @@
+package io.roomscanner.customer.identity.application;
+
+import io.roomscanner.customer.identity.application.ProfileFailure.Kind;
+import io.roomscanner.customer.identity.application.ProfilePorts.OpenChange;
+import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
+import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
+import io.roomscanner.customer.identity.application.ProfilePorts.ProfileStores;
+import io.roomscanner.customer.identity.application.ProfilePorts.Profiles;
+import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
+import io.roomscanner.customer.identity.application.RegistrationPorts.SecretSealer;
+import io.roomscanner.customer.identity.application.SessionPorts.AccountLocator;
+import io.roomscanner.customer.identity.domain.FieldIssue;
+import io.roomscanner.customer.identity.domain.ProfilePolicy;
+import io.roomscanner.customer.identity.domain.ProfilePolicy.Details;
+import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
+import io.roomscanner.customer.identity.domain.ProfilePolicy.ValidEdit;
+import io.roomscanner.customer.identity.domain.RegistrationPolicy;
+import io.roomscanner.customer.identity.domain.ShardId;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Reads and edits a customer's own profile (CP-PROFILE-S01, U01; #102).
+ *
+ * <ul>
+ *   <li>An edit is saved in the account's shard before the answer, and only if nobody else changed
+ *       the account since it was read. Otherwise it is applied again to the newer account.
+ *   <li>A new phone number is claimed in the directory, then saved in the shard, then the old
+ *       number is dropped. Sign-in compares the number with the shard, so a claimed number signs
+ *       nobody in before it is saved. A change that stops halfway is settled later from the shard.
+ *   <li>A residence that belongs to the other shard is refused until accounts can move (#97).
+ * </ul>
+ */
+public final class CustomerProfileService implements Profiles {
+  private static final Logger LOG = Logger.getLogger(CustomerProfileService.class.getName());
+  // The first place on Earth to reach a new date, so no customer's real birthday is refused.
+  private static final ZoneOffset LATEST_ZONE = ZoneOffset.ofHours(14);
+  // Edits of one account at the same moment are rare; each round lets at least one of them through.
+  private static final int ATTEMPTS = 5;
+
+  private final AccountLocator directory;
+  private final PhoneClaims phones;
+  private final ProfileStores shards;
+  private final SecretSealer sealer;
+  private final Supplier<UUID> ids;
+  private final Clock clock;
+  private final Duration settleAfter;
+
+  /**
+   * @param settleAfter how long a phone change may stay open before {@link #settleUnfinished}
+   *     settles it. Longer than a request takes, so a running change is left alone.
+   */
+  public CustomerProfileService(
+      AccountLocator directory,
+      PhoneClaims phones,
+      ProfileStores shards,
+      SecretSealer sealer,
+      Supplier<UUID> ids,
+      Clock clock,
+      Duration settleAfter) {
+    this.directory = Objects.requireNonNull(directory);
+    this.phones = Objects.requireNonNull(phones);
+    this.shards = Objects.requireNonNull(shards);
+    this.sealer = Objects.requireNonNull(sealer);
+    this.ids = Objects.requireNonNull(ids);
+    this.clock = Objects.requireNonNull(clock);
+    this.settleAfter = Objects.requireNonNull(settleAfter);
+  }
+
+  @Override
+  public Profile read(UUID customerId) {
+    StoredProfile stored = find(shardOf(customerId), customerId);
+    return profile(stored, details(stored));
+  }
+
+  @Override
+  public Profile edit(UUID customerId, Edit edit) {
+    ValidEdit valid = ProfilePolicy.check(edit, LocalDate.ofInstant(clock.instant(), LATEST_ZONE));
+    ShardId shard = shardOf(customerId);
+    UUID openChange = null;
+    try {
+      for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+        StoredProfile stored = find(shard, customerId);
+        Details current = details(stored);
+        Details next = valid.applyTo(current);
+        if (next.equals(current)) {
+          return profile(stored, current);
+        }
+        requireSameShard(shard, current, next);
+        String phoneKey = next.phone().key();
+        if (!phoneKey.equals(current.phone().key())) {
+          UUID changeId = ids.get();
+          if (!guarded(() -> phones.claim(customerId, phoneKey, changeId, clock.instant()))) {
+            throw new ProfileFailure(Kind.PHONE_TAKEN, null);
+          }
+          openChange = changeId;
+        }
+        if (guarded(() -> shards.shard(shard).update(edited(stored, current, next)))) {
+          if (openChange != null) {
+            UUID saved = openChange;
+            openChange = null;
+            quietly(() -> phones.finish(customerId, saved, phoneKey));
+          }
+          return profile(stored, next);
+        }
+      }
+      throw new ProfileFailure(Kind.UNAVAILABLE, null);
+    } finally {
+      if (openChange != null) {
+        UUID unsaved = openChange;
+        quietly(() -> settle(shard, new OpenChange(customerId, unsaved)));
+      }
+    }
+  }
+
+  /**
+   * Finishes phone changes that stopped halfway, so that a number nobody uses can be registered
+   * again. Returns how many were settled.
+   */
+  public int settleUnfinished(int limitPerShard) {
+    int settled = 0;
+    for (ShardId shard : ShardId.values()) {
+      try {
+        var startedBy = clock.instant().minus(settleAfter);
+        for (OpenChange change : phones.unfinished(shard, startedBy, limitPerShard)) {
+          settle(shard, change);
+          settled++;
+        }
+      } catch (RuntimeException ex) {
+        // One unavailable shard must not stop the other.
+        LOG.log(Level.WARNING, "Phone changes stay open for shard " + shard, ex);
+      }
+    }
+    return settled;
+  }
+
+  /** The shard decides which number the account has. Its answer also ends updates still running. */
+  private void settle(ShardId shard, OpenChange change) {
+    shards
+        .shard(shard)
+        .settle(change.customerId())
+        .ifPresent(kept -> phones.finish(change.customerId(), change.changeId(), kept.key()));
+  }
+
+  private static void requireSameShard(ShardId shard, Details current, Details next) {
+    String country = next.countryOfResidence();
+    if (!country.equals(current.countryOfResidence()) && ShardId.forResidence(country) != shard) {
+      throw new RegistrationPolicy.Invalid(
+          List.of(
+              new FieldIssue(
+                  "countryOfResidence", "Your account cannot move to this country yet")));
+    }
+  }
+
+  private StoredProfile edited(StoredProfile stored, Details current, Details next) {
+    String passport = next.passportNumber();
+    byte[] sealed =
+        Objects.equals(passport, current.passportNumber())
+            ? stored.passportNumberSealed()
+            : passport == null ? null : sealer.seal(passport);
+    return new StoredProfile(
+        stored.customerId(),
+        stored.email(),
+        stored.authMethod(),
+        next.phone(),
+        next.countryOfResidence(),
+        next.birthday(),
+        sealed,
+        stored.version());
+  }
+
+  private Details details(StoredProfile stored) {
+    byte[] sealed = stored.passportNumberSealed();
+    return new Details(
+        stored.phone(),
+        stored.countryOfResidence(),
+        stored.birthday(),
+        sealed == null ? null : guarded(() -> sealer.open(sealed)));
+  }
+
+  private static Profile profile(StoredProfile stored, Details details) {
+    return new Profile(stored.customerId(), stored.email(), stored.authMethod(), details);
+  }
+
+  private ShardId shardOf(UUID customerId) {
+    return guarded(() -> directory.shardOf(customerId))
+        .orElseThrow(CustomerProfileService::unauthenticated);
+  }
+
+  private StoredProfile find(ShardId shard, UUID customerId) {
+    return guarded(() -> shards.shard(shard).find(customerId))
+        .orElseThrow(CustomerProfileService::unauthenticated);
+  }
+
+  private static SessionFailure unauthenticated() {
+    return new SessionFailure(SessionFailure.Kind.UNAUTHENTICATED, null);
+  }
+
+  private static <T> T guarded(Supplier<T> call) {
+    try {
+      return call.get();
+    } catch (RuntimeException ex) {
+      throw new ProfileFailure(Kind.UNAVAILABLE, ex);
+    }
+  }
+
+  private static void quietly(Runnable cleanup) {
+    try {
+      cleanup.run();
+    } catch (RuntimeException ex) {
+      LOG.log(Level.WARNING, "A phone change stays open and will be settled later", ex);
+    }
+  }
+}
