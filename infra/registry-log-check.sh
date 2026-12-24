@@ -23,14 +23,17 @@ if [[ "$configured" != "${expected[*]}" ]]; then
 fi
 
 # Every container counts, so that a second replica cannot hide behind the first.
-containers=() missing=()
+containers=() incomplete=()
 for service in "${expected[@]}"; do
-  ids=$("${compose[@]}" ps --quiet "$service")
-  [[ -n "$ids" ]] || missing+=("$service")
-  for id in $ids; do containers+=("$service $id"); done
+  replicas=1
+  if [[ "$service" == commerce-service ]]; then replicas=2; fi
+  listed=$("${compose[@]}" ps --quiet "$service")
+  read -r -d '' -a ids <<< "$listed" || true
+  if (( ${#ids[@]} != replicas )); then incomplete+=("$service (${#ids[@]} of $replicas)"); fi
+  for id in "${ids[@]}"; do containers+=("$service $id"); done
 done
-if (( ${#missing[@]} )); then
-  printf 'Not running: %s\n' "${missing[*]}" >&2
+if (( ${#incomplete[@]} )); then
+  printf 'Wrong number of running containers: %s\n' "${incomplete[*]}" >&2
   exit 1
 fi
 
@@ -69,7 +72,12 @@ await_line 'registration status: 204' "$since"
 
 leaking=()
 for container in "${containers[@]}"; do
-  if docker logs "${container#* }" 2>&1 | grep -F -- "$REGISTRY_PASSWORD" >/dev/null; then leaking+=("${container% *}"); fi
+  # grep exits with 1 when no line matches. Any other failure means that the log was not checked.
+  if ! lines=$(docker logs "${container#* }" 2>&1 | { grep -cF -- "$REGISTRY_PASSWORD" || [[ $? == 1 ]]; }); then
+    printf 'Could not read the log of %s\n' "${container% *}" >&2
+    exit 1
+  fi
+  if (( lines )); then leaking+=("${container% *}"); fi
 done
 if (( ${#leaking[@]} )); then
   printf 'The registry password is in the log of: %s\n' "${leaking[*]}" >&2
