@@ -121,6 +121,29 @@ class IdentityRoutesTest {
   }
 
   @Test
+  void forwardsTheProfileOutsideTheAuthLimit() throws Exception {
+    for (int i = 0; i < 11; i++) {
+      var read = new JsonMapper().readTree(profile("GET", "me", "").body());
+      assertThat(read.path("request").asString()).isEqualTo("GET /customers/me");
+      assertThat(read.path("authorization").asString()).isEqualTo("Bearer fixture");
+      assertThat(read.path("customer").asString()).isEqualTo("none");
+    }
+    var edited =
+        new JsonMapper().readTree(profile("PATCH", "me", "{\"passportNumber\":null}").body());
+    assertThat(edited.path("request").asString()).isEqualTo("PATCH /customers/me");
+    assertThat(edited.path("body").asString()).isEqualTo("{\"passportNumber\":null}");
+    assertThat(edited.path("type").asString()).isEqualTo("application/merge-patch+json");
+    assertThat(send(customer, "POST", "sessions", "{}").statusCode()).isEqualTo(200);
+
+    int before = SEEN.get();
+    assertThat(profile("DELETE", "me", "").statusCode()).isEqualTo(404);
+    assertThat(profile("GET", "019af234-5100-7000-8d00-00000000000b", "").statusCode())
+        .isEqualTo(404);
+    assertThat(profile("GET", "me/internal", "").statusCode()).isEqualTo(404);
+    assertThat(SEEN).hasValue(before);
+  }
+
+  @Test
   void keepsOtherMethodsPathsAndLargeBodiesOut() throws Exception {
     int before = SEEN.get();
     for (String operation :
@@ -177,11 +200,20 @@ class IdentityRoutesTest {
 
   private HttpResponse<String> send(String addresses, String method, String path, String body)
       throws Exception {
+    return send(addresses, method, "auth/" + path, "application/json", body);
+  }
+
+  private HttpResponse<String> profile(String method, String path, String body) throws Exception {
+    return send(customer, method, "customers/" + path, "application/merge-patch+json", body);
+  }
+
+  private HttpResponse<String> send(
+      String addresses, String method, String path, String type, String body) throws Exception {
     return client.send(
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/" + path))
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/" + path))
             .timeout(Duration.ofSeconds(6))
             .header("X-Forwarded-For", addresses + ", 10.0.0.2")
-            .header("Content-Type", "application/json")
+            .header("Content-Type", type)
             .header("Cookie", "rs_refresh=old")
             .header("Authorization", "Bearer fixture")
             .header("X-Customer-Id", "019af234-5100-7000-8d00-00000000000b")
@@ -202,6 +234,7 @@ class IdentityRoutesTest {
             exchange.close();
           });
       server.createContext("/auth/", identity);
+      server.createContext("/customers/", identity);
       server.start();
       return server;
     } catch (IOException error) {
@@ -229,6 +262,8 @@ class IdentityRoutesTest {
                   java.util.Map.of(
                       "request", exchange.getRequestMethod() + " " + exchange.getRequestURI(),
                       "body", body,
+                      "type",
+                          String.join("|", headers.getOrDefault("Content-Type", List.of("none"))),
                       "cookie", String.join("|", headers.getOrDefault("Cookie", List.of("none"))),
                       "authorization",
                           String.join("|", headers.getOrDefault("Authorization", List.of("none"))),

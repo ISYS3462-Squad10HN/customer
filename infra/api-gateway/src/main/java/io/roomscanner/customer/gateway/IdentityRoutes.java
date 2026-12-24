@@ -23,10 +23,10 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
- * The contract's {@code /auth} operations (#18, #19, #20, #82), the same in every profile. Identity
- * checks the credentials, link or cookie of each one, so none needs a session here. All of them
- * share one request limit per source address. Identity answers 404 for an operation it has not
- * enabled.
+ * The contract's {@code /auth} operations (#18, #19, #20, #82) and the customer's own profile
+ * (#102), the same in every profile. Identity checks the credentials, link, cookie or access token
+ * of each one, so none needs a session here. The {@code /auth} operations share one request limit
+ * per source address. Identity answers 404 for an operation it has not enabled.
  */
 @Configuration(proxyBeanMethods = false)
 class IdentityRoutes {
@@ -58,15 +58,15 @@ class IdentityRoutes {
                             "/api/auth/sso/registrations")
                         .and()
                         .method(HttpMethod.POST),
-                    limit,
-                    timeout))
+                    timeout,
+                    limit))
         .route(
             "identity-sign-out",
             route ->
                 toIdentity(
                     route.path("/api/auth/sessions/current").and().method(HttpMethod.DELETE),
-                    limit,
-                    timeout))
+                    timeout,
+                    limit))
         .route(
             "identity-sso",
             route ->
@@ -77,17 +77,24 @@ class IdentityRoutes {
                             "/api/auth/sso/{provider}/callback")
                         .and()
                         .method(HttpMethod.GET),
-                    limit,
+                    timeout,
+                    limit))
+        .route(
+            "identity-profile",
+            route ->
+                toIdentity(
+                    route.path("/api/customers/me").and().method(HttpMethod.GET, HttpMethod.PATCH),
                     timeout))
         .build();
   }
 
-  private static Buildable<Route> toIdentity(BooleanSpec route, GatewayFilter limit, int timeout) {
+  private static Buildable<Route> toIdentity(
+      BooleanSpec route, int timeout, GatewayFilter... limits) {
     return route
         .filters(
             filters ->
                 filters
-                    .filter(limit)
+                    .filters(limits)
                     .filter(
                         (exchange, chain) ->
                             chain
