@@ -13,7 +13,7 @@ export function AuthRoute({ href }: PortalPageProps) {
   return (
     <AuthLayout
       side={path === '/register' ? 'register' : 'signIn'}
-      // The Google button on the sign-in form carries this address's returnTo.
+      // The sign-in form reads returnTo from this address.
       forms={{ signIn: <SignInPage href={href} />, register: <RegisterPage /> }}
     />
   );
