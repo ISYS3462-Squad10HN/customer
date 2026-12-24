@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
@@ -17,6 +18,7 @@ import apply
 from apply import Halted, Server, serve
 
 COMMIT, OLD_COMMIT = "a" * 40, "0" * 40
+NOW = datetime.now(timezone.utc)
 REPOSITORY = "ghcr.io/isys3462-squad10hn/customer-"
 
 
@@ -37,6 +39,17 @@ IMAGE = registry_manifest(*BLOBS)
 def record(component, version, commit=OLD_COMMIT, digest=None):
     return {"component": component, "version": version, "commit": commit, "image": REPOSITORY + component,
             "digest": digest or sha(f"{component} {version}".encode())}
+
+
+def time_text(hours):
+    return (NOW + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def accepted_by_testing(row, **changes):
+    return {"schema": 1, "target": "roomscanner-main-testing", "repository": "ISYS3462-Squad10HN/customer",
+            "component": row["component"], "source_revision": row["commit"], "image": row["image"],
+            "registry_digest": row["digest"], "image_config_id": sha(BLOBS[0]), "testing_revision": "c" * 40,
+            "build_run": {"id": 7, "attempt": 1}, "accepted_at": time_text(-1), "expires_at": time_text(1), **changes}
 
 
 class Docker:
@@ -93,6 +106,17 @@ class Peers:
         return container.partition("@")[2] not in self.not_joined
 
 
+class Smoke:
+    """Stands in for the reviewed script that uses the service through its real route."""
+
+    def __init__(self):
+        self.failing, self.calls = set(), []
+
+    def passes(self, phase, row, container):
+        self.calls.append((phase, row["version"], container))
+        return (phase, row["version"]) not in self.failing
+
+
 class Provenance:
     """Stands in for GitHub's attestation check: only these builds were attested."""
 
@@ -116,10 +140,11 @@ class ProductionApply(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.private = self.root / "key.pem"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", self.private],
-                       check=True, capture_output=True)
-        subprocess.run(["openssl", "pkey", "-in", self.private, "-pubout", "-out", self.root / "handoff.pub"],
-                       check=True, capture_output=True)
+        self.testing_key = self.root / "testing.pem"
+        for key, public in ((self.private, "handoff.pub"), (self.testing_key, "testing.pub")):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", key], check=True, capture_output=True)
+            subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", self.root / public],
+                           check=True, capture_output=True)
         self.records, self.state = self.root / "deployed", self.root / "state"
         self.records.mkdir()
         self.state.mkdir()
@@ -128,24 +153,32 @@ class ProductionApply(unittest.TestCase):
         for row in (self.old, self.old_review):
             (self.records / f"{row['component']}.json").write_text(json.dumps(row))
         self.new = record("commerce-service", "v0.0.3", COMMIT, sha(IMAGE))
-        self.docker, self.peers = Docker(self.old, self.old_review), Peers()
+        self.docker, self.peers, self.smoke = Docker(self.old, self.old_review), Peers(), Smoke()
         self.provenance = Provenance(self.old, self.old_review, self.new)
 
     def server(self):
         return Server(role="backend-a", components=("commerce-service", "review-service"), records=self.records,
-                      state=self.state, key=self.root / "handoff.pub", docker=self.docker, peers=self.peers,
-                      provenance=self.provenance)
+                      state=self.state, key=self.root / "handoff.pub",
+                      testing_key=self.root / "testing.pub", docker=self.docker, peers=self.peers,
+                      provenance=self.provenance, smoke=self.smoke)
 
     def request(self, **changes):
         return {"schema": 2, "target": "roomscanner-production", "role": "backend-a", **self.new, **changes}
 
-    def upload(self, request=None, image=IMAGE, blobs=BLOBS, tamper=False):
-        source, signature = self.root / "request.json", self.root / "request.sig"
-        source.write_text(json.dumps(request or self.request()))
-        subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.private, "-out", signature, source], check=True)
-        body = source.read_bytes().replace(b"v0.0.3", b"v0.0.4") if tamper else source.read_bytes()
-        parts = (body, signature.read_bytes(), image, b"attestation")
-        return io.BytesIO(b"apply %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
+    def sign(self, key, value):
+        source, signature = self.root / "signed.json", self.root / "signed.sig"
+        source.write_text(json.dumps(value))
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out", signature, source], check=True)
+        return source.read_bytes(), signature.read_bytes()
+
+    def upload(self, request=None, image=IMAGE, blobs=BLOBS, tamper=False, acceptance=None, acceptance_key=None):
+        request = request or self.request()
+        body, signature = self.sign(self.private, request)
+        if tamper:
+            body = body.replace(b"v0.0.3", b"v0.0.4")
+        proof = self.sign(acceptance_key or self.testing_key, acceptance or accepted_by_testing(request))
+        parts = (body, signature, *proof, image, b"attestation")
+        return io.BytesIO(b"apply %d %d %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
 
     def deploy(self, **changes):
         return serve(self.server(), self.upload(**changes))
@@ -185,6 +218,63 @@ class ProductionApply(unittest.TestCase):
         self.assertEqual(self.old_review["digest"], self.docker.running["review-service"])
         self.assertEqual(self.new, json.loads((self.records / "commerce-service.json").read_text()))
         self.assertEqual([(REPOSITORY + "commerce-service", {self.old["digest"], sha(IMAGE)})], self.docker.removed)
+
+    # Proof from Testing
+
+    def test_release_needs_a_valid_acceptance_of_the_same_image(self):
+        for change in ({"registry_digest": sha(b"rebuilt")}, {"image_config_id": sha(b"rebuilt")},
+                       {"source_revision": OLD_COMMIT}, {"component": "web"}, {"image": REPOSITORY + "web"},
+                       {"target": "roomscanner-production"}, {"repository": "other/repo"}, {"schema": 2},
+                       {"expires_at": time_text(-0.5)}, {"accepted_at": time_text(0.5)}, {"expires_at": "soon"},
+                       {"expires_at": time_text(24 * 40)}, {"fixture": True}):
+            with self.subTest(change):
+                self.assert_refused_untouched(
+                    self.upload(acceptance=accepted_by_testing(self.new, **change)), "Testing")
+
+    def test_acceptance_must_be_signed_by_testing(self):
+        self.assert_refused_untouched(self.upload(acceptance_key=self.private))
+
+    # The reviewed cross-service check
+
+    def test_the_real_route_is_checked_before_and_after_the_replacement(self):
+        self.deploy()
+        old, new = (f"commerce-service@{digest}" for digest in (self.old["digest"], sha(IMAGE)))
+        self.assertEqual([("baseline", "v0.0.2", old)] * 2 + [("forward", "v0.0.3", new)], self.smoke.calls)
+
+    def test_route_that_is_already_broken_refuses_the_release(self):
+        self.smoke.failing = {("baseline", "v0.0.2")}
+        self.assert_refused_untouched(self.upload(), "smoke test")
+
+    def test_ready_release_that_breaks_the_route_is_rolled_back(self):
+        self.smoke.failing = {("forward", "v0.0.3")}
+        with self.assertRaisesRegex(RuntimeError, "rolled back.*smoke test"):
+            self.deploy()
+        self.assertEqual(("rollback", "v0.0.2"), self.smoke.calls[-1][:2])
+        self.assertEqual({"halted": None, "failed": "v0.0.3", "version": "v0.0.2"},
+                         {"halted": self.current()["halted"], "failed": self.service()["failed"],
+                          "version": self.service()["version"]})
+
+    def test_rollback_that_does_not_repair_the_route_stops_everything(self):
+        self.smoke.failing = {("forward", "v0.0.3"), ("rollback", "v0.0.2")}
+        with self.assertRaises(Halted):
+            self.deploy()
+        self.assertIn("smoke test", self.current()["halted"])
+
+    def test_container_that_changes_during_the_smoke_test_is_rolled_back(self):
+        original = self.smoke.passes
+        def restarts(phase, row, container):
+            if phase == "forward":
+                self.docker.stopped.add("commerce-service")
+            else:
+                self.docker.stopped.clear()
+            return original(phase, row, container)
+        self.smoke.passes = restarts
+        start = self.docker.start
+        def starts(component, overlay):
+            self.docker.stopped.discard(component)
+            return start(component, overlay)
+        with patch.object(self.docker, "start", starts), self.assertRaisesRegex(RuntimeError, "rolled back"):
+            self.deploy()
 
     def test_docker_receives_exactly_the_attested_image(self):
         self.deploy()
@@ -257,8 +347,8 @@ class ProductionApply(unittest.TestCase):
                 self.assert_refused_untouched(self.upload(self.newer(version)), "not newer")
 
     def test_unexpected_sizes_are_refused_before_anything_is_read(self):
-        for sizes in (b"", b" 1 1 1", b" 0 1 1 1", b" -1 1 1 1", b" 65537 1 1 1", b" 1 65537 1 1",
-                      b" 1 1 1 " + b"9" * 100):
+        for sizes in (b"", b" 1 1 1 1 1", b" 0 1 1 1 1 1", b" -1 1 1 1 1 1", b" 65537 1 1 1 1 1",
+                      b" 1 65537 1 1 1 1", b" 1 1 1 1 1 " + b"9" * 100):
             with self.subTest(sizes):
                 stream = io.BytesIO(b"apply" + sizes + b"\nrest")
                 self.assert_refused_untouched(stream)
@@ -531,7 +621,7 @@ class ProductionApply(unittest.TestCase):
                 self.assert_refused_untouched(io.BytesIO(whole[:length]))
 
     def test_stalled_upload_is_abandoned(self):
-        for sent in (b"", b"apply 100 100 100 100\n", self.upload().getvalue()[:-1]):
+        for sent in (b"", b"apply 100 100 100 100 100 100\n", self.upload().getvalue()[:-1]):
             with self.subTest(sent[:20]), patch.multiple(apply, REQUEST_SECONDS=1, UPLOAD_SECONDS=1):
                 read_end, write_end = os.pipe()
                 with os.fdopen(read_end, "rb") as stream, os.fdopen(write_end, "wb", buffering=0) as sender:
@@ -550,6 +640,79 @@ class ProductionApply(unittest.TestCase):
         self.docker.remove_old = lambda *_: (_ for _ in ()).throw(OSError("busy"))
         self.deploy()
         self.assertEqual("v0.0.3", self.version())
+
+
+class SmokeScript(unittest.TestCase):
+    ANSWER = """#!/bin/sh
+printf '{"phase":"%s","component":"%s","container":"%s","digest":"%s",' "$1" "$2" "$3" "$4"
+printf '"scope":"%s","status":"passed"}' "$7"
+"""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / "production-probes").mkdir(mode=0o700)
+        self.script = self.root / "production-probes/release-smoke"
+        self.install(self.ANSWER)
+
+    def install(self, text, approve=True):
+        self.script.unlink(missing_ok=True)
+        self.script.write_text(text)
+        self.script.chmod(0o500)
+        if approve:
+            self.approved = {"sha256": hashlib.sha256(text.encode()).hexdigest(), "scope": "scope-1"}
+
+    def passes(self):
+        return apply.Smoke(self.root, self.approved).passes("forward", record("web", "v0.0.3"), "container")
+
+    def test_script_must_confirm_the_exact_target(self):
+        self.assertTrue(self.passes())
+        for wrong in (self.ANSWER.replace('"$4"', '"other"'), self.ANSWER.replace("passed", "failed"),
+                      self.ANSWER + "echo more\n", self.ANSWER + "exit 1\n", "#!/bin/sh\necho ok\n"):
+            with self.subTest(wrong):
+                self.install(wrong)
+                self.assertFalse(self.passes())
+
+    def test_unreviewed_or_replaceable_script_is_not_run(self):
+        self.install("#!/bin/sh\ntouch \"$0.ran\"\n", approve=False)
+        with self.assertRaisesRegex(RuntimeError, "reviewed"):
+            self.passes()
+        self.install(self.ANSWER)
+        self.script.chmod(0o777)
+        with self.assertRaisesRegex(RuntimeError, "reviewed"):
+            self.passes()
+        self.script.unlink()
+        with self.assertRaisesRegex(RuntimeError, "reviewed"):
+            self.passes()
+        self.assertEqual([], list(self.script.parent.iterdir()))
+
+    def test_script_cannot_read_the_upload(self):
+        self.install(self.ANSWER.replace("printf", "[ -z \"$(cat)\" ] || exit 1\nprintf", 1))
+        with (self.root / "upload").open("w+") as upload:
+            upload.write("image")
+            upload.seek(0)
+            saved = os.dup(0)
+            os.dup2(upload.fileno(), 0)
+            try:
+                self.assertTrue(self.passes())
+                self.assertEqual(b"image", os.read(0, 10))
+            finally:
+                os.dup2(saved, 0)
+                os.close(saved)
+
+    def test_script_finds_its_private_settings_in_the_home_folder(self):
+        self.install(self.ANSWER.replace("printf", '[ "$HOME" = "$(cd ~ && pwd)" ] || exit 1\nprintf', 1))
+        with patch.dict(os.environ, {"HOME": str(self.root)}):
+            self.assertTrue(self.passes())
+
+    def test_script_gets_no_environment_and_a_time_limit(self):
+        self.install(self.ANSWER.replace("printf", '[ -z "$SECRET" ] || exit 1\nprintf', 1))
+        with patch.dict(os.environ, {"SECRET": "x"}):
+            self.assertTrue(self.passes())
+        self.install("#!/bin/sh\nsleep 30\n")
+        with patch.object(apply, "SMOKE_SECONDS", 1):
+            self.assertFalse(self.passes())
 
 
 class Locks(unittest.TestCase):

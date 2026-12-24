@@ -11,7 +11,7 @@ from urllib.error import URLError
 from zipfile import ZipFile
 
 import production_poll
-from production_poll import HOSTS, ApplyFailed, Refused, SshServers, newest_releases, poll
+from production_poll import HOSTS, ApplyFailed, Refused, SshServers, alert, poll, published_releases
 from testing_poll import REPO_ID, REPOSITORY
 
 COMMIT, MAIN, DEPLOYED = "a" * 40, "b" * 40, "0" * 40
@@ -23,7 +23,8 @@ REPO = {"id": REPO_ID, "full_name": REPOSITORY}
 
 
 def release(tag, **changes):
-    return {"tag_name": tag, "draft": False, "prerelease": False, **changes}
+    return {"tag_name": tag, "draft": False, "prerelease": False,
+            "body": "## Notes\r\nCompatibility: rolling-compatible\r\n", **changes}
 
 
 class API:
@@ -88,7 +89,7 @@ class Servers:
         self.state = {role: {"halted": None, "services": {
             c: {"version": version, "commit": DEPLOYED, "failed": None} for c in components}}
             for role, components in HOSTS.items()}
-        self.applied, self.requests = [], []
+        self.applied, self.requests, self.proofs = [], [], []
         self.unreachable, self.rejecting, self.halting = set(), set(), set()
 
     def service(self, role, component):
@@ -105,7 +106,9 @@ class Servers:
             return source.read()
 
     def apply(self, role, parts):
-        request, signature, manifest, attestation, *blobs = sent = [self.read(part) for part in parts]
+        request, signature, proof, proof_signature, manifest, attestation, *blobs = sent = [
+            self.read(part) for part in parts]
+        self.proofs.append((proof, proof_signature))
         assert (signature, manifest, attestation, blobs) == (b"signed", MANIFEST, b"attestation", list(BLOBS.values()))
         assert [part.size for part in parts] == [len(data) for data in sent]
         request = json.loads(request)
@@ -122,12 +125,18 @@ class ProductionPoll(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.state = Path(temp.name)
+        self.state, self.accepted = Path(temp.name) / "state", Path(temp.name) / "accepted"
+        for folder in (self.state, self.accepted):
+            folder.mkdir()
+        for component in {name for components in HOSTS.values() for name in components}:
+            name = f"testing-acceptance-{component}-{COMMIT}.json"
+            (self.accepted / name).write_text(component)
+            (self.accepted / f"{name}.sig").write_text("proof")
 
     def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
-        result = poll(api, servers, self.state, Path("key"), sign, **options)
+        result = poll(api, servers, self.state, self.accepted, Path("key"), sign, **options)
         self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
         return result
 
@@ -159,12 +168,73 @@ class ProductionPoll(unittest.TestCase):
 
     def test_newest_means_highest_version_number(self):
         api = API("web/v0.0.9", "web/v0.0.10", "web/v0.0.2")
-        self.assertEqual({"web": "v0.0.10"}, newest_releases(api))
+        servers = Servers()
+        self.tick(api, servers)
+        self.assertEqual([("web", "web", "v0.0.10")], servers.applied)
 
     def test_drafts_prereleases_and_foreign_tags_are_ignored(self):
         api = API("unknown/v1.0.0", "web/latest", "v9.9.9")
         api.releases += [release("web/v3.0.0", draft=True), release("web/v2.0.0", prerelease=True)]
-        self.assertEqual({}, newest_releases(api))
+        self.assertEqual({}, published_releases(api))
+
+    def test_release_that_testing_has_not_accepted_is_not_even_downloaded(self):
+        for missing in ("", ".sig"):
+            with self.subTest(missing):
+                api, servers = API("web/v0.0.3"), Servers()
+                path = self.accepted / f"testing-acceptance-web-{COMMIT}.json{missing}"
+                content = path.read_text()
+                path.unlink()
+                messages, healthy = self.tick(api, servers)
+                path.write_text(content)
+                self.assertFalse(healthy)
+                self.assertIn("Testing", messages[0])
+                self.assertEqual(([], []), (servers.applied, api.downloads))
+
+    def test_proof_from_testing_travels_with_the_release(self):
+        servers = Servers()
+        self.tick(API("web/v0.0.3"), servers)
+        self.assertEqual([(b"web", b"proof")], servers.proofs)
+
+    # Releases that depend on each other
+
+    def test_release_without_one_clear_compatibility_line_needs_a_reviewed_rollout(self):
+        for body in (None, "", "Compatibility: coordinated", "Not rolling-compatible",
+                     "Compatibility: rolling-compatible\nCompatibility: coordinated",
+                     "Compatibility: rolling-compatible\nCompatibility: coordinated with api-gateway",
+                     "Compatibility: rolling-compatible after web"):
+            with self.subTest(body):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.releases[0]["body"] = body
+                api.releases.append(release("commerce-service/v0.0.3"))
+                messages, healthy = self.tick(api, servers)
+                self.assertFalse(healthy)
+                self.assertTrue(any("by hand" in line for line in messages), messages)
+                self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_newer_release_cannot_skip_over_a_coordinated_one(self):
+        api, servers = API("web/v0.0.3", "web/v0.0.4"), Servers()
+        api.releases[0]["body"] = "Compatibility: coordinated"
+        messages, _ = self.tick(api, servers)
+        self.assertIn("v0.0.3", messages[0])
+        self.assertEqual([], servers.applied)
+        servers.service("web", "web")["version"] = "v0.0.3"
+        self.tick(api, servers)
+        self.assertEqual([("web", "web", "v0.0.4")], servers.applied)
+
+    def test_failure_on_the_second_server_holds_every_other_service(self):
+        api, servers = API("identity-service/v0.0.3", "web/v0.0.3"), Servers()
+        servers.rejecting = {"backend-b"}
+        for _ in range(2):
+            messages, healthy = self.tick(api, servers)
+            self.assertFalse(healthy)
+            self.assertTrue(any("different versions of identity-service" in line for line in messages), messages)
+        self.assertNotIn("web", [component for _, component, _ in servers.applied])
+        servers.rejecting = set()
+        api.releases.append(release("identity-service/v0.0.4"))
+        self.tick(api, servers)
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([("backend-a", "identity-service", "v0.0.4"), ("backend-b", "identity-service", "v0.0.4"),
+                          ("web", "web", "v0.0.3")], servers.applied[-3:])
 
     def test_unfinished_release_build_waits_without_failing(self):
         api, servers = API("web/v0.0.3"), Servers()
@@ -348,7 +418,7 @@ class ProductionPoll(unittest.TestCase):
         self.tick(api, servers)
         messages, healthy = self.tick(api, servers)
         self.assertFalse(healthy)
-        self.assertIn("tries again", messages[0])
+        self.assertIn("every 10 minutes", messages[0])
         self.assertEqual(1, len(api.downloads))
         with patch.object(production_poll, "RETRY_SECONDS", 0):
             self.tick(api, servers)
@@ -398,13 +468,83 @@ class ProductionPoll(unittest.TestCase):
                          [component for _, component, _ in servers.applied])
 
 
+class Alerts(unittest.TestCase):
+    URL = "https://chat.example/secret"
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state, self.sent = Path(temp.name), []
+        for end in ("", ".sig"):
+            (self.state / f"testing-acceptance-commerce-service-{COMMIT}.json{end}").write_text("proof")
+
+    def alert(self, *messages, healthy=False):
+        def send(request, timeout):
+            self.sent.append(json.loads(request.data)["content"])
+            return io.BytesIO()
+        with patch("production_poll.urlopen", send):
+            return alert(self.state, self.URL, messages, healthy)
+
+    def test_operator_hears_once_about_each_problem_and_its_end(self):
+        self.alert("every service is current", healthy=True)
+        self.assertEqual([], self.sent)
+        for _ in range(3):
+            self.alert("deployed web v0.0.3 to web", "refused: identity-service v0.0.3: reason")
+        self.alert("refused: identity-service v0.0.3: reason")
+        self.assertEqual(1, len(self.sent))
+        self.assertIn("identity-service v0.0.3: reason", self.sent[0])
+        self.alert("backend-a: stopped: rollback was not verified")
+        self.alert(healthy=True)
+        self.alert(healthy=True)
+        self.assertEqual(3, len(self.sent))
+        self.assertIn("working again", self.sent[2])
+
+    def test_order_of_the_same_problems_does_not_matter(self):
+        self.alert("refused: a", "held: b")
+        self.alert("held: b", "refused: a")
+        self.assertEqual(1, len(self.sent))
+
+    def test_waiting_release_does_not_count_as_repaired(self):
+        self.alert("refused: web v0.0.3: reason")
+        self.alert("waiting: web v0.0.4: its build is still running", healthy=True)
+        self.assertEqual(1, len(self.sent))
+        self.alert("deployed web v0.0.4 to web", healthy=True)
+        self.assertEqual(2, len(self.sent))
+
+    def test_unusable_address_is_not_shown(self):
+        with patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertFalse(alert(self.state, "chat.example/secret", ["refused: x"], False))
+        self.assertNotIn("secret", errors.getvalue())
+
+    def test_alert_that_cannot_be_sent_is_tried_again_without_showing_its_address(self):
+        with patch("production_poll.urlopen", side_effect=URLError(self.URL)), \
+                patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertFalse(alert(self.state, self.URL, ["refused: x"], False))
+        self.assertNotIn("secret", errors.getvalue())
+        self.assertTrue(self.alert("refused: x"))
+        self.assertEqual(1, len(self.sent))
+
+    def test_repeated_refusal_reads_the_same_every_time(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        def sign(_key, _data, signature):
+            signature.write_bytes(b"signed")
+        api = API("commerce-service/v0.0.3")
+        first, second = (poll(api, servers, self.state, self.state, Path("key"), sign)[0] for _ in range(2))
+        self.assertEqual(first, second)
+
+
 class Command(unittest.TestCase):
     def run_main(self, state, **changes):
         (state / "github-read-token").write_text("token")
-        arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+        (state / "alert-url").write_text("https://chat.example/secret\n")
+        arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null",
+                     "--acceptances", str(state)]
         with patch.object(sys, "argv", arguments), patch.dict("os.environ", CREDENTIALS_DIRECTORY=str(state)), \
-                patch("builtins.print") as output, patch.multiple(production_poll, **changes):
+                patch("builtins.print") as output, patch.multiple(production_poll, **changes), \
+                patch("production_poll.urlopen") as alerts:
             code = production_poll.main()
+            self.alerts = alerts.call_args_list
         return code, " ".join(str(call.args[0]) for call in output.call_args_list)
 
     def test_github_outage_is_reported_without_details(self):
@@ -415,6 +555,7 @@ class Command(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("GitHub", output)
         self.assertNotIn("secret", output)
+        self.assertEqual(1, len(self.alerts))
 
     def test_overlapping_check_waits(self):
         with TemporaryDirectory() as state, production_poll.locked(Path(state) / "production.lock"):
@@ -440,13 +581,14 @@ class Transport(unittest.TestCase):
     def parts(*contents):
         return [production_poll.Part(len(data), lambda data=data: io.BytesIO(data)) for data in contents]
 
-    def test_request_states_four_sizes_and_sends_the_parts_in_order(self):
+    def test_request_states_six_sizes_and_sends_the_parts_in_order(self):
         with TemporaryDirectory() as temp:
             received = Path(temp) / "received"
             save = f"import sys; open({str(received)!r}, 'wb').write(sys.stdin.buffer.read())"
-            self.servers(save).apply("web", self.parts(b"request", b"sig", b"manifest", b"proof", b"config", b"layer"))
+            self.servers(save).apply("web", self.parts(
+                b"request", b"sig", b"tested", b"tsig", b"manifest", b"proof", b"config", b"layer"))
             with received.open("rb") as stream:
-                self.assertEqual(b"apply 7 3 8 5\nrequestsigmanifestproofconfiglayer", stream.read())
+                self.assertEqual(b"apply 7 3 6 4 8 5\nrequestsigtestedtsigmanifestproofconfiglayer", stream.read())
 
     def test_stuck_server_is_given_up(self):
         never_reads = "import time; time.sleep(20)"
@@ -456,12 +598,12 @@ class Transport(unittest.TestCase):
                 with self.subTest(script):
                     started = time.monotonic()
                     with self.assertRaises(ApplyFailed):
-                        self.servers(script).apply("web", self.parts(*[b"x" * 1_000_000] * 5))
+                        self.servers(script).apply("web", self.parts(*[b"x" * 1_000_000] * 7))
                     self.assertLess(time.monotonic() - started, 10)
 
     def test_server_refusal_is_an_error(self):
         with self.assertRaises(ApplyFailed):
-            self.servers("import sys; sys.stdin.buffer.read(); sys.exit(1)").apply("web", self.parts(*[b"x"] * 5))
+            self.servers("import sys; sys.stdin.buffer.read(); sys.exit(1)").apply("web", self.parts(*[b"x"] * 7))
 
     def test_current_must_describe_exactly_the_services_of_that_server(self):
         service = {"version": "v0.0.2", "commit": COMMIT, "failed": None}

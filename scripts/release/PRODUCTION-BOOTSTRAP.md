@@ -1,6 +1,6 @@
 # First Production bootstrap and verified release gate
 
-This applies to a guest that is updated by hand with `deploy.sh`. On a guest with the [automatic production controller](../../infra/production-cd/README.md), a published stable release is the approval, so the approval file and smoke script below are not used. That controller keeps the other gates: the offline attestation check, a verified starting build, exact digests, and a stop after a rollback that is not verified.
+This is the rule for every Production rollout. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes to replace the approval file with checks by the [automatic production controller](../../infra/production-cd/README.md). It is not accepted, and that controller stays off until it is. The controller runs the same smoke script under the contract below, with one more phase, `baseline`, for the running build before it is replaced.
 
 This supersedes the first-bootstrap patch without smoke. It builds on the existing runbook in production-first-bootstrap.md, including exact reviewed coherent revision, one canary, no automatic timer, and no fabricated prior release.
 

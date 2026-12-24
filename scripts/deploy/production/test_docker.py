@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -66,8 +67,10 @@ class RealDocker(unittest.TestCase):
         engine = apply.Docker(self.root / ".env.vm", {"web": [self.compose]})
         self.server = apply.Server(
             role="web", components=("web",), records=self.root / "deployed", state=self.root / "state",
-            key=self.root / "pub", docker=engine, provenance=AttestedByTest(self.root, self.root),
-            peers=ConnectedPeers("", self.root / ".env.vm", {"web": []}, engine))
+            key=self.root / "pub", testing_key=self.root / "pub", docker=engine,
+            provenance=AttestedByTest(self.root, self.root),
+            peers=ConnectedPeers("", self.root / ".env.vm", {"web": []}, engine),
+            smoke=SimpleNamespace(passes=lambda *_: True))
         self.addCleanup(self.clean_up)
         self.start_first_release()
 
@@ -111,14 +114,16 @@ class RealDocker(unittest.TestCase):
         return {"component": "web", "version": version, "commit": COMMIT, "image": self.repository + "web",
                 "digest": digest}, manifest, parts
 
+    @patch.object(apply, "check_acceptance", lambda *_: None)
     def release(self, version, health, change=lambda parts: parts):
         record, manifest, parts = self.build(version, health)
         request = self.root / "request.json"
         request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": "web", **record}))
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", "key", "-out", "request.sig", "request.json"],
                        cwd=self.root, check=True)
-        head = [request.read_bytes(), (self.root / "request.sig").read_bytes(), manifest, b"attestation"]
-        sent = b"apply %d %d %d %d\n" % tuple(map(len, head)) + b"".join(head) + b"".join(change(parts))
+        signed = [request.read_bytes(), (self.root / "request.sig").read_bytes()]
+        head = [*signed, *signed, manifest, b"attestation"]
+        sent = b"apply %d %d %d %d %d %d\n" % tuple(map(len, head)) + b"".join(head) + b"".join(change(parts))
         apply.serve(self.server, io.BytesIO(sent))
         return record
 
@@ -165,10 +170,12 @@ class RealDocker(unittest.TestCase):
     def test_installed_command_reports_versions_and_refuses_bad_configuration(self):
         target = self.root / "target.json"
         config = {"role": "web", "machine_id": Path("/etc/machine-id").read_text().strip(), "root": str(self.root),
-                  "source": str(self.root), "registry": "http://127.0.0.1:1", "dependencies": {"web": []},
+                  "smoke": {"sha256": "0" * 64, "scope": "test"}, "source": str(self.root),
+                  "registry": "http://127.0.0.1:1", "dependencies": {"web": []},
                   "compose_files": {"web": [str(self.compose)]}}
         target.write_text(json.dumps(config))
-        with patch.multiple(apply, CONFIG=target, KEY=self.root / "pub", STATE=self.root / "state"), \
+        with patch.multiple(apply, CONFIG=target, KEY=self.root / "pub", TESTING_KEY=self.root / "pub",
+                            STATE=self.root / "state"), \
                 patch("sys.stderr", new_callable=io.StringIO) as errors, \
                 patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stdin") as request:
             request.buffer = io.BytesIO(b"current\n")

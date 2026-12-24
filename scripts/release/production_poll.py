@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 from threading import Timer
 import time
 from typing import BinaryIO, NamedTuple
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 from testing_poll import (DIGEST, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
@@ -41,6 +42,8 @@ VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
 # A refused release is a large download, so it is not tried again at every check.
 RETRY_SECONDS = 600
+COMPATIBILITY = re.compile(r"(?mi)^compatibility:(.*)$")
+MAX_ALERT = 1900
 MAX_RECORD = 8192
 MAX_MANIFEST = 65536
 MAX_ATTESTATION = 4 * 1024**2
@@ -72,35 +75,40 @@ class ReleaseGithub(Github):
         return self.many("/actions/artifacts", {"name": name}, "artifacts")
 
 
-def poll(api, servers, state, key, sign, only=None):
+def poll(api, servers, state, acceptances, key, sign, only=None):
     """Return a line per service that needed attention, and whether all is well."""
     current, stopped = server_reports(servers)
     if stopped:
         return [*stopped, "no release is deployed until every server reports that it is not stopped"], False
-    messages, healthy = [f"rehearsal: only {only} is checked"] if only else [], True
-    newest = newest_releases(api)
+    messages = [f"rehearsal: only {only} is checked"] if only else []
+    releases = published_releases(api)
+    uneven = uneven_services(current)
+    messages += uneven.values()
+    healthy = not uneven
     for component in ORDER:
-        if component not in newest or only not in (None, component):
+        if component not in releases or only not in (None, component) or (uneven and component not in uneven):
             continue
-        version = newest[component]
+        version = max(releases[component], key=version_key)
         refusal = state / f"{component}.refused"
         try:
             roles = outdated(component, version, current)
             if roles:
-                insist(not refused_recently(refusal, version),
-                       f"a server refused it; tries again within {RETRY_SECONDS // 60} minutes")
-                deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
+                check_compatibility(releases[component], version, [current[role][component] for role in roles])
+                raise_recent_refusal(refusal, version)
+                deploy(api, servers, (component, version, roles), (state, acceptances), current, partial(sign, key))
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
         except Pending as error:
             messages.append(f"waiting: {component} {version}: {error}")
         except ApplyFailed as error:
-            messages.append(f"failed: {component} {version}: {error}")
+            reason = f"{error}. It is tried again every {RETRY_SECONDS // 60} minutes"
+            messages.append(f"refused: {component} {version}: {reason}")
             healthy = False
-            refusal.write_text(version)
+            refusal.write_text(f"{version}\n{reason}")
             # The server may have failed to roll back, so ask before anything else is deployed.
             current, stopped = server_reports(servers)
-            if stopped:
-                return [*messages, *stopped], False
+            uneven = uneven_services(current)
+            if stopped or uneven:
+                return [*dict.fromkeys([*messages, *stopped, *uneven.values()])], False
         except Refused as error:
             messages.append(f"refused: {component} {version}: {error}")
             healthy = False
@@ -112,9 +120,30 @@ def poll(api, servers, state, key, sign, only=None):
     return messages, healthy
 
 
-def refused_recently(refusal, version):
-    return (refusal.exists() and refusal.read_text() == version
-            and time.time() - refusal.stat().st_mtime < RETRY_SECONDS)
+def raise_recent_refusal(refusal, version):
+    if refusal.exists() and time.time() - refusal.stat().st_mtime < RETRY_SECONDS:
+        refused, _, reason = refusal.read_text().partition("\n")
+        insist(refused != version, reason)
+
+
+def uneven_services(current):
+    """Describe each service whose servers run different versions. The other services wait until they match."""
+    versions = {component: {services[component]["version"] for services in current.values() if component in services}
+                for component in ORDER}
+    return {component: f"held: servers run different versions of {component}, so no other service is deployed"
+            for component, found in versions.items() if len(found) > 1}
+
+
+def check_compatibility(releases, version, installed):
+    """Refuse a release that must ship together with another one, or that would skip over such a release."""
+    oldest = min(version_key(service["version"]) for service in installed)
+    unclear = sorted((name for name, notes in releases.items()
+                      if oldest < version_key(name) <= version_key(version)
+                      and [value.strip().lower() for value in COMPATIBILITY.findall(notes or "")]
+                      != ["rolling-compatible"]),
+                     key=version_key)
+    insist(not unclear, f"the notes of {', '.join(unclear)} do not say 'Compatibility: rolling-compatible'; "
+                        "roll it out by hand in a reviewed order")
 
 
 def server_reports(servers):
@@ -132,17 +161,18 @@ def server_reports(servers):
     return current, stopped
 
 
-def newest_releases(api):
-    newest = {}
+def published_releases(api):
+    """Return the notes of every stable release, by service and version."""
+    found = {}
     for page in range(1, MAX_RELEASE_PAGES + 1):
         releases = api.data(f"/releases?per_page=100&page={page}")
         for release in releases:
             component, _, version = release["tag_name"].partition("/")
             if release["draft"] or release["prerelease"] or component not in UNITS or not VERSION.fullmatch(version):
                 continue
-            newest[component] = max(version, newest.get(component, version), key=version_key)
+            found.setdefault(component, {})[version] = release["body"]
         if len(releases) < 100:
-            return newest
+            return found
     raise Refused("too many releases to verify the newest version")
 
 
@@ -155,13 +185,15 @@ def outdated(component, version, current):
     return behind
 
 
-def deploy(api, servers, target, state, current, sign):
+def deploy(api, servers, target, folders, current, sign):
     component, version, roles = target
+    state, acceptances = folders
     run = release_run(api, f"{component}/{version}")
     for role in roles:
         deployed = current[role][component]["commit"]
         insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
                f"its commit does not include the one deployed on {role}")
+    proof = testing_acceptance(acceptances, component, run["head_sha"])
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
         path = temp / "candidate.zip"
@@ -174,7 +206,15 @@ def deploy(api, servers, target, state, current, sign):
                 request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": role,
                                                **record}, sort_keys=True))
                 sign(request, signature)
-                servers.apply(role, [*map(file_part, (request, signature)), *image])
+                servers.apply(role, [*map(file_part, (request, signature)), *proof, *image])
+
+
+def testing_acceptance(folder, component, commit):
+    """The servers check the signature and contents. The controller only carries the files."""
+    path = folder / f"testing-acceptance-{component}-{commit}.json"
+    files = path, path.with_name(path.name + ".sig")
+    insist(all(file.is_file() for file in files), "Testing has not accepted its commit")
+    return [file_part(file) for file in files]
 
 
 def release_run(api, tag):
@@ -277,7 +317,7 @@ class SshServers:
             try:
                 with link.stdin as request:
                     # The attested manifest states the size of every later part.
-                    request.write(b"apply %d %d %d %d\n" % tuple(part.size for part in parts[:4]))
+                    request.write(b"apply %d %d %d %d %d %d\n" % tuple(part.size for part in parts[:6]))
                     for part in parts:
                         with part.open() as source:
                             shutil.copyfileobj(source, request, 1024**2)
@@ -287,13 +327,34 @@ class SshServers:
                 status = link.wait()
                 deadline.cancel()
         if status:
-            raise ApplyFailed(f"{role} did not accept it; its reason is in the log line above")
+            raise ApplyFailed(f"{role} did not accept it; the controller's journal has the reason")
+
+
+def alert(state, address, messages, healthy):
+    """Tell the operator once about each new problem, and once when it is over."""
+    told = state / "alerted"
+    if healthy and any(line.startswith("waiting") for line in messages):
+        return True  # The release that repairs an earlier problem may still be on its way.
+    problems = [] if healthy else [line for line in messages if not line.startswith(("deployed", "waiting"))]
+    problem = "\n".join(sorted(problems))
+    if problem == (told.read_text() if told.exists() else ""):
+        return True
+    text = f"Production delivery needs attention:\n{problem}" if problem else "Production delivery is working again."
+    try:
+        urlopen(Request(address, json.dumps({"content": text[:MAX_ALERT]}).encode(), {
+            "Content-Type": "application/json", "User-Agent": "roomscanner-production-cd"}), timeout=15).close()
+    except (OSError, ValueError) as error:
+        print(f"the operator could not be alerted: {type(error).__name__}", file=sys.stderr)
+        return False
+    told.write_text(problem)
+    return True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--ssh-config", type=Path, required=True)
+    parser.add_argument("--acceptances", type=Path, required=True, help="folder with the files that Testing signed")
     parser.add_argument("--only", choices=ORDER, help="deploy this service and leave the others, for a rehearsal")
     args = parser.parse_args()
     os.umask(0o077)
@@ -305,16 +366,17 @@ def main():
         with locked(args.state_dir / "production.lock"):
             for left_over in args.state_dir.glob("release-*"):
                 shutil.rmtree(left_over)
-            messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
-                                     credentials / "production-signing-key", sign_manifest, args.only)
+            try:
+                messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir, args.acceptances,
+                                         credentials / "production-signing-key", sign_manifest, args.only)
+            except (Refused, OSError, ValueError, KeyError, TypeError) as error:
+                messages, healthy = [f"could not read releases from GitHub: {type(error).__name__}"], False
+            print("\n".join(messages) or "every service runs its newest release")
+            alerted = alert(args.state_dir, (credentials / "alert-url").read_text().strip(), messages, healthy)
     except BlockingIOError:
         print("waiting: another check is still running")
         return 0
-    except (Refused, OSError, ValueError, KeyError, TypeError) as error:
-        print(f"could not read releases from GitHub: {type(error).__name__}", file=sys.stderr)
-        return 1
-    print("\n".join(messages) or "every service runs its newest release")
-    return 0 if healthy else 1
+    return 0 if healthy and alerted else 1
 
 
 if __name__ == "__main__":
