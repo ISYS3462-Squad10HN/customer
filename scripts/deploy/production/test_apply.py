@@ -12,7 +12,7 @@ from threading import Thread
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import apply
 from apply import Halted, Server, serve
@@ -153,6 +153,7 @@ class Provenance:
 
     def __init__(self, *records):
         self.attested = [(row["digest"], row["commit"], row["version"]) for row in records]
+        self.unapproved = set()
         self.kept = {}
         self.settings_valid = True
 
@@ -160,6 +161,10 @@ class Provenance:
         apply.need((row["digest"], row["commit"], row["version"]) in self.attested, "no valid attestation")
         if evidence:
             self.kept[row["digest"]] = tuple(path.read_bytes() for path in evidence)
+
+    def verify_approval(self, row, manifest, approval):
+        apply.need(sha(manifest.read_bytes()) == row["digest"] and approval.read_bytes() == b"approval"
+                   and row["version"] not in self.unapproved, "nobody approved it")
 
     def check_settings(self, _row, _folder):
         apply.need(self.settings_valid, "invalid settings")
@@ -208,8 +213,8 @@ class ProductionApply(unittest.TestCase):
         if tamper:
             body = body.replace(b"v0.0.3", b"v0.0.4")
         proof = self.sign(acceptance_key or self.testing_key, acceptance or accepted_by_testing(request))
-        parts = (body, signature, *proof, image, b"attestation")
-        return io.BytesIO(b"apply %d %d %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
+        parts = (body, signature, *proof, image, b"attestation", b"approval")
+        return io.BytesIO(b"apply %d %d %d %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
 
     def deploy(self, **changes):
         return serve(self.server(), self.upload(**changes))
@@ -358,6 +363,13 @@ class ProductionApply(unittest.TestCase):
                 self.provenance.attested.append((sha(image), COMMIT, "v0.0.3"))
                 self.assert_refused_untouched(self.upload(self.request(digest=sha(image)), image=image))
 
+    # The approval in GitHub
+
+    def test_release_that_nobody_approved_is_refused_before_it_loads(self):
+        self.provenance.unapproved.add("v0.0.3")
+        self.assert_refused_untouched(self.upload(), "nobody approved")
+        self.assertEqual([], self.docker.loaded)
+
     # The signed request
 
     def test_changed_request_is_refused_before_the_image_loads(self):
@@ -378,8 +390,8 @@ class ProductionApply(unittest.TestCase):
                 self.assert_refused_untouched(self.upload(self.newer(version)), "not newer")
 
     def test_unexpected_sizes_are_refused_before_anything_is_read(self):
-        for sizes in (b"", b" 1 1 1 1 1", b" 0 1 1 1 1 1", b" -1 1 1 1 1 1", b" 65537 1 1 1 1 1",
-                      b" 1 65537 1 1 1 1", b" 1 1 1 1 1 " + b"9" * 100):
+        for sizes in (b"", b" 1 1 1 1 1 1", b" 0 1 1 1 1 1 1", b" -1 1 1 1 1 1 1", b" 65537 1 1 1 1 1 1",
+                      b" 1 65537 1 1 1 1 1", b" 1 1 1 1 1 1 " + b"9" * 100):
             with self.subTest(sizes):
                 stream = io.BytesIO(b"apply" + sizes + b"\nrest")
                 self.assert_refused_untouched(stream)
@@ -652,7 +664,7 @@ class ProductionApply(unittest.TestCase):
                 self.assert_refused_untouched(io.BytesIO(whole[:length]))
 
     def test_stalled_upload_is_abandoned(self):
-        for sent in (b"", b"apply 100 100 100 100 100 100\n", self.upload().getvalue()[:-1]):
+        for sent in (b"", b"apply 100 100 100 100 100 100 100\n", self.upload().getvalue()[:-1]):
             with self.subTest(sent[:20]), patch.multiple(apply, REQUEST_SECONDS=1, UPLOAD_SECONDS=1):
                 read_end, write_end = os.pipe()
                 with os.fdopen(read_end, "rb") as stream, os.fdopen(write_end, "wb", buffering=0) as sender:
@@ -834,6 +846,51 @@ class ReleaseScripts(unittest.TestCase):
         for evidence in (None, self.evidence()):
             with self.subTest(evidence), self.assertRaises((RuntimeError, OSError)):
                 self.scripts.verify(self.row, evidence)
+
+    def approval(self, name=None, **changes):
+        release = {key: self.row[key] for key in ("component", "version", "commit", "digest")}
+        predicate = {"schema": 1, "environment": "production", **release, "approvers": ["octocat"],
+                     "approved_at": time_text(-1), **changes}
+        return {"verificationResult": {"statement": {
+            "subject": [{"name": name or self.row["image"], "digest": {"sha256": self.row["digest"][7:]}}],
+            "predicate": predicate}}}
+
+    def verify_approval(self, *found):
+        with patch.object(apply, "run", return_value=json.dumps(found)) as command:
+            self.scripts.verify_approval(self.row, Path("manifest"), Path("approval.json"))
+        return list(map(str, command.call_args.args))
+
+    def test_approval_must_be_signed_by_the_approval_workflow_on_main(self):
+        command = self.verify_approval(self.approval())
+        self.assertEqual(["gh", "attestation", "verify", "manifest"], command[:4])
+        options = dict(zip(command[4::2], command[5::2], strict=False))
+        self.assertEqual("approval.json", options["--bundle"])
+        self.assertEqual(str(self.root / "production-trust/roots.jsonl"), options["--custom-trusted-root"])
+        self.assertEqual("ISYS3462-Squad10HN/customer", options["--repo"])
+        self.assertEqual("ISYS3462-Squad10HN/customer/.github/workflows/production-approval.yml",
+                         options["--signer-workflow"])
+        self.assertEqual("refs/heads/main", options["--source-ref"])
+        self.assertEqual(apply.APPROVAL_TYPE, options["--predicate-type"])
+        self.assertIn("--deny-self-hosted-runners", command)
+
+    def test_approval_of_another_release_is_refused(self):
+        for change in ({"component": "api-gateway"}, {"version": "v0.0.4"}, {"commit": OLD_COMMIT},
+                       {"digest": sha(b"other")}, {"environment": "staging"}, {"schema": 2},
+                       {"name": REPOSITORY + "api-gateway"}):
+            with self.subTest(change), self.assertRaisesRegex(RuntimeError, "approved"):
+                self.verify_approval(self.approval(**change))
+        with self.assertRaisesRegex(RuntimeError, "approved"):
+            self.verify_approval()
+
+    def test_old_or_undated_approval_is_refused(self):
+        for date in (time_text(-24 * 15), time_text(1), "yesterday", None):
+            with self.subTest(date), self.assertRaisesRegex(RuntimeError, "approv"):
+                self.verify_approval(self.approval(approved_at=date))
+
+    def test_approval_needs_the_local_trust_root(self):
+        (self.root / "production-trust/roots.jsonl").unlink()
+        with self.assertRaisesRegex(RuntimeError, "trust root"):
+            self.verify_approval(self.approval())
 
     def test_settings_use_the_existing_release_check(self):
         self.script("deploy.sh", f"""

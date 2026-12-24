@@ -2,8 +2,9 @@
 """Apply one attested service release to this production VM, or roll it back.
 
 Runs as root behind a forced SSH command. Standard input holds one request: "current", or "apply" with
-six sizes, followed by the signed request, its signature, Testing's signed acceptance, its signature, the
-registry manifest, its GitHub attestation, and then the image parts that the manifest lists.
+seven sizes, followed by the signed request, its signature, Testing's signed acceptance, its signature, the
+registry manifest, its GitHub attestation, the signed approval from GitHub, and then the image parts that the
+manifest lists.
 """
 import base64
 from contextlib import contextmanager, ExitStack
@@ -33,6 +34,9 @@ TESTING_KEY = Path("/etc/roomscanner-production/testing-acceptance.pub")
 STATE = Path("/var/lib/roomscanner-production")
 PROJECT = "roomscanner-customer-deploy"
 SOURCE = "https://github.com/ISYS3462-Squad10HN/customer"
+SLUG = SOURCE.partition("github.com/")[2]
+APPROVAL_WORKFLOW = f"{SLUG}/.github/workflows/production-approval.yml"
+APPROVAL_TYPE = "https://github.com/ISYS3462-Squad10HN/customer/production-approval/v1"
 REPOSITORY = "ghcr.io/isys3462-squad10hn/customer-"
 PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service": 8083, "event-service": 8084,
          "review-service": 8085, "notification-service": 8086, "service-registry": 8761, "api-gateway": 8080,
@@ -40,7 +44,7 @@ PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
-UPLOAD = re.compile(rb"apply" + rb" ([0-9]{1,10})" * 6 + rb"\n")
+UPLOAD = re.compile(rb"apply" + rb" ([0-9]{1,10})" * 7 + rb"\n")
 RECORD = ("component", "version", "commit", "image", "digest")
 MAX_REQUEST_LINE = 96
 MAX_TEXT = 65536
@@ -55,7 +59,7 @@ READY_SECONDS = 180
 JOIN_SECONDS = 120
 BASELINE_SECONDS = 10
 SMOKE_SECONDS = 45
-MAX_ACCEPTANCE_AGE = timedelta(days=14)
+MAX_PROOF_AGE = timedelta(days=14)
 RETRY_DELAY = 3
 
 
@@ -144,7 +148,7 @@ class Server:
 
     def receive(self, stream, sizes, incoming):
         """Check each part before reading the next one, so that nothing unproven reaches Docker."""
-        *signed_sizes, manifest_size, attestation_size = sizes
+        *signed_sizes, manifest_size, attestation_size, approval_size = sizes
         record = self.accept(save_signed(stream, signed_sizes[:2], incoming / "request", self.key))
         acceptance = save_signed(stream, signed_sizes[2:], incoming / "acceptance", self.testing_key)
         manifest = save(stream, manifest_size, incoming / "manifest", MAX_TEXT)
@@ -153,6 +157,8 @@ class Server:
         self.provenance.check_settings(record, incoming)
         self.prove_running(record["component"])
         attestation = save(stream, attestation_size, incoming / "attestation", MAX_ATTESTATION)
+        approval = save(stream, approval_size, incoming / "approval.json", MAX_ATTESTATION)
+        self.provenance.verify_approval(record, manifest, approval)
         self.provenance.verify(record, (manifest, attestation))
         return record, save_image(stream, manifest.read_bytes(), record, incoming / "image.tar")
 
@@ -300,19 +306,23 @@ def save_signed(stream, sizes, path, key):
 
 def check_acceptance(acceptance, record, config_id):
     """Testing identifies an image by its config, and the manifest ties that to the registry digest."""
-    expected = {"schema": 1, "target": "roomscanner-main-testing", "repository": SOURCE.partition("github.com/")[2],
+    expected = {"schema": 1, "target": "roomscanner-main-testing", "repository": SLUG,
                 "component": record["component"], "source_revision": record["commit"], "image": record["image"],
                 "registry_digest": record["digest"], "image_config_id": config_id}
     need(set(acceptance) == {*expected, "testing_revision", "build_run", "accepted_at", "expires_at"}
          and all(acceptance[name] == value for name, value in expected.items()),
          "Testing did not accept this exact image")
-    try:
-        accepted, expires = (datetime.strptime(acceptance[name], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                             for name in ("accepted_at", "expires_at"))
-    except (TypeError, ValueError):
-        raise RuntimeError("the acceptance from Testing has no valid dates") from None
-    need(accepted <= datetime.now(timezone.utc) < expires <= accepted + MAX_ACCEPTANCE_AGE,
+    accepted, expires = (utc_time(acceptance[name], "the acceptance from Testing")
+                         for name in ("accepted_at", "expires_at"))
+    need(accepted <= datetime.now(timezone.utc) < expires <= accepted + MAX_PROOF_AGE,
          "the acceptance from Testing is not valid now")
+
+
+def utc_time(text, source):
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        raise RuntimeError(f"{source} has no valid date") from None
 
 
 class HashedPart:
@@ -367,7 +377,7 @@ class Provenance:
     def verify(self, record, evidence=None):
         """Check GitHub's attestation offline. New evidence is kept only after it passes."""
         # Without a local trust root, the script would fall back to an online check.
-        need((self.root / "production-trust/roots.jsonl").is_file(), "the attestation trust root is missing")
+        self.trust_root()
         if evidence is None:
             self.check_image(self.root, record)
             return
@@ -381,6 +391,27 @@ class Provenance:
         self.check_image(root, record)
         for name in names:
             copy_private(root / "production-evidence" / name, self.root / "production-evidence" / name)
+
+    def trust_root(self):
+        path = self.root / "production-trust/roots.jsonl"
+        need(path.is_file(), "the attestation trust root is missing")
+        return path
+
+    def verify_approval(self, record, manifest, approval):
+        """Check offline that the approval workflow on main signed an approval of exactly this release."""
+        found = json.loads(run(
+            "gh", "attestation", "verify", manifest, "--bundle", approval, "--custom-trusted-root", self.trust_root(),
+            "--repo", SLUG, "--signer-workflow", APPROVAL_WORKFLOW, "--source-ref", "refs/heads/main",
+            "--predicate-type", APPROVAL_TYPE, "--format", "json", "--deny-self-hosted-runners"))
+        expected = {"schema": 1, "environment": "production",
+                    **{key: record[key] for key in ("component", "version", "commit", "digest")}}
+        subject = {"name": record["image"], "digest": {"sha256": record["digest"].removeprefix("sha256:")}}
+        approvals = [statement["predicate"] for statement in (item["verificationResult"]["statement"] for item in found)
+                     if subject in statement["subject"] and expected.items() <= statement["predicate"].items()]
+        need(approvals, "nobody approved this exact release in GitHub")
+        approved = utc_time(approvals[0].get("approved_at"), "the approval from GitHub")
+        need(approved <= datetime.now(timezone.utc) < approved + MAX_PROOF_AGE,
+             "the approval from GitHub is not valid now")
 
     def check_image(self, root, record):
         self.script("verify-image.sh", root, record["image"], record["digest"], record["commit"], tag(record))
@@ -627,13 +658,23 @@ def locked(paths):
         yield
 
 
+def require_accepted_policy():
+    # No file, variable or option can switch this on. Remove it in a reviewed change once ADR-004 is accepted.
+    raise RuntimeError("automatic deployment policy not accepted; use the reviewed manual production path")
+
+
 def main():
-    # Intentionally no environment/file/flag override. The proposed automatic
-    # deployment policy has not been accepted and no exact-release approval
-    # verifier exists. Refuse before reading the request or recovering a journal.
-    print("production deployment refused: automatic deployment policy not accepted; "
-          "use the reviewed manual production path", file=sys.stderr)
-    return 1
+    os.umask(0o077)
+    try:
+        require_accepted_policy()
+        server = configured_server()
+        # deploy.sh takes the same lock for the component that it replaces.
+        with locked([STATE / "lock", *(server.records / f"{name}.lock" for name in server.components)]):
+            print(serve(server, sys.stdin.buffer))
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, TooSlow, subprocess.SubprocessError) as error:
+        print(f"production deployment refused: {describe(error)}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

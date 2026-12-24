@@ -34,9 +34,8 @@ HOSTS = {
 ORDER = ("service-registry", "identity-service", "discovery-service", "commerce-service", "event-service",
          "notification-service", "review-service", "api-gateway", "web")
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
-# Verifies each release's attestation, then keeps the exact registry image as an artifact.
-CANDIDATE_WORKFLOW = ".github/workflows/production-candidate.yml"
-CANDIDATE_EVENTS = ("push", "workflow_run", "workflow_dispatch", "schedule")
+# Waits for a person's approval in GitHub, signs it, then keeps the exact registry image as an artifact.
+APPROVAL_WORKFLOW = ".github/workflows/production-approval.yml"
 NUMBER = "(0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
@@ -233,19 +232,19 @@ def release_run(api, tag):
 
 
 def candidate(api, run):
-    """Find the image that the candidate workflow on main exported after it verified the attestation."""
+    """Find the image that the approval workflow on main exported after a person approved the release."""
     name = f"production-image-{run['id']}-{run['run_attempt']}"
     matches = [item for item in api.candidates(name) if item["name"] == name and item["expired"] is False
                and DIGEST.fullmatch(item.get("digest") or "") and verified_on_main(api, item["workflow_run"]["id"])]
     if not matches:
-        raise Pending("its attestation has not been verified by production-candidate.yml yet")
+        raise Pending("it has not been approved in GitHub yet, or its approval has expired")
     return max(matches, key=lambda item: item["id"])
 
 
 def verified_on_main(api, run_id):
     # Any workflow can upload an artifact with this name, so the name alone proves nothing.
     run = api.data(f"/actions/runs/{int(run_id)}")
-    return (run["path"] == CANDIDATE_WORKFLOW and run["event"] in CANDIDATE_EVENTS and run["head_branch"] == "main"
+    return (run["path"] == APPROVAL_WORKFLOW and run["event"] == "workflow_run" and run["head_branch"] == "main"
             and run["conclusion"] == "success"
             and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository"))
             and on_main(api, run["head_sha"]))  # A tag can be named main too.
@@ -267,13 +266,14 @@ def candidate_record(archive, run, release):
 
 
 def image_parts(archive, digest):
-    """List what a server needs, in the order it reads them: manifest, attestation, then each image part once."""
+    """List what a server needs, in the order it reads them: manifest, attestation, approval, then each image part."""
     evidence = "evidence/" + digest.removeprefix("sha256:")
     manifest = read_small(archive, f"{evidence}.manifest", MAX_MANIFEST)
     insist("sha256:" + hashlib.sha256(manifest).hexdigest() == digest, "manifest is not the released digest")
     attestation = read_small(archive, f"{evidence}.jsonl", MAX_ATTESTATION)
+    approval = read_small(archive, f"{evidence}.approval.json", MAX_ATTESTATION)
     content = json.loads(manifest)
-    parts = [Part(len(data), partial(io.BytesIO, data)) for data in (manifest, attestation)]
+    parts = [Part(len(data), partial(io.BytesIO, data)) for data in (manifest, attestation, approval)]
     for part in dict.fromkeys((part["digest"], part["size"]) for part in (content["config"], *content["layers"])):
         name = "image/" + part[0].removeprefix("sha256:")
         insist(name in archive.namelist() and archive.getinfo(name).file_size == part[1], "image is incomplete")
@@ -351,10 +351,8 @@ def alert(state, address, messages, healthy):
 
 
 def require_automatic_authorization():
-    # ADR-004 is still proposed. No reviewed owner-installed activation-policy
-    # format or verifier exists. A marker, environment flag or release cannot
-    # authorize this path; a reviewed implementation must establish that first.
-    raise Refused("automatic delivery is not authorized: ADR-004 proposed; no reviewed activation policy")
+    # No file, variable or release can switch this on. Remove it in a reviewed change once ADR-004 is accepted.
+    raise Refused("automatic delivery is not authorized: ADR-004 proposed, not accepted by the team")
 
 
 def main():

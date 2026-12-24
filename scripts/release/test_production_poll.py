@@ -43,7 +43,7 @@ class API:
         if endpoint.startswith("/releases?"):
             return self.releases if endpoint.endswith("page=1") else []
         if endpoint.startswith("/actions/runs/90"):
-            return {"id": int(endpoint.rpartition("/")[2]), "path": ".github/workflows/production-candidate.yml",
+            return {"id": int(endpoint.rpartition("/")[2]), "path": ".github/workflows/production-approval.yml",
                     "event": "workflow_run", "head_branch": "main", "head_sha": MAIN, "status": "completed",
                     "conclusion": "success", "repository": REPO, "head_repository": REPO} | self.producer_changes
         raise AssertionError(endpoint)
@@ -77,6 +77,7 @@ class API:
         name = DIGEST[7:]
         files = {"candidate.json": json.dumps({"record": record | self.candidate_changes}).encode(),
                  f"evidence/{name}.manifest": MANIFEST, f"evidence/{name}.jsonl": b"attestation",
+                 f"evidence/{name}.approval.json": b"approval",
                  **{f"image/{digest[7:]}": data for digest, data in BLOBS.items()}, **self.files}
         with ZipFile(dest, "x") as out:
             for path, data in files.items():
@@ -106,10 +107,11 @@ class Servers:
             return source.read()
 
     def apply(self, role, parts):
-        request, signature, proof, proof_signature, manifest, attestation, *blobs = sent = [
+        request, signature, proof, proof_signature, manifest, attestation, approval, *blobs = sent = [
             self.read(part) for part in parts]
         self.proofs.append((proof, proof_signature))
-        assert (signature, manifest, attestation, blobs) == (b"signed", MANIFEST, b"attestation", list(BLOBS.values()))
+        assert (signature, manifest, attestation, approval) == (b"signed", MANIFEST, b"attestation", b"approval")
+        assert blobs == list(BLOBS.values())
         assert [part.size for part in parts] == [len(data) for data in sent]
         request = json.loads(request)
         self.requests.append(request)
@@ -140,7 +142,7 @@ class ProductionPoll(unittest.TestCase):
         self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
         return result
 
-    def test_new_release_is_deployed_without_approval(self):
+    def test_approved_release_is_deployed(self):
         servers = Servers()
         messages, healthy = self.tick(API("commerce-service/v0.0.3"), servers)
         self.assertTrue(healthy, messages)
@@ -317,12 +319,12 @@ class ProductionPoll(unittest.TestCase):
         self.assertFalse(self.tick(API("review-service/v0.0.3"), servers)[1])
         self.assertEqual([], servers.applied)
 
-    def test_release_waits_for_the_verified_candidate(self):
+    def test_release_waits_for_its_approval_in_github(self):
         api, servers = API("web/v0.0.3"), Servers()
         api.verified = False
         messages, healthy = self.tick(api, servers)
         self.assertTrue(healthy)
-        self.assertIn("not been verified", messages[0])
+        self.assertIn("approved", messages[0])
         self.assertEqual([], servers.applied)
 
     def test_newest_copy_of_a_candidate_is_used(self):
@@ -332,7 +334,8 @@ class ProductionPoll(unittest.TestCase):
         self.assertEqual([("web/v0.0.3", 1)], api.downloads)
 
     def test_candidate_from_another_workflow_is_refused(self):
-        for change in ({"path": ".github/workflows/ci.yml"}, {"event": "pull_request"}, {"head_branch": "feature"},
+        for change in ({"path": ".github/workflows/ci.yml"}, {"path": ".github/workflows/production-candidate.yml"},
+                       {"event": "pull_request"}, {"event": "workflow_dispatch"}, {"head_branch": "feature"},
                        {"conclusion": "failure"}, {"head_sha": "d" * 40},
                        {"head_repository": {"id": 1, "full_name": "x/y"}}):
             with self.subTest(change):
@@ -358,7 +361,8 @@ class ProductionPoll(unittest.TestCase):
 
     def test_incomplete_or_oversized_candidate_is_refused(self):
         for change in ({"candidate.json": b"x" * 9000}, {f"evidence/{DIGEST[7:]}.manifest": b"{}"},
-                       {f"evidence/{DIGEST[7:]}.jsonl": None}, {f"image/{LAYERS[0]['digest'][7:]}": None},
+                       {f"evidence/{DIGEST[7:]}.jsonl": None},
+                       {f"evidence/{DIGEST[7:]}.approval.json": None}, {f"image/{LAYERS[0]['digest'][7:]}": None},
                        {f"image/{LAYERS[0]['digest'][7:]}": b"longer than the manifest says"}):
             with self.subTest(list(change)):
                 api, servers = API("web/v0.0.3"), Servers()

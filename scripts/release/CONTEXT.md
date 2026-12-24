@@ -59,7 +59,7 @@ A failed page run does not change the published image or the release run, and it
 
 ## Automatic production delivery
 
-[ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes that publishing a stable release deploys it to production without a separate approval. It is not accepted yet, and [the production controller](../../infra/production-cd/README.md) is not enabled, so every rollout still needs the approval below. Once it is enabled, review the notes and the commit before you publish, and add the line `Compatibility: rolling-compatible` if the version works with the running versions of the other services. The server verifies the attestation, the running build and the settings with the scripts described below, and it stops all releases after a rollback that it cannot verify. The rollout below is the manual path. Both paths use the same records, registry digests and lock for each service.
+[ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes one approval in GitHub per release, after which it deploys by itself. It is not accepted yet, and [the production controller](../../infra/production-cd/README.md) refuses to run, so every rollout still needs the approval below. Once it is enabled, review the notes and the commit before you approve, and add the line `Compatibility: rolling-compatible` if the version works with the running versions of the other services. The server verifies the approval, the attestation, the running build and the settings with the scripts described below, and it stops all releases after a rollback that it cannot verify. The rollout below is the manual path. Both paths use the same records, registry digests and lock for each service.
 
 ## Roll out on a private guest
 
