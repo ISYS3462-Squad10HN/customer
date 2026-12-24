@@ -122,6 +122,12 @@ test('only main validation can request the Testing fixtures', () => {
   // The Discovery image and the web bundle each refuse a release or another branch.
   const guard = '[[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != release ]]';
   assert.equal(ci.split(guard).length - 1, 2);
+  // Release publishing skips images with this label, so only the fixture build may add it.
+  assert.match(
+    ci,
+    /\[\[ "\$TESTING_FIXTURE" != true \]\] \|\| labels\+=\(--label io\.roomscanner\.fixture=true\)/,
+  );
+  assert.equal(ci.split('io.roomscanner.fixture').length - 1, 1);
   // Both images are inspected before they are uploaded.
   assert.equal(ci.split(script).length - 1, 2);
 });
