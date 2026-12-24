@@ -17,14 +17,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.config.TopicBuilder;
-import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.backoff.FixedBackOff;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -44,14 +40,7 @@ class SuggestionTransport {
             new TransactionTemplate(new DataSourceTransactionManager(db)),
             favourites,
             Clock.systemUTC());
-    replies = new EventSuggestionReplyAdapter(new ProviderSuggestionExchange(jobs, favourites));
-  }
-
-  @Bean
-  static KafkaAdmin.NewTopics suggestionTopics() {
-    return new KafkaAdmin.NewTopics(
-        TopicBuilder.name(EventSuggestionRequestAdapter.REQUEST_TOPIC).build(),
-        TopicBuilder.name(ProviderSuggestionExchange.REPLY_TOPIC).build());
+    replies = new EventSuggestionReplyAdapter(jobs::buffer);
   }
 
   @Bean
@@ -67,10 +56,15 @@ class SuggestionTransport {
     }
   }
 
-  // Invalid and stale records return normally. A transient failure must not advance the offset.
+  // On persistence failure stop without committing the failed record. Resume after DB recovery.
   @Bean
-  static DefaultErrorHandler suggestionRetry() {
-    return new DefaultErrorHandler(new FixedBackOff(5000, FixedBackOff.UNLIMITED_ATTEMPTS));
+  static org.springframework.kafka.listener.CommonContainerStoppingErrorHandler suggestionRetry() {
+    return new org.springframework.kafka.listener.CommonContainerStoppingErrorHandler();
+  }
+
+  @Scheduled(fixedDelayString = "${roomscanner.event.exchange.delay-ms:1000}")
+  void processReply() {
+    jobs.processReply();
   }
 
   @KafkaListener(

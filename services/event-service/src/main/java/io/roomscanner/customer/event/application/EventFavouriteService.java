@@ -150,6 +150,17 @@ public final class EventFavouriteService {
    *
    * @throws EntitlementUnavailable to defer and retry the same reply without completing its job
    */
+  /** Notification passes the original immutable intent ID on every acceptance and read. */
+  public boolean authorizesSuggestion(UUID customer, UUID event, UUID correlation) {
+    // The plan can change during the remote Premium lookup. Read its generation last.
+    return activePremium(customer)
+        && store
+            .findCurrentSuggestion(correlation)
+            .filter(r -> r.customerId().equals(customer) && r.event().id().equals(event))
+            .filter(r -> currentEventAllowsSuggestion(r, clock.instant()))
+            .isPresent();
+  }
+
   public Optional<UUID> eligibleSuggestionRecipient(UUID correlationId) {
     Optional<SuggestionRecipient> target = store.findCurrentSuggestion(correlationId);
     Instant now = clock.instant();

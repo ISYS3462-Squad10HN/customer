@@ -17,8 +17,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 @EnableScheduling
 class DeliveryConfiguration {
   @Bean
-  SuggestionReceiver suggestionReceiver(NotificationStore store) {
-    return new SuggestionReceiver(store);
+  @ConditionalOnProperty(name = "notification.suggestions.enabled", havingValue = "true")
+  SuggestionReceiver suggestionReceiver(
+      NotificationStore store, SuggestionReceiver.EventSource source) {
+    return new SuggestionReceiver(store, source);
   }
 
   @Bean

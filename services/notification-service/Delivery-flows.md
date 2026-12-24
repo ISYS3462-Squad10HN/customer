@@ -44,9 +44,9 @@ NotificationPostgresTest starts after ranking. It preserves both providers in pa
 
 ## Event suggestion handoff under review
 
-[Event](../event-service/CONTEXT.md) supplies a private version 1 message with the original correlation UUID as `intentId`, the recipient UUID, event details and up to two ranked providers. Only a trusted Event adapter may invoke `SuggestionReceiver`. It has no HTTP endpoint or partner topic subscription. The recipient stays inside the Customer Portal.
+[Event](../event-service/CONTEXT.md) supplies a private version 1 message with the original correlation UUID as `intentId`, the recipient UUID, event details and up to two ranked providers. The receiver requires both delivery and `notification.suggestions.enabled=true` and an authenticated Event source. Follow the [private transport decision](../../verification/event-inbox/README.md#access-before-activation). Only a trusted Event adapter may invoke `SuggestionReceiver`. It has no HTTP endpoint or partner topic subscription. The recipient stays inside the Customer Portal.
 
-Notification fixes the type to `EVENT_ROOMS_SUGGESTED` and checks eligibility before writing. An identical replay acknowledges the existing entry. A conflict fails. Unavailable eligibility must propagate to the sender for retry. A successful write permits Inbox and SSE only. The sender must authenticate as Event before any deployment can enable this path.
+Notification fixes the type to `EVENT_ROOMS_SUGGESTED` and uses the original correlation, recipient and event for authoritative Event checks at acceptance, history and SSE. The check must also succeed after a restart. A new favourite never revives an old correlation. An identical replay acknowledges the existing entry. A conflict fails. Unavailable eligibility must propagate to the sender for retry. A successful write permits Inbox and SSE only. The sender must authenticate as Event before any deployment can enable this path.
 
 ## Evidence still needed
 

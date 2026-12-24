@@ -75,7 +75,8 @@ public final class JdbcSuggestionJobs implements Jobs {
                     AND j.due_at <= :now
                     AND ((j.status='SCHEDULED' AND j.correlation_id IS NULL) OR EXISTS (
                       SELECT 1 FROM regional_event_exchange x WHERE x.correlation_id=j.correlation_id
-                      AND x.completed_at IS NULL AND x.retry_at <= :now))
+                      AND x.completed_at IS NULL AND x.retry_at <= :now
+                      AND x.request_attempt<x.request_budget AND (j.status='SCHEDULED' OR x.received_body IS NULL)))
                     ORDER BY j.due_at, j.favourite_id LIMIT 1 FOR UPDATE SKIP LOCKED
                     """)
             .param("now", at)
@@ -115,8 +116,10 @@ public final class JdbcSuggestionJobs implements Jobs {
           .update();
     } else {
       if (sql.sql(
-                  "UPDATE regional_event_exchange SET retry_at=:retry WHERE correlation_id=:id AND"
-                      + " completed_at IS NULL AND retry_at<=:now")
+                  "UPDATE regional_event_exchange SET"
+                      + " retry_at=:retry,request_attempt=request_attempt+1 WHERE"
+                      + " correlation_id=:id AND completed_at IS NULL AND"
+                      + " request_attempt<request_budget AND retry_at<=:now")
               .param("retry", retry)
               .param("now", at)
               .param("id", c.id())
@@ -169,10 +172,7 @@ public final class JdbcSuggestionJobs implements Jobs {
             .param("id", id)
             .query(String.class)
             .optional();
-    if (status.isEmpty()) return Optional.empty();
-    // A reply can race the producer acknowledgement. Do not commit the offset yet.
-    if (status.get().equals("SCHEDULED"))
-      throw new IllegalStateException("Suggestion publication still pending");
+    if (status.isEmpty() || !status.get().equals("SENT")) return Optional.empty();
     return Optional.of(read(id).payload());
   }
 
@@ -200,6 +200,111 @@ public final class JdbcSuggestionJobs implements Jobs {
             }));
   }
 
+  /**
+   * Commit validated partner data before the Kafka listener returns, even if the send ack is lost.
+   * No entitlement call or external write can hold the partition here.
+   */
+  public boolean buffer(UUID id, ReplyPayload reply) {
+    return Boolean.TRUE.equals(
+        tx.execute(
+            status -> {
+              var original =
+                  sql.sql(
+                          """
+                          SELECT request_body FROM regional_event_exchange
+                          WHERE correlation_id=:id AND completed_at IS NULL AND received_body IS NULL
+                          """)
+                      .param("id", id)
+                      .query(String.class)
+                      .optional();
+              if (original.isEmpty()
+                  || !json.readValue(original.get(), Request.class).payload().matches(reply))
+                return false;
+              return sql.sql(
+                          """
+                          UPDATE regional_event_exchange SET received_body=:body,reply_retry_at=:now
+                          WHERE correlation_id=:id AND completed_at IS NULL AND received_body IS NULL
+                          """)
+                      .param("body", json.writeValueAsString(reply))
+                      .param("now", clock.instant().atOffset(ZoneOffset.UTC))
+                      .param("id", id)
+                      .update()
+                  == 1;
+            }));
+  }
+
+  /** A buffered reply cannot promote a job to SENT. Only an acknowledged publication can do so. */
+  public boolean processReply() {
+    var now = clock.instant().atOffset(ZoneOffset.UTC);
+    record Lease(UUID id, int attempt) {}
+    Lease lease =
+        tx.execute(
+            status -> {
+              var id =
+                  sql.sql(
+                          """
+                          SELECT x.correlation_id FROM regional_event_exchange x
+                          WHERE x.received_body IS NOT NULL AND x.completed_at IS NULL
+                          AND x.reply_attempt<x.reply_budget AND x.reply_retry_at<=:now
+                          AND EXISTS(SELECT 1 FROM regional_event_suggestion_job j
+                            WHERE j.correlation_id=x.correlation_id AND j.status='SENT')
+                          ORDER BY x.reply_retry_at,x.correlation_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                          """)
+                      .param("now", now)
+                      .query(UUID.class)
+                      .optional();
+              if (id.isEmpty()) return null;
+              var key = id.get();
+              sql.sql(
+                      """
+                      UPDATE regional_event_exchange SET reply_attempt=reply_attempt+1,reply_retry_at=:later WHERE correlation_id=:id
+                      """)
+                  .param("later", now.plusSeconds(60))
+                  .param("id", key)
+                  .update();
+
+              return new Lease(
+                  key,
+                  sql.sql(
+                          "SELECT reply_attempt FROM regional_event_exchange WHERE"
+                              + " correlation_id=:id")
+                      .param("id", key)
+                      .query(Integer.class)
+                      .single());
+            });
+    if (lease == null) return false;
+    // Commit the budget before invoking Commerce, even if a later recheck rolls back.
+    var key = lease.id();
+    try {
+      tx.executeWithoutResult(
+          ignored -> {
+            var body =
+                sql.sql(
+                        """
+                        SELECT received_body FROM regional_event_exchange WHERE correlation_id=:id
+                        AND reply_attempt=:attempt AND completed_at IS NULL FOR UPDATE
+                        """)
+                    .param("id", key)
+                    .param("attempt", lease.attempt())
+                    .query(String.class)
+                    .optional();
+            if (body.isEmpty()) return;
+            if (!new ProviderSuggestionExchange(this, favourites)
+                .accept(key, json.readValue(body.get(), ReplyPayload.class))) {
+              sql.sql(
+                      "UPDATE regional_event_exchange SET completed_at=:now WHERE"
+                          + " correlation_id=:id AND completed_at IS NULL")
+                  .param("now", now)
+                  .param("id", key)
+                  .update();
+            }
+          });
+    } catch (EventFavouriteService.EntitlementUnavailable unavailable) {
+      // Retry only this correlation when its persisted lease expires.
+    }
+    return true;
+  }
+
   private record Pending(UUID id, UUID recipient, String reply, int attempt) {}
 
   public boolean deliverNext(SuggestionInbox inbox) {
@@ -211,7 +316,7 @@ public final class JdbcSuggestionJobs implements Jobs {
                   sql.sql(
                           """
                           SELECT correlation_id,recipient_id,delivery_body,delivery_attempt
-                          FROM regional_event_exchange WHERE delivery_state='PENDING' AND retry_at<=:now
+                          FROM regional_event_exchange WHERE delivery_state='PENDING' AND delivery_attempt<delivery_budget AND retry_at<=:now
                           ORDER BY retry_at,correlation_id LIMIT 1 FOR UPDATE SKIP LOCKED
                           """)
                       .param("now", now)

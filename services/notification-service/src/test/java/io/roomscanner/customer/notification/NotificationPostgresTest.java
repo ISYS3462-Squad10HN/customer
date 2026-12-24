@@ -30,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
       "notification.delivery.enabled=true",
+      "notification.suggestions.enabled=true",
       "notification.inbox.enabled=true",
       "spring.main.banner-mode=off"
     })
@@ -89,6 +90,11 @@ class NotificationPostgresTest {
   @TestConfiguration(proxyBeanMethods = false)
   static class Fixtures {
     @Bean
+    io.roomscanner.customer.notification.adapters.in.SuggestionReceiver.EventSource eventSource() {
+      return () -> true;
+    }
+
+    @Bean
     DataSource testDataSource() {
       String url = System.getenv("NOTIFICATION_TEST_JDBC_URL");
       if (!url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/notification_test"))
@@ -110,7 +116,7 @@ class NotificationPostgresTest {
 
     @Bean
     Eligibility eligibility() {
-      return (recipient, event) ->
+      return (recipient, event, correlation) ->
           event.equals(FESTIVAL)
               && (recipient.equals(HANDOFF) || (recipient.equals(SEOUL_USER) && eligible.get()));
     }
@@ -136,10 +142,12 @@ class NotificationPostgresTest {
     var now =
         java.time.Clock.fixed(
             java.time.Instant.parse("2030-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
-    var first = new NotificationStore(jdbc, now, (u, e) -> false);
+    var first = new NotificationStore(jdbc, now, (u, e, correlation) -> false);
     var second =
         new NotificationStore(
-            jdbc, java.time.Clock.offset(now, Duration.ofSeconds(121)), (u, e) -> false);
+            jdbc,
+            java.time.Clock.offset(now, Duration.ofSeconds(121)),
+            (u, e, correlation) -> false);
     var key = UUID.randomUUID();
     var id =
         first
@@ -170,7 +178,7 @@ class NotificationPostgresTest {
             return result;
           }
         };
-    new NotificationStore(paused, now, (u, e) -> false)
+    new NotificationStore(paused, now, (u, e, correlation) -> false)
         .deliverDue(
             (u, k, t, b) -> {
               sends.incrementAndGet();
@@ -196,10 +204,12 @@ class NotificationPostgresTest {
     var now =
         java.time.Clock.fixed(
             java.time.Instant.parse("2030-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
-    var a = new NotificationStore(jdbc, now, (u, e) -> false);
+    var a = new NotificationStore(jdbc, now, (u, e, correlation) -> false);
     var b =
         new NotificationStore(
-            jdbc, java.time.Clock.offset(now, Duration.ofSeconds(121)), (u, e) -> false);
+            jdbc,
+            java.time.Clock.offset(now, Duration.ofSeconds(121)),
+            (u, e, correlation) -> false);
     var id =
         a.accept(
                 new Intent(

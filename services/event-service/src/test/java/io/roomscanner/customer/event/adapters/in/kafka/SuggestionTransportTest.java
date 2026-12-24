@@ -83,8 +83,9 @@ class SuggestionTransportTest {
                     : CompletableFuture.completedFuture(null);
               });
       var transport = new SuggestionTransport(db, favourites, kafka);
-      assertThat(SuggestionTransport.suggestionRetry().isAckAfterHandle()).isTrue();
-      assertThat(SuggestionTransport.suggestionTopics()).isNotNull();
+      assertThat(SuggestionTransport.suggestionRetry())
+          .isInstanceOf(
+              org.springframework.kafka.listener.CommonContainerStoppingErrorHandler.class);
       assertThatThrownBy(transport::dispatch)
           .isInstanceOf(IllegalStateException.class)
           .hasMessage("Suggestion publication unconfirmed");
@@ -120,6 +121,7 @@ class SuggestionTransportTest {
       reply.headers().add(correlation);
       transport.receive(reply);
       transport.receive(reply);
+      transport.processReply();
       var deliveries = new ArrayList<String>();
       var worker =
           transport.inboxWorker(bytes -> deliveries.add(new String(bytes, StandardCharsets.UTF_8)));

@@ -46,6 +46,7 @@ class JdbcSuggestionJobsTest {
   private JdbcEventFavouriteStore store;
   private boolean premium = true, outage;
   private JdbcSuggestionJobs jobs;
+  private EventFavouriteService authority;
   private EventSuggestionReplyAdapter replies;
 
   @BeforeEach
@@ -84,7 +85,7 @@ class JdbcSuggestionJobsTest {
         new EventFavouriteService(
             store,
             id -> {
-              assertThat(id).isEqualTo(customer);
+              if (!id.equals(customer)) return Optional.empty();
               if (outage) throw new EntitlementUnavailable();
               return premium
                   ? Optional.of(new PremiumPeriod(NOW.minusSeconds(1), NOW.plusSeconds(2000000)))
@@ -92,6 +93,7 @@ class JdbcSuggestionJobsTest {
             },
             UUID::randomUUID,
             clock);
+    authority = favourites;
     jobs = new JdbcSuggestionJobs(sql, tx, favourites, clock);
     replies = new EventSuggestionReplyAdapter(new ProviderSuggestionExchange(jobs, favourites));
   }
@@ -147,8 +149,7 @@ class JdbcSuggestionJobsTest {
         .isInstanceOf(IllegalStateException.class);
     var original = published.getFirst();
     assertThat(store.findCurrentSuggestion(original.correlationId())).isEmpty();
-    assertThatThrownBy(() -> replies.accept(reply(original, "NO_AVAILABLE_PROVIDERS")))
-        .isInstanceOf(IllegalStateException.class);
+    assertThat(replies.accept(reply(original, "NO_AVAILABLE_PROVIDERS"))).isFalse();
     restart(59);
     assertThat(jobs.dispatchNext(published::add)).isFalse();
     restart(60);
@@ -382,5 +383,224 @@ class JdbcSuggestionJobsTest {
                   .single())
           .isEqualTo("CANCELLED");
     }
+  }
+
+  private ProviderSuggestionExchange.ReplyPayload empty(Request request) {
+    var data = request.payload();
+    return new ProviderSuggestionExchange.ReplyPayload(
+        data.favoriteId(),
+        data.eventId(),
+        data.eventCity(),
+        data.eventCountry(),
+        data.eventCityCode(),
+        ProviderSuggestionExchange.Status.NO_AVAILABLE_PROVIDERS,
+        NOW,
+        java.util.List.of());
+  }
+
+  @Test
+  void lostAckAndExpiredCustomerCannotBlockAnotherReply() {
+    assertThatThrownBy(
+            () ->
+                jobs.dispatchNext(
+                    r -> {
+                      published.add(r);
+                      throw new IllegalStateException();
+                    }))
+        .isInstanceOf(IllegalStateException.class);
+    var first = published.getFirst();
+    assertThat(jobs.buffer(first.correlationId(), empty(first))).isTrue();
+    premium = false;
+    for (int i = 1; i <= 3; i++) {
+      restart(60 * i);
+      assertThat(jobs.dispatchNext(published::add)).isTrue();
+    }
+    restart(240);
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    assertThat(jobs.processReply()).isFalse();
+    // The H2 clock is independent of the fixed scheduler clock.
+    sql.sql(
+            "UPDATE regional_event_exchange SET retry_at=TIMESTAMP '2020-01-01"
+                + " 00:00:00',reply_retry_at=TIMESTAMP '2020-01-01 00:00:00'")
+        .update();
+    assertThat(
+            sql.sql("SELECT phase FROM regional_event_exchange_failures")
+                .query(String.class)
+                .single())
+        .isEqualTo("REQUEST");
+    assertThat(intents()).isZero();
+    // Different customer, same market, same partition.
+    var other = UUID.randomUUID();
+    store.save(other, event, UUID.randomUUID(), NOW.plusSeconds(241));
+    new JdbcSuggestionPlanner(sql, tx).planNext(NOW.plusSeconds(242));
+    var clock = Clock.fixed(NOW.plusSeconds(243), ZoneOffset.UTC);
+    var service =
+        new EventFavouriteService(
+            store,
+            id ->
+                id.equals(other)
+                    ? Optional.of(new PremiumPeriod(NOW, NOW.plusSeconds(86400)))
+                    : Optional.empty(),
+            UUID::randomUUID,
+            clock);
+    var second = new JdbcSuggestionJobs(sql, tx, service, clock);
+    assertThat(second.dispatchNext(published::add)).isTrue();
+    var next = published.getLast();
+    assertThat(second.buffer(next.correlationId(), empty(first))).isFalse();
+    assertThat(second.buffer(next.correlationId(), empty(next))).isTrue();
+    assertThat(second.processReply()).isTrue();
+    assertThat(second.deliverNext(bytes -> true)).isTrue();
+    assertThat(
+            sql.sql("SELECT count(*) FROM regional_event_exchange WHERE received_body IS NOT NULL")
+                .query(Integer.class)
+                .single())
+        .isEqualTo(2);
+  }
+
+  @Test
+  void durableReplyAndDeliveryBudgetsSurviveRestartAndExplicitRecovery() {
+    jobs.dispatchNext(published::add);
+    var request = published.getFirst();
+    var key = request.correlationId();
+    for (int i = 1; i <= 3; i++) {
+      restart(60 * i);
+      jobs.dispatchNext(published::add);
+    }
+    restart(240);
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    assertThat(jobs.buffer(key, empty(request))).isTrue();
+    assertThat(jobs.buffer(key, empty(request))).isFalse();
+    outage = true;
+    for (int i = 4; i < 8; i++) {
+      restart(60 * i);
+      assertThat(jobs.processReply()).isTrue();
+    }
+    restart(480);
+    assertThat(jobs.processReply()).isFalse();
+    // The H2 clock is independent of the fixed scheduler clock.
+    sql.sql(
+            "UPDATE regional_event_exchange SET retry_at=TIMESTAMP '2020-01-01"
+                + " 00:00:00',reply_retry_at=TIMESTAMP '2020-01-01 00:00:00'")
+        .update();
+    assertThat(
+            sql.sql("SELECT phase FROM regional_event_exchange_failures")
+                .query(String.class)
+                .single())
+        .isEqualTo("ELIGIBILITY");
+    assertThat(intents()).isZero();
+    outage = false;
+    sql.sql("UPDATE regional_event_exchange SET reply_budget=reply_budget+1").update();
+    assertThat(jobs.processReply()).isTrue();
+    for (int i = 8; i < 12; i++) {
+      restart(60 * i);
+      assertThatThrownBy(
+              () ->
+                  jobs.deliverNext(
+                      bytes -> {
+                        throw new IllegalStateException();
+                      }))
+          .isInstanceOf(IllegalStateException.class);
+    }
+    restart(720);
+    assertThat(jobs.deliverNext(bytes -> true)).isFalse();
+    // The H2 clock is independent of the fixed scheduler clock.
+    sql.sql(
+            "UPDATE regional_event_exchange SET retry_at=TIMESTAMP '2020-01-01"
+                + " 00:00:00',reply_retry_at=TIMESTAMP '2020-01-01 00:00:00'")
+        .update();
+    assertThat(
+            sql.sql("SELECT phase FROM regional_event_exchange_failures")
+                .query(String.class)
+                .single())
+        .isEqualTo("DELIVERY");
+    sql.sql("UPDATE regional_event_exchange SET delivery_budget=delivery_budget+1").update();
+    assertThat(
+            jobs.deliverNext(
+                bytes -> {
+                  assertThat(new String(bytes, StandardCharsets.UTF_8)).contains(key.toString());
+                  return true;
+                }))
+        .isTrue();
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_exchange_failures")
+                .query(Integer.class)
+                .single())
+        .isZero();
+  }
+
+  @Test
+  void originalCorrelationNeverAuthorizesAReplacementPlan() {
+    jobs.dispatchNext(published::add);
+    var old = published.getFirst().correlationId();
+    sql.sql("UPDATE regional_event SET name='Renamed'").update();
+    restart(1);
+    assertThat(authority.authorizesSuggestion(customer, event, old)).isTrue();
+    assertThat(authority.authorizesSuggestion(UUID.randomUUID(), event, old)).isFalse();
+    assertThat(authority.authorizesSuggestion(customer, UUID.randomUUID(), old)).isFalse();
+    store.remove(customer, event);
+    store.save(customer, event, UUID.randomUUID(), NOW.plusSeconds(2));
+    new JdbcSuggestionPlanner(sql, tx).planNext(NOW.plusSeconds(3));
+    restart(4);
+    jobs.dispatchNext(published::add);
+    assertThat(authority.authorizesSuggestion(customer, event, old)).isFalse();
+    var latest = published.getLast().correlationId();
+    assertThat(authority.authorizesSuggestion(customer, event, latest)).isTrue();
+    sql.sql("UPDATE regional_event SET schedule_version=schedule_version+1").update();
+    assertThat(authority.authorizesSuggestion(customer, event, latest)).isFalse();
+  }
+
+  @Test
+  void concurrentReplyAndHandoffWorkersOnlyClaimOnce() throws Exception {
+    jobs.dispatchNext(published::add);
+    var request = published.getFirst();
+    var id = request.correlationId();
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var start = new CountDownLatch(1);
+      java.util.concurrent.Callable<Boolean> save =
+          () -> {
+            start.await();
+            return jobs.buffer(id, empty(request));
+          };
+      var a = pool.submit(save);
+      var b = pool.submit(save);
+      start.countDown();
+      assertThat(java.util.List.of(a.get(5, TimeUnit.SECONDS), b.get(5, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+      var first = pool.submit(jobs::processReply);
+      var second = pool.submit(jobs::processReply);
+      assertThat(java.util.List.of(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+      var calls = new java.util.concurrent.atomic.AtomicInteger();
+      java.util.concurrent.Callable<Boolean> forward =
+          () ->
+              jobs.deliverNext(
+                  bytes -> {
+                    calls.incrementAndGet();
+                    return true;
+                  });
+      var x = pool.submit(forward);
+      var y = pool.submit(forward);
+      assertThat(java.util.List.of(x.get(5, TimeUnit.SECONDS), y.get(5, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+      assertThat(calls.get()).isOne();
+    }
+  }
+
+  @Test
+  void revocationDuringPremiumLookupDeniesOldGeneration() {
+    jobs.dispatchNext(published::add);
+    var authorityDuringChange =
+        new EventFavouriteService(
+            store,
+            id -> {
+              store.remove(customer, event);
+              return Optional.of(new PremiumPeriod(NOW.minusSeconds(60), NOW.plusSeconds(3600)));
+            },
+            UUID::randomUUID,
+            Clock.fixed(NOW, ZoneOffset.UTC));
+    assertThat(
+            authorityDuringChange.authorizesSuggestion(
+                customer, event, published.getFirst().correlationId()))
+        .isFalse();
   }
 }
