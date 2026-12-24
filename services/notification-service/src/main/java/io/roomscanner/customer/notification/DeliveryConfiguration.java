@@ -1,5 +1,6 @@
 package io.roomscanner.customer.notification;
 
+import io.roomscanner.customer.notification.adapters.in.SuggestionReceiver;
 import io.roomscanner.customer.notification.adapters.out.NotificationStore;
 import io.roomscanner.customer.notification.application.Delivery.Eligibility;
 import io.roomscanner.customer.notification.application.Delivery.Relay;
@@ -15,6 +16,13 @@ import org.springframework.scheduling.annotation.Scheduled;
 @ConditionalOnProperty(name = "notification.delivery.enabled", havingValue = "true")
 @EnableScheduling
 class DeliveryConfiguration {
+  @Bean
+  @ConditionalOnProperty(name = "notification.suggestions.enabled", havingValue = "true")
+  SuggestionReceiver suggestionReceiver(
+      NotificationStore store, SuggestionReceiver.EventSource source) {
+    return new SuggestionReceiver(store, source);
+  }
+
   @Bean
   NotificationStore notificationStore(JdbcTemplate jdbc, Eligibility eligibility) {
     // Do not start a consumer or a worker against an unmigrated database.
