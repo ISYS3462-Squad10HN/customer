@@ -4,11 +4,16 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.sun.net.httpserver.HttpServer;
 import io.roomscanner.customer.commerce.CommerceError;
+import io.roomscanner.customer.commerce.application.OwnerQuotes.Ask;
+import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class ProviderQuoteAdapterTest {
+  private static final Clock CLOCK =
+      Clock.fixed(Instant.parse("2026-12-18T00:00:00Z"), ZoneOffset.UTC);
   private final UUID provider = UUID.randomUUID();
   private final UUID room = UUID.randomUUID();
   private HttpServer server;
@@ -55,12 +62,22 @@ class ProviderQuoteAdapterTest {
       """
             .formatted(provider, room);
     server.start();
-    adapter = new ProviderQuoteAdapter("http://127.0.0.1:" + server.getAddress().getPort());
+    adapter =
+        new ProviderQuoteAdapter(
+            new RoomListing("http://127.0.0.1:" + server.getAddress().getPort()), CLOCK);
   }
 
   @AfterEach
   void close() {
     server.stop(0);
+  }
+
+  private OwnerPrice price(String city, boolean premium, boolean repriced) {
+    var until = premium ? CLOCK.instant().plusSeconds(7200) : null;
+    return adapter
+        .quote(new Ask(UUID.randomUUID(), stay(city), until, repriced, null))
+        .terms()
+        .price();
   }
 
   private Stay stay(String city) {
@@ -77,12 +94,12 @@ class ProviderQuoteAdapterTest {
 
   @Test
   void computesFinalPriceOnceAtTheCurrencyScale() {
-    var usd = adapter.quote(stay("JP-TYO"), true, false).price();
+    var usd = price("JP-TYO", true, false);
     assertThat(usd.currency().getCurrencyCode()).isEqualTo("USD");
     assertThat(usd.amountMinor()).isEqualTo(24570);
     assertThat(usd.discountAmountMinor()).isEqualTo(2730);
-    assertThat(adapter.quote(stay("JP-TYO"), false, true).price().amountMinor()).isEqualTo(28800);
-    var won = adapter.quote(stay("KR-SEL"), false, true).price();
+    assertThat(price("JP-TYO", false, true).amountMinor()).isEqualTo(28800);
+    var won = price("KR-SEL", false, true);
     assertThat(won.currency().getCurrencyCode()).isEqualTo("KRW");
     assertThat(won.amountMinor()).isEqualTo(402200);
     assertThat(won.discountAmountMinor()).isZero();
@@ -135,7 +152,7 @@ class ProviderQuoteAdapterTest {
   }
 
   private void expectFailure(int expected) {
-    assertThatThrownBy(() -> adapter.quote(stay("JP-TYO"), false, false))
+    assertThatThrownBy(() -> price("JP-TYO", false, false))
         .isInstanceOfSatisfying(
             CommerceError.class, error -> assertThat(error.status()).isEqualTo(expected));
   }

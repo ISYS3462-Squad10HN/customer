@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingPaymentService {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
@@ -35,6 +35,13 @@ public class BookingPaymentService {
     this.processor = processor;
     this.outbox = outbox;
     this.clock = clock;
+  }
+
+  boolean cardInputAvailable(String publishableKey) {
+    return processor instanceof DemoPaymentProcessor card
+        && card.acceptsCardTokens()
+        && publishableKey != null
+        && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
   }
 
   private record Amount(String currency, long minor) {}
@@ -98,7 +105,9 @@ public class BookingPaymentService {
             """
         with due as (
           select id from commerce_payment
-          where purpose='BOOKING' and status='PROCESSING' and capture_started_at is not null
+          where ((purpose='BOOKING' and status='PROCESSING')
+              or (purpose='PREMIUM' and status='REQUIRES_ACTION' and not reconciliation_capture_seen))
+            and capture_started_at is not null
             and reconciliation_capture_at is null and coalesce(reconcile_checked_at,capture_started_at)<=?
           order by coalesce(reconcile_checked_at,capture_started_at),id limit 50 for update skip locked
         )
@@ -286,7 +295,7 @@ public class BookingPaymentService {
     String payload =
         jdbc.queryForObject(
             """
-      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'customerId',b.customer_id,
+      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,'customerId',b.customer_id,
         'quoteId',q.owner_quote_id,'providerId',b.provider_id,'roomId',b.room_id,
         'checkInDate',b.check_in,'checkOutDate',b.check_out,'roomQuantity',b.room_quantity,
         'adults',b.adults,'children',b.children,'membershipTier',case when q.premium then 'PREMIUM' else 'STANDARD' end,

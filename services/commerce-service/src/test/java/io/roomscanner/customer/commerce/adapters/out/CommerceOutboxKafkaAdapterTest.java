@@ -42,7 +42,12 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
   private CommerceOutboxKafkaAdapter broker(CommerceOutbox replies) {
     var partner = new PartnerFixtureRelay(owner, repository, replies, tx, jdbc, CLOCK, cache);
     return new CommerceOutboxKafkaAdapter(
-        jdbc, kafka, mock(FixtureOwnerService.class), mock(BookingOutcomeService.class), partner);
+        jdbc,
+        kafka,
+        mock(FixtureOwnerService.class),
+        mock(BookingOutcomeService.class),
+        partner,
+        false);
   }
 
   private QuoteRequest quote(int adults) {
@@ -172,6 +177,30 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
         .isEqualTo(2);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"BOOKING_CREATE", "BOOKING_CANCEL", "PAYMENT_SETTLEMENT"})
+  void thePartnerLinkTakesOverEvenCommandsTheLocalRelayAlreadyPublished(String kind)
+      throws Exception {
+    var booking = Ids.next();
+    outbox.enqueue(kind, booking, booking.toString(), "{}");
+    var event = jdbc.queryForObject("select id::text from commerce_outbox", String.class);
+    var simulated = mock(FixtureOwnerService.class);
+    var adapter =
+        new CommerceOutboxKafkaAdapter(
+            jdbc,
+            kafka,
+            simulated,
+            mock(BookingOutcomeService.class),
+            mock(PartnerFixtureRelay.class),
+            true);
+
+    adapter.publish();
+    adapter.receive(event);
+
+    verifyNoInteractions(kafka, simulated);
+    assertThat(jdbc.queryForObject("select count(*) from commerce_inbox", Integer.class)).isZero();
+  }
+
   private String uncertainCreate(UUID booking, CommerceOutboxKafkaAdapter adapter)
       throws Exception {
     outbox.enqueue("BOOKING_CREATE", booking, booking.toString(), "{}");
@@ -190,7 +219,7 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
   private CommerceOutboxKafkaAdapter withOwner(FixtureOwnerService fixture) {
     var partner = new PartnerFixtureRelay(owner, repository, outbox, tx, jdbc, CLOCK, cache);
     return new CommerceOutboxKafkaAdapter(
-        jdbc, kafka, fixture, mock(BookingOutcomeService.class), partner);
+        jdbc, kafka, fixture, mock(BookingOutcomeService.class), partner, false);
   }
 
   @ParameterizedTest

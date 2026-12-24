@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
-@Profile("commerce-demo")
+@Profile("commerce")
 class CommerceErrors {
   private final boolean includePaymentDeclineReason;
 

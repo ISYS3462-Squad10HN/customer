@@ -42,3 +42,21 @@ for service in identity discovery commerce event notification review; do
     --add --allow-principal "User:$service" --resource-pattern-type prefixed \
     --operation Read --operation Describe --group "$prefix"
 done
+
+# Commerce's exchanges with the Provider Portal (API contract 2.0.0-draft.1). Each side provisions the
+# topics it writes, plus the dead-letter topics for what it reads. The Provider Portal, or its Testing
+# stand-in, provisions the reply and outcome topics.
+writes=(rs.cp.pp.{booking-{quote,create,status,cancel}.request,payment-settlement}
+  rs.pp.cp.{booking-{create,status,cancel}.reply,booking-outcome}.dlq)
+reads=(rs.pp.cp.{booking-{quote,create,status,cancel}.reply,booking-outcome})
+for topic in "${writes[@]}"; do
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+    --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=604800000
+done
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Write --operation Describe "${writes[@]/#/--topic=}"
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe "${reads[@]/#/--topic=}"
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe --group cp-commerce

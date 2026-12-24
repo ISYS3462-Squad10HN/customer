@@ -9,7 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@Profile("commerce-demo")
+@Profile("commerce")
 public class MembershipController {
   private final PremiumMembershipService memberships;
 

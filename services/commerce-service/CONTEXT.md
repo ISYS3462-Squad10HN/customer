@@ -8,6 +8,7 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
 - [Commerce rehearsal and recovery checks](../../verification/commerce-demo.md) for the local fixture and its payment boundaries.
+- [Provider Portal exchanges over Kafka](../../verification/commerce-provider-kafka.md) for quotes, bookings, cancellations and settlements. Off by default.
 - Open the operation, event or data invariant affected by the issue. Read its own schema and fixtures.
 
 ## Process
@@ -17,7 +18,8 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 3. Keep initial health checks independent of undeployed dependencies. Add readiness for required adapters as they go live.
 4. Redis is a cache only. `ReplyCache` (`adapters/out/ReplyCacheRedisAdapter`) holds correlated Kafka replies for 120 s; Postgres stays authoritative, so treat a Redis miss or failure as a miss, never an error.
 5. For PMS requests, commit the inbox receipt, owner change and reply together. The local PP handlers record their receipts separately and handle replay by order, revision and payment action.
-6. Readiness includes `db` and `redis`. After changing data wiring, run `verification/commerce-data.ps1` against the demo stack.
+6. `commerce.provider.kafka.enabled` picks one owner for prices and decisions: the Provider Portal's topics (`adapters/out/kafka`) or the local simulation, never both. Send PP the quote's `order_id`, not the booking ID, and keep PP's own IDs as text.
+7. Readiness includes `db` and `redis`. After changing data wiring, run `verification/commerce-data.ps1` against the demo stack.
 
 ## Outputs
 
@@ -26,6 +28,18 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
+
+### Profiles
+
+Commerce is off by default. `commerce` serves payments, Premium, order reads and signed Stripe webhooks. It needs `STRIPE_SECRET_KEY` with a test-mode key, `COMMERCE_WEBHOOK_SECRET` and `GATEWAY_COMMERCE_SECRET`, and refuses to start without them. It also asks Stripe for the account at startup, so it cannot start while Stripe is unreachable. Set `STRIPE_PUBLISHABLE_KEY` too, or the card form cannot load. In this profile, a disabled Provider Kafka link returns 503 from `POST /booking-quotes` and never substitutes a fixture. An enabled link selects the real Provider exchange and fails closed until the consumer is ready. Premium still charges a Stripe test card. Bookings accept only a card form token here. The local relay does not run in this mode, so membership events stay in the outbox.
+
+`commerce-demo` turns on `commerce` and adds the fixtures: the payment ledger, the simulated owner and partner, the local relay and the `/demo/` helpers. Never use it in a release. In this profile the Provider Kafka link defaults off, selecting the simulated owner; enabling the link selects the real quotation and booking exchange, with no fixture owner fallback, and requires the drain procedure in the Provider guide. The database binds durably to its first runtime mode and processor account; an unmarked database with any Commerce records, a mismatched marker, incompatible processor provenance or demo records in Commerce-only mode refuses startup. Do not relabel or truncate the marker to migrate. This includes an existing Testing/demo database: the first upgrade of any nonempty unmarked database is intentionally blocked, even when a payment has the expected account, because that does not prove how quotes, entitlements and owner data were created. Before applying this release to such a store, keep the existing runtime and recovery handlers online, then provision a clean isolated database or arrange an independently reviewed migration with all original evidence preserved. Do not just restart the old database on this revision. Mark a class `commerce-demo` only when it answers for a system we do not own.
+
+### Stop new payments without disabling recovery
+
+Keep the same Commerce profile, physical database, Stripe account, webhook secret, gateway and outbox configuration. Set `commerce.checkout.enabled=false` (environment equivalent `COMMERCE_CHECKOUT_ENABLED=false`) on every instance and gracefully replace them. New quote, checkout and first card capture claims are refused; idempotent booking/Premium replies and previously started card attempts remain readable and reconcilable. Do not disable or remove the Commerce profile, change the database/processor, or revert to a fixture runtime while any payment or obligation remains. A claimed capture can continue while the instance shuts down; leave signed callback ingress, payment status/verification, scheduled reconciliation/settlement and entitlement expiry/outbox processing running. Check unresolved started payments (including Premium awaiting a signed capture event), booking dispatch, refunds/settlement and pending outbox; do not infer settlement from a timeout or empty queue alone. Keep the original handler for retries even after apparently settling, and preserve stored entitlement and event history. Re-enable admission only after checking the same account, database and outstanding work; no deletion, reset, conversion or duplicate capture is part of rollback.
+
+See the [database identity cutover and rollback runbook](../../verification/commerce-database-cutover.md) before applying this revision to an existing store. The isolated rehearsal is not a live acceptance or deployment approval.
 
 ### Booking decline response compatibility
 
