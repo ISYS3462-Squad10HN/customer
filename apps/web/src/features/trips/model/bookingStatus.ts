@@ -6,8 +6,8 @@ import type {
 } from './booking.types';
 
 export const groupLabels: Record<BookingGroup, string> = {
-  PENDING_AND_ACTIVE: 'Pending and Active',
-  NOT_REVIEWED: 'Not Reviewed',
+  PENDING_AND_ACTIVE: 'Pending and active',
+  NOT_REVIEWED: 'Not reviewed',
   PAST: 'Past',
 };
 export const bookingLabels: Record<BookingStatus, string> = {
@@ -33,6 +33,13 @@ export const paymentLabels: Record<PaymentStatus, string> = {
   REFUND_FAILED: 'Refund failed',
   FAILED: 'Payment failed',
 };
+
+/** A provider rejection always leads to a refund, so a failed payment means the order never reached the provider. */
+export function reservationLabel({ status, paymentStatus }: Booking): string {
+  return status === 'REJECTED' && paymentStatus === 'FAILED'
+    ? 'Booking not submitted'
+    : bookingLabels[status];
+}
 
 export function reviewStatus(booking: Booking): string {
   if (booking.reviewId) return 'Review recorded';

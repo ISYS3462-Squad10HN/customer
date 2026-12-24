@@ -214,6 +214,17 @@ class PollTests(unittest.TestCase):
         self.poll()
         self.assertEqual(self.api.requests, [])
 
+    def test_signed_manifest_names_the_verified_runs_and_workflow(self):
+        self.api.add(B, A, COMMERCE, 10)
+        self.api.add(C, B, WEB, 11, run_attempt=2)
+        self.poll()
+        manifest = self.received[0]
+        self.assertEqual(manifest["runs"], [{"revision": C, "id": 11, "attempt": 2},
+                                            {"revision": B, "id": 10, "attempt": 1}])
+        self.assertEqual(manifest["workflow"], {"id": ID, "path": WORKFLOW})
+        self.assertEqual({image["source_revision"] for image in manifest["images"].values()},
+                         {run["revision"] for run in manifest["runs"]})
+
     def test_noncanonical_workflow_refused(self):
         self.api.add(C, A, WEB, 10, workflow_id=ID + 1)
         with self.assertRaises(Pending):
@@ -316,6 +327,18 @@ class PollTests(unittest.TestCase):
             receive(C, signed_bundle(b"attempt two"), self.path, deploy)
         self.assertEqual(len(committed), 1)
         self.assertEqual((self.path / C / "testing-manifest.json").read_bytes(), b"attempt one")
+
+    def test_receiver_keeps_disk_headroom_before_writing_a_member(self):
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w", format=tarfile.USTAR_FORMAT) as out:
+            member = tarfile.TarInfo("testing-manifest.json")
+            member.size = 1
+            out.addfile(member, io.BytesIO(b"x"))
+        blob.seek(0)
+        with patch("testing_transport.shutil.disk_usage", return_value=Mock(free=2 * 1024**3)):
+            with self.assertRaisesRegex(OSError, "insufficient free space"):
+                receive(C, blob, self.path, self.fail)
+        self.assertFalse((self.path / C).exists())
 
 
 if __name__ == "__main__":

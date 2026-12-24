@@ -17,6 +17,7 @@ import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence.ReservationStatus;
 import io.roomscanner.customer.reviews.domain.FeedbackOption;
 import io.roomscanner.customer.reviews.domain.RatingCategory;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.ReviewScores;
 import java.io.PrintWriter;
@@ -32,6 +33,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -43,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 
 /** Explicit disposable PostgreSQL acceptance suite. Never target a deployed database. */
@@ -205,8 +208,8 @@ final class PostgresReviewPersistenceChecks {
           old -> new ReviewContent(old.scores(), old.feedback(), archivedComment));
       restarted.delete(OWNER, created.reviewId());
       fail(Kind.NOT_FOUND, () -> restarted.get(OWNER, created.reviewId()));
-      var active = db.shard.transaction(tx -> tx.activeForProvider(PROVIDER));
-      assertEquals(List.of(oldReview), active);
+      var active = db.shard.transaction(tx -> tx.ratingRows(PROVIDER));
+      assertEquals(List.of(ratingRow(oldReview)), active);
       try (var connection = db.shardSource.getConnection();
           var query =
               connection.prepareStatement(
@@ -332,13 +335,16 @@ final class PostgresReviewPersistenceChecks {
               ZoneId.of("Asia/Tokyo")));
       var otherReview = service(db.shard).create(OWNER, otherOrder, CONTENT);
       var calculator = new RatingCalculator();
-      var active = db.shard.transaction(tx -> tx.activeForProvider(PROVIDER));
+      var active = db.shard.transaction(tx -> tx.ratingRows(PROVIDER));
       assertEquals(105, active.size());
-      check(active.stream().anyMatch(review -> review.customerId().equals(OTHER)));
+      assertEquals(
+          rows.stream().map(PostgresReviewPersistenceChecks::ratingRow).collect(Collectors.toSet()),
+          new HashSet<>(active));
       var full =
           new ProviderRatingService(Map.of(PROVIDER, List.of(db.shard)))
               .statistics(List.of(PROVIDER))
               .getFirst();
+      assertEquals(calculator.calculate(PROVIDER, rows), full);
       assertEquals(new RatingCalculator.Score(105, new BigDecimal("4.8")), full.overall());
       assertEquals(
           new RatingCalculator.Score(105, new BigDecimal("3.9")),
@@ -356,7 +362,7 @@ final class PostgresReviewPersistenceChecks {
           new RatingCalculator.Preset(
               FeedbackOption.SERVICE_CONVENIENT, 50, 100, new BigDecimal("50.0")),
           preset(full, FeedbackOption.SERVICE_CONVENIENT));
-      var capped = calculator.calculateRecentAverages(PROVIDER, active, 100);
+      var capped = calculator.calculateRecentAverages(PROVIDER, rows, 100);
       assertEquals(new RatingCalculator.Score(100, new BigDecimal("5.0")), capped.overall());
       assertEquals(
           new RatingCalculator.Score(100, new BigDecimal("4.0")),
@@ -394,7 +400,7 @@ final class PostgresReviewPersistenceChecks {
               FeedbackOption.SERVICE_CONVENIENT, 49, 99, new BigDecimal("49.5")),
           preset(edited, FeedbackOption.SERVICE_CONVENIENT));
       customer.delete(OWNER, rows.getFirst().reviewId());
-      var afterArchive = restarted.transaction(tx -> tx.activeForProvider(PROVIDER));
+      var afterArchive = restarted.transaction(tx -> tx.ratingRows(PROVIDER));
       assertEquals(104, afterArchive.size());
       check(
           afterArchive.stream()
@@ -415,11 +421,11 @@ final class PostgresReviewPersistenceChecks {
           preset(archived, FeedbackOption.SERVICE_CONVENIENT));
       fail(Kind.NOT_FOUND, () -> customer.get(OWNER, rows.getFirst().reviewId()));
       assertEquals(
-          List.of(otherReview), restarted.transaction(tx -> tx.activeForProvider(otherProvider)));
+          List.of(ratingRow(otherReview)),
+          restarted.transaction(tx -> tx.ratingRows(otherProvider)));
       var empty =
           calculator.calculate(
-              "unrated-provider",
-              restarted.transaction(tx -> tx.activeForProvider("unrated-provider")));
+              "unrated-provider", restarted.transaction(tx -> tx.ratingRows("unrated-provider")));
       assertEquals(new RatingCalculator.Score(0, null), empty.overall());
       check(empty.subcategories().isEmpty());
       // A required relation becoming unavailable must propagate a failed read, not a zero rating.
@@ -430,8 +436,7 @@ final class PostgresReviewPersistenceChecks {
       fail(
           Kind.UNAVAILABLE,
           () ->
-              calculator.calculate(
-                  PROVIDER, restarted.transaction(tx -> tx.activeForProvider(PROVIDER))));
+              calculator.calculate(PROVIDER, restarted.transaction(tx -> tx.ratingRows(PROVIDER))));
     }
   }
 
@@ -725,7 +730,8 @@ final class PostgresReviewPersistenceChecks {
                   new ReviewContent(
                       new ReviewScores(2, 1, null, 3), List.of(FeedbackOption.SERVICE_SLOW), null));
       check(service.get(OWNER, created.reviewId()).equals(updated));
-      check(db.shard.transaction(tx -> tx.activeForProvider(PROVIDER)).equals(List.of(updated)));
+      assertEquals(
+          List.of(ratingRow(updated)), db.shard.transaction(tx -> tx.ratingRows(PROVIDER)));
       // Create another review at the same timestamp: keyset cursor must distinguish UUIDs.
       UUID order2 = UUID.randomUUID();
       db.projection.apply(evidence(order2, 1, ReservationStatus.CONFIRMED));
@@ -745,7 +751,7 @@ final class PostgresReviewPersistenceChecks {
       fail(Kind.CONFLICT, () -> service.create(OWNER, order, CONTENT));
       check(db.count("review_archive") == 1);
       check(db.count("review_feedback") == 1);
-      check(db.shard.transaction(tx -> tx.activeForProvider(PROVIDER)).equals(List.of(second)));
+      assertEquals(List.of(ratingRow(second)), db.shard.transaction(tx -> tx.ratingRows(PROVIDER)));
       check(
           db.scalar(
                   "SELECT count(*) FROM review_archive WHERE snapshot->>'overall' = '2' AND snapshot->'feedback' = '[\"SERVICE_SLOW\"]'::jsonb")
@@ -1192,6 +1198,11 @@ final class PostgresReviewPersistenceChecks {
         indexSource.drop();
       }
     }
+  }
+
+  private static RatingInput.Row ratingRow(Review review) {
+    return new RatingInput.Row(
+        review.reviewId(), review.providerId(), review.scores(), review.feedback());
   }
 
   private record TestSource(String schema) implements DataSource {

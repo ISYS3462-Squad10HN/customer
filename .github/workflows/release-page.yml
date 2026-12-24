@@ -1,0 +1,89 @@
+name: Document the component release page
+
+on:
+  workflow_run:
+    workflows: [Customer Portal service release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: A successful Customer Portal service release run to document
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roomscanner-release-page-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Refuse a manual run from another branch
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::This workflow writes releases with the workflow file of the branch it runs on. Run it on main."
+          exit 1
+  document:
+    name: Document the release page
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'release' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.id == github.event.repository.id)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Find the release tag of that run
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_RUN" =~ ^[0-9]+$ ]]
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN" --jq .head_branch)
+          component=$(node --input-type=module -e 'import { parseReleaseTag } from "./scripts/release/plan.mjs"; console.log(parseReleaseTag(process.argv[1]).component)' "$tag")
+          {
+            printf 'tag=%s\n' "$tag"
+            printf 'component=%s\n' "$component"
+          } >> "$GITHUB_OUTPUT"
+      - name: Download the release record from that run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
+          name: release-${{ steps.run.outputs.component }}
+          path: release-record
+      - name: Add the change list and the published image to the release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+          RELEASE_TAG: ${{ steps.run.outputs.tag }}
+          RELEASE_COMPONENT: ${{ steps.run.outputs.component }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f release-record/component-release.json ]]; then
+            echo "::error::No release-$RELEASE_COMPONENT artifact with component-release.json came from run $RELEASE_RUN. A pre-release builds no image, and an artifact expires 90 days after its run."
+            exit 1
+          fi
+          node scripts/release/notes.mjs document --tag "$RELEASE_TAG" --record release-record/component-release.json --run "$RELEASE_RUN" --with-changes

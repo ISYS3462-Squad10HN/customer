@@ -215,6 +215,29 @@ class LocalRegistrationServiceTest {
   }
 
   @Test
+  void onlyTheCurrentLeaseCanCompleteOrReleaseAnOutboxRow() {
+    mail.failing = true;
+    service.register(form("claim@example.com", "111", "JP"));
+    var shard = stores.shards.get(ShardId.A);
+    var now = clock.instant();
+    var id = shard.pendingMail(1, now).getFirst().messageId();
+    var first = UUID.randomUUID();
+    var next = UUID.randomUUID();
+    assertThat(shard.claimMail(id, first, now)).isTrue();
+    assertThat(shard.claimMail(id, next, now.plusSeconds(119))).isFalse();
+    var later = now.plusSeconds(120);
+    assertThat(shard.claimMail(id, next, later)).isTrue();
+    shard.recordFailedAttempt(id, first);
+    shard.markSent(id, first, later);
+    assertThat(shard.claimMail(id, first, later)).isFalse();
+    shard.recordFailedAttempt(id, next);
+    assertThat(shard.pendingMail(1, later).getFirst().attempts()).isEqualTo(2);
+    assertThat(shard.claimMail(id, first, later)).isTrue();
+    shard.markSent(id, first, later);
+    assertThat(shard.claimMail(id, next, later.plusSeconds(121))).isFalse();
+  }
+
+  @Test
   void aMailOutageLeavesARecoverableAccountAndTheRelayDeliversTheSameLink() {
     mail.failing = true;
     var registered = service.register(form("a@example.com", "111", "JP"));
@@ -416,8 +439,8 @@ class LocalRegistrationServiceTest {
             stores
                 .shardSql(ShardId.A)
                 .sql(
-                    "DELETE FROM one_time_token WHERE customer_id ="
-                        + " (SELECT customer_id FROM outbox WHERE recipient = 'second@example.com')")
+                    "DELETE FROM one_time_token WHERE customer_id = (SELECT customer_id FROM outbox"
+                        + " WHERE recipient = 'second@example.com')")
                 .update();
 
     assertThat(service.retryPendingMail(10)).isOne();
@@ -623,14 +646,15 @@ class LocalRegistrationServiceTest {
 
   record SentMail(String recipient, String token) {}
 
-  static final class RecordingMail implements RegistrationPorts.ActivationMail {
+  static final class RecordingMail implements RegistrationPorts.AccountMail {
     final List<SentMail> sent = Collections.synchronizedList(new ArrayList<>());
     volatile boolean failing;
     volatile boolean throwing;
     volatile Runnable duringSend = () -> {};
 
     @Override
-    public boolean send(String recipient, String activationToken) {
+    public boolean send(
+        RegistrationPorts.MailPurpose purpose, String recipient, String activationToken) {
       if (throwing) {
         throw new IllegalStateException("synthetic mail provider failure");
       }
@@ -734,18 +758,18 @@ class LocalRegistrationServiceTest {
     }
 
     @Override
-    public boolean isDeliverable(UUID messageId, Instant now) {
-      return delegate.isDeliverable(messageId, now);
+    public boolean claimMail(UUID messageId, UUID claim, Instant now) {
+      return delegate.claimMail(messageId, claim, now);
     }
 
     @Override
-    public void markSent(UUID messageId, Instant now) {
-      delegate.markSent(messageId, now);
+    public void markSent(UUID messageId, UUID claim, Instant now) {
+      delegate.markSent(messageId, claim, now);
     }
 
     @Override
-    public void recordFailedAttempt(UUID messageId) {
-      delegate.recordFailedAttempt(messageId);
+    public void recordFailedAttempt(UUID messageId, UUID claim) {
+      delegate.recordFailedAttempt(messageId, claim);
     }
   }
 }

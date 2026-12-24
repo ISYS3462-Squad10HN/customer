@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 import type { Booking } from '../model/booking.types';
 import { TripGroupTabs } from './TripGroupTabs';
 import { TripList } from './TripList';
+import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
 import { finishPageFocus, nextTripsScope, TripsPage } from '../pages/TripsPage';
 import { createBookingService } from '../services/bookingService';
@@ -25,10 +26,10 @@ test('renders all groups as keyboard-operable native buttons', () => {
   const markup = renderToStaticMarkup(
     <TripGroupTabs group="NOT_REVIEWED" onChange={vi.fn()} />,
   );
-  expect(markup).toContain('Pending and Active');
-  expect(markup).toContain('Not Reviewed');
+  expect(markup).toContain('Pending and active');
+  expect(markup).toContain('Not reviewed');
   expect(markup).toContain('Past');
-  expect(markup).toMatch(/aria-pressed="true"[^>]*>Not Reviewed/);
+  expect(markup).toMatch(/aria-pressed="true"[^>]*>Not reviewed/);
 });
 test('shows a rejected booking and pending refund independently', () => {
   const markup = renderToStaticMarkup(
@@ -44,13 +45,33 @@ test('shows a rejected booking and pending refund independently', () => {
   expect(markup.replace(/<[^>]+>/g, '')).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
 });
+test.each([
+  ['REJECTED', 'FAILED', 'Booking not submitted'],
+  ['REJECTED', 'REFUNDED', 'Rejected by provider'],
+  ['REJECTED', 'REFUND_FAILED', 'Rejected by provider'],
+  ['RECONCILING_PAYMENT', 'PROCESSING', 'Checking payment outcome'],
+] as const)('%s with payment %s reads "%s"', (status, paymentStatus, label) => {
+  const booking: Booking = { ...order, status, paymentStatus };
+  for (const view of [
+    <TripList key="list" bookings={[booking]} onOpen={vi.fn()} />,
+    <BookingStates key="details" booking={booking} />,
+  ]) {
+    const markup = renderToStaticMarkup(view);
+    for (const text of [
+      'Booking not submitted',
+      'Rejected by provider',
+      'Checking payment outcome',
+    ])
+      expect(markup.includes(text)).toBe(text === label);
+  }
+});
 test.each(['unauthorized', 'not-found', 'unavailable', 'invalid'] as const)(
   'renders safe %s state',
   (error) => {
     const markup = renderToStaticMarkup(
       <ReadStatus error={error} retry={vi.fn()} />,
     );
-    expect(markup).toContain('role="status"');
+    expect(markup).toContain('role="alert"');
     if (error === 'unauthorized' || error === 'not-found')
       expect(markup).not.toContain('>Retry<');
     else expect(markup).toContain('>Retry<');
@@ -61,7 +82,7 @@ test('initial view distinguishes missing recent integration from an empty respon
   const markup = renderToStaticMarkup(
     <TripsPage service={service} initialBookingId={order.bookingId} />,
   );
-  expect(markup).toContain('My Trips');
+  expect(markup).toContain('My trips');
   expect(markup).toContain('Loading bookings');
   expect(markup).toContain('Checking latest order status');
   expect(markup).toContain('Recent order recovery is not connected yet');

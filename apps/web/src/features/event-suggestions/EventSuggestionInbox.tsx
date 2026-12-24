@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react';
+import { EmptyState } from '../../shared/ui/StateView';
 import './event-suggestions.css';
 
 const providerTypes = {
@@ -107,7 +108,20 @@ export function EventSuggestionInbox({
     >
       <h2 className="rs-stay-title">Event suggestions</h2>
       {suggestions.size === 0 ? (
-        <p className="rs-status">No event suggestions yet.</p>
+        <EmptyState
+          title="No event suggestions yet."
+          action={
+            <a
+              className="rs-button rs-button--primary"
+              href="/search"
+              onClick={(event) => onSearch?.(event, '/search')}
+            >
+              Find a room
+            </a>
+          }
+        >
+          Suggestions appear when an event matches your interests.
+        </EmptyState>
       ) : (
         <ul className="event-suggestions__list">
           {[...suggestions].map(([id, item]) => (

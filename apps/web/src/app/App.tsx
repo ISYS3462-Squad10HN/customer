@@ -1,6 +1,8 @@
+import { WebReleases, webLabel } from './WebReleases';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -23,6 +25,7 @@ import {
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
 import { FooterCoast } from '../shared/ui/FooterCoast';
+import { badgeCount, subscribeBadges } from '../shared/headless/navBadges';
 import { PrivacyPolicy } from './PrivacyPolicy';
 import { TermsOfService } from './TermsOfService';
 import './portal-notice.css';
@@ -256,6 +259,7 @@ function RouteContent({
         <Page href={href} navigate={navigate} requestFocus={requestFocus} />
       </PortalNotice>
     );
+  if (route.id === 'releases') return <WebReleases />;
   if (route.id === 'privacy') return <PrivacyPolicy />;
   if (route.id === 'terms') return <TermsOfService />;
   if (Page)
@@ -357,6 +361,10 @@ function PortalFooter({
         ))}
         <div className="portal-footer__legal">
           <span>© {copyrightYear} RoomScanner</span>
+          <div className="portal-footer__version">
+            <span>{webLabel()}</span>
+            {link('Release history', '/releases')}
+          </div>
           <div className="portal-footer__policy-links">
             {link('Privacy Policy', '/privacy')}
             {link('Terms of Service', '/terms')}
@@ -365,6 +373,49 @@ function PortalFooter({
       </nav>
     </footer>
   );
+}
+
+// Where added stays and favourites land; Favourites live under Events.
+const flyTargets: Partial<Record<string, string>> = {
+  trips: 'trips',
+  events: 'favourites',
+};
+
+function NavBadge({ id }: { id: string }) {
+  const count = useSyncExternalStore(
+    subscribeBadges,
+    () => badgeCount(id),
+    () => 0,
+  );
+  if (!count) return null;
+  // A new key restarts the pop each time the count changes.
+  return (
+    <span key={count} className="portal-nav__badge rs-pop">
+      {count}
+      <span className="rs-visually-hidden"> new</span>
+    </span>
+  );
+}
+
+/** A badge on an earlier link can move the current destination without resizing it. */
+function useNavIndicator(section: string | undefined) {
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const nav = list.current;
+    const current = nav?.querySelector<HTMLElement>('[aria-current]');
+    if (!nav) return;
+    const measure = () => {
+      nav.style.setProperty('--rs-tab-x', `${current?.offsetLeft ?? 0}px`);
+      nav.style.setProperty('--rs-tab-w', `${current?.offsetWidth ?? 0}px`);
+    };
+    measure();
+    if (!current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    nav.querySelectorAll('a').forEach((link) => observer.observe(link));
+    return () => observer.disconnect();
+  }, [section]);
+  return list;
 }
 
 export function PortalLayout({
@@ -383,8 +434,9 @@ export function PortalLayout({
     mainRef?: Ref<HTMLElement>;
   }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
+  const navIndicator = useNavIndicator(route?.section);
   const destinations = (
-    <ul className="portal-nav">
+    <ul className="portal-nav rs-tabs" ref={navIndicator}>
       {primaryNavigation.map((item) => {
         const current = route?.section === item.id;
         return (
@@ -398,13 +450,16 @@ export function PortalLayout({
                     : 'location'
                   : undefined
               }
+              data-fly-target={flyTargets[item.id]}
               onClick={(event) => followPortalLink(event, item.href)}
             >
               {item.label}
+              <NavBadge id={item.id} />
             </a>
           </li>
         );
       })}
+      <li className="rs-tabs__indicator" aria-hidden="true" />
     </ul>
   );
   return (
@@ -473,10 +528,13 @@ export function App({
         ? requestedFocus.current
         : main.current
       )?.focus();
+      // A tall page can already intersect the viewport when opened from the footer.
+      if (route?.id === 'releases')
+        main.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
       previousPath.current = pathname;
     }
     requestedFocus.current = null;
-  }, [pathname, route?.title]);
+  }, [pathname, route?.title, route?.id]);
 
   useEffect(() => {
     if (session.status === 'signed-in' && route?.id === 'signIn') {

@@ -3,14 +3,15 @@ package io.roomscanner.customer.identity.application;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountDirectory;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountRoute;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShards;
-import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationOutcome;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Conflict;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.RegistrationPorts.MailPurpose;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
 import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.PasswordHasher;
@@ -68,7 +69,7 @@ public final class LocalRegistrationService {
   private final AccountShards shards;
   private final PasswordHasher hasher;
   private final SecretSealer sealer;
-  private final ActivationMail mail;
+  private final AccountMail mail;
   private final ActivationTokens tokens;
   private final Supplier<UUID> ids;
   private final Clock clock;
@@ -79,7 +80,7 @@ public final class LocalRegistrationService {
       AccountShards shards,
       PasswordHasher hasher,
       SecretSealer sealer,
-      ActivationMail mail,
+      AccountMail mail,
       ActivationTokens tokens,
       Supplier<UUID> ids,
       Clock clock,
@@ -149,7 +150,8 @@ public final class LocalRegistrationService {
       // conflict on these identifiers commits it after checking the shard.
       LOG.log(Level.WARNING, "Route commit deferred for a new account", ex);
     }
-    return new Registered(customerId, deliver(shard, messageId, valid.email(), token));
+    return new Registered(
+        customerId, deliver(shard, messageId, MailPurpose.ACTIVATION, valid.email(), token));
   }
 
   /**
@@ -212,8 +214,8 @@ public final class LocalRegistrationService {
   }
 
   /**
-   * Delivers queued activation mail whose link still works. Returns how many were delivered. An
-   * expired link is never sent; the customer asks for a new one.
+   * Delivers queued activation and password reset mail whose link still works. Returns how many
+   * were delivered. An expired link is never sent; the customer asks for a new one.
    */
   public int retryPendingMail(int limitPerShard) {
     int delivered = 0;
@@ -221,19 +223,14 @@ public final class LocalRegistrationService {
       try {
         var store = shards.shard(shard);
         for (PendingMail pending : store.pendingMail(limitPerShard, clock.instant())) {
-          // Sending the earlier messages takes time, so this link may have expired or been used,
-          // replaced or sent since the batch was read.
-          if (!store.isDeliverable(pending.messageId(), clock.instant())) {
-            continue;
-          }
           String token = sealer.open(pending.sealedToken());
-          if (deliver(shard, pending.messageId(), pending.recipient(), token)) {
+          if (deliver(shard, pending.messageId(), pending.purpose(), pending.recipient(), token)) {
             delivered++;
           }
         }
       } catch (RuntimeException ex) {
         // One unavailable shard must not stop delivery from the other.
-        LOG.log(Level.WARNING, "Activation mail retry skipped shard " + shard, ex);
+        LOG.log(Level.WARNING, "Account mail retry skipped shard " + shard, ex);
       }
     }
     return delivered;
@@ -299,25 +296,34 @@ public final class LocalRegistrationService {
     return false;
   }
 
-  private boolean deliver(ShardId shard, UUID messageId, String recipient, String token) {
+  private boolean deliver(
+      ShardId shard, UUID messageId, MailPurpose purpose, String recipient, String token) {
     var store = shards.shard(shard);
+    UUID claim = UUID.randomUUID();
     boolean sent;
     try {
-      sent = mail.send(recipient, token);
+      // The immediate registration path competes with scheduled retries on every replica.
+      if (!store.claimMail(messageId, claim, clock.instant())) return false;
+    } catch (RuntimeException unavailable) {
+      LOG.warning("Could not claim account mail. Leaving it pending.");
+      return false;
+    }
+    try {
+      sent = mail.send(purpose, recipient, token);
     } catch (RuntimeException ex) {
-      LOG.log(Level.WARNING, "Activation mail delivery failed; it stays pending", ex);
+      LOG.log(Level.WARNING, "Account mail delivery failed; it stays pending", ex);
       sent = false;
     }
     try {
       if (sent) {
-        store.markSent(messageId, clock.instant());
+        store.markSent(messageId, claim, clock.instant());
       } else {
-        store.recordFailedAttempt(messageId);
+        store.recordFailedAttempt(messageId, claim);
       }
     } catch (RuntimeException ex) {
       // The mail stays pending, so the relay may resend the same link. That is harmless: the
-      // token is identical and activation is idempotent.
-      LOG.log(Level.WARNING, "Could not record the activation mail outcome", ex);
+      // token is identical and works once.
+      LOG.log(Level.WARNING, "Could not record the account mail outcome", ex);
     }
     return sent;
   }

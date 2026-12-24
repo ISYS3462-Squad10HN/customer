@@ -2,10 +2,13 @@ package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.Snapshot;
+import io.roomscanner.customer.commerce.application.CommerceStore;
+import io.roomscanner.customer.commerce.application.DeclineReason;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Currency;
 import java.util.List;
@@ -15,8 +18,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("commerce-demo")
-public class CommerceRepository {
+@Profile("commerce")
+public class CommerceRepository implements CommerceStore {
   private final JdbcTemplate jdbc;
 
   public CommerceRepository(JdbcTemplate jdbc) {
@@ -93,6 +96,7 @@ public class CommerceRepository {
               var until = row.getTimestamp("membership_valid_until");
               return new Snapshot(
                   new AcceptedQuote(customerId, handle, stay(row), terms),
+                  row.getObject("order_id", UUID.class),
                   row.getObject("intent_id", UUID.class),
                   row.getObject("current_handle", UUID.class),
                   row.getObject("booking_id", UUID.class),
@@ -130,8 +134,8 @@ public class CommerceRepository {
         """
       insert into commerce_quote(id,intent_id,customer_id,provider_id,room_id,city_code,
         check_in,check_out,room_quantity,adults,children,owner_quote_id,provider_name,room_name,premium,
-        membership_valid_until,discount_id,repriced,currency,amount_minor,discount_amount_minor,expires_at)
-      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        membership_valid_until,discount_id,repriced,currency,amount_minor,discount_amount_minor,expires_at,order_id)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       """,
         quote.handle(),
         snapshot.intentId(),
@@ -154,7 +158,8 @@ public class CommerceRepository {
         price.currency().getCurrencyCode(),
         price.amountMinor(),
         price.discountAmountMinor(),
-        Timestamp.from(terms.expiresAt()));
+        Timestamp.from(terms.expiresAt()),
+        snapshot.orderId());
   }
 
   public void claim(Snapshot snapshot, UUID bookingId, UUID paymentId) {
@@ -185,9 +190,43 @@ public class CommerceRepository {
         "update commerce_intent set booking_id=? where id=?", bookingId, snapshot.intentId());
   }
 
+  /**
+   * A crash before the send claim leaves no reusable payment token. Never expire a sent attempt.
+   */
+  public void expireUnsent(Instant now) {
+    jdbc.update(
+        """
+        with expired as (
+          update commerce_payment p set status='FAILED', expired_unsent=true
+          from commerce_booking b join commerce_quote q on q.id=b.quote_id
+          where p.booking_id=b.id and p.id=b.payment_id and b.status='RECONCILING_PAYMENT'
+            and p.status='PROCESSING' and p.capture_started_at is null and p.provider_reference is null
+            and not p.reconciliation_capture_seen and q.expires_at<=?
+          returning p.booking_id
+        )
+        update commerce_booking set status='REJECTED'
+        where id in (select booking_id from expired) and status='RECONCILING_PAYMENT'
+        """,
+        Timestamp.from(now));
+  }
+
+  public DeclineReason declineReason(UUID paymentId) {
+    String reason =
+        jdbc.queryForObject(
+            "select decline_reason from commerce_payment where id=?", String.class, paymentId);
+    return reason == null ? null : DeclineReason.valueOf(reason);
+  }
+
+  public boolean expiredUnsent(UUID paymentId) {
+    return jdbc.queryForObject(
+        "select expired_unsent from commerce_payment where id=?", Boolean.class, paymentId);
+  }
+
   private static final String BOOKINGS =
       """
-    select b.*,p.status as payment_status,q.provider_name from commerce_booking b
+    select b.*,p.status as payment_status,q.provider_name,
+      exists(select 1 from commerce_owner_reference r where r.id=b.provider_booking_id) as local_reference
+    from commerce_booking b
     join commerce_quote q on q.id=b.quote_id and q.customer_id=b.customer_id
     join commerce_payment p on b.payment_id=p.id and b.customer_id=p.customer_id
     where b.customer_id=?
@@ -241,7 +280,9 @@ public class CommerceRepository {
     return new Booking(
         row.getObject("id", UUID.class),
         row.getObject("payment_id", UUID.class),
-        row.getObject("provider_booking_id", UUID.class),
+        // The browser contract allows a UUID only. A stand-in for other text would mislead
+        // reception.
+        row.getBoolean("local_reference") ? null : row.getObject("provider_booking_id", UUID.class),
         stay.providerId(),
         stay.roomId(),
         row.getString("provider_name"),
@@ -259,27 +300,4 @@ public class CommerceRepository {
         "CONFIRMED".equals(status) ? stay.checkInDate() : null,
         row.getObject("review_id", UUID.class));
   }
-
-  public record Booking(
-      UUID bookingId,
-      UUID paymentId,
-      UUID providerBookingId,
-      UUID providerId,
-      UUID roomId,
-      @com.fasterxml.jackson.annotation.JsonInclude(
-              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-          String providerName,
-      String roomName,
-      LocalDate checkInDate,
-      LocalDate checkOutDate,
-      int roomQuantity,
-      int adults,
-      int children,
-      String status,
-      String paymentStatus,
-      String currency,
-      long amountMinor,
-      long discountAmountMinor,
-      LocalDate reviewEligibleFrom,
-      UUID reviewId) {}
 }

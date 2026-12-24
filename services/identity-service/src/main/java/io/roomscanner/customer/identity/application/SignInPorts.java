@@ -87,6 +87,9 @@ public final class SignInPorts {
      * locks the account while the password is being verified is therefore never missed.
      */
     Optional<Duration> confirmSuccess(UUID customerId, Instant now);
+
+    /** Removes the lock and the failure count after the owner has reset the password. */
+    void clear(UUID customerId);
   }
 
   /** Identity carried by an access token (CP-LOGIN-M01). */

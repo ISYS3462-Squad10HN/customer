@@ -6,9 +6,13 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
+import { useOnline } from '../../shared/headless/useOnline';
+import { LoadingState, OfflineState } from '../../shared/ui/StateView';
 import { followPortalLink } from '../../app/navigation';
 import { AuthSwitch } from '../registration/RegisterPage';
 import '../registration/registration.css';
+import './sign-in.css';
+import { passwordResetEnabled } from '../password-reset/availability';
 import { portalSession } from './session';
 import { acrossTabs } from './sessionKeeper';
 import { GoogleSignIn } from '../sso/GoogleSignIn';
@@ -51,15 +55,23 @@ function Field({ name, label, errors, after, ...input }: FieldProps) {
   const error = errors[name];
   return (
     <div className="registration__field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        {...input}
-        className="rs-field"
-        id={id}
-        name={name}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? id + '-error' : undefined}
-      />
+      <div className="rs-float auth__float">
+        <input
+          {...input}
+          className="rs-field"
+          placeholder=" "
+          id={id}
+          name={name}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? id + '-error' : undefined}
+        />
+        <label htmlFor={id}>{label}</label>
+        {name !== 'password' && !error && (
+          <span className="rs-tick" aria-hidden="true">
+            ✓
+          </span>
+        )}
+      </div>
       {error && (
         <p className="registration__error" id={id + '-error'}>
           {error}
@@ -111,6 +123,8 @@ export function SignInForm({
   const [method, setMethod] = useState<SignInMethod>(defaultMethod);
   const form = useRef<HTMLFormElement>(null);
   const submitting = state.status === 'submitting';
+  const online = useOnline();
+  const offlineNotice = useId();
   const errors = state.status === 'editing' ? state.errors : {};
   const message = state.status === 'editing' ? state.message : undefined;
 
@@ -135,7 +149,7 @@ export function SignInForm({
         aria-busy={submitting}
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit(event.currentTarget);
+          if (online && !submitting) onSubmit(event.currentTarget);
         }}
       >
         <MethodChoice method={method} onChange={setMethod} />
@@ -155,7 +169,7 @@ export function SignInForm({
               label="Country code"
               type="tel"
               autoComplete="tel-country-code"
-              placeholder="+84"
+              pattern="\+[1-9][0-9]{0,3}"
               required
               errors={errors}
             />
@@ -164,6 +178,7 @@ export function SignInForm({
               label="Phone number"
               type="tel"
               autoComplete="tel-national"
+              pattern="\s*(?:[0-9]\s*){1,12}"
               required
               errors={errors}
             />
@@ -177,9 +192,11 @@ export function SignInForm({
           required
           errors={errors}
           after={
-            <PortalAnchor href="/forgot-password" className="auth__link">
-              Forgot your password?
-            </PortalAnchor>
+            passwordResetEnabled() && (
+              <PortalAnchor href="/forgot-password" className="auth__link">
+                Forgot your password?
+              </PortalAnchor>
+            )
           }
         />
         {message && (
@@ -187,16 +204,22 @@ export function SignInForm({
             {message}
           </p>
         )}
+        {!online && (
+          <div id={offlineNotice}>
+            <OfflineState>
+              Reconnect to sign in. Your entries stay here.
+            </OfflineState>
+          </div>
+        )}
         <button
           className="rs-button rs-button--primary"
           type="submit"
-          aria-disabled={submitting}
+          aria-disabled={submitting || !online}
+          aria-describedby={!online ? offlineNotice : undefined}
         >
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
-        <p className="registration__live" role="status">
-          {submitting ? 'Signing you in.' : ''}
-        </p>
+        {submitting && <LoadingState label="Signing you in." rows={1} />}
       </form>
       {sso}
       <AuthSwitch>
@@ -227,7 +250,12 @@ export function SignInView({
     return (
       <section className="portal-page rs-stay auth registration-result">
         <h1>Signed in</h1>
-        <p role="status">Taking you to your page…</p>
+        <p role="status">
+          <span className="rs-pulse auth__success" aria-hidden="true">
+            ✓
+          </span>{' '}
+          Taking you to your page…
+        </p>
       </section>
     );
   }

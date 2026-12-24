@@ -2,7 +2,8 @@ import { useId, useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Ref } from 'react';
 import {
-  localCities,
+  countryChoices,
+  searchableCities,
   countryName,
   destinationLabel,
   marketFor,
@@ -12,7 +13,10 @@ import {
 import type { Destination } from './destinations';
 import './destinationPicker.css';
 
-export type DestinationShortcut = { browse: (market: Destination) => void };
+export type DestinationShortcut = {
+  browse: (market: Destination) => void;
+  focus: () => void;
+};
 
 export function DestinationPicker({
   initialCode,
@@ -37,7 +41,7 @@ export function DestinationPicker({
   const browsing = !!selected || !value;
   const inCountry =
     open && country && browsing
-      ? localCities.filter((m) => m.country === country)
+      ? searchableCities.filter((m) => m.country === country)
       : [];
   const regions = [...new Set(inCountry.map((m) => m.region))].sort();
   const results = !open
@@ -70,6 +74,7 @@ export function DestinationPicker({
     input.current?.setCustomValidity('');
   }
   useImperativeHandle(shortcut, () => ({
+    focus: () => input.current?.focus(),
     browse(market) {
       // Commit the selected code before native validation reads the form.
       flushSync(() => choose(market));
@@ -180,7 +185,7 @@ export function DestinationPicker({
         {browsing && (
           <div className="place-tools">
             <div>
-              {['', 'JP', 'KR'].map((c) => (
+              {['', ...countryChoices].map((c) => (
                 <button
                   type="button"
                   key={c}

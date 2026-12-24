@@ -14,6 +14,25 @@
 | Ratings | [Part 5 merged as Proposed](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/19) · [Earlier local examples #36](https://github.com/ISYS3462-Squad10HN/api-contract/pull/36) | Hùng verifies the four PMS operations, independently of local PP statistics and the separate public feed agreed in API #41. |
 | Evidence and rollout | [Contract inventory](https://github.com/ISYS3462-Squad10HN/customer/issues/202) · [joint test](https://github.com/ISYS3462-Squad10HN/customer/issues/81) | Preserve M1. Record merged revision, deployed digest, environment, anonymized correlation, expected and actual response, independent reviewer and exceptions per path. |
 
+## Offline checks for partner changes
+
+The required Java jobs run these tests when the corresponding service or its test resources change. Both tests check the exported JSON against a SHA-256 pin, allowing Windows line endings. They read no credentials and make no network calls.
+
+| Exchange | Fixture and test | What passes |
+|---|---|---|
+| Local PP ratings | [Provider examples](../../services/review-service/src/test/resources/provider-ratings.json) from [AsyncAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/c00d75cceb22726cd63342dfa939ef5b5a34ce52/API%20contracts/customer-provider.asyncapi.yaml) | `ProviderContractTest` sends the two-provider request through the Kafka adapter with a stubbed statistics service. It compares the key, topic, correlation and full success and failure payloads. A scalar ID list must fail validation. |
+| PMS cities, proposed | [City examples](../../services/discovery-service/src/test/resources/pms-cities.json) from [Part 1 §6](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bba79e5560a10367069068782602bcc52c8e6fba/technical-documents/pms-contract/01-search-operations.md) | `CityListContractTest` preserves the pinned Squad 9 example and derives a Squad 10 request and reply with Bangkok and Hanoi as Squad 9 markets, ordered by country code and then city name. It checks the shared ownership map, rejects local markets, mismatched country and correlation, and wrong types, and checks a synthetic retryable error from §11. The codec has no broker connection. |
+
+Run both from the repository root with Java 25:
+
+```sh
+mvn -pl services/discovery-service,services/review-service test -Dtest=ProviderContractTest,CityListContractTest
+```
+
+For a coordinated update, record the agreed interface revision and affected readers in [#98](https://github.com/ISYS3462-Squad10HN/customer/issues/98). Compare the schema and examples with the previous pin. Update the full commit and blob IDs in the [maintainer exporter](../../verification/export-partner-examples.py). With Python, PyYAML and authenticated GitHub CLI access to both sources, run `python verification/export-partner-examples.py`. Inspect the fixture diff before updating the test checksums. Submit the fixtures, reader changes, tests and references together for independent review. Reverting that change restores the earlier pins.
+
+These checks cover the examples above. They cannot detect unadopted upstream changes. Other PMS operations, actual partner listeners, routing and replay still need separate evidence under [#81](https://github.com/ISYS3462-Squad10HN/customer/issues/81).
+
 ## Shared ratings
 
 [PMS Part 5](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/286f7af9/technical-documents/pms-contract/05-rating-operations.md) has Team 19 approval on c88cf4a. The upstream merge still calls it Proposed. Hùng coordinates the other teams’ confirmations, wire tests and reader readiness. PMS-API-17 and 18 serve source summaries and reviews. CP requests partner summaries and reviews through 19 and 20. The PP summary operation remains PMS-API-16. Keep these apart from local PP statistics and the public reviews pair.

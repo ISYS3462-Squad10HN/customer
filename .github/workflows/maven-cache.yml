@@ -53,16 +53,23 @@ jobs:
           # Rerun the seed when the recipe changes; GitHub cache keys are immutable.
           key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd', '.github/workflows/maven-cache.yml') }}
           restore-keys: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
-      - name: Prefetch dependencies and build plugins without running tests
+      - name: Prefetch dependencies and build plugins
         if: steps.seed.outputs.cache-hit != 'true'
         run: mvn --batch-mode --no-transfer-progress -Pengineering-format org.apache.maven.plugins:maven-dependency-plugin:go-offline
 
       - name: Warm the formatter Spotless resolves at runtime
         if: steps.seed.outputs.cache-hit != 'true'
         run: mvn --batch-mode --no-transfer-progress -Pengineering-format spotless:check
-      - name: Verify the formatter works from the seed without Maven Central
+      - name: Warm the SBOM plugin that Java CI runs from the command line
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mvn --batch-mode --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+      - name: Warm the test provider Surefire resolves only when tests run
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mvn --batch-mode --no-transfer-progress -pl infra/service-registry -am verify
+      - name: Verify tests and the formatter work from the seed without Maven Central
         if: steps.seed.outputs.cache-hit != 'true'
         run: |
           # Force a fresh format check rather than accepting an incremental index.
           find services infra -type f -path '*/target/spotless-index' -delete
           mvn --batch-mode --no-transfer-progress --offline -Pengineering-format spotless:check
+          mvn --batch-mode --no-transfer-progress --offline -pl infra/service-registry -am clean verify

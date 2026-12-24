@@ -42,7 +42,9 @@ class DiscoveryServiceApplicationTest {
   void searchWithoutAnInstalledCatalogueFailsInsteadOfServingFixtureData() throws Exception {
     var response = get("/providers/search?city=Tokyo&country=JP&cityCode=JP-TYO");
     assertThat(response.statusCode()).isEqualTo(503);
-    assertThat(response.body()).contains("\"code\":\"SEARCH_UNAVAILABLE\"");
+    assertThat(response.body())
+        .contains("SEARCH_UNAVAILABLE", "catalogue", "NOT_CONNECTED", "traceId");
+    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
   }
 
   @Test
@@ -51,7 +53,7 @@ class DiscoveryServiceApplicationTest {
     String detail = list + "/01a1f640-bc00-7cf6-bcad-121d5cd73072";
     var search = get("/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN");
     assertThat(search.statusCode()).isEqualTo(503);
-    assertThat(search.body()).contains("SEARCH_UNAVAILABLE");
+    assertThat(search.body()).contains("SEARCH_UNAVAILABLE", "catalogue", "NOT_CONNECTED");
     for (String path : java.util.List.of(list, detail)) {
       var response = get(path + "?cityCode=VN-HAN");
       assertThat(response.statusCode()).isEqualTo(503);

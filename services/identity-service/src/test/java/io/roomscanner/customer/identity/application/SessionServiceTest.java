@@ -93,7 +93,7 @@ class SessionServiceTest {
             stores.shards::get,
             raw -> "h:" + raw,
             new AesGcmSecretSealer(new byte[32], random),
-            (recipient, token) -> activationTokens.add(token),
+            (purpose, recipient, token) -> activationTokens.add(token),
             new ActivationTokens(random),
             UUID::randomUUID,
             clock,
@@ -116,7 +116,7 @@ class SessionServiceTest {
   }
 
   SignedIn open() {
-    return sessions.open(ShardId.A, identity, clock.instant());
+    return sessions.open(ShardId.A, identity, "h:Synthetic1!", clock.instant());
   }
 
   /** The check the gateway must make on a protected route. */

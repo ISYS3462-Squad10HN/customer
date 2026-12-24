@@ -15,7 +15,8 @@ public record Review(
     List<FeedbackOption> feedback,
     String comment,
     Instant createdAt,
-    Instant updatedAt) {
+    Instant updatedAt)
+    implements RatingInput {
 
   public Review {
     Objects.requireNonNull(reviewId, "reviewId");

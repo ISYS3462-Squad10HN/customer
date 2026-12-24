@@ -269,6 +269,7 @@ test('paging keeps its control during loading and reaches the new row after term
   const retry = vi.fn();
   const state = {
     items: [order],
+    partial: false,
     error: undefined,
     loading: false,
     loadingMore: false,

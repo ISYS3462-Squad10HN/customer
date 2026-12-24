@@ -12,7 +12,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Full, owner-authorized demo settlements. Refund and transfer reversal are separate actions. */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class SettlementService {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
@@ -93,6 +93,43 @@ public class SettlementService {
       """,
             UUID.class);
     work.forEach(this::execute);
+  }
+
+  /**
+   * A lost acknowledgement never authorizes a second refund. Each pass checks at most 50 refunds,
+   * least recently checked first, so a large backlog is worked through in turn.
+   */
+  @Scheduled(fixedDelay = 30000)
+  public void reconcileRefunds() {
+    var pending =
+        jdbc.queryForList(
+            """
+        with due as (
+          select a.action_id from commerce_settlement a
+          join commerce_payment p on p.id=a.payment_id
+          where a.operation='REFUND' and a.status='PENDING' and p.processor_account=?
+          order by a.checked_at nulls first, a.action_id limit 50
+          for update of a skip locked
+        )
+        update commerce_settlement a set checked_at=? from due
+        where a.action_id=due.action_id and a.operation='REFUND'
+        returning a.action_id,a.original_reference
+        """,
+            processor.account(),
+            Timestamp.from(clock.instant()));
+    for (var command : pending) {
+      var action = (UUID) command.get("action_id");
+      try {
+        processor
+            .lookupRefund(action, (String) command.get("original_reference"))
+            .filter(result -> !"PENDING".equals(result.status()))
+            .ifPresent(result -> resolve(action, "REFUND", result));
+      } catch (IllegalStateException | CommerceError unresolved) {
+        // One unavailable or mismatched result must not block other refunds.
+        System.getLogger(SettlementService.class.getName())
+            .log(System.Logger.Level.WARNING, "Refund verification pending for action {0}", action);
+      }
+    }
   }
 
   /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
@@ -222,8 +259,10 @@ public class SettlementService {
     String json =
         jdbc.queryForObject(
             """
-      select jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'bookingId',b.provider_booking_id,
-        'paymentActionId',a.action_id,'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
+      select jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,
+        'bookingId',coalesce((select r.reference from commerce_owner_reference r where r.id=b.provider_booking_id),b.provider_booking_id::text),
+        'paymentActionId',coalesce((select r.reference from commerce_owner_reference r where r.id=a.action_id),a.action_id::text),
+        'action',a.operation,'amountMinor',p.amount_minor,'currency',p.currency,
         'settlementRevision',a.revision)
         ||jsonb_build_object(case when a.operation='REFUND' then 'customerRefund' else 'releaseResult' end,
           jsonb_strip_nulls(jsonb_build_object('status',case when a.status='READY' then 'PENDING' else a.status end,
@@ -234,6 +273,7 @@ public class SettlementService {
             when v.status in ('SUCCEEDED','FAILED') then v.status else 'PENDING' end,
             'providerReference',v.result_reference))) else '{}'::jsonb end
        from commerce_payment p join commerce_booking b on b.id=p.booking_id
+       join commerce_quote q on q.id=b.quote_id
        join commerce_settlement a on a.payment_id=p.id
        left join commerce_settlement t on t.payment_id=p.id and t.operation='RELEASE'
        left join commerce_settlement v on v.payment_id=p.id and v.operation='REVERSAL'

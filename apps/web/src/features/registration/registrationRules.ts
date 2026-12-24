@@ -75,6 +75,22 @@ export function emailError(email: string) {
     : undefined;
 }
 
+/** CP-REG-M01, for registration and password reset. */
+export function newPasswordErrors(password: string, repeatPassword: string) {
+  const errors: Pick<FieldErrors, 'password' | 'repeatPassword'> = {};
+  if (
+    password.length > 128 ||
+    !/^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/.test(password)
+  ) {
+    errors.password =
+      'Use 8 to 128 characters with an uppercase letter, a number and a special character.';
+  }
+  if (!repeatPassword || repeatPassword !== password) {
+    errors.repeatPassword = 'Enter the same password again.';
+  }
+  return errors;
+}
+
 /**
  * Phone, residence, birthday and passport: the fields an SSO registration adds as well
  * (CP-REG-U02).
@@ -118,16 +134,9 @@ export function validateRegistration(
   const errors: FieldErrors = {};
   const email = emailError(input.email);
   if (email) errors.email = email;
-  Object.assign(errors, validateProfile(input, today));
-  if (
-    input.password.length > 128 ||
-    !/^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/.test(input.password)
-  ) {
-    errors.password =
-      'Use 8 to 128 characters with an uppercase letter, a number and a special character.';
-  }
-  if (!input.repeatPassword || input.repeatPassword !== input.password) {
-    errors.repeatPassword = 'Enter the same password again.';
-  }
-  return errors;
+  return {
+    ...errors,
+    ...validateProfile(input, today),
+    ...newPasswordErrors(input.password, input.repeatPassword),
+  };
 }

@@ -27,6 +27,12 @@ type RouteDefinition = {
 
 const routes = [
   {
+    id: 'releases',
+    path: '/releases',
+    title: 'Release history',
+    access: 'public',
+  },
+  {
     id: 'privacy',
     path: '/privacy',
     title: 'Privacy Policy',
@@ -76,7 +82,7 @@ const routes = [
   {
     id: 'trips',
     path: '/trips',
-    title: 'My Trips',
+    title: 'My trips',
     section: 'trips',
     access: 'account',
   },

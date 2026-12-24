@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce.application;
 import io.roomscanner.customer.commerce.CommerceError;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
@@ -10,11 +11,12 @@ import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingPaymentService {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
@@ -35,6 +37,13 @@ public class BookingPaymentService {
     this.clock = clock;
   }
 
+  boolean cardInputAvailable(String publishableKey) {
+    return processor instanceof DemoPaymentProcessor card
+        && card.acceptsCardTokens()
+        && publishableKey != null
+        && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
+  }
+
   private record Amount(String currency, long minor) {}
 
   /** Commit the send claim first. A lost response can be reconciled, never resubmitted. */
@@ -43,7 +52,7 @@ public class BookingPaymentService {
     var claim =
         jdbc.query(
             """
-      update commerce_payment set capture_started_at=?, processor_account=?
+      update commerce_payment set capture_started_at=?, processor_account=?, card_attempts=?
       where id=? and purpose='BOOKING' and status='PROCESSING' and capture_started_at is null
         and not reconciliation_capture_seen
         and exists (select 1 from commerce_booking b join commerce_quote q on q.id=b.quote_id
@@ -54,6 +63,7 @@ public class BookingPaymentService {
             (r, n) -> new Amount(r.getString(1), r.getLong(2)),
             sentAt,
             processor.account(),
+            token.startsWith("ctoken_") ? 1 : 0,
             paymentId,
             sentAt);
     if (claim.isEmpty()) return;
@@ -61,18 +71,64 @@ public class BookingPaymentService {
     PaymentPort.Result result;
     try {
       result = processor.capture(paymentId, token, amount.currency(), amount.minor());
+    } catch (PaymentPort.NotCharged refused) {
+      result =
+          new PaymentPort.Result(
+              "DECLINED", null, processor.account(), amount.currency(), amount.minor());
     } catch (RuntimeException unavailable) {
       // The external operation may have succeeded. Keep the persisted attempt processing.
       return;
     }
+    // A reply with no evidence must not overwrite a reference already recovered by lookup.
+    if (result != null && "PENDING".equals(result.status()) && result.reference() == null) return;
     confirm(paymentId, result);
-    if (isDecline(result)
-        && "FAILED"
-            .equals(
-                jdbc.queryForObject(
-                    "select status from commerce_payment where id=?", String.class, paymentId))) {
-      throw new CommerceError(
-          402, "PAYMENT_DECLINED", "The payment was declined. Check the payment method.");
+    if (isDecline(result)) {
+      // Reconciliation can commit a terminal outcome while the capture call is in flight.
+      var saved =
+          jdbc.queryForMap(
+              "select status, decline_reason from commerce_payment where id=?", paymentId);
+      if ("FAILED".equals(saved.get("status"))) {
+        var reason = (String) saved.get("decline_reason");
+        throw DeclineReason.declined(reason == null ? null : DeclineReason.valueOf(reason));
+      }
+    }
+  }
+
+  private record Attempt(UUID id, String reference) {}
+
+  /** Claim the oldest due checks atomically. No processor call runs under a row lock. */
+  @Scheduled(fixedDelay = 30000)
+  public void reconcileStale() {
+    var now = clock.instant();
+    var attempts =
+        jdbc.query(
+            """
+        with due as (
+          select id from commerce_payment
+          where ((purpose='BOOKING' and status='PROCESSING')
+              or (purpose='PREMIUM' and status='REQUIRES_ACTION' and not reconciliation_capture_seen))
+            and capture_started_at is not null
+            and reconciliation_capture_at is null and coalesce(reconcile_checked_at,capture_started_at)<=?
+          order by coalesce(reconcile_checked_at,capture_started_at),id limit 50 for update skip locked
+        )
+        update commerce_payment p set reconcile_checked_at=? from due
+        where p.id=due.id returning p.id,p.provider_reference
+        """,
+            (row, n) -> new Attempt(row.getObject(1, UUID.class), row.getString(2)),
+            Timestamp.from(now.minusSeconds(60)),
+            Timestamp.from(now));
+    for (var attempt : attempts) {
+      try {
+        processor
+            .lookup(attempt.id(), attempt.reference())
+            .ifPresent(result -> confirm(attempt.id(), result));
+      } catch (RuntimeException unresolved) {
+        // A failed lookup or mismatched result cannot establish a decline or permit a new charge.
+        System.getLogger(BookingPaymentService.class.getName())
+            .log(
+                System.Logger.Level.WARNING,
+                "Capture lookup unresolved; keeping the original attempt");
+      }
     }
   }
 
@@ -81,14 +137,40 @@ public class BookingPaymentService {
   }
 
   public void confirm(UUID paymentId, PaymentPort.Result result) {
+    recordResult(paymentId, result, false);
+  }
+
+  public void confirmSignedWebhook(UUID paymentId, PaymentPort.Result result) {
+    recordResult(paymentId, result, true);
+  }
+
+  private void recordResult(UUID paymentId, PaymentPort.Result result, boolean signedWebhook) {
     try {
-      tx.executeWithoutResult(ignored -> apply(paymentId, result));
+      tx.executeWithoutResult(ignored -> apply(paymentId, result, signedWebhook));
     } catch (DuplicateKeyException duplicate) {
       throw mismatch();
     }
   }
 
-  private void apply(UUID paymentId, PaymentPort.Result result) {
+  private Instant quoteExpiry(UUID bookingId, UUID paymentId) {
+    var expiresAt =
+        jdbc.queryForObject(
+            """
+        select q.expires_at from commerce_booking b join commerce_quote q on q.id=b.quote_id
+        where b.id=? and b.payment_id=?
+        """,
+            Timestamp.class,
+            bookingId,
+            paymentId);
+    if (expiresAt == null) throw mismatch();
+    return expiresAt.toInstant();
+  }
+
+  public boolean quoteExpired(UUID bookingId, UUID paymentId) {
+    return bookingId != null && !clock.instant().isBefore(quoteExpiry(bookingId, paymentId));
+  }
+
+  private void apply(UUID paymentId, PaymentPort.Result result, boolean signedWebhook) {
     var rows = jdbc.queryForList("select * from commerce_payment where id=? for update", paymentId);
     if (rows.isEmpty()) throw missing();
     var row = rows.getFirst();
@@ -110,9 +192,10 @@ public class BookingPaymentService {
     }
     if (isDecline(result)) {
       jdbc.update(
-          "update commerce_payment set status='FAILED',provider_reference=?,processor_account=? where id=?",
+          "update commerce_payment set status='FAILED',provider_reference=?,processor_account=?,decline_reason=? where id=?",
           result.reference(),
           result.account(),
+          result.declineReason() == null ? null : result.declineReason().name(),
           paymentId);
       if (bookingId != null)
         jdbc.update("update commerce_booking set status='REJECTED' where id=?", bookingId);
@@ -129,19 +212,36 @@ public class BookingPaymentService {
     if (!"SUCCESS".equals(result.status())
         || result.reference() == null
         || result.reference().isBlank()) throw mismatch();
+    if (bookingId == null && !signedWebhook) {
+      // Hold the original attempt for the signed event, even if a later lookup is stale.
+      jdbc.update(
+          """
+          update commerce_payment set processor_account=?, provider_reference=?,
+            capture_started_at=coalesce(capture_started_at, now()), reconciliation_capture_seen=true
+          where id=?
+          """,
+          result.account(),
+          result.reference(),
+          paymentId);
+      return;
+    }
     var capturedAt = result.capturedAt();
+    if (bookingId == null && (capturedAt == null || capturedAt.isAfter(clock.instant()))) {
+      // Roll back the webhook inbox claim so the same event can be retried with evidence.
+      throw new CommerceError(503, "SERVICE_UNAVAILABLE", "Premium payment time is unverified.");
+    }
     if (bookingId != null) {
-      var expiresAt =
-          jdbc.queryForObject(
-              """
-              select q.expires_at from commerce_booking b join commerce_quote q on q.id=b.quote_id
-              where b.id=? and b.payment_id=?
-              """,
-              Timestamp.class,
-              bookingId,
-              paymentId);
-      if (expiresAt == null) throw mismatch();
-      if (capturedAt == null || !capturedAt.isBefore(expiresAt.toInstant())) {
+      var expiresAt = quoteExpiry(bookingId, paymentId);
+      // A whole-second processor timestamp cannot prove capture before a fractional cutoff in that
+      // second.
+      boolean onTime =
+          capturedAt != null
+              && capturedAt.isBefore(expiresAt)
+              && (capturedAt.getNano() != 0
+                  || capturedAt.getEpochSecond() < expiresAt.getEpochSecond());
+      // A time that has not happened yet proves nothing. Keep looking the same attempt up.
+      boolean unverified = capturedAt == null || capturedAt.isAfter(clock.instant());
+      if (unverified || !onTime) {
         // Retain evidence without requesting a reservation, a new charge or a refund.
         jdbc.update(
             """
@@ -151,16 +251,15 @@ public class BookingPaymentService {
             """,
             result.account(),
             result.reference(),
-            capturedAt == null ? null : Timestamp.from(capturedAt),
+            unverified ? null : Timestamp.from(capturedAt),
             paymentId);
         return;
       }
       if (row.get("reconciliation_capture_at") != null) throw mismatch();
     }
-    var now = capturedAt == null ? clock.instant() : capturedAt;
     var until =
         bookingId == null
-            ? Timestamp.from(now.atZone(ZoneOffset.UTC).plusYears(1).toInstant())
+            ? Timestamp.from(capturedAt.atZone(ZoneOffset.UTC).plusYears(1).toInstant())
             : null;
     jdbc.update(
         """
@@ -169,7 +268,7 @@ public class BookingPaymentService {
        """,
         result.account(),
         result.reference(),
-        Timestamp.from(now),
+        Timestamp.from(capturedAt),
         until,
         paymentId);
     if (bookingId == null) {
@@ -196,7 +295,7 @@ public class BookingPaymentService {
     String payload =
         jdbc.queryForObject(
             """
-      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'customerId',b.customer_id,
+      select jsonb_strip_nulls(jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,'customerId',b.customer_id,
         'quoteId',q.owner_quote_id,'providerId',b.provider_id,'roomId',b.room_id,
         'checkInDate',b.check_in,'checkOutDate',b.check_out,'roomQuantity',b.room_quantity,
         'adults',b.adults,'children',b.children,'membershipTier',case when q.premium then 'PREMIUM' else 'STANDARD' end,
@@ -218,6 +317,7 @@ public class BookingPaymentService {
       select id as "paymentId", purpose, booking_id as "bookingId",status,currency,amount_minor as "amountMinor",
         case when refunded_at is null then 0 else amount_minor end as "refundedAmountMinor",
         case when purpose='PREMIUM' then 100 end as "amountUsd",
+        case when purpose='PREMIUM' then status='REQUIRES_ACTION' and capture_started_at is not null end as "cardAttemptPending",
         captured_at as "capturedAt",released_at as "releasedAt",refunded_at as "refundedAt",
         (select state from commerce_demo_processor d where d.id=commerce_payment.id
           and d.operation='AUTHORIZE') as "demoAuthorization"

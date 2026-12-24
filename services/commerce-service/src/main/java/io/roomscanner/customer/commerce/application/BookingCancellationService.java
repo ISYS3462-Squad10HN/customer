@@ -1,7 +1,6 @@
 package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -10,20 +9,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingCancellationService {
   private static final Set<String> CANCELLABLE =
       Set.of("RECONCILING_DISPATCH", "AWAITING_PROVIDER", "PENDING_APPROVAL", "CONFIRMED");
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
-  private final CommerceRepository repository;
+  private final CommerceStore repository;
   private final CommerceOutbox outbox;
 
   public BookingCancellationService(
-      JdbcTemplate jdbc,
-      TransactionTemplate tx,
-      CommerceRepository repository,
-      CommerceOutbox outbox) {
+      JdbcTemplate jdbc, TransactionTemplate tx, CommerceStore repository, CommerceOutbox outbox) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.repository = repository;
@@ -58,11 +54,13 @@ public class BookingCancellationService {
           String payload =
               jdbc.queryForObject(
                   """
-          select jsonb_build_object('originSquadId','SQUAD-10','orderId',b.id,'bookingId',b.provider_booking_id,
+          select jsonb_build_object('originSquadId','SQUAD-10','orderId',q.order_id,
+          'bookingId',coalesce((select r.reference from commerce_owner_reference r where r.id=b.provider_booking_id),b.provider_booking_id::text),
           'customerId',b.customer_id,'cancelledBy','CUSTOMER','reason',?::text,
           'payment',jsonb_build_object('paymentId',p.id,'status','CAPTURED','currency',p.currency,
           'amountMinor',p.amount_minor,'providerReference',p.provider_reference,'capturedAt',p.captured_at))::text
-          from commerce_booking b join commerce_payment p on b.payment_id=p.id where b.id=?
+          from commerce_booking b join commerce_payment p on b.payment_id=p.id
+            join commerce_quote q on q.id=b.quote_id where b.id=?
           """,
                   String.class,
                   reason,

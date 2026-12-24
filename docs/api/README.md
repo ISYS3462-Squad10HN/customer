@@ -27,6 +27,7 @@ This reference maps the published squad API contract to Customer Portal (CP) ser
 
 The 2 December joint meeting selected the [shared snapshot at `feeb30d`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/feeb30d87d7943bafb6379cb48843a2f1c8f491c/technical-documents/pms-contract) as the M1 design baseline. This Team 19 copy keeps the upstream **Proposed** status and open points. It is separate from the local CP–PP contract above and does not claim live integration.
 
+- [PMS source index](PMS-Source-Index.md): every PMS document, its status and where the current version is
 - [PMS proposed M1 baseline index](pms-contract/00-index.md)
 - [Search operations](pms-contract/01-search-operations.md)
 - [Booking operations](pms-contract/02-booking-operations.md)
@@ -58,8 +59,8 @@ Auth: 🔓 = public, 🔑 = `bearerJwe` access token, 🍪 = `refreshCookie`.
 | POST | `/auth/registrations` | 🔓 | Register a local account | CP-REG-S01–S03, M01–M04, U03 |
 | POST | `/auth/activations` | 🔓 | Activate from the email link | CP-REG-S03 |
 | POST | `/auth/sessions` | 🔓 | Log in with email or phone + password | CP-LOGIN-S01, M01, M02, U02–U04, U06 |
-| POST | `/auth/password-resets` | 🔓 | Send reset email (also clears lockout) | CP-LOGIN-M02 |
-| POST | `/auth/password-resets/confirm` | 🔓 | Set new password with emailed token | CP-LOGIN-M02 |
+| POST | `/auth/password-resets` | 🔓 | Queue a reset email; the password and any lockout stay unchanged | CP-LOGIN-M02 |
+| POST | `/auth/password-resets/confirm` | 🔓 | Set a new password with the emailed token; clears lockout and ends every session | CP-LOGIN-M02 |
 | GET | `/auth/sso/{provider}/authorization` | 🔓 | Redirect to SSO provider (302) | CP-REG-U01, CP-LOGIN-U01 |
 | GET | `/auth/sso/{provider}/callback` | 🔓 | Finish SSO, return JWE or missing fields | CP-REG-U02, CP-LOGIN-U01, U02 |
 | POST | `/auth/sso/registrations` | 🔓 | Complete an SSO account | CP-REG-U02, U03 |
@@ -122,6 +123,7 @@ Auth: 🔓 = public, 🔑 = `bearerJwe` access token, 🍪 = `refreshCookie`.
 |---|---|---|---|---|
 | Provider search | `rs.cp.pp.room-search.request` → `rs.pp.cp.room-search.reply` | sends | Discovery | CP-SEARCH-S01, S02, M01, M02 |
 | Provider rooms / room price | `rs.cp.pp.provider-rooms.request` → `rs.pp.cp.provider-rooms.reply` | sends | Discovery, Commerce (checkout price) | CP-SEARCH-S03 |
+| Booking quote | `rs.cp.pp.booking-quote.request` → `rs.pp.cp.booking-quote.reply` | sends | Commerce | CP-BOOK-S01 |
 | Create reservation | `rs.cp.pp.booking-create.request` → `rs.pp.cp.booking-create.reply` | sends | Commerce | CP-BOOK-S01, S02, CP-MONEY-U01 |
 | Status after timeout | `rs.cp.pp.booking-status.request` → `rs.pp.cp.booking-status.reply` | sends | Commerce | CP-MONEY-U02 |
 | Customer cancellation | `rs.cp.pp.booking-cancel.request` → `rs.pp.cp.booking-cancel.reply` | sends | Commerce | CP-MONEY-M03, U03 |

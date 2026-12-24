@@ -98,6 +98,11 @@ public final class RedisLoginAttempts implements LoginAttempts {
         redis.execute(CONFIRM_SUCCESS, List.of(failuresKey(customerId), lockKey(customerId))));
   }
 
+  @Override
+  public void clear(UUID customerId) {
+    redis.delete(List.of(failuresKey(customerId), lockKey(customerId)));
+  }
+
   private static Optional<Duration> result(Long lock) {
     if (lock == null) {
       throw new IllegalStateException("Redis returned no lockout result");

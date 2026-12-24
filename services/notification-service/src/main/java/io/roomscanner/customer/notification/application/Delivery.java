@@ -137,7 +137,7 @@ public final class Delivery {
      * Recheck current membership, favourite and event status. Throw when verification is
      * unavailable using EligibilityUnavailable so unrelated booking updates can still be read.
      */
-    boolean eligible(UUID recipient, UUID eventId);
+    boolean eligible(UUID recipient, UUID eventId, UUID correlationId);
   }
 
   public enum MailResult {

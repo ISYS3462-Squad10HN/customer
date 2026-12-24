@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { InboxNotification } from '../features/event-suggestions/EventSuggestionInbox';
-import { CustomerPortal } from './CustomerPortal';
+import { CustomerPortal, availablePages } from './CustomerPortal';
 import { navigate } from './navigation';
 import { fixtureService } from '../../examples/trips/fixtures';
 
@@ -77,6 +77,24 @@ test('Inbox pushes a cancellation once even without Premium and keeps event deta
   expect(host.querySelector('article a')?.getAttribute('href')).toBe('/trips');
   expect(host.textContent).toContain('Booking cancelled');
   expect(host.textContent).toContain('Premium membership expired');
+});
+
+test('password reset pages stay unavailable unless the build enables them', async () => {
+  expect(availablePages(false)).not.toHaveProperty('forgotPassword');
+  expect(availablePages(false)).not.toHaveProperty('resetPassword');
+  expect(availablePages(true)).toHaveProperty('forgotPassword');
+  expect(availablePages(true)).toHaveProperty('resetPassword');
+  // A reset link from an email lands on the unavailable page and sends nothing.
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  history.replaceState(null, '', '/reset-password#token=synthetic');
+  await act(async () => root.render(<CustomerPortal />));
+  expect(host.querySelector('main')?.textContent).toContain(
+    'This page is currently unavailable.',
+  );
+  await act(async () => navigate('/forgot-password'));
+  expect(host.querySelector('main form')).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test('protected links preserve the destination and signed-out visitors can return to Search', async () => {

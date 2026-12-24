@@ -429,21 +429,26 @@
 [data-amenity='WASHING_MACHINE'] {
   --amenity: url('./icons/washing-machine.svg');
 }
-.search-loading div {
-  height: 13rem;
+/* Skeleton cards mirror a result: photo, name, details and price lines. */
+.search-skeleton-card {
+  display: grid;
+  grid-template-columns: 36% minmax(0, 1fr);
+  grid-auto-rows: min-content;
+  gap: 0.75rem 1.25rem;
   margin-bottom: 1rem;
-  background: linear-gradient(100deg, #e6ece7, #f3f5f3, #e6ece7);
+  padding: 1rem 1.5rem;
+  background: #fff;
   border-radius: 1.1rem;
+  box-shadow: var(--rs-shadow-layered);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .search-loading div {
-    animation: loading-pulse 1.4s ease alternate 3;
-  }
+.search-skeleton-card__photo {
+  grid-row: span 3;
+  block-size: 9rem;
+  inline-size: auto;
 }
-@keyframes loading-pulse {
-  to {
-    opacity: 0.45;
-  }
+.search-skeleton-card .rs-skeleton__line:last-child {
+  inline-size: 30%;
+  justify-self: end;
 }
 @container (width < 41rem) {
   .discovery-provider,

@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { followPortalLink } from '../../app/navigation';
+import { Result, linkToken } from '../registration/ActivatePage';
+import {
+  SignInLink,
+  TextField,
+  focusFirstError,
+} from '../registration/RegisterPage';
+import { portalSession } from '../sign-in/session';
+import { createPasswordResetApi } from './passwordResetApi';
+import { createResetFlow } from './passwordResetFlow';
+import type { ResetFlow } from './passwordResetFlow';
+
+function NewLink() {
+  return (
+    <a
+      className="rs-button rs-button--primary"
+      href="/forgot-password"
+      onClick={(event) => followPortalLink(event, '/forgot-password')}
+    >
+      Get a new link
+    </a>
+  );
+}
+
+export function ResetPasswordView({ flow }: { flow: ResetFlow }) {
+  const state = useSyncExternalStore(
+    flow.subscribe,
+    flow.getState,
+    flow.getState,
+  );
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (state.status === 'editing') focusFirstError(form.current, state.errors);
+  }, [state]);
+
+  if (state.status === 'changed') {
+    return (
+      <Result title="Password changed">
+        <p>
+          We signed you out on every device. You can now{' '}
+          <SignInLink>sign in</SignInLink> with your new password.
+        </p>
+      </Result>
+    );
+  }
+  if (state.status === 'gone') {
+    return (
+      <Result title="Link no longer works">
+        <p>This reset link has expired or was already used.</p>
+        <NewLink />
+      </Result>
+    );
+  }
+  if (state.status === 'malformed') {
+    return (
+      <Result title="Link not recognised">
+        <p>
+          This reset link is incomplete. Open the full link from your email, or
+          ask for a new one.
+        </p>
+        <NewLink />
+      </Result>
+    );
+  }
+  const submitting = state.status === 'submitting';
+  const errors = state.status === 'editing' ? state.errors : {};
+  const message = state.status === 'editing' ? state.message : undefined;
+  return (
+    <section className="portal-page rs-stay auth registration-result">
+      <h1>Set a new password</h1>
+      <p>This signs you out on every device.</p>
+      <form
+        className="registration"
+        ref={form}
+        method="post"
+        noValidate
+        aria-busy={submitting}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const values = new FormData(event.currentTarget);
+          // Passwords are sent exactly as typed.
+          void flow.submit(
+            String(values.get('password') ?? ''),
+            String(values.get('repeatPassword') ?? ''),
+          );
+        }}
+      >
+        <TextField
+          name="password"
+          label="New password"
+          hint="At least 8 characters, with an uppercase letter, a number and a special character."
+          type="password"
+          autoComplete="new-password"
+          required
+          errors={errors}
+        />
+        <TextField
+          name="repeatPassword"
+          label="Repeat new password"
+          type="password"
+          autoComplete="new-password"
+          required
+          errors={errors}
+        />
+        {message && (
+          <p className="rs-status rs-status--error" role="alert">
+            {message}
+          </p>
+        )}
+        {/* aria-disabled keeps keyboard focus here while the request is pending. */}
+        <button
+          className="rs-button rs-button--primary"
+          type="submit"
+          aria-disabled={submitting}
+        >
+          {submitting ? 'Saving…' : 'Save new password'}
+        </button>
+        <p className="registration__live" role="status">
+          {submitting ? 'Saving your new password.' : ''}
+        </p>
+      </form>
+    </section>
+  );
+}
+
+const api = createPasswordResetApi();
+
+function ResetPassword({ token }: { token: string | null }) {
+  // Identity has ended the session that this browser may still show.
+  const [flow] = useState(() =>
+    createResetFlow(api, token, portalSession.signOut),
+  );
+  return <ResetPasswordView flow={flow} />;
+}
+
+export function ResetPasswordPage({ href }: { href: string }) {
+  const token = linkToken(href);
+  // Opening a different link in the same tab starts again.
+  return <ResetPassword key={token ?? ''} token={token} />;
+}

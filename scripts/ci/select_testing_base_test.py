@@ -49,8 +49,10 @@ class Routing(unittest.TestCase):
     def never(self, *_):
         self.fail("network selector called for scope with no need for GitHub")
 
-    def test_exact_docs_skip_even_while_force_full(self):
+    def test_docs_skip_even_with_testing_force_full(self):
         docs = self.commit("docs/api/M2-Feature-Audit.md")
+        self.assertEqual(choose_base(self.env, docs, self.never), (True, ""))
+        self.env["ROOMSCANNER_TESTING_ENABLED"] = "false"
         self.assertEqual(choose_base(self.env, docs, self.never), (True, ""))
 
     def test_real_app_or_workflow_changes_remain_forced_full(self):

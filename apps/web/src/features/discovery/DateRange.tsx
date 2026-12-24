@@ -2,6 +2,7 @@ import { useRef, useState, useLayoutEffect } from 'react';
 import { useDialog } from '../../shared/headless/useDialog';
 import type { StayCriteria } from './searchCriteria';
 import './dateRange.css';
+import { marketFor } from './destinations';
 
 const format = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' });
@@ -10,9 +11,14 @@ const brief = format({ day: 'numeric', month: 'short', year: 'numeric' });
 const monthTitle = format({ year: 'numeric', month: 'long' });
 const dayMs = 86400000;
 const iso = (n: number) => new Date(n).toISOString().slice(0, 10);
-const zones: Record<string, string> = { JP: 'Asia/Tokyo', KR: 'Asia/Seoul' };
+const zones: Record<string, string> = {
+  JP: 'Asia/Tokyo',
+  KR: 'Asia/Seoul',
+  VN: 'Asia/Ho_Chi_Minh',
+};
 export function localToday(cityCode = 'JP-TYO', now = new Date()) {
-  const timeZone = zones[cityCode.slice(0, 2)] ?? 'UTC';
+  const timeZone =
+    marketFor(cityCode)?.timeZone ?? zones[cityCode.slice(0, 2)] ?? 'UTC';
   return new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now);
 }
 export function suggestedNight(now: Date, cityCode?: string) {
