@@ -113,4 +113,4 @@ To set it up, a controller administrator:
 2. Provides the folder in the drop-in. The poller account may write to it. Production reads it and must not write to it.
 3. Installs the current poller and the drop-in, reloads systemd, and checks the next deployment for a record that verifies.
 
-A missing folder or a damaged record never blocks Testing. The records wait in the controller's state folder and the next poll tries again. An image without a registry copy, such as fixture Discovery, is deployed and gets no record. If the registry copy differs from the image that Testing would run, the rollout stops.
+A missing folder or a damaged record never blocks Testing. The records wait in the controller's state folder and the next poll tries again. The journal names a damaged record on every poll until an administrator deletes it. An image without a registry copy, such as fixture Discovery, is deployed and gets no record. If the registry copy differs from the image that Testing would run, the rollout stops.

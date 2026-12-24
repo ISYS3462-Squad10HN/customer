@@ -11,7 +11,7 @@ existing_digest() {
   local digest
   if digest=$(digest_of "$1" 2> inspect-error.log); then
     echo "$digest"
-  elif ! grep -Fq 'not found' inspect-error.log; then
+  elif ! grep -Fq "$1: not found" inspect-error.log; then
     echo "::error::Could not read $1 from the registry. Try again when it answers." >&2
     cat inspect-error.log >&2
     return 1
