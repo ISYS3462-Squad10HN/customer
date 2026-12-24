@@ -7,6 +7,7 @@ import io.roomscanner.customer.identity.application.SignInPorts.Route;
 import io.roomscanner.customer.identity.domain.AccountStatus;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Locale;
@@ -67,6 +68,20 @@ public final class SsoPorts {
      *     UNAVAILABLE when the provider cannot be reached
      */
     ProviderIdentity exchange(String code, String codeVerifier, String nonce);
+  }
+
+  /**
+   * Sign-in attempts that a callback has used, shared by every Identity instance. Clearing the
+   * browser's cookie is not enough, because a copy of it still opens.
+   */
+  @FunctionalInterface
+  public interface UsedAttempts {
+    /**
+     * Claims an attempt for one callback.
+     *
+     * @return false if a callback has already claimed it
+     */
+    boolean claim(String state, Duration lifetime);
   }
 
   /** The three SSO steps, as the HTTP adapter sees them. */

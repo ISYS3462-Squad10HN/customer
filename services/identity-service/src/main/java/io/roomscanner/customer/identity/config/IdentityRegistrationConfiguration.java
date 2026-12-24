@@ -12,6 +12,7 @@ import io.roomscanner.customer.identity.adapters.out.mail.UnconfiguredAccountMai
 import io.roomscanner.customer.identity.adapters.out.redis.RedisLoginAttempts;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRevokedIds;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRouteCache;
+import io.roomscanner.customer.identity.adapters.out.redis.RedisUsedAttempts;
 import io.roomscanner.customer.identity.adapters.out.sso.GoogleIdentityProvider;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.ActivationTokens;
@@ -242,8 +243,9 @@ class IdentityRegistrationConfiguration {
         IdentityDatabases databases,
         IdentityRegistrationProperties properties,
         IdentitySsoProperties sso,
+        StringRedisTemplate redis,
         SessionService sessions) {
-      return createSso(databases.directory, databases.shards, properties, sso, sessions);
+      return createSso(databases.directory, databases.shards, properties, sso, redis, sessions);
     }
   }
 
@@ -252,6 +254,7 @@ class IdentityRegistrationConfiguration {
       Map<ShardId, DataSource> shardSources,
       IdentityRegistrationProperties properties,
       IdentitySsoProperties sso,
+      StringRedisTemplate redis,
       SessionOpener sessions) {
     var random = new SecureRandom();
     List<IdentityProvider> providers = new ArrayList<>();
@@ -274,6 +277,7 @@ class IdentityRegistrationConfiguration {
         new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
         shards::get,
         sessions,
+        new RedisUsedAttempts(redis),
         sealer(properties, random),
         random,
         UUID::randomUUID,

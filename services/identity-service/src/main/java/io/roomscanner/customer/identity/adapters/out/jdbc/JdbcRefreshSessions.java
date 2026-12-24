@@ -138,38 +138,43 @@ public final class JdbcRefreshSessions implements RefreshSessions {
   private Optional<LockedAccount> lock(UUID customerId) {
     var account =
         sql.sql(
-                "SELECT email, role, status FROM customer_account WHERE customer_id = :id FOR UPDATE")
+                """
+                SELECT email, role, status, auth_method FROM customer_account
+                WHERE customer_id = :id FOR UPDATE
+                """)
             .param("id", customerId)
             .query(
                 (row, n) ->
                     new LockedAccount(
                         new SessionIdentity(
                             customerId, row.getString("role"), row.getString("email")),
-                        AccountStatus.valueOf(row.getString("status"))))
+                        AccountStatus.valueOf(row.getString("status")),
+                        "LOCAL".equals(row.getString("auth_method"))))
             .optional();
-    // Read separately: the provider identity is on the nullable side, which FOR UPDATE cannot lock.
-    return account.map(
-        locked -> {
-          var identity = locked.identity();
-          return sql.sql(
-                  "SELECT issuer, subject, display_name FROM sso_identity WHERE customer_id = :id")
-              .param("id", customerId)
-              .query(
-                  (row, n) ->
-                      new ProviderIdentity(
-                          row.getString("issuer"),
-                          row.getString("subject"),
-                          identity.email(),
-                          row.getString("display_name")))
-              .optional()
-              .map(
-                  provider ->
-                      new LockedAccount(
-                          new SessionIdentity(
-                              customerId, identity.role(), identity.email(), provider),
-                          locked.status()))
-              .orElse(locked);
-        });
+    // Only an SSO account has a provider identity. A local session never reads sso_identity, so it
+    // also works on a shard that does not have V5 yet.
+    return account.map(locked -> locked.local() ? locked : withProvider(customerId, locked));
+  }
+
+  private LockedAccount withProvider(UUID customerId, LockedAccount locked) {
+    var identity = locked.identity();
+    return sql.sql("SELECT issuer, subject, display_name FROM sso_identity WHERE customer_id = :id")
+        .param("id", customerId)
+        .query(
+            (row, n) ->
+                new ProviderIdentity(
+                    row.getString("issuer"),
+                    row.getString("subject"),
+                    identity.email(),
+                    row.getString("display_name")))
+        .optional()
+        .map(
+            provider ->
+                new LockedAccount(
+                    new SessionIdentity(customerId, identity.role(), identity.email(), provider),
+                    locked.status(),
+                    false))
+        .orElse(locked);
   }
 
   private Optional<StoredToken> stored(UUID customerId, String tokenHash) {
@@ -217,7 +222,7 @@ public final class JdbcRefreshSessions implements RefreshSessions {
         .update();
   }
 
-  private record LockedAccount(SessionIdentity identity, AccountStatus status) {}
+  private record LockedAccount(SessionIdentity identity, AccountStatus status, boolean local) {}
 
   private record StoredToken(UUID familyId, Instant expiresAt, Instant revokedAt) {}
 }

@@ -31,6 +31,11 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -55,7 +60,9 @@ class SsoServiceTest {
   SessionService sessions;
   ScriptedGoogle google;
   SsoService sso;
+  Map<String, Duration> used;
   boolean directoryDown;
+  boolean claimsDown;
 
   @BeforeEach
   void setUp() {
@@ -84,6 +91,7 @@ class SsoServiceTest {
             new SessionService.Settings(
                 Duration.ofMinutes(15), Duration.ofDays(7), Duration.ofSeconds(10)));
     google = new ScriptedGoogle();
+    used = new ConcurrentHashMap<>();
     sso = service(List.of(google));
   }
 
@@ -130,6 +138,12 @@ class SsoServiceTest {
         },
         shards,
         opener,
+        (state, lifetime) -> {
+          if (claimsDown) {
+            throw new IllegalStateException("synthetic claim store outage");
+          }
+          return used.putIfAbsent(state, lifetime) == null;
+        },
         new AesGcmSecretSealer(new byte[32], new SecureRandom()),
         new SecureRandom(),
         UUID::randomUUID,
@@ -252,6 +266,65 @@ class SsoServiceTest {
     clock.advance(Duration.ofMinutes(10));
     expect(() -> sso.complete("google", "code", state, started.stateCookie()), invalidState());
     assertThat(google.exchanges).isZero();
+    // A guess with the wrong state or cookie does not use up the real attempt.
+    assertThat(used).isEmpty();
+  }
+
+  @Test
+  void anAttemptWorksOnceEvenWithACopyOfItsCookie() {
+    Started started = sso.start("google", "/trips");
+    String state = google.state;
+
+    assertThat(sso.complete("google", "code", state, started.stateCookie()))
+        .isInstanceOf(RegistrationRequired.class);
+
+    expect(() -> sso.complete("google", "code", state, started.stateCookie()), invalidState());
+    // Another instance shares only the claims.
+    var replica = service(List.of(google));
+    expect(() -> replica.complete("google", "code", state, started.stateCookie()), invalidState());
+    assertThat(google.exchanges).isEqualTo(1);
+    // The claim outlives the ten-minute cookie, so the attempt cannot open again.
+    assertThat(used).containsExactly(Map.entry(state, Duration.ofMinutes(11)));
+  }
+
+  @Test
+  void onlyOneOfTwoConcurrentCallbacksReachesTheProvider() throws Exception {
+    Started started = sso.start("google", "/trips");
+    String state = google.state;
+    var replica = service(List.of(google));
+    var redeeming = new CountDownLatch(1);
+    var answer = new CountDownLatch(1);
+    google.beforeAnswer =
+        () -> {
+          redeeming.countDown();
+          assertThat(answer.await(10, TimeUnit.SECONDS)).isTrue();
+          return null;
+        };
+
+    try (var pool = Executors.newSingleThreadExecutor()) {
+      var first = pool.submit(() -> sso.complete("google", "code", state, started.stateCookie()));
+      assertThat(redeeming.await(10, TimeUnit.SECONDS)).isTrue();
+      expect(
+          () -> replica.complete("google", "code", state, started.stateCookie()), invalidState());
+      answer.countDown();
+      assertThat(first.get(10, TimeUnit.SECONDS)).isInstanceOf(RegistrationRequired.class);
+    }
+    assertThat(google.exchanges).isEqualTo(1);
+  }
+
+  @Test
+  void aRefusedCodeUsesUpTheAttemptAndAnUnstoredClaimFailsClosed() {
+    Started refused = sso.start("google", null);
+    String state = google.state;
+    google.failure = new SsoFailure(SsoFailure.Kind.DENIED);
+    expect(() -> sso.complete("google", "code", state, refused.stateCookie()), denied());
+    google.failure = null;
+    expect(() -> sso.complete("google", "code", state, refused.stateCookie()), invalidState());
+    assertThat(google.exchanges).isEqualTo(1);
+
+    claimsDown = true;
+    expect(this::signInWithGoogle, SsoFailure.Kind.UNAVAILABLE);
+    assertThat(google.exchanges).isEqualTo(1);
   }
 
   @Test
@@ -524,6 +597,7 @@ class SsoServiceTest {
     String verifier;
     String exchangedNonce;
     int exchanges;
+    Callable<Void> beforeAnswer = () -> null;
 
     @Override
     public Provider provider() {
@@ -543,6 +617,11 @@ class SsoServiceTest {
       exchanges++;
       this.verifier = codeVerifier;
       this.exchangedNonce = nonce;
+      try {
+        beforeAnswer.call();
+      } catch (Exception ex) {
+        throw new AssertionError(ex);
+      }
       if (failure != null) {
         throw failure;
       }

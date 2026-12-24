@@ -74,8 +74,8 @@ public final class SsoController {
   }
 
   /**
-   * The state cookie is single use: every answer clears it. A request that a browser marks as
-   * cross-site is refused before the code is redeemed.
+   * Every answer clears the state cookie, and the service accepts each state once. A request that a
+   * browser marks as cross-site is refused before the code is redeemed.
    */
   @GetMapping("/{provider}/callback")
   public ResponseEntity<SsoResult> complete(
@@ -245,11 +245,21 @@ public final class SsoController {
                   "Sign-in with this provider is temporarily unavailable. Please try again.",
                   null);
         };
-    // Any failure ends the attempt, so the state cannot be tried again.
+    return endingAttempt(response);
+  }
+
+  /** Any failure ends the attempt, so the browser drops its state. */
+  private static ResponseEntity<ApiError> endingAttempt(ResponseEntity<ApiError> response) {
     return ResponseEntity.status(response.getStatusCode())
         .cacheControl(CacheControl.noStore())
         .header(HttpHeaders.SET_COOKIE, stateCookie("", Duration.ZERO))
         .body(response.getBody());
+  }
+
+  /** Only the callback has required parameters. */
+  @ExceptionHandler(MissingServletRequestParameterException.class)
+  ResponseEntity<ApiError> missingParameter() {
+    return endingAttempt(unreadable());
   }
 
   @ExceptionHandler(RegistrationFailure.class)
@@ -279,10 +289,7 @@ public final class SsoController {
         HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Some fields are invalid", ex.issues());
   }
 
-  @ExceptionHandler({
-    HttpMessageNotReadableException.class,
-    MissingServletRequestParameterException.class
-  })
+  @ExceptionHandler(HttpMessageNotReadableException.class)
   ResponseEntity<ApiError> unreadable() {
     return error(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "The request is incomplete", null);
   }

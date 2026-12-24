@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.datasource.AbstractDataSource;
+import org.springframework.web.util.UriComponentsBuilder;
 
 class IdentityRegistrationConfigurationTest {
   static final String KEY = Base64.getEncoder().encodeToString(new byte[32]);
@@ -54,6 +55,7 @@ class IdentityRegistrationConfigurationTest {
             stores.shardSources,
             properties(KEY),
             none,
+            new StringRedisTemplate(),
             (shard, identity, hash, now) -> {
               throw new AssertionError("no session without a provider");
             });
@@ -73,11 +75,19 @@ class IdentityRegistrationConfigurationTest {
             stores.shardSources,
             properties(KEY),
             new IdentitySsoProperties(google),
+            new StringRedisTemplate(),
             (shard, identity, hash, now) -> {
               throw new AssertionError("not reached");
             });
-    assertThat(configured.start("google", "/").location().getHost())
-        .isEqualTo("accounts.google.com");
+    var started = configured.start("google", "/");
+    assertThat(started.location().getHost()).isEqualTo("accounts.google.com");
+    // A template with no connection cannot claim the attempt, so Google is never called.
+    String state =
+        UriComponentsBuilder.fromUri(started.location()).build().getQueryParams().getFirst("state");
+    assertThatThrownBy(
+            () -> configured.complete("google", "synthetic-code", state, started.stateCookie()))
+        .isInstanceOfSatisfying(
+            SsoFailure.class, ex -> assertThat(ex.kind()).isEqualTo(SsoFailure.Kind.UNAVAILABLE));
   }
 
   @Test

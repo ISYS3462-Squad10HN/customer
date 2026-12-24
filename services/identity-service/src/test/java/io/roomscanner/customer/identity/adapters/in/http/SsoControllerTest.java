@@ -159,7 +159,9 @@ class SsoControllerTest {
         .andExpect(header().string("Set-Cookie", matchesPattern(CLEARED_STATE)));
     mvc.perform(get("/auth/sso/google/callback").param("state", "s"))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(header().string("Set-Cookie", matchesPattern(CLEARED_STATE)));
     assertCalls();
   }
 

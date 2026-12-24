@@ -17,6 +17,7 @@ import io.roomscanner.customer.identity.application.SsoPorts.ProviderIdentity;
 import io.roomscanner.customer.identity.application.SsoPorts.SsoAccount;
 import io.roomscanner.customer.identity.application.SsoPorts.SsoAccountShards;
 import io.roomscanner.customer.identity.application.SsoPorts.SsoDirectory;
+import io.roomscanner.customer.identity.application.SsoPorts.UsedAttempts;
 import io.roomscanner.customer.identity.domain.AccountStatus;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy.ValidSsoProfile;
@@ -53,9 +54,10 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>Start: a random state, nonce and PKCE verifier are sealed into a short-lived cookie. Only
  *       the browser that started the flow can finish it.
- *   <li>Callback: the state must match the cookie, the provider must accept the code, and the
- *       identity must pass the provider adapter's checks. A known identity gets a session; a new
- *       one gets a sealed registration token for the fields the provider does not supply.
+ *   <li>Callback: the state must match the cookie and work for the first time, the provider must
+ *       accept the code, and the identity must pass the provider adapter's checks. A known identity
+ *       gets a session; a new one gets a sealed registration token for the fields the provider does
+ *       not supply.
  *   <li>Registration: the same reserve, fence and commit workflow as local registration, with the
  *       provider identity as a third login identifier. The account is active, has no password and
  *       is never linked to an existing account: a taken email or phone is a conflict.
@@ -69,6 +71,7 @@ public final class SsoService implements SsoPorts.SsoFlow {
   private static final ZoneOffset LATEST_ZONE = ZoneOffset.ofHours(14);
   private static final int RETURN_MAX = 512;
   private static final int SEALED_MAX = 4096;
+  private static final Duration CLOCK_SKEW = Duration.ofMinutes(1);
 
   /** The fields Google does not supply, in the contract's order. */
   public static final List<String> MISSING_FIELDS =
@@ -118,6 +121,7 @@ public final class SsoService implements SsoPorts.SsoFlow {
   private final SsoDirectory directory;
   private final SsoAccountShards shards;
   private final SessionOpener sessions;
+  private final UsedAttempts used;
   private final SecretSealer sealer;
   private final SecureRandom random;
   private final Supplier<UUID> ids;
@@ -129,6 +133,7 @@ public final class SsoService implements SsoPorts.SsoFlow {
       SsoDirectory directory,
       SsoAccountShards shards,
       SessionOpener sessions,
+      UsedAttempts used,
       SecretSealer sealer,
       SecureRandom random,
       Supplier<UUID> ids,
@@ -140,6 +145,7 @@ public final class SsoService implements SsoPorts.SsoFlow {
     this.directory = Objects.requireNonNull(directory);
     this.shards = Objects.requireNonNull(shards);
     this.sessions = Objects.requireNonNull(sessions);
+    this.used = Objects.requireNonNull(used);
     this.sealer = Objects.requireNonNull(sealer);
     this.random = Objects.requireNonNull(random);
     this.ids = Objects.requireNonNull(ids);
@@ -173,7 +179,8 @@ public final class SsoService implements SsoPorts.SsoFlow {
   }
 
   /**
-   * Finishes the provider flow for the browser that holds the state cookie.
+   * Finishes the provider flow for the browser that holds the state cookie. An attempt works once:
+   * whatever the answer, a second callback with the same state is INVALID_STATE.
    *
    * @throws SsoFailure UNSUPPORTED_PROVIDER or INVALID_STATE (400), DENIED (401), UNAVAILABLE (503)
    */
@@ -185,6 +192,10 @@ public final class SsoService implements SsoPorts.SsoFlow {
         || state == null
         || !constantTimeEquals(state, text(cookie, "s"))
         || expired(cookie)) {
+      throw invalidState();
+    }
+    // Claimed before the code is redeemed, and kept until no instance would accept the cookie.
+    if (!guarded(() -> used.claim(state, settings.stateTtl().plus(CLOCK_SKEW)))) {
       throw invalidState();
     }
     if (code == null || code.isBlank()) {
