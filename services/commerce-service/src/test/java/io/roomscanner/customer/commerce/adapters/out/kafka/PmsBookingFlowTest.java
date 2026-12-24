@@ -332,6 +332,22 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void pausedCheckoutsDoNotAskForAnUnansweredPriceAgain() {
+    var key = nextKey();
+    var request = new QuoteRequest(stay(), "SQUAD-9", guest(), null);
+    var id = web.quote(customer, key, request).orderId();
+    for (int attempt = 0; attempt < 5; attempt++) {
+      everythingIsDue();
+      dispatcher.dispatch();
+    }
+    assertThat(order(id).status()).isEqualTo("QUOTE_UNANSWERED");
+    pauseCheckouts();
+
+    refused("SERVICE_UNAVAILABLE", () -> web.quote(customer, key, request));
+    assertThat(order(id).status()).isEqualTo("QUOTE_UNANSWERED");
+  }
+
+  @Test
   void pausedCheckoutsLetAnOpenedPaymentFinish() {
     var id = quoted();
     var page = web.openPayment(customer, id);
