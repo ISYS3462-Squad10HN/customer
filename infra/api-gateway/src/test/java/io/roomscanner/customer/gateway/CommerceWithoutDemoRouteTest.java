@@ -30,10 +30,17 @@ class CommerceWithoutDemoRouteTest extends CommercePaymentRouteTest {
   void demoHelpersAreNotRouted() throws Exception {
     var token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
 
-    for (var path : new String[] {"../demo/partner", "../demo/recover", "../providers/a/rooms"})
+    for (var path : new String[] {"../demo/partner", "../demo/recover"})
       assertThat(send("GET", path, token).statusCode()).as(path).isEqualTo(404);
     for (var path : new String[] {"../demo/payments/a/decline", "../demo/payments/a/confirm"})
       assertThat(send("POST", path, token).statusCode()).as(path).isEqualTo(404);
+  }
+
+  @Test
+  void roomsUseTheRealDiscoveryRoute() throws Exception {
+    // No Discovery instance is registered here: a missing route would answer 404 instead.
+    for (var path : new String[] {"../providers/a/rooms", "../providers/a/rooms/b"})
+      assertThat(send("GET", path, null).statusCode()).as(path).isEqualTo(503);
   }
 
   @Test
