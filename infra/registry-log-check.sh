@@ -1,30 +1,49 @@
 #!/usr/bin/env bash
 # Breaks the registry of a disposable stack in two ways, repairs it, and checks that no service logged the password.
-# Usage: registry-log-check.sh COMPOSE_OPTION... (for example -f infra/compose.dev.yml)
+# Usage: ROOMSCANNER_DISPOSABLE_STACK=1 registry-log-check.sh COMPOSE_OPTION... (for example -f infra/compose.dev.yml)
 set -euo pipefail
 
 : "${REGISTRY_PASSWORD:?set the password of the disposable stack}"
+expected=(api-gateway commerce-service discovery-service event-service identity-service notification-service review-service)
 compose=(docker compose "$@")
-clients=$("${compose[@]}" config --format json | node -e '
+config=$("${compose[@]}" config --format json)
+project=$(node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).name' <<< "$config")
+if [[ "${ROOMSCANNER_DISPOSABLE_STACK:-}" != 1 || "$project" != roomscanner-customer-dev ]]; then
+  echo 'This check stops the registry. It only runs on the development stack, marked as disposable.' >&2
+  exit 1
+fi
+
+configured=$(node -p '
   const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-  console.log(Object.keys(services).filter(name => services[name].environment?.EUREKA_DEFAULT_ZONE).join("\n"));
-')
-running=$("${compose[@]}" ps --services --status running)
-mapfile -t clients < <(grep -Fx -- "$clients" <<< "$running")
-(( ${#clients[@]} )) || { echo 'No running service uses the registry.' >&2; exit 1; }
+  Object.keys(services).filter(name => services[name].environment?.EUREKA_DEFAULT_ZONE).sort().join(" ");
+' <<< "$config")
+if [[ "$configured" != "${expected[*]}" ]]; then
+  printf 'Services that use the registry: %s\nThis check expects: %s\n' "$configured" "${expected[*]}" >&2
+  exit 1
+fi
 
-log() { "${compose[@]}" logs --no-color --no-log-prefix "$@" 2>&1; }
+# Every container counts, so that a second replica cannot hide behind the first.
+containers=() missing=()
+for service in "${expected[@]}"; do
+  ids=$("${compose[@]}" ps --quiet "$service")
+  [[ -n "$ids" ]] || missing+=("$service")
+  for id in $ids; do containers+=("$service $id"); done
+done
+if (( ${#missing[@]} )); then
+  printf 'Not running: %s\n' "${missing[*]}" >&2
+  exit 1
+fi
 
-# Every service must report the problem itself, or an empty log would pass.
+# Every container must report the problem itself, or an empty log would pass.
 await_line() {
-  local expected=$1 since=$2 client found
-  for client in "${clients[@]}"; do
-    found=
+  local expected_line=$1 since=$2 container attempt
+  for container in "${containers[@]}"; do
     for ((attempt=0; attempt<60; attempt++)); do
-      if log --since "$since" "$client" | grep -E -- "$expected" >/dev/null; then found=1; break; fi
+      if docker logs --since "$since" "${container#* }" 2>&1 | grep -E -- "$expected_line" >/dev/null; then continue 2; fi
       sleep 2
     done
-    [[ -n "$found" ]] || { printf '%s did not log: %s\n' "$client" "$expected" >&2; return 1; }
+    printf '%s did not log: %s\n' "${container% *}" "$expected_line" >&2
+    return 1
   done
 }
 
@@ -34,6 +53,7 @@ start_registry() {
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+trap 'start_registry "$REGISTRY_PASSWORD"' EXIT
 since=$(now)
 "${compose[@]}" stop --timeout 5 service-registry
 await_line 'I/O error on (GET|PUT|POST) request' "$since"
@@ -44,14 +64,15 @@ await_line '(status code|statusCode=|status:?) ?401|401 UNAUTHORIZED|401 Unautho
 
 since=$(now)
 start_registry "$REGISTRY_PASSWORD"
+trap - EXIT
 await_line 'registration status: 204' "$since"
 
 leaking=()
-for client in "${clients[@]}"; do
-  if log "$client" | grep -F -- "$REGISTRY_PASSWORD" >/dev/null; then leaking+=("$client"); fi
+for container in "${containers[@]}"; do
+  if docker logs "${container#* }" 2>&1 | grep -F -- "$REGISTRY_PASSWORD" >/dev/null; then leaking+=("${container% *}"); fi
 done
 if (( ${#leaking[@]} )); then
   printf 'The registry password is in the log of: %s\n' "${leaking[*]}" >&2
   exit 1
 fi
-printf 'No registry password in the logs of: %s\n' "${clients[*]}"
+printf 'No registry password in the logs of %s containers: %s\n' "${#containers[@]}" "${containers[*]% *}"
