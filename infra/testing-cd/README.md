@@ -87,7 +87,9 @@ flag after successful recovery; never advance the checkpoint by hand.
 
 ## Signed acceptance
 
-With the optional drop-in `roomscanner-testing-acceptance.conf`, the controller signs one record for each component image that a deployment replaced. It signs only after the guest reports the new revision, so a failed or rolled-back update gets no record. Without the drop-in, deployments work as before.
+With the optional drop-in `roomscanner-testing-acceptance.conf`, the controller signs one record for each component image that a deployment replaced. It signs only in the poll that delivered the bundle, after the guest reports the new revision. A failed update gets no record, and neither does one that was [replayed by hand](../../scripts/deploy/testing/README.md#replay-a-failed-update) or whose connection dropped before the guest answered. To release that component, deploy a new image of it. Without the drop-in, the controller signs no acceptance.
+
+Testing accepts only a main run that succeeded completely, and that includes its **Publish the checked main images** job. If GHCR or the attestation service fails, re-run the failed job. Testing waits for it, with or without the drop-in.
 
 | Field | Meaning |
 |---|---|
@@ -107,8 +109,8 @@ openssl dgst -sha256 -verify testing-acceptance.pub -signature FILE.json.sig FIL
 
 To set it up, a controller administrator:
 
-1. Creates a new key pair for this purpose only. Never reuse the handoff key or a production key. The private key stays on the controller and production gets only the public key.
+1. Creates a new key pair for this purpose only, and installs the private key before the drop-in. systemd does not start the poller when that file is missing, which stops Testing deployments. Never reuse the handoff key or a production key. The private key stays on the controller and production gets only the public key.
 2. Provides the folder in the drop-in. The poller account may write to it. Production reads it and must not write to it.
 3. Installs the current poller and the drop-in, reloads systemd, and checks the next deployment for a record that verifies.
 
-A missing folder never blocks Testing. The records wait in the controller's state folder and the next poll tries again. An image without a registry copy, such as fixture Discovery, is deployed and gets no record. If the registry copy differs from the image that Testing would run, the rollout stops.
+A missing folder or a damaged record never blocks Testing. The records wait in the controller's state folder and the next poll tries again. An image without a registry copy, such as fixture Discovery, is deployed and gets no record. If the registry copy differs from the image that Testing would run, the rollout stops.

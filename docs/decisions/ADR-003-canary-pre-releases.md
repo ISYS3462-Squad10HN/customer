@@ -47,7 +47,7 @@ Look at this again when the stable rollout and its rollback have run on the targ
 |---|---|---|
 | Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. |
 | Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
-| Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
+| Failed scan (critical finding with a fix) | The scan step of the publish job fails before the image is attested for the release or gets its version tag. There is no artifact to verify. | The same for a canary |
 | Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
 | Promotion with the digest Testing accepted | The stable tag points to the digest that main published (#300). The release run does not read the acceptance. | The stable tag points to that digest, with its signed Testing acceptance recorded |
 | Promotion with a different digest from the same commit, or without signed Testing acceptance | Not checked. The release path does not read Testing acceptance. | Refused. The other digest is a new candidate for Testing |

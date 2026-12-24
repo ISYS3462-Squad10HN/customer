@@ -418,6 +418,14 @@ class AcceptanceTests(unittest.TestCase):
     def refuse(self):
         raise Refused("simulated effective rollback")
 
+    @staticmethod
+    def disk_full(write_text):
+        def write(path, *args, **kwargs):
+            if path.name.startswith("partial-"):
+                raise OSError("no space left on device")
+            return write_text(path, *args, **kwargs)
+        return write
+
     def test_healthy_deployment_signs_the_agreed_record(self):
         self.poll()
         name = f"testing-acceptance-web-{C}.json"
@@ -473,16 +481,29 @@ class AcceptanceTests(unittest.TestCase):
         self.poll()
         self.assertEqual((self.written(), list(self.state.iterdir())), ([], []))
 
-    def test_crash_after_activation_is_accepted_by_the_next_poll(self):
-        def crash():
-            self.current = C
-            raise OSError("connection lost after activation")
-        self.after_apply = crash
-        with self.assertRaises(OSError):
+    def test_replay_of_a_failed_update_is_never_accepted(self):
+        """Main ran again after the failure, so the registry holds another image than the replayed bundle."""
+        self.after_apply = self.refuse
+        with self.assertRaises(Refused):
             self.poll()
-        self.assertEqual(self.written(), [])
+        self.api.history[C][0][0]["run_attempt"] = 3
+        with self.assertRaises(Refused):
+            self.poll()
+        self.current = C
         self.assertIn("already", self.poll())
+        self.assertEqual((self.written(), list(self.state.iterdir())), ([], []))
+
+    def test_damaged_state_file_does_not_block_testing_or_other_records(self):
+        (self.state / f"accepted-{A}.json").write_text("")
+        self.assertIn("applied", self.poll())
         self.assertEqual(len(self.written()), 2)
+        self.assertIn("not delivered (JSONDecodeError)", self.log.getvalue())
+
+    def test_unwritable_state_does_not_fail_a_healthy_deployment(self):
+        with patch.object(Path, "write_text", autospec=True, side_effect=self.disk_full(Path.write_text)):
+            self.assertIn("applied", self.poll())
+        self.assertEqual(self.written(), [])
+        self.assertIn("not recorded", self.log.getvalue())
 
     def test_unavailable_folder_does_not_block_testing_and_is_retried(self):
         self.folder.rmdir()

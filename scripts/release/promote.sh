@@ -6,9 +6,22 @@ repo=ISYS3462-Squad10HN/customer
 
 digest_of() { docker buildx imagetools inspect "$1" --format '{{ json .Manifest }}' | jq -r .digest; }
 
+# Prints nothing when the tag does not exist. Any other registry failure stops the release.
+existing_digest() {
+  local digest
+  if digest=$(digest_of "$1" 2> inspect-error.log); then
+    echo "$digest"
+  elif ! grep -Fq 'not found' inspect-error.log; then
+    echo "::error::Could not read $1 from the registry. Try again when it answers." >&2
+    cat inspect-error.log >&2
+    return 1
+  fi
+}
+
 find_image() {
   local digest
-  if ! digest=$(digest_of "$image:git-$sha"); then
+  digest=$(existing_digest "$image:git-$sha")
+  if [[ -z "$digest" ]]; then
     echo "::error::Main published no $component image for $sha. Tag the commit whose main run last built $component. A fixture build is never published."
     exit 1
   fi
@@ -26,7 +39,8 @@ find_image() {
 
 tag_image() {
   local digest=${DIGEST:?} tag="$image:$version" existing
-  if existing=$(digest_of "$tag" 2> /dev/null) && [[ "$existing" != "$digest" ]]; then
+  existing=$(existing_digest "$tag")
+  if [[ -n "$existing" && "$existing" != "$digest" ]]; then
     echo "::error::$tag already names another image. Release a new version instead."
     exit 1
   fi

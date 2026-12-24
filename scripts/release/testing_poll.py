@@ -346,7 +346,11 @@ def acceptance_records(api, release, inspected, scratch):
 
 @dataclass(frozen=True)
 class Acceptances:
-    """Signs what passed on Testing. Records stay in the state folder until they are delivered."""
+    """Signs what a poll just deployed. Records stay in the state folder until they are delivered.
+
+    Nothing is kept for a failed update. A replay can finish it with an older bundle than the registry copy,
+    so only the poll that delivered the bundle knows which image Testing runs.
+    """
 
     state: Path
     folder: Path
@@ -354,31 +358,26 @@ class Acceptances:
     sign: Callable
     now: Callable = lambda: datetime.now(timezone.utc)
 
-    def prepare(self, revision, records):
-        (self.state / f"prepared-{revision}.json").write_text(json.dumps(records))
-
-    def settle(self, current):
-        """Accept the update that Testing now runs, drop any that failed, then deliver what is waiting."""
-        for prepared in self.state.glob("prepared-*.json"):
-            if prepared.name == f"prepared-{current}.json":
-                self.accept(prepared, current)
-            prepared.unlink()
+    def accept(self, revision, records):
+        now = self.now()
+        times = {"accepted_at": utc(now), "expires_at": utc(now + ACCEPTANCE_LIFETIME)}
+        partial = self.state / f"partial-{revision}"
         try:
-            for waiting in sorted(self.state.glob("accepted-*.json")):
+            partial.write_text(json.dumps([{**record, **times} for record in records]))
+            partial.replace(self.state / f"accepted-{revision}.json")
+        except OSError as error:
+            print(f"acceptance not recorded ({type(error).__name__}); release a later image", file=sys.stderr)
+
+    def deliver_waiting(self):
+        """Testing itself is healthy, so a missing folder or a damaged file must not stop its deployments."""
+        for waiting in sorted(self.state.glob("accepted-*.json")):
+            try:
                 for record in json.loads(waiting.read_text()):
                     self.deliver(record)
                 waiting.unlink()
-        except (OSError, subprocess.SubprocessError) as error:
-            # Testing itself is healthy, so a missing folder must not stop its deployments.
-            print(f"acceptance not delivered ({type(error).__name__}); the next poll will retry", file=sys.stderr)
-
-    def accept(self, prepared, revision):
-        now = self.now()
-        times = {"accepted_at": utc(now), "expires_at": utc(now + ACCEPTANCE_LIFETIME)}
-        records = [{**record, **times} for record in json.loads(prepared.read_text())]
-        partial = self.state / f"partial-{revision}"
-        partial.write_text(json.dumps(records))
-        partial.replace(self.state / f"accepted-{revision}.json")
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                print(f"{waiting.name} not delivered ({type(error).__name__}); the next poll will retry",
+                      file=sys.stderr)
 
     def deliver(self, record):
         name = f"testing-acceptance-{record['component']}-{record['source_revision']}.json"
@@ -401,7 +400,7 @@ def poll(api, workflow, transport, state, key, sign, acceptances=None):
     sha = api.branch()
     current = transport("--current").strip()
     if acceptances:
-        acceptances.settle(current)
+        acceptances.deliver_waiting()
     release = resolve(api, workflow, sha, current)
     if not release.runs:
         return "already on exact main"
@@ -441,12 +440,11 @@ def poll(api, workflow, transport, state, key, sign, acceptances=None):
             raise Pending("another run attempt superseded the release")
         if api.branch() != sha:
             raise Pending("main advanced immediately before activation")
-        if records:
-            acceptances.prepare(sha, records)
         transport("--source-sha", sha, "--bundle", str(bundle))
         insist(transport("--current").strip() == sha, "transport returned without verified activation")
-        if acceptances:
-            acceptances.settle(sha)
+        if records:
+            acceptances.accept(sha, records)
+            acceptances.deliver_waiting()
     return f"testing applied {sha} ({len(images)} changed app images)"
 
 

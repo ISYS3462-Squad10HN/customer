@@ -42,6 +42,20 @@ test('every application Dockerfile pins its external bases, with one digest per 
   }
 });
 
+test('the fixture image carries the label that keeps it out of releases and Testing acceptance', () => {
+  const read = path => readFileSync(new URL(path, dockerfiles), 'utf8');
+  const label = 'io.roomscanner.fixture';
+  // Every fixture target is built from the runtime stage, so each one inherits the label.
+  const [build, runtime, ...targets] = read('discovery.fixture.Dockerfile').split(/^FROM /m).slice(1);
+  assert.match(build, / AS build\s/);
+  assert.match(runtime, / AS runtime\s/);
+  assert.ok(targets.length > 0 && targets.every(stage => stage.startsWith('runtime AS ')));
+  assert.match(runtime, new RegExp(`^LABEL ${label.replaceAll('.', '\\.')}=true$`, 'm'));
+  for (const reader of ['../../scripts/release/publish-main-images.sh', '../../scripts/release/testing_poll.py']) {
+    assert.ok(read(reader).includes(label), `${reader} must check ${label}`);
+  }
+});
+
 test('the local and fixture Maven builders share the Maven pin and project Java major', () => {
   const pom = readFileSync(new URL('../../pom.xml', import.meta.url), 'utf8');
   const java = pom.match(/<java\.version>(\d+)<\/java\.version>/)?.[1];

@@ -74,6 +74,8 @@ jobs:
           bash scripts/release/deploy-infra-policy.test.sh
           python3 -B scripts/release/test-verify-bootstrap-set.py -v
       - name: Rehearse publishing from main and releasing the same image
+        # A main run must not depend on this download, because Testing waits for that run.
+        if: github.event_name == 'pull_request'
         run: bash scripts/release/promote.test.sh
       - name: Calculate an affected-component plan
         id: select

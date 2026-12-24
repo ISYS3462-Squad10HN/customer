@@ -3,7 +3,8 @@
 set -euo pipefail
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
-registry=$(docker run --detach --rm --publish 127.0.0.1::5000 registry:3.0.0)
+registry=$(docker run --detach --rm --publish 127.0.0.1::5000 \
+  registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e)
 trap 'docker rm --force "$registry" > /dev/null; rm -rf -- "$work"' EXIT
 cd "$work"
 address="127.0.0.1:$(docker port "$registry" 5000/tcp | sed -n '1s/.*://p')"
@@ -77,7 +78,10 @@ second=$(digest_of "$IMAGE_REPO:git-$GITHUB_SHA")
 [[ "$second" != "$digest" ]]
 DIGEST="$second" refused 'already names another image' bash "$scripts/promote.sh" tag
 [[ $(digest_of "$IMAGE_REPO:v1.0.0") == "$digest" ]]
-echo 'A missing image, a fixture build and a moved version tag are refused.'
+for step in find tag; do
+  IMAGE_REPO=127.0.0.1:1/customer-web DIGEST="$digest" refused 'Could not read' bash "$scripts/promote.sh" "$step"
+done
+echo 'A missing image, a fixture build, a moved version tag and an unreachable registry are refused.'
 
 rm -rf ci-images registry-manifests published-images.txt
 mkdir ci-images
