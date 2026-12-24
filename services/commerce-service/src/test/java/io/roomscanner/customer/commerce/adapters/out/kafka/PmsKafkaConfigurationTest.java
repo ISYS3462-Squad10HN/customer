@@ -93,6 +93,16 @@ class PmsKafkaConfigurationTest {
             });
   }
 
+  @Test
+  void theCheckoutSwitchReachesPartnerStays() {
+    enabled()
+        .withPropertyValues("commerce.checkout.enabled=false")
+        .run(
+            context ->
+                assertThat(context.getBean(PartnerBookings.class))
+                    .hasFieldOrPropertyWithValue("checkoutEnabled", false));
+  }
+
   /** The PMS sender waits for the broker, so payment recovery needs a worker of its own. */
   @Test
   void theSenderAndPaymentRecoveryUseDifferentWorkers() throws Exception {

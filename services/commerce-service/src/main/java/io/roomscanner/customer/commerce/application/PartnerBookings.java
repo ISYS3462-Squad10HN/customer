@@ -247,6 +247,7 @@ public class PartnerBookings {
 
   private Order askOnceMore(UUID customer, UUID id) {
     if (lock(customer, id).order().status().equals("QUOTE_UNANSWERED")) {
+      CheckoutAdmission.requireOpen(checkoutEnabled);
       jdbc.update(
           "update commerce_partner_order set status='QUOTE_PENDING',failure_code=null where id=?",
           id);

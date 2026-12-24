@@ -61,9 +61,9 @@ WHERE status IN ('QUOTE_PENDING', 'QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL
 SELECT order_id, kind, attempt, state FROM commerce_partner_command WHERE state <> 'ANSWERED';
 ```
 
-`COMMERCE_CHECKOUT_ENABLED=false` refuses new prices and first visits to a payment page. A payment page that was already opened, its booking, cancellations and refunds carry on.
+`COMMERCE_CHECKOUT_ENABLED=false` refuses new prices, asking again for an unanswered one, and first visits to a payment page. A payment page that was already opened, its booking, cancellations and refunds carry on. The setting pauses every new Commerce payment, including Premium.
 
-To roll back, set that switch first, wait until both queries are empty, stop every instance and set the switch to `false`. A confirmed stay keeps the link needed until check-out. With the link off, the customer cannot see or cancel it, and the owner's messages about it are lost after seven days.
+To roll back, set `COMMERCE_CHECKOUT_ENABLED=false` and wait until both queries are empty. Then stop every instance, set `COMMERCE_PMS_KAFKA_ENABLED=false`, and set `COMMERCE_CHECKOUT_ENABLED` back to `true`. A confirmed stay keeps the link needed until check-out. With the link off, the customer cannot see or cancel it, and the owner's messages about it are lost after seven days.
 
 ## Check it
 
