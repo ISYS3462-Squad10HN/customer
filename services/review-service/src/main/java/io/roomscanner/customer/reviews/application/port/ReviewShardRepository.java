@@ -1,9 +1,11 @@
 package io.roomscanner.customer.reviews.application.port;
 
 import io.roomscanner.customer.reviews.domain.BookingEligibilityEvidence;
+import io.roomscanner.customer.reviews.domain.FeedbackOption;
 import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.Review;
 import io.roomscanner.customer.reviews.domain.ReviewEligibility;
+import io.roomscanner.customer.reviews.domain.ReviewScores;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -17,6 +19,18 @@ public interface ReviewShardRepository {
   record Page(List<Review> items, Cursor nextCursor) {
     public Page {
       items = List.copyOf(items);
+    }
+  }
+
+  /** Active source row. The internal cursor does not belong in a public response. */
+  record PublicReviewRow(
+      String providerId,
+      Cursor position,
+      ReviewScores scores,
+      List<FeedbackOption> feedback,
+      String comment) {
+    public PublicReviewRow {
+      feedback = List.copyOf(feedback);
     }
   }
 
@@ -43,6 +57,8 @@ public interface ReviewShardRepository {
     void archive(Review review, Instant archivedAt);
 
     Page listOwned(UUID customerId, Cursor cursor, int limit);
+
+    List<PublicReviewRow> publicReviewRows(String providerId, Cursor cursor, int limit);
 
     List<RatingInput.Row> ratingRows(String providerId);
 
