@@ -39,7 +39,7 @@ A message Commerce cannot use goes to `<topic>.dlq`. Nothing reads those topics 
 
 ## Switch it on
 
-The link is off by default and a simulated partner answers. The two sides use separate tables, so an order made on one does not appear on the other. Finish open partner stays before changing the setting, and use the same setting on every instance.
+The link is off by default. In `commerce-demo` a simulated partner then answers. In `commerce` nothing does. The link itself works in both profiles, but the `/demo/partner` address exists only in `commerce-demo`, so customers can order partner stays only there for now. The two sides use separate tables, so an order made on one does not appear on the other. Finish open partner stays before changing the setting, and use the same setting on every instance.
 
 | Setting | Meaning |
 | --- | --- |
@@ -61,7 +61,9 @@ WHERE status IN ('QUOTE_PENDING', 'QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL
 SELECT order_id, kind, attempt, state FROM commerce_partner_command WHERE state <> 'ANSWERED';
 ```
 
-To roll back, wait until both queries are empty, stop every instance and set the switch to `false`. A confirmed stay keeps the link needed until check-out. With the link off, the customer cannot see or cancel it, and the owner's messages about it are lost after seven days.
+`COMMERCE_CHECKOUT_ENABLED=false` refuses new prices and first visits to a payment page. A payment page that was already opened, its booking, cancellations and refunds carry on.
+
+To roll back, set that switch first, wait until both queries are empty, stop every instance and set the switch to `false`. A confirmed stay keeps the link needed until check-out. With the link off, the customer cannot see or cancel it, and the owner's messages about it are lost after seven days.
 
 ## Check it
 
@@ -77,7 +79,8 @@ The PMS, Squad 4 and Squad 9 have not taken part in any of these checks.
 
 - The portal's partner page still drives the simulated partner. It needs a guest form, a link to the owner's payment page and the waiting states before this link can be used from the browser.
 - The contract says the PMS issues its booking ID with the price, but the quote answer has no field for it. Commerce learns it from the create answer.
-- The browser contract has no fields yet for the payment page or the guest's details of a partner stay.
+- The browser contract has no fields yet for the payment page or the guest's details of a partner stay. Until it does, partner stays have no address outside `commerce-demo`.
+- A send the broker did not acknowledge may still have arrived, yet it does not count towards the four attempts. The Provider Portal link counts it. Counting it here would lose a paid create when the broker is down for about a minute.
 - The PMS needs its own login and permissions on our broker. `kafka.sh` does not create them.
 - Commerce does not yet notify the customer about a confirmation or a failed refund, or flag a refund that stays pending for 26 hours.
 - The squads still have to agree on Squad 10's return addresses for Testing and production.

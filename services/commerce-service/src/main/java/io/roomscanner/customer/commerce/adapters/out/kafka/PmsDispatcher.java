@@ -81,7 +81,7 @@ class PmsDispatcher {
     void run() throws TimeoutException, InterruptedException;
   }
 
-  @Scheduled(fixedDelay = 400)
+  @Scheduled(fixedDelay = 400, scheduler = "pmsScheduler")
   void dispatch() {
     try {
       for (int step = 0; step < BATCH; step++) {

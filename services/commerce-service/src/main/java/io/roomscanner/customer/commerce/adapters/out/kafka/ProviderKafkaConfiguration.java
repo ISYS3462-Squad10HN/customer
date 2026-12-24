@@ -188,7 +188,7 @@ class ProviderKafkaConfiguration {
     return scheduler("provider-dispatch-");
   }
 
-  private static ThreadPoolTaskScheduler scheduler(String prefix) {
+  static ThreadPoolTaskScheduler scheduler(String prefix) {
     var scheduler = new ThreadPoolTaskScheduler();
     scheduler.setPoolSize(1);
     scheduler.setThreadNamePrefix(prefix);

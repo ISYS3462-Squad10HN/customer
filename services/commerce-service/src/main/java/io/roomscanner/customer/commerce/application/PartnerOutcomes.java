@@ -29,7 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * message that breaks the agreement changes nothing and is thrown back to the listener.
  */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 @ConditionalOnProperty(name = "commerce.pms.kafka.enabled", havingValue = "true")
 public class PartnerOutcomes {
   private static final Logger LOG = LoggerFactory.getLogger(PartnerOutcomes.class);

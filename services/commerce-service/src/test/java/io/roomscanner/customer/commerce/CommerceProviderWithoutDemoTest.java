@@ -40,6 +40,8 @@ import tools.jackson.databind.json.JsonMapper;
     properties = {
       "commerce.provider.kafka.enabled=true",
       "commerce.provider.kafka.quote-reply-group=roomscanner.cp.commerce.profile-test",
+      "commerce.pms.kafka.enabled=true",
+      "commerce.pms.return-origin=https://portal.example",
       "spring.kafka.properties.security.protocol=SASL_SSL",
       // No broker is involved. The quote consumer cannot become ready.
       "spring.kafka.listener.auto-startup=false",
@@ -99,6 +101,8 @@ class CommerceProviderWithoutDemoTest {
     assertThat(context.getBeansOfType(OwnerDecisionService.class)).hasSize(1);
     assertThat(context.containsBean("providerBookingDispatcher")).isTrue();
     assertThat(context.containsBean("providerBookingReplies")).isTrue();
+    assertThat(context.containsBean("pmsDispatcher")).isTrue();
+    assertThat(context.containsBean("pmsReplyListener")).isTrue();
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from information_schema.columns where table_name='commerce_quote' and column_name='order_id'",

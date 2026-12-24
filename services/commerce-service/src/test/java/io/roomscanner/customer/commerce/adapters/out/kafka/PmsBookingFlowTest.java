@@ -36,6 +36,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -124,6 +125,10 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     web.paymentReturn(customer, id);
     dispatcher.dispatch();
     return id;
+  }
+
+  private void pauseCheckouts() {
+    ReflectionTestUtils.setField(bookings, "checkoutEnabled", false);
   }
 
   private UUID created() {
@@ -308,6 +313,33 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(web.openPayment(customer, id).paymentUrl())
         .isEqualTo("https://www.sandbox.paypal.com/checkoutnow?token=1");
     assertThat(web.list(customer)).extracting(Order::orderId).containsExactly(id);
+  }
+
+  @Test
+  void pausedCheckoutsStartNothingNewAndKeepTheOldOrder() {
+    var key = nextKey();
+    var request = new QuoteRequest(stay(), "SQUAD-9", guest(), null);
+    var id = web.quote(customer, key, request).orderId();
+    dispatcher.dispatch();
+    answerQuote(quoteReply());
+    pauseCheckouts();
+
+    refused("SERVICE_UNAVAILABLE", () -> ask(nextKey(), "SQUAD-9", null));
+    refused("SERVICE_UNAVAILABLE", () -> ask(nextKey(), "SQUAD-9", id));
+    refused("SERVICE_UNAVAILABLE", () -> web.openPayment(customer, id));
+    assertThat(web.quote(customer, key, request).status()).isEqualTo("QUOTED");
+    assertThat(web.list(customer)).hasSize(1);
+  }
+
+  @Test
+  void pausedCheckoutsLetAnOpenedPaymentFinish() {
+    var id = quoted();
+    var page = web.openPayment(customer, id);
+    pauseCheckouts();
+
+    assertThat(web.openPayment(customer, id)).isEqualTo(page);
+    assertThat(web.paymentReturn(customer, id).status()).isEqualTo("OUTCOME_UNKNOWN");
+    assertThat(web.cancel(customer, id, null).cancellation()).isEqualTo("REQUESTED");
   }
 
   @Test
