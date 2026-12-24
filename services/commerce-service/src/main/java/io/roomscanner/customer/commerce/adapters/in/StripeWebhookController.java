@@ -3,13 +3,12 @@ package io.roomscanner.customer.commerce.adapters.in;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.net.Webhook;
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.adapters.out.FixturePaymentAdapter;
 import io.roomscanner.customer.commerce.application.BookingPaymentService;
+import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -20,11 +19,11 @@ import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.json.JsonMapper;
 
 @RestController
-@Profile("commerce-demo")
+@Profile("commerce")
 public class StripeWebhookController {
   private final String secret;
   private final BookingPaymentService payments;
-  private final FixturePaymentAdapter fixture;
+  private final DemoPaymentProcessor processor;
   private final JdbcTemplate db;
   private final Clock clock;
   private final JsonMapper json = JsonMapper.builder().build();
@@ -32,13 +31,13 @@ public class StripeWebhookController {
   public StripeWebhookController(
       @Value("${commerce.webhook.secret}") String secret,
       BookingPaymentService payments,
-      FixturePaymentAdapter fixture,
+      DemoPaymentProcessor processor,
       JdbcTemplate db,
       Clock clock) {
     if (secret.isBlank()) throw new IllegalArgumentException("Webhook secret required");
     this.secret = secret;
     this.payments = payments;
-    this.fixture = fixture;
+    this.processor = processor;
     this.db = db;
     this.clock = clock;
   }
@@ -63,92 +62,41 @@ public class StripeWebhookController {
         || event.path("livemode").asBoolean()
         || !"succeeded".equals(obj.path("status").asString(""))
         || !obj.path("amount_received").isIntegralNumber()) throw new IllegalArgumentException();
+    if (!obj.path("metadata").has("attemptId")) return;
     var attempt = UUID.fromString(obj.path("metadata").path("attemptId").asString(""));
     if (db.update(
             "insert into commerce_inbox(source,event_id) values('stripe',?) on conflict do nothing",
             id)
         == 0) return;
-    payments.confirm(
+    var reference = obj.path("id").asString("");
+    if (reference.isBlank()) throw new IllegalArgumentException();
+    var currency = obj.path("currency").asString("").toUpperCase(Locale.ROOT);
+    var amount = obj.path("amount_received").asLong();
+    // Direct Stripe events omit the Connect account. Verify the original intent in our account.
+    if (!event.has("account")) {
+      var capture =
+          processor
+              .lookup(attempt, reference)
+              .filter(result -> "SUCCESS".equals(result.status()) && result.capturedAt() != null)
+              .orElseThrow(
+                  () ->
+                      new CommerceError(
+                          503, "CAPTURE_UNVERIFIED", "Payment verification pending."));
+      if (!reference.equals(capture.reference())
+          || !currency.equals(capture.currency())
+          || amount != capture.amountMinor())
+        throw new CommerceError(409, "PAYMENT_MISMATCH", "Payment details do not match.");
+      payments.confirmSignedWebhook(attempt, capture);
+      return;
+    }
+    payments.confirmSignedWebhook(
         attempt,
         new PaymentPort.Result(
             "SUCCESS",
-            obj.path("id").asString(""),
+            reference,
             event.path("account").asString(""),
-            obj.path("currency").asString("").toUpperCase(Locale.ROOT),
-            obj.path("amount_received").asLong(),
-            fixture.capturedAt(attempt, obj.path("id").asString(""))));
-  }
-
-  @PostMapping("/demo/payments/{id}/decline")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  @Transactional
-  public void declinePremium(@RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
-    var states =
-        db.queryForList(
-            "select status from commerce_payment where id=? and customer_id=? and purpose='PREMIUM' for update",
-            String.class,
-            id,
-            customer);
-    if (states.isEmpty()) throw new CommerceError(404, "NOT_FOUND", "Unknown Premium payment.");
-    if ("FAILED".equals(states.getFirst())) return;
-    if (!"REQUIRES_ACTION".equals(states.getFirst()))
-      throw new CommerceError(409, "PAYMENT_COMPLETED", "Check your membership status.");
-    payments.confirm(id, fixture.capture(id, "demo_decline", "USD", 10000));
-  }
-
-  @PostMapping("/demo/payments/{id}/confirm")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  @Transactional
-  public void complete(
-      @RequestAttribute("customerId") UUID customer,
-      @PathVariable UUID id,
-      @RequestBody Map<String, Object> body)
-      throws java.security.GeneralSecurityException {
-    var rows =
-        db.queryForList(
-            "select * from commerce_payment where id=? and customer_id=? for update", id, customer);
-    if (rows.isEmpty()) throw new CommerceError(404, "NOT_FOUND", "Unknown payment.");
-    var row = rows.getFirst();
-    if (body.size() != 1 || !row.get("purpose").equals(body.get("purpose")))
-      throw new CommerceError(409, "PAYMENT_PURPOSE_MISMATCH", "Check the selected payment.");
-    if ("FAILED".equals(row.get("status")))
-      throw new CommerceError(409, "PAYMENT_DECLINED", "This payment was declined.");
-    var startPremium =
-        "PREMIUM".equals(row.get("purpose")) && "REQUIRES_ACTION".equals(row.get("status"));
-    var result =
-        fixture.complete(
-            id, (String) row.get("currency"), (Long) row.get("amount_minor"), startPremium);
-    if (!"SUCCESS".equals(result.status()))
-      throw new CommerceError(
-          409, "CAPTURE_UNVERIFIED", "Check the current payment before confirming.");
-    var event =
-        Map.of(
-            "id",
-            "evt_" + id,
-            "type",
-            "payment_intent.succeeded",
-            "livemode",
-            false,
-            "account",
-            result.account(),
-            "data",
-            Map.of(
-                "object",
-                Map.of(
-                    "status",
-                    "succeeded",
-                    "id",
-                    result.reference(),
-                    "metadata",
-                    Map.of("attemptId", id),
-                    "amount_received",
-                    result.amountMinor(),
-                    "currency",
-                    result.currency())));
-    var payload = json.writeValueAsString(event);
-    receive(
-        payload.getBytes(StandardCharsets.UTF_8),
-        Webhook.Signature.generateSignatureHeader(
-            payload, secret, clock.instant().getEpochSecond()));
+            currency,
+            amount,
+            processor.capturedAt(attempt, reference)));
   }
 }

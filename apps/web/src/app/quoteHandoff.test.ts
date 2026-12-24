@@ -1,6 +1,7 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { afterSignIn, signInHref } from './routes';
 import { quoteStay } from '../features/commerce/commerceService';
+import { portalSession } from '../features/sign-in/session';
 import {
   checkoutSelection,
   parseRoomDetailHref,
@@ -28,7 +29,18 @@ const stay = {
   roomQuantity: 2,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() =>
+  portalSession.signIn({
+    accessToken: 'synthetic-token',
+    expiresInSeconds: 900,
+    customerId: '019af234-5100-7000-8d00-000000000001',
+    role: 'CUSTOMER',
+  }),
+);
+afterEach(() => {
+  portalSession.signOut();
+  vi.unstubAllGlobals();
+});
 
 test.each([
   seeded,

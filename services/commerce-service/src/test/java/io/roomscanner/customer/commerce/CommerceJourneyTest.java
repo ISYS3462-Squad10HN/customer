@@ -8,7 +8,9 @@ import com.stripe.net.Webhook;
 import com.sun.net.httpserver.HttpServer;
 import io.roomscanner.customer.commerce.adapters.out.CommerceOutboxKafkaAdapter;
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
+import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
+import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -28,19 +30,35 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.springframework.test.annotation.DirtiesContext(
+    classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 @ActiveProfiles("commerce-demo")
 class CommerceJourneyTest extends CommerceDatabaseTest {
+  // The HTTP journey runs without Redis; the cache adapter has its own tests.
+  @org.springframework.test.context.bean.override.mockito.MockitoBean
+  io.roomscanner.customer.commerce.application.ReplyCache replyCache;
+
   private static final String SECRET = UUID.randomUUID().toString();
+  private static final String GATEWAY_KEY = UUID.randomUUID().toString();
   private static final JsonMapper JSON = new JsonMapper();
   private static final UUID ROOM = UUID.randomUUID();
   private static HttpServer catalogue;
   private final HttpClient browser = HttpClient.newHttpClient();
   private final List<String> sent = new ArrayList<>();
-  private String cookie = "";
+
+  /** Identities the gateway forwards after verifying an Identity session (X-Customer-Id). */
+  private static final Map<String, String> CUSTOMERS =
+      Map.of(
+          "a", "019af234-5100-7000-8d00-00000000000a",
+          "b", "019af234-5100-7000-8d00-00000000000b");
+
+  private String customer = "";
   private CommerceOutboxKafkaAdapter relay;
   @LocalServerPort int port;
   @Autowired FixtureOwnerService owner;
   @Autowired BookingOutcomeService outcomes;
+  @Autowired BookingPaymentService payments;
+  @Autowired PartnerFixtureRelay partner;
 
   @DynamicPropertySource
   static void configure(DynamicPropertyRegistry properties) throws IOException {
@@ -77,6 +95,9 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     properties.add(
         "commerce.catalogue", () -> "http://127.0.0.1:" + catalogue.getAddress().getPort());
     properties.add("commerce.webhook.secret", () -> SECRET);
+    properties.add("commerce.stripe.secret-key", () -> "");
+    properties.add("commerce.stripe.publishable-key", () -> "");
+    properties.add("GATEWAY_COMMERCE_SECRET", () -> GATEWAY_KEY);
     properties.add(
         "spring.datasource.url",
         () -> "jdbc:postgresql://127.0.0.1:" + POSTGRES.getPort() + "/postgres");
@@ -99,7 +120,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
               sent.add(call.getArgument(2, String.class));
               return CompletableFuture.completedFuture(null);
             });
-    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes);
+    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes, partner, false);
   }
 
   void deliver() throws Exception {
@@ -115,7 +136,8 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     var builder =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
             .timeout(Duration.ofSeconds(10));
-    if (!cookie.isBlank()) builder.header("Cookie", cookie);
+    if (!path.startsWith("/webhooks/")) builder.header("X-Commerce-Gateway", GATEWAY_KEY);
+    if (!customer.isBlank()) builder.header("X-Customer-Id", customer);
     if (headers.length > 0) builder.headers(headers);
     if (body != null)
       builder
@@ -123,9 +145,15 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
           .POST(
               HttpRequest.BodyPublishers.ofString(
                   body instanceof String s ? s : JSON.writeValueAsString(body)));
-    var response = browser.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    var pending = browser.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString());
+    if (path.startsWith("/demo/partner") && body != null) {
+      while (!pending.isDone()) {
+        deliver();
+        Thread.sleep(10);
+      }
+    }
+    var response = pending.get();
     assertThat(response.statusCode()).as("%s %s", path, response.body()).isEqualTo(status);
-    response.headers().firstValue("Set-Cookie").ifPresent(c -> cookie = c.split(";")[0]);
     return response.body().isEmpty() ? null : JSON.readTree(response.body());
   }
 
@@ -133,8 +161,8 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     return call(path, body, status, "Idempotency-Key", UUID.randomUUID().toString());
   }
 
-  void login(String account) throws Exception {
-    post("/demo/session", Map.of("account", account), 200);
+  void login(String account) {
+    customer = CUSTOMERS.getOrDefault(account, "");
   }
 
   private Map<String, Object> partnerStay() {
@@ -165,6 +193,16 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     var key = UUID.randomUUID().toString();
     var quote = call(path, Map.of("stay", stay), 200, "Idempotency-Key", key);
     assertThat(call(path, Map.of("stay", stay), 200, "Idempotency-Key", key)).isEqualTo(quote);
+    assertThat(
+            jdbc.queryForList(
+                """
+        select o.kind from commerce_outbox o join commerce_inbox i
+        on i.source='local' and i.event_id=o.id::text order by o.id""",
+                String.class))
+        .containsExactly("PMS_QUOTE", "PMS_REPLY");
+    var changed = new HashMap<>(stay);
+    changed.put("adults", 1);
+    call(path, Map.of("stay", changed), 409, "Idempotency-Key", key);
     assertThat(quote.get("amountMinor").asLong()).isEqualTo(11000);
     var id = quote.get("orderId").asString();
     var url = path + "/" + id;
@@ -184,6 +222,9 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post(url, event(cancelled, "REFUND_FAILED"), 409);
     var failed = post(url, event(refunded, "REFUND_FAILED"), 200);
     assertThat(failed.get("status").asString()).isEqualTo("CANCELLED");
+    assertThat(jdbc.queryForList("select kind from commerce_outbox", String.class))
+        .contains("PMS_CREATE", "PMS_CANCEL", "PMS_OUTCOME", "PMS_PAYMENT");
+    assertThat(call(url, lost, 200, "Idempotency-Key", key)).isEqualTo(failed);
     assertThat(call(path, null, 200).get(0)).isEqualTo(failed);
     assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
         .isZero();
@@ -193,6 +234,44 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     call(url, null, 404);
     post(url, event(failed, "CANCEL"), 404);
     assertThat(call(path, null, 200).size()).isZero();
+  }
+
+  @Test
+  void pendingPartnerRequestCanResumeAfterTheCallerIsGone() throws Exception {
+    login("a");
+    var key = UUID.randomUUID().toString();
+    var request = Map.of("stay", partnerStay());
+    var response =
+        browser.send(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/demo/partner"))
+                .timeout(Duration.ofSeconds(20))
+                .header("X-Commerce-Gateway", GATEWAY_KEY)
+                .header("X-Customer-Id", customer)
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(request)))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).isEqualTo(503);
+    assertThat(JSON.readTree(response.body()).get("code").asString()).isEqualTo("PARTNER_PENDING");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_partner", Integer.class))
+        .isZero();
+    deliver();
+    var original = jdbc.queryForObject("select id from commerce_demo_partner", UUID.class);
+    // Lose the receipt after the owner has committed. Redelivery must find the same order and
+    // reply.
+    jdbc.update("delete from commerce_inbox where source='local'");
+    wireBroker();
+    relay.receive(
+        jdbc.queryForObject(
+            "select id::text from commerce_outbox where kind='PMS_QUOTE'", String.class));
+    deliver();
+    var recovered = call("/demo/partner", request, 200, "Idempotency-Key", key);
+    assertThat(recovered.get("orderId").asString()).isEqualTo(original.toString());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_partner", Integer.class))
+        .isOne();
+    assertThat(jdbc.queryForObject("select count(*) from commerce_outbox", Integer.class))
+        .isEqualTo(2);
   }
 
   @Test
@@ -297,6 +376,88 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void declinedBookingRetryRecoversOnePaidStayWithoutChangingOwnerOrder() throws Exception {
+    login("a");
+    var request = stay();
+    var quote = post("/booking-quotes", request, 200);
+    var handle = quote.get("quoteId").asString();
+    var quoteId = UUID.fromString(handle);
+    var ownerOrder =
+        jdbc.queryForObject("select order_id from commerce_quote where id=?", UUID.class, quoteId);
+
+    request.put("acceptedQuoteId", handle);
+    request.put("paymentMethodToken", "demo_decline");
+    var failedKey = UUID.randomUUID().toString();
+    call("/bookings", request, 402, "Idempotency-Key", failedKey);
+    call("/bookings", request, 402, "Idempotency-Key", failedKey);
+    assertThat(call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items").size()).isZero();
+    var first =
+        jdbc.queryForMap(
+            "select id,provider_reference,processor_account,currency,amount_minor from"
+                + " commerce_payment where status='FAILED'");
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class)).isOne();
+
+    request.put("paymentMethodToken", "demo_success");
+    var paidKey = UUID.randomUUID().toString();
+    var paid = call("/bookings", request, 202, "Idempotency-Key", paidKey);
+    assertThat(paid.get("paymentId").asString()).isNotEqualTo(first.get("id").toString());
+    assertThat(call("/bookings", request, 202, "Idempotency-Key", paidKey)).isEqualTo(paid);
+    assertThat(call("/demo/recover?quoteId=" + handle, null, 200)).isEqualTo(paid);
+    assertThat(
+            jdbc.queryForList(
+                "select distinct q.order_id from commerce_booking b join commerce_quote q on"
+                    + " b.quote_id=q.id",
+                UUID.class))
+        .containsExactly(ownerOrder);
+
+    // A signed but stale event for the failed attempt must not revive it, create another stay,
+    // or update the current payment. This is a synthetic fixture, not a real Stripe transaction.
+    var stale =
+        JSON.writeValueAsString(
+            Map.of(
+                "type",
+                "payment_intent.succeeded",
+                "id",
+                "evt_declined_late",
+                "account",
+                first.get("processor_account"),
+                "livemode",
+                false,
+                "data",
+                Map.of(
+                    "object",
+                    Map.of(
+                        "id", first.get("provider_reference"),
+                        "status", "succeeded",
+                        "amount_received", first.get("amount_minor"),
+                        "currency", first.get("currency"),
+                        "metadata", Map.of("attemptId", first.get("id").toString())))));
+    call(
+        "/webhooks/payments/stripe",
+        stale,
+        204,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(stale, SECRET, Instant.now().getEpochSecond()));
+    deliver();
+    deliver();
+    var trips = call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items");
+    assertThat(trips.size()).isOne();
+    assertThat(trips.get(0).get("bookingId").asString())
+        .isEqualTo(paid.get("bookingId").asString());
+    var recovered = call("/demo/recover?quoteId=" + handle, null, 200);
+    assertThat(recovered.get("bookingId")).isEqualTo(paid.get("bookingId"));
+    assertThat(recovered.get("paymentId")).isEqualTo(paid.get("paymentId"));
+    assertThat(
+            jdbc.queryForObject(
+                "select status from commerce_payment where id=?", String.class, first.get("id")))
+        .isEqualTo("FAILED");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
+  }
+
+  @Test
   void declinedPremiumCanRetryWithoutActivatingOrCapturingTheFirstAttempt() throws Exception {
     login("a");
     var path = "/memberships/premium/checkout";
@@ -319,6 +480,63 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + next + "/confirm", Map.of("purpose", "PREMIUM"), 204);
     post("/demo/payments/" + next + "/decline", Map.of(), 409);
     assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("PREMIUM");
+  }
+
+  @Test
+  void directAccountWebhookRecoversOnlyTheVerifiedOriginalCharge() throws Exception {
+    login("a");
+    var payment = book("demo_lost", 202).get("paymentId").asString();
+    var event =
+        """
+        {"type":"payment_intent.succeeded","livemode":false,"id":"evt_direct",
+         "data":{"object":{"id":"pi_%1$s","status":"succeeded","amount_received":10000,
+         "currency":"usd","metadata":{"attemptId":"%1$s"}}}}
+        """
+            .formatted(payment);
+    var path = "/webhooks/payments/stripe";
+    var unrelated = event.replace("pi_" + payment, "pi_unrelated");
+    call(
+        path,
+        unrelated,
+        503,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(
+            unrelated, SECRET, Instant.now().getEpochSecond()));
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("PROCESSING");
+    for (int delivery = 0; delivery < 2; delivery++) {
+      call(
+          path,
+          event,
+          204,
+          "Stripe-Signature",
+          Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    }
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("CAPTURED");
+    assertThat(jdbc.queryForList("select kind from commerce_outbox", String.class))
+        .containsExactly("BOOKING_CREATE");
+  }
+
+  @Test
+  void lostReplyCanBeReconciledWithoutTheBrowserOrWebhook() throws Exception {
+    login("a");
+    var order = book("demo_lost", 202);
+    var payment = order.get("paymentId").asString();
+    jdbc.update("update commerce_payment set capture_started_at=now()-interval '25 hours'");
+    payments.reconcileStale();
+    payments.reconcileStale();
+    assertThat(call("/payments/" + payment, null, 200).get("status").asString())
+        .isEqualTo("CAPTURED");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_demo_processor where operation='CAPTURE'",
+                Integer.class))
+        .isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
   }
 
   @Test
@@ -349,11 +567,46 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + premium + "/confirm", Map.of("purpose", "PREMIUM"), 204);
     var active = call("/memberships/me", null, 200);
     assertThat(active.get("tier").asString()).isEqualTo("PREMIUM");
-    assertThat(call("/demo/session", null, 200).get("premiumUntil"))
-        .isEqualTo(active.get("validUntil"));
     post("/demo/payments/" + premium + "/confirm", Map.of("purpose", "PREMIUM"), 204);
     assertThat(call("/memberships/me", null, 200)).isEqualTo(active);
     assertThat(jdbc.queryForObject("select count(*) from commerce_booking", Integer.class)).isOne();
+  }
+
+  @Test
+  void premiumWebhookRetriesTheSameEventWhenCaptureTimeWasUnavailable() throws Exception {
+    login("a");
+    var checkout =
+        post("/memberships/premium/checkout", Map.of("returnPath", "/account/premium"), 201);
+    var id = checkout.get("paymentId").asString();
+    var event =
+        """
+        {"type":"payment_intent.succeeded","livemode":false,"account":"acct_roomscanner_fixture",
+         "id":"evt_%1$s","data":{"object":{"id":"pi_%1$s","status":"succeeded","amount_received":10000,
+         "currency":"usd","metadata":{"attemptId":"%1$s"}}}}
+        """
+            .formatted(id);
+    call(
+        "/webhooks/payments/stripe",
+        event,
+        503,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_inbox where source='stripe'", Integer.class))
+        .isZero();
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("STANDARD");
+    // Fixture confirmation records the processor time and redelivers evt_<paymentId>.
+    post("/demo/payments/" + id + "/confirm", Map.of("purpose", "PREMIUM"), 204);
+    call(
+        "/webhooks/payments/stripe",
+        event,
+        204,
+        "Stripe-Signature",
+        Webhook.Signature.generateSignatureHeader(event, SECRET, Instant.now().getEpochSecond()));
+    assertThat(call("/memberships/me", null, 200).get("tier").asString()).isEqualTo("PREMIUM");
+    assertThat(jdbc.queryForList("select kind from commerce_outbox", String.class))
+        .containsExactly("MEMBERSHIP_ACTIVATED");
   }
 
   @Test
@@ -423,13 +676,15 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
         .isEqualTo("PROCESSING");
     post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 204);
     var corrected = event.replace("wrong", "acct_roomscanner_fixture");
-    call(
-        path,
-        corrected,
-        204,
-        "Stripe-Signature",
-        Webhook.Signature.generateSignatureHeader(
-            corrected, SECRET, Instant.now().getEpochSecond()));
+    for (var payload : List.of(corrected, corrected, corrected.replace("evt_1", "evt_2"))) {
+      call(
+          path,
+          payload,
+          204,
+          "Stripe-Signature",
+          Webhook.Signature.generateSignatureHeader(
+              payload, SECRET, Instant.now().getEpochSecond()));
+    }
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
@@ -437,20 +692,51 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void sessionAndInputBoundariesFailClosed() throws Exception {
-    call("/demo/session", null, 200);
-    call("/memberships/me", null, 401);
-    call("/demo/session", Map.of("account", "a"), 403, "Sec-Fetch-Site", "cross-site");
-    post("/demo/session", Map.of("account", "invalid"), 400);
+  void refusesDirectCustomerClaimsWithoutTheGatewayCredential() throws Exception {
+    var request =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/memberships/me"))
+            .timeout(Duration.ofSeconds(10))
+            .header("X-Customer-Id", CUSTOMERS.get("a"));
+    assertThat(browser.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(401);
+    request.header("X-Commerce-Gateway", "forged");
+    assertThat(browser.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(401);
     login("a");
+    call("/memberships/me", null, 401, "X-Commerce-Gateway", GATEWAY_KEY);
+  }
+
+  @Test
+  void sessionAndInputBoundariesFailClosed() throws Exception {
+    call("/memberships/me", null, 401);
+    call("/memberships/me", null, 401, "X-Customer-Id", "not-a-customer");
+    // UUID.fromString also accepts short and upper-case spellings; the gateway sends only
+    // canonical.
+    call("/memberships/me", null, 401, "X-Customer-Id", "1-1-1-1-1");
+    call("/memberships/me", null, 401, "X-Customer-Id", "019AF234-5100-7000-8D00-00000000000A");
+    // The guest account switch is gone: no session can be opened inside Commerce.
+    call("/demo/session", null, 401);
+    post("/demo/session", Map.of("account", "a"), 401);
+    login("a");
+    // Two identities in one request are ambiguous; neither is trusted.
+    call("/memberships/me", null, 401, "X-Customer-Id", "019af234-5100-7000-8d00-00000000000b");
+    call("/memberships/me", null, 403, "Sec-Fetch-Site", "cross-site");
+    call("/memberships/me", null, 200, "Sec-Fetch-Site", "same-origin");
     call("/booking-quotes", stay(), 400);
     post("/booking-quotes", Map.of(), 400);
     post("/bookings/bad/cancellation-requests", Map.of(), 400);
     post("/memberships/premium/checkout", Map.of(), 400);
-    assertThat(book("demo_decline", 402).get("code").asString()).isEqualTo("PAYMENT_DECLINED");
-    var old = cookie;
-    login("logout");
-    cookie = old;
+    var declined = book("demo_decline", 402);
+    assertThat(declined.get("code").asString()).isEqualTo("PAYMENT_DECLINED");
+    // Default off: strict readers on the original contract must still accept the response.
+    assertThat(declined.propertyNames()).containsExactlyInAnyOrder("code", "message", "traceId");
+    assertThat(declined.get("message").asString())
+        .isIn(
+            java.util.Arrays.stream(
+                    io.roomscanner.customer.commerce.application.DeclineReason.values())
+                .map(io.roomscanner.customer.commerce.application.DeclineReason::message)
+                .toList());
+    login("signed-out");
     call("/bookings?group=PAST", null, 401);
   }
 }

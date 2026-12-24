@@ -72,8 +72,9 @@ deployment.
    runtime pushes coalesced to the latest eligible exact main, health
    failure/rollback, and positive/negative Cloudflare Access. PR CI uses the
    normal service image and does not prove signed Testing or rollback. Keep
-   the #227 isolated demo memory check separate from the 2 GiB smoke. Retain signed bundles for recovery
-   if the guest reports a pending journal. Image rollback is not database
+   the #227 isolated demo memory check separate from the 2 GiB smoke. Retain signed bundles and
+   [replay a failed update](../../scripts/deploy/testing/README.md#replay-a-failed-update)
+   from the original bundle. Image rollback is not database
    rollback; schema/data changes require separate compatibility, backup and
    restoration rehearsal, never silently promote a destructive migration.
 

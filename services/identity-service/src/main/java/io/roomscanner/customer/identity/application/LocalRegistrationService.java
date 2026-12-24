@@ -223,11 +223,6 @@ public final class LocalRegistrationService {
       try {
         var store = shards.shard(shard);
         for (PendingMail pending : store.pendingMail(limitPerShard, clock.instant())) {
-          // Sending the earlier messages takes time, so this link may have expired or been used,
-          // replaced or sent since the batch was read.
-          if (!store.isDeliverable(pending.messageId(), clock.instant())) {
-            continue;
-          }
           String token = sealer.open(pending.sealedToken());
           if (deliver(shard, pending.messageId(), pending.purpose(), pending.recipient(), token)) {
             delivered++;
@@ -304,7 +299,15 @@ public final class LocalRegistrationService {
   private boolean deliver(
       ShardId shard, UUID messageId, MailPurpose purpose, String recipient, String token) {
     var store = shards.shard(shard);
+    UUID claim = UUID.randomUUID();
     boolean sent;
+    try {
+      // The immediate registration path competes with scheduled retries on every replica.
+      if (!store.claimMail(messageId, claim, clock.instant())) return false;
+    } catch (RuntimeException unavailable) {
+      LOG.warning("Could not claim account mail. Leaving it pending.");
+      return false;
+    }
     try {
       sent = mail.send(purpose, recipient, token);
     } catch (RuntimeException ex) {
@@ -313,9 +316,9 @@ public final class LocalRegistrationService {
     }
     try {
       if (sent) {
-        store.markSent(messageId, clock.instant());
+        store.markSent(messageId, claim, clock.instant());
       } else {
-        store.recordFailedAttempt(messageId);
+        store.recordFailedAttempt(messageId, claim);
       }
     } catch (RuntimeException ex) {
       // The mail stays pending, so the relay may resend the same link. That is harmless: the

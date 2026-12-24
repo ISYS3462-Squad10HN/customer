@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Accepts normalized replies only from the trusted local provider adapter. */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingOutcomeService {
   private static final Set<String> TERMINAL =
       Set.of("REJECTED", "CANCELLED_BY_PROVIDER", "CANCELLED_BY_CUSTOMER");
@@ -31,7 +31,17 @@ public class BookingOutcomeService {
   }
 
   public void apply(
-      UUID bookingId, long revision, String outcome, UUID providerBookingId, UUID action) {
+      UUID bookingId, long revision, String outcome, UUID namedBookingId, UUID action) {
+    apply(bookingId, revision, outcome, namedBookingId, action, null);
+  }
+
+  void apply(
+      UUID bookingId,
+      long revision,
+      String outcome,
+      UUID namedBookingId,
+      UUID action,
+      UUID eventId) {
     if ("OUTCOME_UNKNOWN".equals(outcome) || "BOOKING_NOT_FOUND".equals(outcome)) return;
     UUID payment =
         tx.execute(
@@ -46,11 +56,21 @@ public class BookingOutcomeService {
                       bookingId);
               if (rows.isEmpty()) throw invalid();
               var booking = rows.getFirst();
+              // Persist PP's stable event ID in the same transaction as the order revision.
+              // A retry after rollback is allowed; a committed duplicate never moves money.
+              if (eventId != null
+                  && jdbc.update(
+                          "insert into commerce_inbox(source,event_id) values ('provider-outcome',?) on conflict do nothing",
+                          eventId.toString())
+                      == 0) return null;
               String state = (String) booking.get("status");
               if (TERMINAL.contains(state) || revision <= (long) booking.get("revision"))
                 return null;
               if (booking.get("captured_at") == null || outcome == null) throw invalid();
-              var previous = booking.get("provider_booking_id");
+              var previous = (UUID) booking.get("provider_booking_id");
+              // A rejection never names a booking, even one that was waiting for approval.
+              var providerBookingId =
+                  namedBookingId == null && "REJECTED".equals(outcome) ? previous : namedBookingId;
               if (previous != null && !previous.equals(providerBookingId)) throw invalid();
               boolean cancelling = state.equals("CANCELLATION_REQUESTED");
               String restore = (String) booking.get("before_cancel");
@@ -109,6 +129,41 @@ public class BookingOutcomeService {
               return paymentId;
             });
     if (payment != null) settlement.execute(payment);
+  }
+
+  /** A refused cancellation is not an order change, so the owner's revision stays as it is. */
+  void cancelRefused(UUID bookingId, long outboxId) {
+    tx.executeWithoutResult(
+        ignored -> {
+          // The refusal and its consumed-command receipt commit together. A replay of an older
+          // cancellation must never restore a newly requested cancellation after a crash.
+          int consumed =
+              jdbc.update(
+                  """
+              insert into commerce_inbox(source,event_id)
+              select 'local',id::text from commerce_outbox
+              where id=? and kind='BOOKING_CANCEL' and aggregate_id=?
+              on conflict do nothing
+              """,
+                  outboxId,
+                  bookingId);
+          if (consumed == 0) return;
+          var restored =
+              jdbc.queryForList(
+                  """
+        with refused as (
+          select id,before_cancel,payment_id from commerce_booking
+          where id=? and status='CANCELLATION_REQUESTED' for update
+        )
+        update commerce_booking b set status=refused.before_cancel,before_cancel=null
+        from refused join commerce_payment p on p.id=refused.payment_id where b.id=refused.id
+        returning b.status='CONFIRMED' and p.released_at is not null
+        """,
+                  Boolean.class,
+                  bookingId);
+          // A release may have completed while the owner was considering cancellation.
+          if (restored.contains(true)) settlement.notifyConfirmation(bookingId);
+        });
   }
 
   private static CommerceError invalid() {

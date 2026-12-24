@@ -215,3 +215,23 @@ body {
     overflow-wrap: anywhere;
   }
 }
+
+.portal-nav a {
+  position: relative;
+  gap: var(--rs-space-1);
+}
+
+.portal-nav__badge {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding-inline: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--rs-color-on-brand);
+  background: var(--rs-color-brand);
+  border-radius: 999px;
+  box-shadow: var(--rs-shadow-layered);
+}

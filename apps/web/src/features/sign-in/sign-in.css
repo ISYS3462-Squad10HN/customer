@@ -1,0 +1,19 @@
+.auth__float > .rs-field {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 3.25rem;
+  padding-inline-end: var(--rs-space-8, 2rem);
+}
+
+.auth__float > label {
+  font-weight: 500;
+}
+
+.auth__float > .rs-field::placeholder {
+  color: transparent;
+}
+
+.auth__success {
+  display: inline-block;
+  color: var(--rs-color-brand);
+}

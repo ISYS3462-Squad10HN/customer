@@ -57,6 +57,12 @@ class PartnerSearchRetryHttpTest {
 
   @LocalServerPort int port;
   @Autowired SearchExchange exchange;
+  @MockitoBean ReplyAssignment assignment;
+
+  @org.junit.jupiter.api.BeforeEach
+  void assigned() {
+    when(assignment.ready(SearchExchange.REPLY)).thenReturn(true);
+  }
 
   @MockitoBean(name = "searchTemplate")
   KafkaTemplate<String, byte[]> kafka;

@@ -7,6 +7,7 @@ export type Destination = {
   city: string;
   region: string;
   native: string;
+  timeZone?: string;
   nativeRegion?: string;
   hasSampleStays?: boolean;
 };
@@ -64,7 +65,58 @@ const hanoi: Destination = {
   region: 'Hanoi',
   native: 'Hà Nội',
 };
-const searchableCities = [...localCities, hanoi];
+// Only the public, reviewed PMS-API-01 items belong in the build. The server
+// independently checks current registration and ownership before each lookup.
+const owners: Record<string, string> = {
+  VN: 'SQUAD-9',
+  TH: 'SQUAD-9',
+  FR: 'SQUAD-4',
+  DE: 'SQUAD-4',
+};
+
+export function readSharedMarkets(raw: string): Destination[] {
+  const items: unknown = JSON.parse(raw);
+  if (!Array.isArray(items)) throw new Error('Expected PMS city list');
+  const seen = new Set<string>();
+  return items.map((item) => {
+    const { cityCode, countryCode, name, squadCode, timeZone } = item ?? {};
+    if (
+      typeof cityCode !== 'string' ||
+      !/^[A-Z]{2}-[A-Z]{3}$/.test(cityCode) ||
+      countryCode !== cityCode.slice(0, 2) ||
+      !Object.hasOwn(owners, countryCode) ||
+      owners[countryCode] !== squadCode ||
+      seen.has(cityCode) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof timeZone !== 'string' ||
+      !timeZone.includes('/')
+    )
+      throw new Error('Invalid PMS city registration');
+    new Intl.DateTimeFormat('en', { timeZone }).format(0);
+    seen.add(cityCode);
+    return {
+      cityCode,
+      country: countryCode,
+      city: name,
+      region: name,
+      native: name,
+      timeZone,
+    };
+  });
+}
+const configured: string | undefined = import.meta.env.VITE_PMS_MARKETS;
+export const searchableCities = [
+  ...localCities,
+  ...(configured === undefined ? [hanoi] : readSharedMarkets(configured)),
+];
+export const countryChoices = [
+  ...new Set(
+    (configured === undefined ? localCities : searchableCities).map(
+      (m) => m.country,
+    ),
+  ),
+];
 const markets = new Map(searchableCities.map((city) => [city.cityCode, city]));
 export function marketFor(code: string) {
   return markets.get(code);
@@ -81,6 +133,9 @@ export const featuredCities = [
   .filter((city) => city !== undefined);
 export function countryName(country: string) {
   if (country === 'VN') return 'Vietnam';
+  if (country === 'TH') return 'Thailand';
+  if (country === 'FR') return 'France';
+  if (country === 'DE') return 'Germany';
   return country === 'JP' ? 'Japan' : 'South Korea';
 }
 
@@ -114,7 +169,7 @@ const index = searchableCities.map((market) => {
 const sampleCities = localCities.filter((city) => city.hasSampleStays);
 export function suggestions(value: string) {
   const term = normalize(value);
-  if (!term) return sampleCities.length ? sampleCities : localCities;
+  if (!term) return sampleCities.length ? sampleCities : searchableCities;
   const words = term.split(' ');
   const matches = index.filter((entry) =>
     words.every((word) => entry.text.includes(word)),
@@ -134,7 +189,7 @@ export function suggestions(value: string) {
 
 const names = new Set<string>();
 const duplicates = new Set<string>();
-for (const market of localCities) {
+for (const market of searchableCities) {
   if (names.has(market.city)) duplicates.add(market.city);
   names.add(market.city);
 }
