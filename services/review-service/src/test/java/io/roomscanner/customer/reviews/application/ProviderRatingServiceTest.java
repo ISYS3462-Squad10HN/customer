@@ -4,9 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
-import io.roomscanner.customer.reviews.domain.Review;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import io.roomscanner.customer.reviews.domain.ReviewScores;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -73,10 +72,10 @@ class ProviderRatingServiceTest {
         assertThrows(ReviewFailure.class, () -> service.statistics(List.of("A"))).kind());
   }
 
-  private ReviewShardRepository shard(List<Review> rows) {
+  private ReviewShardRepository shard(List<RatingInput.Row> rows) {
     var repository = mock(ReviewShardRepository.class);
     var session = mock(ReviewShardRepository.Session.class);
-    when(session.activeForProvider(anyString())).thenReturn(rows);
+    when(session.ratingRows(anyString())).thenReturn(rows);
     when(repository.transaction(any()))
         .thenAnswer(
             call -> {
@@ -86,17 +85,9 @@ class ProviderRatingServiceTest {
     return repository;
   }
 
-  private Review row(String provider) {
-    return new Review(
-        UUID.randomUUID(),
-        UUID.randomUUID(),
-        provider,
-        UUID.randomUUID(),
-        new ReviewScores(5, null, null, null),
-        List.of(),
-        "PRIVATE",
-        Instant.EPOCH,
-        Instant.EPOCH);
+  private RatingInput.Row row(String provider) {
+    return new RatingInput.Row(
+        UUID.randomUUID(), provider, new ReviewScores(5, null, null, null), List.of());
   }
 
   @Test

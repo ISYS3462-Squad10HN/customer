@@ -1,9 +1,9 @@
 package io.roomscanner.customer.commerce.adapters.in;
 
 import io.roomscanner.customer.commerce.CommerceError;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository.Booking;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService;
 import io.roomscanner.customer.commerce.application.BookingCheckoutService.*;
+import io.roomscanner.customer.commerce.application.CommerceStore.Booking;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.time.DateTimeException;
 import java.time.LocalDate;
@@ -11,13 +11,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@Profile("commerce-demo")
+@Profile("commerce")
 public class BookingController {
+  private static final String SIMULATED_CARD = "[A-Za-z][A-Za-z0-9_-]{1,199}";
   private final BookingCheckoutService bookings;
+  private final boolean demo;
   private static final Set<String> STAY_FIELDS =
       Set.of(
           "providerId",
@@ -30,8 +33,9 @@ public class BookingController {
           "children",
           "appliedDiscountId");
 
-  public BookingController(BookingCheckoutService bookings) {
+  public BookingController(BookingCheckoutService bookings, Environment environment) {
     this.bookings = bookings;
+    this.demo = environment.matchesProfiles("commerce-demo");
   }
 
   @PostMapping("/booking-quotes")
@@ -48,7 +52,7 @@ public class BookingController {
             stay,
             discount(body),
             body.containsKey("refreshOf") ? id(body, "refreshOf") : null,
-            reprice));
+            demo && reprice));
   }
 
   @PostMapping("/bookings")
@@ -59,16 +63,13 @@ public class BookingController {
       @RequestBody Map<String, Object> body) {
     Stay stay = stay(body, Set.of("acceptedQuoteId", "paymentMethodToken"));
     String token = text(body, "paymentMethodToken");
-    if (!token.matches("[A-Za-z][A-Za-z0-9_-]{1,199}")) throw invalid();
+    // Only the demo may name a simulated card. Anywhere else the card form must supply it.
+    if (!token.matches(CardPaymentController.CARD_TOKEN)
+        && !(demo && token.matches(SIMULATED_CARD))) throw invalid();
     return bookings.checkout(
         customer,
         key,
         new CheckoutRequest(stay, discount(body), id(body, "acceptedQuoteId"), token));
-  }
-
-  @GetMapping("/demo/recover")
-  public Result recover(@RequestAttribute("customerId") UUID customer, @RequestParam UUID quoteId) {
-    return bookings.recover(customer, quoteId);
   }
 
   @GetMapping("/bookings/{bookingId}")

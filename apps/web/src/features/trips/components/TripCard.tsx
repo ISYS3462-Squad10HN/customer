@@ -1,10 +1,20 @@
 import type { Booking } from '../model/booking.types';
 import { formatBookingMoney } from '../model/bookingMoney';
 import {
-  bookingLabels,
   paymentLabels,
+  reservationLabel,
   reviewStatus,
 } from '../model/bookingStatus';
+
+import { useCountUp } from '../../../shared/headless/useCountUp';
+
+/** Counts to the new amount when a refresh changes the total. */
+function Total({ currency, amountMinor }: Booking) {
+  const shown = useCountUp(amountMinor);
+  return (
+    <strong className="rs-digits">{formatBookingMoney(currency, shown)}</strong>
+  );
+}
 
 /** One semantic table row; the same fields stack on narrow screens. */
 export function TripCard({
@@ -28,7 +38,7 @@ export function TripCard({
         <span className="trips-mobile-label" aria-hidden="true">
           Reservation
         </span>
-        {bookingLabels[booking.status]}
+        {reservationLabel(booking)}
       </td>
       <td role="cell">
         <span className="trips-mobile-label" aria-hidden="true">
@@ -41,9 +51,7 @@ export function TripCard({
           <span className="trips-mobile-label" aria-hidden="true">
             Total
           </span>
-          <strong>
-            {formatBookingMoney(booking.currency, booking.amountMinor)}
-          </strong>
+          <Total {...booking} />
           <p>{reviewStatus(booking)}</p>
           <button
             type="button"

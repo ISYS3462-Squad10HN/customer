@@ -1,0 +1,299 @@
+/*
+ * Depth, tinted surfaces and interaction motion shared by every screen.
+ * All movement sits inside prefers-reduced-motion: no-preference; the
+ * reduced path keeps the same end states without animating.
+ */
+:root {
+  --rs-shadow-layered:
+    0 1px 1px rgb(19 47 50 / 0.06), 0 2px 4px rgb(19 47 50 / 0.06),
+    0 6px 12px rgb(19 47 50 / 0.05);
+  --rs-shadow-raised:
+    0 1px 2px rgb(19 47 50 / 0.08), 0 4px 8px rgb(19 47 50 / 0.07),
+    0 12px 24px rgb(19 47 50 / 0.06);
+  --rs-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.rs-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Right-aligned, even-width digits; a unit or label sits on the number's baseline. */
+.rs-figure {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--rs-space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.rs-figure__value {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.rs-figure__label {
+  font-size: var(--rs-text-small);
+  color: var(--rs-color-muted);
+}
+
+.rs-digits {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Disabled controls stay readable and explain themselves through nearby text. */
+.rs-button:disabled,
+.rs-button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+/* Button morph: every label occupies one grid cell, so width never changes between states. */
+.rs-morph {
+  display: inline-grid;
+}
+
+.rs-morph > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--rs-motion-quick, 180ms) ease,
+    transform var(--rs-motion-quick, 180ms) ease,
+    filter var(--rs-motion-quick, 180ms) ease;
+}
+
+.rs-morph > [aria-hidden='true'] {
+  opacity: 0;
+  transform: scale(0.8);
+  filter: blur(4px);
+}
+
+/* Floating label: the label rests in the field and rises when focused or filled. */
+.rs-float {
+  position: relative;
+  display: block;
+}
+
+.rs-float > .rs-field {
+  padding-block: 1.25rem 0.375rem;
+}
+
+.rs-float > label {
+  position: absolute;
+  inset-inline-start: var(--rs-space-3);
+  inset-block-start: 0.875rem;
+  color: var(--rs-color-muted);
+  pointer-events: none;
+  transform-origin: 0 0;
+  transition: transform var(--rs-motion-quick, 180ms) var(--rs-ease, ease);
+}
+
+.rs-float > .rs-field:focus + label,
+.rs-float > .rs-field:not(:placeholder-shown) + label {
+  transform: translateY(-0.6rem) scale(0.78);
+}
+
+/* Instant tick: shown as soon as a field is valid, without waiting for submit. */
+.rs-float > .rs-tick {
+  position: absolute;
+  inset-inline-end: var(--rs-space-3);
+  inset-block-start: 50%;
+  color: #1f7a45;
+  opacity: 0;
+  transform: translateY(-50%) scale(0.5);
+}
+
+.rs-float > .rs-field:user-valid ~ .rs-tick {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+/* Sliding tab indicator, positioned by --rs-tab-x and --rs-tab-w from the active tab. */
+.rs-tabs {
+  position: relative;
+}
+
+.rs-tabs__indicator {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  block-size: 2px;
+  inline-size: var(--rs-tab-w, 0);
+  background: var(--rs-color-brand);
+  transform: translateX(var(--rs-tab-x, 0));
+}
+
+/* Sticky book bar: the primary action stays in reach on long pages. */
+.rs-book-bar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-4);
+  padding: var(--rs-space-3) var(--rs-space-6);
+  background: var(--rs-color-surface, #fff);
+  box-shadow: var(--rs-shadow-raised);
+}
+
+/* Rubber-band edge on scrollable lists where the platform supports it. */
+.rs-rubber {
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rs-fly-token {
+  position: fixed;
+  z-index: 50;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  pointer-events: none;
+  background: var(--rs-color-brand);
+  border-radius: 50%;
+  box-shadow: var(--rs-shadow-raised);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rs-button {
+    transition:
+      transform 120ms ease,
+      box-shadow 120ms ease,
+      background-color var(--rs-motion-quick, 180ms) ease;
+  }
+
+  .rs-button:not(:disabled, [aria-disabled='true']):active {
+    transform: scale(0.96);
+  }
+
+  .rs-tabs__indicator {
+    transition:
+      transform var(--rs-motion-enter, 280ms) var(--rs-ease, ease),
+      inline-size var(--rs-motion-enter, 280ms) var(--rs-ease, ease);
+  }
+
+  .rs-float > .rs-tick {
+    transition:
+      opacity 120ms ease,
+      transform 200ms var(--rs-spring);
+  }
+
+  .rs-pulse {
+    animation: rs-pulse 900ms ease-out 1;
+  }
+
+  .rs-bounce {
+    animation: rs-bounce 500ms var(--rs-spring) 1;
+  }
+
+  .rs-pop {
+    animation: rs-pop 320ms var(--rs-spring) 1;
+  }
+
+  /* Exit right, then collapse so the following items slide up into place. */
+  .rs-leaving {
+    overflow: hidden;
+    animation:
+      rs-leave-right 220ms ease-in forwards,
+      rs-collapse 200ms ease 200ms forwards;
+  }
+
+  .rs-rubber {
+    overscroll-behavior-y: contain;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-leaving {
+    display: none;
+  }
+}
+
+@keyframes rs-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(31 122 69 / 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 1rem rgb(31 122 69 / 0);
+  }
+}
+
+@keyframes rs-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-6px) scale(1.08);
+  }
+  70% {
+    transform: translateY(1px) scale(0.98);
+  }
+}
+
+@keyframes rs-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes rs-leave-right {
+  to {
+    transform: translateX(110%);
+    opacity: 0;
+  }
+}
+
+@keyframes rs-collapse {
+  from {
+    max-block-size: var(--rs-leave-height, 12rem);
+  }
+  to {
+    max-block-size: 0;
+    margin-block: 0;
+    padding-block: 0;
+  }
+}
+
+/* Morph hold: the alternate label (data-morph-alt) reserves width without entering the text. */
+.rs-morph-hold {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.rs-morph-hold > span,
+.rs-morph-hold::after {
+  grid-area: 1 / 1;
+}
+
+.rs-morph-hold::after {
+  content: attr(data-morph-alt);
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Blur swap: a new label or icon resolves from a soft blur. */
+  .rs-swap-in {
+    animation: rs-swap-in var(--rs-motion-enter, 280ms) var(--rs-ease, ease);
+  }
+}
+
+@keyframes rs-swap-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: scale(0.92);
+  }
+}

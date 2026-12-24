@@ -42,6 +42,12 @@ The [Team 20 decision](https://github.com/ISYS3462-Squad10HN/api-contract/pull/4
 
 NotificationPostgresTest starts after ranking. It preserves both providers in partner order. Replaying 52.00 as 52 and 4.90 as 4.9 returns the existing item. A changed cent or reversed ranking conflicts. Losing eligibility hides the item from both history and live hints. These checks do not exercise the partner lookup.
 
+## Event suggestion handoff under review
+
+[Event](../event-service/CONTEXT.md) supplies a private version 1 message with the original correlation UUID as `intentId`, the recipient UUID, event details and up to two ranked providers. The receiver requires both delivery and `notification.suggestions.enabled=true` and an authenticated Event source. Follow the [private transport decision](../../verification/event-inbox/README.md#access-before-activation). Only a trusted Event adapter may invoke `SuggestionReceiver`. It has no HTTP endpoint or partner topic subscription. The recipient stays inside the Customer Portal.
+
+Notification fixes the type to `EVENT_ROOMS_SUGGESTED` and uses the original correlation, recipient and event for authoritative Event checks at acceptance, history and SSE. The check must also succeed after a restart. A new favourite never revives an old correlation. An identical replay acknowledges the existing entry. A conflict fails. Unavailable eligibility must propagate to the sender for retry. A successful write permits Inbox and SSE only. The sender must authenticate as Event before any deployment can enable this path.
+
 ## Evidence still needed
 
 Test a real gateway session and revocation, and confirm Kafka and the sandbox mailbox. In Seoul, favourite one event, replay the same reply, check one item and its city link, then remove the favourite. Repeat cancellation on a Standard account and reconnect after a missed update. Verify an unrelated account sees nothing. Record desktop and phone evidence. Direct service tests cannot prove partner, relay or deployment readiness.

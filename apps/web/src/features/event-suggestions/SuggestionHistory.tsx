@@ -4,6 +4,14 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from './EventSuggestionInbox';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  OfflineState,
+} from '../../shared/ui/StateView';
+import { useOnline } from '../../shared/headless/useOnline';
+import { setBadge } from '../../shared/headless/navBadges';
 
 // A signed-in transport owns the cursor. A notification, reconnect or
 // favourite change invalidates the snapshot rather than appending an SSE hint.
@@ -37,6 +45,7 @@ export function SuggestionHistory({
 }) {
   const [history, setHistory] = useState<HistoryState>({ status: 'loading' });
   const region = useRef<HTMLDivElement>(null);
+  const online = useOnline();
   const [attempt, retry] = useState(0);
   const previousSource = useRef<SuggestionSource | null>(null);
   useEffect(() => {
@@ -79,6 +88,16 @@ export function SuggestionHistory({
       unsubscribe();
     };
   }, [source, attempt]);
+  useEffect(() => {
+    if (history.status !== 'ready') return;
+    const unread = history.items.filter(
+      (item) =>
+        item.read === false &&
+        (titles.has(item.type) ||
+          (premium && item.type === 'EVENT_ROOMS_SUGGESTED')),
+    );
+    setBadge('inbox', new Set(unread.map((item) => item.notificationId)).size);
+  }, [history, premium]);
   const updates =
     'items' in history
       ? Array.from(
@@ -91,12 +110,15 @@ export function SuggestionHistory({
       : [];
   return (
     <div ref={region} tabIndex={-1} aria-label="Inbox history" role="region">
+      {!online && <OfflineState />}
       {history.status === 'loading' ? (
-        <p role="status">
-          {premium
-            ? 'Checking event suggestions and updates…'
-            : 'Checking for updates…'}
-        </p>
+        <LoadingState
+          label={
+            premium
+              ? 'Checking event suggestions and updates…'
+              : 'Checking for updates…'
+          }
+        />
       ) : (
         <>
           <section
@@ -104,7 +126,20 @@ export function SuggestionHistory({
             aria-label="Booking and membership updates"
           >
             {history.status === 'ready' && !updates.length && !premium && (
-              <p>No updates yet.</p>
+              <EmptyState
+                title="No updates yet."
+                action={
+                  <a
+                    className="rs-button rs-button--primary"
+                    href="/search"
+                    onClick={(event) => onSearch?.(event, '/search')}
+                  >
+                    Find a room
+                  </a>
+                }
+              >
+                Booking and membership updates appear here.
+              </EmptyState>
             )}
             {updates.map((item) => {
               const expiry = item.type === 'MEMBERSHIP_EXPIRED';
@@ -128,21 +163,26 @@ export function SuggestionHistory({
             })}
           </section>
           {history.status === 'failed' ? (
-            <div>
-              <p role="alert">Could not refresh your Inbox.</p>
-              <button
-                className="rs-button"
-                type="button"
-                onClick={() => {
-                  region.current?.focus();
-                  retry((n) => n + 1);
-                }}
-              >
-                Try again
-              </button>
-            </div>
+            <ErrorState
+              title="Could not refresh your Inbox."
+              action={
+                <button
+                  className="rs-button rs-button--primary"
+                  type="button"
+                  onClick={() => {
+                    region.current?.focus();
+                    retry((n) => n + 1);
+                  }}
+                >
+                  Try again
+                </button>
+              }
+            >
+              {history.items.length > 0 &&
+                'Showing updates from the last successful read.'}
+            </ErrorState>
           ) : history.status === 'refreshing' ? (
-            <p role="status">Refreshing Inbox…</p>
+            <LoadingState label="Refreshing Inbox…" rows={2} />
           ) : (
             premium && (
               <EventSuggestionInbox

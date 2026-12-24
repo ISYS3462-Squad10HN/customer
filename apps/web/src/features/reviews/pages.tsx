@@ -21,6 +21,14 @@ import { ReviewFailure, mergeReviews } from './service';
 import { useReviewRead, useReviews } from './runtime';
 import { reconcileReviews } from './reviewChanges';
 import type { ReviewReceipt } from './reviewChanges';
+import {
+  EmptyState,
+  LoadingState,
+  OfflineState,
+  SuccessState,
+} from '../../shared/ui/StateView';
+import { useOnline } from '../../shared/headless/useOnline';
+import { leave } from '../../shared/headless/motion';
 import '../../shared/ui/stay.css';
 import './reviews.css';
 
@@ -43,8 +51,10 @@ function ReviewBoundary({
   href: string;
 }) {
   const { refused } = useReviews();
+  const online = useOnline();
   return (
     <section className="reviews-page rs-stay">
+      {!online && <OfflineState />}
       {refused ? (
         <>
           <h1>My reviews</h1>
@@ -136,9 +146,17 @@ export function ReviewsList() {
           )
         )
           heading.current?.focus();
-        setReceipts((previous) =>
-          new Map(previous).set(receipt.reviewId.toLowerCase(), receipt),
-        );
+        const apply = () =>
+          setReceipts((previous) =>
+            new Map(previous).set(receipt.reviewId.toLowerCase(), receipt),
+          );
+        const row =
+          receipt.action === 'archived' &&
+          list.current?.querySelector<HTMLElement>(
+            `[data-review-row="${receipt.reviewId.toLowerCase()}"]`,
+          );
+        if (row) void leave(row).then(apply);
+        else apply();
       }),
     [changes],
   );
@@ -177,7 +195,7 @@ export function ReviewsList() {
           Refresh reviews
         </button>
       </div>
-      {notice && <p role="status">{notice}</p>}
+      {notice && <SuccessState title={notice} />}
       {result.error && (
         <ReviewError
           kind={result.error}
@@ -188,15 +206,24 @@ export function ReviewsList() {
           }}
         />
       )}
-      {result.loading && <p role="status">Loading reviews…</p>}
+      {result.loading && <LoadingState label="Loading reviews…" />}
       {!result.loading &&
         !result.error &&
         items.length === 0 &&
         cursor === null && (
-          <p role="status">
-            You have no active reviews. Open an eligible stay in Trips to write
-            one.
-          </p>
+          <EmptyState
+            title="You have no active reviews"
+            action={
+              <ReviewLink
+                className="rs-button rs-button--primary"
+                href="/trips"
+              >
+                View your trips
+              </ReviewLink>
+            }
+          >
+            Open an eligible stay in Trips to write one.
+          </EmptyState>
         )}
       {!result.loading &&
         !result.error &&
@@ -208,7 +235,11 @@ export function ReviewsList() {
         )}
       <ul className="review-list" ref={list}>
         {items.map((review) => (
-          <li className="review-panel" key={review.reviewId.toLowerCase()}>
+          <li
+            className="review-panel"
+            key={review.reviewId.toLowerCase()}
+            data-review-row={review.reviewId.toLowerCase()}
+          >
             <h2>
               <ReviewLink open href={`/account/reviews/${review.reviewId}`}>
                 Review for stay {review.bookingId.slice(-8)}
@@ -312,7 +343,7 @@ function OwnedReview({
       <h1 ref={heading} tabIndex={-1}>
         My review
       </h1>
-      {result.loading && <p role="status">Loading your review…</p>}
+      {result.loading && <LoadingState label="Loading your review…" />}
       {result.error && (
         <ReviewError
           kind={result.error}
@@ -368,7 +399,7 @@ function ReviewEditor({
       <h1 ref={heading} tabIndex={-1}>
         {editing ? 'Edit your review' : 'Review your stay'}
       </h1>
-      {result.loading && <p role="status">Loading review editor…</p>}
+      {result.loading && <LoadingState label="Loading review editor…" />}
       {result.error && (
         <ReviewError
           kind={result.error}

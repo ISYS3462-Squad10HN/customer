@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
-import { ActivatePage, ActivationView, activationToken } from './ActivatePage';
+import { ActivatePage, ActivationView, linkToken } from './ActivatePage';
 import {
   RegisterPage,
   RegistrationView,
@@ -97,9 +97,9 @@ test('moves focus to the first problem in form order', () => {
 });
 
 test('reads the token only from the part of the link that is never sent to a server', () => {
-  expect(activationToken('/activate#token=A.abc-_1')).toBe('A.abc-_1');
-  expect(activationToken('/activate?token=A.abc')).toBeNull();
-  expect(activationToken('/activate#token=')).toBeNull();
+  expect(linkToken('/activate#token=A.abc-_1')).toBe('A.abc-_1');
+  expect(linkToken('/activate?token=A.abc')).toBeNull();
+  expect(linkToken('/activate#token=')).toBeNull();
 });
 
 test('waits for a click before using a single-use link', () => {

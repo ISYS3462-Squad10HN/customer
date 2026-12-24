@@ -1,3 +1,5 @@
+import { clearBadges } from '../shared/headless/navBadges';
+import { ErrorState, LoadingState } from '../shared/ui/StateView';
 import { EventRoute } from '../features/regional-events/EventRoutes';
 import type { ApiRequest } from '../shared/http';
 import { HostedMembership } from '../features/premium/HostedMembership';
@@ -28,9 +30,11 @@ import {
   EventSuggestionInbox,
   type InboxNotification,
 } from '../features/event-suggestions/EventSuggestionInbox';
+import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPage';
+import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
+import { passwordResetEnabled } from '../features/password-reset/availability';
 import { ActivatePage } from '../features/registration/ActivatePage';
-import { RegisterPage } from '../features/registration/RegisterPage';
-import { SignInPage } from '../features/sign-in/SignInPage';
+import { AuthRoute } from './AuthRoute';
 import {
   TripsProvider,
   useTripsMemory,
@@ -71,6 +75,10 @@ export type Session = Exclude<PortalSession, { status: 'signed-in' }> | Login;
 const LoginContext = createContext<(Login & { reviewRevision: number }) | null>(
   null,
 );
+/** The signed-in customer's portal state, for pages a feature adds to the shell. */
+export function useLogin() {
+  return useContext(LoginContext);
+}
 
 export function Trips(props: PortalPageProps) {
   const login = useContext(LoginContext);
@@ -160,23 +168,25 @@ function MembershipPage() {
 function Inbox() {
   const login = useContext(LoginContext);
   return (
-    <div className="rs-stay">
+    <div className="rs-stay inbox">
       <div className="rs-stay-heading">
         <h1>Inbox</h1>
       </div>
       {login?.membershipCheck === 'loading' ? (
-        <p role="status">Checking membership…</p>
+        <LoadingState label="Checking membership…" rows={1} />
       ) : login?.membershipCheck === 'unavailable' ? (
-        <div>
-          <p role="status">We couldn’t load your membership.</p>
-          <button
-            type="button"
-            className="rs-button"
-            onClick={login.membership?.refresh}
-          >
-            Check membership status
-          </button>
-        </div>
+        <ErrorState
+          title="We couldn’t load your membership."
+          action={
+            <button
+              type="button"
+              className="rs-button"
+              onClick={login.membership?.refresh}
+            >
+              Check membership status
+            </button>
+          }
+        />
       ) : !login?.premium ? (
         <p role="status">
           {!login?.admin && 'Standard membership. '}Event suggestions are
@@ -232,7 +242,7 @@ function RegionalEvents({ href }: PortalPageProps) {
   );
 }
 
-const pages: PortalPages = {
+const basePages: PortalPages = {
   events: RegionalEvents,
   favourites: RegionalEvents,
   event: RegionalEvents,
@@ -247,10 +257,26 @@ const pages: PortalPages = {
   order: Order,
   inbox: Inbox,
   premium: MembershipPage,
-  register: RegisterPage,
+  // One component for both addresses keeps the card mounted between them.
+  register: AuthRoute,
   activate: ActivatePage,
-  signIn: SignInPage,
+  signIn: AuthRoute,
 };
+
+/** The reset pages join only when the build enables them; see `passwordResetEnabled`. */
+export function availablePages(
+  resetEnabled = passwordResetEnabled(),
+): PortalPages {
+  return resetEnabled
+    ? {
+        ...basePages,
+        forgotPassword: ForgotPasswordPage,
+        resetPassword: ResetPasswordPage,
+      }
+    : basePages;
+}
+
+const pages = availablePages();
 
 export function CustomerPortal({
   session = { status: 'signed-out' },
@@ -302,6 +328,8 @@ function SignedInPortal({
   const alive = useRef(false);
   const refused = useRef(false);
   const notify = useRef(onUnauthorized);
+  // Runs when this login ends: refusal, sign-out or replacement.
+  useEffect(() => clearBadges, [expired]);
   const currentBookings = useRef(login.bookings);
   useLayoutEffect(() => {
     notify.current = onUnauthorized;
@@ -365,8 +393,8 @@ function SignedInPortal({
         bookings={bookings}
         refuse={refuse}
         retrySession={retrySession}
-        extensions={extensions}
         signOut={signOut}
+        extensions={extensions}
       />
     </TripsProvider>
   );
@@ -378,15 +406,15 @@ function ReviewPortal({
   bookings,
   refuse,
   retrySession,
-  extensions,
   signOut,
+  extensions,
 }: {
   login: Login;
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
-  extensions?: PortalPages;
   signOut?: () => Promise<boolean>;
+  extensions?: PortalPages;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');
   const now = useMembershipTime(end);

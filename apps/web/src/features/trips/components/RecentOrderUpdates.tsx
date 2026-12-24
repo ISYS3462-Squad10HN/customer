@@ -4,6 +4,7 @@ import type { BookingService } from '../services/bookingService';
 import { useRecentOrders } from '../hooks/useBookingRead';
 import { ReadStatus } from './ReadStatus';
 import { TripList } from './TripList';
+import { LoadingState } from '../../../shared/ui/StateView';
 
 export function RecentOrderUpdates({
   service,
@@ -48,13 +49,13 @@ export function RecentOrderUpdates({
           do not pay again to recover it.
         </p>
       )}
-      {loading && <p role="status">Checking recent updates…</p>}
+      {loading && <LoadingState label="Checking recent updates…" rows={2} />}
       {error && <ReadStatus error={error} retry={refresh} />}
       {value &&
         (value.length ? (
           <TripList bookings={value} onOpen={onOpen} />
         ) : (
-          <p>No recent order updates.</p>
+          <p role="status">No recent order updates.</p>
         ))}
     </section>
   );

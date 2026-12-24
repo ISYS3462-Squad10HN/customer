@@ -20,7 +20,7 @@ guest = module_from_spec(spec)
 spec.loader.exec_module(guest)
 
 
-class SignedHandoff(unittest.TestCase):
+class HandoffCase(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -61,9 +61,13 @@ class SignedHandoff(unittest.TestCase):
         fake_inspect = json.dumps([{"Id": docker_id, "Config": {"Labels": {
             "org.opencontainers.image.revision": B,
             "org.opencontainers.image.source": guest.REPOSITORY}}}])
-        with patch.object(guest, "run", side_effect=["loaded", fake_inspect]):
+        with (patch.object(guest, "run", side_effect=["loaded", fake_inspect]),
+              patch.object(guest, "verify_testing_fixture") as fixture_gate):
             guest.transact(self.stack, self.checkpoint, self.journal, rev, base, entries, {})
+            fixture_gate.assert_called_once()
 
+
+class SignedHandoff(HandoffCase):
     def test_signed_sparse_rollout_anchors_ancestor_image_and_new_checkpoint(self):
         self.assertIn("(1 changed", poll(self.api, ID, self.transport, self.root,
                                        self.key, sign_manifest))
@@ -80,6 +84,96 @@ class SignedHandoff(unittest.TestCase):
         self.stack.use_images.assert_called_with(self.previous, ["web"])
         self.assertEqual(json.loads(self.checkpoint.read_text())["revision"], A)
         self.assertFalse(self.journal.exists())
+
+
+class RetainedBundleReplay(HandoffCase):
+    """A failed update, then a CI re-run of the same commit, recovered from the original signed bundle."""
+
+    def setUp(self):
+        super().setUp()
+        self.running = dict(self.previous)
+        self.healthy = self.rollback_works = False
+
+        def use_images(images, changed):
+            if images == self.previous and not self.rollback_works:
+                raise RuntimeError("rollback failed")
+            self.running.update({unit: images[unit] for unit in changed})
+
+        def verify(images, _config):
+            if self.running != images or images != self.previous and not self.healthy:
+                raise RuntimeError("bad testing health")
+
+        self.stack.use_images.side_effect = use_images
+        self.stack.verify.side_effect = verify
+        self.stack.inspect.side_effect = lambda unit: {
+            "Image": self.running[unit], "State": {"Running": True, "OOMKilled": False}}
+        self.retained = self.inbox / C
+
+    def transport(self, *args):
+        if args == ("--current",):
+            return guest.current_revision(self.stack, self.checkpoint, self.journal)
+        return super().transport(*args)
+
+    def poll(self):
+        return poll(self.api, ID, self.transport, self.root, self.key, sign_manifest)
+
+    def replay(self):
+        self.apply("--source-sha", C, "--bundle", str(self.retained))
+
+    def bundle_bytes(self):
+        return {p.name: p.read_bytes() for p in self.retained.iterdir()}
+
+    def fail_then_rerun_ci(self):
+        with self.assertRaises(RuntimeError):
+            self.poll()
+        self.original = self.bundle_bytes()
+        self.api.history[B][0][0]["run_attempt"] = 2
+
+    def assert_recovered(self):
+        self.assertEqual(self.bundle_bytes(), self.original)
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(json.loads(self.checkpoint.read_text())["revision"], C)
+        self.assertEqual(self.poll(), "already on exact main")
+
+    def test_replay_recovers_a_retained_journal_after_a_ci_rerun(self):
+        self.fail_then_rerun_ci()
+        self.assertTrue(self.journal.exists())
+        with self.assertRaisesRegex(RuntimeError, "pending deployment"):
+            self.poll()
+        self.healthy = self.rollback_works = True
+        self.replay()
+        self.assert_recovered()
+
+    def test_replay_recovers_a_rolled_back_update_after_a_ci_rerun(self):
+        self.rollback_works = True
+        self.fail_then_rerun_ci()
+        self.assertFalse(self.journal.exists())
+        with self.assertRaisesRegex(ValueError, "different signed artifact"):
+            self.poll()
+        self.healthy = True
+        self.replay()
+        self.assert_recovered()
+
+    def test_replay_refuses_a_tampered_bundle_and_keeps_the_journal(self):
+        self.fail_then_rerun_ci()
+        self.healthy = self.rollback_works = True
+        journal, running = self.journal.read_bytes(), dict(self.running)
+        manifest = json.loads(self.original["testing-manifest.json"])
+        manifest["runs"][0]["attempt"] = 2
+        tampered = {"testing-manifest.json": json.dumps(manifest).encode(),
+                    "web.tar.gz": self.original["web.tar.gz"] + b"x"}
+        for name, content in tampered.items():
+            with self.subTest(name):
+                (self.retained / name).write_bytes(content)
+                self.stack.use_images.reset_mock()
+                with self.assertRaises((RuntimeError, ValueError, subprocess.CalledProcessError)):
+                    self.replay()
+                self.stack.use_images.assert_not_called()
+                self.assertEqual(self.journal.read_bytes(), journal)
+                self.assertEqual(self.running, running)
+                (self.retained / name).write_bytes(self.original[name])
+        self.replay()
+        self.assert_recovered()
 
 
 if __name__ == "__main__":

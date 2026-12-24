@@ -2,11 +2,11 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
-import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class PremiumMembershipService {
   public record Membership(String tier, String status, Instant startedAt, Instant validUntil) {}
 
@@ -22,14 +22,17 @@ public class PremiumMembershipService {
 
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
-  private final CommerceRepository repository;
+  private final CommerceStore repository;
   private final CommerceOutbox outbox;
   private final Clock clock;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
 
   public PremiumMembershipService(
       JdbcTemplate jdbc,
       TransactionTemplate tx,
-      CommerceRepository repository,
+      CommerceStore repository,
       CommerceOutbox outbox,
       Clock clock) {
     this.jdbc = jdbc;
@@ -78,6 +81,7 @@ public class PremiumMembershipService {
             ignored -> {
               UUID replay = repository.reserveKey(customer, "PREMIUM", key, returnPath);
               if (replay != null) return replay;
+              CheckoutAdmission.requireOpen(checkoutEnabled);
               expireDue();
               UUID candidate = Ids.next();
               int added =

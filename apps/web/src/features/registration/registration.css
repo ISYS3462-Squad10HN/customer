@@ -35,6 +35,12 @@
   min-block-size: 3rem;
 }
 
+/* Page links are brand-coloured, which would hide the text of a link button. */
+.auth a.rs-button--primary {
+  color: var(--rs-color-on-brand);
+  text-decoration: none;
+}
+
 .auth__divider {
   margin-block: var(--rs-space-6) var(--rs-space-4);
   border: 0;

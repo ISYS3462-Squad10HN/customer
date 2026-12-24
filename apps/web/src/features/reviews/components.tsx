@@ -20,18 +20,43 @@ import type { Category, Draft, FeedbackOptions, Review } from './model';
 import type { FailureKind } from './service';
 import { useReviews } from './runtime';
 import { useReviewAction } from './useReviewAction';
+import { useOnline } from '../../shared/headless/useOnline';
+import { leave } from '../../shared/headless/motion';
+
+/** The button keeps its width: the other label reserves room without adding text. */
+function Morph({
+  busy,
+  idle,
+  working,
+}: {
+  busy: boolean;
+  idle: string;
+  working: string;
+}) {
+  const label = busy ? working : idle;
+  return (
+    <span className="rs-morph-hold" data-morph-alt={busy ? idle : working}>
+      <span key={label} className="rs-swap-in">
+        {label}
+      </span>
+    </span>
+  );
+}
 
 export function ReviewLink({
   href,
   children,
   open,
+  className,
 }: {
   href: string;
   children: ReactNode;
   open?: boolean;
+  className?: string;
 }) {
   return (
     <a
+      className={className}
       data-review-open={open || undefined}
       href={href}
       onClick={(event) => followPortalLink(event, href)}
@@ -241,6 +266,7 @@ export function ReviewForm({
   navigate: (href: string) => void;
 }) {
   const { service, publishChange } = useReviews();
+  const online = useOnline();
   const [draft, setDraft] = useState<Draft>(() =>
     original ? draftFrom(original) : emptyDraft(),
   );
@@ -275,7 +301,7 @@ export function ReviewForm({
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (blocked || tooEarly || eligibility !== 'eligible') return;
+    if (!online || blocked || tooEarly || eligibility !== 'eligible') return;
     const errors = validateDraft(
       draft,
       options,
@@ -452,13 +478,15 @@ export function ReviewForm({
         <button
           className="rs-button rs-button--primary"
           type="submit"
-          disabled={blocked || tooEarly || eligibility !== 'eligible'}
+          disabled={
+            !online || blocked || tooEarly || eligibility !== 'eligible'
+          }
         >
-          {action.state === 'pending'
-            ? 'Saving…'
-            : original
-              ? 'Save changes'
-              : 'Publish review'}
+          <Morph
+            busy={action.state === 'pending'}
+            idle={original ? 'Save changes' : 'Publish review'}
+            working="Saving…"
+          />
         </button>
         <ReviewLink href="/account/reviews">My reviews</ReviewLink>
       </div>
@@ -469,7 +497,9 @@ export function ReviewForm({
             ? 'Save result unconfirmed.'
             : action.error
               ? 'Review not saved. Check the message above.'
-              : 'Submit when you are ready.'}
+              : online
+                ? 'Submit when you are ready.'
+                : 'Reconnect to publish your review.'}
       </p>
       <p className="review-help">
         Drafts stay in memory on this page and are cleared when you leave or
@@ -528,6 +558,7 @@ export function ArchiveReview({
   navigate: (href: string) => void;
 }) {
   const { service, publishChange } = useReviews();
+  const online = useOnline();
   const dialog = useDialog();
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -537,7 +568,7 @@ export function ArchiveReview({
       <button
         className="rs-button rs-button--danger"
         type="button"
-        disabled={!!action.state}
+        disabled={!online || !!action.state}
         onClick={(event) => {
           dialog.openDialog(event.currentTarget);
           keep.current?.focus();
@@ -545,6 +576,7 @@ export function ArchiveReview({
       >
         Remove review
       </button>
+      {!online && <p className="review-help">Reconnect to remove it.</p>}
       {action.state === 'uncertain' && <ReviewError kind="uncertain" />}
       <dialog
         {...dialog.dialogProps}
@@ -574,16 +606,20 @@ export function ArchiveReview({
           <button
             className="rs-button rs-button--danger"
             type="button"
-            disabled={!!action.state || action.error === 'not-found'}
+            disabled={!online || !!action.state || action.error === 'not-found'}
             onClick={() => {
               heading.current?.focus();
+              const content =
+                keep.current?.closest?.<HTMLElement>('.review-content');
               void action.run(
-                (signal) => service.archive(review.reviewId, signal),
-                'Review removed from active reviews.',
-                () => {
+                async (signal) => {
+                  await service.archive(review.reviewId, signal);
                   dialog.closeDialog();
-                  navigate('/account/reviews');
+                  // Animate the review out before the change removes it.
+                  if (content) await leave(content);
                 },
+                'Review removed from active reviews.',
+                () => navigate('/account/reviews'),
                 () =>
                   publishChange({
                     action: 'archived',
@@ -593,7 +629,11 @@ export function ArchiveReview({
               );
             }}
           >
-            {action.state === 'pending' ? 'Removing…' : 'Confirm removal'}
+            <Morph
+              busy={action.state === 'pending'}
+              idle="Confirm removal"
+              working="Removing…"
+            />
           </button>
         </div>
       </dialog>

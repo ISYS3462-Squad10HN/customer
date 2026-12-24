@@ -1,4 +1,4 @@
-FROM node:26.15.1-bookworm-slim AS dependencies
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS dependencies
 
 WORKDIR /app
 COPY apps/web/package.json apps/web/package-lock.json ./
@@ -14,7 +14,7 @@ FROM dependencies AS build
 ARG VITE_COMMERCE_DEMO=false
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.31-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 # The unprivileged image can lag Alpine security fixes; patch, then drop back to the nginx user.
 USER root
 RUN apk upgrade --no-cache

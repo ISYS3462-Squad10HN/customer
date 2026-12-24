@@ -1,0 +1,42 @@
+{
+  "reply": {
+    "correlationId": "8d1f4b6a-3e9c-4a7f-b2d5-6c0e9a1f4b83",
+    "messageId": "6a3d8f2c-1b7e-4c9a-8e5f-0d4b2a7c9e16",
+    "payload": {
+      "items": [
+        {
+          "cityCode": "JP-TYO",
+          "countryCode": "JP",
+          "name": "Tokyo",
+          "squadCode": "SQUAD-10",
+          "timeZone": "Asia/Tokyo"
+        },
+        {
+          "cityCode": "KR-SEL",
+          "countryCode": "KR",
+          "name": "Seoul",
+          "squadCode": "SQUAD-10",
+          "timeZone": "Asia/Seoul"
+        }
+      ]
+    },
+    "sentAt": "2026-11-28T10:00:00Z",
+    "source": "PMS",
+    "squadCode": "SQUAD-9",
+    "status": "OK",
+    "type": "CityListResponse",
+    "version": 1
+  },
+  "request": {
+    "attempt": 1,
+    "correlationId": "8d1f4b6a-3e9c-4a7f-b2d5-6c0e9a1f4b83",
+    "messageId": "2c7e9a41-5f3b-4d8e-9a6c-1b0f7d3e5a92",
+    "payload": {},
+    "replyTo": "pms.search.cities.response",
+    "sentAt": "2026-11-28T10:00:00Z",
+    "source": "CP",
+    "squadCode": "SQUAD-9",
+    "type": "CityListRequest",
+    "version": 1
+  }
+}

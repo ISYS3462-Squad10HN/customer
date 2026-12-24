@@ -54,7 +54,11 @@ export type Booking = {
   reviewEligibleFrom?: string | null;
   reviewId?: string | null;
 };
-export type BookingPage = { items: Booking[]; nextCursor: string | null };
+export type BookingPage = {
+  items: Booking[];
+  nextCursor: string | null;
+  partial?: true;
+};
 export type BookingPageRequest = {
   group: BookingGroup;
   cursor: string | null;

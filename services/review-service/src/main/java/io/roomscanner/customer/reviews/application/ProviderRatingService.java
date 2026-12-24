@@ -1,7 +1,7 @@
 package io.roomscanner.customer.reviews.application;
 
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
-import io.roomscanner.customer.reviews.domain.Review;
+import io.roomscanner.customer.reviews.domain.RatingInput;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -46,12 +46,12 @@ public final class ProviderRatingService {
       var results = new ArrayList<RatingCalculator.Statistics>();
       var identities = new HashSet<UUID>();
       for (String provider : requested) {
-        var rows = new ArrayList<Review>();
+        var rows = new ArrayList<RatingInput.Row>();
         for (ReviewShardRepository shard : routes.get(provider)) {
           requireActive();
-          var active = shard.transaction(tx -> tx.activeForProvider(provider));
+          var active = shard.transaction(tx -> tx.ratingRows(provider));
           requireActive();
-          for (Review row : active) {
+          for (RatingInput.Row row : active) {
             if (!provider.equals(row.providerId()) || !identities.add(row.reviewId())) {
               throw unavailable();
             }

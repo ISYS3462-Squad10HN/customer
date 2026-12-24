@@ -22,3 +22,88 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Keep the source squad through details and checkout. Test changed filters, stale pages, PP timeouts and duplicate provider IDs.
+
+## Exact provider search
+
+The public gateway accepts GET /api/providers/search and passes the query to
+Discovery without browser authorization or cookies. JP and KR use the
+[exact search exchange](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-provider.asyncapi.yaml).
+The provider must confirm the contract and supply real data before activation.
+Local listings follow the [agreed ID mapping](https://github.com/ISYS3462-Squad10HN/api-contract/blob/77f6065/API%20contracts/local-search-id-proposal.md)
+(api-contract #13): every provider ID is an owner-issued, hyphenated UUID. The
+Kafka schema still allows legacy keys because it serves other exchanges, so PP
+must map a legacy key to a permanent public UUID before it serves the listing.
+Discovery keeps a valid UUID exactly as received. It fails the whole page on any
+other ID, and never strips a prefix, invents a replacement or passes a prefixed
+key into a quote. Before activation, jointly replay one existing and one seeded
+listing through search, room lookup and the first quote.
+Full text, shared PMS markets and room lookups use separate opt-in ports. See the transport checks below.
+
+Keep DISCOVERY_CATALOGUE_ENABLED unset until both Kafka topics exist and the
+provider is ready, including the identity replay above. Configure authenticated Kafka over SASL_SSL with hostname
+verification. Grant Discovery write and describe on rs.cp.pp.room-search.request,
+read and describe on rs.pp.cp.room-search.reply and read access to its own
+consumer group. Enabled startup refuses a blank group; there is no shared default.
+Give each concurrently active instance a distinct
+DISCOVERY_CATALOGUE_REPLY_GROUP under its approved group prefix. Never grant
+Discovery permission to produce provider replies. For a reviewed activation,
+configure DISCOVERY_CATALOGUE_ENABLED consistently on
+Discovery and the public gateway. Only exact JP/KR search uses the longer HTTP
+budget: up to four 2-second Kafka attempts with jitter (under 8.7 seconds
+excluding scheduling), then 9 seconds at Discovery, 9.5 seconds at the gateway,
+and the existing 10 seconds in the browser. PMS, full text and the default-off
+path retain the 2/5/10-second budgets. After completion, late replies cannot complete a
+new request. This is a code configuration, not evidence the partner is ready.
+
+Require a known listing over HTTPS through the gateway, cursor continuity,
+invalid-cursor handling and recovery after a missing reply. A readiness check
+alone cannot prove catalogue availability. Disable the adapter if the partner
+is unavailable. Search then returns 503 SEARCH_UNAVAILABLE, and #314 marks that
+case NOT_CONNECTED. With the adapter enabled, a timeout or a rejected reply stays a
+retryable 503 SEARCH_UNAVAILABLE. Neither falls back to demo data.
+
+
+## Transport checks before activation
+
+All switches default to off. An enabled transport needs authenticated TLS and its own
+replica-specific `discovery.catalogue.reply-group`. Use one listener per instance. The listener
+must own every partition of a reply topic and resolve its starting positions before a send.
+A rebalance clears readiness. Do not reuse the same group on another instance. Verify startup,
+reassignment and a lost reply on the deployed broker before treating this as replica evidence.
+
+| Property | Requests and checks |
+| --- | --- |
+| `discovery.catalogue.enabled` | Existing local EXACT exchange. The independent room and ranked modes do not enable it. |
+| `discovery.catalogue.rooms` | Write `rs.cp.pp.provider-rooms.request`, read `rs.pp.cp.provider-rooms.reply`. Require the original provider and an explicit cityCode echo. Dated rows use minimum stock over the stay. Undated rows project the count as listed stock with no eligible discount. |
+| `discovery.catalogue.full-text` | Use the existing room-search pair with FULL_TEXT_V1. Preserve the raw query and provider order. Reject a missing or mismatched mode before interpreting errors. Keep browser sends off through [API #44](https://github.com/ISYS3462-Squad10HN/api-contract/pull/44) and the joint ranking and cursor replay. |
+| `discovery.catalogue.pms` | Use the cities, providers and rooms pairs from [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md). Grant request writes and response reads only. Check requester, owner, envelope, correlation, key, branch, money and pagination. Never forward dates or discounts. |
+
+The room city echo is a **proposal** under [API #22](https://github.com/ISYS3462-Squad10HN/api-contract/issues/22).
+The published AsyncAPI at 4beeeb8 does not require it. Do not switch on rooms until PP confirms
+that shape, the undated count, real public UUIDs and the image policy. Missing or conflicting
+market evidence must fail closed. A confirmed scoped NOT_FOUND maps to 404. Test wrong-market,
+wrong-room and late replies through the public gateway. #35 party extensions remain separate.
+
+For a reviewed shared-market build set `VITE_PMS_MARKETS` to the JSON array of public
+`payload.items` from the authorized PMS city response. Include only the approved VN/TH
+(SQUAD-9) and FR/DE (SQUAD-4) markets. Never put credentials in that variable. An empty array
+removes shared choices. Without it the existing disconnected Hanoi shortcut remains available.
+Refresh the build snapshot after registration changes. Discovery checks the current PMS registry
+again on search and cold room links. An old browser option is not authority to read a listing.
+
+Four of the 64 pending slots are reserved for the four exact workers. Room, ranked and PMS
+requests share the other 60. Each send and reply must finish within the remaining budget,
+even when the producer returns an already completed future. Exact retries and backoff share
+an absolute 8.7-second limit. Room and ranked requests make one bounded attempt. PMS uses one 1.85-second budget shared by
+the registry, provider and room reads for an interactive request. The PMS contract permits
+stopping early. Overload and incomplete replies do not select a fixture or another owner.
+Turn off browser sends first, drain in-flight calls, then disable the corresponding service flag.
+A gated integration test does not prove the live ACLs, VM routing, rate limits or partner latency.
+
+### Reply assignment recovery
+
+If position or partition metadata times out during assignment, Discovery refuses sends.
+The listener retries the full check on its consumer thread before a subsequent poll,
+at most once a second, even without traffic. Revocation, loss and shutdown cancel the
+retry. A split topic stays unavailable until a complete assignment is verified.
+This does not replace the two-replica broker rehearsal under #113.

@@ -2,6 +2,14 @@ import { useRef } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import type { FavouriteWrite } from './favouriteUpdates';
 import './event-favourites.css';
+import { flyTo } from '../../shared/headless/motion';
+import { useOnline } from '../../shared/headless/useOnline';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  OfflineState,
+} from '../../shared/ui/StateView';
 
 export type { FavouriteWrite } from './favouriteUpdates';
 
@@ -71,9 +79,33 @@ export function EventListView({
       {state.status !== 'ready' ? (
         <EventReadNotice status={state.status} retry={retryRead} />
       ) : state.value.length === 0 ? (
-        <p className="rs-status">
-          {favourites ? 'No events saved yet.' : 'No regional events found.'}
-        </p>
+        favourites ? (
+          <EmptyState
+            title="No events saved yet"
+            action={
+              <EventLink
+                className="rs-button rs-button--primary"
+                links={links}
+                href={links.events}
+              >
+                Browse events
+              </EventLink>
+            }
+          >
+            Save an event and it stays here for your next trip.
+          </EmptyState>
+        ) : (
+          <EmptyState
+            title="No regional events found"
+            action={
+              <a className="rs-button rs-button--primary" href="/search">
+                Search stays
+              </a>
+            }
+          >
+            New events appear here as partners publish them.
+          </EmptyState>
+        )
       ) : (
         <ul className="event-favourites__list">
           {state.value.map((event) => (
@@ -123,6 +155,7 @@ export function EventDetailView({
   onChangeFavourite: (eventId: string, save: boolean) => void;
 }) {
   const { heading, retryRead } = useEventRetry(retry);
+  const online = useOnline();
   const detail =
     write === 'locked' || write === 'missing' || write === 'signed-out'
       ? ({ status: write } as const)
@@ -168,17 +201,30 @@ export function EventDetailView({
         <EventLocation event={event} />
         <p>{event.description}</p>
       </div>
+      {canUpdate && !online && (
+        <OfflineState>Reconnect to save or remove this event.</OfflineState>
+      )}
       {canUpdate && (
         <button
           type="button"
-          className={isFavorite ? 'rs-button' : 'rs-button rs-button--primary'}
-          aria-disabled={write === 'pending'}
-          onClick={() => {
-            if (write !== 'pending')
-              onChangeFavourite(event.eventId, !isFavorite);
+          className={
+            'rs-button rs-morph-hold' +
+            (isFavorite ? '' : ' rs-button--primary')
+          }
+          aria-disabled={write === 'pending' || !online}
+          // The other label reserves its width, so the swap never shifts the page.
+          data-morph-alt={
+            isFavorite ? 'Save to favourites' : 'Remove from favourites'
+          }
+          onClick={(click) => {
+            if (write === 'pending' || !online) return;
+            if (!isFavorite) flyTo(click.currentTarget, 'favourites');
+            onChangeFavourite(event.eventId, !isFavorite);
           }}
         >
-          {isFavorite ? 'Remove from favourites' : 'Save to favourites'}
+          <span key={String(isFavorite)} className="rs-swap-in">
+            {isFavorite ? 'Remove from favourites' : 'Save to favourites'}
+          </span>
         </button>
       )}
       {canUpdate && (
@@ -212,17 +258,19 @@ function EventReadNotice({
         </p>
       );
     case 'loading':
-      return <p role="status">Loading regional events…</p>;
+      return <LoadingState label="Loading regional events…" rows={4} />;
     case 'unavailable':
       return (
-        <>
-          <p className="rs-status rs-status--error" role="alert">
-            Regional events are temporarily unavailable.
-          </p>
-          <button type="button" className="rs-button" onClick={retry}>
-            Retry
-          </button>
-        </>
+        <ErrorState
+          title="Regional events are temporarily unavailable"
+          action={
+            <button type="button" className="rs-button" onClick={retry}>
+              Retry
+            </button>
+          }
+        >
+          Your saved events are safe. Try again in a moment.
+        </ErrorState>
       );
     case 'locked':
       return (

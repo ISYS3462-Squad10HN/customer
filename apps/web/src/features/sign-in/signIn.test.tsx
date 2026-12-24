@@ -294,6 +294,7 @@ function view(state: SignInState) {
 }
 
 test('CP-LOGIN-S01: offers email first, a recovery link and the way to register', () => {
+  vi.stubEnv('VITE_PASSWORD_RESET', 'true');
   const markup = renderToStaticMarkup(<SignInPage />);
   expect(markup).toContain('<h1>Sign in</h1>');
   expect(markup).toContain('name="method" checked="" value="email"');
@@ -304,6 +305,15 @@ test('CP-LOGIN-S01: offers email first, a recovery link and the way to register'
   expect(markup).toContain(
     'New to RoomScanner? <a href="/register">Create an account</a>',
   );
+  vi.unstubAllEnvs();
+});
+
+test('hides the recovery link until password reset is enabled for the build', () => {
+  vi.stubEnv('VITE_PASSWORD_RESET', '');
+  const markup = renderToStaticMarkup(<SignInPage />);
+  expect(markup).not.toContain('/forgot-password');
+  expect(markup).toContain('autoComplete="current-password"');
+  vi.unstubAllEnvs();
 });
 
 test('CP-LOGIN-M02: links a field error and shows the shared message', () => {
@@ -326,7 +336,8 @@ test('keeps focus on the pending button and confirms success', () => {
   const pending = view({ status: 'submitting' });
   expect(pending).toContain('aria-disabled="true"');
   expect(pending).toContain('Signing in…');
-  expect(pending).toContain('role="status">Signing you in.');
+  expect(pending).toContain('class="rs-skeleton" role="status"');
+  expect(pending).toContain('Signing you in.');
   expect(view({ status: 'signed-in' })).toContain('<h1>Signed in</h1>');
 });
 

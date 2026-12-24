@@ -78,7 +78,7 @@ function OwnedOrderRoute({
   return (
     <div className="trips-page rs-stay">
       <h1 ref={heading} tabIndex={-1}>
-        My Trips
+        My trips
       </h1>
       {scope.generation > 0 ? (
         <p role="status">

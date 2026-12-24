@@ -1,4 +1,5 @@
 import { recoveryHint } from './discoveryRequest';
+import '../../shared/ui/states.css';
 import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { StayDates } from './StayDates';
@@ -103,12 +104,14 @@ export function ProviderSearchFeedback({
   retry,
   loadMore,
   stay,
+  changeDestination,
   loadingMore = false,
 }: {
   state: SearchView;
   retry: () => void;
   loadMore: () => void;
   stay: StayCriteria;
+  changeDestination?: () => void;
   loadingMore?: boolean;
 }) {
   const failure =
@@ -132,6 +135,12 @@ export function ProviderSearchFeedback({
     failure?.invalidField === 'cityCode'
       ? 'Choose a valid destination and search again.'
       : 'Check your search criteria and try again.';
+  const destinationAction =
+    failure?.invalidField === 'cityCode' && changeDestination ? (
+      <button className="rs-button" type="button" onClick={changeDestination}>
+        Change destination
+      </button>
+    ) : null;
   const retryHint = limited
     ? ' Too many requests. You can retry once the button is available.'
     : '';
@@ -189,23 +198,39 @@ export function ProviderSearchFeedback({
         <p role="status" tabIndex={-1} ref={resultsStatus}>
           Searching for rooms…
         </p>
-        <div aria-hidden="true" />
-        <div aria-hidden="true" />
+        {[0, 1, 2].map((card) => (
+          <div key={card} className="search-skeleton-card" aria-hidden="true">
+            <span className="search-skeleton-card__photo rs-skeleton__line" />
+            <span className="rs-skeleton__line" />
+            <span className="rs-skeleton__line" />
+            <span className="rs-skeleton__line" />
+          </div>
+        ))}
       </div>
     );
   if (state.kind === 'invalid') {
     return (
-      <p
-        ref={resultsStatus}
-        tabIndex={-1}
-        className="rs-status rs-status--error"
-        role="alert"
-      >
-        {invalidMessage}
-        {recoveryHint(state)}
-      </p>
+      <div className="discovery-search-error">
+        <p
+          ref={resultsStatus}
+          tabIndex={-1}
+          className="rs-status rs-status--error"
+          role="alert"
+        >
+          {invalidMessage}
+          {recoveryHint(state)}
+        </p>
+        {destinationAction}
+      </div>
     );
   }
+  if (state.kind === 'unavailable' && state.disconnected)
+    return (
+      <p role="status" tabIndex={-1} ref={resultsStatus} className="rs-status">
+        Listings for {marketFor(stay.cityCode)?.city ?? 'this destination'} are
+        not connected yet. Your search details are still here.
+      </p>
+    );
   if (state.kind === 'unavailable') {
     return (
       <div className="discovery-search-error">
@@ -231,9 +256,19 @@ export function ProviderSearchFeedback({
   }
   if (state.providers.length === 0)
     return (
-      <p role="status" tabIndex={-1} ref={resultsStatus}>
-        No rooms found. Try different dates or fewer filters.
-      </p>
+      <section className="rs-state rs-state--empty">
+        <p
+          className="rs-state__title"
+          role="status"
+          tabIndex={-1}
+          ref={resultsStatus}
+        >
+          No rooms found. Try different dates or fewer filters.
+        </p>
+        <a className="rs-button rs-button--primary" href="/search">
+          Start a new search
+        </a>
+      </section>
     );
   return (
     <section aria-label="Provider results">
@@ -362,11 +397,19 @@ export function ProviderSearchFeedback({
             Start search again
           </button>
         </div>
-      ) : state.pageFailure?.kind === 'invalid' ? (
-        <p role="alert">
-          {invalidMessage}
-          {recoveryHint(state.pageFailure)}
+      ) : state.pageFailure?.disconnected ? (
+        <p role="status">
+          The catalogue is disconnected. Only the rooms already loaded are
+          shown.
         </p>
+      ) : state.pageFailure?.kind === 'invalid' ? (
+        <div className="discovery-search-error">
+          <p role="alert">
+            {invalidMessage}
+            {recoveryHint(state.pageFailure)}
+          </p>
+          {destinationAction}
+        </div>
       ) : (
         state.nextCursor !== null && (
           <div className="discovery-search-error">
@@ -415,7 +458,13 @@ function RoomListLink({
   );
 }
 
-export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
+export function ProviderResults({
+  criteria,
+  changeDestination,
+}: {
+  criteria: SearchCriteria;
+  changeDestination: () => void;
+}) {
   const query = searchParams(criteria).toString();
   const { view, retry, loadMore, loadingMore } = useProviderPaging(query);
 
@@ -456,6 +505,7 @@ export function ProviderResults({ criteria }: { criteria: SearchCriteria }) {
       stay={criteria}
       retry={retry}
       loadMore={loadMore}
+      changeDestination={changeDestination}
       loadingMore={loadingMore}
     />
   );

@@ -2,6 +2,7 @@ export const resourceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export type FailureInfo = {
   traceId?: string;
   timedOut?: boolean;
+  disconnected?: boolean;
   invalidField?: 'cursor' | 'cityCode';
   retryAt?: number;
 };
@@ -21,6 +22,19 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
   }
   try {
     const body: unknown = await response.json();
+    if (
+      response.status === 503 &&
+      body &&
+      typeof body === 'object' &&
+      'code' in body &&
+      body.code === 'SEARCH_UNAVAILABLE' &&
+      'details' in body &&
+      Array.isArray(body.details) &&
+      body.details.length === 1 &&
+      body.details[0]?.field === 'catalogue' &&
+      body.details[0]?.issue === 'NOT_CONNECTED'
+    )
+      info.disconnected = true;
     if (
       response.status === 400 &&
       body &&

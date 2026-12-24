@@ -167,3 +167,42 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
   expect(failed).toContain('Retry loading more');
   expect(failed).toContain('Tokyo B Hotel');
 });
+
+test('searching shows result-shaped skeleton cards with a shimmer', () => {
+  const markup = renderToStaticMarkup(
+    <DiscoverySearch href={`/search?${stay}`} navigate={vi.fn()} />,
+  );
+  expect(markup).toContain('Searching for rooms');
+  expect(markup.match(/search-skeleton-card/g)?.length).toBeGreaterThanOrEqual(
+    2,
+  );
+  expect(markup).toContain('rs-skeleton__line');
+});
+
+test('no results explains why and offers a fresh search as the one next step', () => {
+  const markup = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{
+        kind: 'results',
+        pages: 1,
+        nextCursor: null,
+        continuation: 'ready',
+        focusAfterAppend: null,
+        providers: [],
+      }}
+      retry={vi.fn()}
+      loadMore={vi.fn()}
+      stay={{
+        cityCode: 'JP-TYO',
+        checkInDate: '2027-01-12',
+        checkOutDate: '2027-01-15',
+        roomQuantity: 2,
+        adults: 3,
+        children: 0,
+      }}
+    />,
+  );
+  expect(markup).toContain('rs-state--empty');
+  expect(markup).toContain('No rooms found.');
+  expect(markup).toMatch(/href="\/search"[^>]*>Start a new search/);
+});

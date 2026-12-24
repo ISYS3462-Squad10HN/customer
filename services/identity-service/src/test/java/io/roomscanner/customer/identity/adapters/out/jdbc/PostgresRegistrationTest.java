@@ -7,6 +7,7 @@ import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AbandonedRegistration;
+import io.roomscanner.customer.identity.application.RegistrationPorts.AccountMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Fate;
 import io.roomscanner.customer.identity.application.RegistrationPorts.NewAccount;
@@ -33,6 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -198,7 +200,8 @@ class PostgresRegistrationTest {
               .count();
       int live =
           sql.sql(
-                  "SELECT COUNT(*) FROM refresh_session WHERE family_id = :f AND revoked_at IS NULL")
+                  "SELECT COUNT(*) FROM refresh_session WHERE family_id = :f AND revoked_at IS"
+                      + " NULL")
               .param("f", family)
               .query(Integer.class)
               .single();
@@ -396,14 +399,68 @@ class PostgresRegistrationTest {
     return service(clock, new ArrayList<>());
   }
 
+  @Test
+  void concurrentRelaysDeliverOneMessageOutsideTheClaimTransaction() throws Exception {
+    var clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    service(clock, (purpose, to, token) -> false)
+        .register(
+            new RegistrationForm(
+                "relay@example.com",
+                "+81",
+                "312345679",
+                "JP",
+                "1990-01-01",
+                null,
+                "Synthetic1!",
+                "Synthetic1!"));
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var sends = new AtomicInteger();
+    AccountMail sender =
+        (purpose, to, token) -> {
+          sends.incrementAndGet();
+          started.countDown();
+          try {
+            return release.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+          }
+        };
+    var first = pool.submit(() -> service(clock, sender).retryPendingMail(10));
+    try {
+      assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+      var second = pool.submit(() -> service(clock, sender).retryPendingMail(10));
+      assertThat(second.get(5, TimeUnit.SECONDS)).isZero();
+      assertThat(
+              stores
+                  .shardSql(ShardId.A)
+                  .sql(
+                      "SELECT COUNT(*) FROM outbox WHERE mail_claim IS NOT NULL AND sent_at IS"
+                          + " NULL")
+                  .query(Integer.class)
+                  .single())
+          .isOne();
+    } finally {
+      release.countDown();
+    }
+    assertThat(first.get(5, TimeUnit.SECONDS)).isOne();
+    assertThat(sends.get()).isOne();
+    assertThat(service(clock, sender).retryPendingMail(10)).isZero();
+  }
+
   private LocalRegistrationService service(Clock clock, List<String> sent) {
+    return service(clock, (purpose, recipient, token) -> sent.add(token));
+  }
+
+  private LocalRegistrationService service(Clock clock, AccountMail sender) {
     var random = new SecureRandom();
     return new LocalRegistrationService(
         stores.directory,
         stores.shards::get,
         raw -> "test-hash-" + raw.length(),
         new AesGcmSecretSealer(new byte[32], random),
-        (purpose, recipient, token) -> sent.add(token),
+        sender,
         new ActivationTokens(random),
         UUID::randomUUID,
         clock,

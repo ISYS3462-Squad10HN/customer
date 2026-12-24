@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Local deterministic test fixtures; no Docker daemon, network, or live VM."""
+import fcntl
 import importlib.util
 import io
 import hashlib
 import json
+import os
 import tarfile
 import subprocess
 import tempfile
 import unittest
 import urllib.error
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -17,7 +20,7 @@ if "deploy" not in globals():
     deploy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deploy)
 
-A, B, C = "a" * 40, "b" * 40, "c" * 40
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
 
@@ -28,6 +31,9 @@ class DeploymentTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.state, self.journal = self.root / "active.json", self.root / "pending.json"
         self.previous = dict.fromkeys(deploy.PORTS, OLD)
+        fixture_patch = patch.object(deploy, "verify_testing_fixture")
+        self.fixture_probe = fixture_patch.start()
+        self.addCleanup(fixture_patch.stop)
         self.stack = Mock()
         self.stack.inspect.return_value = {"Image": OLD}
         self.config = {"services": {}}
@@ -95,7 +101,8 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_called_once_with(new_set, ["web"])
         self.stack.verify.assert_called_with(new_set, self.config)
         self.assertEqual(json.loads(self.state.read_text()), {"revision": B, "images": new_set,
-                                                                "source_revisions": {"web": B}})
+                                                                "source_revisions": {"web": B},
+                                                                "previous": {"revision": A, "images": self.previous}})
         self.assertFalse(self.journal.exists())
 
     def test_docs_only_noop_does_not_tag_load_or_restart(self):
@@ -219,6 +226,38 @@ class DeploymentTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "non-canonical archive tag"):
                 deploy.load_bundle(folder, {"inbox": str(self.root)}, B)
 
+    def test_browser_fixture_gate_requires_id_and_name(self):
+        good = {"providerName": "Tokyo Bay Hotel", "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}
+        for items, accepted in [([good], True), ([], False), ([good | {"providerId": "other"}], False)]:
+            with self.subTest(items=items):
+                response = io.BytesIO(json.dumps({"items": items}).encode())
+                response.status = 200
+                with patch.object(deploy.OPEN, "open", return_value=response) as request:
+                    if accepted:
+                        deploy.verify_testing_fixture_once()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "expected Tokyo Bay"):
+                            deploy.verify_testing_fixture_once()
+                    self.assertIn("127.0.0.1:3000/api/providers/search?", request.call_args.args[0])
+
+    def test_signed_zero_image_candidate_verifies_fixture_before_advancing(self):
+        self.candidate = {}
+        self.go()
+        self.fixture_probe.assert_called_once()
+        self.stack.use_images.assert_not_called()
+        self.assertEqual(json.loads(self.state.read_text())["revision"], B)
+
+    def test_fixture_failure_rolls_back_candidate_not_previous(self):
+        self.candidate = {"discovery-service": (self.root / "disk.tar.gz",
+                          "roomscanner/discovery-service:ci-" + B, NEW, B)}
+        with patch.object(deploy, "run", return_value=self.image_ok()), \
+             patch.object(deploy, "verify_testing_fixture", side_effect=RuntimeError("missing fixture")) as probe:
+            with self.assertRaisesRegex(RuntimeError, "missing fixture"):
+                self.go()
+        probe.assert_called_once()
+        self.assertEqual(json.loads(self.state.read_text())["revision"], A)
+        self.stack.use_images.assert_called_with(self.previous, ["discovery-service"])
+
     def test_search_gateway_404_explicitly_blocks_feature_acceptance(self):
         fake = urllib.error.HTTPError("http://localhost", 404, "not found", {}, io.BytesIO(b"{}"))
         with patch.object(deploy.OPEN, "open", side_effect=fake) as request:
@@ -264,6 +303,240 @@ class DeploymentTest(unittest.TestCase):
             rev, base, entries = deploy.load_bundle(folder, {"inbox": str(self.root)}, B)
         image = json.loads((folder / "testing-manifest.json").read_text())["images"]["web"]["id"]
         self.assertEqual((rev, base, entries["web"][2]), (B, A, image))
+
+    def oci_archive(self, config_digest=None, layer="sha256:" + "d" * 64):
+        """A docker save archive as written by the containerd image store."""
+        config = json.dumps({"config": {"Labels": {
+            "org.opencontainers.image.source": deploy.REPOSITORY,
+            "org.opencontainers.image.revision": B}}}).encode()
+        config_id = "sha256:" + hashlib.sha256(config).hexdigest()
+        media = "application/vnd.oci.image.manifest.v1+json"
+        manifest = json.dumps({"schemaVersion": 2, "mediaType": media,
+            "config": {"digest": config_digest or config_id, "size": len(config)},
+            "layers": [{"digest": layer}]}).encode()
+        manifest_id = "sha256:" + hashlib.sha256(manifest).hexdigest()
+        tag = "roomscanner/web:ci-" + B
+        members = {
+            "manifest.json": json.dumps([{"Config": "blobs/sha256/" + config_id[7:],
+                "RepoTags": [tag], "Layers": ["blobs/sha256/" + "d" * 64]}]).encode(),
+            "index.json": json.dumps({"schemaVersion": 2, "manifests": [
+                {"mediaType": media, "digest": manifest_id, "size": len(manifest)}]}).encode(),
+            "blobs/sha256/" + config_id[7:]: config,
+            "blobs/sha256/" + manifest_id[7:]: manifest}
+        path = self.root / "oci.tar.gz"
+        with tarfile.open(path, "w:gz") as tar:
+            for name, value in members.items():
+                meta = tarfile.TarInfo(name)
+                meta.size = len(value)
+                tar.addfile(meta, io.BytesIO(value))
+        return path, tag, config_id, manifest_id
+
+    def test_oci_archive_binds_signed_config_to_containerd_image_id(self):
+        path, tag, config_id, manifest_id = self.oci_archive()
+        self.assertEqual(deploy.check_archive(path, "web", tag, B, config_id),
+                         (config_id, manifest_id))
+
+    def test_oci_manifest_for_other_config_or_layers_rejected(self):
+        for changed in ({"config_digest": OLD}, {"layer": NEW}):
+            with self.subTest(changed):
+                path, tag, config_id, _ = self.oci_archive(**changed)
+                with self.assertRaisesRegex(RuntimeError, "does not bind"):
+                    deploy.check_archive(path, "web", tag, B, config_id)
+
+    def test_loaded_image_must_match_the_signed_or_bound_id(self):
+        bound = "sha256:" + "c" * 64
+        for loaded, accepted in ((bound, True), (OLD, False)):
+            with self.subTest(accepted=accepted):
+                deploy.atomic_json(self.state, {"revision": A, "images": self.previous})
+                self.candidate["web"] = (self.root / "disk.tar.gz", "roomscanner/web:ci-" + B,
+                                         (NEW, bound), B)
+                self.stack.inspect.return_value = {"Image": OLD}
+                with patch.object(deploy, "run", return_value=self.image_ok().replace(NEW, loaded)):
+                    if accepted:
+                        self.go()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "image-id mismatch: web"):
+                            self.go()
+                active = json.loads(self.state.read_text())
+                self.assertEqual(active["images"]["web"], bound if accepted else OLD)
+
+    def test_checkpoint_keeps_only_the_preceding_release(self):
+        deploy.atomic_json(self.state, {"revision": A, "images": self.previous,
+                                        "previous": {"revision": C, "images": self.previous}})
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            self.go()
+        self.assertEqual(json.loads(self.state.read_text())["previous"],
+                         {"revision": A, "images": self.previous})
+
+    def test_update_without_image_changes_keeps_the_last_different_release(self):
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            self.go()
+        images = json.loads(self.state.read_text())["images"]
+        self.stack.inspect.side_effect = lambda unit: {"Image": images[unit]}
+        self.candidate.clear()
+        for revision, base in ((C, B), (D, C)):
+            self.go(revision, base)
+        active = json.loads(self.state.read_text())
+        self.assertEqual(active["previous"], {"revision": A, "images": self.previous})
+        self.assertEqual((active["images"], active["unchanged"]), (images, [C, B]))
+
+        # A later failed update restores the running images and leaves the checkpoint alone.
+        self.candidate["api-gateway"] = (self.root / "gw", "roomscanner/api-gateway:ci-" + B, NEW, B)
+        self.stack.verify.side_effect = (None, RuntimeError("new unhealthy"), None)
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
+                self.go("e" * 40, D)
+        self.stack.use_images.assert_called_with(images, ["api-gateway"])
+        self.assertEqual(json.loads(self.state.read_text()), active)
+
+        # The next image change makes the running release the checkpoint and restarts the list.
+        self.stack.verify.side_effect = None
+        with patch.object(deploy, "run", return_value=self.image_ok()):
+            self.go("e" * 40, D)
+        active = json.loads(self.state.read_text())
+        self.assertEqual((active["previous"]["revision"], active["previous"]["images"]), (D, images))
+        self.assertNotIn("unchanged", active)
+        self.assertNotIn("unchanged", active["previous"])
+
+
+class RetentionTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.inbox = Path(temp.name) / "inbox"
+        self.inbox.mkdir(mode=0o700)
+        self.state, self.journal = (Path(temp.name) / name for name in ("active.json", "pending.json"))
+        release = lambda revision, image: {"revision": revision,
+                                           "images": dict.fromkeys(deploy.PORTS, image)}
+        self.active = release(B, NEW) | {"previous": release(A, OLD)}
+        deploy.atomic_json(self.state, self.active)
+        for revision, base in ((A, C), (B, A), (C, "bootstrap")):
+            self.folder(revision, base)
+        self.expired = "roomscanner/web:ci-" + C
+        rows = [f"roomscanner/{unit} testing-{image[7:]} {image}"
+                for unit in deploy.PORTS for image in (OLD, NEW)]
+        rows += [f"roomscanner/web ci-{C} sha256:{'c' * 64}", f"postgres 17 sha256:{'e' * 64}"]
+        self.rows = rows
+        self.removed = []
+        self.container_image = ""
+        for name, value in (("root_chain", None), ("current_revision", B)):
+            patcher = patch.object(deploy, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(deploy, "run", side_effect=self.cli)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def folder(self, revision, base):
+        path = self.inbox / revision
+        path.mkdir()
+        manifest = path / "testing-manifest.json"
+        manifest.write_text(json.dumps({"revision": revision, "base_revision": base,
+            "target": deploy.TARGET_INTENT, "repository": deploy.REPOSITORY,
+            "ref": "refs/heads/main", "images": {}}))
+        manifest.chmod(0o600)
+        signature = path / "testing-manifest.sig"
+        signature.touch(mode=0o600)
+
+    def cli(self, *args, **_kwargs):
+        command = args[len(deploy.DOCKER):] if args[0] != "openssl" else ("openssl",)
+        if command[:2] == ("image", "rm"):
+            self.removed += [arg for arg in command[2:] if not arg.startswith("-")]
+        if command[0] == "ps":
+            return "container" if self.container_image else ""
+        if command[:2] == ("container", "inspect"):
+            return self.container_image
+        return "\n".join(self.rows) if command[:2] == ("image", "ls") else ""
+
+    def retain(self, preview=False):
+        with redirect_stdout(io.StringIO()) as output:
+            deploy.retain(Mock(), self.state, self.journal, self.inbox, preview=preview)
+        return output.getvalue()
+
+    def kept(self):
+        return {path.name for path in self.inbox.iterdir()}
+
+    def test_keeps_active_and_previous_and_expires_older_release(self):
+        self.retain()
+        self.assertEqual((self.kept(), self.removed), ({A, B}, [self.expired]))
+
+    def test_rollback_set_survives_updates_without_image_changes(self):
+        self.folder(D, B)
+        deploy.atomic_json(self.state, self.active | {"revision": D, "unchanged": [B]})
+        self.retain()
+        self.assertEqual((self.kept(), self.removed), ({A, B, D}, [self.expired]))
+
+    def test_rollback_images_survive_a_real_no_image_update_then_a_failed_one(self):
+        images = self.active["images"]
+        stack = Mock()
+        stack.inspect.side_effect = lambda unit: {"Image": images[unit]}
+        with patch.object(deploy, "verify_testing_fixture"):
+            deploy.transact(stack, self.state, self.journal, D, B, {}, {})
+            self.folder(D, B)
+            self.retain()
+            settled = json.loads(self.state.read_text())
+            self.assertEqual((self.kept(), self.removed), ({A, B, D}, [self.expired]))
+
+            # The next image fails its readiness check, and the running images are restored.
+            broken = "sha256:" + "f" * 64
+            loaded = json.dumps([{"Id": broken, "Config": {"Labels": {
+                "org.opencontainers.image.revision": "f" * 40,
+                "org.opencontainers.image.source": deploy.REPOSITORY}}}])
+            stack.verify.side_effect = (None, RuntimeError("new unhealthy"), None)
+            candidate = {"web": (self.inbox / "web", "roomscanner/web:ci-" + "f" * 40, broken, "f" * 40)}
+            with patch.object(deploy, "run", return_value=loaded):
+                with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
+                    deploy.transact(stack, self.state, self.journal, "f" * 40, D, candidate, {})
+        stack.use_images.assert_called_with(images, ["web"])
+        self.assertEqual(json.loads(self.state.read_text()), settled)
+        self.retain()
+        self.assertEqual(self.kept(), {A, B, D})
+        self.assertFalse(any(OLD[7:] in tag for tag in self.removed))
+
+    def test_broken_chain_to_the_rollback_set_stops_before_deleting(self):
+        self.folder(D, C)
+        deploy.atomic_json(self.state, self.active | {"revision": D, "unchanged": [B]})
+        with self.assertRaisesRegex(RuntimeError, "rollback base mismatch: " + D):
+            self.retain()
+        self.assertEqual((self.kept(), self.removed), ({A, B, C, D}, []))
+
+    def test_checkpoint_with_the_running_images_defers_cleanup(self):
+        same = self.active["previous"] | {"images": self.active["images"]}
+        deploy.atomic_json(self.state, self.active | {"previous": same})
+        self.assertIn("no different release to roll back to", self.retain())
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
+
+    def test_image_used_by_any_container_is_kept(self):
+        self.container_image = "sha256:" + "c" * 64
+        self.retain()
+        self.assertEqual(self.removed, [])
+
+    def test_upload_in_progress_defers_cleanup(self):
+        fd = os.open(self.inbox, os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.assertIn("upload in progress", self.retain())
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
+
+    def test_preview_changes_nothing(self):
+        self.assertIn("expire bundle " + C, self.retain(preview=True))
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
+
+    def test_pending_deployment_defers_cleanup(self):
+        self.journal.touch()
+        self.assertIn("deferred", self.retain())
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
+
+    def test_missing_rollback_image_stops_before_deleting(self):
+        self.rows.remove(f"roomscanner/web testing-{OLD[7:]} {OLD}")
+        with self.assertRaisesRegex(RuntimeError, "missing rollback image: web"):
+            self.retain()
+        self.assertEqual((self.kept(), self.removed), ({A, B, C}, []))
+
+    def test_unexpected_file_in_old_bundle_is_left_alone(self):
+        (self.inbox / C / "notes.txt").touch()
+        self.retain()
+        self.assertEqual(self.kept(), {A, B, C})
 
 
 if __name__ == "__main__":

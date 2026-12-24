@@ -27,7 +27,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {"spring.cloud.discovery.enabled=true", "eureka.client.enabled=false"})
+    properties = {
+      "spring.cloud.discovery.enabled=true",
+      "eureka.client.enabled=false",
+      "discovery.catalogue.enabled=true"
+    })
 class ReviewFeedbackRouteTest {
   private static final String PUBLIC_PATH = "/api/reviews/feedback-options";
   private static final String BODY = "{\"SERVICE\":{}}";
@@ -102,6 +106,21 @@ class ReviewFeedbackRouteTest {
       RELEASE_SLOW.countDown();
     }
     assertEmpty(send(request(path).GET()));
+  }
+
+  @Test
+  void localExactProviderCanReplyAfterDefaultFiveSecondGatewayDeadline() throws Exception {
+    await()
+        .atMost(Duration.ofSeconds(25))
+        .untilAsserted(() -> assertEmpty(send(request("/api/providers/search?city=Empty").GET())));
+    // Recovery after multiple lost replies should still reach the browser before its 10s deadline.
+    assertEmpty(
+        send(
+            request("/api/providers/search?city=Tokyo&country=JP&q=slow-retry")
+                .header("Authorization", "Bearer fixture")
+                .header("Cookie", "sid=fixture")
+                .timeout(Duration.ofSeconds(10))
+                .GET()));
   }
 
   @Test
@@ -182,7 +201,15 @@ class ReviewFeedbackRouteTest {
               }
               int status = 200;
               String payload = exchange.getRequestURI().toString();
-              if ("city=Slow".equals(query) || "city=Empty".equals(query)) {
+              if ("city=Tokyo&country=JP&q=slow-retry".equals(query)) {
+                try {
+                  Thread.sleep(5600);
+                } catch (InterruptedException interrupted) {
+                  Thread.currentThread().interrupt();
+                  return;
+                }
+                payload = EMPTY;
+              } else if ("city=Slow".equals(query) || "city=Empty".equals(query)) {
                 payload = EMPTY;
               } else if ("city=Invalid".equals(query)) {
                 status = 400;

@@ -31,6 +31,7 @@ export function useTrips(
   });
   const {
     items,
+    partial,
     error,
     loading,
     loadingMore,
@@ -41,6 +42,7 @@ export function useTrips(
   } = page;
   return {
     items,
+    partial,
     error,
     loading,
     loadingMore,

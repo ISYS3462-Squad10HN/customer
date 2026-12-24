@@ -15,6 +15,7 @@ printf 'REGISTRY_PASSWORD=%048d\nCOMMERCE_PASSWORD=%048d\n' 1 2 > .env.vm
 export PATH="$PWD/bin:$PATH"
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
+[[ ! ${REGISTRY_PASSWORD+x} && ! ${COMMERCE_PASSWORD+x} ]] || exit 98
 printf '%s\n' "$@" > attestation-args
 exit 1
 STUB
@@ -45,14 +46,14 @@ reject_before_docker() {
 }
 
 reject_before_docker init-stores
-grep -Fq 'Configure a unique 48-character hexadecimal value for DATA_ADMIN_PASSWORD' check.log
+grep -Fq 'Invalid or duplicate required native configuration entry: DATA_ADMIN_PASSWORD' check.log
 cp .env.vm original-env
 for name in DATA_ADMIN IDENTITY DISCOVERY EVENT NOTIFICATION REVIEW; do
   printf '%s_PASSWORD=%048d\n' "$name" 3 >> .env.vm
 done
 printf '%s\n' 'export DATA_ADMIN_PASSWORD=' >> .env.vm
 reject_before_docker init-stores
-grep -Fq 'Configure a unique 48-character hexadecimal value for DATA_ADMIN_PASSWORD' check.log
+grep -Fq 'Invalid or duplicate required native configuration entry: DATA_ADMIN_PASSWORD' check.log
 mv original-env .env.vm
 
 # All assignments are valid and present: equality, not syntax, must stop Compose.
@@ -86,6 +87,14 @@ mv original-env .env.vm
 echo 'VM store initialization rejects reused passwords without revealing values.'
 
 tag=commerce-service/v1.2.3
+# The precheck validates synthetic settings without entering the deployment path.
+printf 'EVENT_PASSWORD=%064d\n' 3 >> .env.vm
+cat > check-env.sh <<'STUB'
+trap '[[ ! ${REGISTRY_PASSWORD+x} && ! ${COMMERCE_PASSWORD+x} ]] || exit 98' EXIT
+STUB
+BASH_ENV="$PWD/check-env.sh" bash "$deploy" --check-prerequisites manifest.json "$approved" "$tag" > check.log
+grep -Fxq 'native prerequisites passed' check.log
+[[ ! -e deployed && ! -e docker-contacted && ! -e attestation-args ]]
 reject_before_docker manifest.json 3400000000000000000000000000000000000000 "$tag"
 [[ ! -e attestation-args ]]
 reject_before_docker manifest.json "$approved" commerce-service/v1.2.4
@@ -121,7 +130,10 @@ echo 'VM deployment rejects untrusted releases before contacting Docker.'
 
 # Model a reachable local Docker daemon and an unavailable registry.
 rm deployed/commerce-service.json
-printf '#!/usr/bin/env bash\nexit 0\n' > bin/gh
+cat > bin/gh <<'STUB'
+#!/usr/bin/env bash
+[[ ! ${REGISTRY_PASSWORD+x} && ! ${COMMERCE_PASSWORD+x} && ! ${EVENT_PASSWORD+x} ]]
+STUB
 export INITIAL_DIGEST="$digest" INITIAL_SHA="$approved"
 export NEXT_DIGEST NEXT_SHA
 NEXT_DIGEST="sha256:$(printf '%064d' 2)"
@@ -147,6 +159,8 @@ case "$1:$2" in
   pull:*) touch unexpected-pull; exit 1 ;;
   compose:*)
     [[ "${REGISTRY_PASSWORD:-}" == "$(printf '%048d' 1)" && "${COMMERCE_PASSWORD:-}" == "$(printf '%048d' 2)" ]]
+    [[ ! ${EVENT_PASSWORD+x} && ! ${DATA_ADMIN_PASSWORD+x} && ! ${IDENTITY_PASSWORD+x} ]]
+    [[ ! ${DISCOVERY_PASSWORD+x} && ! ${NOTIFICATION_PASSWORD+x} && ! ${REVIEW_PASSWORD+x} ]]
     for arg in "$@"; do
       case "$arg" in
         */image.yml) override="$arg" ;;
