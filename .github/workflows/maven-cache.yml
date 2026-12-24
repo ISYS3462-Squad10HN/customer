@@ -53,6 +53,9 @@ jobs:
           # Rerun the seed when the recipe changes; GitHub cache keys are immutable.
           key: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-${{ hashFiles('pom.xml', 'services/**/pom.xml', 'infra/**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd', '.github/workflows/maven-cache.yml') }}
           restore-keys: roomscanner-maven-v1-${{ runner.os }}-${{ runner.arch }}-main-seed-
+      - name: Install the reactor library before stand-alone dependency resolution
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mvn --batch-mode --no-transfer-progress -pl services/registry-client-security -am -Dmaven.test.skip=true install
       - name: Prefetch dependencies and build plugins
         if: steps.seed.outputs.cache-hit != 'true'
         run: mvn --batch-mode --no-transfer-progress -Pengineering-format org.apache.maven.plugins:maven-dependency-plugin:go-offline

@@ -53,3 +53,29 @@ Validated local container or infrastructure changes with bounded health and netw
 ## Check
 
 Build and run the Compose stack. The [manual PR E2E](../scripts/ci/CONTEXT.md#pull-requests-and-releases) starts disposable Nginx HTTPS with a short-lived certificate. It checks the web page and resolves Commerce through Eureka, then stops one Commerce replica and verifies the HTTPS route still responds. It also checks the data boundaries. The [stress suite](../performance/CONTEXT.md) adds k6.
+
+### Eureka client authentication
+
+Registering clients use a credential-free endpoint, with the existing registry password supplied
+separately through `EUREKA_AUTH_PASSWORD`. The dedicated Eureka transport attaches Basic auth
+only to a configured scheme, host, and port under /eureka/ and disables underlying HTTP redirects.
+Set the password and migrate any VM URL userinfo in the same coordinated rollout; do not deploy
+only the Compose change with old images. Do not enable HTTP wire or authorization-header debug
+logging. Assessment of historical logs, any rotation, and live rollout need the authorized operator;
+record a sanitized result only under #388.
+
+Before merging an image that requires the new settings, separately approve and rehearse the
+configuration handoff: existing image-only deploys keep the installed Compose and values.
+Record the prior healthy image digests and verify the existing private registry endpoint and
+credential source without printing values. Stop automatic promotion while staging the release.
+Rehearse one candidate image with the new credential-free endpoint and separate password; verify
+unauthorized requests are rejected, registration and registry fetch recover after an outage, and
+client logs retain a safe outage signal. Only then roll one client at a time and recheck its
+registry membership and dependent routes. The new image with old userinfo fails closed, while
+an old image with the new credential-free URL cannot authenticate: roll back the matched prior
+image and config together. Keep the prior INFO containment active during rollback and separately
+review historical exposure. Do not treat this code change as a live configuration migration.
+
+To exercise the packaged Gateway without accessing a real registry, run
+`python3 scripts/ci/verify-registry-auth.py infra/api-gateway/target/api-gateway.jar`
+with Java 25 after packaging. This uses synthetic credentials and two loopback servers.

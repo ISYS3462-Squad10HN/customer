@@ -1,10 +1,12 @@
 FROM maven:3.10.2-eclipse-temurin-25@sha256:25a72c8162e96dc6ed3a4e73abc5487bdf23860a57a0b5917f63ba6b8ff8eea2 AS build
 WORKDIR /src
 COPY pom.xml .
+COPY services/registry-client-security/ services/registry-client-security/
 COPY services/discovery-service/ services/discovery-service/
 COPY apps/web/src/features/discovery/fixtures/*.tsv apps/web/src/features/discovery/fixtures/
 RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
-    mvn -B -ntp -f services/discovery-service/pom.xml test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=/libs
+    mvn -B -ntp -f services/registry-client-security/pom.xml -Dmaven.test.skip=true install \
+    && mvn -B -ntp -f services/discovery-service/pom.xml test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=/libs
 
 FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0 AS runtime
 WORKDIR /app

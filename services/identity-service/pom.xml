@@ -12,6 +12,11 @@
     <artifactId>identity-service</artifactId>
     <dependencies>
         <dependency>
+            <groupId>io.roomscanner.customer</groupId>
+            <artifactId>registry-client-security</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.eclipse.angus</groupId>
             <artifactId>jakarta.mail</artifactId>
         </dependency>

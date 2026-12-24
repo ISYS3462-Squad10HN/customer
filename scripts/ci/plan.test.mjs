@@ -105,10 +105,21 @@ test('real git diff includes deletion and addition across component boundaries',
   }
 });
 
-test('the upper-bound plan contains exactly the Maven reactor modules', () => {
+test('the upper-bound plan contains exactly the deployable Maven reactor modules', () => {
   const pom = readFileSync(new URL('../../pom.xml', import.meta.url), 'utf8');
   const reactor = [...pom.matchAll(/<module>([^<]+)<\/module>/g)].map(match => match[1]).sort();
-  assert.deepEqual(select([], 'full').java.map(unit => unit.path).sort(), reactor);
+  const library = 'services/registry-client-security';
+  assert.ok(reactor.includes(library));
+  assert.deepEqual(select([], 'full').java.map(unit => unit.path).sort(), reactor.filter(path => path !== library));
+  const affected = select([library + '/src/main/java/RegistryAuthAutoConfiguration.java']).java;
+  assert.deepEqual(affected.map(unit => unit.path).sort(), reactor.filter(path => path !== library && path !== 'infra/service-registry'));
+  assert.ok(affected.every(unit => unit.verify));
+  assert.deepEqual(affected.filter(unit => unit.registryAuth).map(unit => unit.name), ['api-gateway']);
+  assert.ok(!select(['infra/api-gateway/pom.xml']).java[0].registryAuth);
+  for (const unit of affected) {
+    const clientPom = readFileSync(new URL('../../' + unit.path + '/pom.xml', import.meta.url), 'utf8');
+    assert.match(clientPom, /<artifactId>registry-client-security<\/artifactId>/);
+  }
 });
 
 test('test-stack changes leave automated application jobs unselected', () => {
