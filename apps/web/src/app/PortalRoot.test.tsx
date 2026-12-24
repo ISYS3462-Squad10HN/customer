@@ -38,9 +38,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A page load by a customer who signed in before: the session is not checked yet. */
+function returningTo(href: string) {
+  sessionHint.remember();
+  portalSession.setStatus('checking');
+  history.replaceState(null, '', href);
+}
+
 async function signInFrom(href: string) {
   history.replaceState(null, '', href);
   await act(async () => root.render(<PortalRoot />));
+  await signIn();
+}
+
+async function signIn() {
   const form = host.querySelector('form')!;
   const field = (name: string) =>
     form.elements.namedItem(name) as HTMLInputElement;
@@ -61,6 +72,27 @@ test('CP-LOGIN-S01: a successful sign-in returns to the protected URL with its q
   expect(new Headers(bookingCall?.[1]?.headers).get('Authorization')).toBe(
     'Bearer <SYNTHETIC_JWE>',
   );
+});
+
+test('CP-LOGIN-S01: a guest goes straight from a protected link to the form, then to that page', async () => {
+  history.replaceState(null, '', '/');
+  await act(async () => root.render(<PortalRoot />));
+  const entries = history.length;
+  await act(async () =>
+    host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
+  );
+  expect(location.pathname + location.search).toBe(
+    '/sign-in?returnTo=%2Faccount',
+  );
+  expect(document.title).toBe('Sign in · RoomScanner');
+  expect(document.activeElement).toBe(
+    document.getElementById('portal-content'),
+  );
+  // The form took the place of the protected address, so Back returns to Home.
+  expect(history.length).toBe(entries + 1);
+  await signIn();
+  expect(location.pathname).toBe('/account');
+  expect(history.length).toBe(entries + 1);
 });
 
 test('CP-LOGIN-S01: without a usable returnTo, sign-in opens Account', async () => {
@@ -409,8 +441,7 @@ const session = () =>
 
 test('CP-LOGIN-U02: restore the protected URL and retry a refused membership GET once', async () => {
   const target = '/account/premium?src=inbox#status';
-  sessionHint.remember();
-  history.replaceState(null, '', target);
+  returningTo(target);
   send
     .mockResolvedValueOnce(session())
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
@@ -428,8 +459,7 @@ test('CP-LOGIN-U02: restore the protected URL and retry a refused membership GET
 });
 
 test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the page', async () => {
-  sessionHint.remember();
-  history.replaceState(null, '', '/account');
+  returningTo('/account');
   let answer!: (response: Response) => void;
   send.mockImplementationOnce(
     () =>
@@ -441,6 +471,8 @@ test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the
   expect(host.querySelector('main')?.textContent).toContain(
     'Checking your session',
   );
+  // The address stays, because nobody knows yet whether this customer must sign in.
+  expect(location.pathname).toBe('/account');
   await act(async () => answer(new Response(null, { status: 503 })));
   const retry = host.querySelector<HTMLButtonElement>('main button')!;
   expect(retry.textContent).toBe('Retry session check');
@@ -486,7 +518,7 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
   await act(async () =>
     host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
   );
-  expect(host.querySelector('main')?.textContent).toContain(
-    'Sign in to continue',
+  expect(location.pathname + location.search).toBe(
+    '/sign-in?returnTo=%2Faccount',
   );
 });
