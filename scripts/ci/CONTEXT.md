@@ -38,7 +38,7 @@ Reviews verification provisions a digest-pinned PostgreSQL 17 service on the dis
 
 Main validation passes `testing_discovery_fixture: true`. The Discovery job then builds the fixture image, and the web job bundles the sample cities and photos with `WEB_TESTING_FIXTURES=true`. Both refuse any other branch and any release. The web build keeps the real portal and sign-in.
 
-[`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every service and web image before upload. It fails if a Testing Discovery or web image has no fixtures, or if any other image has fixture classes, data files, city names or photos. Release builds use the same jobs without the flag, so they always take the strict path. [`fixture-boundary.test.mjs`](fixture-boundary.test.mjs) runs with the planner tests on every PR.
+[`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every service and web image before upload. A Testing Discovery image needs every fixture class and both data files. A Testing web image needs every photo and city. The script reads those lists from the repository, so a new fixture is required without editing the check. Any other image fails if it has fixture classes, data files, city names or photos. Release builds use the same jobs without the flag, so they always take the strict path. [`fixture-boundary.test.mjs`](fixture-boundary.test.mjs) runs with the planner tests on every PR.
 
 ## Container base images
 
