@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.env.MockEnvironment;
 
 class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   private static final Instant NOW = Instant.parse("2026-12-14T03:00:00Z");
@@ -125,6 +126,28 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void drainAndMissingCardConfigurationRefuseOnlyNewBookingClaims() {
+    var price = service.quote(customer, KEY, request);
+    var card = new CheckoutRequest(stay, null, price.quoteId(), "ctoken_fixture");
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "demo", false);
+    error("CARD_PAYMENTS_OFF", () -> service.checkout(customer, KEY, card));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+    when(payments.cardInputAvailable("pk_test_fixture")).thenReturn(true);
+    org.springframework.test.util.ReflectionTestUtils.setField(
+        service, "publishableKey", "pk_test_fixture");
+    var accepted = service.checkout(customer, KEY, card);
+    var draining = restart(CLOCK);
+    org.springframework.test.util.ReflectionTestUtils.setField(draining, "checkoutEnabled", false);
+    org.springframework.test.util.ReflectionTestUtils.setField(draining, "demo", false);
+    assertThat(draining.checkout(customer, KEY, card)).isEqualTo(accepted);
+    error("SERVICE_UNAVAILABLE", () -> draining.quote(customer, SECOND, request));
+    verify(payments, times(1)).capture(any(), eq("ctoken_fixture"));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isEqualTo(1);
+  }
+
+  @Test
   void discountedQuoteEndsWithTheMembershipAndKeepsItsTermsOnReplay() {
     // Issued at 14:55 for a membership ending at 15:00: the 10-minute quote must not reach 15:05.
     var membershipEnd = NOW.plusSeconds(300);
@@ -141,6 +164,133 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
         () ->
             restart(Clock.fixed(membershipEnd, ZoneOffset.UTC))
                 .checkout(customer, KEY, charge(price)));
+    verifyNoInteractions(payments);
+  }
+
+  private Offer discounted(String id) {
+    return new Offer(
+        "Demo hotel",
+        "Twin",
+        new OwnerTerms(
+            "owner-quote",
+            new OwnerPrice(Currency.getInstance("USD"), 9000, 1000),
+            NOW.plusSeconds(600)),
+        id);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void ownerDiscountIsStoredEvenIfBrowserOmitsItAndSurvivesRestart(boolean sendId) {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    String supplied = sendId ? "dsc-102938" : null;
+
+    var price = service.quote(customer, KEY, new QuoteRequest(stay, supplied, null, false));
+    assertThat(price.discountAmountMinor()).isEqualTo(1000);
+    assertThat(jdbc.queryForObject("select discount_id from commerce_quote", String.class))
+        .isEqualTo("dsc-102938");
+
+    var restarted = restart(CLOCK);
+    var result =
+        restarted.checkout(
+            customer, KEY, new CheckoutRequest(stay, supplied, price.quoteId(), "demo_success"));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  @Test
+  void customerProvidedDiscountMustMatchOwnerBeforeQuoteAndBeforeCapture() {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    error(
+        "PRICE_CHANGED",
+        () -> service.quote(customer, KEY, new QuoteRequest(stay, "dsc-wrong", null, false)));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
+    var price = service.quote(customer, KEY, request);
+    error(
+        "PRICE_CHANGED",
+        () ->
+            service.checkout(
+                customer,
+                KEY,
+                new CheckoutRequest(stay, "dsc-wrong", price.quoteId(), "demo_success")));
+    assertNoCapture();
+    verify(provider, times(2)).quote(any());
+  }
+
+  @Test
+  void ownerChangesDiscountIdentityAtSamePriceOrOmitsItAndNoCaptureStarts() {
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var price = service.quote(customer, KEY, request);
+    for (String changed : new String[] {"dsc-102939", null}) {
+      when(provider.quote(any())).thenReturn(discounted(changed));
+      error("PRICE_CHANGED", () -> restart(CLOCK).checkout(customer, KEY, charge(price)));
+      assertNoCapture();
+    }
+  }
+
+  @Test
+  void standardFirstQuoteAndRefreshRejectPremiumDiscountsEvenWithoutABrowserDiscountId() {
+    var unexpected = new Offer("Demo hotel", "Twin", OFFER.terms(), "dsc-102938");
+    for (Offer invalid : List.of(unexpected, discounted(null))) {
+      when(provider.quote(any())).thenReturn(invalid);
+      error("PRICE_CHANGED", () -> service.quote(customer, KEY, request));
+    }
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isZero();
+
+    when(premium.validUntil(customer)).thenReturn(NOW.plusSeconds(7200));
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var oldPremiumQuote = service.quote(customer, KEY, request);
+    when(premium.validUntil(customer)).thenReturn(null);
+    error(
+        "PRICE_CHANGED",
+        () ->
+            service.quote(
+                customer, SECOND, new QuoteRequest(stay, null, oldPremiumQuote.quoteId(), false)));
+    assertThat(jdbc.queryForObject("select count(*) from commerce_quote", Integer.class)).isOne();
+    assertNoCapture();
+  }
+
+  @Test
+  void standardQuoteBindsNullAndRejectsAnUnexpectedOwnerDiscountAtSamePrice() {
+    var price = service.quote(customer, KEY, request);
+    assertThat(jdbc.queryForObject("select discount_id from commerce_quote", String.class))
+        .isNull();
+    when(provider.quote(any()))
+        .thenReturn(new Offer("Demo hotel", "Twin", OFFER.terms(), "dsc-102938"));
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(price)));
+    assertNoCapture();
+    when(provider.quote(any())).thenReturn(OFFER);
+    var result = service.checkout(customer, KEY, charge(price));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  @Test
+  void refreshedQuoteBindsNewDiscountButOnlyNewHandleCanBePaidBeforeMembershipExpiry() {
+    var until = NOW.plusSeconds(300);
+    when(premium.validUntil(customer)).thenReturn(until);
+    when(provider.quote(any())).thenReturn(discounted("dsc-102938"));
+    var initial = service.quote(customer, KEY, request);
+    when(provider.quote(any())).thenReturn(discounted("dsc-102939"));
+    var replacement =
+        service.quote(customer, SECOND, new QuoteRequest(stay, null, initial.quoteId(), false));
+    assertThat(replacement.expiresAt()).isEqualTo(until);
+    assertThat(jdbc.queryForList("select discount_id from commerce_quote", String.class))
+        .containsExactlyInAnyOrder("dsc-102938", "dsc-102939");
+    error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(initial)));
+    error(
+        "QUOTE_EXPIRED",
+        () ->
+            restart(Clock.fixed(until, ZoneOffset.UTC))
+                .checkout(customer, KEY, charge(replacement)));
+    assertNoCapture();
+    var result = service.checkout(customer, KEY, charge(replacement));
+    verify(payments).capture(result.paymentId(), "demo_success");
+  }
+
+  private void assertNoCapture() {
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
     verifyNoInteractions(payments);
   }
 
@@ -538,7 +688,9 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
 
   @Test
   void browserBodyIsValidatedWithoutImplicitCoercion() {
-    var controller = new BookingController(service);
+    var demo = new MockEnvironment();
+    demo.setActiveProfiles("commerce-demo");
+    var controller = new BookingController(service, demo);
     var body =
         new HashMap<String, Object>(
             Map.of(
@@ -579,7 +731,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     var result = controller.checkout(customer, KEY, body);
     assertThat(controller.detail(customer, result.bookingId()).paymentId())
         .isEqualTo(result.paymentId());
-    assertThat(controller.recover(customer, price.quoteId())).isEqualTo(result);
+    assertThat(service.recover(customer, price.quoteId())).isEqualTo(result);
     assertThat(controller.list(customer, "PENDING_AND_ACTIVE", null, 10).items()).isEmpty();
   }
 }

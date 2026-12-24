@@ -97,7 +97,7 @@ class PmsKafkaBrokerTest extends CommerceDatabaseTest {
     var commerce = client("SCRAM-SHA-512", "commerce", env("COMMERCE_PASSWORD"));
     new ApplicationContextRunner()
         .withPropertyValues(
-            "spring.profiles.active=commerce-demo",
+            "spring.profiles.active=commerce,commerce-demo",
             "commerce.pms.kafka.enabled=true",
             "commerce.pms.return-origin=http://localhost:3000",
             "spring.kafka.bootstrap-servers=" + env("KAFKA_BOOTSTRAP"))

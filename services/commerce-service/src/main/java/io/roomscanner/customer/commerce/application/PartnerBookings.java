@@ -32,7 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
  * PartnerOutcomes}, so no customer request waits for a partner.
  */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 @ConditionalOnProperty(name = "commerce.pms.kafka.enabled", havingValue = "true")
 public class PartnerBookings {
   /** The PMS accepts a first create until three minutes after the quote expired. */
@@ -57,6 +57,9 @@ public class PartnerBookings {
   private final TransactionTemplate tx;
   private final CommerceStore store;
   private final String returnOrigin;
+
+  @Value("${commerce.checkout.enabled:true}")
+  private boolean checkoutEnabled = true;
 
   public PartnerBookings(
       JdbcTemplate jdbc,
@@ -138,6 +141,7 @@ public class PartnerBookings {
               store.reserveKey(
                   customer, KEY_SCOPE, key, BookingCheckoutService.fingerprint(request));
           if (known != null) return askOnceMore(customer, known);
+          CheckoutAdmission.requireOpen(checkoutEnabled);
           var id = Ids.next();
           var replaced = request.replacesOrderId();
           boolean sameOwner =
@@ -162,6 +166,8 @@ public class PartnerBookings {
               || (held.isQuoted() && held.isPastExpiryBy(0)))
             throw new CommerceError(409, "QUOTE_EXPIRED", "This price expired. Ask for a new one.");
           if (!held.isQuoted()) throw changed();
+          // Once opened, the customer may already have paid, so a pause no longer applies.
+          CheckoutAdmission.requireOpen(checkoutEnabled || held.order().paymentOpened());
           jdbc.update(
               "update commerce_partner_order set opened_at=coalesce(opened_at,now()) where id=?",
               id);

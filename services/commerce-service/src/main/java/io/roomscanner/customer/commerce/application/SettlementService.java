@@ -12,7 +12,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Full, owner-authorized demo settlements. Refund and transfer reversal are separate actions. */
 @Service
-@Profile("commerce-demo")
+@Profile("commerce")
 public class SettlementService {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;

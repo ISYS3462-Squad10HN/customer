@@ -20,13 +20,16 @@ import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class PmsKafkaConfigurationTest {
   private final ApplicationContextRunner app =
       new ApplicationContextRunner()
           .withPropertyValues(
-              "spring.profiles.active=commerce-demo", "spring.kafka.listener.auto-startup=false")
+              "spring.profiles.active=commerce,commerce-demo",
+              "spring.kafka.listener.auto-startup=false")
           .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
           .withUserConfiguration(
               PmsKafkaConfiguration.class,
@@ -73,6 +76,34 @@ class PmsKafkaConfigurationTest {
               assertThat(context).hasSingleBean(KafkaTemplate.class);
               assertThat(context).doesNotHaveBean(PartnerDemoController.class);
             });
+  }
+
+  @Test
+  void theExchangeRunsWithoutTheDemoButItsDemoAddressDoesNot() {
+    enabled()
+        .withPropertyValues("spring.profiles.active=commerce")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).hasSingleBean(PmsDispatcher.class);
+              assertThat(context).hasSingleBean(PmsReplies.class);
+              assertThat(context).hasSingleBean(PartnerBookings.class);
+              assertThat(context).doesNotHaveBean(PartnerBookingController.class);
+              assertThat(context).doesNotHaveBean(PartnerDemoController.class);
+            });
+  }
+
+  /** The PMS sender waits for the broker, so payment recovery needs a worker of its own. */
+  @Test
+  void theSenderAndPaymentRecoveryUseDifferentWorkers() throws Exception {
+    var dispatch = PmsDispatcher.class.getDeclaredMethod("dispatch");
+    var worker = dispatch.getAnnotation(Scheduled.class).scheduler();
+    assertThat(worker).isNotEmpty();
+    enabled()
+        .run(
+            context ->
+                assertThat(context.getBean(worker, TaskScheduler.class))
+                    .isNotSameAs(context.getBean("taskScheduler", TaskScheduler.class)));
   }
 
   @Test

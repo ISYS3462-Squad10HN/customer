@@ -18,6 +18,7 @@ spring:
         - classpath:db/commerce/V13__booking_dispatch_attempt.sql
         - classpath:db/commerce/V14__provider_exchange.sql
         - classpath:db/commerce/V15__pms_orders.sql
+        - classpath:db/commerce/V17__database_identity.sql
   kafka:
     producer:
       acks: all
@@ -39,8 +40,11 @@ server:
     include-message: never
     include-stacktrace: never
 commerce:
+  checkout:
+    enabled: ${COMMERCE_CHECKOUT_ENABLED:true}
   stripe:
-    # Test-mode key only. Blank keeps the fixture ledger; a live key is refused at startup.
+    # Test-mode key only; a live key is refused at startup. Blank starts only the demo, on its
+    # fixture ledger.
     secret-key: ${STRIPE_SECRET_KEY:}
     # Public test-mode key for the browser card form. Served only with a test secret key.
     publishable-key: ${STRIPE_PUBLISHABLE_KEY:}

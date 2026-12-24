@@ -1,14 +1,19 @@
 package io.roomscanner.customer.commerce.adapters.out.kafka;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import io.roomscanner.customer.commerce.application.OwnerDecisionService;
 import io.roomscanner.customer.commerce.application.OwnerDecisionService.Decision;
 import io.roomscanner.customer.commerce.application.OwnerDecisionService.PaymentAction;
+import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.annotation.KafkaListener;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -40,7 +45,11 @@ class ProviderBookingReplies {
       PaymentDecision paymentDecision) {}
 
   private record CancelReply(
-      String orderId, String decision, Long revision, PaymentDecision paymentDecision) {}
+      String orderId,
+      String bookingId,
+      String decision,
+      Long revision,
+      PaymentDecision paymentDecision) {}
 
   private record Reservation(String bookingId, String bookingStatus) {}
 
@@ -59,7 +68,7 @@ class ProviderBookingReplies {
       String bookingStatus,
       PaymentDecision paymentDecision) {}
 
-  private record Command(long id, String kind, UUID orderId) {}
+  private record Command(long id, String kind, UUID orderId, String bookingId) {}
 
   @KafkaListener(
       topics = {
@@ -75,18 +84,32 @@ class ProviderBookingReplies {
       case ProviderMessages.CREATE_REPLY -> created(message);
       case ProviderMessages.CANCEL_REPLY -> cancelled(message);
       case ProviderMessages.STATUS_REPLY -> checked(message);
-      case ProviderMessages.OUTCOME -> decided(read(message, Outcome.class));
+      case ProviderMessages.OUTCOME -> decided(message);
       default -> throw new IllegalArgumentException("Unexpected topic " + message.topic());
     }
   }
 
   private void created(ConsumerRecord<String, byte[]> message) {
-    var command = waiting("correlation_id", message);
+    var command = waiting("correlation_id", "BOOKING_CREATE", message);
     if (command == null) return;
-    var reply = read(message, CreateReply.class);
-    requireOrder(command, reply.orderId());
+    var body = body(message);
+    requireOrder(command, body, message);
+    requireBookingField(body);
+    requireRevision(body);
+    if (!body.path("bookingStatus").isString()) throw unusable();
+    var reply = json.treeToValue(body, CreateReply.class);
     if (!"PENDING_APPROVAL".equals(reply.bookingStatus())
         && !"REJECTED".equals(reply.bookingStatus())) throw unusable();
+    if ("REJECTED".equals(reply.bookingStatus())) {
+      if (reply.bookingId() != null
+          || !body.path("error").isObject()
+          || !body.path("error").path("errorCode").isString()
+          || !body.path("error").path("message").isString()) throw unusable();
+      requirePayment(body);
+    } else {
+      requireId(reply.bookingId());
+      forbid(body, "paymentDecision");
+    }
     apply(
         command.orderId(),
         reply.revision(),
@@ -97,48 +120,101 @@ class ProviderBookingReplies {
   }
 
   private void cancelled(ConsumerRecord<String, byte[]> message) {
-    var command = waiting("correlation_id", message);
+    var command = waiting("correlation_id", "BOOKING_CANCEL", message);
     if (command == null) return;
-    var reply = read(message, CancelReply.class);
-    requireOrder(command, reply.orderId());
+    var body = body(message);
+    requireOrder(command, body, message);
+    requireBookingField(body);
+    if (!body.path("decision").isString()) throw unusable();
+    var reply = json.treeToValue(body, CancelReply.class);
     if (reply.decision() == null) throw unusable();
+    if (!"TERMINAL_REJECTION".equals(reply.decision()))
+      forbid(body, "revision", "rejectionCode", "paymentDecision");
     switch (reply.decision()) {
-      case "REJECTED" -> decisions.cancelRefused(command.orderId());
-      case "TERMINAL_REJECTION" ->
-          apply(command.orderId(), reply.revision(), "REJECTED", null, reply.paymentDecision());
-      case "ACCEPTED", "OUTCOME_UNKNOWN" -> {
-        // Neither carries a refund decision. The outcome or the next status check does.
+      case "REJECTED" -> {
+        // Only the refusal to this cancellation and the known booking may restore it.
+        if (!java.util.Objects.equals(command.bookingId(), reply.bookingId())) throw unusable();
+        decisions.cancelRefused(command.orderId(), command.id());
+        return;
+      }
+      case "TERMINAL_REJECTION" -> {
+        if (reply.bookingId() != null
+            || command.bookingId() != null
+            || !"ERR_CANCELLED_BEFORE_CREATE".equals(body.path("rejectionCode").asString()))
+          throw unusable();
+        forbid(body, "bookingStatus", "error");
+        requireRevision(body);
+        requirePayment(body);
+        apply(command.orderId(), reply.revision(), "REJECTED", null, reply.paymentDecision());
+      }
+      case "ACCEPTED" -> {
+        requireId(reply.bookingId());
+        if (command.bookingId() != null && !command.bookingId().equals(reply.bookingId()))
+          throw unusable();
+        if (!"CANCELLED_BY_CUSTOMER".equals(body.path("bookingStatus").asString()))
+          throw unusable();
+        // ACCEPTED carries no refund authority; only an outcome or status does.
+        return;
+      }
+      case "OUTCOME_UNKNOWN" -> {
+        forbid(body, "bookingStatus");
+        if (reply.bookingId() != null
+            && command.bookingId() != null
+            && !command.bookingId().equals(reply.bookingId())) throw unusable();
         return;
       }
       default -> throw unusable();
     }
-    ProviderBookingDispatcher.complete(jdbc, command.id());
+    completeIfResolved(command);
   }
 
   private void checked(ConsumerRecord<String, byte[]> message) {
-    var command = waiting("status_check_id", message);
+    var command = waiting("status_check_id", null, message);
     if (command == null) return;
-    var reply = read(message, StatusReply.class);
-    requireOrder(command, reply.orderId());
+    var body = body(message);
+    requireOrder(command, body, message);
+    if (!body.path("result").isString()) throw unusable();
+    var reply = json.treeToValue(body, StatusReply.class);
     if (reply.result() == null) throw unusable();
     switch (reply.result()) {
       case "UNKNOWN" -> {
-        // Only a paid create may be repeated after its last resend.
-        if (command.kind().equals("BOOKING_CREATE"))
-          ProviderBookingDispatcher.resendNow(jdbc, command.id());
+        // The durable schedule already owns the bounded retry or reconciliation. No new
+        // authority comes from UNKNOWN, including when the normal send budget is exhausted.
+        forbid(body, "revision", "reservation", "paymentDecision");
       }
       case "TERMINAL_REJECTION" -> {
+        requireRevision(body);
+        requirePayment(body);
+        if (!body.path("rejectionCode").isString()
+            || body.path("rejectionCode").asString().isBlank()) throw unusable();
+        forbid(body, "reservation");
         apply(command.orderId(), reply.revision(), "REJECTED", null, reply.paymentDecision());
-        ProviderBookingDispatcher.complete(jdbc, command.id());
+        completeIfResolved(command);
       }
-      case "FOUND" -> found(command, reply);
+      case "FOUND" -> {
+        requireRevision(body);
+        var reservation = body.path("reservation");
+        if (!reservation.isObject()
+            || !reservation.path("bookingId").isString()
+            || !reservation.path("bookingStatus").isString()) throw unusable();
+        if (body.has("paymentDecision")) requirePayment(body);
+        found(command, reply);
+      }
       default -> throw unusable();
     }
   }
 
   private void found(Command command, StatusReply reply) {
     var reservation = reply.reservation();
-    if (reservation == null || reservation.bookingStatus() == null) throw unusable();
+    if (reservation == null
+        || reservation.bookingStatus() == null
+        || !Set.of(
+                "PENDING_APPROVAL", "CONFIRMED", "CANCELLED_BY_CUSTOMER", "CANCELLED_BY_PROVIDER")
+            .contains(reservation.bookingStatus())) throw unusable();
+    requireId(reservation.bookingId());
+    if ("PENDING_APPROVAL".equals(reservation.bookingStatus()) && reply.paymentDecision() != null)
+      throw unusable();
+    // A newer active status may update the known booking but is not a cancellation verdict.
     apply(
         command.orderId(),
         reply.revision(),
@@ -146,18 +222,55 @@ class ProviderBookingReplies {
         reservation.bookingId(),
         reply.paymentDecision());
     boolean answersCancel = reservation.bookingStatus().startsWith("CANCELLED_");
-    if (command.kind().equals("BOOKING_CREATE") || answersCancel)
-      ProviderBookingDispatcher.complete(jdbc, command.id());
+    if (command.kind().equals("BOOKING_CREATE") || answersCancel) completeIfResolved(command);
   }
 
-  private void decided(Outcome outcome) {
+  private void completeIfResolved(Command command) {
+    if (command.kind().equals("BOOKING_CANCEL")) {
+      // A terminal-looking reply with an old revision may have been ignored by the booking
+      // state machine. Do not consume the pending cancellation in that case.
+      var status =
+          jdbc.queryForObject(
+              "select b.status from commerce_booking b join commerce_outbox o on o.aggregate_id=b.id where o.id=?",
+              String.class,
+              command.id());
+      if ("CANCELLATION_REQUESTED".equals(status)) return;
+    }
+    ProviderBookingDispatcher.complete(jdbc, command.id());
+  }
+
+  private void decided(ConsumerRecord<String, byte[]> message) {
+    var body = body(message);
+    if (!body.path("originSquadId").isString() || body.path("originSquadId").asString().isBlank())
+      throw unusable();
+    var outcome = json.treeToValue(body, Outcome.class);
     if (!ProviderMessages.SQUAD.equals(outcome.originSquadId())) return;
-    apply(
+    requireOrder(null, body, message);
+    var event = orderId(header(message, "eventId"));
+    parseInstant(header(message, "occurredAt"));
+    requireBookingField(body);
+    requireRevision(body);
+    if (!body.path("decidedAt").isString()) throw unusable();
+    parseInstant(body.path("decidedAt").asString());
+    if (outcome.bookingStatus() == null
+        || !Set.of("CONFIRMED", "REJECTED", "CANCELLED_BY_PROVIDER", "CANCELLED_BY_CUSTOMER")
+            .contains(outcome.bookingStatus())) throw unusable();
+    if ("REJECTED".equals(outcome.bookingStatus())) {
+      if (outcome.bookingId() != null) throw unusable();
+      requirePayment(body);
+    } else {
+      requireId(outcome.bookingId());
+      if ("CONFIRMED".equals(outcome.bookingStatus()) || body.has("paymentDecision"))
+        requirePayment(body);
+    }
+    decisions.applyOutcome(
         orderId(outcome.orderId()),
-        outcome.revision(),
-        outcome.bookingStatus(),
-        outcome.bookingId(),
-        outcome.paymentDecision());
+        new Decision(
+            outcome.revision(),
+            outcome.bookingStatus(),
+            outcome.bookingId(),
+            action(outcome.bookingStatus(), outcome.paymentDecision())),
+        event);
   }
 
   private void apply(
@@ -171,45 +284,108 @@ class ProviderBookingReplies {
     if (!(status.equals("CONFIRMED") ? "RELEASE" : "REFUND").equals(payment.action())
         || payment.paymentActionId() == null
         || payment.paymentActionId().isBlank()
+        || payment.paymentActionId().length() > 64
         || payment.amountMinor() == null
-        || payment.currency() == null) throw unusable();
+        || payment.amountMinor() < 0
+        || payment.currency() == null
+        || !payment.currency().matches("[A-Z]{3}")) throw unusable();
     return new PaymentAction(payment.paymentActionId(), payment.amountMinor(), payment.currency());
   }
 
   /** The unfinished command a reply answers. Other replies are late, repeated or not ours. */
-  private Command waiting(String column, ConsumerRecord<String, byte[]> message) {
+  private Command waiting(String column, String kind, ConsumerRecord<String, byte[]> message) {
     var correlationId = ProviderMessages.correlationId(message);
+    if (correlationId == null) throw unusable();
     var commands =
-        correlationId == null
-            ? java.util.List.<Command>of()
-            : jdbc.query(
-                """
-                select id,kind,payload->>'orderId' as order_id from commerce_outbox o
-                where kind in ('BOOKING_CREATE','BOOKING_CANCEL') and %s=?
-                  and not exists (select 1 from commerce_inbox i
+        jdbc.query(
+            """
+                select o.id,o.kind,o.payload->>'orderId' as order_id,
+                  coalesce(r.reference,b.provider_booking_id::text) as booking_id
+                from commerce_outbox o
+                left join commerce_booking b on b.id=o.aggregate_id
+                left join commerce_owner_reference r on r.id=b.provider_booking_id
+                where o.kind in ('BOOKING_CREATE','BOOKING_CANCEL') and o.%s=?
+                  and o.provider_sends>0 and not exists (select 1 from commerce_inbox i
                     where i.source='local' and i.event_id=o.id::text)
                 """
-                    .formatted(column),
-                (row, n) ->
-                    new Command(
-                        row.getLong(1), row.getString(2), UUID.fromString(row.getString(3))),
-                correlationId);
+                .formatted(column),
+            (row, n) ->
+                new Command(
+                    row.getLong(1),
+                    row.getString(2),
+                    UUID.fromString(row.getString(3)),
+                    row.getString(4)),
+            correlationId);
     if (commands.isEmpty()) {
       LOG.debug("Ignored an unmatched reply on {}", message.topic());
       return null;
     }
-    return commands.getFirst();
+    if (commands.size() != 1) throw unusable();
+    var command = commands.getFirst();
+    if (kind != null && !kind.equals(command.kind())) throw unusable();
+    return command;
   }
 
-  private <T> T read(ConsumerRecord<String, byte[]> message, Class<T> type) {
+  private JsonNode body(ConsumerRecord<String, byte[]> message) {
     if (message.value() == null) throw unusable();
-    var body = json.readValue(message.value(), type);
-    if (body == null) throw unusable();
+    var body = json.readTree(message.value());
+    if (body == null || !body.isObject()) throw unusable();
     return body;
   }
 
-  private static void requireOrder(Command command, String orderId) {
-    if (!command.orderId().toString().equals(orderId)) throw unusable();
+  private static void requireOrder(
+      Command command, JsonNode body, ConsumerRecord<String, byte[]> message) {
+    if (!body.path("orderId").isString()) throw unusable();
+    var orderId = body.path("orderId").asString();
+    if (!orderId(orderId).toString().equals(orderId)
+        || !orderId.equals(message.key())
+        || (command != null && !command.orderId().toString().equals(orderId))) throw unusable();
+  }
+
+  private static void requireBookingField(JsonNode body) {
+    if (!body.has("bookingId")) throw unusable();
+    if (!body.path("bookingId").isNull()) {
+      if (!body.path("bookingId").isString()) throw unusable();
+      requireId(body.path("bookingId").asString());
+    }
+  }
+
+  private static void requireId(String id) {
+    if (id == null || id.isBlank() || id.length() > 64) throw unusable();
+  }
+
+  private static void requireRevision(JsonNode body) {
+    if (!body.path("revision").isIntegralNumber() || body.path("revision").asLong() < 1)
+      throw unusable();
+  }
+
+  private static void requirePayment(JsonNode body) {
+    var payment = body.path("paymentDecision");
+    if (!payment.isObject()
+        || !payment.path("action").isString()
+        || !payment.path("paymentActionId").isString()
+        || !payment.path("amountMinor").isIntegralNumber()
+        || !payment.path("currency").isString()) throw unusable();
+  }
+
+  private static void forbid(JsonNode body, String... fields) {
+    for (var field : fields) if (body.has(field)) throw unusable();
+  }
+
+  private static String header(ConsumerRecord<String, byte[]> message, String name) {
+    var headers = message.headers().headers(name).iterator();
+    if (!headers.hasNext()) throw unusable();
+    var header = headers.next().value();
+    if (header == null || headers.hasNext()) throw unusable();
+    return new String(header, UTF_8);
+  }
+
+  private static void parseInstant(String value) {
+    try {
+      Instant.parse(value);
+    } catch (java.time.format.DateTimeParseException invalid) {
+      throw unusable();
+    }
   }
 
   private static UUID orderId(String value) {
