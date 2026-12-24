@@ -11,6 +11,8 @@ x-discovery-environment: &discovery-env
   SPRING_CLOUD_INETUTILS_IGNOREDINTERFACES: "eth[1-9][0-9]*"
   JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
   DISCOVERY_ENABLED: "true"
+  # At INFO this client logs the address below, password included, whenever the registry cannot be reached.
+  LOGGING_LEVEL_COM_NETFLIX_DISCOVERY_SHARED_TRANSPORT_DECORATOR: WARN
   EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@service-registry:8761/eureka/"
 
 x-data-environment: &data-env
