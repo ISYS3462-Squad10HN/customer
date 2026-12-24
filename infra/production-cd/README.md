@@ -2,18 +2,18 @@
 
 **Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. That takes a reviewed code change after the team accepts ADR-004. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes this and the team has not accepted it. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the controller once it is enabled.
 
-Publish a stable release `COMPONENT/vX.Y.Z`, then approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
+Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
 
 ## What happens to a release
 
-1. `release.yml` builds the image, publishes it and attests it. [`production-approval.yml`](../../.github/workflows/production-approval.yml) then shows the commit, digest and compatibility line on the page of its run, and waits for a reviewer of the `production` environment. After the approval it checks that the image is still the same, signs the approval for this exact service, version, commit and digest, and uploads the registry image with both signatures as an artifact. Anyone with a GitHub account can download that artifact, as they can the images that every build of this public repository already uploads.
+1. `release.yml` builds the image, publishes it and attests it. [`production-approval.yml`](../../.github/workflows/production-approval.yml) then shows the commit, digest, compatibility line, build attempt and publishers on the page of its run, and waits for a reviewer of the `production` environment. After the approval it checks that nothing of this changed, signs the approval for this exact service, version, commit and digest, and uploads the registry image with both signatures as an artifact for one day. Anyone with a GitHub account can download that artifact, as they can the images that every build of this public repository already uploads.
 2. The release notes must contain the line `Compatibility: rolling-compatible`, once. It says that this version works with the running versions of the other services. Testing must also have accepted the image: the controller looks for `testing-acceptance-COMPONENT-COMMIT.json` and its `.sig` file, which the Testing controller signs.
 3. The [controller](../../scripts/release/production_poll.py) finds that artifact. It must come from a successful run of the approval workflow on `main`. The release commit must be on protected `main` and include the commit that is deployed now.
 4. The controller signs a request for one service on one server and sends it over SSH. The controller opens every connection, so no port is forwarded and no public port is added.
 5. The [server](../../scripts/deploy/production/apply.py) trusts none of that. Before it changes anything, it checks:
    - the signature, and that the request is for this server and a newer version;
-   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. Testing knows an image by the ID of its configuration, so the server also compares that ID with the attested manifest. The build run and the Testing revision are in the file for the record, and the server does not check them. [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) has to produce this file, and nothing deploys without it;
-   - GitHub's signature on the approval, offline, that it is at most 14 days old, and that it names this service, version, commit and digest;
+   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. Testing knows an image by the ID of its configuration, so the server also compares that ID with the attested manifest. The server checks that the file names a Testing revision and a build run, but not that they are the right ones. [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) has to produce this file, and nothing deploys without it;
+   - GitHub's signature on the approval, offline, that it is less than one day old, that it names this service, version, commit and digest, that the approver did not publish the release, and that the first attempt of the named run signed it;
    - the settings in `.env.vm`, with the same check as `deploy.sh`;
    - the running build: attested, running from its recorded digest, healthy, connected to the other services, and passing the smoke test;
    - GitHub's attestation of the new digest, offline, with `verify-image.sh` and the trust root on the server;
@@ -36,9 +36,13 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | Several services release together | Each deploys in order. A refused release does not block the others, unless it leaves two servers with different versions. After any failure the controller asks every server for its state, and continues only if none is stopped or silent. |
 | A server refuses a release | The other services continue, unless two servers now run different versions. Every check reports the refusal, and the release is tried again after ten minutes, because each attempt downloads the image. |
 | Testing has not accepted the commit, or the acceptance has expired, is badly signed or names another image | Refused before anything is replaced. |
-| Nobody has approved the release, or the approval was rejected | The controller waits, and the other services continue. To approve a rejected release after all, re-run its approval workflow. |
-| The approval is older than 14 days, is for another version or digest, or was not signed by the approval workflow on `main` | Refused before the image is loaded. Re-run the approval workflow to ask again. |
-| The `production` environment is missing or has no required reviewers | The approval workflow fails without signing anything. |
+| Nobody has approved the release, or the approval was rejected | The controller waits, and the other services continue. To approve a rejected release after all, start its approval workflow again as described under the limits. |
+| The approval is older than one day, is for another version or digest, or was not signed by the approval workflow on `main` | Refused before the image is loaded. Start the approval workflow again to ask again. |
+| The approver drafted or published the release, or started its latest build | The approval workflow fails without signing anything, and a server refuses such an approval too. |
+| The notes, the image or the build attempt change while the release waits for approval | The approval workflow fails without signing anything. |
+| Someone re-runs the approval workflow instead of starting it again | It fails, because GitHub lists old approvals together with new ones. |
+| The release notes have no `rolling-compatible` line | The approval workflow fails before it asks anyone. |
+| The `production` environment is missing, has no named reviewers, allows self-review or lets administrators bypass it | The approval workflow fails without signing anything. |
 | The release notes have no compatibility line, or say `coordinated` | Refused. People roll it out by hand in a reviewed order. A newer release cannot skip over it. |
 | A service succeeds on its first server and fails on the second | The second server rolls back. No other service deploys until both run the same version again, which a newer release of that service achieves. |
 | The new version is healthy but fails the smoke test | Rolled back, like an unhealthy version. |
@@ -67,8 +71,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 
 - **Database changes are not rolled back.** A migration must keep working with the previous version. Remove or rename columns in a later release than the one that stops using them.
 - **Compose files and `.env.vm` are not updated.** A release that needs a new variable, port or mount runs with the old settings. Update them on the server before you publish it.
-- **Approved images expire after 14 days.** The controller then waits until someone re-runs the approval workflow and approves again. GitHub only allows that for 30 days after the first run. After that, publish a new version.
-- **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Publish a new version.
+- **An approval counts for one day.** After that, start the approval workflow by hand on `main` with the ID of the release run, and have it approved again. GitHub does not let the person who starts it approve it, so the publisher starts it and someone else approves. Do not re-run the old one. A release that waits longer than a day, for example for Testing, needs this too, and no alert says so.
+- **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Start the approval workflow by hand for them.
 - **The smoke test proves only what its script does.** This repository has no such script for the real servers yet, and nothing deploys without one.
 - **The compatibility line is a promise.** Nothing checks that it is true.
 - **An alert needs a working controller.** If the controller itself is down, nobody is told.
@@ -80,8 +84,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 
 GitHub, before the approval workflow is switched on, because GitHub creates a missing environment without protection:
 
-1. In the repository settings, create the environment `production`. Add the required reviewers that ADR-004 names, allow only the branch `main`, and turn off "Allow administrators to bypass configured protection rules".
-2. Turn on "Prevent self-review" if the team decides that nobody may approve a release that they published.
+1. In the repository settings, create the environment `production`. Add the people that ADR-004 names as required reviewers, not a team, allow only the branch `main`, and turn off "Allow administrators to bypass configured protection rules".
+2. Turn on "Prevent self-review". The workflow does not sign without it.
 
 Controller, with its own keys. Never reuse a Testing key.
 
@@ -138,5 +142,7 @@ Run `systemctl disable --now roomscanner-production-poll.timer` and `systemctl s
 The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 proposes who that is.
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
+
+**To stop a server at once**, write the reason to `/var/lib/roomscanner-production/halted` on it. It then refuses every release, also one that is already approved. Delete the file to continue. If the file already exists, add your reason and follow the next paragraph instead.
 
 **To clear a stop** after a failed rollback, read `/var/lib/roomscanner-production/halted` on that server and repair the cause. Then delete only that file. The next check starts the previous version again and verifies it. If that fails, the server stops again. If you deployed another build with `deploy.sh` meanwhile, the next check keeps it.

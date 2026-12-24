@@ -327,6 +327,12 @@ class ProductionPoll(unittest.TestCase):
         self.assertIn("approved", messages[0])
         self.assertEqual([], servers.applied)
 
+    def test_approval_that_a_person_asked_for_again_counts(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.producer_changes = {"event": "workflow_dispatch"}
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
+
     def test_newest_copy_of_a_candidate_is_used(self):
         api, servers = API("web/v0.0.3"), Servers()
         api.reruns = 1
@@ -335,7 +341,7 @@ class ProductionPoll(unittest.TestCase):
 
     def test_candidate_from_another_workflow_is_refused(self):
         for change in ({"path": ".github/workflows/ci.yml"}, {"path": ".github/workflows/production-candidate.yml"},
-                       {"event": "pull_request"}, {"event": "workflow_dispatch"}, {"head_branch": "feature"},
+                       {"event": "pull_request"}, {"event": "push"}, {"head_branch": "feature"},
                        {"conclusion": "failure"}, {"head_sha": "d" * 40},
                        {"head_repository": {"id": 1, "full_name": "x/y"}}):
             with self.subTest(change):

@@ -23,22 +23,23 @@ Proposed: option 2, under these rules. The first draft proposed option 3. The [i
 
 | Question | Rule |
 |---|---|
-| Who may approve | A required reviewer of the `production` environment. @Vinhle1710 and @ncpz are proposed. Whether someone may approve a release that they published is for the team to decide. GitHub can forbid it with one setting. |
-| What is approved | One service, one version, one commit and one registry digest. `production-approval.yml` on `main` shows all of it before anyone approves, signs it after the approval, and refuses if the image changed in between. Each server checks that signature. An approval counts for 14 days and never for another version. |
+| Who may approve | A required reviewer of the `production` environment. @Vinhle1710 and @ncpz are proposed. Nobody may approve a release that they drafted or published, or whose latest build they started, so each release needs two people. The environment has to forbid self-review and an administrator bypass, or the workflow does not sign. |
+| What is approved | One service, one version, one commit, one registry digest, its compatibility line and the exact attempt of its build. `production-approval.yml` on `main` shows all of it before anyone approves, signs it after the approval, and refuses if any of it changed in between. Each server checks that signature. An approval counts for one day, only in the first attempt of the run that asked for it, and never for another version. |
 | Tested image | Testing must have accepted the same digest, in a file signed with its own key and valid for at most 14 days. A rebuilt image or a fixture build has no such file. |
 | Releases that depend on each other | The release notes must contain `Compatibility: rolling-compatible`, which states that the version works with the running versions of the other services. Without that line, or with `coordinated`, people roll it out by hand in a reviewed order. A newer release cannot skip over it. |
 | Working service | The reviewed smoke script of that server must pass before the replacement, after it and after a rollback. |
 | Failure | The server restores the previous digest. If it cannot verify that, nothing deploys anywhere. While the two servers of a service run different versions, no other service deploys. |
-| Audit | GitHub records who published and who approved, and when. The signed approval names the approvers. The controller's journal records each attempt and its result. Each server keeps the deployed record and the attestation. |
-| Emergency stop | Stop the timer and the service on the controller. A server still finishes, or rolls back, the one service that it is replacing. The others are not affected. |
+| Audit | GitHub records who published and who approved, and when. The signed approval names the approver, the publishers and both runs. The controller's journal records each attempt and its result. Each server keeps the deployed record and the attestation. |
+| Emergency stop | Stop the timer and the service on the controller. To block a server itself, write the reason to `/var/lib/roomscanner-production/halted` there. It then refuses every release, also an approved one. A server still finishes, or rolls back, the one service that it is replacing. The others are not affected. |
 | Operator | @Vinhle1710 is proposed. The operator receives the alerts and is the person who clears a stop. |
 
 ## Consequences
 
 - An approved release reaches Production within minutes, and a broken one is rolled back without a person.
 - Every release waits for one click. A newer release that waits also holds back an older one that was approved, because only the newest version is considered.
-- A signed approval cannot be withdrawn. Rejecting a later attempt or deleting the release stops the controller, but someone who controls the controller could still use the approval for 14 days on a server with an older version.
-- The approval depends on the settings of the environment. A repository administrator can change them, and GitHub records that. The workflow refuses to sign when the environment has no required reviewers.
+- A signed approval cannot be withdrawn. Rejecting a later attempt or deleting the release stops the controller, but someone who controls the controller could still use the approval for one day on a server with an older version. The `halted` file on the server prevents that.
+- The approval depends on the settings of the environment. A repository administrator can change them, and GitHub records that. The workflow refuses to sign when the environment has no named reviewers, allows self-review or lets administrators bypass it.
+- The approved image can be downloaded for one day by anyone with a GitHub account. The owner still has to decide whether that is acceptable. The alternative is a private transfer to the controller.
 - The compatibility line is a promise by the publisher. It must not override a required paired image/configuration migration, as demonstrated by [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389). The smoke check may show that it is wrong, but does not prove that it is right.
 - The controller holds a GitHub read token and the keys to the servers. Each server still checks the attestation, the approval and the acceptance itself, so the controller alone cannot deploy another image.
 - Nothing deploys until [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) publishes the image that Testing accepted and signs the acceptance. Discovery also needs Testing to run its normal image.

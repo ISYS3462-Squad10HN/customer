@@ -59,7 +59,9 @@ READY_SECONDS = 180
 JOIN_SECONDS = 120
 BASELINE_SECONDS = 10
 SMOKE_SECONDS = 45
-MAX_PROOF_AGE = timedelta(days=14)
+MAX_ACCEPTANCE_AGE = timedelta(days=14)
+# A signed approval cannot be withdrawn, so it only counts for a short time.
+MAX_APPROVAL_AGE = timedelta(days=1)
 RETRY_DELAY = 3
 
 
@@ -306,16 +308,22 @@ def save_signed(stream, sizes, path, key):
 
 def check_acceptance(acceptance, record, config_id):
     """Testing identifies an image by its config, and the manifest ties that to the registry digest."""
-    expected = {"schema": 1, "target": "roomscanner-main-testing", "repository": SLUG,
+    expected = {"schema": 1, "target": "roomscanner-main-testing", "repository": SOURCE,
                 "component": record["component"], "source_revision": record["commit"], "image": record["image"],
                 "registry_digest": record["digest"], "image_config_id": config_id}
     need(set(acceptance) == {*expected, "testing_revision", "build_run", "accepted_at", "expires_at"}
-         and all(acceptance[name] == value for name, value in expected.items()),
+         and all(acceptance[name] == value for name, value in expected.items())
+         and SHA.fullmatch(str(acceptance["testing_revision"])) and valid_run(acceptance["build_run"]),
          "Testing did not accept this exact image")
     accepted, expires = (utc_time(acceptance[name], "the acceptance from Testing")
                          for name in ("accepted_at", "expires_at"))
-    need(accepted <= datetime.now(timezone.utc) < expires <= accepted + MAX_PROOF_AGE,
+    need(accepted <= datetime.now(timezone.utc) < expires <= accepted + MAX_ACCEPTANCE_AGE,
          "the acceptance from Testing is not valid now")
+
+
+def valid_run(run):
+    return (isinstance(run, dict) and set(run) == {"id", "attempt"}
+            and all(type(value) is int and value > 0 for value in run.values()))
 
 
 def utc_time(text, source):
@@ -397,20 +405,30 @@ class Provenance:
         need(path.is_file(), "the attestation trust root is missing")
         return path
 
-    def verify_approval(self, record, manifest, approval):
+    def verify_approval(self, record, manifest, bundle):
         """Check offline that the approval workflow on main signed an approval of exactly this release."""
         found = json.loads(run(
-            "gh", "attestation", "verify", manifest, "--bundle", approval, "--custom-trusted-root", self.trust_root(),
+            "gh", "attestation", "verify", manifest, "--bundle", bundle, "--custom-trusted-root", self.trust_root(),
             "--repo", SLUG, "--signer-workflow", APPROVAL_WORKFLOW, "--source-ref", "refs/heads/main",
             "--predicate-type", APPROVAL_TYPE, "--format", "json", "--deny-self-hosted-runners"))
-        expected = {"schema": 1, "environment": "production",
+        expected = {"schema": 1, "environment": "production", "compatibility": "rolling-compatible",
                     **{key: record[key] for key in ("component", "version", "commit", "digest")}}
         subject = {"name": record["image"], "digest": {"sha256": record["digest"].removeprefix("sha256:")}}
-        approvals = [statement["predicate"] for statement in (item["verificationResult"]["statement"] for item in found)
-                     if subject in statement["subject"] and expected.items() <= statement["predicate"].items()]
-        need(approvals, "nobody approved this exact release in GitHub")
-        approved = utc_time(approvals[0].get("approved_at"), "the approval from GitHub")
-        need(approved <= datetime.now(timezone.utc) < approved + MAX_PROOF_AGE,
+        result = found[0]["verificationResult"] if len(found) == 1 else {}
+        statement = result.get("statement", {"subject": (), "predicate": {}})
+        approval = statement["predicate"]
+        need(subject in statement["subject"] and all(approval.get(key) == value for key, value in expected.items()),
+             "nobody approved this exact release in GitHub")
+        need(approval.get("approver") and approval.get("publishers")
+             and approval["approver"] not in approval["publishers"]
+             and valid_run(approval.get("release_run")) and valid_run(approval.get("approval_run")),
+             "the release was not approved by a second person")
+        # GitHub signs the run and the attempt itself. A later attempt may only repeat an old approval.
+        need(approval["approval_run"]["attempt"] == 1 and result["signature"]["certificate"]["runInvocationURI"]
+             == f"{SOURCE}/actions/runs/{approval['approval_run']['id']}/attempts/1",
+             "the release was not approved in the run that signed it")
+        approved = utc_time(approval.get("approved_at"), "the approval from GitHub")
+        need(approved <= datetime.now(timezone.utc) < approved + MAX_APPROVAL_AGE,
              "the approval from GitHub is not valid now")
 
     def check_image(self, root, record):

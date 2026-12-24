@@ -77,7 +77,7 @@ def time_text(hours):
 
 
 def accepted_by_testing(row, **changes):
-    return {"schema": 1, "target": "roomscanner-main-testing", "repository": "ISYS3462-Squad10HN/customer",
+    return {"schema": 1, "target": "roomscanner-main-testing", "repository": "https://github.com/ISYS3462-Squad10HN/customer",
             "component": row["component"], "source_revision": row["commit"], "image": row["image"],
             "registry_digest": row["digest"], "image_config_id": sha(BLOBS[0]), "testing_revision": "c" * 40,
             "build_run": {"id": 7, "attempt": 1}, "accepted_at": time_text(-1), "expires_at": time_text(1), **changes}
@@ -262,7 +262,9 @@ class ProductionApply(unittest.TestCase):
                        {"source_revision": OLD_COMMIT}, {"component": "web"}, {"image": REPOSITORY + "web"},
                        {"target": "roomscanner-production"}, {"repository": "other/repo"}, {"schema": 2},
                        {"expires_at": time_text(-0.5)}, {"accepted_at": time_text(0.5)}, {"expires_at": "soon"},
-                       {"expires_at": time_text(24 * 40)}, {"fixture": True}):
+                       {"expires_at": time_text(24 * 40)}, {"fixture": True}, {"testing_revision": "main"},
+                       {"repository": "ISYS3462-Squad10HN/customer"}, {"build_run": 7}, {"build_run": {"id": 7}},
+                       {"build_run": {"id": "7", "attempt": 1}}, {"build_run": {"id": 7, "attempt": 0}}):
             with self.subTest(change):
                 self.assert_refused_untouched(
                     self.upload(acceptance=accepted_by_testing(self.new, **change)), "Testing")
@@ -368,6 +370,12 @@ class ProductionApply(unittest.TestCase):
     def test_release_that_nobody_approved_is_refused_before_it_loads(self):
         self.provenance.unapproved.add("v0.0.3")
         self.assert_refused_untouched(self.upload(), "nobody approved")
+        self.assertEqual([], self.docker.loaded)
+
+    def test_stop_file_of_an_operator_refuses_even_an_approved_release(self):
+        (self.state / "halted").write_text("incident\n")
+        self.assert_refused_untouched(self.upload(), "incident")
+        self.assertEqual("incident", self.current()["halted"])
         self.assertEqual([], self.docker.loaded)
 
     # The signed request
@@ -847,11 +855,15 @@ class ReleaseScripts(unittest.TestCase):
             with self.subTest(evidence), self.assertRaises((RuntimeError, OSError)):
                 self.scripts.verify(self.row, evidence)
 
-    def approval(self, name=None, **changes):
+    RUN = "https://github.com/ISYS3462-Squad10HN/customer/actions/runs/9/attempts/1"
+
+    def approval(self, name=None, run=RUN, **changes):
         release = {key: self.row[key] for key in ("component", "version", "commit", "digest")}
-        predicate = {"schema": 1, "environment": "production", **release, "approvers": ["octocat"],
+        predicate = {"schema": 1, "environment": "production", **release, "approver": "octocat",
+                     "compatibility": "rolling-compatible", "publishers": ["publisher"],
+                     "release_run": {"id": 7, "attempt": 2}, "approval_run": {"id": 9, "attempt": 1},
                      "approved_at": time_text(-1), **changes}
-        return {"verificationResult": {"statement": {
+        return {"verificationResult": {"signature": {"certificate": {"runInvocationURI": run}}, "statement": {
             "subject": [{"name": name or self.row["image"], "digest": {"sha256": self.row["digest"][7:]}}],
             "predicate": predicate}}}
 
@@ -876,14 +888,30 @@ class ReleaseScripts(unittest.TestCase):
     def test_approval_of_another_release_is_refused(self):
         for change in ({"component": "api-gateway"}, {"version": "v0.0.4"}, {"commit": OLD_COMMIT},
                        {"digest": sha(b"other")}, {"environment": "staging"}, {"schema": 2},
-                       {"name": REPOSITORY + "api-gateway"}):
+                       {"name": REPOSITORY + "api-gateway"}, {"compatibility": "coordinated"}):
             with self.subTest(change), self.assertRaisesRegex(RuntimeError, "approved"):
                 self.verify_approval(self.approval(**change))
         with self.assertRaisesRegex(RuntimeError, "approved"):
             self.verify_approval()
 
+    def test_approval_must_come_from_the_first_attempt_of_the_run_that_signed_it(self):
+        for change in ({"run": self.RUN[:-1] + "2", "approval_run": {"id": 9, "attempt": 2}},
+                       {"approval_run": {"id": 9, "attempt": 2}},
+                       {"approval_run": {"id": 8, "attempt": 1}}, {"approval_run": None}, {"release_run": {"id": 7}}):
+            with self.subTest(change), self.assertRaisesRegex(RuntimeError, "approved"):
+                self.verify_approval(self.approval(**change))
+
+    def test_more_than_one_approval_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "approved"):
+            self.verify_approval(self.approval(), self.approval())
+
+    def test_publisher_cannot_be_the_approver(self):
+        for change in ({"approver": "publisher"}, {"approver": ""}, {"publishers": []}):
+            with self.subTest(change), self.assertRaisesRegex(RuntimeError, "approved"):
+                self.verify_approval(self.approval(**change))
+
     def test_old_or_undated_approval_is_refused(self):
-        for date in (time_text(-24 * 15), time_text(1), "yesterday", None):
+        for date in (time_text(-25), time_text(1), "yesterday", None):
             with self.subTest(date), self.assertRaisesRegex(RuntimeError, "approv"):
                 self.verify_approval(self.approval(approved_at=date))
 

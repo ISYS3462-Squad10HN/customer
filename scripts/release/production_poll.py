@@ -36,6 +36,7 @@ ORDER = ("service-registry", "identity-service", "discovery-service", "commerce-
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 # Waits for a person's approval in GitHub, signs it, then keeps the exact registry image as an artifact.
 APPROVAL_WORKFLOW = ".github/workflows/production-approval.yml"
+APPROVAL_EVENTS = ("workflow_run", "workflow_dispatch")
 NUMBER = "(0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
@@ -137,12 +138,14 @@ def check_compatibility(releases, version, installed):
     """Refuse a release that must ship together with another one, or that would skip over such a release."""
     oldest = min(version_key(service["version"]) for service in installed)
     unclear = sorted((name for name, notes in releases.items()
-                      if oldest < version_key(name) <= version_key(version)
-                      and [value.strip().lower() for value in COMPATIBILITY.findall(notes or "")]
-                      != ["rolling-compatible"]),
+                      if oldest < version_key(name) <= version_key(version) and not rolls_out_alone(notes)),
                      key=version_key)
     insist(not unclear, f"the notes of {', '.join(unclear)} do not say 'Compatibility: rolling-compatible'; "
                         "roll it out by hand in a reviewed order")
+
+
+def rolls_out_alone(notes):
+    return [value.strip().lower() for value in COMPATIBILITY.findall(notes or "")] == ["rolling-compatible"]
 
 
 def server_reports(servers):
@@ -244,7 +247,7 @@ def candidate(api, run):
 def verified_on_main(api, run_id):
     # Any workflow can upload an artifact with this name, so the name alone proves nothing.
     run = api.data(f"/actions/runs/{int(run_id)}")
-    return (run["path"] == APPROVAL_WORKFLOW and run["event"] == "workflow_run" and run["head_branch"] == "main"
+    return (run["path"] == APPROVAL_WORKFLOW and run["event"] in APPROVAL_EVENTS and run["head_branch"] == "main"
             and run["conclusion"] == "success"
             and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository"))
             and on_main(api, run["head_sha"]))  # A tag can be named main too.
