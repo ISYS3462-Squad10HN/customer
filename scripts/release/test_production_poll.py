@@ -542,10 +542,29 @@ class Command(unittest.TestCase):
                      "--acceptances", str(state)]
         with patch.object(sys, "argv", arguments), patch.dict("os.environ", CREDENTIALS_DIRECTORY=str(state)), \
                 patch("builtins.print") as output, patch.multiple(production_poll, **changes), \
-                patch("production_poll.urlopen") as alerts:
+                patch("production_poll.require_automatic_authorization"), patch("production_poll.urlopen") as alerts:
             code = production_poll.main()
             self.alerts = alerts.call_args_list
         return code, " ".join(str(call.args[0]) for call in output.call_args_list)
+
+    def test_proposed_adr_refuses_before_credentials_api_ssh_or_state(self):
+        for sample in (None, "invalid", '{"approval": true}', '{"adr": "accepted"}'):
+            with self.subTest(sample=sample), TemporaryDirectory() as directory:
+                state = Path(directory)
+                # Even a rollback marker and a plausible-looking file cannot grant approval.
+                (state / "rollback-verified").write_text("operator")
+                if sample is not None:
+                    (state / "activation-policy.json").write_text(sample)
+                arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null",
+                             "--acceptances", str(state)]
+                with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
+                        patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
+                        patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
+                        patch("production_poll.sign_manifest") as sign:
+                    self.assertEqual(production_poll.main(), 1)
+                self.assertIn("ADR-004 proposed", str(output.call_args))
+                for mock in (github, ssh, state_lock, sign):
+                    mock.assert_not_called()
 
     def test_github_outage_is_reported_without_details(self):
         def outage(*_):

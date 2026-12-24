@@ -12,10 +12,41 @@ from threading import Thread
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import apply
 from apply import Halted, Server, serve
+
+class AutomaticEntryPointTest(unittest.TestCase):
+    def test_main_refuses_before_config_request_or_recovery(self):
+        # The marker contents cannot be treated as approval; this CLI has no
+        # accepted policy verifier and does not read any marker.
+        for marker in (None, "", "approved", '{"approved": true}',
+                       '{"approved": true, "commit":"stale"}'):
+            for pending in (False, True):
+                with self.subTest(marker=marker, pending=pending), \
+                     TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    journal = root / "pending.json"
+                    if pending:
+                        journal.write_text('{"rolling_back":true}')
+                    if marker is not None:
+                        (root / "approval.json").write_text(marker)
+                    before = {p.name: p.read_bytes() for p in root.iterdir()}
+                    with patch.object(apply, "STATE", root), \
+                         patch.object(apply, "configured_server") as configured, \
+                         patch.object(apply, "serve") as serve, \
+                         patch.object(apply, "locked") as locked, \
+                         patch("sys.stdin") as request, \
+                         patch("sys.stderr", new_callable=io.StringIO) as errors:
+                        self.assertEqual(apply.main(), 1)
+                        self.assertIn("policy not accepted", errors.getvalue())
+                        configured.assert_not_called()
+                        locked.assert_not_called()
+                        serve.assert_not_called()
+                        self.assertEqual(request.mock_calls, [])
+                    self.assertEqual(before, {p.name: p.read_bytes() for p in root.iterdir()})
+
 
 COMMIT, OLD_COMMIT = "a" * 40, "0" * 40
 NOW = datetime.now(timezone.utc)

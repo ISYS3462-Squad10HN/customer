@@ -167,7 +167,7 @@ class RealDocker(unittest.TestCase):
         self.assertEqual("v0.0.3", self.version())
 
     @unittest.skipUnless(os.geteuid() == 0, "the installed command runs as root")
-    def test_installed_command_reports_versions_and_refuses_bad_configuration(self):
+    def test_internal_configuration_reports_versions_and_refuses_bad_configuration(self):
         target = self.root / "target.json"
         config = {"role": "web", "machine_id": Path("/etc/machine-id").read_text().strip(), "root": str(self.root),
                   "smoke": {"sha256": "0" * 64, "scope": "test"}, "source": str(self.root),
@@ -175,21 +175,18 @@ class RealDocker(unittest.TestCase):
                   "compose_files": {"web": [str(self.compose)]}}
         target.write_text(json.dumps(config))
         with patch.multiple(apply, CONFIG=target, KEY=self.root / "pub", TESTING_KEY=self.root / "pub",
-                            STATE=self.root / "state"), \
-                patch("sys.stderr", new_callable=io.StringIO) as errors, \
-                patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stdin") as request:
-            request.buffer = io.BytesIO(b"current\n")
-            self.assertEqual(0, apply.main())
+                            STATE=self.root / "state"):
             self.assertEqual({"halted": None, "services": {
-                "web": {"version": "v0.0.1", "commit": COMMIT, "failed": None}}}, json.loads(output.getvalue()))
+                "web": {"version": "v0.0.1", "commit": COMMIT, "failed": None}}},
+                apply.configured_server().current())
             target.chmod(0o666)
-            self.assertEqual(1, apply.main())
-            self.assertIn("only root can change", errors.getvalue())
+            with self.assertRaisesRegex(RuntimeError, "only root can change"):
+                apply.configured_server()
             target.chmod(0o600)
             for change, reason in (({"machine_id": "other"}, "another VM"), ({"dependencies": {}}, "dependencies")):
                 target.write_text(json.dumps(config | change))
-                self.assertEqual(1, apply.main())
-                self.assertIn(reason, errors.getvalue())
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    apply.configured_server()
 
 
 if __name__ == "__main__":

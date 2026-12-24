@@ -19,7 +19,7 @@ The [review of #378](https://github.com/ISYS3462-Squad10HN/customer/pull/378) as
 
 ## Decision
 
-Proposed: option 3, under these rules.
+Proposed by the owner: option 3, under these rules. [Independent review](https://github.com/ISYS3462-Squad10HN/customer/pull/378#pullrequestreview-6491114462) recommends option 2, with a protected exact-release approval followed by automatic execution. Neither option has been accepted; the existing manual approval remains authoritative. Both automatic entry points refuse execution pending a reviewed approval implementation.
 
 | Question | Rule |
 |---|---|
@@ -37,7 +37,7 @@ Proposed: option 3, under these rules.
 
 - A release reaches Production within minutes, and a broken one is rolled back without a person.
 - One person can publish and so deploy a reviewed commit. Option 2 is the way back if the team wants a second person.
-- The compatibility line is a promise by the publisher. The smoke check may show that it is wrong, but does not prove that it is right.
+- The compatibility line is a promise by the publisher. It must not override a required paired image/configuration migration, as demonstrated by [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389). The smoke check may show that it is wrong, but does not prove that it is right.
 - The controller holds a GitHub read token and the keys to the servers. Each server still checks the attestation and the acceptance itself, so the controller alone cannot deploy another image.
 - Nothing deploys until [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) publishes the image that Testing accepted and signs the acceptance. Discovery also needs Testing to run its normal image.
 - Database migrations are not rolled back.

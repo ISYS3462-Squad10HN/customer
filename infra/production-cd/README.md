@@ -1,18 +1,18 @@
 # Automatic production delivery
 
-**Not in use.** [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes this and the team has not accepted it. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the controller once it is enabled.
+**Not in use.** Both the controller and guest external commands refuse before reading credentials or configuration, contacting SSH, reading deployment payloads or recovering a journal until a reviewed exact-release approval mechanism exists. No local marker, configuration switch or release grants authorization. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes this and the team has not accepted it. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the controller once it is enabled.
 
-Publishing a stable release `COMPONENT/vX.Y.Z` deploys it. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the ones that are behind. There is no approval file and no manual step per release. Publishing the release is the approval.
+Under proposed ADR-004 option 3 only, publishing a stable release `COMPONENT/vX.Y.Z` would authorize deployment. [The independent review](https://github.com/ISYS3462-Squad10HN/customer/pull/378#pullrequestreview-6491114462) recommends option 2: one protected GitHub approval bound to the exact release, followed by automated execution; no team decision is recorded. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the ones that are behind. There is no approval file and no manual step per release. Publishing the release is the approval.
 
 ## What happens to a release
 
-1. `release.yml` builds the image, publishes it and attests it. [`production-candidate.yml`](../../.github/workflows/production-candidate.yml) then verifies that attestation and uploads the exact registry image, its manifest and the attestation as an artifact.
+1. `release.yml` builds the image, publishes it and attests it. [`production-candidate.yml`](../../.github/workflows/production-candidate.yml) then verifies that attestation and uploads only its metadata, manifest and attestation as an artifact. The proposed private image transfer adapter is not implemented; automatic deployment cannot run until it exists. Existing build image archives are a separate confidentiality decision, not made private by this change.
 2. The release notes must contain the line `Compatibility: rolling-compatible`, once. It says that this version works with the running versions of the other services. Testing must also have accepted the image: the controller looks for `testing-acceptance-COMPONENT-COMMIT.json` and its `.sig` file, which the Testing controller signs.
 3. The [controller](../../scripts/release/production_poll.py) finds that artifact. It must come from a successful run of the candidate workflow on `main`. The release commit must be on protected `main` and include the commit that is deployed now.
 4. The controller signs a request for one service on one server and sends it over SSH. The controller opens every connection, so no port is forwarded and no public port is added.
 5. The [server](../../scripts/deploy/production/apply.py) trusts none of that. Before it changes anything, it checks:
    - the signature, and that the request is for this server and a newer version;
-   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. Testing knows an image by the ID of its configuration, so the server compares that ID with the attested manifest;
+   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. the current experimental schema also compares the image configuration ID with the attested manifest; that is not proof of exact Testing acceptance. The producer and consumer under [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) must independently bind the non-fixture registry digest, canonical build workflow/run/attempt, deployed Testing revision/profile and authenticated acceptance. No existing Testing archive/config-ID receipt can authorize it;
    - the settings in `.env.vm`, with the same check as `deploy.sh`;
    - the running build: attested, running from its recorded digest, healthy, connected to the other services, and passing the smoke test;
    - GitHub's attestation of the new digest, offline, with `verify-image.sh` and the trust root on the server;
@@ -23,6 +23,8 @@ Publishing a stable release `COMPONENT/vX.Y.Z` deploys it. Every two minutes the
 8. If that rollback cannot be verified, the server stops. The controller then deploys nothing to any server until a person clears it.
 
 The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and has to use the service through its real route, signed in, without writing data. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
+
+A change to service environment, Compose topology or authentication configuration is not rolling-compatible merely because the image digest/config ID is verified or release notes say so. [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) is a concrete example: legacy Eureka URL and new auth configuration require matched image/configuration pairs and a separately approved ordered migration and rollback; never use image-only automatic application for such releases. Unknown compatibility must stop before any mutation.
 
 Services deploy one at a time in this order: registry, backend services, gateway, web. Identity and Review run on two servers. The second server is only updated after the first one succeeds.
 

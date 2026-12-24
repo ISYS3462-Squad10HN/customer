@@ -628,16 +628,12 @@ def locked(paths):
 
 
 def main():
-    os.umask(0o077)
-    try:
-        server = configured_server()
-        # deploy.sh takes the same lock for the component that it replaces.
-        with locked([STATE / "lock", *(server.records / f"{name}.lock" for name in server.components)]):
-            print(serve(server, sys.stdin.buffer))
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError, TooSlow, subprocess.SubprocessError) as error:
-        print(f"production deployment refused: {describe(error)}", file=sys.stderr)
-        return 1
-    return 0
+    # Intentionally no environment/file/flag override. The proposed automatic
+    # deployment policy has not been accepted and no exact-release approval
+    # verifier exists. Refuse before reading the request or recovering a journal.
+    print("production deployment refused: automatic deployment policy not accepted; "
+          "use the reviewed manual production path", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

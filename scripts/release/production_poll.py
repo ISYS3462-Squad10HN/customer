@@ -350,6 +350,13 @@ def alert(state, address, messages, healthy):
     return True
 
 
+def require_automatic_authorization():
+    # ADR-004 is still proposed. No reviewed owner-installed activation-policy
+    # format or verifier exists. A marker, environment flag or release cannot
+    # authorize this path; a reviewed implementation must establish that first.
+    raise Refused("automatic delivery is not authorized: ADR-004 proposed; no reviewed activation policy")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
@@ -357,6 +364,11 @@ def main():
     parser.add_argument("--acceptances", type=Path, required=True, help="folder with the files that Testing signed")
     parser.add_argument("--only", choices=ORDER, help="deploy this service and leave the others, for a rehearsal")
     args = parser.parse_args()
+    try:
+        require_automatic_authorization()
+    except Refused as error:
+        print(str(error), file=sys.stderr)
+        return 1
     os.umask(0o077)
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     token = (credentials / "github-read-token").read_text().strip()
