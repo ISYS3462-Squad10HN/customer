@@ -27,6 +27,10 @@ for service in identity discovery commerce event notification review; do
     --list | grep -Fx -- "$topic" >/dev/null
 done
 
+client_config commerce
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --list | grep -Fx -- rs.cp.pp.booking-create.request >/dev/null
+
 client_config identity
 topic=roomscanner.cp.identity.local
 group="roomscanner.cp.identity.verify.$(date +%s)-$$"
@@ -42,5 +46,9 @@ grep -Fx -- "$message" <<< "$result" > /dev/null
 visible=$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" --list)
 if grep -Fx -- roomscanner.cp.review.local <<< "$visible" >/dev/null; then
   echo 'The identity principal can see the review topic' >&2
+  exit 1
+fi
+if grep -F -- rs.cp.pp. <<< "$visible" >/dev/null; then
+  echo 'The identity principal can see the Provider topics' >&2
   exit 1
 fi

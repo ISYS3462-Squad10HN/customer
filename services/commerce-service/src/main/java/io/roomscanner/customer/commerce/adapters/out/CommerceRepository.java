@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("commerce-demo")
+@Profile("commerce")
 public class CommerceRepository implements CommerceStore {
   private final JdbcTemplate jdbc;
 
@@ -96,6 +96,7 @@ public class CommerceRepository implements CommerceStore {
               var until = row.getTimestamp("membership_valid_until");
               return new Snapshot(
                   new AcceptedQuote(customerId, handle, stay(row), terms),
+                  row.getObject("order_id", UUID.class),
                   row.getObject("intent_id", UUID.class),
                   row.getObject("current_handle", UUID.class),
                   row.getObject("booking_id", UUID.class),
@@ -133,8 +134,8 @@ public class CommerceRepository implements CommerceStore {
         """
       insert into commerce_quote(id,intent_id,customer_id,provider_id,room_id,city_code,
         check_in,check_out,room_quantity,adults,children,owner_quote_id,provider_name,room_name,premium,
-        membership_valid_until,discount_id,repriced,currency,amount_minor,discount_amount_minor,expires_at)
-      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        membership_valid_until,discount_id,repriced,currency,amount_minor,discount_amount_minor,expires_at,order_id)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       """,
         quote.handle(),
         snapshot.intentId(),
@@ -157,7 +158,8 @@ public class CommerceRepository implements CommerceStore {
         price.currency().getCurrencyCode(),
         price.amountMinor(),
         price.discountAmountMinor(),
-        Timestamp.from(terms.expiresAt()));
+        Timestamp.from(terms.expiresAt()),
+        snapshot.orderId());
   }
 
   public void claim(Snapshot snapshot, UUID bookingId, UUID paymentId) {
@@ -222,7 +224,9 @@ public class CommerceRepository implements CommerceStore {
 
   private static final String BOOKINGS =
       """
-    select b.*,p.status as payment_status,q.provider_name from commerce_booking b
+    select b.*,p.status as payment_status,q.provider_name,
+      exists(select 1 from commerce_owner_reference r where r.id=b.provider_booking_id) as local_reference
+    from commerce_booking b
     join commerce_quote q on q.id=b.quote_id and q.customer_id=b.customer_id
     join commerce_payment p on b.payment_id=p.id and b.customer_id=p.customer_id
     where b.customer_id=?
@@ -276,7 +280,9 @@ public class CommerceRepository implements CommerceStore {
     return new Booking(
         row.getObject("id", UUID.class),
         row.getObject("payment_id", UUID.class),
-        row.getObject("provider_booking_id", UUID.class),
+        // The browser contract allows a UUID only. A stand-in for other text would mislead
+        // reception.
+        row.getBoolean("local_reference") ? null : row.getObject("provider_booking_id", UUID.class),
         stay.providerId(),
         stay.roomId(),
         row.getString("provider_name"),

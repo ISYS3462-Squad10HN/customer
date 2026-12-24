@@ -892,6 +892,58 @@ test('an expired quote clears acceptance, and a verified decline can be reviewed
   expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
 });
 
+test('a verified decline and retry on the same quote show only the paid stay after reload', async () => {
+  const base = request.getMockImplementation()!;
+  let paid = false;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/bookings') {
+      const body = JSON.parse(String(init.body));
+      if (body.paymentMethodToken === 'demo_decline')
+        return json(
+          { code: 'PAYMENT_DECLINED', message: 'Card declined' },
+          402,
+        );
+      paid = true;
+      return json(receipt, 202);
+    }
+    if (url.startsWith('/api/bookings?'))
+      return json({ items: paid ? [booking] : [], nextCursor: null });
+    return base(url, init);
+  });
+  await mount(checkout);
+  const select = host.querySelector('select')!;
+  act(() => {
+    select.value = 'demo_decline';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await accept();
+  await click('Pay');
+  expect(host.textContent).toContain('Card declined');
+  expect(sessionStorage.length).toBe(0);
+  act(() => {
+    select.value = 'demo_success';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await accept();
+  await click('Pay');
+  expect(location.pathname).toBe(order);
+  const attempts = calls('bookings');
+  expect(attempts).toHaveLength(2);
+  expect(
+    attempts.map((attempt) => JSON.parse(String(attempt.body)).acceptedQuoteId),
+  ).toEqual([quoteId, quoteId]);
+  expect(new Headers(attempts[0]!.headers).get('Idempotency-Key')).not.toBe(
+    new Headers(attempts[1]!.headers).get('Idempotency-Key'),
+  );
+  act(() => root.unmount());
+  root = createRoot(host);
+  await mount('/trips');
+  expect(host.querySelectorAll('[data-trip-open]')).toHaveLength(1);
+  expect(
+    host.querySelector('[data-trip-open]')?.getAttribute('data-trip-open'),
+  ).toBe(bookingId);
+  expect(calls('bookings')).toHaveLength(2);
+});
 test('the same Trips ID refreshes after a provider outcome and posts an isolated cancellation request', async () => {
   await mount(order);
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
