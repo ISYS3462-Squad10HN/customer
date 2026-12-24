@@ -34,6 +34,7 @@ import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPag
 import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
 import { passwordResetEnabled } from '../features/password-reset/availability';
 import { ActivatePage } from '../features/registration/ActivatePage';
+import { ProfilePage } from '../features/profile/ProfilePage';
 import { CompleteSignInPage } from '../features/sso/CompleteSignInPage';
 import { AuthRoute } from './AuthRoute';
 import {
@@ -166,6 +167,20 @@ function MembershipPage() {
   );
 }
 
+function Profile() {
+  const login = useContext(LoginContext);
+  if (!login?.request)
+    return <p role="status">Your profile is currently unavailable.</p>;
+  return (
+    <ProfilePage
+      request={login.request}
+      membership={
+        login.membershipCheck ?? (login.premium ? 'premium' : 'standard')
+      }
+    />
+  );
+}
+
 function Inbox() {
   const login = useContext(LoginContext);
   return (
@@ -258,6 +273,7 @@ const basePages: PortalPages = {
   order: Order,
   inbox: Inbox,
   premium: MembershipPage,
+  profile: Profile,
   // One component for both addresses keeps the card mounted between them.
   register: AuthRoute,
   activate: ActivatePage,

@@ -3,11 +3,8 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createSessionStore } from '../sign-in/session';
-import {
-  CompleteSignIn,
-  providerReply,
-  readProfile,
-} from './CompleteSignInPage';
+import { readProfile } from '../registration/registrationRules';
+import { CompleteSignIn, providerReply } from './CompleteSignInPage';
 import { GoogleSignIn, returnToOf, ssoReturnKey } from './GoogleSignIn';
 import type { SsoApi, SsoCompletion, SsoRegistrationOutcome } from './ssoApi';
 

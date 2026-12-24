@@ -20,7 +20,11 @@ import {
   readRegistration,
   registrationFields,
 } from './registrationRules';
-import type { FieldErrors, RegistrationField } from './registrationRules';
+import type {
+  FieldErrors,
+  ProfileDetails,
+  RegistrationField,
+} from './registrationRules';
 import './registration.css';
 
 export function SignInLink({
@@ -87,7 +91,13 @@ export function TextField({
   );
 }
 
-export function CountryField({ errors }: { errors: FieldErrors }) {
+function CountryField({
+  errors,
+  saved = '',
+}: {
+  errors: FieldErrors;
+  saved?: string;
+}) {
   const id = useId();
   const hint = 'This can differ from your phone’s country code.';
   const error = errors.countryOfResidence;
@@ -98,7 +108,7 @@ export function CountryField({ errors }: { errors: FieldErrors }) {
         id={id}
         name="countryOfResidence"
         autoComplete="country"
-        defaultValue=""
+        defaultValue={saved}
         required
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, hint, error)}
@@ -113,6 +123,57 @@ export function CountryField({ errors }: { errors: FieldErrors }) {
         ))}
       </select>
     </FieldShell>
+  );
+}
+
+/** Phone, residence, birthday and passport, empty or with the values saved in the account. */
+export function ProfileFields({
+  errors,
+  saved,
+}: {
+  errors: FieldErrors;
+  saved?: ProfileDetails;
+}) {
+  return (
+    <>
+      <fieldset className="registration__group">
+        <legend>Phone</legend>
+        <div className="registration__phone">
+          <DialCodeField
+            errors={errors}
+            saved={saved?.phone.dialCode}
+            residence={saved?.countryOfResidence}
+          />
+          <TextField
+            name="phone.number"
+            label="Phone number"
+            type="tel"
+            autoComplete="tel-national"
+            defaultValue={saved?.phone.number}
+            required
+            errors={errors}
+          />
+        </div>
+      </fieldset>
+      <CountryField errors={errors} saved={saved?.countryOfResidence} />
+      <TextField
+        name="birthday"
+        label="Date of birth"
+        type="date"
+        autoComplete="bday"
+        max={localToday()}
+        defaultValue={saved?.birthday}
+        required
+        errors={errors}
+      />
+      <TextField
+        name="passportNumber"
+        label="Passport number (optional)"
+        autoComplete="off"
+        defaultValue={saved?.passportNumber ?? undefined}
+        errors={errors}
+      />
+    </>
   );
 }
 
@@ -162,36 +223,7 @@ export function RegistrationForm({
           required
           errors={errors}
         />
-        <fieldset className="registration__group">
-          <legend>Phone</legend>
-          <div className="registration__phone">
-            <DialCodeField errors={errors} />
-            <TextField
-              name="phone.number"
-              label="Phone number"
-              type="tel"
-              autoComplete="tel-national"
-              required
-              errors={errors}
-            />
-          </div>
-        </fieldset>
-        <CountryField errors={errors} />
-        <TextField
-          name="birthday"
-          label="Date of birth"
-          type="date"
-          autoComplete="bday"
-          max={localToday()}
-          required
-          errors={errors}
-        />
-        <TextField
-          name="passportNumber"
-          label="Passport number (optional)"
-          autoComplete="off"
-          errors={errors}
-        />
+        <ProfileFields errors={errors} />
         <TextField
           name="password"
           label="Password"
