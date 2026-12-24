@@ -31,7 +31,13 @@ After applying Event migrations V001 through V003, set `roomscanner.event.planni
 
 For the Seoul fixture starting 12 April 2027, a December favourite is due at midnight on 11 February in Seoul. A favourite processed inside the window is due immediately. Check `regional_event_suggestion_job` for one row per favourite and the current schedule version. An unrelated edit must preserve a sent correlation. Removal cancels the job.
 
-Planning sets a due time only. Before sending, the dispatcher must recheck the active favourite, current event version and Premium entitlement. Kafka replay and Inbox delivery need separate evidence under #109 and #111.
+## Kafka exchange (#109)
+
+Apply Event migrations V001 through V004 in order. Provide the planner, an EventFavouriteService backed by current Commerce entitlements, and Kafka access to the request and reply topics. The customer HTTP configuration supplies this service when its own prerequisites are met. Keep the exchange disabled until those dependencies are available.
+
+Set `roomscanner.event.exchange.enabled=true` to start the dispatcher and listener. Each pass claims one due job. The delay between passes defaults to 1 second (`roomscanner.event.exchange.delay-ms`). A missing acknowledgement or reply makes the same request eligible again after 60 seconds. This is a local retry setting. Only a broker acknowledgement marks the job sent. Disable the flag and restart to stop both workers without clearing pending requests.
+
+For a Seoul Premium favourite, verify the favourite key, correlation and original dates on `rs.cp.pp.event-suggestion.request`. Replay a matching success twice and check that only one `regional_event_exchange` row holds a delivery body for that correlation. A removed favourite or stale schedule must produce no delivery. An invalid location completes without a delivery body. A Premium outage leaves work retryable. The stored body is a pending handoff. Verify live Provider Portal traffic separately under #109 and Notification delivery under #111.
 
 ## Check
 

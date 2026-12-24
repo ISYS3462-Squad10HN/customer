@@ -168,7 +168,7 @@ public final class EventFavouriteService {
     return !localDate.isAfter(event.details().endDate());
   }
 
-  boolean activePremium(UUID customerId) {
+  public boolean activePremium(UUID customerId) {
     requireCustomer(customerId);
     return hasPremium(customerId, clock.instant());
   }
