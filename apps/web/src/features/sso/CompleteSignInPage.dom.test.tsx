@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createSessionStore } from '../sign-in/session';
 import {
   CompleteSignIn,
   providerReply,
@@ -24,48 +25,59 @@ const signedIn = {
   },
 } as const;
 
+const registration: SsoCompletion = {
+  kind: 'registration',
+  registrationToken: 'sealed',
+  missingFields: [],
+};
+
 let host: HTMLDivElement | undefined;
-let count = 0;
 beforeEach(() => {
   window.sessionStorage.clear();
   window.history.replaceState(null, '', '/');
 });
 afterEach(() => host?.remove());
 
+/** An answer that arrives when the test gives it. */
+function later<T>() {
+  let give!: (value: T) => void;
+  const answer = new Promise<T>((resolve) => {
+    give = resolve;
+  });
+  return { answer, give };
+}
+
 async function mount(
-  completion: SsoCompletion,
-  registrations: SsoRegistrationOutcome[] = [],
-  query?: string,
+  completion: SsoCompletion | Promise<SsoCompletion>,
+  registrations: (
+    SsoRegistrationOutcome | Promise<SsoRegistrationOutcome>
+  )[] = [],
+  href = '/sign-in/complete?code=c&state=s',
+  store = createSessionStore(),
+  strict = false,
 ) {
-  // Each code is redeemed once per page load, so every test uses a new one.
-  count += 1;
-  const href =
-    query ?? `/sign-in/complete?code=code-${count}&state=state-${count}`;
   window.history.replaceState(null, '', href);
-  const api: SsoApi = {
-    complete: vi.fn(async () => completion),
-    register: vi.fn(async () => registrations.shift() ?? signedIn),
-  };
-  let current: { status: string } = { status: 'signed-out' };
-  const session = {
-    signIn: vi.fn(() => {
-      current = { status: 'signed-in' };
-    }),
-    getSession: () => current as never,
-  };
+  const complete = vi.fn<SsoApi['complete']>(async () => completion);
+  const register = vi.fn<SsoApi['register']>(
+    async () => registrations.shift() ?? signedIn,
+  );
+  const api = { complete, register };
+  const session = { ...store, signIn: vi.fn(store.signIn) };
   const navigate = vi.fn();
+  host?.remove();
   host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const page = (
+    <CompleteSignIn
+      href={href}
+      api={api}
+      session={session}
+      navigate={navigate}
+    />
+  );
   await act(async () => {
-    root.render(
-      <CompleteSignIn
-        href={href}
-        api={api}
-        session={session}
-        navigate={navigate}
-      />,
-    );
+    root.render(strict ? <StrictMode>{page}</StrictMode> : page);
   });
   const form = () => host!.querySelector('form')!;
   const field = (name: string) =>
@@ -74,7 +86,8 @@ async function mount(
     act(async () => {
       form().requestSubmit();
     });
-  return { api, session, navigate, form, field, submit, host: host! };
+  const leave = () => act(async () => root.unmount());
+  return { api, session, navigate, form, field, submit, leave, host };
 }
 
 function fill(field: (name: string) => HTMLInputElement | HTMLSelectElement) {
@@ -100,8 +113,9 @@ test('a returning customer is signed in and sent back, and the code leaves the a
   const page = await mount(signedIn);
 
   expect(page.api.complete).toHaveBeenCalledWith(
-    `code-${count}`,
-    `state-${count}`,
+    'c',
+    's',
+    expect.any(AbortSignal),
   );
   expect(page.session.signIn).toHaveBeenCalledWith(signedIn.session);
   expect(page.navigate).toHaveBeenCalledWith('/trips', true);
@@ -194,21 +208,22 @@ test('a new customer adds the missing fields and sets no password', async () => 
 
   fill(page.field);
   await page.submit();
-  expect(page.api.register).toHaveBeenCalledWith('sealed', {
-    phone: { dialCode: '+84', number: '912345678' },
-    countryOfResidence: 'VN',
-    birthday: '1999-04-02',
-    passportNumber: null,
-  });
+  expect(page.api.register).toHaveBeenCalledWith(
+    'sealed',
+    {
+      phone: { dialCode: '+84', number: '912345678' },
+      countryOfResidence: 'VN',
+      birthday: '1999-04-02',
+      passportNumber: null,
+    },
+    expect.any(AbortSignal),
+  );
   expect(page.session.signIn).toHaveBeenCalledWith(signedIn.session);
   expect(page.navigate).toHaveBeenCalledWith('/account', true);
 });
 
 test('a form that was already sent offers the way in instead of a dead end', async () => {
-  const page = await mount(
-    { kind: 'registration', registrationToken: 'sealed', missingFields: [] },
-    [{ kind: 'account-exists' }],
-  );
+  const page = await mount(registration, [{ kind: 'account-exists' }]);
   fill(page.field);
   await page.submit();
   const heading = page.host.querySelector('h1')!;
@@ -222,16 +237,13 @@ test('a form that was already sent offers the way in instead of a dead end', asy
 });
 
 test('registration answers keep the form and never join accounts', async () => {
-  const page = await mount(
-    { kind: 'registration', registrationToken: 'sealed', missingFields: [] },
-    [
-      { kind: 'email-taken' },
-      { kind: 'phone-taken' },
-      { kind: 'invalid', errors: { birthday: 'Too old' } },
-      { kind: 'unavailable' },
-      { kind: 'expired' },
-    ],
-  );
+  const page = await mount(registration, [
+    { kind: 'email-taken' },
+    { kind: 'phone-taken' },
+    { kind: 'invalid', errors: { birthday: 'Too old' } },
+    { kind: 'unavailable' },
+    { kind: 'expired' },
+  ]);
   fill(page.field);
 
   await page.submit();
@@ -249,6 +261,120 @@ test('registration answers keep the form and never join accounts', async () => {
   await page.submit();
   expect(page.host.querySelector('h1')!.textContent).toContain('has expired');
   expect(page.session.signIn).not.toHaveBeenCalled();
+});
+
+test('React development mode, which runs effects twice, redeems a code once', async () => {
+  const page = await mount(signedIn, [], undefined, undefined, true);
+  expect(page.api.complete).toHaveBeenCalledTimes(1);
+  expect(page.session.signIn).toHaveBeenCalledTimes(1);
+  expect(page.navigate).toHaveBeenCalledTimes(1);
+});
+
+const other = { ...signedIn.session, accessToken: 'jwe-2', customerId: 'c-2' };
+
+test.each([
+  ['a sign-out', undefined],
+  ['another sign-in', 'c-2'],
+])(
+  'the same reply opened again after %s asks Identity and leaves the session alone',
+  async (_, customerId) => {
+    const store = createSessionStore();
+    const first = await mount(signedIn, [], undefined, store);
+    expect(store.getCustomerId()).toBe('c-1');
+    await first.leave();
+    store.signOut();
+    if (customerId) store.signIn(other);
+
+    // Identity refuses a state it has seen before (#325).
+    const again = await mount({ kind: 'expired' }, [], undefined, store);
+    expect(again.api.complete).toHaveBeenCalledTimes(1);
+    expect(again.host.querySelector('h1')!.textContent).toContain(
+      'has expired',
+    );
+    expect(again.session.signIn).not.toHaveBeenCalled();
+    expect(store.getCustomerId()).toBe(customerId);
+  },
+);
+
+test('the same code with another state is a new request, and the first answer no longer counts', async () => {
+  const store = createSessionStore();
+  const slow = later<SsoCompletion>();
+  const first = await mount(
+    slow.answer,
+    [],
+    '/sign-in/complete?code=c&state=first',
+    store,
+  );
+  await first.leave();
+  const second = await mount(
+    { kind: 'denied' },
+    [],
+    '/sign-in/complete?code=c&state=second',
+    store,
+  );
+  expect(second.api.complete).toHaveBeenCalledWith(
+    'c',
+    'second',
+    expect.any(AbortSignal),
+  );
+  await act(async () => slow.give(signedIn));
+  expect(store.getSession().status).toBe('signed-out');
+  expect(second.host.querySelector('h1')!.textContent).toContain(
+    'could not confirm',
+  );
+});
+
+test('leaving during a delayed callback cancels it and never signs in', async () => {
+  const slow = later<SsoCompletion>();
+  const page = await mount(slow.answer);
+  await page.leave();
+  expect(page.api.complete.mock.calls[0]![2]!.aborted).toBe(true);
+  await act(async () => slow.give(signedIn));
+  expect(page.session.signIn).not.toHaveBeenCalled();
+  expect(page.navigate).not.toHaveBeenCalled();
+});
+
+test('leaving the registration form during a delayed answer cancels it and never signs in', async () => {
+  const slow = later<SsoRegistrationOutcome>();
+  const page = await mount(registration, [slow.answer]);
+  fill(page.field);
+  await page.submit();
+  expect(page.host.textContent).toContain('Creating account…');
+  await page.leave();
+  expect(page.api.register.mock.calls[0]![2]!.aborted).toBe(true);
+  await act(async () => slow.give(signedIn));
+  expect(page.session.signIn).not.toHaveBeenCalled();
+  expect(page.navigate).not.toHaveBeenCalled();
+});
+
+test('a sign-out in another tab makes a delayed callback or registration start again', async () => {
+  const store = createSessionStore();
+  const callback = later<SsoCompletion>();
+  const first = await mount(callback.answer, [], undefined, store);
+  store.signOut();
+  await act(async () => callback.give(signedIn));
+  expect(first.host.querySelector('h1')!.textContent).toContain('has expired');
+  await first.leave();
+
+  const answer = later<SsoRegistrationOutcome>();
+  const second = await mount(registration, [answer.answer], undefined, store);
+  fill(second.field);
+  await second.submit();
+  store.signOut();
+  await act(async () => answer.give(signedIn));
+  expect(second.host.querySelector('h1')!.textContent).toContain('has expired');
+  expect(store.getSession().status).toBe('signed-out');
+});
+
+test('a customer whose earlier session came back moves on instead of starting again', async () => {
+  window.sessionStorage.setItem(ssoReturnKey, '/trips');
+  const store = createSessionStore();
+  store.signIn(other);
+  const page = await mount(signedIn, [], '/sign-in/complete', store);
+  expect(page.navigate).toHaveBeenCalledWith('/trips', true);
+  expect(window.sessionStorage.getItem(ssoReturnKey)).toBeNull();
+  expect(page.api.complete).not.toHaveBeenCalled();
+  expect(store.getCustomerId()).toBe('c-2');
 });
 
 test('reads the profile fields the way local registration does', () => {

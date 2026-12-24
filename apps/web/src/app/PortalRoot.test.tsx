@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { portalSession, sessionHint } from '../features/sign-in/session';
@@ -450,6 +450,57 @@ test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the
   expect(host.querySelector('main')?.textContent).toContain('My reviews');
   expect(location.pathname).toBe('/account');
 });
+
+// Both requests set the shared cookie, so the browser lock runs the session check first.
+test.each([
+  ['stays, and the reply is never sent', true, 'c-1', []],
+  [
+    'has ended, so the reply signs the customer in',
+    false,
+    'google-1',
+    ['/api/auth/sso/google/callback?code=c&state=s'],
+  ],
+])(
+  'CP-LOGIN-U01: back from Google, an earlier session %s',
+  async (_, alive, customerId, calls) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+    let turn: Promise<unknown> = Promise.resolve();
+    vi.stubGlobal('navigator', {
+      onLine: true,
+      locks: {
+        request: (_name: string, work: () => Promise<unknown>) =>
+          (turn = turn.then(work)),
+      },
+    });
+    sessionHint.remember();
+    sessionStorage.setItem('roomscanner:sso-return', '/trips');
+    send.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === '/api/auth/tokens/refresh')
+        return alive ? session() : new Response(null, { status: 401 });
+      if (path.startsWith('/api/auth/sso/'))
+        return Response.json({
+          status: 'AUTHENTICATED',
+          accessToken: '<SYNTHETIC_JWE>',
+          expiresInSeconds: 900,
+          customer: { customerId: 'google-1', role: 'CUSTOMER', email: null },
+        });
+      return new Response(null, { status: 503 });
+    });
+    history.replaceState(null, '', '/sign-in/complete?code=c&state=s');
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <PortalRoot />
+        </StrictMode>,
+      ),
+    );
+    expect(location.pathname + location.search).toBe('/trips');
+    expect(portalSession.getCustomerId()).toBe(customerId);
+    const sent = send.mock.calls.map(([path]) => String(path));
+    expect(sent.filter((path) => path.includes('/sso/'))).toEqual(calls);
+  },
+);
 
 test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', async () => {
   await signInFrom('/sign-in');

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { navigate as portalNavigate } from '../../app/navigation';
 import { afterSignIn, signInHref } from '../../app/routes';
@@ -19,8 +19,9 @@ import type { SessionStore } from '../sign-in/session';
 import { acrossTabs } from '../sign-in/sessionKeeper';
 import type { SignedInSession } from '../sign-in/signInApi';
 import { GoogleSignIn, ssoReturnKey } from './GoogleSignIn';
+import { googleSignInEnabled } from './availability';
 import { createSsoApi } from './ssoApi';
-import type { SsoApi, SsoCompletion, SsoProfile } from './ssoApi';
+import type { SsoApi, SsoProfile } from './ssoApi';
 
 export type CompleteState =
   | { status: 'checking' | 'signed-in' }
@@ -83,10 +84,6 @@ export function readProfile(form: FormData): SsoProfile {
   };
 }
 
-// A code works once. React may run an effect twice in development, so each code is redeemed once
-// per page load and both runs share the answer.
-const redeemed = new Map<string, Promise<SsoCompletion>>();
-
 /** The sign-in address that still leads back to the page the customer came from. */
 function savedSignIn() {
   try {
@@ -113,47 +110,79 @@ export function CompleteSignIn({
 }: {
   href: string;
   api: SsoApi;
-  session: Pick<SessionStore, 'signIn' | 'getSession'>;
+  session: Pick<SessionStore, 'signIn' | 'getSession' | 'getGeneration'>;
   navigate: (href: string, replace?: boolean) => void;
 }) {
   const [reply] = useState(() => providerReply(href));
-  const [state, setState] = useState(() => firstState(reply));
+  const [state, setState] = useState<CompleteState>(() => {
+    const first = firstState(reply);
+    // An earlier session came back while Google's reply waited, so the shell opened this page again
+    // without the reply. That customer is signed in and has nothing to start again.
+    return first.status === 'expired' &&
+      session.getSession().status === 'signed-in'
+      ? { status: 'signed-in' }
+      : first;
+  });
   const [signIn] = useState(savedSignIn);
+  const visit = useRef<AbortController>(undefined);
   const form = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<CompleteState['status']>(undefined);
 
-  const finish = (signedIn: SignedInSession) => {
-    session.signIn(signedIn);
-    setState({ status: 'signed-in' });
+  const leave = () => {
     forgetReturn();
     navigate(afterSignIn(signIn, session.getSession()), true);
   };
+  const finish = (signedIn: SignedInSession) => {
+    session.signIn(signedIn);
+    setState({ status: 'signed-in' });
+    leave();
+  };
+
+  /**
+   * Sends one request for this visit. The answer is undefined when it no longer counts: the page was
+   * left, or somebody signed in or out meanwhile and that session must not be replaced. No answer is
+   * kept, so opening the page again always asks Identity.
+   */
+  async function ask<T>(send: (signal: AbortSignal) => Promise<T>) {
+    const { signal } = visit.current!;
+    const generation = session.getGeneration();
+    const answer = await send(signal);
+    if (signal.aborted) return undefined;
+    if (session.getGeneration() === generation) return answer;
+    setState({ status: 'expired' });
+    return undefined;
+  }
+
+  async function redeem() {
+    const outcome = await ask((signal) =>
+      api.complete(reply.code, reply.state, signal),
+    );
+    if (!outcome) return;
+    if (outcome.kind === 'signed-in') finish(outcome.session);
+    else if (outcome.kind === 'registration')
+      setState({
+        status: 'details',
+        token: outcome.registrationToken,
+        errors: {},
+      });
+    else setState({ status: outcome.kind });
+  }
 
   useEffect(() => {
     // The code and state must not stay in the address bar or the history.
     window.history.replaceState(null, '', '/sign-in/complete');
-    if (state.status !== 'checking') return;
-    let active = true;
-    let pending = redeemed.get(reply.code);
-    if (!pending) {
-      pending = api.complete(reply.code, reply.state);
-      redeemed.set(reply.code, pending);
+    const current = new AbortController();
+    visit.current = current;
+    if (state.status === 'signed-in') leave();
+    else if (state.status === 'checking') {
+      // React runs this effect twice in development. The first visit has ended by this step, before
+      // it sends anything, so the code is still redeemed once.
+      void Promise.resolve().then(() => {
+        if (!current.signal.aborted) void redeem();
+      });
     }
-    void pending.then((outcome) => {
-      if (!active) return;
-      if (outcome.kind === 'signed-in') finish(outcome.session);
-      else if (outcome.kind === 'registration')
-        setState({
-          status: 'details',
-          token: outcome.registrationToken,
-          errors: {},
-        });
-      else setState({ status: outcome.kind });
-    });
-    return () => {
-      active = false;
-    };
+    return () => current.abort();
     // Runs once for the reply this page opened with.
     // oxlint-disable-next-line react/exhaustive-deps
   }, []);
@@ -177,7 +206,10 @@ export function CompleteSignIn({
       return;
     }
     setState({ ...state, errors: {}, submitting: true, message: undefined });
-    const outcome = await api.register(state.token, profile);
+    const outcome = await ask((signal) =>
+      api.register(state.token, profile, signal),
+    );
+    if (!outcome) return;
     switch (outcome.kind) {
       case 'signed-in':
         finish(outcome.session);
@@ -361,7 +393,15 @@ export function CompleteSignIn({
 
 const api = createSsoApi(undefined, undefined, acrossTabs);
 
+/** Opens the sign-in form in place of this page, so Google's parameters leave the address too. */
+function PasswordSignIn() {
+  useLayoutEffect(() => portalNavigate(savedSignIn(), true), []);
+  return null;
+}
+
+/** The address Google returns to. A build without Google never reads the reply or calls Identity. */
 export function CompleteSignInPage({ href }: { href: string }) {
+  if (!googleSignInEnabled()) return <PasswordSignIn />;
   return (
     <CompleteSignIn
       href={href}

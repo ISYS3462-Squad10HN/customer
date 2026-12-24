@@ -86,6 +86,29 @@ test('a network failure is unavailable', async () => {
   expect(await api.register('t', profile)).toEqual({ kind: 'unavailable' });
 });
 
+test('leaving the page drops a request that waits its turn and stops one on its way', async () => {
+  const send = reply(200, { status: 'AUTHENTICATED', ...session });
+  const visit = new AbortController();
+  let turn!: () => void;
+  const waiting = createSsoApi(send, 1_000, async (work) => {
+    await new Promise<void>((resolve) => {
+      turn = resolve;
+    });
+    return work();
+  }).complete('c', 's', visit.signal);
+  visit.abort();
+  turn();
+  expect(await waiting).toEqual({ kind: 'unavailable' });
+  expect(send).not.toHaveBeenCalled();
+
+  const next = new AbortController();
+  await createSsoApi(send).register('t', profile, next.signal);
+  const [, init] = send.mock.calls[0] as unknown as [string, RequestInit];
+  expect(init.signal!.aborted).toBe(false);
+  next.abort();
+  expect(init.signal!.aborted).toBe(true);
+});
+
 test('registration sends the token with the profile and returns the session', async () => {
   const send = reply(201, session);
   let turns = 0;

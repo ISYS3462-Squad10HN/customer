@@ -29,10 +29,16 @@ export type SsoRegistrationOutcome =
   | { kind: 'unavailable' };
 
 export type SsoApi = {
-  complete: (code: string, state: string) => Promise<SsoCompletion>;
+  /** An aborted signal means the page was left: a request still waiting its turn is not sent. */
+  complete: (
+    code: string,
+    state: string,
+    signal?: AbortSignal,
+  ) => Promise<SsoCompletion>;
   register: (
     registrationToken: string,
     profile: SsoProfile,
+    signal?: AbortSignal,
   ) => Promise<SsoRegistrationOutcome>;
 };
 
@@ -82,18 +88,21 @@ export function createSsoApi(
         ...init,
         // The state cookie goes out and the refresh cookie comes back, both same-origin.
         credentials: 'same-origin',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.any([
+          ...(init.signal ? [init.signal] : []),
+          AbortSignal.timeout(timeoutMs),
+        ]),
       },
       send,
     );
 
   return {
     // A refresh that finishes later would replace the cookie set here, so the two take turns.
-    complete: (code, state) =>
+    complete: (code, state, signal) =>
       exclusive(async (): Promise<SsoCompletion> => {
         const response = await request(
           `/api/auth/sso/${ssoProvider}/callback?${new URLSearchParams({ code, state })}`,
-          { method: 'GET' },
+          { method: 'GET', signal },
         );
         const body = await readJson(response);
         if (response.status === 200 && body.status === 'AUTHENTICATED') {
@@ -121,12 +130,13 @@ export function createSsoApi(
         return { kind: 'unavailable' };
       }).catch(() => ({ kind: 'unavailable' }) as const),
 
-    register: (registrationToken, profile) =>
+    register: (registrationToken, profile, signal) =>
       exclusive(async (): Promise<SsoRegistrationOutcome> => {
         const response = await request('/api/auth/sso/registrations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ registrationToken, ...profile }),
+          signal,
         });
         const body = await readJson(response);
         if (response.status === 201) {
