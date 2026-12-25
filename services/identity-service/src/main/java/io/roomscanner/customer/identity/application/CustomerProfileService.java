@@ -136,7 +136,7 @@ public final class CustomerProfileService implements Profiles {
         }
       } catch (RuntimeException ex) {
         // One unavailable shard must not stop the other.
-        LOG.log(Level.WARNING, "Phone changes stay open for shard " + shard, ex);
+        LOG.log(Level.WARNING, "Phone change recovery failed: {0}", ex.getClass().getSimpleName());
       }
     }
     return settled;
@@ -216,7 +216,7 @@ public final class CustomerProfileService implements Profiles {
     try {
       cleanup.run();
     } catch (RuntimeException ex) {
-      LOG.log(Level.WARNING, "A phone change stays open and will be settled later", ex);
+      LOG.log(Level.WARNING, "Phone change cleanup failed: {0}", ex.getClass().getSimpleName());
     }
   }
 }

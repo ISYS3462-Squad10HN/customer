@@ -4,6 +4,7 @@ import static io.roomscanner.customer.identity.config.IdentityRegistrationConfig
 import static io.roomscanner.customer.identity.config.IdentityRegistrationConfigurationTest.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.awaitility.Awaitility.await;
 
 import io.roomscanner.customer.identity.adapters.in.http.ProfileController;
 import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
@@ -12,15 +13,53 @@ import io.roomscanner.customer.identity.config.CustomerProfileConfiguration.Phon
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
+import io.roomscanner.customer.identity.domain.ShardId;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-class CustomerProfileConfigurationTest {
+public class CustomerProfileConfigurationTest {
   static ApplicationContextRunner runner() {
     return IdentityRegistrationConfigurationTest.runner()
         .withUserConfiguration(CustomerProfileConfiguration.class, ProfileController.class);
+  }
+
+  /** Start fresh pools and the real scheduler against the databases left by the failed edit. */
+  public static void restartWithProfileOff(H2Stores stores) {
+    // Make the abandoned change eligible on the first scheduled pass, regardless of wall time.
+    stores
+        .directorySql()
+        .sql("UPDATE phone_change SET started_at = TIMESTAMP '2000-01-01 00:00:00'")
+        .update();
+    runner()
+        .withPropertyValues(
+            "roomscanner.identity.profile.enabled=false",
+            "roomscanner.identity.registration.enabled=true",
+            "roomscanner.identity.sealing-key=" + KEY,
+            "roomscanner.identity.directory.url="
+                + ((JdbcDataSource) stores.directorySource).getURL(),
+            "roomscanner.identity.shards.a.url="
+                + ((JdbcDataSource) stores.shardSources.get(ShardId.A)).getURL(),
+            "roomscanner.identity.shards.b.url="
+                + ((JdbcDataSource) stores.shardSources.get(ShardId.B)).getURL())
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).doesNotHaveBean(ProfileController.class);
+              assertThat(context).hasSingleBean(PhoneChangeRecovery.class);
+              await()
+                  .untilAsserted(
+                      () ->
+                          assertThat(
+                                  stores
+                                      .directorySql()
+                                      .sql("SELECT COUNT(*) FROM phone_change")
+                                      .query(Integer.class)
+                                      .single())
+                              .isZero());
+            });
   }
 
   @Test
@@ -31,6 +70,7 @@ class CustomerProfileConfigurationTest {
               assertThat(context).hasNotFailed();
               assertThat(context).doesNotHaveBean(ProfileController.class);
               assertThat(context).doesNotHaveBean(CustomerProfileService.class);
+              assertThat(context).doesNotHaveBean(PhoneChangeRecovery.class);
             });
   }
 

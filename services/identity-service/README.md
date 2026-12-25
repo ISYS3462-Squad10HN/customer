@@ -16,7 +16,7 @@ Customer identity and accounts bounded context: registration, authentication, se
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
 - `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
 
-Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1` to `V6`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+Apply `db/directory` (V1–V2) to the directory database and `db/shard` (V1–V6) to both shards in version order before enabling registration. Phone recovery needs directory V2 even when the public profile is off. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
 
 - `registration_reservation` (directory) marks a route whose account is not confirmed yet.
 - `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
@@ -94,5 +94,7 @@ Also wait for the gateway's limit for signed-in customers. A 409 tells whether a
 - **New phone number.** The directory and the shards are separate databases, so the number is claimed in the directory first (409 `PHONE_TAKEN` if another account has it), then saved in the shard, and then the old number is released. Sign-in compares the number with the shard, so only the saved number signs in at any point. `phone_change` in the directory marks a change that is not finished. Every minute a job settles the ones older than 2 minutes, with the shard's number as the truth.
 - **Country of residence.** A country on the other shard gets 400 until accounts can move (#97).
 - **Avatar (CP-PROFILE-M01).** Not built yet.
+
+**Rollback.** Set `roomscanner.identity.profile.enabled=false` and restart Identity with registration enabled and directory V2 in place. This closes both profile endpoints. The recovery job still runs and retries after a database outage. Check `SELECT COUNT(*) FROM phone_change` in the directory after in-flight edits finish and the recovery window passes. Keep a recovery-capable instance running until the count reaches zero before reverting to an older image. Do not release phone claims by hand.
 
 `PostgresProfileTest` checks simultaneous edits on PostgreSQL, under the same conditions as `PostgresRegistrationTest`.

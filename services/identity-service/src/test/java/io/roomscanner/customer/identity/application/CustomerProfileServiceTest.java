@@ -15,6 +15,7 @@ import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
 import io.roomscanner.customer.identity.application.ProfilePorts.ProfileStore;
 import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
 import io.roomscanner.customer.identity.application.SignInPorts.IssuedToken;
+import io.roomscanner.customer.identity.config.CustomerProfileConfigurationTest;
 import io.roomscanner.customer.identity.domain.FieldIssue;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Details;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
@@ -22,6 +23,7 @@ import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -34,8 +36,13 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Profile edits (#102) on the owned H2 stores, with failures injected before and after each step.
@@ -186,7 +193,9 @@ class CustomerProfileServiceTest {
 
   void failAt(Step step) {
     if (failing.contains(step)) {
-      throw new IllegalStateException("synthetic failure at " + step);
+      throw new IllegalStateException(
+          "synthetic failure at " + step + " for " + customer + " " + NEW.key(),
+          new IllegalArgumentException("a@example.com P1234567"));
     }
   }
 
@@ -530,6 +539,60 @@ class CustomerProfileServiceTest {
       UUID next = register("next@example.com", gone, "KR", null);
       assertThat(signsIn(gone)).as(at.toString()).contains(next);
     }
+  }
+
+  @Test
+  void cleanupAndRecoveryLogOnlyTheOperationAndExceptionType() {
+    var output = new ByteArrayOutputStream();
+    var logger = Logger.getLogger(CustomerProfileService.class.getName());
+    var handler = new StreamHandler(output, new SimpleFormatter());
+    logger.addHandler(handler);
+    try {
+      failing.add(Step.FINISH);
+      assertThat(profiles.edit(customer, phone(NEW)).details().phone()).isEqualTo(NEW);
+      clock.advance(SETTLE_AFTER);
+      assertThat(profiles.settleUnfinished(50)).isZero();
+    } finally {
+      logger.removeHandler(handler);
+      handler.close();
+    }
+    assertThat(output.toString(StandardCharsets.UTF_8))
+        .contains(
+            "Phone change cleanup failed: IllegalStateException",
+            "Phone change recovery failed: IllegalStateException")
+        .doesNotContain(
+            NEW.number(),
+            "P1234567",
+            "a@example.com",
+            customer.toString(),
+            "synthetic failure",
+            "IllegalArgumentException");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Step.class,
+      names = {"CLAIM_LOST", "FINISH"})
+  void rollbackReleasesTheUnusedNumberAfterRestart(Step failure) {
+    failing.add(failure);
+    if (failure == Step.CLAIM_LOST) {
+      assertFailure(() -> profiles.edit(customer, phone(NEW)), Kind.UNAVAILABLE);
+    } else {
+      assertThat(profiles.edit(customer, phone(NEW)).details().phone()).isEqualTo(NEW);
+    }
+    assertThat(numbers(customer)).containsExactlyInAnyOrder(OLD.key(), NEW.key());
+    assertThat(openChanges()).isOne();
+
+    CustomerProfileConfigurationTest.restartWithProfileOff(stores);
+
+    Phone kept = failure == Step.CLAIM_LOST ? OLD : NEW;
+    Phone unused = kept.equals(OLD) ? NEW : OLD;
+    assertThat(openChanges()).isZero();
+    assertThat(numbers(customer)).containsExactly(kept.key());
+    assertThat(signsIn(kept)).contains(customer);
+    assertThat(signsIn(unused)).isEmpty();
+    UUID next = register("next@example.com", unused, "KR", null);
+    assertThat(signsIn(unused)).contains(next);
   }
 
   @Test

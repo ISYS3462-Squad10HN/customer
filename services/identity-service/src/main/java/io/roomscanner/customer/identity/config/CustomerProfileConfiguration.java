@@ -20,11 +20,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Opt-in wiring for a customer's own profile (#102). It uses the registration databases and the
- * sign-in sessions, so the service does not start with only this one enabled.
+ * Phone changes must still settle after the public profile is switched off (#102). Recovery needs
+ * only the registration databases and scheduler. ProfileController gates HTTP access separately.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "roomscanner.identity.profile.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "roomscanner.identity.registration.enabled", havingValue = "true")
 class CustomerProfileConfiguration {
   // A request ends within seconds, because every store call is cut off (IdentityDatabases).
   private static final Duration SETTLE_AFTER = Duration.ofMinutes(2);
