@@ -54,23 +54,29 @@ class IdentityOutageTest {
   }
 
   @Test
-  void aStoppedIdentityAnswers503AtOnceWithTheContractError() throws Exception {
+  void aStoppedIdentityIsReportedAtOnceWithTheContractError() throws Exception {
     await()
         .atMost(Duration.ofSeconds(25))
         .untilAsserted(() -> assertThat(signIn().statusCode()).isEqualTo(401));
 
     IDENTITY.stop(0);
 
-    // First the connection is refused, then the readiness check takes the instance out.
+    // The first request may go out on the kept connection just as it closes. Identity may have
+    // received it, so 504 is the honest answer to that one. Every later request finds the
+    // connection refused, then the readiness check takes the instance out: always 503.
+    boolean first = true;
     long end = System.nanoTime() + Duration.ofSeconds(3).toNanos();
     while (System.nanoTime() < end) {
       long start = System.nanoTime();
       var response = signIn();
       assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
-      assertThat(response.statusCode()).isEqualTo(503);
+      boolean lostOnTheWay = first && response.statusCode() == 504;
+      first = false;
+      assertThat(response.statusCode()).isEqualTo(lostOnTheWay ? 504 : 503);
       assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
       var body = new JsonMapper().readTree(response.body());
-      assertThat(body.path("code").asString()).isEqualTo("SERVICE_UNAVAILABLE");
+      assertThat(body.path("code").asString())
+          .isEqualTo(lostOnTheWay ? "GATEWAY_TIMEOUT" : "SERVICE_UNAVAILABLE");
       assertThat(body.path("traceId").asString()).matches("[0-9a-f-]{36}");
       Thread.sleep(100);
     }
