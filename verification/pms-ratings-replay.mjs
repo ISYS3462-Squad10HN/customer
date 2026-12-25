@@ -11,12 +11,15 @@ const operations = {
 }
 
 const syntheticAlias = /^[a-zA-Z0-9_-]{1,64}$/
+const customerSquad = 'SQUAD-10'
 const sourceSquads = new Set(['SQUAD-9', 'SQUAD-10'])
 
 function checkCase(trace) {
   assert.ok(Object.hasOwn(operations, trace.operation), 'Unknown operation')
   const [topicPart, requester, requestType, replyType, keyField] = operations[trace.operation]
   const responder = requester === 'CP' ? 'PMS' : 'CP'
+  // Part 5 §4.3 gives Rating Sharing one resend and the Customer Portal up to three.
+  const maxAttempts = requester === 'PMS' ? 2 : 4
   const topic = 'pms.rating.' + topicPart
   assert.ok(sourceSquads.has(trace.squad), 'Unknown source/requester squad')
   assert.match(trace.provider, syntheticAlias, 'Use a synthetic provider alias')
@@ -43,7 +46,9 @@ function checkCase(trace) {
       case 'request':
         assert.ok(!closed && matches(event, 'request'), 'Request used the wrong route or closed correlation')
         assert.equal(event.replyTo, topic + '.response', 'Unexpected reply destination')
-        assert.equal(event.attempt, ++attempt, 'Resends must preserve correlation and advance attempt')
+        assert.ok(attempt < maxAttempts, 'Request exceeds the draft retry budget')
+        attempt++
+        assert.equal(event.attempt, attempt, 'Resends must preserve correlation and advance attempt')
         break
       case 'timeout':
         assert.ok(attempt > 0 && !closed, 'Timeout requires an outstanding request')
@@ -83,7 +88,7 @@ export function verifyReplay(cases) {
     assert.ok(!seen.has(key), 'Put all events for one logical request in one trace')
     seen.add(key)
     const result = checkCase(trace)
-    if (result.accepted) covered.add(trace.operation)
+    if (result.accepted && trace.squad === customerSquad) covered.add(trace.operation)
     accepted += result.accepted
     ignored += result.ignored
   }

@@ -9,9 +9,9 @@ const operations = [
   ['PMS-API-20', 'partner-reviews', 'CP', 'PartnerReviewsRequest', 'PublicReviewPage', 'hotel-a'],
 ]
 
-function trace(index) {
+function trace(index, squad = 'SQUAD-10') {
   const [operation, part, sender, requestType, replyType, key] = operations[index]
-  const scope = { squad: 'SQUAD-10', provider: 'hotel-a', correlation: 'case-' + (index + 17) }
+  const scope = { squad, provider: 'hotel-a', correlation: 'case-' + (index + 17) }
   const prefix = 'pms.rating.' + part
   const request = {
     ...scope, kind: 'request', topic: prefix + '.request', type: requestType,
@@ -28,6 +28,32 @@ test('covers both source and both requester operations with their own routes', (
   assert.deepEqual(verifyReplay(operations.map((_, index) => trace(index))),
     { accepted: 4, ignored: 0, missingOperations: [] })
 })
+
+test('only Squad 10 is counted for Customer coverage on both legs', () => {
+  const partner = operations.map((_, index) => trace(index, 'SQUAD-9'))
+  const customer = operations.map((_, index) => trace(index))
+  assert.deepEqual(verifyReplay(partner), {
+    accepted: 4, ignored: 0, missingOperations: operations.map(([operation]) => operation),
+  })
+  assert.deepEqual(verifyReplay([...partner, ...customer.slice(0, 2)]).missingOperations,
+    ['PMS-API-19', 'PMS-API-20'])
+  assert.deepEqual(verifyReplay([...partner, ...customer]),
+    { accepted: 8, ignored: 0, missingOperations: [] })
+})
+
+for (const [index, [operation]] of operations.entries()) {
+  const maxAttempts = index < 2 ? 2 : 4
+  test(operation + ' accepts its last allowed attempt and rejects one more', () => {
+    const entry = trace(index)
+    const [request, reply] = entry.events
+    const attempts = Array.from({ length: maxAttempts }, (_, offset) =>
+      ({ ...request, attempt: offset + 1 }))
+    assert.equal(verifyReplay([{ ...entry, events: [...attempts, reply] }]).accepted, 1)
+    assert.throws(() => verifyReplay([{ ...entry,
+      events: [...attempts, { ...request, attempt: maxAttempts + 1 }, reply],
+    }]), /exceeds the draft retry budget/)
+  })
+}
 
 test('retains correlation across resend and accepts once even after restart', () => {
   const entry = trace(3)
