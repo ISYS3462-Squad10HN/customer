@@ -40,3 +40,57 @@ After both services are ready run `node verification/discovery-gateway.mjs`. For
 - Bảo supplies seeded and existing PP records and correlated Kafka replies under [Provider #103](https://github.com/ISYS3462-Squad10HN/provider/issues/103). Nam checks the same IDs and wrong-market refusal through first quote with Vinh. No partner database access.
 - Hùng coordinates an authorized shared listing under [#40](https://github.com/ISYS3462-Squad10HN/customer/issues/40). Show the same owner listing in both systems, then withdrawal, expiry and a cold link. Only the shared owner collects and refunds. Hand Trips and rating evidence back to Hùng.
 - Record revisions, environment, sanitized request counts, actual and expected responses, screenshots and the independent reviewer. Use [#85](https://github.com/ISYS3462-Squad10HN/customer/issues/85) for measured timings. Keep exact search enabled independently of any optional proposal. No screenshots or timings from this rehearsal prove a partner run.
+
+## Discovery reply groups on an isolated broker (#113)
+
+Run this opt-in check only from a fresh disposable checkout, with no shared data,
+no existing infra/.kafka-tls directory and no deployment environment loaded.
+It creates topics and a synthetic peer on the development broker. It never needs
+a Testing credential. The normal Maven suite skips this test. Prime the Linux
+Java 25 Maven cache first. The replay itself runs on the internal data network.
+
+From the repository root in Bash, with Docker Compose and the local dev images:
+
+```bash
+set -eu
+export REGISTRY_PASSWORD="$(openssl rand -hex 24)"
+export SEARCH_CHECK_PASSWORD="$(openssl rand -hex 24)"
+export DISCOVERY_PASSWORD="$(openssl rand -hex 24)"
+export DATA_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+project="discovery113$(openssl rand -hex 6)"
+compose() { docker compose -p "$project" -f infra/compose.dev.yml "$@"; }
+compose up -d kafka-init
+compose wait kafka-init
+compose run --rm --no-deps --entrypoint bash -e DISCOVERY_REPLAY=disposable \
+  -e SEARCH_CHECK_PASSWORD -v "$PWD/verification:/checks:ro" kafka-init /checks/discovery-broker.sh
+docker run --rm --network "${project}_data" -e DISCOVERY_REPLAY=disposable \
+  -e SEARCH_CHECK_PASSWORD -e DISCOVERY_PASSWORD \
+  -v "$PWD/infra/.kafka-tls/ca:/tls:ro" -v "$HOME/.m2/repository:/root/.m2/repository:ro" \
+  -v "$PWD/pom.xml:/src/pom.xml:ro" -v "$PWD/services:/src/services:ro" \
+  -v "$PWD/infra/api-gateway:/src/infra/api-gateway:ro" \
+  -v "$PWD/infra/service-registry:/src/infra/service-registry:ro" \
+  -w /tmp/build maven:3.9.11-eclipse-temurin-25 sh -ec '
+    cp /src/pom.xml .
+    cp -r /src/services /src/infra .
+    mvn -o -ntp -B -pl services/discovery-service -Dtest=DiscoveryBrokerTest test'
+```
+
+Expect one test executed with zero skips. After the run, remove only the
+disposable Compose project and its volumes with `compose down -v`. Discard its
+temporary checkout and TLS material. Do not publish credentials or broker logs.
+
+On 25 December, the local replay used Kafka 4.1.1, TLS with host verification,
+SCRAM-SHA-512, and separate Discovery and search-check logins. Each group
+(roomscanner.cp.discovery.replay-a and roomscanner.cp.discovery.replay-b)
+owned reply partitions 0, 1 and 2. The first simultaneous requests received
+their own responses even when the peer answered in reverse order. Withholding
+a reply preserved the key, correlation ID, idempotency key and sentAt on retry.
+Stopping listener A blocked its sends while B stayed ready. A reacquired all
+three partitions, ignored a late response and completed the fresh request.
+Kafka denied a write to the reply topic using Discovery's login.
+
+This tests the transport using two Spring contexts in one process and opaque
+test payloads. It does not establish partner schema acceptance, production IDs,
+HTTP timing, signed ingress, rate limits or separately deployed replica health.
+Keep those checks on #113. The enabled PMS HTTP deadline test has a mocked
+producer, so record its live broker replay separately.
