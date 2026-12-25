@@ -74,20 +74,32 @@ class SourceRateLimitTest {
   }
 
   @Test
-  void forgetsTheSourceSeenLongestAgoWhenFull() {
-    for (int i = 0; i < 3; i++) accepted("203.0.113.7");
-    for (int i = 0; i < SourceRateLimit.MAX_SOURCES - 1; i++) {
+  void onlyReusesASlotWhenItsLastAcceptedRequestExpires() {
+    String active = "203.0.113.7";
+    String firstToExpire = "203.0.113.8";
+    accepted(active);
+    for (int i = 0; i < 3; i++) accepted(firstToExpire);
+    advance(10_000);
+    accepted(active);
+    accepted(active);
+    for (int i = 0; i < SourceRateLimit.MAX_SOURCES - 2; i++) {
       accepted("10.1." + i / 256 + "." + i % 256);
     }
-    refused("203.0.113.7", 60);
-    // That was the latest use of the first source, so the next new one replaces another.
-    accepted("10.2.0.1");
-    refused("203.0.113.7", 60);
 
-    for (int i = 0; i < SourceRateLimit.MAX_SOURCES; i++) {
-      accepted("10.3." + i / 256 + "." + i % 256);
-    }
-    accepted("203.0.113.7");
+    refused("10.2.0.1", 50);
+    refused(firstToExpire, 50); // Refusal must not move the first expiry.
+    accepted("10.1.0.0"); // Known sources can still use their remaining allowance.
+    advance(49_999);
+    refused("10.2.0.2", 1);
+    refused(active, 1);
+
+    advance(1);
+    accepted("10.2.0.1"); // Only firstToExpire has an entirely empty window.
+    refused("10.2.0.2", 10);
+    accepted(active);
+    refused(active, 10); // The two accepts at 10 s still count.
+    advance(10_000);
+    accepted("10.2.0.2");
   }
 
   @Test

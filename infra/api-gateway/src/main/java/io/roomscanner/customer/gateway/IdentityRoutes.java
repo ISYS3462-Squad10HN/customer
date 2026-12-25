@@ -8,6 +8,7 @@ import java.net.ConnectException;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
+import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.BooleanSpec;
@@ -17,7 +18,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -30,7 +30,7 @@ import reactor.core.publisher.Mono;
  */
 @Configuration(proxyBeanMethods = false)
 class IdentityRoutes {
-  private static final DataSize MAX_BODY = DataSize.ofKilobytes(16);
+  private static final int MAX_BYTES = 16 * 1024;
 
   @Bean
   RouteLocator identityOperations(
@@ -95,6 +95,7 @@ class IdentityRoutes {
             filters ->
                 filters
                     .filters(limits)
+                    .filter(IdentityRoutes::limitBody)
                     .filter(
                         (exchange, chain) ->
                             chain
@@ -103,11 +104,29 @@ class IdentityRoutes {
                     // Only the gateway may set these, on routes that require a session.
                     .removeRequestHeader(IdentitySessionGatewayFilterFactory.CUSTOMER_HEADER)
                     .removeRequestHeader("X-Commerce-Gateway")
-                    .setRequestSize(MAX_BODY)
                     .stripPrefix(1))
         .metadata(CONNECT_TIMEOUT_ATTR, 2000)
         .metadata(RESPONSE_TIMEOUT_ATTR, timeout)
         .uri("lb://identity-service");
+  }
+
+  private static Mono<Void> limitBody(ServerWebExchange exchange, GatewayFilterChain chain) {
+    var request = exchange.getRequest();
+    if (request.getMethod() == HttpMethod.GET) {
+      // Preserve the declared-length guard on reads without buffering them.
+      return request.getHeaders().getContentLength() > MAX_BYTES
+          ? tooLarge(exchange)
+          : chain.filter(exchange);
+    }
+    return RequestBodyLimit.check(exchange, chain::filter, MAX_BYTES, () -> tooLarge(exchange));
+  }
+
+  private static Mono<Void> tooLarge(ServerWebExchange exchange) {
+    return ApiErrors.answer(
+        exchange,
+        HttpStatus.PAYLOAD_TOO_LARGE,
+        "PAYLOAD_TOO_LARGE",
+        "The request body exceeds 16 KiB.");
   }
 
   /**

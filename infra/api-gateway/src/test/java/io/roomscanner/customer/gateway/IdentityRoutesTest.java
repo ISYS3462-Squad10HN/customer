@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
@@ -12,6 +13,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -144,7 +146,7 @@ class IdentityRoutesTest {
   }
 
   @Test
-  void keepsOtherMethodsPathsAndLargeBodiesOut() throws Exception {
+  void keepsOtherMethodsAndPathsOut() throws Exception {
     int before = SEEN.get();
     for (String operation :
         List.of(
@@ -159,9 +161,73 @@ class IdentityRoutesTest {
       String[] parts = operation.split(" ");
       assertThat(send(customer, parts[0], parts[1], "").statusCode()).as(operation).isEqualTo(404);
     }
-    assertThat(send(customer, "POST", "sessions", "x".repeat(16 * 1024 + 1)).statusCode())
-        .isEqualTo(413);
     assertThat(SEEN).hasValue(before);
+  }
+
+  @Test
+  void checksTheCompleteUtf8BodyBeforeDispatchingIdentityWrites() throws Exception {
+    String json = "{\"fixture\":\"東京\"}";
+    String atLimit = json + " ".repeat(16_384 - json.getBytes(StandardCharsets.UTF_8).length);
+    for (String method : List.of("POST", "PATCH", "DELETE")) {
+      for (boolean streamed : List.of(true, false)) {
+        int before = SEEN.get();
+        var accepted = write(method, atLimit, streamed, "Identity");
+        assertThat(accepted.statusCode()).isEqualTo(200);
+        assertThat(new JsonMapper().readTree(accepted.body()).path("body").asString())
+            .isEqualTo(atLimit);
+        assertThat(SEEN).hasValue(before + 1);
+
+        var refused = write(method, atLimit + " ", streamed);
+        assertThat(refused.statusCode()).as("%s streamed=%s", method, streamed).isEqualTo(413);
+        assertThat(refused.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(refused.body()).contains("PAYLOAD_TOO_LARGE", "traceId").doesNotContain("東京");
+        assertThat(SEEN).hasValue(before + 1);
+      }
+    }
+  }
+
+  @Test
+  void forwardsEmptyWritesAndKeepsTheDeclaredLengthCheckOnReads() throws Exception {
+    for (String method : List.of("POST", "DELETE")) {
+      var response = write(method, "", true);
+      assertThat(response.statusCode()).isEqualTo(200);
+      assertThat(new JsonMapper().readTree(response.body()).path("body").asString()).isEmpty();
+    }
+    int before = SEEN.get();
+    assertThat(profile("GET", "me", "x".repeat(16_385)).statusCode()).isEqualTo(413);
+    assertThat(SEEN).hasValue(before);
+  }
+
+  @Test
+  void rejectsUnsupportedContentEncodingsBeforeIdentitySeesAnyWrite() throws Exception {
+    int before = SEEN.get();
+    for (String method : List.of("POST", "PATCH", "DELETE")) {
+      assertThat(write(method, "{}", false, "gzip").statusCode()).isEqualTo(415);
+      assertThat(write(method, "{}", true, "identity, gzip").statusCode()).isEqualTo(415);
+      assertThat(write(method, "{}", true, "identity", "br").statusCode()).isEqualTo(415);
+    }
+    assertThat(SEEN).hasValue(before);
+  }
+
+  private HttpResponse<String> write(
+      String method, String json, boolean streamed, String... encodings) throws Exception {
+    String path =
+        switch (method) {
+          case "POST" -> "auth/sessions";
+          case "DELETE" -> "auth/sessions/current";
+          case "PATCH" -> "customers/me";
+          default -> throw new IllegalArgumentException(method);
+        };
+    byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+    var body =
+        streamed
+            ? HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes))
+            : HttpRequest.BodyPublishers.ofByteArray(bytes);
+    String type = method.equals("PATCH") ? "application/merge-patch+json" : "application/json";
+    var request =
+        request(customer, path, type).version(HttpClient.Version.HTTP_1_1).method(method, body);
+    for (String encoding : encodings) request.header("Content-Encoding", encoding);
+    return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
   }
 
   @Test
@@ -182,6 +248,8 @@ class IdentityRoutesTest {
       assertThat(refused.headers().firstValueAsLong("Retry-After").orElseThrow())
           .isBetween(1L, 60L);
     }
+    // An exhausted source is refused before the gateway reads or checks the body.
+    assertThat(write("POST", "{}", true, "gzip").statusCode()).isEqualTo(429);
     assertThat(SEEN).hasValue(before);
     assertThat(send("198.51.100.77", "POST", "sessions", "{}").statusCode()).isEqualTo(200);
   }
@@ -210,17 +278,21 @@ class IdentityRoutesTest {
   private HttpResponse<String> send(
       String addresses, String method, String path, String type, String body) throws Exception {
     return client.send(
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/" + path))
-            .timeout(Duration.ofSeconds(6))
-            .header("X-Forwarded-For", addresses + ", 10.0.0.2")
-            .header("Content-Type", type)
-            .header("Cookie", "rs_refresh=old")
-            .header("Authorization", "Bearer fixture")
-            .header("X-Customer-Id", "019af234-5100-7000-8d00-00000000000b")
-            .header("X-Commerce-Gateway", "forged")
+        request(addresses, path, type)
             .method(method, HttpRequest.BodyPublishers.ofString(body))
             .build(),
         HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpRequest.Builder request(String addresses, String path, String type) {
+    return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/" + path))
+        .timeout(Duration.ofSeconds(6))
+        .header("X-Forwarded-For", addresses + ", 10.0.0.2")
+        .header("Content-Type", type)
+        .header("Cookie", "rs_refresh=old")
+        .header("Authorization", "Bearer fixture")
+        .header("X-Customer-Id", "019af234-5100-7000-8d00-00000000000b")
+        .header("X-Commerce-Gateway", "forged");
   }
 
   static HttpServer start(com.sun.net.httpserver.HttpHandler identity, ExecutorService executor) {

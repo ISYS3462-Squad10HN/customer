@@ -6,7 +6,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.function.LongSupplier;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -23,7 +22,7 @@ import reactor.core.publisher.Mono;
  * the same number again.
  */
 final class SourceRateLimit implements GatewayFilter {
-  /** Bounds the memory used; the source seen longest ago is forgotten first. */
+  /** When full, refuse new sources until a whole window expires. */
   static final int MAX_SOURCES = 10_000;
 
   private static final long WINDOW = Duration.ofMinutes(1).toNanos();
@@ -33,13 +32,8 @@ final class SourceRateLimit implements GatewayFilter {
   private final int limit;
   private final int trustedProxies;
   private final LongSupplier nanoTime;
-  private final Map<String, ArrayDeque<Long>> accepted =
-      new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, ArrayDeque<Long>> eldest) {
-          return size() > MAX_SOURCES;
-        }
-      };
+  // Ordered by last acceptance, not last access. A refusal must never postpone expiry.
+  private final LinkedHashMap<String, ArrayDeque<Long>> accepted = new LinkedHashMap<>();
 
   SourceRateLimit(int limit, int trustedProxies, LongSupplier nanoTime) {
     if (limit < 1 || trustedProxies < 1) {
@@ -67,12 +61,24 @@ final class SourceRateLimit implements GatewayFilter {
   /** Counts the request and returns 0, or returns the seconds until this source may try again. */
   private synchronized long secondsToWait(String source) {
     long now = nanoTime.getAsLong();
-    var times = accepted.computeIfAbsent(source, added -> new ArrayDeque<>());
+    var times = accepted.get(source);
+    if (times == null) {
+      if (accepted.size() == MAX_SOURCES) {
+        // The oldest source is reusable only when even its newest acceptance has expired.
+        long age = now - accepted.firstEntry().getValue().getLast();
+        if (age < WINDOW) {
+          return Math.ceilDiv(WINDOW - age, SECOND);
+        }
+        accepted.pollFirstEntry();
+      }
+      times = new ArrayDeque<>();
+    }
     while (!times.isEmpty() && now - times.getFirst() >= WINDOW) {
       times.removeFirst();
     }
     if (times.size() < limit) {
       times.addLast(now);
+      accepted.putLast(source, times);
       return 0;
     }
     return Math.ceilDiv(WINDOW - (now - times.getFirst()), SECOND);
