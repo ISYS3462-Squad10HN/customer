@@ -2,7 +2,13 @@
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { portalSession, sessionHint } from '../features/sign-in/session';
+import {
+  portalSession,
+  sessionHint,
+  sessionHintKey,
+} from '../features/sign-in/session';
+import { ssoReturnKey } from '../features/sso/GoogleSignIn';
+import { browserHref, navigate } from './navigation';
 import { PortalRoot } from './PortalRoot';
 
 // Fixture transport only: no Identity service, gateway or live session is involved.
@@ -31,6 +37,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   portalSession.signOut();
+  sessionStorage.removeItem(ssoReturnKey);
   history.replaceState(null, '', '/');
   send.mockReset();
   vi.unstubAllEnvs();
@@ -481,6 +488,163 @@ test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the
   await act(async () => retry.click());
   expect(host.querySelector('main')?.textContent).toContain('My reviews');
   expect(location.pathname).toBe('/account');
+});
+
+test('a disabled Google callback keeps the protected destination for manual phone sign-in', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', '');
+  const target = '/account?source=trips#contact';
+  sessionStorage.setItem(ssoReturnKey, target);
+  history.replaceState(
+    null,
+    '',
+    '/sign-in/complete?code=fixture&state=fixture',
+  );
+  const entries = history.length;
+  await act(async () =>
+    root.render(
+      <StrictMode>
+        <PortalRoot />
+      </StrictMode>,
+    ),
+  );
+  expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+  expect(browserHref()).toBe(
+    '/sign-in?' + new URLSearchParams({ returnTo: target }),
+  );
+  expect(host.querySelector('.auth__lead')?.textContent).toContain(
+    'To open Account',
+  );
+  expect(host.querySelector('.sso__google')).toBeNull();
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  act(() =>
+    form.querySelector<HTMLInputElement>('input[value=phone]')!.click(),
+  );
+  const codes = form.querySelector('select')!;
+  expect(codes.querySelector('option[value="+84"]')?.textContent).toContain(
+    '+84',
+  );
+  act(() => {
+    codes.value = 'other';
+    codes.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement;
+  field('phone.number').value = '900 000 001';
+  field('password').value = 'Synthetic1!';
+  await act(async () => form.requestSubmit());
+  expect(document.activeElement).toBe(field('phone.dialCode'));
+  expect(send).not.toHaveBeenCalled();
+  field('phone.dialCode').value = '+247';
+  await act(async () => form.requestSubmit());
+  expect(send.mock.calls[0]?.[0]).toBe('/api/auth/sessions');
+  expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toEqual({
+    phone: { dialCode: '+247', number: '900000001' },
+    password: 'Synthetic1!',
+  });
+  expect(send.mock.calls.some(([url]) => String(url).includes('/sso/'))).toBe(
+    false,
+  );
+  expect(browserHref()).toBe(target);
+  expect(history.length).toBe(entries);
+});
+
+function pendingResponse() {
+  let resolve!: (reply: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const googleReply = () =>
+  Response.json({
+    status: 'AUTHENTICATED',
+    accessToken: 'synthetic-google',
+    expiresInSeconds: 900,
+    customer: { customerId: 'google-1', role: 'CUSTOMER', email: null },
+  });
+
+test.each([member, standard])(
+  'direct sign-in with Google preserves Favourites until the $tier membership check finishes',
+  async (membership) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+    const target = '/events/favourites?city=Seoul#saved';
+    history.replaceState(null, '', target);
+    const check = pendingResponse();
+    send
+      .mockResolvedValueOnce(googleReply())
+      .mockReturnValueOnce(check.promise);
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <PortalRoot
+            pages={{ favourites: () => <h1>Private favourites</h1> }}
+          />
+        </StrictMode>,
+      ),
+    );
+    expect(host.querySelector('.auth__lead')?.textContent).toContain(
+      'To open Favourites',
+    );
+    const link = host.querySelector<HTMLAnchorElement>('main .sso__google')!;
+    expect(link.getAttribute('href')).toBe(
+      '/api/auth/sso/google/authorization?' +
+        new URLSearchParams({ returnTo: target }),
+    );
+    link.addEventListener('click', (event) => event.preventDefault());
+    link.click();
+    expect(sessionStorage.getItem(ssoReturnKey)).toBe(target);
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => navigate('/sign-in/complete?code=c&state=s'));
+    expect(send.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/sso/google/callback?code=c&state=s',
+      '/api/memberships/me',
+    ]);
+    expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+    expect(browserHref()).toBe(target);
+    expect(host.textContent).toContain('Checking membership');
+    expect(host.textContent).not.toContain('Private favourites');
+    await act(async () => check.resolve(Response.json(membership)));
+    expect(browserHref()).toBe(target);
+    if (membership === member)
+      expect(host.textContent).toContain('Private favourites');
+    else {
+      expect(host.textContent).toContain('requires active Premium');
+      expect(host.textContent).not.toContain('Private favourites');
+    }
+  },
+);
+
+test('a Google reply arriving after another tab signs out cannot reopen the session', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+  history.replaceState(null, '', '/sign-in/complete?code=c&state=s');
+  const pending = pendingResponse();
+  send.mockReturnValueOnce(pending.promise);
+  await act(async () => root.render(<PortalRoot />));
+  expect(browserHref()).toBe('/sign-in/complete');
+  expect(send).toHaveBeenCalledTimes(1);
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: sessionHintKey,
+        newValue: null,
+      }),
+    );
+  });
+  await act(async () => pending.resolve(googleReply()));
+  expect(portalSession.getSession().status).toBe('signed-out');
+  expect(host.textContent).toContain('This sign-in has expired');
+});
+
+test('a customer returning from Google cannot resume an admin route', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+  sessionStorage.setItem(ssoReturnKey, '/admin/events');
+  history.replaceState(null, '', '/sign-in/complete?code=c&state=s');
+  send.mockResolvedValueOnce(googleReply());
+  await act(async () => root.render(<PortalRoot />));
+  expect(portalSession.getCustomerId()).toBe('google-1');
+  expect(browserHref()).toBe('/account');
+  expect(host.querySelector('a[href="/admin/events"]')).toBeNull();
 });
 
 // Both requests set the shared cookie, so the browser lock runs the session check first.
