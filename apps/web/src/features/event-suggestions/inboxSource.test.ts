@@ -85,7 +85,7 @@ test('CP-EVENT-U02: split frames, replay, Last-Event-ID, reconnect snapshot and 
   }
 });
 
-test.each([410, 503, 401])(
+test.each([410, 503, 401, 403])(
   'CP-EVENT-M03: recover a resumed Inbox stream after HTTP %i',
   async (status) => {
     vi.useFakeTimers();
@@ -106,7 +106,7 @@ test.each([410, 503, 401])(
       // A reset or sign-out invalidates the snapshot. An outage alone does not.
       expect(refresh).toHaveBeenCalledTimes(status === 503 ? 1 : 2);
       await vi.advanceTimersByTimeAsync(2000);
-      if (status === 401) {
+      if (status === 401 || status === 403) {
         expect(send).toHaveBeenCalledTimes(2);
         return;
       }
@@ -121,3 +121,41 @@ test.each([410, 503, 401])(
     }
   },
 );
+
+test('CP-EVENT-M03: a late cursor reset cannot refresh a replacement session', async () => {
+  vi.useFakeTimers();
+  let finishReset!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finishReset = resolve;
+  });
+  const stream = (data: string) =>
+    new Response(data, { headers: { 'Content-Type': 'text/event-stream' } });
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(stream('id: ' + id + '\ndata: {}\n\n'))
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(stream(':ready\n\n'));
+  const source = createInboxSource(send);
+  const first = vi.fn();
+  const second = vi.fn();
+  const stopFirst = source.subscribe(first);
+  let stopSecond: (() => void) | undefined;
+  try {
+    await vi.advanceTimersByTimeAsync(1005);
+    expect(send.mock.calls[1]?.[1].headers['Last-Event-ID']).toBe(id);
+    stopFirst();
+    stopSecond = source.subscribe(second);
+    expect(send.mock.calls[2]?.[1].headers).not.toHaveProperty('Last-Event-ID');
+    finishReset(new Response(null, { status: 410 }));
+    await vi.advanceTimersByTimeAsync(5);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    stopSecond?.();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    stopFirst();
+    stopSecond?.();
+    vi.useRealTimers();
+  }
+});
