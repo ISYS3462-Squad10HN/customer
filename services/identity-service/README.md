@@ -95,6 +95,8 @@ Also wait for the gateway's limit for signed-in customers. A 409 tells whether a
 - **Country of residence.** A country on the other shard gets 400 until accounts can move (#97).
 - **Avatar (CP-PROFILE-M01).** Not built yet.
 
+**Upgrade.** Apply `db/directory/V2__phone_change.sql` before this version starts with registration enabled, even while the profile is off. The recovery job reads that table. Without it the job logs a warning every minute; registration and sign-in do not use it.
+
 **Rollback.** Set `roomscanner.identity.profile.enabled=false` and restart Identity with registration enabled and directory V2 in place. This closes both profile endpoints. The recovery job still runs and retries after a database outage. Check `SELECT COUNT(*) FROM phone_change` in the directory after in-flight edits finish and the recovery window passes. Keep a recovery-capable instance running until the count reaches zero before reverting to an older image. Do not release phone claims by hand.
 
 `PostgresProfileTest` checks simultaneous edits on PostgreSQL, under the same conditions as `PostgresRegistrationTest`.
