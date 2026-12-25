@@ -42,13 +42,17 @@ public class NotificationController {
     return id;
   }
 
+  private static void requireSameCustomer(Supplier<UUID> session, UUID user) {
+    if (!user.equals(session.get())) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+  }
+
   @GetMapping
   public ResponseEntity<Page> list(
       @RequestParam(required = false) UUID cursor, @RequestParam(defaultValue = "10") int limit) {
     var session = sessions.current();
     var user = requireCustomer(session);
     var page = store.inbox(user, cursor, limit);
-    if (!user.equals(session.get())) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+    requireSameCustomer(session, user);
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
   }
 
@@ -61,8 +65,10 @@ public class NotificationController {
     try {
       after = last == null ? store.latest(user) : store.position(user, last);
     } catch (IllegalArgumentException unknownCursor) {
+      requireSameCustomer(session, user);
       throw new ResponseStatusException(HttpStatus.GONE);
     }
+    requireSameCustomer(session, user);
     var stream = new SseEmitter(60000L);
     AtomicBoolean closed = new AtomicBoolean();
     stream.onCompletion(() -> closed.set(true));
