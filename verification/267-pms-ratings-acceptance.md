@@ -1,6 +1,6 @@
 # PMS ratings adoption and acceptance
 
-Related #267. Track adoption with [Customer #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98). [PMS Part 5 at `286f7af`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/286f7af9a97d96ced0090f931fa7983572b0f58d/technical-documents/pms-contract/05-rating-operations.md) is the proposal for this rehearsal. [API #43](https://github.com/ISYS3462-Squad10HN/api-contract/pull/43) supplies offline examples. Live cases remain **Not run**. Keep the PMS transports disabled until the supported revision, principals, provider scope and request/reply schema are recorded by both sides.
+Related #267. Track adoption with [Customer #98](https://github.com/ISYS3462-Squad10HN/customer/issues/98). [PMS Part 5 at `0ebe479`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract/05-rating-operations.md) is the proposal for this rehearsal. Team 19 reviewed the proposal. Record the revision adopted for both runtimes under #98. [API #43](https://github.com/ISYS3462-Squad10HN/api-contract/pull/43) supplies offline examples. Live cases remain **Not run**. Keep the PMS transports disabled until the supported revision, principals, provider scope and request/reply schema are recorded by both sides.
 
 ## Four Customer operations
 
@@ -23,3 +23,23 @@ Related #267. Track adoption with [Customer #98](https://github.com/ISYS3462-Squ
 Use two synthetic eligible providers with distinct owners and seed one known review per source plus an unrated source. Use the same originals when resending. Before creating or changing fixture data, record each expected value from the adopted examples. Record the request direction, sanitized provider and correlation aliases, retry counts, accepted reply count and exact builds. Run delayed, duplicate and wrong-source replies, restart while a request is outstanding, then confirm the fresh recovery response. Preserve at most one accepted result per logical request.
 
 Reuse the [API #43 examples](https://github.com/ISYS3462-Squad10HN/api-contract/pull/43) for offline partial-summary checks. Feed the joint evidence into #81 once the partner run completes. Prepare a disable and rollback sequence with the owners and confirm readiness before any transport is activated.
+
+## Offline replay check
+
+Run the synthetic test cases, then run the same checker against sanitized evidence from the paired replay.
+
+```sh
+node --test verification/pms-ratings-replay.test.mjs
+node verification/pms-ratings-replay.mjs path/to/sanitized-replay.json
+```
+
+Use a JSON array with one case per original request. Each case records `operation`, `squad`, and synthetic `provider` and `correlation` aliases, with ordered `events`. For batched summaries use a consistent alias for the complete ordered provider list, and check each individual row against the adopted payload schema separately.
+
+| Event `kind` | Record |
+| --- | --- |
+| `request` | `topic`, `sender` (CP or PMS), `type`, `squad`, `provider`, `correlation`, `key`, `replyTo`, and one-based `attempt`. |
+| `reply` | The same route fields as the request except `replyTo` and `attempt`. Also record `accepted` as observed at the recipient. Keep deliberately mismatched values distinct when sanitizing them. |
+| `restart` | Record at its point in the timeline. Keep all sends and receives for the original request in this case. |
+| `timeout` | Record only when the requester abandons its correlation. Keep any late replies in the case. |
+
+The command fails if any of the four operations lacks an accepted response or if a trace contradicts the draft’s addressing or one-accepted-reply rule. Verify payloads and success/error outcomes, retry deadlines, restart behavior and ACLs against the source records as separate acceptance checks. For PMS-API-18 relayed from PMS-API-20 also cross-reference the matching cases and verify the shared correlation. The checker does not connect to Kafka or validate those source records.
