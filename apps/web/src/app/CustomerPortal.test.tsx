@@ -38,6 +38,7 @@ afterEach(() => {
   host.remove();
   history.replaceState(null, '', '/');
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -96,6 +97,27 @@ test('password reset pages stay unavailable unless the build enables them', asyn
   expect(host.querySelector('main form')).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test.each([
+  '?code=synthetic&state=synthetic',
+  '?error=access_denied&state=synthetic',
+  '?error=server_error',
+  '',
+])(
+  'a build without Google opens the sign-in form for its reply %s and sends nothing',
+  async (query) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', '');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    history.replaceState(null, '', '/sign-in/complete' + query);
+    await act(async () => root.render(<CustomerPortal />));
+    expect(location.pathname + location.search).toBe('/sign-in');
+    expect(host.querySelector('main h1')?.textContent).toBe('Sign in');
+    expect(host.querySelector('main input[name="password"]')).toBeTruthy();
+    expect(host.innerHTML).not.toMatch(/google|sso/i);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 test('protected links preserve the destination and signed-out visitors can return to Search', async () => {
   history.replaceState(null, '', '/trips/123?source=inbox');
