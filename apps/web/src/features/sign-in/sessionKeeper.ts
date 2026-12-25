@@ -78,21 +78,25 @@ export function createSessionKeeper(
       }
     },
     async signOut() {
+      // The click belongs to this session, even if the lock or a reply arrives much later.
+      const key = store.getSessionKey();
+      const changed = () => store.getSessionKey() !== key;
       try {
         return await exclusive(async () => {
-          let token = store.getAccessToken();
           // An expired or refused access token is replaced once, because only a valid one can
           // revoke the session and its refresh cookie.
           for (let attempt = 0; attempt < 2; attempt += 1) {
+            // A shared refresh cookie can also switch customers during renew().
+            if (!key || changed()) return false;
+            const token = store.getAccessToken();
             const result = token ? await api.signOut(token) : 'refused';
-            if (result === 'unavailable') return false;
+            if (changed() || result === 'unavailable') return false;
             if (result === 'done') break;
             if (attempt === 1) return false;
             const renewed = await api.refresh();
-            if (renewed.kind === 'unavailable') return false;
+            if (changed() || renewed.kind === 'unavailable') return false;
             if (renewed.kind === 'ended') break;
             store.renew(renewed.session);
-            token = renewed.session.accessToken;
           }
           store.signOut();
           return true;

@@ -101,7 +101,7 @@ function SignOut({ signOut }: { signOut: () => Promise<boolean> }) {
       </button>
       {state === 'failed' && (
         <p role="alert">
-          We could not sign you out, so you are still signed in. Try again.
+          We could not confirm whether you signed out. Try again.
         </p>
       )}
     </>

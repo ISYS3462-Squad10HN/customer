@@ -502,18 +502,74 @@ test.each([
   },
 );
 
+const signOutButton = () =>
+  [...host.querySelectorAll<HTMLButtonElement>('main button')].find((item) =>
+    /Sign(ing)? out/.test(item.textContent ?? ''),
+  )!;
+
+const unconfirmed = 'We could not confirm whether you signed out. Try again.';
+
+test.each([429, 504, 'lost response'] as const)(
+  'CP-LOGIN-M03: sign-out with %s makes no claim about the server session',
+  async (failure) => {
+    await signInFrom('/sign-in');
+    const key = portalSession.getSessionKey();
+    const control = signOutButton();
+    control.focus();
+    send.mockClear();
+    if (failure === 'lost response')
+      send.mockRejectedValueOnce(new TypeError('offline'));
+    else send.mockResolvedValueOnce(new Response(null, { status: failure }));
+    await act(async () => control.click());
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(unconfirmed);
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute('aria-disabled')).toBe('false');
+    expect(location.pathname).toBe('/account');
+    expect(portalSession.getSessionKey()).toBe(key);
+    expect(sessionHint.exists()).toBe(true);
+    expect(send.mock.calls.map(([path, init]) => [path, init?.method])).toEqual(
+      [['/api/auth/sessions/current', 'DELETE']],
+    );
+  },
+);
+
+test.each([204, 504])(
+  'CP-LOGIN-M03: a late %i for the previous account leaves the new account alone',
+  async (status) => {
+    await signInFrom('/sign-in');
+    let finish!: (response: Response) => void;
+    send.mockClear();
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await act(async () => signOutButton().click());
+    expect(signOutButton().getAttribute('aria-disabled')).toBe('true');
+    await act(async () => portalSession.signIn(customer('b')));
+    const replacement = portalSession.getSessionKey();
+    await act(async () => finish(new Response(null, { status })));
+
+    expect(portalSession.getSessionKey()).toBe(replacement);
+    expect(portalSession.getCustomerId()).toBe('b');
+    expect(sessionHint.exists()).toBe(true);
+    expect(location.pathname).toBe('/account');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(signOutButton().getAttribute('aria-disabled')).toBe('false');
+    expect(
+      send.mock.calls.filter(([, init]) => init?.method === 'DELETE'),
+    ).toHaveLength(1);
+  },
+);
+
 test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', async () => {
   await signInFrom('/sign-in');
-  const button = () =>
-    [...host.querySelectorAll<HTMLButtonElement>('main button')].find((item) =>
-      /Sign(ing)? out/.test(item.textContent ?? ''),
-    )!;
-  button().focus();
-  await act(async () => button().click());
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    'you are still signed in',
-  );
-  expect(document.activeElement).toBe(button());
+  const button = signOutButton();
+  button.focus();
+  await act(async () => button.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(unconfirmed);
+  expect(document.activeElement).toBe(button);
 
   let answer!: (response: Response) => void;
   send.mockClear();
@@ -523,12 +579,15 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
         answer = resolve;
       }),
   );
-  await act(async () => button().click());
-  expect(button().getAttribute('aria-disabled')).toBe('true');
-  await act(async () => button().click());
+  await act(async () => button.click());
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => button.click());
   expect(send).toHaveBeenCalledTimes(1);
   await act(async () => answer(new Response(null, { status: 204 })));
 
+  expect(sessionHint.exists()).toBe(false);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(location.pathname).toBe('/');
   expect(portalSession.getSession()).toEqual({ status: 'signed-out' });
   expect(document.activeElement).toBe(

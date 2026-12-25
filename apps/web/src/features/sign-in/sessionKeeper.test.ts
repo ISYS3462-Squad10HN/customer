@@ -312,6 +312,104 @@ test('sign-out treats a session that is already over as done, and an unknown sta
   expect(store.getSession()).toEqual({ status: 'signed-out' });
 });
 
+// Synthetic gateway failures. These exercise the existing sign-out guarantee
+// without choosing a public error representation or a retry policy.
+test.each([
+  [429, 'revocation'],
+  [504, 'revocation'],
+  [429, 'refresh'],
+  [504, 'refresh'],
+] as const)(
+  'CP-LOGIN-M03: HTTP %i during %s cannot confirm sign-out',
+  async (status, operation) => {
+    const expired = operation === 'refresh';
+    const { store, expire } = setup();
+    store.signIn(customer('current'));
+    if (expired) expire();
+    const send = vi.fn<typeof fetch>(
+      async () =>
+        new Response(null, {
+          status,
+          headers: status === 429 ? { 'Retry-After': '17' } : {},
+        }),
+    );
+    const keeper = createSessionKeeper(
+      store,
+      createSessionApi(send),
+      sessionHint,
+      queue(),
+    );
+
+    await expect(keeper.signOut()).resolves.toBe(false);
+    expect(send.mock.calls.map(([path]) => path)).toEqual([
+      expired ? '/api/auth/tokens/refresh' : '/api/auth/sessions/current',
+    ]);
+    expect(store.getSession().status).toBe('signed-in');
+    expect(sessionHint.exists()).toBe(true);
+  },
+);
+
+test('sign-out cannot refresh a shared cookie without a current session', async () => {
+  const { api, keeper } = setup();
+  await expect(keeper.signOut()).resolves.toBe(false);
+  expect(api.refresh).not.toHaveBeenCalled();
+  expect(api.signOut).not.toHaveBeenCalled();
+});
+
+test('a queued sign-out cannot start against a replacement session', async () => {
+  const { store, api, keeper } = setup();
+  store.signIn(customer('old'));
+  const leaving = keeper.signOut();
+  // Even the same customer signing in again starts a different session.
+  store.signIn(customer('new'));
+  await expect(leaving).resolves.toBe(false);
+  expect(api.signOut).not.toHaveBeenCalled();
+  expect(api.refresh).not.toHaveBeenCalled();
+  expect(store.getAccessToken()).toBe('new');
+});
+
+test('a refusal for a previous account cannot trigger a refresh for its replacement', async () => {
+  const { store, api, keeper } = setup();
+  store.signIn(customer('old', 'a'));
+  api.signOut.mockImplementationOnce(async () => {
+    store.signIn(customer('new', 'b'));
+    return 'refused';
+  });
+  await expect(keeper.signOut()).resolves.toBe(false);
+  expect(api.refresh).not.toHaveBeenCalled();
+  expect(api.signOut).toHaveBeenCalledTimes(1);
+  expect(store.getCustomerId()).toBe('b');
+});
+
+test.each([refreshed('late', 'a'), { kind: 'ended' } as const])(
+  'sign-out discards a late $kind result after an account switch',
+  async (result) => {
+    const { store, api, keeper, expire } = setup();
+    store.signIn(customer('old', 'a'));
+    expire();
+    api.refresh.mockImplementationOnce(async () => {
+      store.signIn(customer('new', 'b'));
+      return result;
+    });
+    await expect(keeper.signOut()).resolves.toBe(false);
+    expect(api.signOut).not.toHaveBeenCalled();
+    expect(store.getCustomerId()).toBe('b');
+    expect(store.getAccessToken()).toBe('new');
+    expect(sessionHint.exists()).toBe(true);
+  },
+);
+
+test('sign-out cannot revoke a different customer returned by the shared refresh cookie', async () => {
+  const { store, api, keeper, expire } = setup();
+  store.signIn(customer('old', 'a'));
+  expire();
+  api.refresh.mockResolvedValueOnce(refreshed('other', 'b'));
+  await expect(keeper.signOut()).resolves.toBe(false);
+  expect(api.signOut).not.toHaveBeenCalled();
+  expect(store.getCustomerId()).toBe('b');
+  expect(sessionHint.exists()).toBe(true);
+});
+
 test('a refresh that waited for a sign-out does nothing', async () => {
   const { store, api, keeper } = setup();
   store.signIn(customer('old'));
