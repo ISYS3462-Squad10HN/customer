@@ -93,7 +93,16 @@ public final class SignInPorts {
   }
 
   /** Identity carried by an access token (CP-LOGIN-M01). */
-  public record SessionIdentity(UUID customerId, String role, String email) {}
+  /**
+   * Who a session belongs to. {@code provider} is set only for an SSO account, so the access token
+   * can carry the provider-derived identity (#20).
+   */
+  public record SessionIdentity(
+      UUID customerId, String role, String email, SsoPorts.ProviderIdentity provider) {
+    public SessionIdentity(UUID customerId, String role, String email) {
+      this(customerId, role, email, null);
+    }
+  }
 
   public record IssuedToken(String value, Duration lifetime) {
     @Override

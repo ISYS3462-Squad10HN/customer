@@ -87,22 +87,17 @@ public final class RegistrationPolicy {
     if (!isEmail(email)) {
       issues.add(EMAIL_ISSUE);
     }
-    if (form.dialCode() == null || !DIAL_CODE.matcher(form.dialCode()).matches()) {
-      issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
-    }
-    if (form.phoneNumber() == null || !PHONE_NUMBER.matcher(form.phoneNumber()).matches()) {
-      issues.add(new FieldIssue("phone.number", "Use 1 to 12 digits after the dialing code"));
-    }
     String country = form.countryOfResidence();
-    if (country == null || !COUNTRY.matcher(country).matches() || !COUNTRIES.contains(country)) {
-      issues.add(new FieldIssue("countryOfResidence", "Select a country from the list"));
-    }
-    LocalDate birthday = birthday(form.birthday(), latestToday, issues);
     String passport = form.passportNumber();
-    if (passport != null
-        && (passport.isBlank() || passport.codePointCount(0, passport.length()) > PASSPORT_MAX)) {
-      issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
-    }
+    LocalDate birthday =
+        profile(
+            form.dialCode(),
+            form.phoneNumber(),
+            country,
+            form.birthday(),
+            passport,
+            latestToday,
+            issues);
     issues.addAll(passwordIssues(form.password(), form.repeatPassword()));
     if (!issues.isEmpty()) {
       throw new Invalid(issues);
@@ -117,6 +112,84 @@ public final class RegistrationPolicy {
         birthday,
         passport,
         form.password());
+  }
+
+  /** The fields an SSO provider does not supply, checked by the same rules as registration. */
+  public record ValidSsoProfile(
+      String dialCode,
+      String phoneNumber,
+      String phoneKey,
+      String countryOfResidence,
+      LocalDate birthday,
+      String passportNumber) {
+
+    public ShardId shard() {
+      return ShardId.forResidence(countryOfResidence);
+    }
+
+    @Override
+    public String toString() {
+      return "ValidSsoProfile[country=" + countryOfResidence + "]";
+    }
+  }
+
+  /**
+   * Validates the fields an SSO registration adds (CP-REG-U02). The email comes from the provider,
+   * so the local email rule does not apply (CP-REG-U03), and there is no password.
+   */
+  public static ValidSsoProfile checkSso(
+      String dialCode,
+      String phoneNumber,
+      String countryOfResidence,
+      String birthday,
+      String passportNumber,
+      LocalDate latestToday) {
+    List<FieldIssue> issues = new ArrayList<>();
+    LocalDate date =
+        profile(
+            dialCode,
+            phoneNumber,
+            countryOfResidence,
+            birthday,
+            passportNumber,
+            latestToday,
+            issues);
+    if (!issues.isEmpty()) {
+      throw new Invalid(issues);
+    }
+    return new ValidSsoProfile(
+        dialCode,
+        phoneNumber,
+        phoneKey(dialCode, phoneNumber),
+        countryOfResidence,
+        date,
+        passportNumber);
+  }
+
+  /** Phone, residence, birthday and passport rules shared by local and SSO registration. */
+  private static LocalDate profile(
+      String dialCode,
+      String phoneNumber,
+      String country,
+      String birthday,
+      String passport,
+      LocalDate latestToday,
+      List<FieldIssue> issues) {
+    if (dialCode == null || !DIAL_CODE.matcher(dialCode).matches()) {
+      issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
+    }
+    if (phoneNumber == null || !PHONE_NUMBER.matcher(phoneNumber).matches()) {
+      issues.add(new FieldIssue("phone.number", "Use 1 to 12 digits after the dialing code"));
+    }
+    if (country == null || !COUNTRY.matcher(country).matches() || !COUNTRIES.contains(country)) {
+      issues.add(new FieldIssue("countryOfResidence", "Select a country from the list"));
+    }
+    LocalDate date = birthday(birthday, latestToday, issues);
+    if (passport != null
+        && (passport.isBlank() || passport.codePointCount(0, passport.length()) > PASSPORT_MAX)) {
+      issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
+    }
+    return date;
   }
 
   /** Problems with a new password (CP-REG-M01), for registration and password reset. */

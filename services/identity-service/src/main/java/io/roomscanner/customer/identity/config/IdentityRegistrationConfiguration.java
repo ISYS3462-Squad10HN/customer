@@ -12,6 +12,8 @@ import io.roomscanner.customer.identity.adapters.out.mail.UnconfiguredAccountMai
 import io.roomscanner.customer.identity.adapters.out.redis.RedisLoginAttempts;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRevokedIds;
 import io.roomscanner.customer.identity.adapters.out.redis.RedisRouteCache;
+import io.roomscanner.customer.identity.adapters.out.redis.RedisUsedAttempts;
+import io.roomscanner.customer.identity.adapters.out.sso.GoogleIdentityProvider;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.CircuitBreaker;
@@ -20,10 +22,14 @@ import io.roomscanner.customer.identity.application.LocalSignInService;
 import io.roomscanner.customer.identity.application.PasswordResetService;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountMail;
 import io.roomscanner.customer.identity.application.RegistrationPorts.AccountShard;
+import io.roomscanner.customer.identity.application.SessionPorts.SessionOpener;
 import io.roomscanner.customer.identity.application.SessionService;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
+import io.roomscanner.customer.identity.application.SsoPorts.IdentityProvider;
+import io.roomscanner.customer.identity.application.SsoService;
 import io.roomscanner.customer.identity.config.IdentityRegistrationProperties.Database;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
@@ -221,6 +227,62 @@ class IdentityRegistrationConfiguration {
         StringRedisTemplate redis) {
       return createPasswordResets(databases.directory, databases.shards, properties, redis);
     }
+  }
+
+  /**
+   * SSO registration and sign-in (#20). Needs sign-in, because an SSO account gets the same
+   * session. Without a configured provider every SSO operation answers 503.
+   */
+  @Configuration(proxyBeanMethods = false)
+  @ConditionalOnProperty(name = "roomscanner.identity.sso.enabled", havingValue = "true")
+  @EnableConfigurationProperties(IdentitySsoProperties.class)
+  static class Sso {
+    @Bean
+    SsoService ssoService(
+        IdentityDatabases databases,
+        IdentityRegistrationProperties properties,
+        IdentitySsoProperties sso,
+        StringRedisTemplate redis,
+        SessionService sessions) {
+      return createSso(databases.directory, databases.shards, properties, sso, redis, sessions);
+    }
+  }
+
+  static SsoService createSso(
+      DataSource directory,
+      Map<ShardId, DataSource> shardSources,
+      IdentityRegistrationProperties properties,
+      IdentitySsoProperties sso,
+      StringRedisTemplate redis,
+      SessionOpener sessions) {
+    var random = new SecureRandom();
+    List<IdentityProvider> providers = new ArrayList<>();
+    var google = sso.google();
+    if (google.configured()) {
+      providers.add(
+          new GoogleIdentityProvider(
+              new GoogleIdentityProvider.Settings(
+                  google.clientId(), google.clientSecret(), google.redirectUri()),
+              HttpClient.newBuilder()
+                  .connectTimeout(Duration.ofSeconds(5))
+                  .followRedirects(HttpClient.Redirect.NEVER)
+                  .build(),
+              Clock.systemUTC()));
+    }
+    Map<ShardId, JdbcAccountShard> shards = new EnumMap<>(ShardId.class);
+    shardSources.forEach((id, source) -> shards.put(id, shard(source)));
+    return new SsoService(
+        providers,
+        new JdbcAccountDirectory(JdbcClient.create(directory), transactions(directory)),
+        shards::get,
+        sessions,
+        new RedisUsedAttempts(redis),
+        sealer(properties, random),
+        random,
+        UUID::randomUUID,
+        Clock.systemUTC(),
+        new SsoService.Settings(
+            Duration.ofMinutes(10), Duration.ofMinutes(10), properties.staleReservation()));
   }
 
   static PasswordResetService createPasswordResets(
