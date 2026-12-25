@@ -89,7 +89,8 @@ public final class SessionController {
         .build();
   }
 
-  private static String refreshCookie(String value, Duration lifetime) {
+  /** Shared with the SSO controller, so both set the same refresh cookie. */
+  static String refreshCookie(String value, Duration lifetime) {
     return ResponseCookie.from(REFRESH_COOKIE, value)
         .secure(true)
         .httpOnly(true)
