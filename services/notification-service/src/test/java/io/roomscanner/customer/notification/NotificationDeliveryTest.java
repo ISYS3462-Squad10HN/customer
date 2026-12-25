@@ -215,6 +215,20 @@ class NotificationDeliveryTest {
   }
 
   @Test
+  void streamRequiresTheSameSessionAfterCursorLookup() {
+    var id = store.accept(booking(Kind.BOOKING_CONFIRMED)).orElseThrow();
+    for (UUID cursor : Arrays.asList(null, id, UUID.randomUUID())) {
+      for (UUID replacement : Arrays.asList(null, bob)) {
+        var user = new AtomicReference<>(alice);
+        var controller = new NotificationController(() -> () -> user.getAndSet(replacement), store);
+        assertThatThrownBy(() -> controller.stream(cursor))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("401");
+      }
+    }
+  }
+
+  @Test
   void streamReplaysOnlyOwnedHintsAndClosesWhenSessionChanges() throws Exception {
     var user = new AtomicReference<>(alice);
     var reader = new NotificationController(() -> user::get, store);

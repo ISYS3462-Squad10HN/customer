@@ -17,6 +17,8 @@ import './sign-in.css';
 import { passwordResetEnabled } from '../password-reset/availability';
 import { portalSession } from './session';
 import { acrossTabs } from './sessionKeeper';
+import { GoogleSignIn } from '../sso/GoogleSignIn';
+import { googleSignInEnabled } from '../sso/availability';
 import { createSignInApi } from './signInApi';
 import { createSignInFlow } from './signInFlow';
 import type { SignInFlow, SignInState } from './signInFlow';
@@ -113,12 +115,15 @@ export function SignInForm({
   onSubmit,
   defaultMethod = 'email',
   destination,
+  sso,
 }: {
   state: Exclude<SignInState, { status: 'signed-in' }>;
   onSubmit: (form: HTMLFormElement) => void;
   defaultMethod?: SignInMethod;
   /** Title of the page that asked for this sign-in. */
   destination?: string;
+  /** Continue with Google, when the build enables it. */
+  sso?: ReactNode;
 }) {
   const [method, setMethod] = useState<SignInMethod>(defaultMethod);
   const form = useRef<HTMLFormElement>(null);
@@ -218,6 +223,7 @@ export function SignInForm({
         </button>
         {submitting && <LoadingState label="Signing you in." rows={1} />}
       </form>
+      {sso}
       <AuthSwitch>
         New to RoomScanner?{' '}
         <PortalAnchor href="/register">Create an account</PortalAnchor>
@@ -232,9 +238,11 @@ export function SignInForm({
 export function SignInView({
   flow,
   destination,
+  sso,
 }: {
   flow: SignInFlow;
   destination?: string;
+  sso?: ReactNode;
 }) {
   const state = useSyncExternalStore(
     flow.subscribe,
@@ -260,6 +268,7 @@ export function SignInView({
       state={state}
       onSubmit={(form) => void flow.submit(readSignIn(new FormData(form)))}
       destination={destination}
+      sso={sso}
     />
   );
 }
@@ -273,5 +282,11 @@ export function SignInPage({ href = '/sign-in' }: { href?: string }) {
   // The card still shows this form while it turns to registration, so only a sign-in address counts.
   const [address, setAddress] = useState(href);
   if (href !== address && href.startsWith('/sign-in')) setAddress(href);
-  return <SignInView flow={flow} destination={signInDestination(address)} />;
+  return (
+    <SignInView
+      flow={flow}
+      destination={signInDestination(address)}
+      sso={googleSignInEnabled() ? <GoogleSignIn href={href} /> : undefined}
+    />
+  );
 }

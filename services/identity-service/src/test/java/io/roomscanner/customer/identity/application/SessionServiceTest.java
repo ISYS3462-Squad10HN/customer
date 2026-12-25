@@ -136,6 +136,18 @@ class SessionServiceTest {
   }
 
   @Test
+  void localSessionsWorkOnAShardWithoutTheSsoTable() {
+    stores.shardSql(ShardId.A).sql("DROP TABLE sso_identity").update();
+
+    var refreshed = sessions.refresh(open().refreshToken().value());
+
+    assertThat(accepted(refreshed)).isTrue();
+    sessions.signOut(refreshed.accessToken().value());
+    assertThat(accepted(refreshed)).isFalse();
+    assertThat(live()).isZero();
+  }
+
+  @Test
   void aRefreshReplacesTheTokenKeepsTheSessionAndItsEnd() {
     var first = open();
     assertThat(first.refreshToken().lifetime()).isEqualTo(REFRESH);
