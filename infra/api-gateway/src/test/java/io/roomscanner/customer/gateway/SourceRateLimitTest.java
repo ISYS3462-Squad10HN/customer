@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,12 +18,13 @@ import reactor.core.publisher.Mono;
 
 class SourceRateLimitTest {
   private static final String INGRESS = ", 10.0.0.2";
+  private static final List<String> PROXIES = List.of("10.0.0.0/8", "fc00::/7");
 
   /** Starts near the end of the range, because System.nanoTime may be any value and wrap. */
   private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - Duration.ofSeconds(5).toNanos());
 
   private final AtomicInteger forwarded = new AtomicInteger();
-  private final SourceRateLimit limit = new SourceRateLimit(3, 2, now::get);
+  private final SourceRateLimit limit = new SourceRateLimit(3, 2, PROXIES, now::get);
 
   @Test
   void acceptsTheLimitInAnySixtySecondsAndSaysWhenToTryAgain() {
@@ -63,14 +65,45 @@ class SourceRateLimitTest {
   }
 
   @Test
-  void usesTheConnectionWithoutAProxyAndOneKeyForWhatIsNoAddress() {
+  void usesTheConnectionWithoutAProxy() {
     for (int i = 0; i < 3; i++) assertThat(status(direct("127.0.0.1"))).isNull();
     assertThat(status(direct("127.0.0.1"))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
     assertThat(status(direct("127.0.0.2"))).isNull();
+    for (int i = 0; i < 3; i++) assertThat(status(direct(null))).isNull();
+    assertThat(status(direct(null))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+  }
 
+  @Test
+  void ignoresWhatAnUnknownPeerSaysAboutItsClient() {
+    for (int i = 0; i < 3; i++) {
+      assertThat(status(exchange("198.51.100.4", "203.0.113." + i + INGRESS))).isNull();
+    }
+    assertThat(status(exchange("198.51.100.4", "203.0.113.9" + INGRESS)))
+        .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    accepted("203.0.113.9");
+  }
+
+  @Test
+  void aCustomerWhoSkipsTheIngressCannotChooseAnAddress() {
+    // Only the web server is in front, so the last entry is the customer and the rest is forged.
+    for (int i = 0; i < 3; i++) {
+      assertThat(status(exchange("10.0.0.3", "192.0.2." + i + ", 203.0.113.7"))).isNull();
+    }
+    assertThat(status(exchange("10.0.0.3", "192.0.2.9, 203.0.113.7")))
+        .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    assertThat(status(exchange("10.0.0.3", "203.0.113.7"))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    assertThat(status(exchange("10.0.0.3", "203.0.113.8"))).isNull();
+  }
+
+  @Test
+  void countsTheProxyThatSentNoUsableAddress() {
     for (String text : new String[] {"unknown", "example.test", ""}) accepted(text);
     refused("another.test", 60);
-    assertThat(status(direct(null))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    // An address left of the unusable entry is not believed either.
+    refused("203.0.113.7, ", 60);
+    // The chain ends at the same proxy.
+    assertThat(status(exchange("10.0.0.3", "10.0.0.2"))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    accepted("203.0.113.7");
   }
 
   @Test
@@ -123,9 +156,11 @@ class SourceRateLimitTest {
 
   @Test
   void refusesASettingThatWouldBlockEveryoneOrTrustTheBrowser() {
-    assertThatThrownBy(() -> new SourceRateLimit(0, 2, now::get))
+    assertThatThrownBy(() -> new SourceRateLimit(0, 2, PROXIES, now::get))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new SourceRateLimit(10, 0, now::get))
+    assertThatThrownBy(() -> new SourceRateLimit(10, 0, PROXIES, now::get))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SourceRateLimit(10, 2, List.of("anywhere"), now::get))
         .isInstanceOf(IllegalArgumentException.class);
   }
 

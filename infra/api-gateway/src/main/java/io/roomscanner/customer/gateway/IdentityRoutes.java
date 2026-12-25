@@ -6,6 +6,7 @@ import static org.springframework.cloud.gateway.support.RouteMetadataUtils.RESPO
 import java.io.IOException;
 import java.net.ConnectException;
 import java.time.Duration;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -37,8 +38,10 @@ class IdentityRoutes {
       RouteLocatorBuilder routes,
       @Value("${roomscanner.gateway.auth.requests-per-minute}") int requestsPerMinute,
       @Value("${roomscanner.gateway.trusted-proxies}") int trustedProxies,
+      @Value("${roomscanner.gateway.trusted-peers}") List<String> trustedPeers,
       @Value("${roomscanner.gateway.auth.response-timeout}") Duration responseTimeout) {
-    var limit = new SourceRateLimit(requestsPerMinute, trustedProxies, System::nanoTime);
+    var limit =
+        new SourceRateLimit(requestsPerMinute, trustedProxies, trustedPeers, System::nanoTime);
     int timeout = Math.toIntExact(responseTimeout.toMillis());
     return routes
         .routes()

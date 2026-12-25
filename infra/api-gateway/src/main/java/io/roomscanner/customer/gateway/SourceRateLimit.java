@@ -1,11 +1,15 @@
 package io.roomscanner.customer.gateway;
 
+import io.netty.handler.ipfilter.IpFilterRuleType;
+import io.netty.handler.ipfilter.IpSubnetFilterRule;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.function.LongSupplier;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -31,16 +35,25 @@ final class SourceRateLimit implements GatewayFilter {
 
   private final int limit;
   private final int trustedProxies;
+  private final List<IpSubnetFilterRule> trustedPeers;
   private final LongSupplier nanoTime;
   // Ordered by last acceptance, not last access. A refusal must never postpone expiry.
   private final LinkedHashMap<String, ArrayDeque<Long>> accepted = new LinkedHashMap<>();
 
-  SourceRateLimit(int limit, int trustedProxies, LongSupplier nanoTime) {
+  /**
+   * @param trustedProxies the most forwarded addresses to go back through
+   * @param trustedPeers the networks the proxies are in; only they are believed about a client
+   */
+  SourceRateLimit(int limit, int trustedProxies, List<String> trustedPeers, LongSupplier nanoTime) {
     if (limit < 1 || trustedProxies < 1) {
       throw new IllegalArgumentException("The request limit and trusted proxies start at 1");
     }
     this.limit = limit;
     this.trustedProxies = trustedProxies;
+    this.trustedPeers =
+        trustedPeers.stream()
+            .map(network -> new IpSubnetFilterRule(network.strip(), IpFilterRuleType.ACCEPT))
+            .toList();
     this.nanoTime = nanoTime;
   }
 
@@ -85,35 +98,51 @@ final class SourceRateLimit implements GatewayFilter {
   }
 
   /**
-   * The customer's address as the ingress saw it. Every proxy appends its peer to {@code
-   * X-Forwarded-For}, so the entry is counted from the right. Anything further left was sent by the
-   * browser, which could otherwise pick a new key for each request.
+   * The customer's address as the last known proxy saw it. Every proxy appends its peer to {@code
+   * X-Forwarded-For}, so this starts at the connection and goes left, but only past an address in a
+   * trusted network. An entry that is no address, or a chain that ends early, leaves the request
+   * with the proxy that sent it, so a browser cannot pick a new key for each request.
    */
   private String source(ServerHttpRequest request) {
-    var hops = new ArrayList<String>();
-    for (String line : request.getHeaders().getOrEmpty("X-Forwarded-For")) {
-      for (String hop : line.split(",")) {
-        hops.add(hop.strip());
-      }
-    }
-    if (!hops.isEmpty()) {
-      return network(hops.get(Math.max(0, hops.size() - trustedProxies)));
-    }
     var peer = request.getRemoteAddress();
-    return network(
-        peer == null || peer.getAddress() == null ? "" : peer.getAddress().getHostAddress());
-  }
-
-  /** One IPv6 customer usually holds a whole /64. Anything that is no address shares one key. */
-  private static String network(String address) {
-    if (address.isEmpty()) {
-      return "unknown"; // ofLiteral fails with an index error on an empty text.
-    }
-    try {
-      byte[] bytes = InetAddress.ofLiteral(address).getAddress();
-      return HexFormat.of().formatHex(bytes, 0, Math.min(bytes.length, IPV6_NETWORK_BYTES));
-    } catch (IllegalArgumentException notAnAddress) {
+    if (peer == null || peer.getAddress() == null) {
       return "unknown";
     }
+    var hops = new ArrayList<String>();
+    for (String line : request.getHeaders().getOrEmpty("X-Forwarded-For")) {
+      hops.addAll(List.of(line.split(",", -1)));
+    }
+    InetAddress source = peer.getAddress();
+    int last = Math.max(0, hops.size() - trustedProxies);
+    for (int i = hops.size() - 1; i >= last && isTrusted(source); i--) {
+      var before = address(hops.get(i).strip());
+      if (before == null) {
+        break;
+      }
+      source = before;
+    }
+    return network(source);
+  }
+
+  private boolean isTrusted(InetAddress address) {
+    var socket = new InetSocketAddress(address, 0);
+    return trustedPeers.stream().anyMatch(network -> network.matches(socket));
+  }
+
+  private static InetAddress address(String text) {
+    if (text.isEmpty()) {
+      return null; // ofLiteral fails with an index error on an empty text.
+    }
+    try {
+      return InetAddress.ofLiteral(text);
+    } catch (IllegalArgumentException notAnAddress) {
+      return null;
+    }
+  }
+
+  /** One IPv6 customer usually holds a whole /64. */
+  private static String network(InetAddress address) {
+    byte[] bytes = address.getAddress();
+    return HexFormat.of().formatHex(bytes, 0, Math.min(bytes.length, IPV6_NETWORK_BYTES));
   }
 }
