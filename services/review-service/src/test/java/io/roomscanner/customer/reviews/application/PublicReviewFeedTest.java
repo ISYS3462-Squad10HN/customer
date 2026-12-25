@@ -26,6 +26,7 @@ class PublicReviewFeedTest {
       new Cursor(DATE, UUID.fromString("f1111111-1111-4111-8111-111111111111"));
   private static final Cursor SECOND =
       new Cursor(DATE, UUID.fromString("01111111-1111-4111-8111-111111111111"));
+  private static final UUID TOKEN = UUID.fromString("a1111111-1111-4111-8111-111111111111");
 
   @Test
   void mergesBoundedPagesInDatabaseOrderAndUsesOpaqueProviderBoundCursor() {
@@ -36,15 +37,15 @@ class PublicReviewFeedTest {
         .thenReturn(List.of(row(SECOND, "Earlier tie")));
     when(right.publicReviewRows(PROVIDER.toString(), null, 2))
         .thenReturn(List.of(row(FIRST, "Tiếng Việt — 서울")));
-    when(cursor.issue(PROVIDER, FIRST)).thenReturn("opaque-token");
-    when(cursor.resolve(PROVIDER, "opaque-token")).thenReturn(Optional.of(FIRST));
+    when(cursor.issue(PROVIDER, FIRST)).thenReturn(TOKEN);
+    when(cursor.resolve(PROVIDER, TOKEN.toString())).thenReturn(Optional.of(FIRST));
     when(left.publicReviewRows(PROVIDER.toString(), FIRST, 2))
         .thenReturn(List.of(row(SECOND, "Edited without moving")));
     var feed = new PublicReviewFeed(Map.of(PROVIDER, List.of(shard(left), shard(right))), cursor);
 
     var page = feed.read(PROVIDER, null, 1);
     assertEquals(Status.OK, page.status());
-    assertEquals("opaque-token", page.nextCursor());
+    assertEquals(TOKEN.toString(), page.nextCursor());
     assertEquals("Tiếng Việt — 서울", page.items().getFirst().comment());
     assertEquals("Anonymous", page.items().getFirst().alias());
     assertEquals(Map.of("room", 5), page.items().getFirst().subratings());
@@ -56,7 +57,7 @@ class PublicReviewFeedTest {
     assertEquals("Edited without moving", next.items().getFirst().comment());
     assertNull(next.nextCursor());
     assertEquals(Status.FORBIDDEN, feed.read(OTHER, page.nextCursor(), 1).status());
-    verify(cursor, never()).resolve(OTHER, "opaque-token");
+    verify(cursor, never()).resolve(OTHER, TOKEN.toString());
   }
 
   @Test

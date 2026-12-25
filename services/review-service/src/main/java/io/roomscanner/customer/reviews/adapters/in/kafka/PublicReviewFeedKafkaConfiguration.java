@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,6 +24,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 @EnableKafka
 @ConditionalOnProperty(name = "reviews.public-feed.kafka.enabled", havingValue = "true")
 public class PublicReviewFeedKafkaConfiguration {
+  private static final int RECORD_OVERHEAD_BYTES = 1024;
+
   /** Supplied by the enrollment integration for the authenticated Provider principal. */
   public record ProviderGrants(Map<UUID, List<ReviewShardRepository>> routes) {}
 
@@ -46,6 +49,16 @@ public class PublicReviewFeedKafkaConfiguration {
       @Value("${reviews.public-feed.kafka.max-reply-bytes}") int maxReplyBytes,
       @Qualifier("publicReviewFeedProducerFactory")
           DefaultKafkaProducerFactory<String, byte[]> producerFactory) {
+    String requestLimit = ProducerConfig.MAX_REQUEST_SIZE_CONFIG;
+    Object producerMax =
+        producerFactory
+            .getConfigurationProperties()
+            .getOrDefault(
+                requestLimit, ProducerConfig.configDef().defaultValues().get(requestLimit));
+    if ((long) maxReplyBytes + RECORD_OVERHEAD_BYTES > Integer.parseInt(producerMax.toString())) {
+      throw new IllegalArgumentException(
+          "Public reply limit leaves insufficient Kafka framing space");
+    }
     var feed =
         new PublicReviewFeed(
             grants.routes(), new RedisPublicReviewCursors(redis, Duration.parse(cursorTtl)));

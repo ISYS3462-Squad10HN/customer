@@ -1,11 +1,13 @@
 package io.roomscanner.customer.reviews.adapters.in.kafka;
 
 import io.roomscanner.customer.reviews.application.PublicReviewFeed;
+import io.roomscanner.customer.reviews.application.PublicReviewFeed.Item;
 import io.roomscanner.customer.reviews.application.PublicReviewFeed.Status;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,13 +15,18 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Headers;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.json.JsonWriteFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Candidate receiver for the agreed local feed. Registration requires an authorized route map. */
 public final class PublicReviewFeedKafkaAdapter {
   public static final String REQUEST_TOPIC = "rs.pp.cp.public-reviews.request";
   public static final String REPLY_TOPIC = "rs.cp.pp.public-reviews.reply";
+  // API #33's full UTF-8 write cap plus room for the public fields, labels and cursor.
+  static final int MIN_REPLY_BYTES = (256 + 8) * 1024;
+  private static final String SIZING_CURSOR = new UUID(0, 0).toString();
   private static final String UUID_FORMAT = "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
   private final PublicReviewFeed feed;
   private final int maxReplyBytes;
@@ -27,11 +34,17 @@ public final class PublicReviewFeedKafkaAdapter {
       JsonMapper.builder()
           .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
+          .disable(JsonWriteFeature.ESCAPE_NON_ASCII, JsonWriteFeature.ESCAPE_FORWARD_SLASHES)
           .build();
+  private final int finalPageBytes = json.writeValueAsBytes(successPage(null)).length;
+  private final int continuingPageBytes = json.writeValueAsBytes(successPage(SIZING_CURSOR)).length;
 
   public PublicReviewFeedKafkaAdapter(PublicReviewFeed feed, int maxReplyBytes) {
     this.feed = Objects.requireNonNull(feed);
-    if (maxReplyBytes < 64) throw new IllegalArgumentException("Public reply limit is too small");
+    if (maxReplyBytes < MIN_REPLY_BYTES) {
+      throw new IllegalArgumentException("Public reply limit must be at least " + MIN_REPLY_BYTES);
+    }
     this.maxReplyBytes = maxReplyBytes;
   }
 
@@ -46,34 +59,15 @@ public final class PublicReviewFeedKafkaAdapter {
       // The agreed reply union has no malformed-envelope status. Never route an invalid reply.
       return Optional.empty();
     }
-    var result = feed.read(request.provider(), request.cursor(), request.limit());
-    var value = json.createObjectNode().put("status", result.status().name());
+    var result =
+        feed.read(request.provider(), request.cursor(), request.limit(), this::fittingPrefix);
+    ObjectNode value;
     if (result.status() == Status.OK) {
-      var items = value.putArray("items");
-      for (var entry : result.items()) {
-        var item =
-            items
-                .addObject()
-                .put("alias", entry.alias())
-                .put("overall", entry.overall())
-                .put("createdAt", entry.createdAt());
-        if (entry.comment() != null) item.put("comment", entry.comment());
-        if (!entry.subratings().isEmpty()) {
-          var scores = item.putObject("subratings");
-          entry.subratings().forEach((category, score) -> scores.put(category, score.intValue()));
-        }
-        var presets = item.putArray("presetFeedback");
-        entry
-            .presetFeedback()
-            .forEach(
-                preset ->
-                    presets
-                        .addObject()
-                        .put("subcategory", preset.subcategory())
-                        .put("label", preset.label()));
-      }
-      if (result.nextCursor() == null) value.putNull("nextCursor");
-      else value.put("nextCursor", result.nextCursor());
+      value = successPage(result.nextCursor());
+      var items = value.get("items").asArray();
+      result.items().forEach(entry -> items.add(publicItem(entry)));
+    } else {
+      value = json.createObjectNode().put("status", result.status().name());
     }
     byte[] body = json.writeValueAsBytes(value);
     if (body.length > maxReplyBytes) {
@@ -83,6 +77,50 @@ public final class PublicReviewFeedKafkaAdapter {
     var reply = new ProducerRecord<>(REPLY_TOPIC, record.key(), body);
     reply.headers().add("correlationId", request.correlation().getBytes(StandardCharsets.UTF_8));
     return Optional.of(reply);
+  }
+
+  private int fittingPrefix(List<Item> candidates, boolean moreRows) {
+    int fitting = 0;
+    long itemBytes = 0;
+    for (int index = 0; index < candidates.size(); index++) {
+      if (index > 0) itemBytes++; // JSON comma between items.
+      itemBytes += json.writeValueAsBytes(publicItem(candidates.get(index))).length;
+      boolean needsCursor = moreRows || index + 1 < candidates.size();
+      int pageBytes = needsCursor ? continuingPageBytes : finalPageBytes;
+      if (itemBytes + pageBytes <= maxReplyBytes) fitting = index + 1;
+    }
+    return fitting;
+  }
+
+  private ObjectNode successPage(String cursor) {
+    var value = json.createObjectNode().put("status", Status.OK.name());
+    value.putArray("items");
+    if (cursor == null) value.putNull("nextCursor");
+    else value.put("nextCursor", cursor);
+    return value;
+  }
+
+  private ObjectNode publicItem(Item entry) {
+    var item =
+        json.createObjectNode()
+            .put("alias", entry.alias())
+            .put("overall", entry.overall())
+            .put("createdAt", entry.createdAt());
+    if (entry.comment() != null) item.put("comment", entry.comment());
+    if (!entry.subratings().isEmpty()) {
+      var scores = item.putObject("subratings");
+      entry.subratings().forEach((category, score) -> scores.put(category, score.intValue()));
+    }
+    var presets = item.putArray("presetFeedback");
+    entry
+        .presetFeedback()
+        .forEach(
+            preset ->
+                presets
+                    .addObject()
+                    .put("subcategory", preset.subcategory())
+                    .put("label", preset.label()));
+    return item;
   }
 
   private Request request(ConsumerRecord<String, byte[]> record) throws Exception {

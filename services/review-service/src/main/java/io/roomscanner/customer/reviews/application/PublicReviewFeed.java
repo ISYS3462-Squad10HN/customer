@@ -44,7 +44,13 @@ public final class PublicReviewFeed {
   public interface Cursors {
     Optional<Cursor> resolve(UUID provider, String token);
 
-    String issue(UUID provider, Cursor position);
+    UUID issue(UUID provider, Cursor position);
+  }
+
+  /** Chooses how many leading items fit, accounting for any continuation. */
+  @FunctionalInterface
+  public interface PageBudget {
+    int prefixLength(List<Item> candidates, boolean moreRows);
   }
 
   public enum Status {
@@ -67,6 +73,10 @@ public final class PublicReviewFeed {
   public record Result(Status status, List<Item> items, String nextCursor) {}
 
   public Result read(UUID provider, String token, int limit) {
+    return read(provider, token, limit, (candidates, moreRows) -> candidates.size());
+  }
+
+  public Result read(UUID provider, String token, int limit, PageBudget budget) {
     if (limit < 1 || limit > MAX_LIMIT)
       throw new IllegalArgumentException("Invalid public page limit");
     var shards = authorizedRoutes.get(provider);
@@ -79,14 +89,19 @@ public final class PublicReviewFeed {
         if (position.isEmpty()) return refusal(Status.INVALID_CURSOR);
         after = position.get();
       }
-      return page(provider, shards, after, limit);
+      return page(provider, shards, after, limit, budget);
     } catch (RuntimeException unavailable) {
       // A partial page could later hide rows behind its cursor. Retry the original request.
       return refusal(Status.UNAVAILABLE);
     }
   }
 
-  private Result page(UUID provider, List<ReviewShardRepository> shards, Cursor after, int limit) {
+  private Result page(
+      UUID provider,
+      List<ReviewShardRepository> shards,
+      Cursor after,
+      int limit,
+      PageBudget budget) {
     var rows = new ArrayList<PublicReviewRow>();
     var identities = new HashSet<UUID>();
     for (var shard : shards) {
@@ -105,10 +120,16 @@ public final class PublicReviewFeed {
     }
     requireActive();
     rows.sort(Comparator.comparing(PublicReviewRow::position, POSITION.reversed()));
-    var items = rows.stream().limit(limit).map(PublicReviewFeed::publicItem).toList();
+    if (rows.isEmpty()) return new Result(Status.OK, List.of(), null);
+    var candidates = rows.stream().limit(limit).map(PublicReviewFeed::publicItem).toList();
+    int count = budget.prefixLength(candidates, rows.size() > candidates.size());
+    if (count <= 0 || count > candidates.size()) return refusal(Status.UNAVAILABLE);
+    requireActive();
     String next =
-        rows.size() > limit ? cursors.issue(provider, rows.get(limit - 1).position()) : null;
-    return new Result(Status.OK, items, next);
+        rows.size() > count
+            ? cursors.issue(provider, rows.get(count - 1).position()).toString()
+            : null;
+    return new Result(Status.OK, candidates.subList(0, count), next);
   }
 
   private static void requireActive() {

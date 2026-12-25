@@ -25,7 +25,7 @@ class RedisPublicReviewCursorsTest {
     var ttl = Duration.ofMinutes(5);
     when(values.setIfAbsent(anyString(), anyString(), eq(ttl))).thenReturn(true);
 
-    String token = new RedisPublicReviewCursors(redis, ttl).issue(provider, row);
+    String token = new RedisPublicReviewCursors(redis, ttl).issue(provider, row).toString();
     assertNotEquals(provider.toString(), token);
     assertNotEquals(row.reviewId().toString(), token);
     var key = ArgumentCaptor.forClass(String.class);

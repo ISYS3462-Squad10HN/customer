@@ -33,11 +33,11 @@ public final class RedisPublicReviewCursors implements PublicReviewFeed.Cursors 
   }
 
   @Override
-  public String issue(UUID provider, Cursor position) {
-    String token = UUID.randomUUID().toString();
+  public UUID issue(UUID provider, Cursor position) {
+    UUID token = UUID.randomUUID();
     String value = position.createdAt() + "/" + position.reviewId();
     if (!Boolean.TRUE.equals(
-        redis.opsForValue().setIfAbsent(key(provider, token), value, retention))) {
+        redis.opsForValue().setIfAbsent(key(provider, token.toString()), value, retention))) {
       throw new IllegalStateException("Could not store public cursor");
     }
     return token;

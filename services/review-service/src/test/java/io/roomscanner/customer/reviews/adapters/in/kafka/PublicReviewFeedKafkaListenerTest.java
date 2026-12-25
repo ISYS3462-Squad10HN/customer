@@ -87,7 +87,8 @@ class PublicReviewFeedKafkaListenerTest {
             "reviews.public-feed.kafka.enabled=true",
             "reviews.public-feed.kafka.group-id=synthetic-public-reviews",
             "reviews.public-feed.kafka.cursor-ttl=PT1M",
-            "reviews.public-feed.kafka.max-reply-bytes=1024")
+            "reviews.public-feed.kafka.max-reply-bytes="
+                + PublicReviewFeedKafkaAdapter.MIN_REPLY_BYTES)
         .run(
             failed -> {
               assertNotNull(failed.getStartupFailure());
@@ -127,7 +128,8 @@ class PublicReviewFeedKafkaListenerTest {
             "reviews.public-feed.kafka.enabled=true",
             "reviews.public-feed.kafka.group-id=fixture-public-reviews",
             "reviews.public-feed.kafka.cursor-ttl=PT1M",
-            "reviews.public-feed.kafka.max-reply-bytes=1024")
+            "reviews.public-feed.kafka.max-reply-bytes="
+                + PublicReviewFeedKafkaAdapter.MIN_REPLY_BYTES)
         .run(
             context -> {
               if (context.getStartupFailure() != null) {
@@ -147,6 +149,24 @@ class PublicReviewFeedKafkaListenerTest {
               assertEquals("fixture-public-reviews", feed.getGroupId());
               assertEquals("fixture-statistics", statistics.getGroupId());
             });
+  }
+
+  @Test
+  void cannotEnableAReplyBudgetWithoutProducerFramingHeadroom() {
+    var properties = secureProperties();
+    properties.getProperties().put("max.request.size", "1048576");
+    var config = new PublicReviewFeedKafkaConfiguration();
+    var producer = config.publicReviewFeedProducerFactory(properties);
+    var grants = new ProviderGrants(Map.of());
+    var redis = mock(StringRedisTemplate.class);
+    try {
+      assertNotNull(config.publicReviewFeedKafkaListener(grants, redis, "PT1M", 1047552, producer));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> config.publicReviewFeedKafkaListener(grants, redis, "PT1M", 1047553, producer));
+    } finally {
+      producer.destroy();
+    }
   }
 
   private KafkaProperties secureProperties() {
