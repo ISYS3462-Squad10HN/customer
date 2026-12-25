@@ -8,8 +8,11 @@ import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.CustomerProfileService;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
 import io.roomscanner.customer.identity.application.ProfileFailure;
+import io.roomscanner.customer.identity.application.ProfilePorts.OpenChange;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
+import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.SignInPorts.Route;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
@@ -38,9 +41,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -84,6 +89,67 @@ class PostgresProfileTest {
           source.close();
           admin.sql("DROP SCHEMA IF EXISTS " + schema + " CASCADE").update();
         });
+  }
+
+  @Test
+  void directoryV2PreservesExistingRoutesAndReservationsAndSupportsPhoneRecovery() {
+    // The usual fixture has already applied V2. Start a separate directory with V1 alone.
+    var source = schema("upgrade_" + UUID.randomUUID().toString().replace("-", ""));
+    new ResourceDatabasePopulator(new ClassPathResource("db/directory/V1__account_directory.sql"))
+        .execute(source);
+    var sql = JdbcClient.create(source);
+    var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+    var directory = new JdbcAccountDirectory(sql, transactions);
+    UUID existing = UUID.randomUUID();
+    UUID pending = UUID.randomUUID();
+    assertThat(directory.reserve(existing, ShardId.A, "first@example.com", "+84100", NOW))
+        .isEmpty();
+    directory.commit(existing);
+    assertThat(
+            directory.reserve(
+                pending,
+                ShardId.B,
+                Map.of(
+                    Identifier.EMAIL, "second@example.com",
+                    Identifier.PHONE, "+84200",
+                    Identifier.SSO, "synthetic-subject"),
+                NOW))
+        .isEmpty();
+    assertThat(sql.sql("SELECT to_regclass('phone_change') IS NULL").query(Boolean.class).single())
+        .isTrue();
+    var routes = sql.sql("SELECT * FROM account_route ORDER BY customer_id");
+    var identifiers =
+        sql.sql("SELECT * FROM login_identifier ORDER BY identifier_type, normalized_value");
+    var reservations = sql.sql("SELECT * FROM registration_reservation");
+    var originalRoutes = routes.query().listOfRows();
+    var originalIdentifiers = identifiers.query().listOfRows();
+    var originalReservations = reservations.query().listOfRows();
+
+    new ResourceDatabasePopulator(new ClassPathResource("db/directory/V2__phone_change.sql"))
+        .execute(source);
+
+    assertThat(routes.query().listOfRows()).hasSize(2).isEqualTo(originalRoutes);
+    assertThat(identifiers.query().listOfRows()).hasSize(5).isEqualTo(originalIdentifiers);
+    assertThat(reservations.query().listOfRows()).hasSize(1).isEqualTo(originalReservations);
+    assertThat(sql.sql("SELECT COUNT(*) FROM phone_change").query(Integer.class).single()).isZero();
+    assertThat(
+            sql.sql("SELECT to_regclass('phone_change_started') IS NOT NULL")
+                .query(Boolean.class)
+                .single())
+        .isTrue();
+
+    // A V1 reservation still owns its number. Releasing it makes the number available to V2.
+    var claims = new JdbcPhoneClaims(sql, transactions);
+    UUID change = UUID.randomUUID();
+    assertThat(claims.claim(existing, "+84200", change, NOW)).isFalse();
+    assertThat(directory.release(pending)).isTrue();
+    assertThat(claims.claim(existing, "+84200", change, NOW)).isTrue();
+    assertThat(claims.unfinished(ShardId.A, NOW, 50))
+        .containsExactly(new OpenChange(existing, change));
+    claims.finish(existing, change, "+84100");
+    assertThat(claims.unfinished(ShardId.A, NOW, 50)).isEmpty();
+    assertThat(directory.find(Identifier.PHONE, "+84100")).contains(new Route(existing, ShardId.A));
+    assertThat(directory.find(Identifier.PHONE, "+84200")).isEmpty();
   }
 
   @Test
