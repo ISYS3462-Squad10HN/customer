@@ -90,6 +90,7 @@ class NotificationPostgresTest {
   @TestConfiguration(proxyBeanMethods = false)
   static class Fixtures {
     static final UUID recoveryUser = UUID.randomUUID();
+    static final UUID reconnectUser = UUID.randomUUID();
     static final Map<UUID, UUID> current = new ConcurrentHashMap<>();
     static volatile boolean unavailable;
 
@@ -139,6 +140,7 @@ class NotificationPostgresTest {
               case "Bearer test-seoul" -> SEOUL_USER;
               case "Bearer test-live" -> LIVE;
               case "Bearer test-recovery" -> recoveryUser;
+              case "Bearer test-reconnect" -> reconnectUser;
               case "Bearer test-bob" -> BOB;
               case null, default -> null;
             };
@@ -507,6 +509,31 @@ class NotificationPostgresTest {
       assertThat(frame)
           .contains("event:notification", cancelled.toString(), "BOOKING_CANCELLED")
           .doesNotContain(ALICE.toString(), booking.toString(), id.toString());
+    }
+  }
+
+  @Test
+  @Timeout(30)
+  void foreignAndUnknownStreamCursorsRecoverOnlyTheSignedInInbox() throws Exception {
+    var foreign = store.accept(cancellation(UUID.randomUUID())).orElseThrow();
+    var own = store.accept(cancellation(Fixtures.reconnectUser)).orElseThrow();
+    var string = HttpResponse.BodyHandlers.ofString();
+    for (var cursor : List.of(foreign, UUID.randomUUID())) {
+      var rejected =
+          client.send(
+              request("/stream")
+                  .header("Authorization", "Bearer test-reconnect")
+                  .header("Last-Event-ID", cursor.toString())
+                  .build(),
+              string);
+      assertThat(rejected.statusCode()).isEqualTo(410);
+      assertThat(rejected.body()).doesNotContain(foreign.toString(), own.toString());
+      var snapshot =
+          client.send(request("").header("Authorization", "Bearer test-reconnect").build(), string);
+      assertThat(snapshot.statusCode()).isEqualTo(200);
+      assertThat(JsonMapper.builder().build().readValue(snapshot.body(), Page.class).items())
+          .extracting(Item::notificationId)
+          .containsExactly(own);
     }
   }
 
