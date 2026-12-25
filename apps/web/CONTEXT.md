@@ -41,3 +41,20 @@ first, with the confirmed tag and UTC publication date. Check the tagged changes
 the release record. Leave experimental and disabled features out. Future releases without
 a highlight still show the version and date. Follow the [component tag policy](../../scripts/release/CONTEXT.md).
 On the first rollout, compare the footer with the web tag, source revision and image receipt.
+
+#### Check the first served release under #380
+
+Use the published stable web tag, its source commit and the UTC published_at field from
+GitHub Releases. Use the real origin from the deployment receipt. Do not take expected
+values from the page being tested. With the same optional Playwright setup as
+[the Discovery rehearsal](../../verification/discovery-rehearsal.md), run from the repository root.
+
+```sh
+node verification/web-release.cjs "$ORIGIN" "$WEB_TAG" "$SOURCE_SHA" "$PUBLISHED_AT"
+```
+
+The read-only check opens /releases in fresh phone and desktop contexts. It checks the
+footer, latest record, UTC date, short revision, duplicates, record limit and page width.
+A preview bundle cannot pass as a tagged release. Separately compare the served image
+digest with the release receipt. Record both results with the exact workflow and tag
+under #380. A matching browser label alone cannot prove the deployment digest.
