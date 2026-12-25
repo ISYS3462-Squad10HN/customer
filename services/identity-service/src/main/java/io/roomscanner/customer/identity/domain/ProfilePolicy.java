@@ -80,23 +80,18 @@ public final class ProfilePolicy {
   public static ValidEdit check(Edit edit, LocalDate latestToday) {
     List<FieldIssue> issues = new ArrayList<>();
     Phone phone = edit.phone();
-    if (phone != null && !RegistrationPolicy.isDialCode(phone.dialCode())) {
-      issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
-    }
-    if (phone != null && !RegistrationPolicy.isPhoneNumber(phone.number())) {
-      issues.add(new FieldIssue("phone.number", "Use 1 to 12 digits after the dialing code"));
+    if (phone != null) {
+      RegistrationPolicy.phone(phone.dialCode(), phone.number(), issues);
     }
     String country = edit.countryOfResidence();
-    if (country != null && !RegistrationPolicy.isCountry(country)) {
-      issues.add(new FieldIssue("countryOfResidence", "Select a country from the list"));
+    if (country != null) {
+      RegistrationPolicy.country(country, issues);
     }
     LocalDate birthday =
         edit.birthday() == null
             ? null
             : RegistrationPolicy.birthday(edit.birthday(), latestToday, issues);
-    if (edit.passportNumber() != null && !RegistrationPolicy.isPassport(edit.passportNumber())) {
-      issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
-    }
+    RegistrationPolicy.passport(edit.passportNumber(), issues);
     if (!issues.isEmpty()) {
       throw new RegistrationPolicy.Invalid(issues);
     }

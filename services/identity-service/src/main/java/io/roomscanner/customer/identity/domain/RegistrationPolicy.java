@@ -175,21 +175,36 @@ public final class RegistrationPolicy {
       String passport,
       LocalDate latestToday,
       List<FieldIssue> issues) {
+    phone(dialCode, phoneNumber, issues);
+    country(country, issues);
+    LocalDate date = birthday(birthday, latestToday, issues);
+    passport(passport, issues);
+    return date;
+  }
+
+  // One rule per field, so that a profile edit checks only the fields it was sent (#102).
+
+  static void phone(String dialCode, String number, List<FieldIssue> issues) {
     if (dialCode == null || !DIAL_CODE.matcher(dialCode).matches()) {
       issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
     }
-    if (phoneNumber == null || !PHONE_NUMBER.matcher(phoneNumber).matches()) {
+    if (number == null || !PHONE_NUMBER.matcher(number).matches()) {
       issues.add(new FieldIssue("phone.number", "Use 1 to 12 digits after the dialing code"));
     }
+  }
+
+  static void country(String country, List<FieldIssue> issues) {
     if (country == null || !COUNTRY.matcher(country).matches() || !COUNTRIES.contains(country)) {
       issues.add(new FieldIssue("countryOfResidence", "Select a country from the list"));
     }
-    LocalDate date = birthday(birthday, latestToday, issues);
+  }
+
+  /** The passport number is optional, so null is fine. */
+  static void passport(String passport, List<FieldIssue> issues) {
     if (passport != null
         && (passport.isBlank() || passport.codePointCount(0, passport.length()) > PASSPORT_MAX)) {
       issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
     }
-    return date;
   }
 
   /** Problems with a new password (CP-REG-M01), for registration and password reset. */
@@ -221,24 +236,6 @@ public final class RegistrationPolicy {
         && number != null
         && DIAL_CODE.matcher(dialCode).matches()
         && PHONE_NUMBER.matcher(number).matches();
-  }
-
-  static boolean isDialCode(String dialCode) {
-    return dialCode != null && DIAL_CODE.matcher(dialCode).matches();
-  }
-
-  static boolean isPhoneNumber(String number) {
-    return number != null && PHONE_NUMBER.matcher(number).matches();
-  }
-
-  /** True for an ISO 3166-1 alpha-2 country code. */
-  static boolean isCountry(String country) {
-    return COUNTRIES.contains(country);
-  }
-
-  /** True if a passport number that was entered has the contract's shape. */
-  static boolean isPassport(String passport) {
-    return !passport.isBlank() && passport.codePointCount(0, passport.length()) <= PASSPORT_MAX;
   }
 
   /** Returns the uniqueness key of one email, or throws {@link Invalid}. */
