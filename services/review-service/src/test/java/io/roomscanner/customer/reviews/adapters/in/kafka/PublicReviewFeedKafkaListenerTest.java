@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import io.roomscanner.customer.reviews.adapters.in.kafka.PublicReviewFeedKafkaConfiguration.ProviderGrants;
-import java.time.Duration;
+import io.roomscanner.customer.reviews.application.ProviderRatingService;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -12,9 +12,14 @@ import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 
@@ -88,20 +93,60 @@ class PublicReviewFeedKafkaListenerTest {
               assertNotNull(failed.getStartupFailure());
               assertTrue(failed.getStartupFailure().getMessage().contains("ProviderGrants"));
             });
+  }
 
-    var configuration = new PublicReviewFeedKafkaConfiguration();
-    var producer = configuration.publicReviewFeedProducerFactory(secureProperties());
-    try {
-      assertNotNull(
-          configuration.publicReviewFeedKafkaListener(
-              new ProviderGrants(Map.of()),
-              mock(StringRedisTemplate.class),
-              Duration.ofMinutes(1),
-              1024,
-              producer));
-    } finally {
-      producer.destroy();
-    }
+  @Test
+  void enabledFeedAndStatisticsRegisterIndependentListeners() {
+    new ApplicationContextRunner()
+        .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
+        .withUserConfiguration(
+            PublicReviewFeedKafkaConfiguration.class, RatingKafkaConfiguration.class)
+        .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+        .withBean(ProviderRatingService.class, () -> mock(ProviderRatingService.class))
+        .withBean(ProviderGrants.class, () -> new ProviderGrants(Map.of()))
+        .withInitializer(
+            context ->
+                context
+                    .getBeanFactory()
+                    .addBeanPostProcessor(
+                        new BeanPostProcessor() {
+                          @Override
+                          public Object postProcessAfterInitialization(
+                              Object bean, String beanName) {
+                            if (bean
+                                instanceof ConcurrentKafkaListenerContainerFactory<?, ?> factory) {
+                              factory.setAutoStartup(false);
+                            }
+                            return bean;
+                          }
+                        }))
+        .withPropertyValues(
+            "spring.kafka.properties.security.protocol=SASL_SSL",
+            "reviews.ratings.kafka.enabled=true",
+            "reviews.ratings.kafka.group-id=fixture-statistics",
+            "reviews.public-feed.kafka.enabled=true",
+            "reviews.public-feed.kafka.group-id=fixture-public-reviews",
+            "reviews.public-feed.kafka.cursor-ttl=PT1M",
+            "reviews.public-feed.kafka.max-reply-bytes=1024")
+        .run(
+            context -> {
+              if (context.getStartupFailure() != null) {
+                fail("Enabled listener configuration failed", context.getStartupFailure());
+              }
+              var registry = context.getBean(KafkaListenerEndpointRegistry.class);
+              var feed = registry.getListenerContainer(PublicReviewFeedKafkaListener.LISTENER_ID);
+              var statistics = registry.getListenerContainer(RatingKafkaListener.LISTENER_ID);
+              assertNotNull(feed);
+              assertNotNull(statistics);
+              assertArrayEquals(
+                  new String[] {PublicReviewFeedKafkaAdapter.REQUEST_TOPIC},
+                  feed.getContainerProperties().getTopics());
+              assertArrayEquals(
+                  new String[] {RatingKafkaAdapter.REQUEST_TOPIC},
+                  statistics.getContainerProperties().getTopics());
+              assertEquals("fixture-public-reviews", feed.getGroupId());
+              assertEquals("fixture-statistics", statistics.getGroupId());
+            });
   }
 
   private KafkaProperties secureProperties() {

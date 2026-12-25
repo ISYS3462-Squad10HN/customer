@@ -42,12 +42,13 @@ public class PublicReviewFeedKafkaConfiguration {
   PublicReviewFeedKafkaListener publicReviewFeedKafkaListener(
       ProviderGrants grants,
       StringRedisTemplate redis,
-      @Value("${reviews.public-feed.kafka.cursor-ttl}") Duration cursorTtl,
+      @Value("${reviews.public-feed.kafka.cursor-ttl}") String cursorTtl,
       @Value("${reviews.public-feed.kafka.max-reply-bytes}") int maxReplyBytes,
       @Qualifier("publicReviewFeedProducerFactory")
           DefaultKafkaProducerFactory<String, byte[]> producerFactory) {
     var feed =
-        new PublicReviewFeed(grants.routes(), new RedisPublicReviewCursors(redis, cursorTtl));
+        new PublicReviewFeed(
+            grants.routes(), new RedisPublicReviewCursors(redis, Duration.parse(cursorTtl)));
     return new PublicReviewFeedKafkaListener(
         new PublicReviewFeedKafkaAdapter(feed, maxReplyBytes),
         new KafkaTemplate<>(producerFactory));

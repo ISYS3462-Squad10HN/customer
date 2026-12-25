@@ -56,7 +56,7 @@ public class RatingKafkaConfiguration {
     return factory;
   }
 
-  @Bean(destroyMethod = "destroy")
+  @Bean(destroyMethod = "destroy", defaultCandidate = false)
   DefaultKafkaProducerFactory<String, byte[]> ratingProducerFactory(KafkaProperties properties) {
     return producerFactory(properties);
   }
