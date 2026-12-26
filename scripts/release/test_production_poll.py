@@ -1,0 +1,622 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+from zipfile import ZipFile
+
+import production_poll
+from production_poll import HOSTS, ApplyFailed, Refused, SshServers, alert, poll, published_releases
+from testing_poll import REPO_ID, REPOSITORY
+
+COMMIT, MAIN, DEPLOYED = "a" * 40, "b" * 40, "0" * 40
+BLOBS = {"sha256:" + hashlib.sha256(data).hexdigest(): data for data in (b"config", b"layer one", b"layer two")}
+CONFIG, *LAYERS = [{"digest": digest, "size": len(data)} for digest, data in BLOBS.items()]
+MANIFEST = json.dumps({"config": CONFIG, "layers": [*LAYERS, LAYERS[0]]}).encode()
+DIGEST = "sha256:" + hashlib.sha256(MANIFEST).hexdigest()
+REPO = {"id": REPO_ID, "full_name": REPOSITORY}
+
+
+def release(tag, **changes):
+    return {"tag_name": tag, "draft": False, "prerelease": False,
+            "body": "## Notes\r\nCompatibility: rolling-compatible\r\n", **changes}
+
+
+class API:
+    """GitHub as the controller sees it: releases, their build runs, and the verified candidates."""
+
+    def __init__(self, *tags):
+        self.releases = [release(tag) for tag in tags]
+        self.run_changes, self.candidate_changes, self.producer_changes, self.artifact_changes = {}, {}, {}, {}
+        self.descends = {(COMMIT, MAIN), (DEPLOYED, COMMIT)}
+        self.built = self.verified = True
+        self.files = {}
+        self.reruns = 0
+        self.downloads = []
+
+    def data(self, endpoint):
+        if endpoint.startswith("/releases?"):
+            return self.releases if endpoint.endswith("page=1") else []
+        if endpoint.startswith("/actions/runs/90"):
+            return {"id": int(endpoint.rpartition("/")[2]), "path": ".github/workflows/production-approval.yml",
+                    "event": "workflow_run", "head_branch": "main", "head_sha": MAIN, "status": "completed",
+                    "conclusion": "success", "repository": REPO, "head_repository": REPO} | self.producer_changes
+        raise AssertionError(endpoint)
+
+    def release_runs(self, tag):
+        if not self.built:
+            return []
+        run = {"id": 7, "head_sha": COMMIT, "path": ".github/workflows/release.yml",
+               "event": "release", "head_branch": tag, "repository": REPO, "head_repository": REPO,
+               "status": "completed", "conclusion": "success", "run_attempt": 1}
+        self.tag = tag
+        return [run | self.run_changes]
+
+    def branch(self):
+        return MAIN
+
+    def ancestor(self, base, head):
+        return (base, head) in self.descends
+
+    def candidates(self, name):
+        assert name == "production-image-7-1", name
+        return [{"id": number, "name": name, "expired": False, "digest": DIGEST,
+                 "workflow_run": {"id": 900 + number}} | self.artifact_changes
+                for number in range(self.reruns + 1)] if self.verified else []
+
+    def download(self, artifact, dest):
+        self.downloads.append((self.tag, artifact["id"]))
+        component, _, version = self.tag.partition("/")
+        record = {"component": component, "version": version, "commit": COMMIT, "digest": DIGEST,
+                  "image": f"ghcr.io/isys3462-squad10hn/customer-{component}", "tag": self.tag}
+        name = DIGEST[7:]
+        files = {"candidate.json": json.dumps({"record": record | self.candidate_changes}).encode(),
+                 f"evidence/{name}.manifest": MANIFEST, f"evidence/{name}.jsonl": b"attestation",
+                 f"evidence/{name}.approval.json": b"approval",
+                 **{f"image/{digest[7:]}": data for digest, data in BLOBS.items()}, **self.files}
+        with ZipFile(dest, "x") as out:
+            for path, data in files.items():
+                if data is not None:
+                    out.writestr(path, data)
+
+
+class Servers:
+    def __init__(self, version="v0.0.2"):
+        self.state = {role: {"halted": None, "services": {
+            c: {"version": version, "commit": DEPLOYED, "failed": None} for c in components}}
+            for role, components in HOSTS.items()}
+        self.applied, self.requests = [], []
+        self.unreachable, self.rejecting, self.halting = set(), set(), set()
+
+    def service(self, role, component):
+        return self.state[role]["services"][component]
+
+    def current(self, role):
+        if role in self.unreachable:
+            raise OSError("unreachable")
+        return self.state[role]
+
+    @staticmethod
+    def read(part):
+        with part.open() as source:
+            return source.read()
+
+    def apply(self, role, parts):
+        request, signature, manifest, attestation, approval, *blobs = sent = [
+            self.read(part) for part in parts]
+        assert (signature, manifest, attestation, approval) == (b"signed", MANIFEST, b"attestation", b"approval")
+        assert blobs == list(BLOBS.values())
+        assert [part.size for part in parts] == [len(data) for data in sent]
+        request = json.loads(request)
+        self.requests.append(request)
+        self.applied.append((role, request["component"], request["version"]))
+        if role in self.halting:
+            self.state[role]["halted"] = "rollback was not verified"
+        if role in self.halting | self.rejecting:
+            raise ApplyFailed(f"{role} did not accept it")
+        self.service(role, request["component"]).update(version=request["version"], commit=request["commit"])
+
+
+class ProductionPoll(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name)
+
+    def tick(self, api, servers, **options):
+        def sign(_key, _data, signature):
+            signature.write_bytes(b"signed")
+        result = poll(api, servers, self.state, Path("key"), sign, **options)
+        self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
+        return result
+
+    def test_approved_release_is_deployed(self):
+        servers = Servers()
+        messages, healthy = self.tick(API("commerce-service/v0.0.3"), servers)
+        self.assertTrue(healthy, messages)
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+        self.assertEqual({"schema": 2, "target": "roomscanner-production", "role": "backend-a",
+                          "component": "commerce-service", "version": "v0.0.3", "commit": COMMIT,
+                          "image": "ghcr.io/isys3462-squad10hn/customer-commerce-service",
+                          "digest": DIGEST}, servers.requests[0])
+
+    def test_release_reaches_every_server_running_the_service_with_one_download(self):
+        api, servers = API("identity-service/v0.0.3"), Servers()
+        self.tick(api, servers)
+        self.assertEqual(["backend-a", "backend-b"], [role for role, _, _ in servers.applied])
+        self.assertEqual(1, len(api.downloads))
+
+    def test_nothing_is_downloaded_when_everything_is_current(self):
+        api, servers = API("web/v0.0.2"), Servers()
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual(([], []), (servers.applied, api.downloads))
+
+    def test_an_older_release_never_replaces_a_newer_version(self):
+        servers = Servers(version="v0.0.9")
+        self.tick(API("web/v0.0.3"), servers)
+        self.assertEqual([], servers.applied)
+
+    def test_newest_means_highest_version_number(self):
+        api = API("web/v0.0.9", "web/v0.0.10", "web/v0.0.2")
+        servers = Servers()
+        self.tick(api, servers)
+        self.assertEqual([("web", "web", "v0.0.10")], servers.applied)
+
+    def test_drafts_prereleases_and_foreign_tags_are_ignored(self):
+        api = API("unknown/v1.0.0", "web/latest", "v9.9.9")
+        api.releases += [release("web/v3.0.0", draft=True), release("web/v2.0.0", prerelease=True)]
+        self.assertEqual({}, published_releases(api))
+
+    # Releases that depend on each other
+
+    def test_release_without_one_clear_compatibility_line_needs_a_reviewed_rollout(self):
+        for body in (None, "", "Compatibility: coordinated", "Not rolling-compatible",
+                     "Compatibility: rolling-compatible\nCompatibility: coordinated",
+                     "Compatibility: rolling-compatible\nCompatibility: coordinated with api-gateway",
+                     "Compatibility: rolling-compatible after web"):
+            with self.subTest(body):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.releases[0]["body"] = body
+                api.releases.append(release("commerce-service/v0.0.3"))
+                messages, healthy = self.tick(api, servers)
+                self.assertFalse(healthy)
+                self.assertTrue(any("by hand" in line for line in messages), messages)
+                self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_newer_release_cannot_skip_over_a_coordinated_one(self):
+        api, servers = API("web/v0.0.3", "web/v0.0.4"), Servers()
+        api.releases[0]["body"] = "Compatibility: coordinated"
+        messages, _ = self.tick(api, servers)
+        self.assertIn("v0.0.3", messages[0])
+        self.assertEqual([], servers.applied)
+        servers.service("web", "web")["version"] = "v0.0.3"
+        self.tick(api, servers)
+        self.assertEqual([("web", "web", "v0.0.4")], servers.applied)
+
+    def test_failure_on_the_second_server_holds_every_other_service(self):
+        api, servers = API("identity-service/v0.0.3", "web/v0.0.3"), Servers()
+        servers.rejecting = {"backend-b"}
+        for _ in range(2):
+            messages, healthy = self.tick(api, servers)
+            self.assertFalse(healthy)
+            self.assertTrue(any("different versions of identity-service" in line for line in messages), messages)
+        self.assertNotIn("web", [component for _, component, _ in servers.applied])
+        servers.rejecting = set()
+        api.releases.append(release("identity-service/v0.0.4"))
+        self.tick(api, servers)
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([("backend-a", "identity-service", "v0.0.4"), ("backend-b", "identity-service", "v0.0.4"),
+                          ("web", "web", "v0.0.3")], servers.applied[-3:])
+
+    def test_unfinished_release_build_waits_without_failing(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.run_changes = {"status": "in_progress", "conclusion": None}
+        messages, healthy = self.tick(api, servers)
+        self.assertTrue(healthy)
+        self.assertIn("web v0.0.3", messages[0])
+        self.assertEqual([], servers.applied)
+
+    def test_release_without_a_build_yet_waits(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.built = False
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([], servers.applied)
+
+    def test_release_published_during_a_deployment_is_picked_up_next_time(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        original = servers.apply
+        def publish_during_apply(role, parts):
+            api.releases.append(release("web/v0.0.4"))
+            original(role, parts)
+        servers.apply = publish_during_apply
+        self.tick(api, servers)
+        servers.apply = original
+        self.tick(api, servers)
+        self.assertEqual(["v0.0.3", "v0.0.4"], [version for _, _, version in servers.applied])
+
+    def test_deleted_release_does_not_bring_back_the_one_before(self):
+        servers = Servers()
+        self.tick(API("web/v0.0.3", "web/v0.0.4"), servers)
+        self.assertEqual([], self.tick(API("web/v0.0.3"), servers)[0])
+        self.assertEqual([("web", "web", "v0.0.4")], servers.applied)
+
+    def test_github_failure_while_downloading_changes_nothing(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.download = lambda *_: (_ for _ in ()).throw(URLError("https://storage.example/?sig=secret"))
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertNotIn("secret", messages[0])
+        self.assertEqual([], servers.applied)
+
+    def test_failed_or_foreign_release_build_is_refused(self):
+        for change in ({"conclusion": "failure"}, {"event": "workflow_dispatch"},
+                       {"path": ".github/workflows/other.yml"}, {"head_repository": {"id": 1, "full_name": "x/y"}}):
+            with self.subTest(change):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.run_changes = change
+                self.assertFalse(self.tick(api, servers)[1])
+                self.assertEqual([], servers.applied)
+
+    def test_release_outside_reviewed_main_is_refused(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.descends.remove((COMMIT, MAIN))
+        self.assertFalse(self.tick(api, servers)[1])
+        self.assertEqual([], servers.applied)
+
+    def test_a_version_that_already_failed_is_not_retried(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        servers.service("web", "web")["failed"] = "v0.0.3"
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("publish a newer release", messages[0])
+        self.assertEqual(([], []), (servers.applied, api.downloads))
+
+    def test_a_release_after_a_failed_one_is_deployed(self):
+        servers = Servers()
+        servers.service("web", "web")["failed"] = "v0.0.3"
+        self.assertTrue(self.tick(API("web/v0.0.4"), servers)[1])
+        self.assertEqual([("web", "web", "v0.0.4")], servers.applied)
+
+    def test_failure_on_the_first_server_protects_the_second(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        self.assertFalse(self.tick(API("review-service/v0.0.3"), servers)[1])
+        self.assertEqual([("backend-a", "review-service", "v0.0.3")], servers.applied)
+
+    def test_a_failed_service_on_one_server_is_not_started_on_the_other(self):
+        servers = Servers()
+        servers.service("backend-b", "review-service")["failed"] = "v0.0.3"
+        self.assertFalse(self.tick(API("review-service/v0.0.3"), servers)[1])
+        self.assertEqual([], servers.applied)
+
+    def test_release_waits_for_its_approval_in_github(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.verified = False
+        messages, healthy = self.tick(api, servers)
+        self.assertTrue(healthy)
+        self.assertIn("approved", messages[0])
+        self.assertEqual([], servers.applied)
+
+    def test_approval_that_a_person_asked_for_again_counts(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.producer_changes = {"event": "workflow_dispatch"}
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
+
+    def test_newest_copy_of_a_candidate_is_used(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.reruns = 1
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([("web/v0.0.3", 1)], api.downloads)
+
+    def test_candidate_from_another_workflow_is_refused(self):
+        for change in ({"path": ".github/workflows/ci.yml"}, {"path": ".github/workflows/production-candidate.yml"},
+                       {"event": "pull_request"}, {"event": "push"}, {"head_branch": "feature"},
+                       {"conclusion": "failure"}, {"head_sha": "d" * 40},
+                       {"head_repository": {"id": 1, "full_name": "x/y"}}):
+            with self.subTest(change):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.producer_changes = change
+                self.tick(api, servers)
+                self.assertEqual(([], []), (servers.applied, api.downloads))
+
+    def test_expired_candidate_waits_for_a_new_one(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.artifact_changes = {"expired": True}
+        self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([], servers.applied)
+
+    def test_candidate_must_match_the_tag_and_commit(self):
+        for change in ({"component": "api-gateway"}, {"version": "v0.0.4"}, {"commit": "c" * 40},
+                       {"image": "ghcr.io/other/web"}, {"digest": "latest"}, {"digest": "sha256:" + "e" * 64}):
+            with self.subTest(change):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.candidate_changes = change
+                self.assertFalse(self.tick(api, servers)[1])
+                self.assertEqual([], servers.applied)
+
+    def test_incomplete_or_oversized_candidate_is_refused(self):
+        for change in ({"candidate.json": b"x" * 9000}, {f"evidence/{DIGEST[7:]}.manifest": b"{}"},
+                       {f"evidence/{DIGEST[7:]}.jsonl": None},
+                       {f"evidence/{DIGEST[7:]}.approval.json": None}, {f"image/{LAYERS[0]['digest'][7:]}": None},
+                       {f"image/{LAYERS[0]['digest'][7:]}": b"longer than the manifest says"}):
+            with self.subTest(list(change)):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.files = change
+                self.assertFalse(self.tick(api, servers)[1])
+                self.assertEqual([], servers.applied)
+
+    def test_release_must_descend_from_the_deployed_commit(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.descends.remove((DEPLOYED, COMMIT))
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("does not include", messages[0])
+        self.assertEqual(([], []), (servers.applied, api.downloads))
+
+    def test_two_versions_of_the_same_commit_can_follow_each_other(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        servers.service("web", "web")["commit"] = COMMIT
+        self.assertTrue(self.tick(api, servers)[1])
+
+    def test_damaged_download_does_not_block_the_others(self):
+        api, servers = API("commerce-service/v0.0.3", "web/v0.0.3"), Servers()
+        original = api.download
+        def damage_commerce(artifact, dest):
+            original(artifact, dest)
+            if "commerce" in api.tag:
+                dest.write_bytes(b"not a zip")
+        api.download = damage_commerce
+        self.assertFalse(self.tick(api, servers)[1])
+        self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
+
+    def test_nothing_deploys_while_a_server_is_halted(self):
+        servers = Servers()
+        servers.state["backend-b"]["halted"] = "rollback of event-service was not verified"
+        messages, healthy = self.tick(API("web/v0.0.3"), servers)
+        self.assertFalse(healthy)
+        self.assertIn("event-service", " ".join(messages))
+        self.assertEqual([], servers.applied)
+
+    def test_nothing_deploys_while_a_server_cannot_say_that_it_is_not_halted(self):
+        servers = Servers()
+        servers.unreachable = {"backend-b"}
+        self.assertFalse(self.tick(API("web/v0.0.3"), servers)[1])
+        self.assertEqual([], servers.applied)
+
+    def test_refusal_by_a_server_does_not_block_the_other_services(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        messages, healthy = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers)
+        self.assertFalse(healthy)
+        self.assertIn("backend-a did not accept it", messages[0])
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3"), ("web", "web", "v0.0.3")], servers.applied)
+
+    def test_refused_release_is_reported_but_not_downloaded_at_every_check(self):
+        api, servers = API("commerce-service/v0.0.3"), Servers()
+        servers.rejecting = {"backend-a"}
+        self.tick(api, servers)
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("every 10 minutes", messages[0])
+        self.assertEqual(1, len(api.downloads))
+        with patch.object(production_poll, "RETRY_SECONDS", 0):
+            self.tick(api, servers)
+        self.assertEqual(2, len(api.downloads))
+        api.releases.append(release("commerce-service/v0.0.4"))
+        self.tick(api, servers)
+        self.assertEqual("v0.0.4", servers.applied[-1][2], "a newer release does not wait")
+
+    def test_only_the_chosen_service_deploys_during_a_rehearsal(self):
+        servers = Servers()
+        messages, _ = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers, only="web")
+        self.assertIn("only web", messages[0])
+        self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
+
+    def test_server_that_goes_silent_after_a_failure_ends_the_check(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        original = servers.apply
+        def lose_server(role, parts):
+            servers.unreachable.add(role)
+            original(role, parts)
+        servers.apply = lose_server
+        self.assertFalse(self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers)[1])
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_failed_rollback_ends_the_check_before_the_next_service(self):
+        servers = Servers()
+        servers.halting = {"backend-a"}
+        api = API("commerce-service/v0.0.3", "web/v0.0.3")
+        for _ in range(2):
+            self.assertFalse(self.tick(api, servers)[1])
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_verified_rollback_lets_the_next_check_deploy_the_others(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        api = API("commerce-service/v0.0.3", "web/v0.0.3")
+        self.tick(api, servers)
+        servers.service("backend-a", "commerce-service")["failed"] = "v0.0.3"
+        self.tick(api, servers)
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3"), ("web", "web", "v0.0.3")], servers.applied)
+
+    def test_registry_goes_first_and_web_last(self):
+        servers = Servers()
+        self.tick(API("web/v0.0.3", "api-gateway/v0.0.3", "event-service/v0.0.3", "service-registry/v0.0.3"), servers)
+        self.assertEqual(["service-registry", "event-service", "api-gateway", "web"],
+                         [component for _, component, _ in servers.applied])
+
+
+class Alerts(unittest.TestCase):
+    URL = "https://chat.example/secret"
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state, self.sent = Path(temp.name), []
+
+    def alert(self, *messages, healthy=False):
+        def send(request, timeout):
+            self.sent.append(json.loads(request.data)["content"])
+            return io.BytesIO()
+        with patch("production_poll.urlopen", send):
+            return alert(self.state, self.URL, messages, healthy)
+
+    def test_operator_hears_once_about_each_problem_and_its_end(self):
+        self.alert("every service is current", healthy=True)
+        self.assertEqual([], self.sent)
+        for _ in range(3):
+            self.alert("deployed web v0.0.3 to web", "refused: identity-service v0.0.3: reason")
+        self.alert("refused: identity-service v0.0.3: reason")
+        self.assertEqual(1, len(self.sent))
+        self.assertIn("identity-service v0.0.3: reason", self.sent[0])
+        self.alert("backend-a: stopped: rollback was not verified")
+        self.alert(healthy=True)
+        self.alert(healthy=True)
+        self.assertEqual(3, len(self.sent))
+        self.assertIn("working again", self.sent[2])
+
+    def test_order_of_the_same_problems_does_not_matter(self):
+        self.alert("refused: a", "held: b")
+        self.alert("held: b", "refused: a")
+        self.assertEqual(1, len(self.sent))
+
+    def test_waiting_release_does_not_count_as_repaired(self):
+        self.alert("refused: web v0.0.3: reason")
+        self.alert("waiting: web v0.0.4: its build is still running", healthy=True)
+        self.assertEqual(1, len(self.sent))
+        self.alert("deployed web v0.0.4 to web", healthy=True)
+        self.assertEqual(2, len(self.sent))
+
+    def test_unusable_address_is_not_shown(self):
+        with patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertFalse(alert(self.state, "chat.example/secret", ["refused: x"], False))
+        self.assertNotIn("secret", errors.getvalue())
+
+    def test_alert_that_cannot_be_sent_is_tried_again_without_showing_its_address(self):
+        with patch("production_poll.urlopen", side_effect=URLError(self.URL)), \
+                patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertFalse(alert(self.state, self.URL, ["refused: x"], False))
+        self.assertNotIn("secret", errors.getvalue())
+        self.assertTrue(self.alert("refused: x"))
+        self.assertEqual(1, len(self.sent))
+
+    def test_repeated_refusal_reads_the_same_every_time(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        def sign(_key, _data, signature):
+            signature.write_bytes(b"signed")
+        api = API("commerce-service/v0.0.3")
+        first, second = (poll(api, servers, self.state, Path("key"), sign)[0] for _ in range(2))
+        self.assertEqual(first, second)
+
+
+class Command(unittest.TestCase):
+    def run_main(self, state, **changes):
+        (state / "github-read-token").write_text("token")
+        (state / "alert-url").write_text("https://chat.example/secret\n")
+        arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+        with patch.object(sys, "argv", arguments), patch.dict("os.environ", CREDENTIALS_DIRECTORY=str(state)), \
+                patch("builtins.print") as output, patch.multiple(production_poll, **changes), \
+                patch("production_poll.require_automatic_authorization"), patch("production_poll.urlopen") as alerts:
+            code = production_poll.main()
+            self.alerts = alerts.call_args_list
+        return code, " ".join(str(call.args[0]) for call in output.call_args_list)
+
+    def test_proposed_adr_refuses_before_credentials_api_ssh_or_state(self):
+        for sample in (None, "invalid", '{"approval": true}', '{"adr": "accepted"}'):
+            with self.subTest(sample=sample), TemporaryDirectory() as directory:
+                state = Path(directory)
+                # Even a rollback marker and a plausible-looking file cannot grant approval.
+                (state / "rollback-verified").write_text("operator")
+                if sample is not None:
+                    (state / "activation-policy.json").write_text(sample)
+                arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+                with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
+                        patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
+                        patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
+                        patch("production_poll.sign_manifest") as sign:
+                    self.assertEqual(production_poll.main(), 1)
+                self.assertIn("ADR-004 proposed", str(output.call_args))
+                for mock in (github, ssh, state_lock, sign):
+                    mock.assert_not_called()
+
+    def test_github_outage_is_reported_without_details(self):
+        def outage(*_):
+            raise URLError("secret")
+        with TemporaryDirectory() as state:
+            code, output = self.run_main(Path(state), poll=outage)
+        self.assertEqual(1, code)
+        self.assertIn("GitHub", output)
+        self.assertNotIn("secret", output)
+        self.assertEqual(1, len(self.alerts))
+
+    def test_overlapping_check_waits(self):
+        with TemporaryDirectory() as state, production_poll.locked(Path(state) / "production.lock"):
+            code, output = self.run_main(Path(state), poll=lambda *_: self.fail("must not run"))
+        self.assertEqual(0, code)
+        self.assertIn("still running", output)
+
+    def test_files_left_by_a_killed_check_are_removed(self):
+        with TemporaryDirectory() as state:
+            left_over = Path(state) / "release-old"
+            left_over.mkdir()
+            (left_over / "image.zip").write_text("x")
+            code, output = self.run_main(Path(state), poll=lambda *_: ([], True))
+            self.assertFalse(left_over.exists())
+        self.assertEqual((0, "every service runs its newest release"), (code, output))
+
+
+class Transport(unittest.TestCase):
+    def servers(self, script):
+        return SshServers(lambda role: [sys.executable, "-c", script, role])
+
+    @staticmethod
+    def parts(*contents):
+        return [production_poll.Part(len(data), lambda data=data: io.BytesIO(data)) for data in contents]
+
+    def test_request_states_five_sizes_and_sends_the_parts_in_order(self):
+        with TemporaryDirectory() as temp:
+            received = Path(temp) / "received"
+            save = f"import sys; open({str(received)!r}, 'wb').write(sys.stdin.buffer.read())"
+            self.servers(save).apply("web", self.parts(
+                b"request", b"sig", b"manifest", b"proof", b"approved", b"config", b"layer"))
+            with received.open("rb") as stream:
+                self.assertEqual(b"apply 7 3 8 5 8\nrequestsigmanifestproofapprovedconfiglayer",
+                                 stream.read())
+
+    def test_stuck_server_is_given_up(self):
+        never_reads = "import time; time.sleep(20)"
+        never_answers = "import sys, time; sys.stdin.buffer.read(); time.sleep(20)"
+        with patch.object(production_poll, "APPLY_SECONDS", 1):
+            for script in (never_reads, never_answers):
+                with self.subTest(script):
+                    started = time.monotonic()
+                    with self.assertRaises(ApplyFailed):
+                        self.servers(script).apply("web", self.parts(*[b"x" * 1_000_000] * 7))
+                    self.assertLess(time.monotonic() - started, 10)
+
+    def test_server_refusal_is_an_error(self):
+        with self.assertRaises(ApplyFailed):
+            self.servers("import sys; sys.stdin.buffer.read(); sys.exit(1)").apply("web", self.parts(*[b"x"] * 7))
+
+    def test_current_must_describe_exactly_the_services_of_that_server(self):
+        service = {"version": "v0.0.2", "commit": COMMIT, "failed": None}
+        answer = {"halted": None, "services": {"web": service}}
+        self.assertEqual(answer, self.servers(f"print({json.dumps(json.dumps(answer))})").current("web"))
+        for bad in ({}, {"services": {"web": service}}, {"halted": None, "services": {}},
+                    {"halted": None, "services": {"web": {**service, "version": "latest"}}},
+                    {"halted": None, "services": {"web": {**service, "commit": "main"}}},
+                    {"halted": None, "services": {"web": service, "api-gateway": service}}):
+            with self.subTest(bad), self.assertRaises(Refused):
+                self.servers(f"print({json.dumps(json.dumps(bad))})").current("web")
+
+
+if __name__ == "__main__":
+    unittest.main()

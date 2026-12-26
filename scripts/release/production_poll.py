@@ -1,0 +1,385 @@
+"""Production pull controller: deploy the newest published release of each service.
+
+Install this reviewed copy next to testing_poll.py. Never run a release's checkout.
+"""
+import argparse
+from collections.abc import Callable
+from functools import partial
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Timer
+import time
+from typing import BinaryIO, NamedTuple
+from urllib.request import Request, urlopen
+from zipfile import ZipFile
+
+from testing_poll import (DIGEST, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
+                          insist, locked, sign_manifest)
+
+HOSTS = {
+    "backend-a": ("identity-service", "discovery-service", "commerce-service", "review-service"),
+    "backend-b": ("identity-service", "event-service", "notification-service", "review-service"),
+    "infra": ("service-registry", "api-gateway"),
+    "web": ("web",),
+}
+# Services register with the registry, and web calls them through the gateway.
+ORDER = ("service-registry", "identity-service", "discovery-service", "commerce-service", "event-service",
+         "notification-service", "review-service", "api-gateway", "web")
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
+# Waits for a person's approval in GitHub, signs it, then keeps the exact registry image as an artifact.
+APPROVAL_WORKFLOW = ".github/workflows/production-approval.yml"
+APPROVAL_EVENTS = ("workflow_run", "workflow_dispatch")
+NUMBER = "(0|[1-9][0-9]{0,8})"
+VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
+MAX_RELEASE_PAGES = 10
+# A refused release is a large download, so it is not tried again at every check.
+RETRY_SECONDS = 600
+COMPATIBILITY = re.compile(r"(?mi)^compatibility:(.*)$")
+MAX_ALERT = 1900
+MAX_RECORD = 8192
+MAX_MANIFEST = 65536
+MAX_ATTESTATION = 4 * 1024**2
+# A server may first finish an earlier rollback. Applying also covers the upload and its own rollback.
+CURRENT_SECONDS = 900
+APPLY_SECONDS = 2700
+
+
+class ApplyFailed(Refused):
+    """A server did not confirm a deployment, so its state is unknown until it reports again."""
+
+
+class Part(NamedTuple):
+    size: int
+    open: Callable[[], BinaryIO]
+
+
+def version_key(version):
+    match = VERSION.fullmatch(version)
+    insist(match, "invalid version")
+    return tuple(map(int, match.groups()))
+
+
+class ReleaseGithub(Github):
+    def release_runs(self, tag):
+        return self.many("/actions/workflows/release.yml/runs", {"event": "release", "branch": tag}, "workflow_runs")
+
+    def candidates(self, name):
+        return self.many("/actions/artifacts", {"name": name}, "artifacts")
+
+
+def poll(api, servers, state, key, sign, only=None):
+    """Return a line per service that needed attention, and whether all is well."""
+    current, stopped = server_reports(servers)
+    if stopped:
+        return [*stopped, "no release is deployed until every server reports that it is not stopped"], False
+    messages = [f"rehearsal: only {only} is checked"] if only else []
+    releases = published_releases(api)
+    uneven = uneven_services(current)
+    messages += uneven.values()
+    healthy = not uneven
+    for component in ORDER:
+        if component not in releases or only not in (None, component) or (uneven and component not in uneven):
+            continue
+        version = max(releases[component], key=version_key)
+        refusal = state / f"{component}.refused"
+        try:
+            roles = outdated(component, version, current)
+            if roles:
+                check_compatibility(releases[component], version, [current[role][component] for role in roles])
+                raise_recent_refusal(refusal, version)
+                deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
+                messages.append(f"deployed {component} {version} to {', '.join(roles)}")
+        except Pending as error:
+            messages.append(f"waiting: {component} {version}: {error}")
+        except ApplyFailed as error:
+            reason = f"{error}. It is tried again every {RETRY_SECONDS // 60} minutes"
+            messages.append(f"refused: {component} {version}: {reason}")
+            healthy = False
+            refusal.write_text(f"{version}\n{reason}")
+            # The server may have failed to roll back, so ask before anything else is deployed.
+            current, stopped = server_reports(servers)
+            uneven = uneven_services(current)
+            if stopped or uneven:
+                return [*dict.fromkeys([*messages, *stopped, *uneven.values()])], False
+        except Refused as error:
+            messages.append(f"refused: {component} {version}: {error}")
+            healthy = False
+        except Exception as error:
+            # One damaged download must not stop the other services.
+            # The error text may hold a signed storage URL, so name only its type.
+            messages.append(f"failed: {component} {version}: {type(error).__name__}")
+            healthy = False
+    return messages, healthy
+
+
+def raise_recent_refusal(refusal, version):
+    if refusal.exists() and time.time() - refusal.stat().st_mtime < RETRY_SECONDS:
+        refused, _, reason = refusal.read_text().partition("\n")
+        insist(refused != version, reason)
+
+
+def uneven_services(current):
+    """Describe each service whose servers run different versions. The other services wait until they match."""
+    versions = {component: {services[component]["version"] for services in current.values() if component in services}
+                for component in ORDER}
+    return {component: f"held: servers run different versions of {component}, so no other service is deployed"
+            for component, found in versions.items() if len(found) > 1}
+
+
+def check_compatibility(releases, version, installed):
+    """Refuse a release that must ship together with another one, or that would skip over such a release."""
+    oldest = min(version_key(service["version"]) for service in installed)
+    unclear = sorted((name for name, notes in releases.items()
+                      if oldest < version_key(name) <= version_key(version) and not rolls_out_alone(notes)),
+                     key=version_key)
+    insist(not unclear, f"the notes of {', '.join(unclear)} do not say 'Compatibility: rolling-compatible'; "
+                        "roll it out by hand in a reviewed order")
+
+
+def rolls_out_alone(notes):
+    return [value.strip().lower() for value in COMPATIBILITY.findall(notes or "")] == ["rolling-compatible"]
+
+
+def server_reports(servers):
+    """Ask every server for its versions, and list the ones that are stopped or cannot say."""
+    current, stopped = {}, []
+    for role in HOSTS:
+        try:
+            report = servers.current(role)
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
+            stopped.append(f"{role}: server did not report its state")
+            continue
+        current[role] = report["services"]
+        if report["halted"] is not None:
+            stopped.append(f"{role}: stopped: {report['halted']}")
+    return current, stopped
+
+
+def published_releases(api):
+    """Return the notes of every stable release, by service and version."""
+    found = {}
+    for page in range(1, MAX_RELEASE_PAGES + 1):
+        releases = api.data(f"/releases?per_page=100&page={page}")
+        for release in releases:
+            component, _, version = release["tag_name"].partition("/")
+            if release["draft"] or release["prerelease"] or component not in UNITS or not VERSION.fullmatch(version):
+                continue
+            found.setdefault(component, {})[version] = release["body"]
+        if len(releases) < 100:
+            return found
+    raise Refused("too many releases to verify the newest version")
+
+
+def outdated(component, version, current):
+    """List the servers that need this version, or refuse when one cannot take it."""
+    installed = {role: services[component] for role, services in current.items() if component in services}
+    behind = [role for role, service in installed.items() if version_key(service["version"]) < version_key(version)]
+    failed = [role for role in behind if installed[role]["failed"] == version]
+    insist(not failed, f"it failed on {', '.join(failed)} and was rolled back; publish a newer release")
+    return behind
+
+
+def deploy(api, servers, target, state, current, sign):
+    component, version, roles = target
+    run = release_run(api, f"{component}/{version}")
+    for role in roles:
+        deployed = current[role][component]["commit"]
+        insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
+               f"its commit does not include the one deployed on {role}")
+    with TemporaryDirectory(prefix="release-", dir=state) as temp:
+        temp = Path(temp)
+        path = temp / "candidate.zip"
+        api.download(candidate(api, run), path)
+        with ZipFile(path) as archive:
+            record = candidate_record(archive, run, (component, version))
+            image = image_parts(archive, record["digest"])
+            for role in roles:
+                request, signature = temp / "request.json", temp / "request.sig"
+                request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": role,
+                                               **record}, sort_keys=True))
+                sign(request, signature)
+                servers.apply(role, [*map(file_part, (request, signature)), *image])
+
+
+def release_run(api, tag):
+    runs = [run for run in api.release_runs(tag) if run["head_branch"] == tag]
+    if not runs:
+        raise Pending("its release build has not started")
+    run = max(runs, key=lambda row: row["id"])
+    insist(run["path"] == RELEASE_WORKFLOW and run["event"] == "release" and SHA.fullmatch(run["head_sha"])
+           and all(run[key]["id"] == REPO_ID and run[key]["full_name"] == REPOSITORY
+                   for key in ("repository", "head_repository")), "untrusted release build")
+    if run["status"] != "completed":
+        raise Pending("its release build is still running")
+    insist(run["conclusion"] == "success", "its release build did not succeed")
+    insist(on_main(api, run["head_sha"]), "its commit is not on reviewed main")
+    return run
+
+
+def candidate(api, run):
+    """Find the image that the approval workflow on main exported after a person approved the release."""
+    name = f"production-image-{run['id']}-{run['run_attempt']}"
+    matches = [item for item in api.candidates(name) if item["name"] == name and item["expired"] is False
+               and DIGEST.fullmatch(item.get("digest") or "") and verified_on_main(api, item["workflow_run"]["id"])]
+    if not matches:
+        raise Pending("it has not been approved in GitHub yet, or its approval has expired")
+    return max(matches, key=lambda item: item["id"])
+
+
+def verified_on_main(api, run_id):
+    # Any workflow can upload an artifact with this name, so the name alone proves nothing.
+    run = api.data(f"/actions/runs/{int(run_id)}")
+    return (run["path"] == APPROVAL_WORKFLOW and run["event"] in APPROVAL_EVENTS and run["head_branch"] == "main"
+            and run["conclusion"] == "success"
+            and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository"))
+            and on_main(api, run["head_sha"]))  # A tag can be named main too.
+
+
+def on_main(api, commit):
+    main = api.branch()
+    return commit == main or api.ancestor(commit, main)
+
+
+def candidate_record(archive, run, release):
+    component, version = release
+    record = json.loads(read_small(archive, "candidate.json", MAX_RECORD))["record"]
+    expected = {"component": component, "version": version, "commit": run["head_sha"],
+                "image": f"ghcr.io/isys3462-squad10hn/customer-{component}", "digest": record["digest"]}
+    insist(DIGEST.fullmatch(str(record["digest"])) and all(record[key] == value for key, value in expected.items()),
+           "verified candidate does not match its tag and commit")
+    return expected
+
+
+def image_parts(archive, digest):
+    """List what a server needs, in the order it reads them: manifest, attestation, approval, then each image part."""
+    evidence = "evidence/" + digest.removeprefix("sha256:")
+    manifest = read_small(archive, f"{evidence}.manifest", MAX_MANIFEST)
+    insist("sha256:" + hashlib.sha256(manifest).hexdigest() == digest, "manifest is not the released digest")
+    attestation = read_small(archive, f"{evidence}.jsonl", MAX_ATTESTATION)
+    approval = read_small(archive, f"{evidence}.approval.json", MAX_ATTESTATION)
+    content = json.loads(manifest)
+    parts = [Part(len(data), partial(io.BytesIO, data)) for data in (manifest, attestation, approval)]
+    for part in dict.fromkeys((part["digest"], part["size"]) for part in (content["config"], *content["layers"])):
+        name = "image/" + part[0].removeprefix("sha256:")
+        insist(name in archive.namelist() and archive.getinfo(name).file_size == part[1], "image is incomplete")
+        parts.append(Part(part[1], partial(archive.open, name)))
+    return parts
+
+
+def read_small(archive, name, limit):
+    insist(name in archive.namelist() and 0 < archive.getinfo(name).file_size <= limit, f"unusable {Path(name).name}")
+    return archive.read(name)
+
+
+def file_part(path):
+    return Part(path.stat().st_size, partial(path.open, "rb"))
+
+
+class SshServers:
+    """Each server accepts one forced command; the request travels on standard input."""
+
+    def __init__(self, command):
+        self.command = command
+
+    def current(self, role):
+        answer = subprocess.run(self.command(role), input=b"current\n", stdout=subprocess.PIPE,
+                                timeout=CURRENT_SECONDS, check=True).stdout
+        insist(len(answer) <= 4096, "oversized version report")
+        report = json.loads(answer)
+        insist(isinstance(report, dict) and set(report) == {"halted", "services"}
+               and set(report["services"]) == set(HOSTS[role]), "unexpected services in version report")
+        for service in report["services"].values():
+            version_key(service["version"])
+            insist(SHA.fullmatch(str(service["commit"])), "invalid commit in version report")
+            if service["failed"] is not None:
+                version_key(service["failed"])
+        return report
+
+    def apply(self, role, parts):
+        with subprocess.Popen(self.command(role), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as link:
+            deadline = Timer(APPLY_SECONDS, link.kill)  # Also ends a write that the server never reads.
+            deadline.start()
+            try:
+                with link.stdin as request:
+                    # The attested manifest states the size of every later part.
+                    request.write(b"apply %d %d %d %d %d\n" % tuple(part.size for part in parts[:5]))
+                    for part in parts:
+                        with part.open() as source:
+                            shutil.copyfileobj(source, request, 1024**2)
+            except BrokenPipeError:
+                pass  # The server refused early or was given up; the exit status below says so.
+            finally:
+                status = link.wait()
+                deadline.cancel()
+        if status:
+            raise ApplyFailed(f"{role} did not accept it; the controller's journal has the reason")
+
+
+def alert(state, address, messages, healthy):
+    """Tell the operator once about each new problem, and once when it is over."""
+    told = state / "alerted"
+    if healthy and any(line.startswith("waiting") for line in messages):
+        return True  # The release that repairs an earlier problem may still be on its way.
+    problems = [] if healthy else [line for line in messages if not line.startswith(("deployed", "waiting"))]
+    problem = "\n".join(sorted(problems))
+    if problem == (told.read_text() if told.exists() else ""):
+        return True
+    text = f"Production delivery needs attention:\n{problem}" if problem else "Production delivery is working again."
+    try:
+        urlopen(Request(address, json.dumps({"content": text[:MAX_ALERT]}).encode(), {
+            "Content-Type": "application/json", "User-Agent": "roomscanner-production-cd"}), timeout=15).close()
+    except (OSError, ValueError) as error:
+        print(f"the operator could not be alerted: {type(error).__name__}", file=sys.stderr)
+        return False
+    told.write_text(problem)
+    return True
+
+
+def require_automatic_authorization():
+    # No file, variable or release can switch this on. Remove it in a reviewed change once ADR-004 is accepted.
+    raise Refused("automatic delivery is not authorized: ADR-004 proposed, not accepted by the team")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--ssh-config", type=Path, required=True)
+    parser.add_argument("--only", choices=ORDER, help="deploy this service and leave the others, for a rehearsal")
+    args = parser.parse_args()
+    try:
+        require_automatic_authorization()
+    except Refused as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    os.umask(0o077)
+    credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
+    token = (credentials / "github-read-token").read_text().strip()
+    servers = SshServers(lambda role: ["/usr/bin/ssh", "-F", str(args.ssh_config), "-T",
+                                       f"roomscanner-production-{role}"])
+    try:
+        with locked(args.state_dir / "production.lock"):
+            for left_over in args.state_dir.glob("release-*"):
+                shutil.rmtree(left_over)
+            try:
+                messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
+                                         credentials / "production-signing-key", sign_manifest, args.only)
+            except (Refused, OSError, ValueError, KeyError, TypeError) as error:
+                messages, healthy = [f"could not read releases from GitHub: {type(error).__name__}"], False
+            print("\n".join(messages) or "every service runs its newest release")
+            alerted = alert(args.state_dir, (credentials / "alert-url").read_text().strip(), messages, healthy)
+    except BlockingIOError:
+        print("waiting: another check is still running")
+        return 0
+    return 0 if healthy and alerted else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

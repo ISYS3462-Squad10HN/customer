@@ -57,6 +57,10 @@ A failed page run does not change the published image or the release run, and it
 | The hourly API limit | Text unchanged, the verified file may already be attached | Run the workflow again after the reset time. |
 | Any other network or GitHub error | Usually unchanged. The verified file may be attached, and the text may be updated if only the reply was lost. | Check the page, then run the workflow again. |
 
+## Automatic production delivery
+
+[ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes one approval in GitHub per release, after which it deploys by itself. It is not accepted yet, and [the production controller](../../infra/production-cd/README.md) refuses to run, so every rollout still needs the approval below. Once it is enabled, review the notes and the commit before you approve, and add the line `Compatibility: rolling-compatible` if the version works with the running versions of the other services. The server verifies the approval, the attestation, the running build and the settings with the scripts described below, and it stops all releases after a rollback that it cannot verify. The rollout below is the manual path. Both paths use the same records, registry digests and lock for each service.
+
 ## Roll out on a private guest
 
 Install Docker Engine 28.1 or newer with Compose 2.36 or newer, Git, Bash, jq, flock and the GitHub CLI on an x86-64 Linux guest. Provision the deployment root from a trusted clone of reviewed main. Fetch `origin/main` before verifying a new release so the operator can check ancestry locally. Use a dedicated operator with local Docker access, which grants control of the guest. Keep the guest isolated from the host management plane, home LAN and NAS shares. Allow egress to GHCR, the GitHub attestation service and the approved base image registries, or stage the pinned dependency images locally. If authentication is required, use read-only registry and GitHub credentials stored on the guest.

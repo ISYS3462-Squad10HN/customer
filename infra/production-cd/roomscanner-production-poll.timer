@@ -1,0 +1,12 @@
+[Unit]
+Description=Check GitHub for new RoomScanner releases
+# Created by hand after a real rollback was verified. See README.md.
+ConditionPathExists=/etc/roomscanner-production-controller/rollback-verified
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+
+[Install]
+WantedBy=timers.target
