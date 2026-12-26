@@ -236,7 +236,8 @@ final class FixtureProviderPortal {
     room.put("pricePerNight", listing.pricePerNight());
     room.put("amenities", listing.amenities());
     room.put("images", listing.images());
-    room.put("discountPolicy", listing.discountPolicy());
+    // Without dates there is no price to discount yet, and CP refuses a policy there.
+    room.put("discountPolicy", dated ? FixtureQuote.discountPolicy(listing.roomType()) : null);
     return room;
   }
 
