@@ -2,7 +2,10 @@ package io.roomscanner.customer.discovery.fixtures;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -29,6 +32,8 @@ final class FixtureBookingLink implements SmartLifecycle {
   private static final Duration POLL = Duration.ofMillis(200);
   private static final Duration LOOKUP_LIMIT = Duration.ofSeconds(10);
   private static final long SEND_LIMIT_SECONDS = 10;
+
+  private record LateReply(Instant at, ProducerRecord<String, byte[]> message) {}
 
   private final Supplier<Consumer<String, byte[]>> consumers;
   private final Producer<String, byte[]> producer;
@@ -95,10 +100,23 @@ final class FixtureBookingLink implements SmartLifecycle {
     }
     FixtureBookings.REPLY_TOPICS.forEach(producer::partitionsFor);
     LOG.info("The booking stand-in is ready");
+    var lateReplies = new ArrayList<LateReply>();
     while (!Thread.currentThread().isInterrupted()) {
       // Taken before reading, so a slow send cannot announce a decision ahead of a cancellation.
       var readUpTo = clock.instant();
-      inTimeOrder(consumer).map(bookings::answer).forEach(this::send);
+      inTimeOrder(consumer)
+          .map(bookings::answer)
+          .filter(Objects::nonNull)
+          .forEach(
+              reply -> {
+                for (var delay : bookings.sendAfter(reply)) {
+                  if (delay.isZero()) send(reply);
+                  else lateReplies.add(new LateReply(clock.instant().plus(delay), reply));
+                }
+              });
+      var ready = lateReplies.stream().filter(late -> !late.at().isAfter(clock.instant())).toList();
+      ready.forEach(late -> send(late.message()));
+      lateReplies.removeAll(ready);
       bookings.due(readUpTo).forEach(this::send);
     }
   }
@@ -119,7 +137,6 @@ final class FixtureBookingLink implements SmartLifecycle {
   }
 
   private void send(ProducerRecord<String, byte[]> message) {
-    if (message == null) return;
     try {
       producer.send(message).get(SEND_LIMIT_SECONDS, TimeUnit.SECONDS);
     } catch (InterruptedException interrupted) {

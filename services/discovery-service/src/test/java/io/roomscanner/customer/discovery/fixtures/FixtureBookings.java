@@ -6,12 +6,15 @@ import io.roomscanner.customer.discovery.fixtures.FixtureBooking.Cancel;
 import io.roomscanner.customer.discovery.fixtures.FixtureBooking.Create;
 import io.roomscanner.customer.discovery.fixtures.FixtureBooking.Decision;
 import io.roomscanner.customer.discovery.fixtures.FixtureQuote.Terms;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
@@ -48,6 +51,12 @@ final class FixtureBookings {
           replyTopic(STATUS),
           replyTopic(CANCEL),
           OUTCOME_TOPIC);
+
+  /** CP asks for the status or waits for the outcome to recover these. */
+  private static final Set<String> LOSABLE_REPLIES = Set.of(replyTopic(CREATE), replyTopic(CANCEL));
+
+  /** Longer than CP waits for a price, so it must ignore the reply. */
+  private static final Duration TOO_LATE = Duration.ofSeconds(10);
 
   private record StatusRequest(String originSquadId, String orderId) {}
 
@@ -129,6 +138,15 @@ final class FixtureBookings {
     return reply;
   }
 
+  /** When to send each copy of a reply, counted from the request. */
+  List<Duration> sendAfter(ProducerRecord<String, byte[]> reply) {
+    var booking = orders.get(reply.key());
+    if (booking == null) return List.of(Duration.ZERO);
+    if (booking.quotesLate() && reply.topic().equals(replyTopic(QUOTE))) return List.of(TOO_LATE);
+    if (booking.losesReplies() && LOSABLE_REPLIES.contains(reply.topic())) return List.of();
+    return Collections.nCopies(booking.repeatsMessages() ? 2 : 1, Duration.ZERO);
+  }
+
   /** The hotels' decisions that CP has not been told about since this object was created. */
   List<ProducerRecord<String, byte[]>> due(Instant now) {
     var messages = new ArrayList<ProducerRecord<String, byte[]>>();
@@ -136,7 +154,10 @@ final class FixtureBookings {
         (orderId, booking) ->
             booking.unsentOutcomes(now).stream()
                 .map(decision -> outcome(orderId, booking, decision))
-                .forEach(messages::add));
+                .forEach(
+                    message ->
+                        messages.addAll(
+                            Collections.nCopies(booking.repeatsMessages() ? 2 : 1, message))));
     return messages;
   }
 
