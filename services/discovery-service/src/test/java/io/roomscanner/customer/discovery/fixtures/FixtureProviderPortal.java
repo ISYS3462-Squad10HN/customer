@@ -14,6 +14,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
 import io.roomscanner.customer.discovery.fixtures.FixtureRoomList.RoomListing;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,7 @@ final class FixtureProviderPortal {
   private static final Logger LOG = LoggerFactory.getLogger(FixtureProviderPortal.class);
   private static final JsonMapper JSON = new JsonMapper();
   private static final String SEARCH_REQUEST = "rs.cp.pp.room-search.request";
+  private static final String EVENT_REQUEST = "rs.cp.pp.event-suggestion.request";
   private static final String EXACT = "EXACT";
   private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
   private static final String INVALID_LOCATION = "ERR_INVALID_LOCATION";
@@ -53,20 +55,31 @@ final class FixtureProviderPortal {
   private final Catalogue catalogue;
   private final boolean onlyRoomMarkets;
   // Add a booking operation here once Commerce sends its contract request.
-  private final Map<String, Exchange> exchanges =
-      Map.of(
-          SEARCH_REQUEST,
-          new Exchange("rs.pp.cp.room-search.reply", this::search),
-          "rs.cp.pp.provider-rooms.request",
-          new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
+  private final Map<String, Exchange> exchanges = new HashMap<>();
 
   FixtureProviderPortal(Catalogue catalogue) {
     this(catalogue, false);
   }
 
   FixtureProviderPortal(Catalogue catalogue, boolean onlyRoomMarkets) {
+    this(catalogue, onlyRoomMarkets, false);
+  }
+
+  FixtureProviderPortal(Catalogue catalogue, boolean onlyRoomMarkets, boolean suggestsForEvents) {
     this.catalogue = catalogue;
     this.onlyRoomMarkets = onlyRoomMarkets;
+    exchanges.put(SEARCH_REQUEST, new Exchange("rs.pp.cp.room-search.reply", this::search));
+    exchanges.put(
+        "rs.cp.pp.provider-rooms.request",
+        new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
+    if (suggestsForEvents)
+      exchanges.put(
+          EVENT_REQUEST,
+          new Exchange(
+              "rs.pp.cp.event-suggestion.reply",
+              body ->
+                  FixtureEventSuggestions.reply(
+                      read(body, FixtureEventSuggestions.Request.class), this::serves)));
   }
 
   String[] requestTopics() {
@@ -75,6 +88,9 @@ final class FixtureProviderPortal {
 
   /** When to send each copy of the reply, counted from the request. */
   List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
+    if (request.topic().equals(EVENT_REQUEST))
+      return FixtureEventSuggestions.sendAfter(
+          read(request.value(), FixtureEventSuggestions.Request.class));
     return delivery(request).sendAfter();
   }
 
@@ -108,7 +124,12 @@ final class FixtureProviderPortal {
       return null;
     }
     try {
-      var body = JSON.writeValueAsBytes(exchange.operation().reply(request.value()));
+      var answer = exchange.operation().reply(request.value());
+      if (answer == null) {
+        LOG.warn("Ignored a request on {} that does not match the contract", request.topic());
+        return null;
+      }
+      var body = JSON.writeValueAsBytes(answer);
       var reply = new ProducerRecord<>(exchange.replyTopic(), request.key(), body);
       reply.headers().add("correlationId", correlation.value());
       return reply;
@@ -124,8 +145,7 @@ final class FixtureProviderPortal {
       return searchFailure(null, INVALID_REQUEST);
     var mode = request.matchMode();
     if (!request.isValid()) return searchFailure(mode, INVALID_REQUEST);
-    if (onlyRoomMarkets && !ROOM_MARKETS.contains(request.cityCode()))
-      return searchFailure(mode, INVALID_LOCATION);
+    if (!serves(request.cityCode())) return searchFailure(mode, INVALID_LOCATION);
     try {
       var page =
           mode == null
@@ -137,6 +157,10 @@ final class FixtureProviderPortal {
       return searchFailure(
           mode, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : INVALID_LOCATION);
     }
+  }
+
+  private boolean serves(String cityCode) {
+    return !onlyRoomMarkets || ROOM_MARKETS.contains(cityCode);
   }
 
   /** Returns null when the body is missing, malformed or a JSON null. */

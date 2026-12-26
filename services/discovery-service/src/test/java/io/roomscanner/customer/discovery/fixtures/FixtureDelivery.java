@@ -34,6 +34,15 @@ enum FixtureDelivery {
         .orElse(NORMAL);
   }
 
+  /** An event keeps its own name, so the phrase may stand anywhere in it. */
+  static FixtureDelivery forEvent(String name) {
+    var text = name == null ? "" : name.toLowerCase(Locale.ROOT);
+    return Stream.of(values())
+        .filter(delivery -> delivery != NORMAL && text.contains(delivery.searchText))
+        .findFirst()
+        .orElse(NORMAL);
+  }
+
   static FixtureDelivery forHotel(String name) {
     return Stream.of(values())
         .filter(delivery -> delivery.hotels.stream().anyMatch(name::endsWith))

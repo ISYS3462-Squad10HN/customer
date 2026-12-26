@@ -11,4 +11,6 @@ services:
       # Turn on after PR 364 merges. Its room-list adapter accepts only Tokyo and Seoul for now.
       DISCOVERY_CATALOGUE_ROOMS: "${DISCOVERY_CATALOGUE_ROOMS:-false}"
       DISCOVERY_CATALOGUE_REPLY_GROUP: roomscanner.cp.discovery.testing-replies
+      # Turn on together with Event's own Kafka exchange. Run provider-fixture.sh first.
+      FIXTURE_EVENTS: "${FIXTURE_EVENTS:-false}"
       FIXTURE_PROVIDER_KAFKA_PASSWORD: "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?set the provider fixture password}"

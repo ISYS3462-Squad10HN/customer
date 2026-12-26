@@ -49,3 +49,13 @@ allow discovery Read "${replies[@]}"
 allow pp-fixture Read "${requests[@]}"
 allow pp-fixture Write "${replies[@]}"
 allow pp-fixture Read --group roomscanner.pp.fixture
+
+# Event suggestions. Event retries for minutes, so both topics keep one day.
+for topic in rs.cp.pp.event-suggestion.request rs.pp.cp.event-suggestion.reply; do
+  kafka topics --create --if-not-exists --topic "$topic" --partitions 1 --replication-factor 1 \
+    --config retention.ms=86400000
+done
+allow event Write --topic rs.cp.pp.event-suggestion.request
+allow event Read --topic rs.pp.cp.event-suggestion.reply
+allow pp-fixture Read --topic rs.cp.pp.event-suggestion.request
+allow pp-fixture Write --topic rs.pp.cp.event-suggestion.reply

@@ -34,9 +34,12 @@ class FixtureProviderPortalConfiguration {
   FixtureProviderPortal fixtureAnswers(
       @Value("${discovery.catalogue.rooms:false}") boolean roomsOverKafka,
       @Value("${fixture.outage-market:}") String outageMarket,
-      @Value("${fixture.retry-market:}") String retryMarket) {
+      @Value("${fixture.retry-market:}") String retryMarket,
+      @Value("${fixture.events:false}") boolean suggestsForEvents) {
     return new FixtureProviderPortal(
-        FixtureDiscoveryApplication.syntheticCatalogue(outageMarket, retryMarket), roomsOverKafka);
+        FixtureDiscoveryApplication.syntheticCatalogue(outageMarket, retryMarket),
+        roomsOverKafka,
+        suggestsForEvents);
   }
 
   @Bean
