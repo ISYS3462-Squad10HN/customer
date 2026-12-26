@@ -610,14 +610,15 @@ class Transport(unittest.TestCase):
     def parts(*contents):
         return [production_poll.Part(len(data), lambda data=data: io.BytesIO(data)) for data in contents]
 
-    def test_request_states_six_sizes_and_sends_the_parts_in_order(self):
+    def test_request_states_seven_sizes_and_sends_the_parts_in_order(self):
         with TemporaryDirectory() as temp:
             received = Path(temp) / "received"
             save = f"import sys; open({str(received)!r}, 'wb').write(sys.stdin.buffer.read())"
             self.servers(save).apply("web", self.parts(
-                b"request", b"sig", b"tested", b"tsig", b"manifest", b"proof", b"config", b"layer"))
+                b"request", b"sig", b"tested", b"tsig", b"manifest", b"proof", b"approved", b"config", b"layer"))
             with received.open("rb") as stream:
-                self.assertEqual(b"apply 7 3 6 4 8 5\nrequestsigtestedtsigmanifestproofconfiglayer", stream.read())
+                self.assertEqual(b"apply 7 3 6 4 8 5 8\nrequestsigtestedtsigmanifestproofapprovedconfiglayer",
+                                 stream.read())
 
     def test_stuck_server_is_given_up(self):
         never_reads = "import time; time.sleep(20)"

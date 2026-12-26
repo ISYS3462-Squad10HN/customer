@@ -320,7 +320,7 @@ class SshServers:
             try:
                 with link.stdin as request:
                     # The attested manifest states the size of every later part.
-                    request.write(b"apply %d %d %d %d %d %d\n" % tuple(part.size for part in parts[:6]))
+                    request.write(b"apply %d %d %d %d %d %d %d\n" % tuple(part.size for part in parts[:7]))
                     for part in parts:
                         with part.open() as source:
                             shutil.copyfileobj(source, request, 1024**2)

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -13,9 +14,14 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import apply
 from apply import Halted, Server, serve
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "release"))
+import production_poll  # noqa: E402
+
 
 class AutomaticEntryPointTest(unittest.TestCase):
     def test_main_refuses_before_config_request_or_recovery(self):
@@ -371,6 +377,25 @@ class ProductionApply(unittest.TestCase):
         self.provenance.unapproved.add("v0.0.3")
         self.assert_refused_untouched(self.upload(), "nobody approved")
         self.assertEqual([], self.docker.loaded)
+
+    def test_server_reads_what_the_controller_sends(self):
+        body, signature = self.sign(self.private, self.request())
+        tested, tested_signature = self.sign(self.testing_key, accepted_by_testing(self.new))
+        evidence, received = "evidence/" + self.new["digest"][7:], self.root / "received"
+        with ZipFile(self.root / "candidate.zip", "w") as archive:
+            for name, data in ((f"{evidence}.manifest", IMAGE), (f"{evidence}.jsonl", b"attestation"),
+                               (f"{evidence}.approval.json", b"approval"),
+                               *((f"image/{sha(blob)[7:]}", blob) for blob in BLOBS)):
+                archive.writestr(name, data)
+        save = "import sys; open(sys.argv[1], 'wb').write(sys.stdin.buffer.read())"
+        with ZipFile(self.root / "candidate.zip") as archive:
+            production_poll.SshServers(lambda _: [sys.executable, "-c", save, str(received)]).apply("backend-a", [
+                *(production_poll.Part(len(data), lambda data=data: io.BytesIO(data))
+                  for data in (body, signature, tested, tested_signature)),
+                *production_poll.image_parts(archive, self.new["digest"])])
+        with received.open("rb") as stream:
+            self.assertEqual("applied", serve(self.server(), stream))
+        self.assertEqual("v0.0.3", self.service()["version"])
 
     def test_stop_file_of_an_operator_refuses_even_an_approved_release(self):
         (self.state / "halted").write_text("incident\n")
