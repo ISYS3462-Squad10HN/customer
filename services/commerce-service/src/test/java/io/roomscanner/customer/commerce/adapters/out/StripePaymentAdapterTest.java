@@ -25,7 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Runs the adapter against a local stand-in for the Stripe API. Nothing leaves the machine. */
 class StripePaymentAdapterTest {
-  record Call(String method, String path, String body, String idempotencyKey) {}
+  record Call(String method, String path, String query, String body, String idempotencyKey) {}
 
   private final UUID attempt = UUID.randomUUID();
   private final List<Call> calls = new ArrayList<>();
@@ -47,6 +47,7 @@ class StripePaymentAdapterTest {
                 new Call(
                     method,
                     path,
+                    exchange.getRequestURI().getQuery(),
                     URLDecoder.decode(body, StandardCharsets.UTF_8),
                     exchange.getRequestHeaders().getFirst("Idempotency-Key")));
             var route = method + " " + path;
@@ -127,12 +128,45 @@ class StripePaymentAdapterTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"failed,succeeded", "succeeded,failed"})
+  @CsvSource({"failed,succeeded", "succeeded,failed", "pending,succeeded", "succeeded,pending"})
   void conflictingRefundsStayPendingInEitherOrder(String first, String second) {
     reply("GET /v1/refunds", 200, refundPage("re_1", first, true));
     reply("GET /v1/refunds?next", 200, refundPage("re_2", second, false));
     assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
     assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void unmatchedOrWrongPaymentRefundAlongsideAnExactMatchStaysUnresolved() {
+    reply("GET /v1/refunds", 200, refundPage("re_match", "succeeded", true));
+    for (String second :
+        new String[] {
+          refundPage("re_unmatched", "pending", false)
+              .replace(attempt.toString(), UUID.randomUUID().toString()),
+          refundPage("re_foreign", "succeeded", false).replace("pi_ok", "pi_other")
+        }) {
+      reply("GET /v1/refunds?next", 200, second);
+      assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    }
+    assertThat(calls)
+        .filteredOn(call -> call.path().equals("/v1/refunds"))
+        .allMatch(
+            call -> call.method().equals("GET") && call.query().contains("payment_intent=pi_ok"))
+        .anyMatch(call -> call.query().contains("starting_after=re_match"));
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void noRefundOrOnlyUnmatchedPendingRefundDoesNotAuthorizeAWrite() {
+    reply("GET /v1/refunds", 200, "{\"object\":\"list\",\"has_more\":false,\"data\":[]}");
+    assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    reply(
+        "GET /v1/refunds",
+        200,
+        refundPage("re_unmatched", "pending", false)
+            .replace(attempt.toString(), UUID.randomUUID().toString()));
+    assertThat(adapter.lookupRefund(attempt, "pi_ok")).isEmpty();
+    assertThat(calls).noneMatch(call -> !call.method().equals("GET"));
   }
 
   @Test
@@ -167,6 +201,7 @@ class StripePaymentAdapterTest {
 
     assertThatThrownBy(() -> adapter.lookupRefund(attempt, "pi_ok"))
         .isInstanceOf(IllegalStateException.class);
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
   }
 
   @Test

@@ -3,8 +3,12 @@ package io.roomscanner.customer.commerce.application;
 import io.roomscanner.customer.commerce.CommerceError;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -14,6 +18,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("commerce")
 public class SettlementService {
+  private static final Logger LOG = LoggerFactory.getLogger(SettlementService.class);
+
+  /** Proposed internal investigation threshold, not a refund completion promise. */
+  private static final Duration REFUND_FOLLOW_UP = Duration.ofHours(24);
+
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final PaymentPort processor;
@@ -101,6 +110,17 @@ public class SettlementService {
    */
   @Scheduled(fixedDelay = 30000)
   public void reconcileRefunds() {
+    try {
+      reconcilePendingRefunds();
+      flagOverdueRefunds();
+    } catch (RuntimeException unavailable) {
+      // A batch-level query failure may leave no verified action ID. Let the scheduler try
+      // again without passing a database or processor stack trace to the scheduled-task logger.
+      LOG.warn("Refund reconciliation deferred: {}", verificationFailure(unavailable));
+    }
+  }
+
+  private void reconcilePendingRefunds() {
     var pending =
         jdbc.queryForList(
             """
@@ -111,7 +131,9 @@ public class SettlementService {
           order by a.checked_at nulls first, a.action_id limit 50
           for update of a skip locked
         )
-        update commerce_settlement a set checked_at=? from due
+        update commerce_settlement a
+          set checked_at=now.at,pending_since=coalesce(a.pending_since,now.at)
+          from due,(select ?::timestamptz as at) now
         where a.action_id=due.action_id and a.operation='REFUND'
         returning a.action_id,a.original_reference
         """,
@@ -124,12 +146,40 @@ public class SettlementService {
             .lookupRefund(action, (String) command.get("original_reference"))
             .filter(result -> !"PENDING".equals(result.status()))
             .ifPresent(result -> resolve(action, "REFUND", result));
-      } catch (IllegalStateException | CommerceError unresolved) {
-        // One unavailable or mismatched result must not block other refunds.
-        System.getLogger(SettlementService.class.getName())
-            .log(System.Logger.Level.WARNING, "Refund verification pending for action {0}", action);
+      } catch (RuntimeException unresolved) {
+        // One failed check must not block other refunds or the follow-up below.
+        LOG.warn(
+            "Refund verification pending for action {}: {}",
+            action,
+            verificationFailure(unresolved));
       }
     }
+  }
+
+  /**
+   * Flags each overdue refund once, for a person to check. It sends nothing and changes no status,
+   * so later lookups can still complete the original refund.
+   */
+  private void flagOverdueRefunds() {
+    var now = clock.instant();
+    var overdue =
+        jdbc.queryForList(
+            """
+        update commerce_settlement set flagged_at=?
+        where operation='REFUND' and status='PENDING' and flagged_at is null and pending_since<=?
+        returning action_id
+        """,
+            UUID.class,
+            Timestamp.from(now),
+            Timestamp.from(now.minus(REFUND_FOLLOW_UP)));
+    for (var action : overdue) LOG.error("Refund needs a manual check, action {}", action);
+  }
+
+  private static String verificationFailure(RuntimeException error) {
+    // Do not log exception messages, stack traces, provider responses or database diagnostics.
+    if (error instanceof CommerceError) return "RESULT_NOT_VERIFIED";
+    if (error instanceof DataAccessException) return "DATA_ACCESS_UNAVAILABLE";
+    return "PROCESSOR_LOOKUP_UNAVAILABLE";
   }
 
   /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
@@ -139,7 +189,7 @@ public class SettlementService {
             ignored ->
                 jdbc.query(
                     """
-      update commerce_settlement a set status='PENDING'
+      update commerce_settlement a set status='PENDING',pending_since=?
       from commerce_payment p join commerce_booking b on p.booking_id=b.id
       where a.payment_id=p.id and p.id=? and a.status='READY' and p.processor_account=?
         and (a.operation<>'RELEASE' or b.status='CONFIRMED')
@@ -152,6 +202,7 @@ public class SettlementService {
                             r.getString(3),
                             r.getString(4),
                             r.getLong(5)),
+                    Timestamp.from(clock.instant()),
                     payment,
                     processor.account()));
     for (var command : work) {

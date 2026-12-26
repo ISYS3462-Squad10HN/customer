@@ -64,13 +64,14 @@ public abstract class CommerceDatabaseTest {
       var pg = EmbeddedPostgres.builder().setServerConfig("listen_addresses", "127.0.0.1").start();
       migrate(pg.getPostgresDatabase(), BEFORE_PROVIDER_EXCHANGE);
       migrate(pg.getPostgresDatabase(), PROVIDER_EXCHANGE);
+      migrate(pg.getPostgresDatabase(), "V16__refund_follow_up.sql");
       return pg;
     } catch (IOException e) {
       throw new IllegalStateException("Could not start isolated test database", e);
     }
   }
 
-  static void migrate(DataSource database, String... migrations) {
+  protected static void migrate(DataSource database, String... migrations) {
     for (var migration : migrations)
       new ResourceDatabasePopulator(new ClassPathResource("db/commerce/" + migration))
           .execute(database);
