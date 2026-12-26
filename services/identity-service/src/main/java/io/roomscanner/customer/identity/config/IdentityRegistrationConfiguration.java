@@ -180,8 +180,7 @@ class IdentityRegistrationConfiguration {
             properties.activationTtl(), properties.staleReservation()));
   }
 
-  private static AesGcmSecretSealer sealer(
-      IdentityRegistrationProperties properties, SecureRandom random) {
+  static AesGcmSecretSealer sealer(IdentityRegistrationProperties properties, SecureRandom random) {
     if (properties.sealingKey() == null || properties.sealingKey().isBlank()) {
       throw new IllegalStateException("roomscanner.identity.sealing-key is required");
     }
@@ -192,7 +191,7 @@ class IdentityRegistrationConfiguration {
     return new JdbcAccountShard(JdbcClient.create(source), transactions(source));
   }
 
-  private static TransactionTemplate transactions(DataSource source) {
+  static TransactionTemplate transactions(DataSource source) {
     return new TransactionTemplate(new DataSourceTransactionManager(source));
   }
 

@@ -10,6 +10,18 @@ spring:
       timeout: 2s
       connect-timeout: 2s
 
+# At DEBUG or TRACE these print access tokens, phone numbers and customer IDs. They stay quiet even
+# when everything else is turned up. ProfileLoggingTest runs with these levels.
+logging:
+  level:
+    # Every argument of a request handler, including the Authorization header.
+    org.springframework.web.method.HandlerMethod: INFO
+    # The part of a broken JSON body that could not be read.
+    org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver: INFO
+    # Every SQL parameter: Spring JDBC, then the PostgreSQL driver.
+    org.springframework.jdbc.core.StatementCreatorUtils: INFO
+    org.postgresql: INFO
+
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8081}
