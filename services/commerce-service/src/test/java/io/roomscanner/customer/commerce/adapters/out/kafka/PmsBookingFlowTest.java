@@ -158,8 +158,13 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
   /** Answers the newest request of an exchange. */
   private void reply(String exchange, String template) {
+    reply(exchange, template, requests(exchange).getLast().key());
+  }
+
+  private void reply(String exchange, String template, String key) {
     var correlation = body(requests(exchange).getLast()).get("correlationId").asString();
-    receive(exchange + ".response", template.replace("CORRELATION", correlation));
+    var bytes = template.replace("CORRELATION", correlation).getBytes(UTF_8);
+    replies.receive(new ConsumerRecord<>(exchange + ".response", 0, 0, key, bytes));
   }
 
   private void answerQuote(String payload) {
@@ -1380,6 +1385,27 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     ask(nextKey(), "SQUAD-9", null);
     dispatcher.dispatch();
     reply(QUOTE, previousOrderPaid("QUOTE_MISMATCH", false));
+    var third = quotedAgain(null);
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, third, null));
+  }
+
+  @Test
+  void aMisboundOrContradictoryRefusalCannotReleaseTheEarlierPayment() {
+    var first = openedPage();
+    var second = ask(nextKey(), "SQUAD-9", first).orderId();
+    dispatcher.dispatch();
+    var paid = previousOrderPaid("QUOTE_MISMATCH", false);
+    var contradictory = paid.replace("\"payload\":null", "\"payload\":" + quoteReply());
+    var wrongKey = UUID.randomUUID().toString();
+    assertThatThrownBy(() -> reply(QUOTE, paid, wrongKey))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> reply(QUOTE, ok("Quote", quoteReply()), wrongKey))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> reply(QUOTE, contradictory))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(second).status()).isEqualTo("QUOTE_PENDING");
+    assertThat(order(second).failureCode()).isNull();
+    assertThat(order(first).paymentStatus()).isEqualTo("UNVERIFIED");
     var third = quotedAgain(null);
     refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, third, null));
   }

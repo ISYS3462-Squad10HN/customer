@@ -158,11 +158,12 @@ public class PartnerOutcomes {
     }
   }
 
-  public void quoted(UUID correlationId, Quote quote) {
+  public void quoted(UUID correlationId, String roomKey, Quote quote) {
     answer(
         correlationId,
         "QUOTE",
         order -> {
+          require(order.stay().roomId().toString().equals(roomKey));
           if (!order.awaitsQuote()) return;
           requireAgreed(order, quote);
           // The agreement issues this ID with the price but names no field for it, so it may be
@@ -186,11 +187,12 @@ public class PartnerOutcomes {
         });
   }
 
-  public void quoteRefused(UUID correlationId, Refusal refusal) {
+  public void quoteRefused(UUID correlationId, String roomKey, Refusal refusal) {
     answer(
         correlationId,
         "QUOTE",
         order -> {
+          require(order.stay().roomId().toString().equals(roomKey));
           if (!order.awaitsQuote()) return;
           require(refusal.orderId() == null || order.id().equals(refusal.orderId()));
           // The reason says more than the code, for example that the earlier order was paid.

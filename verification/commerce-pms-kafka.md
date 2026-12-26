@@ -64,13 +64,18 @@ SELECT id, squad_code, status, cancellation FROM commerce_partner_order
 WHERE status IN ('QUOTE_PENDING', 'QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL')
    OR (status = 'CONFIRMED' AND check_out >= current_date)
    OR (cancellation = 'REQUESTED' AND status <> 'CANCELLED')
-   OR refund_status = 'PENDING'
-   -- The owner may still report a refund for these.
-   OR (status IN ('EXPIRED', 'SUPERSEDED', 'NOT_BOOKED') AND opened_at IS NOT NULL
-       AND refund_status IS NULL AND expires_at > now() - interval '1 day');
+   OR refund_status IN ('PENDING', 'FAILED')
+   OR (status IN ('EXPIRED', 'SUPERSEDED', 'NOT_BOOKED', 'CANCELLED') AND opened_at IS NOT NULL
+       AND failure_code IS DISTINCT FROM 'PAYMENT_NOT_COMPLETED'
+       AND (refund_status IS DISTINCT FROM 'SUCCEEDED'
+            OR refund_amount_minor IS DISTINCT FROM amount_minor));
 
 SELECT order_id, kind, attempt, state FROM commerce_partner_command WHERE state <> 'ANSWERED';
 ```
+
+Keep recovery running while either query returns rows. A failed refund can still succeed manually. A page's age never proves that the owner closed it. If the owner settles outside the stream, record authoritative closure or full settlement against the order before retiring recovery. For any unresolved row, an exception requires a documented, owner-approved tracking and replay handoff with the order reference, responsible operator and next check.
+
+For a disposable rollback check, mark a cancelled order and a superseded order with failed refunds. Set another opened, expired order's expiry to two days ago without recording a payment outcome. All three must remain in the first result. A full successful refund or a definitive unpaid response clears its respective funds hold. A partial refund alone does not.
 
 `COMMERCE_CHECKOUT_ENABLED=false` refuses new prices, asking again for an unanswered one, and first visits to a payment page. A payment page that was already opened, its booking, cancellations and refunds carry on. The setting pauses every new Commerce payment, including Premium.
 
