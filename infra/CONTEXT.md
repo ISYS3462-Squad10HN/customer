@@ -51,6 +51,17 @@ Testers choose when the reply arrives. For a search, type the phrase as the hote
 | Too late, 10 seconds | `test late answer` | Aoi Residence / Bom Residence | Unavailable, and the late reply is ignored |
 | Sent twice | `test repeated answer` | Kumo House / Dalsoop House | Normal, with nothing shown twice |
 
+With `FIXTURE_EVENTS=true` the stand-in also suggests hotels for a saved event. Turn it on together with Event's own Kafka exchange, after `provider-fixture.sh` has created the two topics. With `DISCOVERY_CATALOGUE_ROOMS` on, only Tokyo and Seoul events get hotels, and any other city gets `INVALID_LOCATION`. It answers with the two best rated sample hotels that have free rooms. The ratings are invented. Testers choose another case by putting a phrase anywhere in the event's name:
+
+| Phrase in the event name | What happens |
+| --- | --- |
+| `test no rooms` | `NO_AVAILABLE_PROVIDERS` |
+| `test unknown location` | `INVALID_LOCATION` |
+| `test no answer` | No reply. Event asks four times, one minute apart. |
+| `test slow answer` | The reply comes after 3 seconds. |
+| `test late answer` | Each reply comes after 70 seconds, when Event has already asked again. |
+| `test repeated answer` | The reply comes twice. |
+
 A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 
 To roll back, remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.

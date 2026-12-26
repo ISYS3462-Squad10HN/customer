@@ -60,6 +60,26 @@ class FixtureProviderPortalWiringTest {
   }
 
   @Test
+  void answersEventSuggestionsOnlyWithTheirOwnSwitch() {
+    runner
+        .withPropertyValues(
+            "discovery.catalogue.enabled=true",
+            "fixture.events=true",
+            "fixture.provider-kafka-password=" + PASSWORD)
+        .run(
+            context ->
+                assertThat(
+                        context
+                            .getBean(ConcurrentMessageListenerContainer.class)
+                            .getContainerProperties()
+                            .getTopics())
+                    .containsExactlyInAnyOrder(
+                        "rs.cp.pp.room-search.request",
+                        "rs.cp.pp.provider-rooms.request",
+                        "rs.cp.pp.event-suggestion.request"));
+  }
+
+  @Test
   void keepsRoomsInProcessUntilTheirOwnSwitchIsOn() {
     runner
         .withPropertyValues(
