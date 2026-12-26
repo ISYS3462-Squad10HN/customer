@@ -42,6 +42,37 @@ Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapte
 
 Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check has passed on Testing. Check both cities from search to room list to a freshly opened room page with the same hotel and room IDs. Also check that a direct API search for another city, such as `JP-SPK`, is refused, that an outage has no fallback, that the switch is off by default, and that rollback works.
 
+Testers choose when the reply arrives. For a search, type the phrase as the hotel name. For rooms, open the hotel in Tokyo or Seoul, with `DISCOVERY_CATALOGUE_ROOMS` on.
+
+| Case | Search phrase | Hotel, Tokyo / Seoul | Expected result |
+| --- | --- | --- | --- |
+| No answer | `test no answer` | Mori Retreat / Sori Retreat | Unavailable |
+| Slow, 3 seconds | `test slow answer` | None | The city's hotels, after a retry |
+| Too late, 10 seconds | `test late answer` | Aoi Residence / Bom Residence | Unavailable, and the late reply is ignored |
+| Sent twice | `test repeated answer` | Kumo House / Dalsoop House | Normal, with nothing shown twice |
+
+### Partner cities through the PMS
+
+The same image carries a synthetic PMS with its own switch and login, `pms-fixture`. To add it, also set `FIXTURE_PMS_KAFKA_PASSWORD`, pass it to `provider-fixture.sh` with a second `-e FIXTURE_PMS_KAFKA_PASSWORD`, and set `DISCOVERY_CATALOGUE_PMS` to `true`. It answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for Hanoi, Da Nang and Bangkok. The website offers Hanoi; the API reaches all three.
+
+Search Hanoi, then type a phrase as the hotel name or open a hotel:
+
+| Case | Search phrase | Hotel | Expected result |
+| --- | --- | --- | --- |
+| Normal | `Lake` | Hanoi Lake Hotel | Hotels and rooms, with listed prices and a missing-photo message |
+| No match | `no such hotel` | None | An empty result, not an error |
+| No answer | `test no answer` | Hanoi Sen Retreat | Unavailable |
+| Slow, 1 second | `test slow answer` | None | The city's hotels |
+| Too late, 10 seconds | `test late answer` | Hanoi Tre Residence | Unavailable, and the late reply is ignored |
+| Sent twice | `test repeated answer` | Hanoi May House | Normal, with nothing shown twice |
+| PMS outage | `test unavailable` | Hanoi Offline Inn | Unavailable |
+| Hotel withdrawn after the search | None | Hanoi Withdrawn Inn | Not found |
+| Room withdrawn after the list | None | Hanoi Changing Inn, Twin Room | Not found |
+
+The stand-in ignores `ANY` searches, because the Customer Portal does not send them.
+
+### Older searches and rollback
+
 A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 
 To roll back, turn [bookings](#bookings) off first, then remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.

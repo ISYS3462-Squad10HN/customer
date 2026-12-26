@@ -14,3 +14,6 @@ services:
       # Turn on together with COMMERCE_PROVIDER_KAFKA_ENABLED. It waits until Commerce's topics exist.
       FIXTURE_BOOKINGS: "${FIXTURE_BOOKINGS:-false}"
       FIXTURE_PROVIDER_KAFKA_PASSWORD: "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?set the provider fixture password}"
+      # Partner cities such as Hanoi. Needs its own login from data/provider-fixture.sh.
+      DISCOVERY_CATALOGUE_PMS: "${DISCOVERY_CATALOGUE_PMS:-false}"
+      FIXTURE_PMS_KAFKA_PASSWORD: "${FIXTURE_PMS_KAFKA_PASSWORD:-}"

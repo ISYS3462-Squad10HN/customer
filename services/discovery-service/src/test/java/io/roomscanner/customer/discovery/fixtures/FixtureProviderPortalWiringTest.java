@@ -93,6 +93,32 @@ class FixtureProviderPortalWiringTest {
                     .hasMessageContaining("its own Kafka password"));
   }
 
+  @Test
+  void thePmsStandInHasItsOwnSwitchAndLogin() {
+    runner
+        .withPropertyValues(
+            "discovery.catalogue.pms=true", "fixture.pms-kafka-password=" + PASSWORD)
+        .run(
+            context -> {
+              assertThat(context)
+                  .hasBean("fixtureCatalogue")
+                  .doesNotHaveBean("fixtureProviderPortal");
+              var container = context.getBean(ConcurrentMessageListenerContainer.class);
+              assertThat(container.getContainerProperties().getTopics())
+                  .containsExactlyInAnyOrder(
+                      "pms.search.cities.request",
+                      "pms.search.providers.request",
+                      "pms.search.rooms.request");
+              assertThat(container.getGroupId()).isEqualTo("roomscanner.pms.fixture");
+              var consumers =
+                  (ConsumerFactory<?, ?>)
+                      ReflectionTestUtils.getField(container, "consumerFactory");
+              assertThat(consumers.getConfigurationProperties().get("sasl.jaas.config"))
+                  .asString()
+                  .contains("\"pms-fixture\"", PASSWORD);
+            });
+  }
+
   @Configuration(proxyBeanMethods = false)
   static class NoBroker {
     @Bean
