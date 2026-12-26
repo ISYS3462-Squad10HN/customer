@@ -1,3 +1,4 @@
+import { waitMessage } from '../../shared/http';
 import type {
   ActivationOutcome,
   RegistrationApi,
@@ -28,11 +29,6 @@ export function createState<State>(initial: State) {
       };
     },
   };
-}
-
-export function waitMessage(retryAfter?: number) {
-  if (!retryAfter) return 'Too many attempts. Wait a minute, then try again.';
-  return `Too many attempts. Try again in ${retryAfter} ${retryAfter === 1 ? 'second' : 'seconds'}.`;
 }
 
 export type RegistrationState =

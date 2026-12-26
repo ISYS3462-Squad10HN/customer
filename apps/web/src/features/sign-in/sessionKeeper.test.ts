@@ -203,6 +203,84 @@ test('a refresh outage is 503 and keeps the session; a refusal is 401 and ends i
   expect(send).not.toHaveBeenCalled();
 });
 
+test('a refresh refused by the rate limit is 429 with the wait, and works afterwards', async () => {
+  const { store, api, keeper, expire } = setup();
+  store.signIn(customer('old'));
+  expire();
+  const send = vi.fn<typeof fetch>(async () => new Response('{}'));
+  const get = createAuthenticatedGet(store, keeper.refresh, send);
+
+  api.refresh.mockResolvedValueOnce({ kind: 'limited', retryAfter: 30 });
+  const refused = await get('/api/bookings', signal());
+  expect(refused.status).toBe(429);
+  expect(refused.headers.get('Retry-After')).toBe('30');
+  api.refresh.mockResolvedValueOnce({ kind: 'limited' });
+  expect(
+    (await get('/api/bookings', signal())).headers.has('Retry-After'),
+  ).toBe(false);
+  expect(store.getSession().status).toBe('signed-in');
+  expect(send).not.toHaveBeenCalled();
+
+  expect((await get('/api/bookings', signal())).status).toBe(200);
+  expect(store.getAccessToken()).toBe('next');
+});
+
+test('a page load refused by the rate limit keeps the session for a later check', async () => {
+  sessionHint.remember();
+  const { store, api, keeper } = setup();
+  api.refresh.mockResolvedValueOnce({ kind: 'limited', retryAfter: 30 });
+  await keeper.restore();
+  expect(store.getSession()).toEqual({ status: 'unavailable', retryAfter: 30 });
+  expect(sessionHint.exists()).toBe(true);
+
+  await keeper.restore();
+  expect(store.getSession().status).toBe('signed-in');
+});
+
+test('a lost cookie replacement is not sent again, and the next check ends the session', async () => {
+  sessionHint.remember();
+  const store = createSessionStore(undefined, sessionHint);
+  const send = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(new TypeError('lost'));
+  const keeper = createSessionKeeper(
+    store,
+    createSessionApi(send),
+    sessionHint,
+    queue(),
+  );
+  await keeper.restore();
+  // Identity may have replaced the cookie, or may never have seen the request.
+  expect(store.getSession()).toEqual({ status: 'unavailable' });
+  expect(sessionHint.exists()).toBe(true);
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // It had, so the old cookie is refused when the customer asks for another check.
+  send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await keeper.restore();
+  expect(store.getSession()).toEqual({ status: 'signed-out' });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('CP-LOGIN-M03: sign-out passes on the wait at each step and keeps the session', async () => {
+  const { store, api, keeper, expire } = setup();
+  store.signIn(customer('old'));
+  const limited = { kind: 'limited', retryAfter: 9 } as const;
+
+  api.signOut.mockResolvedValueOnce(limited);
+  await expect(keeper.signOut()).resolves.toEqual(limited);
+  expect(api.refresh).not.toHaveBeenCalled();
+
+  expire();
+  api.refresh.mockResolvedValueOnce(limited);
+  await expect(keeper.signOut()).resolves.toEqual(limited);
+  expect(api.signOut).toHaveBeenCalledTimes(1);
+
+  expect(store.getSession().status).toBe('signed-in');
+  expect(sessionHint.exists()).toBe(true);
+  await expect(keeper.signOut()).resolves.toBe(true);
+});
+
 test("another customer's answer never reaches a page opened before the change", async () => {
   const { store, api, keeper, expire } = setup();
   store.signIn(customer('old', 'a'));
@@ -323,6 +401,105 @@ test('sign-out treats a session that is already over as done, and an unknown sta
   expect(store.getSession()).toEqual({ status: 'signed-out' });
 });
 
+// Synthetic gateway failures. Whatever the reason, sign-out is only confirmed by Identity.
+test.each([
+  [429, 'revocation'],
+  [504, 'revocation'],
+  [429, 'refresh'],
+  [504, 'refresh'],
+] as const)(
+  'CP-LOGIN-M03: HTTP %i during %s cannot confirm sign-out',
+  async (status, operation) => {
+    const expired = operation === 'refresh';
+    const { store, expire } = setup();
+    store.signIn(customer('current'));
+    if (expired) expire();
+    const send = vi.fn<typeof fetch>(
+      async () =>
+        new Response(null, {
+          status,
+          headers: status === 429 ? { 'Retry-After': '17' } : {},
+        }),
+    );
+    const keeper = createSessionKeeper(
+      store,
+      createSessionApi(send),
+      sessionHint,
+      queue(),
+    );
+
+    await expect(keeper.signOut()).resolves.toEqual(
+      status === 429 ? { kind: 'limited', retryAfter: 17 } : false,
+    );
+    expect(send.mock.calls.map(([path]) => path)).toEqual([
+      expired ? '/api/auth/tokens/refresh' : '/api/auth/sessions/current',
+    ]);
+    expect(store.getSession().status).toBe('signed-in');
+    expect(sessionHint.exists()).toBe(true);
+  },
+);
+
+test('sign-out cannot refresh a shared cookie without a current session', async () => {
+  const { api, keeper } = setup();
+  await expect(keeper.signOut()).resolves.toBe(false);
+  expect(api.refresh).not.toHaveBeenCalled();
+  expect(api.signOut).not.toHaveBeenCalled();
+});
+
+test('a queued sign-out cannot start against a replacement session', async () => {
+  const { store, api, keeper } = setup();
+  store.signIn(customer('old'));
+  const leaving = keeper.signOut();
+  // Even the same customer signing in again starts a different session.
+  store.signIn(customer('new'));
+  await expect(leaving).resolves.toBe(false);
+  expect(api.signOut).not.toHaveBeenCalled();
+  expect(api.refresh).not.toHaveBeenCalled();
+  expect(store.getAccessToken()).toBe('new');
+});
+
+test('a refusal for a previous account cannot trigger a refresh for its replacement', async () => {
+  const { store, api, keeper } = setup();
+  store.signIn(customer('old', 'a'));
+  api.signOut.mockImplementationOnce(async () => {
+    store.signIn(customer('new', 'b'));
+    return 'refused';
+  });
+  await expect(keeper.signOut()).resolves.toBe(false);
+  expect(api.refresh).not.toHaveBeenCalled();
+  expect(api.signOut).toHaveBeenCalledTimes(1);
+  expect(store.getCustomerId()).toBe('b');
+});
+
+test.each([refreshed('late', 'a'), { kind: 'ended' } as const])(
+  'sign-out discards a late $kind result after an account switch',
+  async (result) => {
+    const { store, api, keeper, expire } = setup();
+    store.signIn(customer('old', 'a'));
+    expire();
+    api.refresh.mockImplementationOnce(async () => {
+      store.signIn(customer('new', 'b'));
+      return result;
+    });
+    await expect(keeper.signOut()).resolves.toBe(false);
+    expect(api.signOut).not.toHaveBeenCalled();
+    expect(store.getCustomerId()).toBe('b');
+    expect(store.getAccessToken()).toBe('new');
+    expect(sessionHint.exists()).toBe(true);
+  },
+);
+
+test('sign-out cannot revoke a different customer returned by the shared refresh cookie', async () => {
+  const { store, api, keeper, expire } = setup();
+  store.signIn(customer('old', 'a'));
+  expire();
+  api.refresh.mockResolvedValueOnce(refreshed('other', 'b'));
+  await expect(keeper.signOut()).resolves.toBe(false);
+  expect(api.signOut).not.toHaveBeenCalled();
+  expect(store.getCustomerId()).toBe('b');
+  expect(sessionHint.exists()).toBe(true);
+});
+
 test('a refresh that waited for a sign-out does nothing', async () => {
   const { store, api, keeper } = setup();
   store.signIn(customer('old'));
@@ -440,6 +617,16 @@ test.each<[string, () => Response, RefreshResult]>([
   ],
   ['an unusable body', () => Response.json({}), { kind: 'unavailable' }],
   [
+    'a lost connection behind a proxy',
+    () => new Response(null, { status: 502 }),
+    { kind: 'unavailable' },
+  ],
+  [
+    'a rate limit',
+    () => new Response(null, { status: 429, headers: { 'Retry-After': '7' } }),
+    { kind: 'limited', retryAfter: 7 },
+  ],
+  [
     'no answer',
     () => {
       throw new TypeError('offline');
@@ -471,4 +658,16 @@ test.each([
     method: 'DELETE',
     headers: { Authorization: 'Bearer t' },
   });
+});
+
+test('revokeCurrentSession: a rate limit says when to try again', async () => {
+  const send = vi.fn<typeof fetch>(
+    async () =>
+      new Response(null, { status: 429, headers: { 'Retry-After': '7' } }),
+  );
+  await expect(createSessionApi(send).signOut('t')).resolves.toEqual({
+    kind: 'limited',
+    retryAfter: 7,
+  });
+  expect(send).toHaveBeenCalledTimes(1);
 });

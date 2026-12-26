@@ -18,6 +18,8 @@ import { portalSession } from '../sign-in/session';
 import type { SessionStore } from '../sign-in/session';
 import { acrossTabs } from '../sign-in/sessionKeeper';
 import type { SignedInSession } from '../sign-in/signInApi';
+import { waitMessage } from '../../shared/http';
+import type { Limited } from '../../shared/http';
 import { GoogleSignIn, ssoReturnKey } from './GoogleSignIn';
 import { googleSignInEnabled } from './availability';
 import { createSsoApi } from './ssoApi';
@@ -32,8 +34,10 @@ export type CompleteState =
         | 'expired'
         | 'denied'
         | 'unavailable'
+        | 'unknown'
         | 'registered';
     }
+  | (Limited & { status: 'limited' })
   | {
       status: 'details';
       token: string;
@@ -174,6 +178,8 @@ export function CompleteSignIn({
         token: outcome.registrationToken,
         errors: {},
       });
+    else if (outcome.kind === 'limited')
+      setState({ ...outcome, status: 'limited' });
     else setState({ status: outcome.kind });
   }
 
@@ -245,6 +251,24 @@ export function CompleteSignIn({
       case 'expired':
         setState({ status: 'expired' });
         return;
+      case 'limited':
+        setState({
+          ...state,
+          submitting: false,
+          errors: {},
+          message: waitMessage(outcome.retryAfter),
+        });
+        return;
+      case 'unknown':
+        // The form stays. If the account exists, sending it again leads to the 'registered' page.
+        setState({
+          ...state,
+          submitting: false,
+          errors: {},
+          message:
+            'We could not confirm whether your account was created. Try again. If it was, we will ask you to continue with Google.',
+        });
+        return;
       case 'unavailable':
         setState({
           ...state,
@@ -265,6 +289,34 @@ export function CompleteSignIn({
             ? 'Checking your Google account…'
             : 'Taking you to your page…'}
         </p>
+      </section>
+    );
+  }
+
+  if (state.status === 'limited') {
+    return (
+      <section className="portal-page rs-stay auth registration-result">
+        <h1 tabIndex={-1} ref={heading}>
+          Your sign-in has to wait
+        </h1>
+        <p role="alert">
+          {waitMessage(state.retryAfter)} Google already confirmed your account,
+          so you do not have to start again.
+        </p>
+        <button
+          className="rs-button rs-button--primary"
+          type="button"
+          onClick={() => {
+            // The gateway refused the code before Identity saw it, so it is still unused.
+            setState({ status: 'checking' });
+            void redeem();
+          }}
+        >
+          Try again
+        </button>
+        <AuthSwitch>
+          <SignInLink href={signIn}>Sign in with your password</SignInLink>
+        </AuthSwitch>
       </section>
     );
   }
@@ -290,6 +342,10 @@ export function CompleteSignIn({
       unavailable: [
         'Google sign-in is temporarily unavailable',
         'Try again shortly, or sign in with your email or phone number.',
+      ],
+      unknown: [
+        'We could not confirm your sign-in',
+        'No answer came back, so your Google sign-in may or may not have finished. Each one works once. Start again.',
       ],
       registered: [
         'You already have an account',

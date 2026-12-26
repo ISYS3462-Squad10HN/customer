@@ -68,23 +68,68 @@ test.each([
   [400, { code: 'VALIDATION_FAILED' }, 'expired'],
   [401, { code: 'UNAUTHENTICATED' }, 'denied'],
   [503, { code: 'SERVICE_UNAVAILABLE' }, 'unavailable'],
-  [200, { status: 'AUTHENTICATED' }, 'unavailable'],
-  [200, { status: 'REGISTRATION_REQUIRED' }, 'unavailable'],
-  [200, { status: 'SOMETHING_ELSE' }, 'unavailable'],
+  // Identity used the code, or may have.
+  [200, { status: 'AUTHENTICATED' }, 'unknown'],
+  [200, { status: 'REGISTRATION_REQUIRED' }, 'unknown'],
+  [200, { status: 'SOMETHING_ELSE' }, 'unknown'],
+  [502, undefined, 'unknown'],
+  [504, { code: 'GATEWAY_TIMEOUT' }, 'unknown'],
 ])('callback %i %j is %s', async (status, body, kind) => {
   expect(await createSsoApi(reply(status, body)).complete('c', 's')).toEqual({
     kind,
   });
 });
 
-test('a network failure is unavailable', async () => {
-  const send = vi.fn(async () => {
-    throw new TypeError('offline');
+test('a lost answer or a timeout stays unknown and is sent once', async () => {
+  for (const send of [
+    vi.fn<typeof fetch>(async () => {
+      throw new TypeError('offline');
+    }),
+    vi.fn<typeof fetch>(
+      (_, init) =>
+        new Promise((_resolve, reject) => {
+          init!.signal!.addEventListener('abort', () =>
+            reject(init!.signal!.reason as Error),
+          );
+        }),
+    ),
+  ]) {
+    const api = createSsoApi(send, 20);
+    expect(await api.complete('c', 's')).toEqual({ kind: 'unknown' });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await api.register('t', profile)).toEqual({ kind: 'unknown' });
+    expect(send).toHaveBeenCalledTimes(2);
+  }
+});
+
+test('a request that could not take its turn was never sent', async () => {
+  const send = vi.fn<typeof fetch>();
+  const api = createSsoApi(send, 1_000, async () => {
+    throw new Error('no lock');
   });
-  const api = createSsoApi(send);
   expect(await api.complete('c', 's')).toEqual({ kind: 'unavailable' });
   expect(await api.register('t', profile)).toEqual({ kind: 'unavailable' });
+  expect(send).not.toHaveBeenCalled();
 });
+
+test.each([
+  ['17', { kind: 'limited', retryAfter: 17 }],
+  [undefined, { kind: 'limited' }],
+])(
+  'a refusal with Retry-After %s says when to go on',
+  async (wait, limited) => {
+    const send = vi.fn<typeof fetch>(
+      async () =>
+        new Response('{"code":"RATE_LIMITED"}', {
+          status: 429,
+          headers: wait ? { 'Retry-After': wait } : {},
+        }),
+    );
+    const api = createSsoApi(send);
+    expect(await api.complete('c', 's')).toEqual(limited);
+    expect(await api.register('t', profile)).toEqual(limited);
+  },
+);
 
 test('leaving the page drops a request that waits its turn and stops one on its way', async () => {
   const send = reply(200, { status: 'AUTHENTICATED', ...session });
@@ -154,7 +199,9 @@ test.each([
   [409, { code: 'EMAIL_TAKEN' }, { kind: 'email-taken' }],
   [409, { code: 'PHONE_TAKEN' }, { kind: 'phone-taken' }],
   [409, { code: 'ACCOUNT_EXISTS' }, { kind: 'account-exists' }],
-  [201, {}, { kind: 'unavailable' }],
+  [201, {}, { kind: 'unknown' }],
+  [502, undefined, { kind: 'unknown' }],
+  [504, { code: 'GATEWAY_TIMEOUT' }, { kind: 'unknown' }],
   [503, {}, { kind: 'unavailable' }],
 ])('registration %i %j', async (status, body, outcome) => {
   expect(

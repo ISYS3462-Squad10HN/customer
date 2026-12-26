@@ -4,7 +4,7 @@ Use [RoomScanner on localhost](http://localhost:3000) and sign in with a local I
 
 The demo uses Phong’s [Identity service](../services/identity-service/README.md) unchanged. The gateway checks the Identity token’s issuer, expiry, customer role and Redis revocation. It replaces incoming customer and gateway headers and removes the bearer token before forwarding to Commerce. Commerce requires one canonical customer ID and the private gateway credential. If Redis cannot verify a session, the gateway returns 503.
 
-Keep these routes on loopback. Registration and activation stay internal. Before any deployment, enable HTTPS and authentication rate limits at ingress, including the pinned 429 response. The local fixture does not exercise those controls or send activation email.
+Keep these routes on loopback. Before any deployment, enable HTTPS at the ingress. The gateway also routes registration, activation and password reset, but this stack sends no email, so an account registered in the browser stays inactive. The [gateway](../infra/api-gateway/CONTEXT.md) limits `/api/auth` to 10 requests a minute per address and answers 429 beyond that. The demo raises this to 120, because its setup scripts poll and sign in from one address.
 
 ## Recovery checks for #83, #90, #96 and #174
 

@@ -1,4 +1,5 @@
-import { createState, waitMessage } from '../registration/registrationFlow';
+import { waitMessage } from '../../shared/http';
+import { createState } from '../registration/registrationFlow';
 import type { Flow } from '../registration/registrationFlow';
 import { newPasswordErrors } from '../registration/registrationRules';
 import type { FieldErrors } from '../registration/registrationRules';

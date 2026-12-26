@@ -1,3 +1,4 @@
+import { waitMessage } from '../../shared/http';
 import type { Flow } from '../registration/registrationFlow';
 import type { SessionStore } from './session';
 import type { SignInApi } from './signInApi';
@@ -34,9 +35,7 @@ export function signInMessage(
     case 'locked':
       return `Too many failed attempts. Try again in ${minutes(outcome.retryAfter)}, or reset your password to unlock your account now.`;
     case 'limited':
-      return outcome.retryAfter
-        ? `Too many attempts. Try again in ${outcome.retryAfter} ${outcome.retryAfter === 1 ? 'second' : 'seconds'}.`
-        : 'Too many attempts. Wait a minute, then try again.';
+      return waitMessage(outcome.retryAfter);
     case 'unavailable':
       return 'Sign-in is temporarily unavailable. Try again shortly.';
   }

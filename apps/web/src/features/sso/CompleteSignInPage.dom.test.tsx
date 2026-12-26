@@ -236,6 +236,62 @@ test('a form that was already sent offers the way in instead of a dead end', asy
   expect(page.session.signIn).not.toHaveBeenCalled();
 });
 
+test('a code refused by the rate limit is still good, and the customer sends it again', async () => {
+  const page = await mount({ kind: 'limited', retryAfter: 41 });
+  expect(page.host.querySelector('[role="alert"]')!.textContent).toContain(
+    'Try again in 41 seconds',
+  );
+  expect(document.activeElement).toBe(page.host.querySelector('h1'));
+  // Starting over with Google is not needed, so it is not offered.
+  expect(page.host.textContent).not.toContain('Try Google again');
+  expect(page.api.complete).toHaveBeenCalledTimes(1);
+
+  page.api.complete.mockResolvedValueOnce(signedIn);
+  await act(async () => page.host.querySelector('button')!.click());
+  expect(page.api.complete.mock.calls.map(([code, state]) => [code, state]))
+    // The same code twice: Identity never saw the first one.
+    .toEqual([
+      ['c', 's'],
+      ['c', 's'],
+    ]);
+  expect(page.session.signIn).toHaveBeenCalledExactlyOnceWith(signedIn.session);
+});
+
+test('a code whose answer was lost is never sent again', async () => {
+  const page = await mount({ kind: 'unknown' });
+  expect(page.host.querySelector('h1')!.textContent).toBe(
+    'We could not confirm your sign-in',
+  );
+  expect(page.host.textContent).toContain('may or may not have finished');
+  expect(page.host.textContent).toContain('Try Google again');
+  expect(page.host.querySelector('button')).toBeNull();
+  expect(page.api.complete).toHaveBeenCalledTimes(1);
+  expect(page.session.signIn).not.toHaveBeenCalled();
+});
+
+test('a lost registration keeps the form, and sending it again finds the account', async () => {
+  const page = await mount(registration, [
+    { kind: 'limited', retryAfter: 1 },
+    { kind: 'unknown' },
+    { kind: 'account-exists' },
+  ]);
+  fill(page.field);
+  await page.submit();
+  expect(page.host.textContent).toContain('Try again in 1 second.');
+  expect(page.api.register).toHaveBeenCalledTimes(1);
+  await page.submit();
+  expect(page.host.querySelector('[role="alert"]')!.textContent).toContain(
+    'could not confirm whether your account was created',
+  );
+  expect(page.field('phone.number').value).toBe('912 345 678');
+  expect(page.api.register).toHaveBeenCalledTimes(2);
+  await page.submit();
+  expect(page.host.querySelector('h1')!.textContent).toBe(
+    'You already have an account',
+  );
+  expect(page.session.signIn).not.toHaveBeenCalled();
+});
+
 test('registration answers keep the form and never join accounts', async () => {
   const page = await mount(registration, [
     { kind: 'email-taken' },

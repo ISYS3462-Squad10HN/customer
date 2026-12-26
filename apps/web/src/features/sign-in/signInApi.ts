@@ -1,4 +1,5 @@
-import { requestApi } from '../../shared/http';
+import { limited, requestApi } from '../../shared/http';
+import type { Limited } from '../../shared/http';
 import type { Exclusive } from './sessionKeeper';
 import { isSignInField } from './signInRules';
 import type { LocalLogin, SignInErrors } from './signInRules';
@@ -15,7 +16,8 @@ export type SignInOutcome =
   | { kind: 'signed-in'; session: SignedInSession }
   | { kind: 'invalid'; errors: SignInErrors }
   | { kind: 'rejected' | 'not-activated' | 'unavailable' }
-  | { kind: 'locked' | 'limited'; retryAfter?: number };
+  | { kind: 'locked'; retryAfter?: number }
+  | Limited;
 
 export type SignInApi = {
   signIn: (input: LocalLogin, signal?: AbortSignal) => Promise<SignInOutcome>;
@@ -30,13 +32,6 @@ export async function readJson(response: Response): Promise<Json> {
   } catch {
     return {};
   }
-}
-
-function retryAfter(response: Response) {
-  const seconds = Number(response.headers.get('Retry-After') ?? NaN);
-  return Number.isSafeInteger(seconds) && seconds > 0
-    ? { retryAfter: seconds }
-    : {};
 }
 
 function fieldErrors(details: unknown): SignInErrors {
@@ -128,9 +123,9 @@ export function createSignInApi(
       case 403:
         return { kind: 'not-activated' };
       case 423:
-        return { kind: 'locked', ...retryAfter(response) };
+        return { ...limited(response), kind: 'locked' };
       case 429:
-        return { kind: 'limited', ...retryAfter(response) };
+        return limited(response);
       default:
         return { kind: 'unavailable' };
     }

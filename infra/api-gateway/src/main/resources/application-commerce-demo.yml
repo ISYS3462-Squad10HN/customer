@@ -1,4 +1,4 @@
-# Public catalogue fixture, Identity sessions and the signed-in Commerce boundary only.
+# Public catalogue fixture and the signed-in Commerce boundary only.
 roomscanner:
   gateway:
     # Same base64 32-byte key as identity-service roomscanner.identity.session.access-key.
@@ -27,14 +27,6 @@ spring:
                 - Method=GET
               filters:
                 - StripPrefix=1
-            - id: demo-identity-sessions
-              uri: lb://identity-service
-              predicates:
-                - Path=/api/auth/sessions,/api/auth/sessions/current,/api/auth/tokens/refresh
-                - Method=POST,DELETE
-              filters:
-                - StripPrefix=1
-                - RequestSize=16KB
             # Stripe authenticates with its signature, checked by Commerce; no customer session.
             - id: demo-commerce-webhook
               uri: lb://commerce-service

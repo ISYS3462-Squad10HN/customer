@@ -13,6 +13,8 @@ services:
       # Same key as identity-service roomscanner.identity.session.access-key.
       ROOMSCANNER_IDENTITY_ACCESS_KEY: ${ROOMSCANNER_IDENTITY_ACCESS_KEY:?set the Identity access-token key, base64 of 32 random bytes}
       GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set the gateway's read-only password for redis-identity}
+      # The setup scripts poll and sign in from one address, more than 10 times a minute.
+      GATEWAY_AUTH_REQUESTS_PER_MINUTE: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:-120}
     networks:
       cache-identity:
         interface_name: eth2

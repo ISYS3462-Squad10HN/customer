@@ -33,5 +33,12 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Port "";
         proxy_set_header Forwarded "";
+
+        # Each of these works once: a registration, an emailed link, a Google code, a refresh cookie.
+        # When the answer is lost, the browser is told so. The request is never sent again.
+        location /api/auth/ {
+            proxy_pass http://portal_web;
+            proxy_next_upstream off;
+        }
     }
 }

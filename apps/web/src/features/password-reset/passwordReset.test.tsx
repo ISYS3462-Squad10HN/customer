@@ -121,6 +121,28 @@ test.each<[ResetOutcome, object]>([
   expect(onChanged).not.toHaveBeenCalled();
 });
 
+test('a refused change works after the wait, and a lost one is never sent again by itself', async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(reply(429, {}, { 'Retry-After': '12' }))
+    .mockResolvedValueOnce(reply(504));
+  const onChanged = vi.fn();
+  const flow = createResetFlow(createPasswordResetApi(send), token, onChanged);
+
+  await flow.submit(password, password);
+  expect(flow.getState()).toMatchObject({
+    status: 'editing',
+    message: 'Too many attempts. Try again in 12 seconds.',
+  });
+  await flow.submit(password, password);
+  expect(flow.getState()).toMatchObject({
+    status: 'editing',
+    message: expect.stringContaining('could not confirm the change'),
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
 test('an ambiguous 503 never promises that the link or password is unchanged', async () => {
   const { api } = apiWith(reply(503, { code: 'SERVICE_UNAVAILABLE' }));
   const onChanged = vi.fn();

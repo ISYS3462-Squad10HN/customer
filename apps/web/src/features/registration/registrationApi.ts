@@ -1,4 +1,5 @@
-import { requestApi } from '../../shared/http';
+import { limited, requestApi, unanswered } from '../../shared/http';
+import type { Limited } from '../../shared/http';
 import { isRegistrationField } from './registrationRules';
 import type { FieldErrors, LocalRegistration } from './registrationRules';
 
@@ -6,15 +7,14 @@ export type RegistrationOutcome =
   | { kind: 'created'; emailSent: boolean }
   | { kind: 'invalid'; errors: FieldErrors }
   | { kind: 'email-taken' | 'phone-taken' | 'unavailable' | 'unknown' }
-  | { kind: 'limited'; retryAfter?: number };
+  | Limited;
 
 export type ActivationOutcome =
   | { kind: 'activated' | 'malformed' | 'gone' | 'unavailable' | 'unknown' }
-  | { kind: 'limited'; retryAfter?: number };
+  | Limited;
 
 export type ResendOutcome =
-  | { kind: 'accepted' | 'invalid' | 'unavailable' | 'unknown' }
-  | { kind: 'limited'; retryAfter?: number };
+  { kind: 'accepted' | 'invalid' | 'unavailable' | 'unknown' } | Limited;
 
 export type RegistrationApi = {
   register: (input: LocalRegistration) => Promise<RegistrationOutcome>;
@@ -31,16 +31,6 @@ export async function readJson(response: Response): Promise<Json> {
   } catch {
     return {};
   }
-}
-
-export function limited(response: Response) {
-  const seconds = Number(response.headers.get('Retry-After') ?? NaN);
-  return {
-    kind: 'limited' as const,
-    ...(Number.isSafeInteger(seconds) && seconds > 0
-      ? { retryAfter: seconds }
-      : {}),
-  };
 }
 
 export function fieldErrors(details: unknown): FieldErrors {
@@ -82,7 +72,7 @@ export function createPost(
 export async function emailRequestOutcome(
   response: Response | undefined,
 ): Promise<ResendOutcome> {
-  if (!response || response.status === 504) return { kind: 'unknown' };
+  if (unanswered(response)) return { kind: 'unknown' };
   if (response.status === 202) return { kind: 'accepted' };
   if (response.status === 400) return { kind: 'invalid' };
   if (response.status === 429) return limited(response);
@@ -99,7 +89,8 @@ export function createRegistrationApi(
   return {
     async register(input) {
       const response = await post('/api/auth/registrations', input);
-      if (!response) return { kind: 'unknown' };
+      // An account may exist now, so the page says so instead of offering a plain retry.
+      if (unanswered(response)) return { kind: 'unknown' };
       if (response.status === 429) return limited(response);
       const body = await readJson(response);
       if (response.status === 201) {
@@ -118,13 +109,12 @@ export function createRegistrationApi(
       if (response.status === 409 && body.code === 'PHONE_TAKEN') {
         return { kind: 'phone-taken' };
       }
-      // A gateway timeout, unlike other failures, can follow a completed registration.
-      return { kind: response.status === 504 ? 'unknown' : 'unavailable' };
+      return { kind: 'unavailable' };
     },
 
     async activate(token) {
       const response = await post('/api/auth/activations', { token });
-      if (!response || response.status === 504) return { kind: 'unknown' };
+      if (unanswered(response)) return { kind: 'unknown' };
       if (response.status === 200) return { kind: 'activated' };
       if (response.status === 400) return { kind: 'malformed' };
       if (response.status === 410) return { kind: 'gone' };
