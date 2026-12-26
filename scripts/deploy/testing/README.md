@@ -14,7 +14,7 @@ This entry point updates an existing **RoomScanner testing** stack on the isolat
 
 [compose.testing-ingress.yml](../../../infra/compose.testing-ingress.yml) adds the nginx ingress from the C4 frontend view. It takes 127.0.0.1:3000 and passes every request to the web container, which is then reachable only inside the `edge` network. The tunnel already ends at 127.0.0.1:3000, so it needs no change. Cloudflare ends TLS, so [testing.conf](../../../infra/nginx/testing.conf) listens on plain HTTP and otherwise keeps the headers and routing of the HTTPS ingress.
 
-The guest script refuses a stack without this container, a published web port, or any other nginx mount. The nginx container is not a deployed unit: the poller never replaces it, and a new nginx image is an operator step. The guest has no route to a registry, so load the image there first (`docker save` and `docker load`).
+The guest script requires exactly this setup: the port, the read-only config mount, the `edge` network, and no published web port. It checks the Compose files and also the running containers, in `--current` and before and after every deployment. New files with the old containers are therefore refused. The nginx container is not a deployed unit: the poller never replaces it, and a new nginx image is an operator step. The guest has no route to a registry, so load the image there first (`docker save` and `docker load`).
 
 To add it to a guest that still publishes web directly:
 
