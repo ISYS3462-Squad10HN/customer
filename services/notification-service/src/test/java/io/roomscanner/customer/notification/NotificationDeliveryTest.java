@@ -47,7 +47,7 @@ class NotificationDeliveryTest {
     db = new JdbcTemplate(source);
     store =
         new NotificationStore(
-            db, clock, (user, id) -> eligible.get() && id.equals(event.eventId()));
+            db, clock, (user, id, correlation) -> eligible.get() && id.equals(event.eventId()));
   }
 
   Intent booking(Kind kind) {
@@ -68,7 +68,7 @@ class NotificationDeliveryTest {
     var relay = mock(Relay.class);
     when(relay.send(any(), any(), any(), any())).thenReturn(MailResult.ACCEPTED);
     store.deliverDue(relay);
-    var restart = new NotificationStore(db, clock, (u, e) -> false);
+    var restart = new NotificationStore(db, clock, (u, e, correlation) -> false);
     assertThat(restart.accept(confirmed)).contains(id);
     restart.deliverDue(relay);
     verify(relay).send(alice, activation.intentId(), Kind.ACTIVATION, null);
@@ -161,7 +161,7 @@ class NotificationDeliveryTest {
         new NotificationStore(
             db,
             clock,
-            (u, e) -> {
+            (u, e, correlation) -> {
               throw new EligibilityUnavailable();
             });
     assertThatThrownBy(() -> outage.accept(suggestion()))
@@ -189,7 +189,8 @@ class NotificationDeliveryTest {
           throw new IllegalStateException();
         };
     for (int second : new int[] {0, 1, 29, 30, 89, 90, 500}) {
-      new NotificationStore(db, Clock.offset(clock, Duration.ofSeconds(second)), (u, e) -> false)
+      new NotificationStore(
+              db, Clock.offset(clock, Duration.ofSeconds(second)), (u, e, correlation) -> false)
           .deliverDue(offline);
     }
     assertThat(sends.get()).isEqualTo(3);
@@ -211,6 +212,20 @@ class NotificationDeliveryTest {
           return MailResult.ACCEPTED;
         });
     verifyNoInteractions(other);
+  }
+
+  @Test
+  void streamRequiresTheSameSessionAfterCursorLookup() {
+    var id = store.accept(booking(Kind.BOOKING_CONFIRMED)).orElseThrow();
+    for (UUID cursor : Arrays.asList(null, id, UUID.randomUUID())) {
+      for (UUID replacement : Arrays.asList(null, bob)) {
+        var user = new AtomicReference<>(alice);
+        var controller = new NotificationController(() -> () -> user.getAndSet(replacement), store);
+        assertThatThrownBy(() -> controller.stream(cursor))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("401");
+      }
+    }
   }
 
   @Test
@@ -279,7 +294,7 @@ class NotificationDeliveryTest {
   @Test
   void verifiedCustomerRequiredForListAndStream() {
     var config = new DeliveryConfiguration();
-    assertThat(config.notificationStore(db, (u, e) -> false)).isNotNull();
+    assertThat(config.notificationStore(db, (u, e, correlation) -> false)).isNotNull();
     var controller = new NotificationController(() -> () -> null, store);
     assertThatThrownBy(() -> controller.list(null, 10)).isInstanceOf(ResponseStatusException.class);
     assertThatThrownBy(() -> controller.stream(null)).isInstanceOf(ResponseStatusException.class);
