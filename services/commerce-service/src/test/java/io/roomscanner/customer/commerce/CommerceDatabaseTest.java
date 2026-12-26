@@ -71,7 +71,7 @@ public abstract class CommerceDatabaseTest {
     }
   }
 
-  static void migrate(DataSource database, String... migrations) {
+  protected static void migrate(DataSource database, String... migrations) {
     for (var migration : migrations)
       new ResourceDatabasePopulator(new ClassPathResource("db/commerce/" + migration))
           .execute(database);

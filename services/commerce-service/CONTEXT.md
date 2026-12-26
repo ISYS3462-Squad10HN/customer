@@ -58,7 +58,7 @@ When the 24 hours start (`pending_since`):
 
 - **New refund:** when Commerce first saves it as pending. Later checks never reset it.
 - **Already pending before V16:** when the V16 migration runs, because its real age is unknown.
-- **Saved by an older running version without a time:** at its first check on the new version.
+- For a pending refund saved without a timestamp by an older worker, the clock starts when either the next startup backfill or the first reconciliation sets `pending_since`, whichever comes first. Later restarts and lookups preserve that time.
 
 Who checks the list: a primary and a backup person, named on [#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78#issuecomment-8081584398) with the state of their agreement.
 

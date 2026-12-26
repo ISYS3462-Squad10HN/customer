@@ -839,6 +839,24 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void restartBackfillsALegacyRefundBeforeReconciliationAndKeepsThatTime() {
+    var refund = pendingRefundAfterATimeout();
+    jdbc.update("update commerce_settlement set pending_since=null where action_id=?", refund);
+    migrate(jdbc.getDataSource(), "V16__refund_follow_up.sql");
+    String query = "select pending_since from commerce_settlement where action_id=?";
+    var start = jdbc.queryForObject(query, Timestamp.class, refund);
+    assertThat(start).isNotNull();
+    var threshold = start.toInstant().plus(Duration.ofHours(24));
+    settlementAt(threshold.minusSeconds(1)).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNull();
+    migrate(jdbc.getDataSource(), "V16__refund_follow_up.sql");
+    settlementAt(threshold).reconcileRefunds();
+    assertThat(jdbc.queryForObject(query, Timestamp.class, refund)).isEqualTo(start);
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(threshold));
+    verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+  }
+
+  @Test
   void anUnexpectedLookupErrorDoesNotStopTheFlag() {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi")).thenThrow(new UnsupportedOperationException("broken"));
