@@ -29,14 +29,19 @@ class FixtureProviderPortalConfiguration {
   static final String USER = "pp-fixture";
 
   @Bean
-  ConcurrentMessageListenerContainer<String, byte[]> fixtureProviderPortal(
-      KafkaProperties properties,
-      @Value("${fixture.provider-kafka-password:}") String password,
+  FixtureProviderPortal fixtureAnswers(
+      @Value("${discovery.catalogue.rooms:false}") boolean roomsOverKafka,
       @Value("${fixture.outage-market:}") String outageMarket,
       @Value("${fixture.retry-market:}") String retryMarket) {
-    var portal =
-        new FixtureProviderPortal(
-            FixtureDiscoveryApplication.syntheticCatalogue(outageMarket, retryMarket));
+    return new FixtureProviderPortal(
+        FixtureDiscoveryApplication.syntheticCatalogue(outageMarket, retryMarket), roomsOverKafka);
+  }
+
+  @Bean
+  ConcurrentMessageListenerContainer<String, byte[]> fixtureProviderPortal(
+      FixtureProviderPortal portal,
+      KafkaProperties properties,
+      @Value("${fixture.provider-kafka-password:}") String password) {
     var producers =
         new DefaultKafkaProducerFactory<>(
             withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), password),

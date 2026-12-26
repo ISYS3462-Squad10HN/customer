@@ -116,6 +116,19 @@ class FixtureProviderPortalTest {
   }
 
   @Test
+  void aCityWithoutRoomsIsRefusedInBothModesOnceRoomsAreOn() {
+    var scoped =
+        new FixtureProviderPortal(FixtureDiscoveryApplication.syntheticCatalogue("", ""), true);
+    var sapporo = "\"city\":\"Sapporo\",\"country\":\"JP\",\"cityCode\":\"JP-SPK\",\"limit\":10}";
+    var exact =
+        body(scoped.answer(record(SEARCH, SEARCH_REPLY, "{\"matchMode\":\"EXACT\"," + sapporo)));
+    assertFailure(exact, "ERR_INVALID_LOCATION");
+    var legacy = body(scoped.answer(record(SEARCH, SEARCH_REPLY, "{" + sapporo)));
+    assertThat(legacy.has("matchMode")).isFalse();
+    assertThat(legacy.path("error").path("errorCode").asString()).isEqualTo("ERR_INVALID_LOCATION");
+  }
+
+  @Test
   void aCursorFromOneModeIsInvalidInTheOther() {
     var exactPage = search(TOKYO + ",\"limit\":1");
     var legacyPage = search(LEGACY + ",\"limit\":1");
@@ -336,10 +349,14 @@ class FixtureProviderPortalTest {
   }
 
   private ProducerRecord<String, byte[]> answer(String topic, String replyTo, String request) {
+    return portal.answer(record(topic, replyTo, request));
+  }
+
+  private ConsumerRecord<String, byte[]> record(String topic, String replyTo, String request) {
     var record = new ConsumerRecord<String, byte[]>(topic, 0, 0, id, request.getBytes(UTF_8));
     record.headers().add("correlationId", id.getBytes(UTF_8));
     record.headers().add("replyTo", replyTo.getBytes(UTF_8));
-    return portal.answer(record);
+    return record;
   }
 
   private static JsonNode body(ProducerRecord<String, byte[]> reply) {
