@@ -38,9 +38,9 @@ The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requ
 
 Leave the stand-in off on the shared Testing site until this check has passed there. Adding it to the deployer belongs to [issue 229](https://github.com/ISYS3462-Squad10HN/customer/issues/229).
 
-Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapter accepts only Tokyo and Seoul, so room lists for the other sample cities would stop working. The website offers only those two cities in Japan and Korea, because the contract has no message for a city list, and it refuses a typed link to another one. A direct API search for another sample city, such as `JP-SPK`, still returns hotels, and their rooms are then refused.
+Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapter accepts only Tokyo and Seoul. With the switch on, the stand-in refuses a search for any other city with `ERR_INVALID_LOCATION`, so the API answers 400 instead of offering hotels whose rooms cannot open. With the switch off, search still covers every sample city. The website offers only those two cities in Japan and Korea, because the contract has no message for a city list, and it refuses a typed link to another one.
 
-Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check has passed on Testing. Settle the API difference first, then check both cities from search to room list to a freshly opened room page with the same hotel and room IDs. Also check that another city is refused, that an outage has no fallback, that the switch is off by default, and that rollback works.
+Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check has passed on Testing. Check both cities from search to room list to a freshly opened room page with the same hotel and room IDs. Also check that a direct API search for another city, such as `JP-SPK`, is refused, that an outage has no fallback, that the switch is off by default, and that rollback works.
 
 Testers choose when the reply arrives. For a search, type the phrase as the hotel name. For rooms, open the hotel in Tokyo or Seoul, with `DISCOVERY_CATALOGUE_ROOMS` on.
 
