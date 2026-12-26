@@ -40,6 +40,9 @@ public class PartnerBookings {
   /** The PMS accepts a first create until three minutes after the quote expired. */
   public static final int CREATE_WINDOW_SECONDS = 180;
 
+  /** The owner's proof that the replaced order was paid, so its payment page takes no more. */
+  static final String PREVIOUS_ORDER_PAID = "PREVIOUS_ORDER_PAID";
+
   /** Without the customer's return, the agreement allows a create only this long after expiry. */
   private static final int RECOVERY_WINDOW_SECONDS = 60;
 
@@ -199,14 +202,14 @@ public class PartnerBookings {
   private static void requireOnlyPaymentPage(
       Held held, Map<UUID, Held> all, SeparateStay separateStay) {
     var order = held.order();
-    var openPages = openPages(all);
+    var openPages = openPages(all, order.squadCode());
     requireEarlierPagesClosed(order, all, openPages);
     var thisStay = new SeparateStay(order.squadCode(), order.amountMinor(), order.currency());
     if (!openPages.isEmpty() && !thisStay.equals(separateStay))
       throw new CommerceError(
           409,
           "SEPARATE_STAY_UNCONFIRMED",
-          "Another payment page may still take a payment. Confirm that you want both stays.");
+          "Another payment isn't settled yet. Confirm that you want to pay for this stay too.");
   }
 
   /**
@@ -319,7 +322,7 @@ public class PartnerBookings {
     if (held == null) throw notFound();
     requireReplaceable(held.order());
     boolean sameOwner = held.order().squadCode().equals(newOwner);
-    var openPages = openPages(all);
+    var openPages = openPages(all, newOwner);
     // The same owner closes this order's page itself, but knows no page behind an unpriced order.
     if (!sameOwner && openPages.contains(id)) throw previousPaymentOpen();
     requireEarlierPagesClosed(held.order(), all, openPages);
@@ -352,8 +355,8 @@ public class PartnerBookings {
     };
   }
 
-  /** The orders whose payment page may still take the customer's money. */
-  private static Set<UUID> openPages(Map<UUID, Held> all) {
+  /** The orders whose payment page stands in the way of a payment to this owner. */
+  private static Set<UUID> openPages(Map<UUID, Held> all, String owner) {
     var open = new HashSet<UUID>();
     all.forEach(
         (id, held) -> {
@@ -361,11 +364,16 @@ public class PartnerBookings {
         });
     for (var newer : all.values()) {
       var earlier = all.get(newer.order().replacesOrderId());
+      if (earlier == null || !earlier.order().squadCode().equals(newer.order().squadCode()))
+        continue;
       // An owner closes its earlier page before it answers with the newer price.
-      if (earlier != null
-          && newer.quoteId() != null
-          && earlier.order().squadCode().equals(newer.order().squadCode()))
-        open.remove(earlier.order().orderId());
+      boolean isClosed = newer.quoteId() != null;
+      // A paid page takes no second payment. Another owner still waits for the refund.
+      boolean isSpent =
+          newer.order().status().equals("QUOTE_REFUSED")
+              && PREVIOUS_ORDER_PAID.equals(newer.order().failureCode())
+              && newer.order().squadCode().equals(owner);
+      if (isClosed || isSpent) open.remove(earlier.order().orderId());
     }
     return open;
   }
@@ -384,10 +392,10 @@ public class PartnerBookings {
             id);
     for (var replacement : replacements) {
       if (!replacement.getKey().equals("QUOTE_REFUSED")) throw changed();
-      if (replacement.getValue().equals("PREVIOUS_ORDER_PAID"))
+      if (replacement.getValue().equals(PREVIOUS_ORDER_PAID))
         throw new CommerceError(
             409,
-            "PREVIOUS_ORDER_PAID",
+            PREVIOUS_ORDER_PAID,
             "The earlier order was paid, so its owner refunds it. Ask for a new price instead.");
     }
   }

@@ -1338,6 +1338,105 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(web.openPayment(customer, quotedAgain(null), null).paymentUrl()).isNotBlank();
   }
 
+  /** The customer gave up an opened price for a new one, but its owner had taken the money. */
+  private UUID paidEarlierOrder() {
+    var first = openedPage();
+    ask(nextKey(), "SQUAD-9", first);
+    dispatcher.dispatch();
+    reply(QUOTE, previousOrderPaid("QUOTE_MISMATCH", false));
+    return first;
+  }
+
+  private static String previousOrderPaid(String code, boolean retryable) {
+    return error("Quote", code, retryable, "{\"reason\":\"PREVIOUS_ORDER_PAID\"}");
+  }
+
+  @Test
+  void aPaidEarlierOrderNeedsNoSeparateConsentForItsOwnersNextPrice() {
+    var first = paidEarlierOrder();
+    var third = quotedAgain(null);
+    var restarted =
+        new PartnerBookings(jdbc, tx, new CommerceRepository(jdbc), "http://localhost:3000");
+    assertThat(restarted.openPayment(customer, third, null).paymentUrl()).isNotBlank();
+
+    // The money is still with the owner, and the first order can neither book nor be refunded here.
+    assertThat(order(first).paymentStatus()).isEqualTo("UNVERIFIED");
+    assertThat(web.paymentReturn(customer, first).status()).isEqualTo("SUPERSEDED");
+    dispatcher.dispatch();
+    assertThat(requests(CREATE)).isEmpty();
+    assertThat(jdbc.queryForObject("select count(*) from commerce_settlement", Integer.class))
+        .isZero();
+    funds(first, "FAILED", 1);
+    assertThat(order(first).paymentStatus()).isEqualTo("REFUND_FAILED");
+    assertThat(web.openPayment(customer, quotedAgain(third), null).paymentUrl()).isNotBlank();
+  }
+
+  @Test
+  void aPaidEarlierOrderStillHoldsUpAnotherOwner() {
+    var first = paidEarlierOrder();
+    refused("PREVIOUS_ORDER_PAID", () -> ask(nextKey(), "SQUAD-4", first));
+    var third = quotedAgain(null);
+    // Its price comes from the other owner. This test can only produce prices of Squad 9.
+    jdbc.update("update commerce_partner_order set squad_code='SQUAD-4' where id=?", third);
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, third, null));
+    funds(first, "SUCCEEDED", 1);
+    assertThat(web.openPayment(customer, third, null).paymentUrl()).isNotBlank();
+  }
+
+  @Test
+  void anotherOpenPageStillNeedsConsentBesideAPaidEarlierOrder() {
+    paidEarlierOrder();
+    var third = quotedAgain(null);
+    web.openPayment(customer, third, null);
+    var fourth = quotedAgain(null);
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, fourth, null));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "BOOKING_UNAVAILABLE,true,PREVIOUS_SESSION_NOT_CLOSED",
+    "NOT_ENOUGH_ROOMS,false,",
+    "QUOTE_MISMATCH,false,"
+  })
+  void anyOtherRefusalLeavesTheEarlierPageOpen(String code, boolean retryable, String reason) {
+    var first = openedPage();
+    ask(nextKey(), "SQUAD-9", first);
+    dispatcher.dispatch();
+    var details = reason == null ? "null" : "{\"reason\":\"%s\"}".formatted(reason);
+    reply(QUOTE, error("Quote", code, retryable, details));
+    var third = quotedAgain(null);
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, third, null));
+  }
+
+  @Test
+  void aRefusalOfAnUnrelatedPriceDoesNotProveThatTheEarlierOrderWasPaid() {
+    openedPage();
+    ask(nextKey(), "SQUAD-9", null);
+    dispatcher.dispatch();
+    reply(QUOTE, previousOrderPaid("QUOTE_MISMATCH", false));
+    var third = quotedAgain(null);
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, third, null));
+  }
+
+  @Test
+  void aContradictoryPaidRefusalIsSetAside() {
+    var first = openedPage();
+    var second = ask(nextKey(), "SQUAD-9", first).orderId();
+    dispatcher.dispatch();
+    var otherOrder =
+        "{\"reason\":\"PREVIOUS_ORDER_PAID\",\"orderId\":\"%s\"}".formatted(UUID.randomUUID());
+    for (var refusal :
+        List.of(
+            previousOrderPaid("QUOTE_MISMATCH", true),
+            previousOrderPaid("BOOKING_UNAVAILABLE", true),
+            previousOrderPaid("INVALID_REQUEST", false),
+            error("Quote", "PREVIOUS_ORDER_PAID", false, "null"),
+            error("Quote", "QUOTE_MISMATCH", false, otherOrder)))
+      assertThatThrownBy(() -> reply(QUOTE, refusal)).isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(second).status()).isEqualTo("QUOTE_PENDING");
+    assertThat(order(second).failureCode()).isNull();
+  }
+
   @Test
   void aRefundThatFailsLaterClosesTheOtherOwnersPaymentPageAgain() {
     var first = openedPage();
