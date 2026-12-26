@@ -10,6 +10,7 @@ import tarfile
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -151,9 +152,35 @@ class DeploymentTest(unittest.TestCase):
         self.stack.inspect.return_value = {"Image": OLD, "State": {
             "Running": True, "OOMKilled": False}}
         self.assertEqual(deploy.current_revision(self.stack, self.state, self.journal), A)
+        self.assertEqual(self.stack.inspect.call_count, len(deploy.PORTS))
         self.state.unlink()
         self.assertEqual(deploy.current_revision(self.stack, self.state, self.journal), "bootstrap")
         self.stack.use_images.assert_not_called()
+
+    def test_current_requires_the_accepted_provider_on_a_fresh_stack(self):
+        deploy.atomic_json(self.state, {"revision": A, "images": self.previous, "provider": True})
+        stack = deploy.Stack(self.root, self.root)
+        healthy = {"Image": OLD, "State": {"Running": True, "OOMKilled": False}}
+        for image, running, oom in [(OLD, True, False), (OLD, False, False),
+                                    (OLD, True, True), (NEW, True, False), (None, False, False)]:
+            with self.subTest(image=image, running=running, oom=oom):
+                def inspect(unit):
+                    if unit != deploy.PROVIDER:
+                        return healthy
+                    return deploy.Stack.inspect(stack, unit)
+
+                info = {"Image": image, "State": {"Running": running, "OOMKilled": oom},
+                        "Config": {"Labels": {"com.docker.compose.project": deploy.PROJECT,
+                                              "com.docker.compose.service": deploy.PROVIDER}}}
+                with patch.object(stack, "verify_ingress"), patch.object(stack, "inspect", inspect), \
+                     patch.object(deploy, "run", side_effect=["a" * 64 if image else "",
+                                                             json.dumps([info])]) as run:
+                    if image == OLD and running and not oom:
+                        self.assertEqual(deploy.current_revision(stack, self.state, self.journal), A)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "provider-fixture"):
+                            deploy.current_revision(stack, self.state, self.journal)
+                    self.assertIn(str(stack.overlay), run.call_args_list[0].args)
 
     def test_partial_bootstrap_cannot_mutate(self):
         self.state.unlink()
@@ -274,6 +301,146 @@ class DeploymentTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unsafe Compose option"):
             deploy.guard_compose({"services": {"web": {"post_start": [{"command": "id"}]}}},
                                  self.root)
+
+    def ingress_config(self, **web):
+        config_file = self.root.resolve() / "nginx" / "testing.conf"
+        config_file.parent.mkdir(exist_ok=True)
+        config_file.write_text("server {}")
+        return {"services": {"web": {"networks": {"edge": None}} | web, "nginx": {
+            "networks": {"edge": None},
+            "ports": [{"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}],
+            "volumes": [{"type": "bind", "source": str(config_file),
+                         "target": "/etc/nginx/conf.d/default.conf", "read_only": True}]}}}
+
+    def test_nginx_ingress_owns_the_public_loopback_port(self):
+        deploy.guard_compose(self.ingress_config(), self.root.resolve())
+
+    def test_web_may_not_bypass_the_ingress(self):
+        config = self.ingress_config(ports=[
+            {"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}])
+        with self.assertRaisesRegex(RuntimeError, "unexpected exposure in test service: web"):
+            deploy.guard_compose(config, self.root.resolve())
+
+    def test_ingress_mount_must_be_the_reviewed_read_only_config(self):
+        for change in ({"read_only": False}, {"target": "/etc/nginx/nginx.conf"}, {"source": "/etc"}):
+            with self.subTest(change=change):
+                config = self.ingress_config()
+                config["services"]["nginx"]["volumes"][0].update(change)
+                with self.assertRaisesRegex(RuntimeError, "unexpected host mount: nginx"):
+                    deploy.guard_compose(config, self.root.resolve())
+
+    def test_stack_without_the_ingress_is_refused(self):
+        services = {name: {} for name in (
+            *deploy.PORTS, "postgres", "kafka", "kafka-init", "kafka-tls", "redis-identity",
+            "redis-discovery", "redis-commerce", "redis-event", "redis-notification", "redis-review")}
+        stack = deploy.Stack(self.root.resolve(), self.root)
+        self.assertIn(str(self.root.resolve() / "compose.testing-ingress.yml"), stack.cmd)
+        ingress = self.ingress_config()["services"]
+        for extra, accepted in (({}, False), (ingress, True)):
+            rendered = json.dumps({"name": deploy.PROJECT, "services": services | extra})
+            with self.subTest(accepted=accepted), patch.object(deploy, "run", return_value=rendered):
+                if accepted:
+                    stack.config()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "unexpected Compose configuration"):
+                        stack.config()
+
+    def test_declared_ingress_must_be_complete(self):
+        port = {"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}
+        deploy.guard_ingress(self.ingress_config(), self.root.resolve())
+        for service, change in (("nginx", {"ports": []}), ("nginx", {"volumes": []}),
+                                ("nginx", {"networks": {}}), ("nginx", {"networks": {"edge": None, "app": None}}),
+                                ("nginx", {"ports": [port | {"host_ip": "0.0.0.0"}]}),
+                                ("nginx", {"ports": [port | {"protocol": "udp"}]}),
+                                ("web", {"ports": [port]}), ("web", {"networks": {"app": None}})):
+            with self.subTest(service=service, change=change):
+                config = self.ingress_config()
+                config["services"][service].update(change)
+                with self.assertRaisesRegex(RuntimeError, "ingress"):
+                    deploy.guard_ingress(config, self.root.resolve())
+
+    def running_ingress(self):
+        """Container details as Docker reports them after the switch."""
+        def container(ports, mounts):
+            return {"State": {"Running": True, "OOMKilled": False}, "Mounts": mounts,
+                    "HostConfig": {"PortBindings": {name: rows for name, rows in ports.items() if rows}},
+                    "NetworkSettings": {"Ports": ports, "Networks": {f"{deploy.PROJECT}_edge": {}}}}
+        return {"web": container({"8080/tcp": None}, []), "nginx": container(
+            {"80/tcp": None, "8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3000"}]},
+            [{"Type": "bind", "Source": str(self.root / "nginx/testing.conf"), "RW": False,
+              "Destination": "/etc/nginx/conf.d/default.conf"}])}
+
+    def assert_runtime(self, containers, message=None):
+        stack = deploy.Stack(self.root, self.root)
+        with patch.object(stack, "inspect", side_effect=containers.__getitem__):
+            if not message:
+                return stack.verify_ingress()
+            with self.assertRaisesRegex(RuntimeError, message):
+                stack.verify_ingress()
+
+    def test_running_ingress_must_match_the_reviewed_setup(self):
+        self.assert_runtime(self.running_ingress())
+        published = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3000"}]}
+        for service, part, change in (
+                ("nginx", "State", {"Running": False}), ("nginx", "State", {"OOMKilled": True}),
+                ("nginx", "NetworkSettings", {"Ports": {}}),
+                ("nginx", "NetworkSettings", {"Ports": {"8080/tcp": [{"HostIp": "0.0.0.0", "HostPort": "3000"}]}}),
+                ("nginx", "NetworkSettings", {"Networks": {f"{deploy.PROJECT}_app": {}}}),
+                ("web", "NetworkSettings", {"Ports": published}), ("web", "HostConfig", {"PortBindings": published}),
+                ("web", "NetworkSettings", {"Networks": {}}), ("web", "State", {"Running": False})):
+            with self.subTest(service=service, change=change):
+                containers = self.running_ingress()
+                containers[service][part].update(change)
+                self.assert_runtime(containers, "ingress")
+
+    def test_running_ingress_must_use_the_reviewed_read_only_file(self):
+        for change in ({"RW": True}, {"Source": "/tmp/other.conf"}, {"Destination": "/etc/nginx/nginx.conf"}):
+            with self.subTest(change=change):
+                containers = self.running_ingress()
+                containers["nginx"]["Mounts"][0].update(change)
+                self.assert_runtime(containers, "ingress")
+        containers = self.running_ingress()
+        containers["nginx"]["Mounts"].clear()
+        self.assert_runtime(containers, "ingress")
+
+    def test_current_refuses_a_guest_that_has_only_the_new_files(self):
+        self.stack.verify_ingress.side_effect = RuntimeError("ingress is not running as reviewed")
+        for state_exists in (True, False):
+            with self.subTest(state_exists=state_exists):
+                if not state_exists:
+                    self.state.unlink()
+                with self.assertRaisesRegex(RuntimeError, "ingress"):
+                    deploy.current_revision(self.stack, self.state, self.journal)
+
+    def test_deployment_health_includes_the_running_ingress(self):
+        stack = deploy.Stack(self.root, self.root)
+        with patch.object(stack, "assert_data_services"), \
+                patch.object(stack, "verify_ingress", side_effect=RuntimeError("ingress is wrong")) as check, \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 151]), \
+                self.assertRaisesRegex(RuntimeError, "ingress is wrong"):
+            stack.verify({}, {"services": {}})
+        check.assert_called_once_with()
+
+    def test_target_check_covers_the_ingress_config(self):
+        stack = self.root / "roomscanner-feature-test"
+        target, key, mid = (self.root / p for p in ("target", "key", "mid"))
+        target.write_text(json.dumps({"machine_id": "vm6", "project": deploy.PROJECT,
+                                      "stack_directory": str(stack),
+                                      "state_directory": str(self.root / "state")}))
+        mid.write_text("vm6")
+        with patch.multiple(deploy, TARGET=target, KEY=key, MACHINE=mid), \
+             patch.object(deploy, "secure") as secure, patch.object(deploy, "root_chain") as chain, \
+             patch.object(deploy, "run", return_value=""):
+            deploy.check_target()
+        self.assertIn(unittest.mock.call(stack / "nginx" / "testing.conf", 0), secure.mock_calls)
+        self.assertIn(unittest.mock.call(stack / "nginx"), chain.mock_calls)
+
+    def test_testing_ingress_keeps_the_https_edge_headers(self):
+        nginx = Path(__file__).resolve().parents[3] / "infra" / "nginx"
+        headers = [[line.strip() for line in (nginx / name).read_text().splitlines()
+                    if "add_header" in line] for name in ("testing.conf", "https.conf.template")]
+        self.assertTrue(headers[0])
+        self.assertEqual(*headers)
 
     def test_untrusted_stack_parent_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "path not root-controlled"):

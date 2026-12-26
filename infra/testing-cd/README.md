@@ -18,7 +18,7 @@ do not compile the standalone provider. The source stays in `infra/testing-cd/pr
    Keep the same value across deployments and never put it in the bundle.
 3. Install the reviewed `infra/testing-cd/provider-fixture.sh` as a root-owned,
    read-only file in the stack's data directory. With Kafka running, use the
-   existing Testing Compose project, its environment file and three base files.
+   existing Testing Compose project, its environment file and all four Compose files, including `compose.testing-ingress.yml`. Verify the separate nginx ingress before activation.
    Run `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint bash kafka-init /bootstrap/provider-fixture.sh`
    with the fixture credential supplied in the private process environment.
    The script adds missing topics and ACLs and sets only the fixture login.

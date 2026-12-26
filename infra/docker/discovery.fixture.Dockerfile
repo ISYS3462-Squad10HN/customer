@@ -29,6 +29,7 @@ ENTRYPOINT ["java","-cp","fixtures:classes:libs/*","io.roomscanner.customer.disc
 FROM runtime AS testing
 COPY --from=provider-build --chown=10001:10001 /src/services/discovery-service/target/test-classes ./fixtures
 LABEL io.roomscanner.testing.provider="1"
+LABEL io.roomscanner.fixture=true
 CMD ["--spring.autoconfigure.exclude="]
 
 # Keep the existing no-database demo as the default build.

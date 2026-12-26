@@ -24,7 +24,7 @@ class FixtureProviderPortalTest {
   private static final JsonMapper JSON = new JsonMapper();
   private final String id = UUID.randomUUID().toString();
   private final FixtureProviderPortal portal =
-      new FixtureProviderPortal(TestingCatalogue.syntheticCatalogue("JP-AAB", ""));
+      new FixtureProviderPortal(TestingCatalogue.syntheticCatalogue("KR-SEL", ""));
 
   @Test
   void searchRepliesOnTheContractTopicWithTheSameCorrelation() {
@@ -167,11 +167,23 @@ class FixtureProviderPortalTest {
 
   @Test
   void unavailableProviderSendsNothingSoCpExercisesItsTimeout() {
-    var amakusa =
-        "{\"matchMode\":\"EXACT\",\"city\":\""
-            + FixtureMarkets.get("JP-AAB").city()
-            + "\",\"country\":\"JP\",\"cityCode\":\"JP-AAB\",\"limit\":10}";
-    assertThat(answer(SEARCH, SEARCH_REPLY, amakusa)).isNull();
+    var seoul = TOKYO.replace("Tokyo", "Seoul").replace("JP-TYO", "KR-SEL").replace("JP", "KR");
+    assertThat(answer(SEARCH, SEARCH_REPLY, "{" + seoul + ",\"limit\":10}")).isNull();
+  }
+
+  @Test
+  void searchRefusesMarketsWithoutRoomLists() {
+    for (var code : new String[] {"JP-SPK", "KR-PUS"}) {
+      for (var query : new String[] {TOKYO, LEGACY}) {
+        var criteria =
+            query.replace("Tokyo", FixtureMarkets.get(code).city())
+                .replace("\"JP\"", "\"" + code.substring(0, 2) + "\"")
+                .replace("JP-TYO", code);
+        var result = page(criteria, null);
+        assertFailureBody(result, "ERR_INVALID_LOCATION");
+        assertThat(result.has("matchMode")).isEqualTo(query.equals(TOKYO));
+      }
+    }
   }
 
   @Test

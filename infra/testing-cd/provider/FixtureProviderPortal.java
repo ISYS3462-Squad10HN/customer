@@ -90,6 +90,9 @@ final class FixtureProviderPortal {
       return searchFailure(null, INVALID_REQUEST);
     var mode = request.matchMode();
     if (!request.isValid()) return searchFailure(mode, INVALID_REQUEST);
+    // Standalone Testing always routes room lists through the Tokyo/Seoul adapter.
+    if (!Set.of("JP-TYO", "KR-SEL").contains(request.cityCode()))
+      return searchFailure(mode, "ERR_INVALID_LOCATION");
     try {
       var page =
           mode == null

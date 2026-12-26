@@ -36,7 +36,12 @@ DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 TARGET = Path("/etc/roomscanner-testing/target.json")
 KEY = Path("/etc/roomscanner-testing/handoff.pub")
 MACHINE = Path("/etc/machine-id")
-COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml")
+COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
+                 "compose.testing-ingress.yml")
+INGRESS_CONFIG = "nginx/testing.conf"
+INGRESS_TARGET = "/etc/nginx/conf.d/default.conf"
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -91,6 +96,8 @@ def check_target():
     root_chain(source / "data")
     for name in ("kafka-tls.sh", "kafka.sh", "postgres.sql"):
         secure(source / "data" / name, 0)
+    root_chain((source / INGRESS_CONFIG).parent)
+    secure(source / INGRESS_CONFIG, 0)
     root_chain(Path(target["state_directory"]).parent)
     need(not run("ip", "route", "show", "default") and
          not run("ip", "-6", "route", "show", "default"), "VM has a default route")
@@ -287,7 +294,7 @@ def atomic_json(path, value):
 
 
 def guard_compose(config, directory):
-    allowed_ports = {"web": {("3000", 8080)}, "api-gateway": {("8080", 8080)},
+    allowed_ports = {"nginx": {("3000", 8080)}, "api-gateway": {("8080", 8080)},
                      "service-registry": {("8761", 8761)}}
     binds = {
         "kafka-tls": {("data", "/bootstrap", True), (".kafka-tls", "/tls", False)},
@@ -295,6 +302,7 @@ def guard_compose(config, directory):
         "kafka": {(".kafka-tls/broker", "/etc/kafka/tls/broker", True),
                   (".kafka-tls/ca", "/etc/kafka/tls/ca", True)},
         "postgres": {("data/postgres.sql", "/docker-entrypoint-initdb.d/010-service-databases.sql", True)},
+        "nginx": {(INGRESS_CONFIG, INGRESS_TARGET, True)},
     }
     static_volumes = {"postgres": ("postgres-data", "/var/lib/postgresql/data"),
                       "kafka": ("kafka-data", "/var/lib/kafka/data")}
@@ -335,6 +343,20 @@ def guard_compose(config, directory):
              volume.get("name") == f"{PROJECT}_{key}", f"untrusted volume: {key}")
 
 
+def guard_ingress(config, directory):
+    """guard_compose only refuses extras. The ingress must also be complete."""
+    nginx, web = config["services"]["nginx"], config["services"]["web"]
+    ports = [(port.get("host_ip"), str(port.get("published")), port.get("target"), port.get("protocol", "tcp"))
+             for port in nginx.get("ports", [])]
+    mounts = [(volume["type"], volume["source"], volume["target"], volume.get("read_only"))
+              for volume in nginx.get("volumes", [])]
+    need(ports == [("127.0.0.1", "3000", 8080, "tcp")]
+         and mounts == [("bind", str(directory / INGRESS_CONFIG), INGRESS_TARGET, True)]
+         and set(nginx.get("networks") or ()) == {"edge"}, "incomplete ingress configuration: nginx")
+    need(not web.get("ports") and set(web.get("networks") or ()) == {"edge"},
+         "web must be reachable only through the ingress")
+
+
 class Stack:
     def __init__(self, directory, state_dir):
         self.directory = directory
@@ -351,11 +373,12 @@ class Stack:
     def config(self):
         config = json.loads(self.compose("config", "--format", "json"))
         need(config.get("name") == PROJECT and set(config["services"]) == set(PORTS) | {
-                 "postgres", "kafka", "kafka-init", "kafka-tls", *(
+                 "nginx", "postgres", "kafka", "kafka-init", "kafka-tls", *(
                      "redis-" + p.removesuffix("-service") for p in PORTS if p.endswith("-service")
                      and p != "service-registry")},
              "unexpected Compose configuration")
         guard_compose(config, self.directory)
+        guard_ingress(config, self.directory)
         return config
 
     def inspect(self, unit):
@@ -381,6 +404,21 @@ class Stack:
                      state.get("Health", {}).get("Status", "healthy") == "healthy",
                      f"test data service unhealthy: {unit}")
 
+    def verify_ingress(self):
+        """The files can be new while the containers are still the old ones, so check what runs."""
+        nginx, web = self.inspect("nginx"), self.inspect("web")
+        for unit, data in (("nginx", nginx), ("web", web)):
+            need(data["State"]["Running"] and not data["State"]["OOMKilled"]
+                 and set(data["NetworkSettings"]["Networks"]) == {f"{PROJECT}_edge"},
+                 f"ingress is not running on the edge network: {unit}")
+        published = {port: rows for port, rows in nginx["NetworkSettings"]["Ports"].items() if rows}
+        mounts = [(mount["Type"], mount["Source"], mount["Destination"], mount["RW"]) for mount in nginx["Mounts"]]
+        need(published == {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3000"}]}
+             and mounts == [("bind", str(self.directory / INGRESS_CONFIG), INGRESS_TARGET, False)],
+             "running ingress differs from the reviewed one")
+        need(not web["HostConfig"].get("PortBindings") and not any(web["NetworkSettings"]["Ports"].values()),
+             "running web bypasses the ingress")
+
     def address(self, unit):
         network = self.inspect(unit)["NetworkSettings"]["Networks"][f"{PROJECT}_app"]
         address = network["IPAddress"]
@@ -392,6 +430,7 @@ class Stack:
         while True:
             try:
                 self.assert_data_services(config)
+                self.verify_ingress()
                 for unit, image in expected.items():
                     data = self.inspect(unit)
                     st = data["State"]
@@ -571,12 +610,16 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
 
 def current_revision(stack, state_file, journal_file):
     need(not journal_file.exists(), "pending deployment: replay its retained signed bundle to recover")
+    stack.verify_ingress()
     if not state_file.exists():
         return "bootstrap"
     state = json.loads(state_file.read_text())
     need(REV.fullmatch(state.get("revision", "")) and set(state["images"]) == set(PORTS),
          "invalid accepted deployment state")
-    for unit, image in state["images"].items():
+    expected = state["images"].copy()
+    if state.get("provider"):
+        expected[PROVIDER] = expected[DISCOVERY]
+    for unit, image in expected.items():
         data = stack.inspect(unit)
         need(data["Image"] == image and data["State"]["Running"] and
              not data["State"]["OOMKilled"], f"runtime drift: {unit}")
