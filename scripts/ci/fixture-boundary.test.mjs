@@ -60,11 +60,11 @@ const images = {
   },
 };
 
-function checkImage(name, contents, repository = sources) {
+function checkImage(name, contents, repository = sources, label = 'true') {
   const inImage = Object.entries(contents).map(([path, content]) => ['image/' + path, content]);
   return check('present', { ...repository, ...Object.fromEntries(inImage) }, {
     target: `roomscanner/${name}:test`,
-    docker: 'docker() { case "$1" in create) echo id ;; cp) tar -cf - -C image . ;; esac; }\n',
+    docker: `docker() { case "$1" in create) echo id ;; inspect) echo '${label}' ;; cp) tar -cf - -C image . ;; esac; }\n`,
   });
 }
 
@@ -78,6 +78,7 @@ test('a Testing Discovery image needs every fixture', () => {
     assert.equal(checkImage('discovery-service', without(contents, path)), 1, `without ${path}`);
     assert.equal(checkImage('discovery-service', { ...contents, [path]: '' }), 1, `empty ${path}`);
   }
+  assert.equal(checkImage('discovery-service', contents, sources, ''), 1, 'without the label');
   // An unknown list must not pass.
   assert.notEqual(checkImage('discovery-service', contents, {}), 0);
 });
@@ -89,12 +90,14 @@ test('no other component may be a fixture image', () => {
 
 test('fails when Docker reports an error, even if it copied some files', () => {
   const files = { 'index.html': 'product page' };
-  const image = (result) => ({
+  const image = (result, label = '') => ({
     target: 'roomscanner/web:test',
-    docker: `docker() { case "$1" in create) echo id ;; cp) tar -cf - .; return ${result} ;; esac; }\n`,
+    docker: `docker() { case "$1" in create) echo id ;; inspect) echo '${label}' ;; cp) tar -cf - .; return ${result} ;; esac; }\n`,
   });
   assert.equal(check('absent', files, image(0)), 0);
   assert.notEqual(check('absent', files, image(1)), 0);
+  // A fixture label on a normal image is a mistake even when its files are clean.
+  assert.equal(check('absent', files, image(0, 'true')), 1);
 });
 
 test('only main validation can request the Testing fixtures', () => {

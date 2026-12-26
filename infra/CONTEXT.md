@@ -38,7 +38,9 @@ The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requ
 
 Leave the stand-in off on the shared Testing site until this check has passed there. Adding it to the deployer belongs to [issue 229](https://github.com/ISYS3462-Squad10HN/customer/issues/229).
 
-Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapter accepts only Tokyo and Seoul, so room lists for the other sample cities would stop working. The website offers only those two cities in Japan and Korea, because the contract has no message for a city list. For a rehearsal of the room lists, check a list and a room page with the same hotel and room IDs.
+Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapter accepts only Tokyo and Seoul, so room lists for the other sample cities would stop working. The website offers only those two cities in Japan and Korea, because the contract has no message for a city list, and it refuses a typed link to another one. A direct API search for another sample city, such as `JP-SPK`, still returns hotels, and their rooms are then refused.
+
+Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check has passed on Testing. Settle the API difference first, then check both cities from search to room list to a freshly opened room page with the same hotel and room IDs. Also check that another city is refused, that an outage has no fallback, that the switch is off by default, and that rollback works.
 
 A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 

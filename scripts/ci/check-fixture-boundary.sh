@@ -14,11 +14,13 @@ target=$2
 work=$(mktemp -d)
 archive=$work/image.tar
 container=
+label=
 trap 'rm -rf "$work"; [[ -z "$container" ]] || docker rm "$container" >/dev/null' EXIT
 if [[ -d "$target" ]]; then
   tar -cf - -C "$target" . > "$archive"
 else
   container=$(docker create "$target")
+  label=$(docker inspect --format '{{index .Config.Labels "io.roomscanner.fixture"}}' "$container")
   path=/app
   [[ "$target" != roomscanner/web:* ]] || path=/usr/share/nginx/html
   docker cp "$container:$path" - > "$archive"
@@ -31,6 +33,10 @@ files=$(tar -tf - < "$archive" | { grep -vc '/$' || [[ $? -eq 1 ]]; })
 }
 
 if [[ "$expected" == absent ]]; then
+  [[ -z "$label" ]] || {
+    echo "$target has the label io.roomscanner.fixture=$label, expected none" >&2
+    exit 1
+  }
   # A JAR keeps its file names readable, but compresses their content. Amakusa exists only in the
   # fixture city list, so it finds that list inside a web bundle.
   matches=$(grep -acE 'discovery/fixtures/|markets\.tsv|branches\.tsv|Amakusa' "$archive" || [[ $? -eq 1 ]])
@@ -49,6 +55,7 @@ files=$work/files
 mkdir "$files"
 tar -xf - -C "$files" < "$archive"
 missing=()
+[[ "$label" == true ]] || missing+=('label io.roomscanner.fixture=true')
 
 # Usage: require_copy <repository file> <image file>
 require_copy() {
