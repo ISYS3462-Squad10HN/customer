@@ -52,7 +52,21 @@ disable the property without discarding any stored categories.
 
 ### Refunds that need a person
 
-Commerce runs refund reconciliation every 30 seconds, up to 50 least-recently-checked refunds per pass; the proposed 24-hour threshold is for investigation, not a refund SLA or authority to issue another transfer. It atomically flags the original pending action once; automatic reconciliation continues on that action. A log entry is not notification delivery. Proposed operational owner: CP Commerce owner (Vinh), with a team-confirmed backup before enablement. The owner/backup reviews the durable queue at least every working day and at service restart/incident handoff; record who reviewed which action and when in the restricted operations record. Agree threshold, coverage and how monitoring reaches that operator before deployed acceptance. No extra alert delivery is implemented.
+Commerce runs refund reconciliation every 30 seconds, up to 50 least-recently-checked refunds per pass. A refund that is still pending after 24 hours is flagged once for a person, and automatic reconciliation continues on the original action. The 24 hours only start an investigation. They are not a refund SLA and never allow another transfer.
+
+When the 24 hours start (`pending_since`):
+
+- **New refund:** when Commerce first saves it as pending. Later checks never reset it.
+- **Already pending before V16:** when the V16 migration runs, because its real age is unknown.
+- **Saved by an older running version without a time:** at its first check on the new version.
+
+Who checks the list: a primary and a backup person, named on [#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78#issuecomment-8081584398) with the state of their agreement.
+
+- Check once a day and after every Commerce restart.
+- At a handoff, the person leaving names the refunds that are still open. The person taking over checks the list right away.
+- Record who checked which action and when in the restricted operations record.
+
+The flag and its log entry send no alert, so these checks are the only way a person learns about an overdue refund.
 
 Use a read-only, authorized database session; the queue remains available even after restart/log loss. Do not paste identifiers or payment evidence in public issues or ordinary logs.
 
@@ -66,7 +80,7 @@ order by s.flagged_at, s.action_id;
 
 1. Verify the durable owner-authorized action, original request/operation key, original captured payment, processor account, full amount and currency against the restricted records. Only use that account and payment's complete, paginated processor history (including pending, failed and unmatched refunds); any failed page or unknown scope means **stop and escalate**, not absence.
 2. If exactly one verified refund already matches the original action and terms, leave it to normal reconciliation. A pending refund remains pending; a proven final result completes the same action. If multiple, unmatched, mismatched, missing or ambiguous results exist, record evidence and escalate to the authorized operator plus payment owner. Never add or change metadata on an unmatched refund based on proximity, and never issue another refund merely because search returns none.
-3. An absent result is not evidence that the original request never executed, particularly outside the processor's idempotency retention. Keep booking/payment state unchanged and continue original reconciliation. No manual refund, off-platform compensation, or SQL update is authorized by this flag. Only a separately reviewed explicit owner decision, complete processor confirmation and exclusive action-level control with reconciliation can authorize a new send, if safe at all. It must use the original stable action/operation key and recorded decision with duplicate prevention; never invent a new effect/key or rely on an expired idempotency key as proof. If concurrent reconciliation could complete the action or any precondition is uncertain, stop. No such manual reissue mechanism is implemented by this change.
+3. An absent result is not evidence that the original request never executed, particularly outside the processor's idempotency retention. Keep booking/payment state unchanged and continue original reconciliation. No manual refund, off-platform compensation, or SQL update is authorized by this flag. Only a separately reviewed explicit owner decision, complete processor confirmation and exclusive action-level control with reconciliation can authorize a new send, if safe at all. It must use the original stable action/operation key (`refund-ACTION_ID`) and recorded decision with duplicate prevention; never invent a new effect/key or rely on an expired idempotency key as proof. If concurrent reconciliation could complete the action or any precondition is uncertain, stop. No tool exists for a manual reissue or for closing a case with an unmatched refund, so such a case stays on the list.
 4. Reconcile the operation outcome and booking separately; preserve evidence, keep the same action, and route unresolved cases through the owner. Record the incident/approval privately; publish only safe outcome/action status, not processor responses, tokens, payment identifiers or customer details. Logs use an action ID and safe error category only.
 
-No actual Stripe operation, notification, or operator rota is proven by the local fixture. Add the owner/backup and threshold agreement to #78 before enabling or claiming acceptance.
+No actual Stripe operation, notification, or operator rota is proven by the local fixture. Both people must confirm on #78 before the team enables this or claims acceptance.
