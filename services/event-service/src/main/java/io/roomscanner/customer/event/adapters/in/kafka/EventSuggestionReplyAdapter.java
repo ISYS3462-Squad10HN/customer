@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class EventSuggestionReplyAdapter {
 
-  private final ProviderSuggestionExchange exchange;
+  private final java.util.function.BiPredicate<UUID, ReplyPayload> receive;
   private final JsonMapper json =
       JsonMapper.builder()
           .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -31,7 +31,11 @@ public final class EventSuggestionReplyAdapter {
           .build();
 
   public EventSuggestionReplyAdapter(ProviderSuggestionExchange exchange) {
-    this.exchange = Objects.requireNonNull(exchange);
+    this(exchange::accept);
+  }
+
+  EventSuggestionReplyAdapter(java.util.function.BiPredicate<UUID, ReplyPayload> receive) {
+    this.receive = Objects.requireNonNull(receive);
   }
 
   /** Let transient entitlement and storage failures reach the listener for redelivery. */
@@ -85,7 +89,7 @@ public final class EventSuggestionReplyAdapter {
         | DateTimeParseException malformed) {
       return false;
     }
-    return payload.favoriteId().equals(record.key()) && exchange.accept(correlation, payload);
+    return payload.favoriteId().equals(record.key()) && receive.test(correlation, payload);
   }
 
   private static boolean validRoomCount(JsonNode value) {

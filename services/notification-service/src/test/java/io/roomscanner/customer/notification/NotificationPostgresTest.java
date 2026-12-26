@@ -30,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
       "notification.delivery.enabled=true",
+      "notification.suggestions.enabled=true",
       "notification.inbox.enabled=true",
       "spring.main.banner-mode=off"
     })
@@ -43,11 +44,61 @@ class NotificationPostgresTest {
   private static final String SCHEMA = "test_" + UUID.randomUUID().toString().replace("-", "");
   @LocalServerPort int port;
   @Autowired NotificationStore store;
+  @Autowired io.roomscanner.customer.notification.adapters.in.SuggestionReceiver receiver;
+  private static final UUID HANDOFF = UUID.randomUUID();
+
+  @Test
+  void privateSuggestionReplayPersistsOnceWithoutMail() {
+    var id = UUID.randomUUID();
+    var body =
+        """
+        {"version":1,"intentId":"%s","recipient":"%s","event":{"eventId":"%s","name":"Festival","city":"Seoul","country":"KR","cityCode":"KR-SEL","startDate":"2027-01-10"},"topProviders":[{"providerId":"01a1f640-bc00-7816-b49d-46440c8b3ace","accommodationProviderName":"Seoul Group","name":"Riverside","type":"HOTEL","logoUrl":null,"pricePerNight":52,"overallRating":4.9}]}
+        """
+            .formatted(id, HANDOFF, FESTIVAL);
+    var bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(receiver.accept(bytes)).isTrue();
+    assertThat(receiver.accept(bytes)).isTrue();
+    assertThat(
+            receiver.accept(
+                body.replace(HANDOFF.toString(), BOB.toString())
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+        .isFalse();
+    for (var invalid :
+        List.of(
+            body.replace("\"version\":1", "\"version\":2"),
+            body.replace("\"version\":1", "\"kind\":\"ACTIVATION\",\"version\":1"),
+            body + body)) {
+      Assertions.assertThrows(
+          IllegalArgumentException.class,
+          () -> receiver.accept(invalid.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM notification_delivery WHERE intent_id=? AND in_inbox AND"
+                    + " mail_state='NONE' AND kind='EVENT_ROOMS_SUGGESTED'",
+                Integer.class,
+                id))
+        .isOne();
+    var hints = new ArrayList<Hint>();
+    store.push(HANDOFF, 0, hints::add);
+    assertThat(hints).hasSize(1);
+  }
+
   @Autowired JdbcTemplate jdbc;
   final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
 
   @TestConfiguration(proxyBeanMethods = false)
   static class Fixtures {
+    static final UUID recoveryUser = UUID.randomUUID();
+    static final UUID reconnectUser = UUID.randomUUID();
+    static final Map<UUID, UUID> current = new ConcurrentHashMap<>();
+    static volatile boolean unavailable;
+
+    @Bean
+    io.roomscanner.customer.notification.adapters.in.SuggestionReceiver.EventSource eventSource() {
+      return () -> true;
+    }
+
     @Bean
     DataSource testDataSource() {
       String url = System.getenv("NOTIFICATION_TEST_JDBC_URL");
@@ -70,8 +121,14 @@ class NotificationPostgresTest {
 
     @Bean
     Eligibility eligibility() {
-      return (recipient, event) ->
-          recipient.equals(SEOUL_USER) && event.equals(FESTIVAL) && eligible.get();
+      return (recipient, event, correlation) -> {
+        if (recipient.equals(recoveryUser)) {
+          if (unavailable) throw new EligibilityUnavailable();
+          return correlation.equals(current.get(event));
+        }
+        return event.equals(FESTIVAL)
+            && (recipient.equals(HANDOFF) || (recipient.equals(SEOUL_USER) && eligible.get()));
+      };
     }
 
     @Bean
@@ -82,6 +139,8 @@ class NotificationPostgresTest {
               case "Bearer test-alice" -> ALICE;
               case "Bearer test-seoul" -> SEOUL_USER;
               case "Bearer test-live" -> LIVE;
+              case "Bearer test-recovery" -> recoveryUser;
+              case "Bearer test-reconnect" -> reconnectUser;
               case "Bearer test-bob" -> BOB;
               case null, default -> null;
             };
@@ -95,10 +154,12 @@ class NotificationPostgresTest {
     var now =
         java.time.Clock.fixed(
             java.time.Instant.parse("2030-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
-    var first = new NotificationStore(jdbc, now, (u, e) -> false);
+    var first = new NotificationStore(jdbc, now, (u, e, correlation) -> false);
     var second =
         new NotificationStore(
-            jdbc, java.time.Clock.offset(now, Duration.ofSeconds(121)), (u, e) -> false);
+            jdbc,
+            java.time.Clock.offset(now, Duration.ofSeconds(121)),
+            (u, e, correlation) -> false);
     var key = UUID.randomUUID();
     var id =
         first
@@ -129,7 +190,7 @@ class NotificationPostgresTest {
             return result;
           }
         };
-    new NotificationStore(paused, now, (u, e) -> false)
+    new NotificationStore(paused, now, (u, e, correlation) -> false)
         .deliverDue(
             (u, k, t, b) -> {
               sends.incrementAndGet();
@@ -155,10 +216,12 @@ class NotificationPostgresTest {
     var now =
         java.time.Clock.fixed(
             java.time.Instant.parse("2030-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
-    var a = new NotificationStore(jdbc, now, (u, e) -> false);
+    var a = new NotificationStore(jdbc, now, (u, e, correlation) -> false);
     var b =
         new NotificationStore(
-            jdbc, java.time.Clock.offset(now, Duration.ofSeconds(121)), (u, e) -> false);
+            jdbc,
+            java.time.Clock.offset(now, Duration.ofSeconds(121)),
+            (u, e, correlation) -> false);
     var id =
         a.accept(
                 new Intent(
@@ -446,6 +509,132 @@ class NotificationPostgresTest {
       assertThat(frame)
           .contains("event:notification", cancelled.toString(), "BOOKING_CANCELLED")
           .doesNotContain(ALICE.toString(), booking.toString(), id.toString());
+    }
+  }
+
+  @Test
+  @Timeout(30)
+  void foreignAndUnknownStreamCursorsRecoverOnlyTheSignedInInbox() throws Exception {
+    var foreign = store.accept(cancellation(UUID.randomUUID())).orElseThrow();
+    var own = store.accept(cancellation(Fixtures.reconnectUser)).orElseThrow();
+    var string = HttpResponse.BodyHandlers.ofString();
+    for (var cursor : List.of(foreign, UUID.randomUUID())) {
+      var rejected =
+          client.send(
+              request("/stream")
+                  .header("Authorization", "Bearer test-reconnect")
+                  .header("Last-Event-ID", cursor.toString())
+                  .build(),
+              string);
+      assertThat(rejected.statusCode()).isEqualTo(410);
+      assertThat(rejected.body()).doesNotContain(foreign.toString(), own.toString());
+      var snapshot =
+          client.send(request("").header("Authorization", "Bearer test-reconnect").build(), string);
+      assertThat(snapshot.statusCode()).isEqualTo(200);
+      assertThat(JsonMapper.builder().build().readValue(snapshot.body(), Page.class).items())
+          .extracting(Item::notificationId)
+          .containsExactly(own);
+    }
+  }
+
+  private UUID recoverySuggestion(UUID event) {
+    var correlation = UUID.randomUUID();
+    Fixtures.current.put(event, correlation);
+    return store
+        .accept(
+            new Intent(
+                Fixtures.recoveryUser,
+                correlation,
+                Kind.EVENT_ROOMS_SUGGESTED,
+                null,
+                new Event(
+                    event,
+                    "Seoul private event",
+                    "Seoul",
+                    "KR",
+                    "KR-SEL",
+                    java.time.LocalDate.of(2027, 1, 10)),
+                List.of(hotel(UUID.randomUUID(), "Riverside", "52", "4.9"))))
+        .orElseThrow();
+  }
+
+  private UUID cancellation() {
+    return store
+        .accept(
+            new Intent(
+                Fixtures.recoveryUser,
+                UUID.randomUUID(),
+                Kind.BOOKING_CANCELLED,
+                UUID.randomUUID(),
+                null,
+                List.of()))
+        .orElseThrow();
+  }
+
+  private HttpRequest.Builder recoveryRequest(String path) {
+    return request(path).header("Authorization", "Bearer test-recovery");
+  }
+
+  private Page recoveryPage(String suffix) throws Exception {
+    var response =
+        client.send(
+            recoveryRequest("?limit=1" + suffix).build(), HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).isEqualTo(200);
+    return JsonMapper.builder().build().readValue(response.body(), Page.class);
+  }
+
+  @Test
+  @Timeout(30)
+  void reconnectAfterNewerBookingRecoversOnlyCurrentSuggestion() throws Exception {
+    var before = cancellation();
+    var current = recoverySuggestion(UUID.randomUUID());
+    var removed = UUID.randomUUID();
+    var rescheduled = UUID.randomUUID();
+    recoverySuggestion(removed);
+    recoverySuggestion(rescheduled);
+    Fixtures.unavailable = true;
+    UUID newer;
+    try {
+      newer = cancellation();
+      var response =
+          client.send(
+              recoveryRequest("/stream").header("Last-Event-ID", before.toString()).build(),
+              HttpResponse.BodyHandlers.ofLines());
+      try (var lines = response.body()) {
+        assertThat(response.statusCode()).isEqualTo(200);
+        var frame = lines.takeWhile(line -> !line.isBlank()).toList();
+        assertThat(frame).contains("id:" + newer);
+        assertThat(String.join(" ", frame))
+            .contains("BOOKING_CANCELLED")
+            .doesNotContain("EVENT_ROOMS_SUGGESTED", current.toString(), "Seoul", "Riverside");
+      }
+      assertThat(recoveryPage("&cursor=" + newer).items())
+          .extracting(Item::notificationId)
+          .containsExactly(before);
+      Fixtures.current.remove(removed);
+      Fixtures.current.put(rescheduled, UUID.randomUUID());
+    } finally {
+      Fixtures.unavailable = false;
+    }
+    var resumed =
+        client.send(
+            recoveryRequest("/stream").header("Last-Event-ID", newer.toString()).build(),
+            HttpResponse.BodyHandlers.ofLines());
+    try (var lines = resumed.body()) {
+      assertThat(resumed.statusCode()).isEqualTo(200);
+      assertThat(lines.findFirst()).contains(":keepalive");
+      // The browser refreshes its authorized snapshot on reconnect, even with no newer hint.
+      var ids = new ArrayList<UUID>();
+      String cursor = "";
+      for (int pageNumber = 0; pageNumber < 3; pageNumber++) {
+        var page = recoveryPage(cursor);
+        assertThat(page.items()).hasSize(1);
+        ids.add(page.items().getFirst().notificationId());
+        if (page.nextCursor() == null) break;
+        cursor = "&cursor=" + page.nextCursor();
+        assertThat(pageNumber).isLessThan(2);
+      }
+      assertThat(ids).containsExactly(newer, current, before);
     }
   }
 }
