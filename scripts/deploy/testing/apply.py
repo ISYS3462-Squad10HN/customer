@@ -26,6 +26,9 @@ PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service"
          "event-service": 8084, "notification-service": 8086, "review-service": 8085,
          "service-registry": 8761, "api-gateway": 8080, "web": 8080}
 ORDER = tuple(PORTS)
+PROVIDER = "provider-fixture"
+PROVIDER_LABEL = "io.roomscanner.testing.provider"
+DISCOVERY = "discovery-service"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 REV = re.compile(r"[0-9a-f]{40}\Z")
 ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -208,7 +211,7 @@ def check_archive(path, unit, tag, revision, expected):
     return (expected, oci_id)
 
 
-def verify_testing_fixture_once():
+def verify_testing_fixture_once(provider=False):
     """Exercise the browser route, not a container health endpoint or Vite mock."""
     url = ("http://127.0.0.1:3000/api/providers/search?"
            "city=Tokyo&country=JP&cityCode=JP-TYO&providerName=Bay")
@@ -219,16 +222,27 @@ def verify_testing_fixture_once():
                  and item.get("providerId") == "01a1f640-bc00-7cf6-bcad-121d5cd73070"
                  for item in (result.get("items") or [])),
              "Testing browser route did not return the expected Tokyo Bay fixture")
+    if provider:
+        url = ("http://127.0.0.1:3000/api/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms"
+               "?cityCode=JP-TYO&roomQuantity=1")
+        with OPEN.open(url, timeout=8) as response:
+            result = json.loads(response.read(256 * 1024))
+            need(response.status == 200 and isinstance(result, dict) and
+                 result.get("providerName") == "Tokyo Bay Hotel" and
+                 isinstance(result.get("rooms"), list) and
+                 any(isinstance(room, dict) and room.get("roomId") for room in result["rooms"]),
+                 "Testing gateway did not return Tokyo Bay rooms")
 
 
-def verify_testing_fixture():
+def verify_testing_fixture(provider=False):
     # Registry/load-balancer caches may still point at the previous container.
-    for attempt in range(6):
+    deadline = time.monotonic() + (90 if provider else 10)
+    while True:
         try:
-            verify_testing_fixture_once()
+            verify_testing_fixture_once(provider)
             return
         except (OSError, ValueError, RuntimeError):
-            if attempt == 5:
+            if time.monotonic() >= deadline:
                 raise
             time.sleep(2)
 
@@ -368,7 +382,7 @@ class Stack:
         return config
 
     def inspect(self, unit):
-        ids = self.compose("ps", "--all", "--quiet", unit).splitlines()
+        ids = self.compose("ps", "--all", "--quiet", unit, overlay=unit == PROVIDER).splitlines()
         need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{12,64}", ids[0]),
              f"expected one test container: {unit}")
         data = json.loads(run(*DOCKER, "container", "inspect", ids[0]))[0]
@@ -453,14 +467,51 @@ class Stack:
                     raise
                 time.sleep(2)
 
-    def use_images(self, images, changed):
+    def use_images(self, images, changed, provider=False):
         services = {}
         for unit, image in images.items():
             need(ID.fullmatch(image), "invalid persisted image id")
             tag = f"roomscanner/{unit}:testing-{image[7:]}"
             run(*DOCKER, "image", "tag", image, tag)
             services[unit] = {"image": tag, "pull_policy": "never", "restart": "unless-stopped"}
+        if provider:
+            # Both containers use the same signed Testing image, with disjoint entry points.
+            services[PROVIDER] = {
+                **services[DISCOVERY], "networks": ["data"], "mem_limit": "224m",
+                "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+                "volumes": ["./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro"],
+                "entrypoint": ["java", "-cp", "fixtures:classes:libs/*",
+                               "io.roomscanner.customer.discovery.fixtures.TestingProvider"],
+                "command": [],
+                "environment": {
+                    "SPRING_PROFILES_ACTIVE": "local", "ROOMSCANNER_SERVICE_PASSWORD": "unused",
+                    "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
+                    "FIXTURE_BOOKINGS": "true",
+                    "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx96m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
+                },
+            }
+            services[DISCOVERY].update({
+                "entrypoint": ["java", "-cp", "classes:libs/*",
+                               "io.roomscanner.customer.discovery.DiscoveryServiceApplication",
+                               "--server.address=0.0.0.0"],
+                "command": [],
+                "environment": {"DISCOVERY_CATALOGUE_ENABLED": "true",
+                                "DISCOVERY_CATALOGUE_ROOMS": "true",
+                                "DISCOVERY_CATALOGUE_REPLY_GROUP": "roomscanner.cp.discovery.testing-replies"},
+            })
+            services["api-gateway"]["environment"] = {
+                "DISCOVERY_CATALOGUE_ENABLED": "true",
+                "ROOMSCANNER_TESTING_ROOMS": "true",
+            }
+        elif self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
+            self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
         atomic_json(self.overlay, {"services": services})
+        if provider:
+            self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                         PROVIDER, overlay=True, timeout=90)
+            info = self.inspect(PROVIDER)
+            need(info["Image"] == images[DISCOVERY] and info["State"]["Running"],
+                 "wrong or stopped Testing provider")
         for unit in ORDER:
             if unit in changed:
                 self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
@@ -469,25 +520,36 @@ class Stack:
 
 def transact(stack, state_file, journal_file, revision, base, candidates, config):
     state = json.loads(state_file.read_text()) if state_file.exists() else None
+    had_provider = bool(state and state.get("provider"))
     if journal_file.exists():
         journal = json.loads(journal_file.read_text())
         if state and state["revision"] == journal["next_revision"]:
             stack.verify(state["images"], config)
         else:
-            stack.use_images(journal["previous"], journal["changed"])
+            stack.use_images(journal["previous"], journal["changed"], had_provider)
             stack.verify(journal["previous"], config)
         journal_file.unlink()
     if state and state["revision"] == revision:
         need(all(accepted_image(state["images"].get(unit), image) for unit, (_, _, image, _) in candidates.items()),
              "replayed revision has conflicting image IDs")
+        if had_provider:
+            stack.use_images(state["images"], [], True)
+            verify_testing_fixture(True)
         stack.verify(state["images"], config)
         return []
     need((state and state["revision"] == base) or (not state and base == "bootstrap"
          and set(candidates) == set(PORTS)), "stale or incomplete deployment base")
-    previous = {unit: stack.inspect(unit)["Image"] for unit in PORTS}
+    running = {unit: stack.inspect(unit) for unit in PORTS}
+    previous = {unit: data["Image"] for unit, data in running.items()}
     need(not state or previous == state["images"], "runtime drift since last known good")
     stack.verify(previous, config)
     next_images = previous.copy()
+    provider = had_provider
+    # The previous adapter may already have accepted the signed Testing image.
+    labels = running[DISCOVERY].get("Config", {}).get("Labels") or {}
+    if state and not provider and DISCOVERY not in candidates and labels.get(PROVIDER_LABEL) == "1":
+        image = json.loads(run(*DOCKER, "image", "inspect", previous[DISCOVERY]))[0]
+        provider = (image["Config"]["Labels"] or {}).get(PROVIDER_LABEL) == "1"
     for unit, (archive, tag, expected, source) in candidates.items():
         already_running = accepted_image(previous[unit], expected)
         if not already_running:
@@ -499,17 +561,26 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
              and labels.get("org.opencontainers.image.source") == REPOSITORY,
              f"provenance or image-id mismatch: {unit}")
         next_images[unit] = meta["Id"]
+        if unit == DISCOVERY:
+            provider = labels.get(PROVIDER_LABEL) == "1"
+            need(provider or not had_provider, "Testing image lost the provider fixture")
     source_revisions = (state or {}).get("source_revisions", {}) | {
         unit: source for unit, (_, _, _, source) in candidates.items()}
     changed = [unit for unit in ORDER if next_images[unit] != previous[unit]]
+    if provider != had_provider:
+        for unit in (DISCOVERY, "api-gateway"):
+            if unit not in changed:
+                changed.append(unit)
     atomic_json(journal_file, {"previous": previous, "changed": changed,
                               "next_revision": revision})
     try:
-        if changed:
-            stack.use_images(next_images, changed)
+        if changed or provider:
+            stack.use_images(next_images, changed, provider)
         stack.verify(next_images, config)
-        verify_testing_fixture()
+        verify_testing_fixture(provider)
         checkpoint = {"revision": revision, "images": next_images, "source_revisions": source_revisions}
+        if provider:
+            checkpoint["provider"] = True
         if state:
             if not changed and "previous" in state:
                 # Same images: keep the last different set, and the signed revisions since it.
@@ -524,7 +595,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
                      json.loads(state_file.read_text())["revision"] == revision)
         if not committed:
             try:
-                stack.use_images(previous, changed)
+                stack.use_images(previous, changed, had_provider)
                 stack.verify(previous, config)
                 journal_file.unlink()
             except Exception as rollback:
@@ -542,7 +613,10 @@ def current_revision(stack, state_file, journal_file):
     state = json.loads(state_file.read_text())
     need(REV.fullmatch(state.get("revision", "")) and set(state["images"]) == set(PORTS),
          "invalid accepted deployment state")
-    for unit, image in state["images"].items():
+    expected = state["images"].copy()
+    if state.get("provider"):
+        expected[PROVIDER] = expected[DISCOVERY]
+    for unit, image in expected.items():
         data = stack.inspect(unit)
         need(data["Image"] == image and data["State"]["Running"] and
              not data["State"]["OOMKilled"], f"runtime drift: {unit}")

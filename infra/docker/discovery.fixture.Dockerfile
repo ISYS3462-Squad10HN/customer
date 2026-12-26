@@ -6,6 +6,13 @@ COPY apps/web/src/features/discovery/fixtures/*.tsv apps/web/src/features/discov
 RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
     mvn -B -ntp -f services/discovery-service/pom.xml test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=/libs
 
+# Only the isolated Testing build compiles the provider against the existing test catalogue.
+FROM build AS provider-build
+COPY infra/testing-cd/provider/*.java services/discovery-service/src/test/java/io/roomscanner/customer/discovery/fixtures/
+RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
+    mvn -B -ntp -f services/discovery-service/pom.xml test \
+      -Dtest=FixtureProviderPortalTest,FixtureBookingsTest,FixtureBookingLinkTest
+
 FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0 AS runtime
 WORKDIR /app
 COPY --from=build /libs ./libs
@@ -20,6 +27,9 @@ ENTRYPOINT ["java","-cp","fixtures:classes:libs/*","io.roomscanner.customer.disc
 # VM6 uses the local profile (DB/Redis readiness and Eureka). Keep that real
 # infrastructure; replace only the provider catalogue, not service readiness.
 FROM runtime AS testing
+COPY --from=provider-build --chown=10001:10001 /src/services/discovery-service/target/test-classes ./fixtures
+LABEL io.roomscanner.testing.provider="1"
+LABEL io.roomscanner.fixture=true
 CMD ["--spring.autoconfigure.exclude="]
 
 # Keep the existing no-database demo as the default build.
