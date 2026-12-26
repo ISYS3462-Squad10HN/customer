@@ -21,7 +21,8 @@ Login, SSO, favourites, checkout declines and payment retries use inline status.
 - Publish from the owning service's transactional outbox after its decision. The Java intent is internal. Review versioned Kafka contracts, permissions and producer replay keys before connecting any topic.
 - Apply the SQL migration in Notification PostgreSQL before enabling delivery. A unique recipient and intent pair commits the Inbox item and mail attempt together. Identical retries reuse the notification ID. Conflicting payloads are rejected.
 - The relay resolves contact and activation material privately. Never put a raw token, email address or payment response into the intent. Relay acceptance does not prove receipt. A lost acknowledgement can duplicate mail. Pass the same intent key on retry. A worker claims a 120-second lease and retries after 30 and 60 seconds before terminal failure. Monitor failed rows before manual replay.
-- The gateway must verify routing and strip the API prefix. GET /api/notifications reads a recipient-scoped page. GET /api/notifications/stream carries only an ID and type. The client refreshes the authorised list on a hint or reconnect. Last-Event-ID is scoped to that customer. An unknown position restarts from a fresh snapshot. No customer ID is trusted from a query parameter.
+- The gateway must verify routing and strip the API prefix. GET /api/notifications reads a recipient-scoped page. GET /api/notifications/stream carries only an ID and type. The client refreshes the authorised list on a hint or reconnect. Last-Event-ID is scoped to that customer. The service checks the customer again after reading the page or resolving the stream cursor. If the session expires or switches customers during that read, the request returns 401 before the stream opens. No customer ID is trusted from a query parameter.
+- With a valid session, an unknown cursor and another customer's cursor both return 410 in the current implementation. Reload the signed-in customer's Inbox and reconnect without the old cursor. The Customer OpenAPI stream does not yet list 410. Agree on the response and verify gateway behaviour under [#281](https://github.com/ISYS3462-Squad10HN/customer/issues/281) before enabling the route.
 - Wire verified Sessions, current Eligibility and the private Relay before enabling notification.delivery.enabled, notification.inbox.enabled or notification.mail.enabled. Disable the corresponding switches to roll back. Retain rows for replay and stop the previous sender before cutover.
 
 ## Concurrent delivery
@@ -41,6 +42,12 @@ The notification-service verification job supplies a disposable database. To run
 The [Team 20 decision](https://github.com/ISYS3462-Squad10HN/api-contract/pull/41#issuecomment-7879725912) covers the nights of 10 and 11 January 2027, with checkout on 12 January in Seoul. A single-day event needs one night. Provider Portal excludes second-night sellouts. A ratings outage retries with the same correlation within budget. Only a successful empty lookup means no providers.
 
 NotificationPostgresTest starts after ranking. It preserves both providers in partner order. Replaying 52.00 as 52 and 4.90 as 4.9 returns the existing item. A changed cent or reversed ranking conflicts. Losing eligibility hides the item from both history and live hints. These checks do not exercise the partner lookup.
+
+## Event suggestion handoff under review
+
+[Event](../event-service/CONTEXT.md) supplies a private version 1 message with the original correlation UUID as `intentId`, the recipient UUID, event details and up to two ranked providers. The receiver requires both delivery and `notification.suggestions.enabled=true` and an authenticated Event source. Follow the [private transport decision](../../verification/event-inbox/README.md#access-before-activation). Only a trusted Event adapter may invoke `SuggestionReceiver`. It has no HTTP endpoint or partner topic subscription. The recipient stays inside the Customer Portal.
+
+Notification fixes the type to `EVENT_ROOMS_SUGGESTED` and uses the original correlation, recipient and event for authoritative Event checks at acceptance, history and SSE. The check must also succeed after a restart. A new favourite never revives an old correlation. An identical replay acknowledges the existing entry. A conflict fails. Unavailable eligibility must propagate to the sender for retry. A successful write permits Inbox and SSE only. The sender must authenticate as Event before any deployment can enable this path.
 
 ## Evidence still needed
 

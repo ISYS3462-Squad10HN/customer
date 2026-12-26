@@ -13,6 +13,7 @@ x-discovery-environment: &discovery-env
   DISCOVERY_ENABLED: "true"
   EUREKA_DEFAULT_ZONE: "http://service-registry:8761/eureka/"
   EUREKA_AUTH_PASSWORD: "${REGISTRY_PASSWORD:?set a local registry password}"
+  LOGGING_PATTERN_CONSOLE: "%replace(%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %5p [%t] %-40.40logger{39} : %m%n%wEx){'://[^@/ ]+@', '://***@'}"
 
 x-data-environment: &data-env
   <<: *discovery-env
