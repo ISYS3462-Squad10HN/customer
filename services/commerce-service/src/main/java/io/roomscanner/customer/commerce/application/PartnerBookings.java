@@ -79,6 +79,9 @@ public class PartnerBookings {
 
   public record Payment(String paymentUrl) {}
 
+  /** The customer's word that they want this stay besides another one, at exactly this price. */
+  public record SeparateStay(String squadCode, Long amountMinor, String currency) {}
+
   public record Order(
       UUID orderId,
       String squadCode,
@@ -108,7 +111,8 @@ public class PartnerBookings {
       UUID quoteId,
       UUID paymentSessionId,
       String paymentUrl,
-      boolean opened) {
+      boolean opened,
+      boolean booked) {
     boolean isQuoted() {
       return order.status().equals("QUOTED");
     }
@@ -158,22 +162,55 @@ public class PartnerBookings {
         });
   }
 
-  /** Releases the owner's payment page to a customer who accepted the total and the policy. */
-  public Payment openPayment(UUID customer, UUID id) {
+  /**
+   * Releases the owner's payment page to a customer who accepted the total and the policy.
+   *
+   * @param separateStay needed only while another payment page may still take a payment, or null
+   */
+  public Payment openPayment(UUID customer, UUID id, SeparateStay separateStay) {
     return tx.execute(
         ignored -> {
-          var held = lock(customer, id);
+          var all = lockAll(customer);
+          var held = all.get(id);
+          if (held == null) throw notFound();
           if (held.order().status().equals("EXPIRED")
               || (held.isQuoted() && held.isPastExpiryBy(0)))
             throw new CommerceError(409, "QUOTE_EXPIRED", "This price expired. Ask for a new one.");
           if (!held.isQuoted()) throw changed();
           // Once opened, the customer may already have paid, so a pause no longer applies.
           CheckoutAdmission.requireOpen(checkoutEnabled || held.opened());
+          if (!held.opened()) requireOnlyPaymentPage(held, all, separateStay);
           jdbc.update(
               "update commerce_partner_order set opened_at=coalesce(opened_at,now()) where id=?",
               id);
           return new Payment(held.paymentUrl());
         });
+  }
+
+  /**
+   * Keeps this payment page closed while another one may still take the customer's money, unless
+   * they confirmed that they want both stays. Leaving out the earlier order changes nothing.
+   */
+  private static void requireOnlyPaymentPage(
+      Held held, Map<UUID, Held> all, SeparateStay separateStay) {
+    var others = new LinkedHashMap<>(all);
+    others.remove(held.order().orderId());
+    var newer = held.order();
+    while (newer.replacesOrderId() != null) {
+      var earlier = others.remove(newer.replacesOrderId());
+      // The same owner closed its earlier page before it named the newer price.
+      if (!earlier.order().squadCode().equals(newer.squadCode()) && mayStillTakePayment(earlier))
+        throw previousPaymentOpen();
+      newer = earlier.order();
+    }
+    var order = held.order();
+    var thisStay = new SeparateStay(order.squadCode(), order.amountMinor(), order.currency());
+    if (others.values().stream().anyMatch(PartnerBookings::mayStillTakePayment)
+        && !thisStay.equals(separateStay))
+      throw new CommerceError(
+          409,
+          "SEPARATE_STAY_UNCONFIRMED",
+          "Another payment page may still take a payment. Confirm that you want both stays.");
   }
 
   /**
@@ -258,20 +295,19 @@ public class PartnerBookings {
       jdbc.update(
           "update commerce_partner_order set status='QUOTE_PENDING',failure_code=null where id=?",
           id);
-      restart(id, "QUOTE");
+      restartQuote(id);
     }
     return get(customer, id);
   }
 
-  /** A new round of attempts for the same request. */
-  private void restart(UUID id, String kind) {
+  /** A new round of attempts for the same request. The agreement allows this for prices only. */
+  private void restartQuote(UUID id) {
     jdbc.update(
         """
         update commerce_partner_command set state='OPEN',attempt=0,due_at=now()
-        where order_id=? and kind=? and state='EXHAUSTED'
+        where order_id=? and kind='QUOTE' and state='EXHAUSTED'
         """,
-        id,
-        kind);
+        id);
   }
 
   /**
@@ -284,11 +320,9 @@ public class PartnerBookings {
     var held = lock(customer, id);
     requireReplaceable(held.order());
     boolean sameOwner = held.order().squadCode().equals(newOwner);
-    if (!sameOwner && mayStillTakePayment(held))
-      throw new CommerceError(
-          409,
-          "PREVIOUS_PAYMENT_OPEN",
-          "The earlier payment page may still take a payment. Wait until its owner settles it.");
+    // The same owner closes this order's page itself, but knows no page behind an unpriced order.
+    if ((!sameOwner && mayStillTakePayment(held)) || hidesOpenPage(customer, held))
+      throw previousPaymentOpen();
     jdbc.update("update commerce_partner_order set status='SUPERSEDED',guest=null where id=?", id);
     return sameOwner;
   }
@@ -305,15 +339,25 @@ public class PartnerBookings {
   }
 
   /**
-   * Another owner cannot close this order's payment page, and its expiry does not prove it closed.
-   * Only a page nobody opened, or a payment that was refunded, is certain.
+   * An expired price does not prove that its payment page closed. Only a page nobody opened, the
+   * owner's own answer, or the refund of the whole amount is certain.
    */
   private static boolean mayStillTakePayment(Held held) {
+    if (!held.opened() || held.booked()) return false;
     var order = held.order();
-    if (order.paymentStatus().equals("REFUNDED")) return false;
-    // An owner closes the page of the order before this one only when it answers with a price.
-    boolean mayHideEarlierPage = order.replacesOrderId() != null && held.quoteId() == null;
-    return held.opened() || mayHideEarlierPage;
+    return switch (order.paymentStatus()) {
+      case "UNPAID" -> false;
+      case "REFUNDED" -> !order.amountMinor().equals(order.refundAmountMinor());
+      default -> true;
+    };
+  }
+
+  /** An owner closes the page of the order before this one only when it answers with a price. */
+  private boolean hidesOpenPage(UUID customer, Held held) {
+    var earlierId = held.order().replacesOrderId();
+    if (held.quoteId() != null || earlierId == null) return false;
+    var earlier = lock(customer, earlierId);
+    return mayStillTakePayment(earlier) || hidesOpenPage(customer, earlier);
   }
 
   private void requireReplacementRefused(UUID id) {
@@ -364,10 +408,8 @@ public class PartnerBookings {
     if ("REFUSED".equals(order.cancellation()))
       throw new CommerceError(
           409, "CANCELLATION_NOT_ALLOWED", "The owner refused to cancel this stay.");
-    if ("REQUESTED".equals(order.cancellation())) {
-      restart(order.orderId(), "CANCEL");
-      return;
-    }
+    // The first request still counts. The PMS keeps working on it and reports the result.
+    if ("REQUESTED".equals(order.cancellation())) return;
     dropUnsentCreate(order.orderId());
     var payload = new LinkedHashMap<String, Object>();
     payload.put("orderId", order.orderId());
@@ -473,6 +515,17 @@ public class PartnerBookings {
         .orElseThrow(PartnerBookings::notFound);
   }
 
+  /** Always in the same order, so that two payment pages opened together wait for each other. */
+  private Map<UUID, Held> lockAll(UUID customer) {
+    var all = new LinkedHashMap<UUID, Held>();
+    jdbc.query(
+            "select * from commerce_partner_order where customer_id=? order by id for update",
+            (row, n) -> held(row),
+            customer)
+        .forEach(held -> all.put(held.order().orderId(), held));
+    return all;
+  }
+
   private static Held held(ResultSet row) throws SQLException {
     var guest = row.getString("guest");
     return new Held(
@@ -481,7 +534,8 @@ public class PartnerBookings {
         row.getObject("quote_id", UUID.class),
         row.getObject("payment_session_id", UUID.class),
         row.getString("payment_url"),
-        row.getTimestamp("opened_at") != null);
+        row.getTimestamp("opened_at") != null,
+        "CREATED".equals(row.getString("create_result")));
   }
 
   private static Order order(ResultSet row) throws SQLException {
@@ -528,9 +582,7 @@ public class PartnerBookings {
       };
     if ("CREATED".equals(row.getString("create_result"))) return "PAID";
     if ("PAYMENT_NOT_COMPLETED".equals(row.getString("failure_code"))) return "UNPAID";
-    boolean mayHavePaid =
-        row.getTimestamp("opened_at") != null && !row.getString("status").equals("QUOTED");
-    return mayHavePaid ? "UNVERIFIED" : "UNPAID";
+    return row.getTimestamp("opened_at") == null ? "UNPAID" : "UNVERIFIED";
   }
 
   private static void validate(QuoteRequest request) {
@@ -574,6 +626,13 @@ public class PartnerBookings {
 
   private static CommerceError notFound() {
     return new CommerceError(404, "NOT_FOUND", "Order not found.");
+  }
+
+  private static CommerceError previousPaymentOpen() {
+    return new CommerceError(
+        409,
+        "PREVIOUS_PAYMENT_OPEN",
+        "The earlier payment page may still take a payment. Wait until its owner settles it.");
   }
 
   private static CommerceError changed() {

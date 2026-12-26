@@ -17,6 +17,7 @@ import io.roomscanner.customer.commerce.application.PartnerBookings;
 import io.roomscanner.customer.commerce.application.PartnerBookings.Guest;
 import io.roomscanner.customer.commerce.application.PartnerBookings.Order;
 import io.roomscanner.customer.commerce.application.PartnerBookings.QuoteRequest;
+import io.roomscanner.customer.commerce.application.PartnerBookings.SeparateStay;
 import io.roomscanner.customer.commerce.application.PartnerOutcomes;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.time.Duration;
@@ -121,7 +122,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
   private UUID booking() {
     var id = quoted();
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     web.paymentReturn(customer, id);
     dispatcher.dispatch();
     return id;
@@ -213,8 +214,23 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
   private UUID openedPage() {
     var id = quoted();
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     return id;
+  }
+
+  /** Another price of the same hotel, with its own quote and payment page. */
+  private UUID quotedAgain(UUID replaces) {
+    var id = ask(nextKey(), "SQUAD-9", replaces).orderId();
+    dispatcher.dispatch();
+    answerQuote(
+        quoteReply()
+            .replace(quoteId.toString(), UUID.randomUUID().toString())
+            .replace(session.toString(), UUID.randomUUID().toString()));
+    return id;
+  }
+
+  private static SeparateStay separateStay() {
+    return new SeparateStay("SQUAD-9", 36000L, "USD");
   }
 
   private String createdResult(UUID id) {
@@ -325,7 +341,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(order.cancellationPolicy()).isEqualTo("Free cancellation before check-in.");
     assertThat(order.paymentStatus()).isEqualTo("UNPAID");
     assertThat(json.writeValueAsString(order)).doesNotContain("paypal");
-    assertThat(web.openPayment(customer, id).paymentUrl())
+    assertThat(web.openPayment(customer, id, null).paymentUrl())
         .isEqualTo("https://www.sandbox.paypal.com/checkoutnow?token=1");
     assertThat(web.list(customer)).extracting(Order::orderId).containsExactly(id);
   }
@@ -341,7 +357,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
     refused("SERVICE_UNAVAILABLE", () -> ask(nextKey(), "SQUAD-9", null));
     refused("SERVICE_UNAVAILABLE", () -> ask(nextKey(), "SQUAD-9", id));
-    refused("SERVICE_UNAVAILABLE", () -> web.openPayment(customer, id));
+    refused("SERVICE_UNAVAILABLE", () -> web.openPayment(customer, id, null));
     assertThat(web.quote(customer, key, request).status()).isEqualTo("QUOTED");
     assertThat(web.list(customer)).hasSize(1);
   }
@@ -365,10 +381,10 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void pausedCheckoutsLetAnOpenedPaymentFinish() {
     var id = quoted();
-    var page = web.openPayment(customer, id);
+    var page = web.openPayment(customer, id, null);
     pauseCheckouts();
 
-    assertThat(web.openPayment(customer, id)).isEqualTo(page);
+    assertThat(web.openPayment(customer, id, null)).isEqualTo(page);
     assertThat(web.paymentReturn(customer, id).status()).isEqualTo("OUTCOME_UNKNOWN");
     assertThat(web.cancel(customer, id, null).cancellation()).isEqualTo("REQUESTED");
   }
@@ -538,7 +554,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     var stranger = Ids.next();
     assertThat(web.list(stranger)).isEmpty();
     refused("NOT_FOUND", () -> web.get(stranger, id));
-    refused("NOT_FOUND", () -> web.openPayment(stranger, id));
+    refused("NOT_FOUND", () -> web.openPayment(stranger, id, null));
     refused("NOT_FOUND", () -> web.paymentReturn(stranger, id));
     refused("NOT_FOUND", () -> web.cancel(stranger, id, new Cancellation(null)));
     refused(
@@ -590,7 +606,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void theCreateIsSentWithoutTheBrowserOnlyWhenThePaymentPageWasOpened() {
     var opened = quoted();
-    web.openPayment(customer, opened);
+    web.openPayment(customer, opened, null);
     jdbc.update(
         "update commerce_partner_order set quote_id=gen_random_uuid(),payment_session_id=gen_random_uuid()");
     var ignored = quoted();
@@ -603,13 +619,13 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
     assertThat(requests(CREATE)).extracting(ProducerRecord::key).containsExactly(opened.toString());
     assertThat(order(ignored).status()).isEqualTo("EXPIRED");
-    refused("QUOTE_EXPIRED", () -> web.openPayment(customer, ignored));
+    refused("QUOTE_EXPIRED", () -> web.openPayment(customer, ignored, null));
   }
 
   @Test
   void noCreateIsStartedAfterTheAgreedWindow() {
     var closed = quoted();
-    web.openPayment(customer, closed);
+    web.openPayment(customer, closed, null);
     quoteExpired(181);
     assertThat(web.paymentReturn(customer, closed).status()).isEqualTo("QUOTED");
     bookings.closeExpiredQuotes();
@@ -617,7 +633,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
     jdbc.update("update commerce_partner_order set quote_id=null,payment_session_id=null");
     var stopped = quoted();
-    web.openPayment(customer, stopped);
+    web.openPayment(customer, stopped, separateStay());
     web.paymentReturn(customer, stopped);
     quoteExpired(181);
     dispatcher.dispatch();
@@ -630,7 +646,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void theRecoveryJobStartsACreateOnlyInTheFirstMinuteButTheCustomerStillCan() {
     var id = quoted();
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     quoteExpired(61);
     bookings.closeExpiredQuotes();
     assertThat(order(id).status()).isEqualTo("QUOTED");
@@ -698,7 +714,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void anOutageNeverTurnsIntoALateFirstCreate() {
     var id = quoted();
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     web.paymentReturn(customer, id);
     brokerRefuses();
     dispatcher.dispatch();
@@ -727,7 +743,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void aCreateGoesBeforeOlderPriceRequests() {
     var id = quoted();
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     asked();
     web.paymentReturn(customer, id);
     dispatcher.dispatch();
@@ -974,7 +990,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     answerQuote(quoteReply().replaceFirst("\\{", "{\"pmsBookingId\":\"pms-1\","));
     assertThat(order(id).pmsBookingId()).isEqualTo("pms-1");
 
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     web.cancel(customer, id, null);
     dispatcher.dispatch();
     assertThat(body(requests(CANCEL).getFirst()).get("payload").get("pmsBookingId").asString())
@@ -986,7 +1002,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void replacingAQuoteClosesTheEarlierOrderBeforeTheOwnerIsAsked() {
     var first = quoted();
-    web.openPayment(customer, first);
+    web.openPayment(customer, first, null);
     var second = ask(nextKey(), "SQUAD-9", first).orderId();
     dispatcher.dispatch();
 
@@ -1000,7 +1016,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     bookings.closeExpiredQuotes();
     dispatcher.dispatch();
     assertThat(requests(CREATE)).isEmpty();
-    refused("ORDER_CHANGED", () -> web.openPayment(customer, first));
+    refused("ORDER_CHANGED", () -> web.openPayment(customer, first, null));
 
     funds(first, "PENDING", 1);
     assertThat(order(first).paymentStatus()).isEqualTo("REFUND_PENDING");
@@ -1010,7 +1026,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void aPaymentReturnAndAReplacementAtTheSameMomentHaveOneWinner() throws Exception {
     var id = quoted();
-    web.openPayment(customer, id);
+    web.openPayment(customer, id, null);
     var returning = new CompletableFuture<Order>();
     var replacing = new CompletableFuture<Order>();
     tx.executeWithoutResult(
@@ -1092,7 +1108,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(ask(nextKey(), "SQUAD-4", null).status()).isEqualTo("QUOTE_PENDING");
     // The old tab comes back afterwards.
     assertThat(web.paymentReturn(customer, first).status()).isEqualTo("NOT_BOOKED");
-    refused("ORDER_CHANGED", () -> web.openPayment(customer, first));
+    refused("ORDER_CHANGED", () -> web.openPayment(customer, first, null));
     dispatcher.dispatch();
     assertThat(requests(CREATE)).hasSize(1);
   }
@@ -1161,6 +1177,153 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void onlyAFullRefundSettlesTheEarlierOrderForAnotherOwner() {
+    var first = openedPage();
+    quoteExpired(181);
+    bookings.closeExpiredQuotes();
+    outcome(
+        first,
+        "FUNDS_UPDATED",
+        "\"version\":1,\"funds\":" + refund("SUCCEEDED", "").replace("360.00", "100.00"));
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    var restarted =
+        new PartnerBookings(jdbc, tx, new CommerceRepository(jdbc), "http://localhost:3000");
+    var request = new QuoteRequest(stay(), "SQUAD-4", guest(), first);
+    refused("PREVIOUS_PAYMENT_OPEN", () -> restarted.quote(customer, nextKey(), request));
+
+    funds(first, "SUCCEEDED", 2);
+    assertThat(restarted.quote(customer, nextKey(), request).status()).isEqualTo("QUOTE_PENDING");
+  }
+
+  @Test
+  void aRefundThatFailedAfterAllNoLongerSettlesTheEarlierOrder() {
+    var first = openedPage();
+    quoteExpired(181);
+    bookings.closeExpiredQuotes();
+    funds(first, "SUCCEEDED", 1);
+    funds(first, "FAILED", 2);
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+  }
+
+  @Test
+  void anOpenedPageIsUnverifiedUntilTheOwnerSaysNothingWasPaid() {
+    var id = quoted();
+    assertThat(order(id).paymentStatus()).isEqualTo("UNPAID");
+    web.openPayment(customer, id, null);
+    assertThat(order(id).status()).isEqualTo("QUOTED");
+    assertThat(order(id).paymentStatus()).isEqualTo("UNVERIFIED");
+
+    web.paymentReturn(customer, id);
+    dispatcher.dispatch();
+    reply(CREATE, error("BookingResult", "PAYMENT_NOT_COMPLETED", false, ids(id)));
+    assertThat(order(id).paymentStatus()).isEqualTo("UNPAID");
+  }
+
+  // --- a separate stay ---
+
+  @Test
+  void leavingOutTheEarlierOrderDoesNotGetAroundItsOpenPaymentPage() {
+    var first = openedPage();
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    var second = quotedAgain(null);
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, second, null));
+
+    // A reload and a restart remember nothing that could count as consent.
+    var restarted =
+        new PartnerBookings(jdbc, tx, new CommerceRepository(jdbc), "http://localhost:3000");
+    refused("SEPARATE_STAY_UNCONFIRMED", () -> restarted.openPayment(customer, second, null));
+    web.paymentReturn(customer, second);
+    assertThat(order(second).status()).isEqualTo("QUOTED");
+    assertThat(order(second).paymentStatus()).isEqualTo("UNPAID");
+  }
+
+  @Test
+  void aSeparateStayOpensOnceItsExactPriceIsConfirmed() {
+    var first = openedPage();
+    var second = quotedAgain(null);
+    for (var other :
+        List.of(
+            new SeparateStay("SQUAD-4", 36000L, "USD"),
+            new SeparateStay("SQUAD-9", 35000L, "USD"),
+            new SeparateStay("SQUAD-9", 36000L, "EUR"),
+            new SeparateStay(null, null, null)))
+      refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, second, other));
+
+    assertThat(web.openPayment(customer, second, separateStay()).paymentUrl()).isNotBlank();
+    // Both pages were chosen now, so going back to either needs no new question.
+    assertThat(web.openPayment(customer, second, null).paymentUrl()).isNotBlank();
+    assertThat(web.openPayment(customer, first, null).paymentUrl()).isNotBlank();
+    assertThat(order(first).status()).isEqualTo("QUOTED");
+  }
+
+  @Test
+  void twoStaysOpenedAtTheSameMomentNeedOneConfirmation() throws Exception {
+    var one = quoted();
+    var other = quotedAgain(null);
+    var first = new CompletableFuture<Boolean>();
+    var second = new CompletableFuture<Boolean>();
+    tx.executeWithoutResult(
+        ignored -> {
+          jdbc.queryForList("select id from commerce_partner_order order by id for update");
+          first.completeAsync(() -> succeeds(() -> web.openPayment(customer, one, null)));
+          second.completeAsync(() -> succeeds(() -> web.openPayment(customer, other, null)));
+          awaitBlocked(2);
+        });
+    assertThat(first.get(10, TimeUnit.SECONDS)).isNotEqualTo(second.get(10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void aReplacementFromTheSameOwnerNeedsNoSeparateConsent() {
+    var second = quotedAgain(openedPage());
+    web.openPayment(customer, second, null);
+    var third = quotedAgain(second);
+    assertThat(web.openPayment(customer, third, null).paymentUrl()).isNotBlank();
+  }
+
+  @Test
+  void aSettledEarlierOrderNeedsNoSeparateConsent() {
+    var unpaid = booking();
+    reply(CREATE, error("BookingResult", "PAYMENT_NOT_COMPLETED", false, ids(unpaid)));
+    var booked = quotedAgain(null);
+    web.openPayment(customer, booked, null);
+    web.paymentReturn(customer, booked);
+    dispatcher.dispatch();
+    reply(CREATE, ok("BookingResult", createdResult(booked)));
+    assertThat(web.openPayment(customer, quotedAgain(null), null).paymentUrl()).isNotBlank();
+  }
+
+  @Test
+  void aRefundThatFailsLaterClosesTheOtherOwnersPaymentPageAgain() {
+    var first = openedPage();
+    quoteExpired(181);
+    bookings.closeExpiredQuotes();
+    funds(first, "SUCCEEDED", 1);
+    var second = quotedAgain(null);
+    // The same as a switch to another owner, whose price this test cannot produce.
+    jdbc.update(
+        "update commerce_partner_order set squad_code='SQUAD-4',replaces_order_id=? where id=?",
+        first,
+        second);
+    funds(first, "FAILED", 2);
+    refused(
+        "PREVIOUS_PAYMENT_OPEN",
+        () -> web.openPayment(customer, second, new SeparateStay("SQUAD-4", 36000L, "USD")));
+  }
+
+  @Test
+  void anUnpricedReplacementHidesNoPageFromTheSameOwnerEither() {
+    var first = openedPage();
+    var second = ask(nextKey(), "SQUAD-9", first).orderId();
+    jdbc.update(
+        "update commerce_partner_order set created_at=now()-interval '25 hours' where id=?",
+        second);
+    bookings.closeExpiredQuotes();
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-9", second));
+    funds(first, "SUCCEEDED", 1);
+    assertThat(ask(nextKey(), "SQUAD-9", second).status()).isEqualTo("QUOTE_PENDING");
+  }
+
+  @Test
   void anUnpricedReplacementDoesNotHideTheFirstPaymentPage() {
     var first = openedPage();
     var second = ask(nextKey(), "SQUAD-9", first).orderId();
@@ -1180,7 +1343,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     tx.executeWithoutResult(
         ignored -> {
           jdbc.queryForList("select id from commerce_partner_order where id=? for update", id);
-          opening.completeAsync(() -> succeeds(() -> web.openPayment(customer, id)));
+          opening.completeAsync(() -> succeeds(() -> web.openPayment(customer, id, null)));
           leaving.completeAsync(() -> succeeds(() -> ask(nextKey(), "SQUAD-4", id)));
           awaitBlocked(2);
         });
@@ -1258,11 +1421,19 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
       dispatcher.dispatch();
     }
     assertThat(requests(CANCEL)).hasSize(4);
-    web.cancel(customer, id, new Cancellation("Asked again"));
-    dispatcher.dispatch();
+    for (int click = 0; click < 3; click++) {
+      assertThat(web.cancel(customer, id, new Cancellation("Asked again")).cancellation())
+          .isEqualTo("REQUESTED");
+      everythingIsDue();
+      new PmsDispatcher(jdbc, tx, kafka).dispatch();
+    }
 
     var bodies = requests(CANCEL).stream().map(this::body).toList();
-    assertThat(bodies).hasSize(5);
+    assertThat(bodies).extracting(b -> b.get("attempt").asInt()).containsExactly(1, 2, 3, 4);
+    assertThat(bodies).extracting(b -> b.get("correlationId")).hasSameSizeAs(bodies);
+    assertThat(bodies)
+        .extracting(b -> b.get("correlationId"))
+        .containsOnly(bodies.getFirst().get("correlationId"));
     assertThat(bodies)
         .extracting(b -> b.get("payload"))
         .containsOnly(bodies.getFirst().get("payload"));
@@ -1298,6 +1469,9 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(payload.has("reason")).isFalse();
 
     reply(CANCEL, ok("CancellationResult", unknown(id)));
+    everythingIsDue();
+    dispatcher.dispatch();
+    web.cancel(customer, id, null);
     everythingIsDue();
     dispatcher.dispatch();
     assertThat(requests(CANCEL)).hasSize(1);
