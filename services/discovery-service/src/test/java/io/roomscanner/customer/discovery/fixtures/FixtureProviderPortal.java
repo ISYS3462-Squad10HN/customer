@@ -43,7 +43,13 @@ final class FixtureProviderPortal {
   private static final JsonMapper JSON = new JsonMapper();
   private static final String EXACT = "EXACT";
   private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
+  private static final String INVALID_LOCATION = "ERR_INVALID_LOCATION";
+
+  /** Discovery's room endpoint refuses every other Provider Portal city. */
+  private static final Set<String> ROOM_MARKETS = Set.of("JP-TYO", "KR-SEL");
+
   private final Catalogue catalogue;
+  private final boolean onlyRoomMarkets;
   private final Map<String, Exchange> exchanges =
       Map.of(
           "rs.cp.pp.room-search.request",
@@ -52,7 +58,12 @@ final class FixtureProviderPortal {
           new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
 
   FixtureProviderPortal(Catalogue catalogue) {
+    this(catalogue, false);
+  }
+
+  FixtureProviderPortal(Catalogue catalogue, boolean onlyRoomMarkets) {
     this.catalogue = catalogue;
+    this.onlyRoomMarkets = onlyRoomMarkets;
   }
 
   String[] requestTopics() {
@@ -90,6 +101,8 @@ final class FixtureProviderPortal {
       return searchFailure(null, INVALID_REQUEST);
     var mode = request.matchMode();
     if (!request.isValid()) return searchFailure(mode, INVALID_REQUEST);
+    if (onlyRoomMarkets && !ROOM_MARKETS.contains(request.cityCode()))
+      return searchFailure(mode, INVALID_LOCATION);
     try {
       var page =
           mode == null
@@ -99,7 +112,7 @@ final class FixtureProviderPortal {
       return searchReply(mode, "SUCCESS", items, page.nextCursor());
     } catch (InvalidSelection invalid) {
       return searchFailure(
-          mode, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION");
+          mode, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : INVALID_LOCATION);
     }
   }
 
