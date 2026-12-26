@@ -28,7 +28,7 @@ Four places decide what happens to a pre-release today:
 
 ## Decision
 
-Defer canary pre-releases, as [confirmed in #344](https://github.com/ISYS3462-Squad10HN/customer/issues/344#issuecomment-7991490222). Stable publishing and Production candidate selection stay unchanged. This decision authorizes no canary implementation or deployment.
+Defer canary pre-releases, as [confirmed in #344](https://github.com/ISYS3462-Squad10HN/customer/issues/344#issuecomment-7991490222). Stable publishing and Production candidate selection stay unchanged: a stable release builds a new image from its tagged commit. This decision authorizes no canary implementation or deployment.
 
 Look at this again when the stable rollout and its rollback have run on the target guests under [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207), [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) can promote the exact immutable image digest named by a signed, unexpired Testing acceptance without rebuilding it, and a release owner can name what a canary would catch that CI and the readiness check do not. Open a separate implementation task at that point.
 
@@ -45,14 +45,14 @@ Look at this again when the stable rollout and its rollback have run on the targ
 
 | Scenario | Today | Required if canaries are approved |
 |---|---|---|
-| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. |
+| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. [ADR-004](ADR-004-automatic-production-delivery.md) proposes instead that stable releases keep building a new image. The team has not accepted that yet. |
 | Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
 | Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
 | Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
 | Promotion with the digest Testing accepted | Not available. A stable release builds a new image. | The stable tag points to that digest, with its signed Testing acceptance recorded |
 | Promotion with a different digest from the same commit, or without signed Testing acceptance | Not checked. The release path does not read Testing acceptance. | Refused. The other digest is a new candidate for Testing |
 
-These negative cases must stay refused in any later change:
+These negative cases must stay refused in any later change. [ADR-004](ADR-004-automatic-production-delivery.md) proposes that the last three apply only to promoting a canary, because a stable release builds a new image. The team has not accepted that yet.
 
 - A pre-release run ID passed to the production verifier.
 - A stable-looking tag whose release has the pre-release flag. The verifier refuses it and [`test_prerelease_is_not_stable`](../../scripts/release/test-verify-bootstrap-set.py) covers that. The guest script does not read the flag. It relies on the approved commit, tag and attestation.

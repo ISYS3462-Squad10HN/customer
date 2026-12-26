@@ -90,7 +90,7 @@ class Servers:
         self.state = {role: {"halted": None, "services": {
             c: {"version": version, "commit": DEPLOYED, "failed": None} for c in components}}
             for role, components in HOSTS.items()}
-        self.applied, self.requests, self.proofs = [], [], []
+        self.applied, self.requests = [], []
         self.unreachable, self.rejecting, self.halting = set(), set(), set()
 
     def service(self, role, component):
@@ -107,9 +107,8 @@ class Servers:
             return source.read()
 
     def apply(self, role, parts):
-        request, signature, proof, proof_signature, manifest, attestation, approval, *blobs = sent = [
+        request, signature, manifest, attestation, approval, *blobs = sent = [
             self.read(part) for part in parts]
-        self.proofs.append((proof, proof_signature))
         assert (signature, manifest, attestation, approval) == (b"signed", MANIFEST, b"attestation", b"approval")
         assert blobs == list(BLOBS.values())
         assert [part.size for part in parts] == [len(data) for data in sent]
@@ -127,18 +126,12 @@ class ProductionPoll(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.state, self.accepted = Path(temp.name) / "state", Path(temp.name) / "accepted"
-        for folder in (self.state, self.accepted):
-            folder.mkdir()
-        for component in {name for components in HOSTS.values() for name in components}:
-            name = f"testing-acceptance-{component}-{COMMIT}.json"
-            (self.accepted / name).write_text(component)
-            (self.accepted / f"{name}.sig").write_text("proof")
+        self.state = Path(temp.name)
 
     def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
-        result = poll(api, servers, self.state, self.accepted, Path("key"), sign, **options)
+        result = poll(api, servers, self.state, Path("key"), sign, **options)
         self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
         return result
 
@@ -178,24 +171,6 @@ class ProductionPoll(unittest.TestCase):
         api = API("unknown/v1.0.0", "web/latest", "v9.9.9")
         api.releases += [release("web/v3.0.0", draft=True), release("web/v2.0.0", prerelease=True)]
         self.assertEqual({}, published_releases(api))
-
-    def test_release_that_testing_has_not_accepted_is_not_even_downloaded(self):
-        for missing in ("", ".sig"):
-            with self.subTest(missing):
-                api, servers = API("web/v0.0.3"), Servers()
-                path = self.accepted / f"testing-acceptance-web-{COMMIT}.json{missing}"
-                content = path.read_text()
-                path.unlink()
-                messages, healthy = self.tick(api, servers)
-                path.write_text(content)
-                self.assertFalse(healthy)
-                self.assertIn("Testing", messages[0])
-                self.assertEqual(([], []), (servers.applied, api.downloads))
-
-    def test_proof_from_testing_travels_with_the_release(self):
-        servers = Servers()
-        self.tick(API("web/v0.0.3"), servers)
-        self.assertEqual([(b"web", b"proof")], servers.proofs)
 
     # Releases that depend on each other
 
@@ -485,8 +460,6 @@ class Alerts(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state, self.sent = Path(temp.name), []
-        for end in ("", ".sig"):
-            (self.state / f"testing-acceptance-commerce-service-{COMMIT}.json{end}").write_text("proof")
 
     def alert(self, *messages, healthy=False):
         def send(request, timeout):
@@ -540,7 +513,7 @@ class Alerts(unittest.TestCase):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
         api = API("commerce-service/v0.0.3")
-        first, second = (poll(api, servers, self.state, self.state, Path("key"), sign)[0] for _ in range(2))
+        first, second = (poll(api, servers, self.state, Path("key"), sign)[0] for _ in range(2))
         self.assertEqual(first, second)
 
 
@@ -548,8 +521,7 @@ class Command(unittest.TestCase):
     def run_main(self, state, **changes):
         (state / "github-read-token").write_text("token")
         (state / "alert-url").write_text("https://chat.example/secret\n")
-        arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null",
-                     "--acceptances", str(state)]
+        arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
         with patch.object(sys, "argv", arguments), patch.dict("os.environ", CREDENTIALS_DIRECTORY=str(state)), \
                 patch("builtins.print") as output, patch.multiple(production_poll, **changes), \
                 patch("production_poll.require_automatic_authorization"), patch("production_poll.urlopen") as alerts:
@@ -565,8 +537,7 @@ class Command(unittest.TestCase):
                 (state / "rollback-verified").write_text("operator")
                 if sample is not None:
                     (state / "activation-policy.json").write_text(sample)
-                arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null",
-                             "--acceptances", str(state)]
+                arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
                 with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
                         patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
                         patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
@@ -610,14 +581,14 @@ class Transport(unittest.TestCase):
     def parts(*contents):
         return [production_poll.Part(len(data), lambda data=data: io.BytesIO(data)) for data in contents]
 
-    def test_request_states_seven_sizes_and_sends_the_parts_in_order(self):
+    def test_request_states_five_sizes_and_sends_the_parts_in_order(self):
         with TemporaryDirectory() as temp:
             received = Path(temp) / "received"
             save = f"import sys; open({str(received)!r}, 'wb').write(sys.stdin.buffer.read())"
             self.servers(save).apply("web", self.parts(
-                b"request", b"sig", b"tested", b"tsig", b"manifest", b"proof", b"approved", b"config", b"layer"))
+                b"request", b"sig", b"manifest", b"proof", b"approved", b"config", b"layer"))
             with received.open("rb") as stream:
-                self.assertEqual(b"apply 7 3 6 4 8 5 8\nrequestsigtestedtsigmanifestproofapprovedconfiglayer",
+                self.assertEqual(b"apply 7 3 8 5 8\nrequestsigmanifestproofapprovedconfiglayer",
                                  stream.read())
 
     def test_stuck_server_is_given_up(self):

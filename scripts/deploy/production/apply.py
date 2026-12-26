@@ -2,9 +2,8 @@
 """Apply one attested service release to this production VM, or roll it back.
 
 Runs as root behind a forced SSH command. Standard input holds one request: "current", or "apply" with
-seven sizes, followed by the signed request, its signature, Testing's signed acceptance, its signature, the
-registry manifest, its GitHub attestation, the signed approval from GitHub, and then the image parts that the
-manifest lists.
+five sizes, followed by the signed request, its signature, the registry manifest, its GitHub attestation, the
+signed approval from GitHub, and then the image parts that the manifest lists.
 """
 import base64
 from contextlib import contextmanager, ExitStack
@@ -30,7 +29,6 @@ import urllib.request
 
 CONFIG = Path("/etc/roomscanner-production/target.json")
 KEY = Path("/etc/roomscanner-production/handoff.pub")
-TESTING_KEY = Path("/etc/roomscanner-production/testing-acceptance.pub")
 STATE = Path("/var/lib/roomscanner-production")
 PROJECT = "roomscanner-customer-deploy"
 SOURCE = "https://github.com/ISYS3462-Squad10HN/customer"
@@ -44,7 +42,7 @@ PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
-UPLOAD = re.compile(rb"apply" + rb" ([0-9]{1,10})" * 7 + rb"\n")
+UPLOAD = re.compile(rb"apply" + rb" ([0-9]{1,10})" * 5 + rb"\n")
 RECORD = ("component", "version", "commit", "image", "digest")
 MAX_REQUEST_LINE = 96
 MAX_TEXT = 65536
@@ -59,7 +57,6 @@ READY_SECONDS = 180
 JOIN_SECONDS = 120
 BASELINE_SECONDS = 10
 SMOKE_SECONDS = 45
-MAX_ACCEPTANCE_AGE = timedelta(days=14)
 # A signed approval cannot be withdrawn, so it only counts for a short time.
 MAX_APPROVAL_AGE = timedelta(days=1)
 RETRY_DELAY = 3
@@ -127,9 +124,9 @@ def time_limit(seconds):
 
 
 class Server:
-    def __init__(self, *, role, components, records, state, key, testing_key, docker, peers, provenance, smoke):
+    def __init__(self, *, role, components, records, state, key, docker, peers, provenance, smoke):
         self.role, self.components = role, components
-        self.records, self.state, self.key, self.testing_key = records, state, key, testing_key
+        self.records, self.state, self.key = records, state, key
         self.docker, self.peers, self.provenance, self.smoke = docker, peers, provenance, smoke
         self.journal, self.stop, self.rehearsal = state / "pending.json", state / "halted", state / "rehearse-rollback"
 
@@ -150,12 +147,10 @@ class Server:
 
     def receive(self, stream, sizes, incoming):
         """Check each part before reading the next one, so that nothing unproven reaches Docker."""
-        *signed_sizes, manifest_size, attestation_size, approval_size = sizes
-        record = self.accept(save_signed(stream, signed_sizes[:2], incoming / "request", self.key))
-        acceptance = save_signed(stream, signed_sizes[2:], incoming / "acceptance", self.testing_key)
+        *request_sizes, manifest_size, attestation_size, approval_size = sizes
+        record = self.accept(save_signed(stream, request_sizes, incoming / "request", self.key))
         manifest = save(stream, manifest_size, incoming / "manifest", MAX_TEXT)
         need(digest_of(manifest.read_bytes()) == record["digest"], "the manifest is not the released digest")
-        check_acceptance(acceptance, record, json.loads(manifest.read_bytes())["config"]["digest"])
         self.provenance.check_settings(record, incoming)
         self.prove_running(record["component"])
         attestation = save(stream, attestation_size, incoming / "attestation", MAX_ATTESTATION)
@@ -309,21 +304,6 @@ def save_signed(stream, sizes, path, key):
     subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-verify", key, "-signature", signature, content],
                    check=True, capture_output=True)
     return json.loads(content.read_text())
-
-
-def check_acceptance(acceptance, record, config_id):
-    """Testing identifies an image by its config, and the manifest ties that to the registry digest."""
-    expected = {"schema": 1, "target": "roomscanner-main-testing", "repository": SOURCE,
-                "component": record["component"], "source_revision": record["commit"], "image": record["image"],
-                "registry_digest": record["digest"], "image_config_id": config_id}
-    need(set(acceptance) == {*expected, "testing_revision", "build_run", "accepted_at", "expires_at"}
-         and all(acceptance[name] == value for name, value in expected.items())
-         and SHA.fullmatch(str(acceptance["testing_revision"])) and valid_run(acceptance["build_run"]),
-         "Testing did not accept this exact image")
-    accepted, expires = (utc_time(acceptance[name], "the acceptance from Testing")
-                         for name in ("accepted_at", "expires_at"))
-    need(accepted <= datetime.now(timezone.utc) < expires <= accepted + MAX_ACCEPTANCE_AGE,
-         "the acceptance from Testing is not valid now")
 
 
 def valid_run(run):
@@ -654,7 +634,7 @@ def describe(error):
 
 
 def configured_server():
-    for path in (CONFIG, KEY, TESTING_KEY):
+    for path in (CONFIG, KEY):
         info = path.lstat()
         need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
              f"{path.name} must be a root-owned file that only root can change")
@@ -667,7 +647,7 @@ def configured_server():
     root = Path(target["root"])
     docker = Docker(root / ".env.vm", files)
     return Server(role=target["role"], components=tuple(files), records=root / "deployed", state=STATE, key=KEY,
-                  testing_key=TESTING_KEY, docker=docker, smoke=Smoke(root, target["smoke"]),
+                  docker=docker, smoke=Smoke(root, target["smoke"]),
                   provenance=Provenance(target["source"], root),
                   peers=Peers(target["registry"], root / ".env.vm", target["dependencies"], docker))
 

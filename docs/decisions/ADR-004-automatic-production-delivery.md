@@ -23,9 +23,9 @@ Proposed: option 2, under these rules. The first draft proposed option 3. The [i
 
 | Question | Rule |
 |---|---|
-| Who may approve | A required reviewer of the `production` environment. @Vinhle1710 and @ncpz are proposed. Nobody may approve a release that they drafted or published, or whose latest build they started, so each release needs two people. The environment has to forbid self-review and an administrator bypass, or the workflow does not sign. |
+| Who may approve | A required reviewer of the `production` environment. @Vinhle1710 and @ncpz are proposed. Nobody may approve a release that they drafted or published, or whose latest build they started, so each release needs two people. The owner agreed to this on 26 December 2026. The environment has to forbid self-review and an administrator bypass, or the workflow does not sign. |
 | What is approved | One service, one version, one commit, one registry digest, its compatibility line and the exact attempt of its build. `production-approval.yml` on `main` shows all of it before anyone approves, signs it after the approval, and refuses if any of it changed in between. Each server checks that signature. An approval counts for one day, only in the first attempt of the run that asked for it, and never for another version. |
-| Tested image | Testing must have accepted the same digest, in a file signed with its own key and valid for at most 14 days. A rebuilt image or a fixture build has no such file. |
+| Which image | `release.yml` builds a new image from the tagged commit, which must be on `main`, after that service's CI and image scan pass. The owner chose this on 26 December 2026 instead of releasing the exact image that Testing ran. |
 | Releases that depend on each other | The release notes must contain `Compatibility: rolling-compatible`, which states that the version works with the running versions of the other services. Without that line, or with `coordinated`, people roll it out by hand in a reviewed order. A newer release cannot skip over it. |
 | Working service | The reviewed smoke script of that server must pass before the replacement, after it and after a rollback. |
 | Failure | The server restores the previous digest. If it cannot verify that, nothing deploys anywhere. While the two servers of a service run different versions, no other service deploys. |
@@ -39,20 +39,18 @@ Proposed: option 2, under these rules. The first draft proposed option 3. The [i
 - Every release waits for one click. A newer release that waits also holds back an older one that was approved, because only the newest version is considered.
 - A signed approval cannot be withdrawn. Rejecting a later attempt or deleting the release stops the controller, but someone who controls the controller could still use the approval for one day on a server with an older version. The `halted` file on the server prevents that.
 - The approval depends on the settings of the environment. A repository administrator can change them, and GitHub records that. The workflow refuses to sign when the environment has no named reviewers, allows self-review or lets administrators bypass it.
-- The approved image can be downloaded for one day by anyone with a GitHub account. The owner still has to decide whether that is acceptable. The alternative is a private transfer to the controller.
+- The approved image can be downloaded for one day by anyone with a GitHub account. The owner left this choice to the implementer, who proposes it for simplicity. A scan of the nine newest released images found no secret. The alternative is a private transfer to the controller.
 - The compatibility line is a promise by the publisher. It must not override a required paired image/configuration migration, as demonstrated by [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389). The smoke check may show that it is wrong, but does not prove that it is right.
-- The controller holds a GitHub read token and the keys to the servers. Each server still checks the attestation, the approval and the acceptance itself, so the controller alone cannot deploy another image.
-- Nothing deploys until [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) publishes the image that Testing accepted and signs the acceptance. Discovery also needs Testing to run its normal image.
+- The controller holds a GitHub read token and the keys to the servers. Each server still checks the attestation and the approval itself, so the controller alone cannot deploy another image.
+- The released image is not guaranteed to be identical to the one on Testing. It is a new build, so a base image or a download may have changed in between. Nothing checks that Testing ran the commit either, so the approver has to look at that. The smoke check on the server and the rollback limit the damage, but they do not replace that test.
 - Database migrations are not rolled back.
 
 These conditions cannot be waived. The code stays switched off until all of them are met:
 
-- The team accepts this record.
-- Testing's acceptance is bound to the run on `main` that built the image, and a server refuses a well-formed acceptance that names another run or attempt. Today a server checks only the format of the run and of the Testing revision. One test has to pass a record from the real producer ([#392](https://github.com/ISYS3462-Squad10HN/customer/pull/392)) to the server.
-- That acceptance comes only from Testing's normal setup, without fixtures and after its smoke check.
+- The team accepts this record, with its change to ADR-003.
 - A reviewed smoke script is installed on each server.
 - One real rollback is verified.
 
 ## Affected requirements / contract entries
 
-Supports DEP-M02 and DEP-U01 to U05 through [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75), [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207) and [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300). No CP–PP or PMS contract entry changes. [ADR-003](ADR-003-canary-pre-releases.md) stays: a pre-release never deploys. The behaviour is described in the [production delivery guide](../../infra/production-cd/README.md).
+Supports DEP-M02 and DEP-U01 to U05 through [#75](https://github.com/ISYS3462-Squad10HN/customer/issues/75) and [#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207). No CP–PP or PMS contract entry changes. [ADR-003](ADR-003-canary-pre-releases.md) stays: a pre-release never deploys. This record proposes one change there: a stable release builds a new image, and only a canary promotion would need the exact image that Testing accepted. The behaviour is described in the [production delivery guide](../../infra/production-cd/README.md).

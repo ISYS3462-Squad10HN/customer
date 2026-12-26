@@ -75,7 +75,7 @@ class ReleaseGithub(Github):
         return self.many("/actions/artifacts", {"name": name}, "artifacts")
 
 
-def poll(api, servers, state, acceptances, key, sign, only=None):
+def poll(api, servers, state, key, sign, only=None):
     """Return a line per service that needed attention, and whether all is well."""
     current, stopped = server_reports(servers)
     if stopped:
@@ -95,7 +95,7 @@ def poll(api, servers, state, acceptances, key, sign, only=None):
             if roles:
                 check_compatibility(releases[component], version, [current[role][component] for role in roles])
                 raise_recent_refusal(refusal, version)
-                deploy(api, servers, (component, version, roles), (state, acceptances), current, partial(sign, key))
+                deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
         except Pending as error:
             messages.append(f"waiting: {component} {version}: {error}")
@@ -187,15 +187,13 @@ def outdated(component, version, current):
     return behind
 
 
-def deploy(api, servers, target, folders, current, sign):
+def deploy(api, servers, target, state, current, sign):
     component, version, roles = target
-    state, acceptances = folders
     run = release_run(api, f"{component}/{version}")
     for role in roles:
         deployed = current[role][component]["commit"]
         insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
                f"its commit does not include the one deployed on {role}")
-    proof = testing_acceptance(acceptances, component, run["head_sha"])
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
         path = temp / "candidate.zip"
@@ -208,15 +206,7 @@ def deploy(api, servers, target, folders, current, sign):
                 request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": role,
                                                **record}, sort_keys=True))
                 sign(request, signature)
-                servers.apply(role, [*map(file_part, (request, signature)), *proof, *image])
-
-
-def testing_acceptance(folder, component, commit):
-    """The servers check the signature and contents. The controller only carries the files."""
-    path = folder / f"testing-acceptance-{component}-{commit}.json"
-    files = path, path.with_name(path.name + ".sig")
-    insist(all(file.is_file() for file in files), "Testing has not accepted its commit")
-    return [file_part(file) for file in files]
+                servers.apply(role, [*map(file_part, (request, signature)), *image])
 
 
 def release_run(api, tag):
@@ -320,7 +310,7 @@ class SshServers:
             try:
                 with link.stdin as request:
                     # The attested manifest states the size of every later part.
-                    request.write(b"apply %d %d %d %d %d %d %d\n" % tuple(part.size for part in parts[:7]))
+                    request.write(b"apply %d %d %d %d %d\n" % tuple(part.size for part in parts[:5]))
                     for part in parts:
                         with part.open() as source:
                             shutil.copyfileobj(source, request, 1024**2)
@@ -362,7 +352,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--ssh-config", type=Path, required=True)
-    parser.add_argument("--acceptances", type=Path, required=True, help="folder with the files that Testing signed")
     parser.add_argument("--only", choices=ORDER, help="deploy this service and leave the others, for a rehearsal")
     args = parser.parse_args()
     try:
@@ -380,7 +369,7 @@ def main():
             for left_over in args.state_dir.glob("release-*"):
                 shutil.rmtree(left_over)
             try:
-                messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir, args.acceptances,
+                messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
                                          credentials / "production-signing-key", sign_manifest, args.only)
             except (Refused, OSError, ValueError, KeyError, TypeError) as error:
                 messages, healthy = [f"could not read releases from GitHub: {type(error).__name__}"], False

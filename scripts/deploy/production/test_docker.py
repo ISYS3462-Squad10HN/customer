@@ -70,7 +70,7 @@ class RealDocker(unittest.TestCase):
         engine = apply.Docker(self.root / ".env.vm", {"web": [self.compose]})
         self.server = apply.Server(
             role="web", components=("web",), records=self.root / "deployed", state=self.root / "state",
-            key=self.root / "pub", testing_key=self.root / "pub", docker=engine,
+            key=self.root / "pub", docker=engine,
             provenance=AttestedByTest(self.root, self.root),
             peers=ConnectedPeers("", self.root / ".env.vm", {"web": []}, engine),
             smoke=SimpleNamespace(passes=lambda *_: True))
@@ -117,7 +117,6 @@ class RealDocker(unittest.TestCase):
         return {"component": "web", "version": version, "commit": COMMIT, "image": self.repository + "web",
                 "digest": digest}, manifest, parts
 
-    @patch.object(apply, "check_acceptance", lambda *_: None)
     def release(self, version, health, change=lambda parts: parts):
         record, manifest, parts = self.build(version, health)
         request = self.root / "request.json"
@@ -125,8 +124,8 @@ class RealDocker(unittest.TestCase):
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", "key", "-out", "request.sig", "request.json"],
                        cwd=self.root, check=True)
         signed = [request.read_bytes(), (self.root / "request.sig").read_bytes()]
-        head = [*signed, *signed, manifest, b"attestation", b"approval"]
-        sent = b"apply %d %d %d %d %d %d %d\n" % tuple(map(len, head)) + b"".join(head) + b"".join(change(parts))
+        head = [*signed, manifest, b"attestation", b"approval"]
+        sent = b"apply %d %d %d %d %d\n" % tuple(map(len, head)) + b"".join(head) + b"".join(change(parts))
         apply.serve(self.server, io.BytesIO(sent))
         return record
 
@@ -177,8 +176,7 @@ class RealDocker(unittest.TestCase):
                   "registry": "http://127.0.0.1:1", "dependencies": {"web": []},
                   "compose_files": {"web": [str(self.compose)]}}
         target.write_text(json.dumps(config))
-        with patch.multiple(apply, CONFIG=target, KEY=self.root / "pub", TESTING_KEY=self.root / "pub",
-                            STATE=self.root / "state"), \
+        with patch.multiple(apply, CONFIG=target, KEY=self.root / "pub", STATE=self.root / "state"), \
                 patch.object(apply, "require_accepted_policy"), \
                 patch("sys.stderr", new_callable=io.StringIO) as errors, \
                 patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stdin") as request:

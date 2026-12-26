@@ -82,13 +82,6 @@ def time_text(hours):
     return (NOW + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def accepted_by_testing(row, **changes):
-    return {"schema": 1, "target": "roomscanner-main-testing", "repository": "https://github.com/ISYS3462-Squad10HN/customer",
-            "component": row["component"], "source_revision": row["commit"], "image": row["image"],
-            "registry_digest": row["digest"], "image_config_id": sha(BLOBS[0]), "testing_revision": "c" * 40,
-            "build_run": {"id": 7, "attempt": 1}, "accepted_at": time_text(-1), "expires_at": time_text(1), **changes}
-
-
 class Docker:
     """The running build is whatever the last overlay named."""
 
@@ -182,11 +175,10 @@ class ProductionApply(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.private = self.root / "key.pem"
-        self.testing_key = self.root / "testing.pem"
-        for key, public in ((self.private, "handoff.pub"), (self.testing_key, "testing.pub")):
-            subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", key], check=True, capture_output=True)
-            subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", self.root / public],
-                           check=True, capture_output=True)
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", self.private],
+                       check=True, capture_output=True)
+        subprocess.run(["openssl", "pkey", "-in", self.private, "-pubout", "-out", self.root / "handoff.pub"],
+                       check=True, capture_output=True)
         self.records, self.state = self.root / "deployed", self.root / "state"
         self.records.mkdir()
         self.state.mkdir()
@@ -200,8 +192,7 @@ class ProductionApply(unittest.TestCase):
 
     def server(self):
         return Server(role="backend-a", components=("commerce-service", "review-service"), records=self.records,
-                      state=self.state, key=self.root / "handoff.pub",
-                      testing_key=self.root / "testing.pub", docker=self.docker, peers=self.peers,
+                      state=self.state, key=self.root / "handoff.pub", docker=self.docker, peers=self.peers,
                       provenance=self.provenance, smoke=self.smoke)
 
     def request(self, **changes):
@@ -213,14 +204,13 @@ class ProductionApply(unittest.TestCase):
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out", signature, source], check=True)
         return source.read_bytes(), signature.read_bytes()
 
-    def upload(self, request=None, image=IMAGE, blobs=BLOBS, tamper=False, acceptance=None, acceptance_key=None):
+    def upload(self, request=None, image=IMAGE, blobs=BLOBS, tamper=False):
         request = request or self.request()
         body, signature = self.sign(self.private, request)
         if tamper:
             body = body.replace(b"v0.0.3", b"v0.0.4")
-        proof = self.sign(acceptance_key or self.testing_key, acceptance or accepted_by_testing(request))
-        parts = (body, signature, *proof, image, b"attestation", b"approval")
-        return io.BytesIO(b"apply %d %d %d %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
+        parts = (body, signature, image, b"attestation", b"approval")
+        return io.BytesIO(b"apply %d %d %d %d %d\n" % tuple(map(len, parts)) + b"".join(parts) + b"".join(blobs))
 
     def deploy(self, **changes):
         return serve(self.server(), self.upload(**changes))
@@ -260,23 +250,6 @@ class ProductionApply(unittest.TestCase):
         self.assertEqual(self.old_review["digest"], self.docker.running["review-service"])
         self.assertEqual(self.new, json.loads((self.records / "commerce-service.json").read_text()))
         self.assertEqual([(REPOSITORY + "commerce-service", {self.old["digest"], sha(IMAGE)})], self.docker.removed)
-
-    # Proof from Testing
-
-    def test_release_needs_a_valid_acceptance_of_the_same_image(self):
-        for change in ({"registry_digest": sha(b"rebuilt")}, {"image_config_id": sha(b"rebuilt")},
-                       {"source_revision": OLD_COMMIT}, {"component": "web"}, {"image": REPOSITORY + "web"},
-                       {"target": "roomscanner-production"}, {"repository": "other/repo"}, {"schema": 2},
-                       {"expires_at": time_text(-0.5)}, {"accepted_at": time_text(0.5)}, {"expires_at": "soon"},
-                       {"expires_at": time_text(24 * 40)}, {"fixture": True}, {"testing_revision": "main"},
-                       {"repository": "ISYS3462-Squad10HN/customer"}, {"build_run": 7}, {"build_run": {"id": 7}},
-                       {"build_run": {"id": "7", "attempt": 1}}, {"build_run": {"id": 7, "attempt": 0}}):
-            with self.subTest(change):
-                self.assert_refused_untouched(
-                    self.upload(acceptance=accepted_by_testing(self.new, **change)), "Testing")
-
-    def test_acceptance_must_be_signed_by_testing(self):
-        self.assert_refused_untouched(self.upload(acceptance_key=self.private))
 
     # The reviewed cross-service check
 
@@ -380,7 +353,6 @@ class ProductionApply(unittest.TestCase):
 
     def test_server_reads_what_the_controller_sends(self):
         body, signature = self.sign(self.private, self.request())
-        tested, tested_signature = self.sign(self.testing_key, accepted_by_testing(self.new))
         evidence, received = "evidence/" + self.new["digest"][7:], self.root / "received"
         with ZipFile(self.root / "candidate.zip", "w") as archive:
             for name, data in ((f"{evidence}.manifest", IMAGE), (f"{evidence}.jsonl", b"attestation"),
@@ -391,7 +363,7 @@ class ProductionApply(unittest.TestCase):
         with ZipFile(self.root / "candidate.zip") as archive:
             production_poll.SshServers(lambda _: [sys.executable, "-c", save, str(received)]).apply("backend-a", [
                 *(production_poll.Part(len(data), lambda data=data: io.BytesIO(data))
-                  for data in (body, signature, tested, tested_signature)),
+                  for data in (body, signature)),
                 *production_poll.image_parts(archive, self.new["digest"])])
         with received.open("rb") as stream:
             self.assertEqual("applied", serve(self.server(), stream))
@@ -726,7 +698,7 @@ class ProductionApply(unittest.TestCase):
                 self.assert_refused_untouched(io.BytesIO(whole[:length]))
 
     def test_stalled_upload_is_abandoned(self):
-        for sent in (b"", b"apply 100 100 100 100 100 100 100\n", self.upload().getvalue()[:-1]):
+        for sent in (b"", b"apply 100 100 100 100 100\n", self.upload().getvalue()[:-1]):
             with self.subTest(sent[:20]), patch.multiple(apply, REQUEST_SECONDS=1, UPLOAD_SECONDS=1):
                 read_end, write_end = os.pipe()
                 with os.fdopen(read_end, "rb") as stream, os.fdopen(write_end, "wb", buffering=0) as sender:

@@ -6,13 +6,12 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
 
 ## What happens to a release
 
-1. `release.yml` builds the image, publishes it and attests it. [`production-approval.yml`](../../.github/workflows/production-approval.yml) then shows the commit, digest, compatibility line, build attempt and publishers on the page of its run, and waits for a reviewer of the `production` environment. After the approval it checks that nothing of this changed, signs the approval for this exact service, version, commit and digest, and uploads the registry image with both signatures as an artifact for one day. Anyone with a GitHub account can download that artifact, as they can the images that every build of this public repository already uploads.
-2. The release notes must contain the line `Compatibility: rolling-compatible`, once. It says that this version works with the running versions of the other services. Testing must also have accepted the image: the controller looks for `testing-acceptance-COMPONENT-COMMIT.json` and its `.sig` file, which the Testing controller signs.
+1. `release.yml` checks that the commit is on protected `main`, builds a new image from it, runs that service's CI and image scan, and publishes and attests the image. Testing runs its own build of `main`, so nothing here proves that Testing ran this commit or this image. [`production-approval.yml`](../../.github/workflows/production-approval.yml) then shows the commit, digest, compatibility line, build attempt and publishers on the page of its run, and waits for a reviewer of the `production` environment. After the approval it checks that nothing of this changed, signs the approval for this exact service, version, commit and digest, and uploads the registry image with both signatures as an artifact for one day. Anyone with a GitHub account can download that artifact, as they can the images that every build of this public repository already uploads.
+2. The release notes must contain the line `Compatibility: rolling-compatible`, once. It says that this version works with the running versions of the other services.
 3. The [controller](../../scripts/release/production_poll.py) finds that artifact. It must come from a successful run of the approval workflow on `main`. The release commit must be on protected `main` and include the commit that is deployed now.
 4. The controller signs a request for one service on one server and sends it over SSH. The controller opens every connection, so no port is forwarded and no public port is added.
 5. The [server](../../scripts/deploy/production/apply.py) trusts none of that. Before it changes anything, it checks:
    - the signature, and that the request is for this server and a newer version;
-   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. Testing knows an image by the ID of its configuration, so the server also compares that ID with the attested manifest. The server checks that the file names a Testing revision and a build run, but not that they are the right ones. ADR-004 makes that check a condition for switching this on. [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) has to produce this file, and nothing deploys without it;
    - GitHub's signature on the approval, offline, that it is less than one day old, that it names this service, version, commit and digest, that the approver did not publish the release, and that the first attempt of the named run signed it;
    - the settings in `.env.vm`, with the same check as `deploy.sh`;
    - the running build: attested, running from its recorded digest, healthy, connected to the other services, and passing the smoke test;
@@ -35,7 +34,6 @@ Services deploy one at a time in this order: registry, backend services, gateway
 |---|---|
 | Several services release together | Each deploys in order. A refused release does not block the others, unless it leaves two servers with different versions. After any failure the controller asks every server for its state, and continues only if none is stopped or silent. |
 | A server refuses a release | The other services continue, unless two servers now run different versions. Every check reports the refusal, and the release is tried again after ten minutes, because each attempt downloads the image. |
-| Testing has not accepted the commit, or the acceptance has expired, is badly signed or names another image | Refused before anything is replaced. |
 | Nobody has approved the release, or the approval was rejected | The controller waits, and the other services continue. To approve a rejected release after all, start its approval workflow again as described under the limits. |
 | The approval is older than one day, is for another version or digest, or was not signed by the approval workflow on `main` | Refused before the image is loaded. Start the approval workflow again to ask again. |
 | The approver drafted or published the release, or started its latest build | The approval workflow fails without signing anything, and a server refuses such an approval too. |
@@ -93,8 +91,7 @@ Controller, with its own keys. Never reuse a Testing key.
 2. Create the system user `roomscanner-production-poll`, without a login shell, Docker or sudo.
 3. In `/etc/roomscanner-production-controller/` (mode 0750, group `roomscanner-production-poll`), put `github-read-token` (a GitHub App token with Contents and Actions read, refreshed by its own timer), `production-signing-key`, `alert-url` (a Discord webhook that the operator reads), and `ssh_config` with its `known_hosts` and transport key. Keep the token, signing key and webhook address owned by root with mode 0600, because systemd passes them on. The poll user needs to read `ssh_config` and `known_hosts`, and must own the transport key with mode 0600.
 4. In `ssh_config`, define `roomscanner-production-backend-a`, `-backend-b`, `-infra` and `-web`. Pin each host key, and set `BatchMode yes`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`, `ConnectTimeout 10`, `ServerAliveInterval 15` and `ClearAllForwardings yes`.
-5. Make the folder with Testing's acceptances readable at `/srv/testing-acceptances`. It does not have to be trusted, because each server checks the signature.
-6. Install both units. Leave the timer disabled until [a rollback is verified](#before-the-timer-is-enabled).
+5. Install both units. Leave the timer disabled until [a rollback is verified](#before-the-timer-is-enabled).
 
 Each server:
 
@@ -103,7 +100,7 @@ Each server:
 3. Check that `production-trust/roots.jsonl` and `production-evidence/` exist in the deployment root, as described in [the release guide](../../scripts/release/CONTEXT.md). They, `.env.vm` and `vm-role` must be owned by root, because the scripts only accept files owned by the user who runs them. Run `deploy.sh` as root on this server too. Docker must use the containerd image store, on the same disk as `/var/lib`, because the free space check looks there.
 4. Create the user `roomscanner-production-ingest` with the shell `/bin/sh` and no password. A `nologin` shell would also block the forced command. Allow it one command in sudoers: `roomscanner-production-ingest ALL=(root) NOPASSWD: /usr/local/sbin/roomscanner-apply-production ""`.
 5. In a root-owned `authorized_keys`, add the controller's transport key with `restrict,command="/usr/bin/sudo -n /usr/local/sbin/roomscanner-apply-production"`.
-6. Put the public signing key at `/etc/roomscanner-production/handoff.pub` and the public key of Testing's acceptances at `/etc/roomscanner-production/testing-acceptance.pub`. Install the reviewed smoke script as [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) describes, owned by root. Then create `/etc/roomscanner-production/target.json`:
+6. Put the public signing key at `/etc/roomscanner-production/handoff.pub`. Install the reviewed smoke script as [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) describes, owned by root. Then create `/etc/roomscanner-production/target.json`:
 
    ```json
    {
