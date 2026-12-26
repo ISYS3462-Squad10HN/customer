@@ -53,8 +53,20 @@ values from the page being tested. With the same optional Playwright setup as
 node verification/web-release.cjs "$ORIGIN" "$WEB_TAG" "$SOURCE_SHA" "$PUBLISHED_AT"
 ```
 
-The read-only check opens /releases in fresh phone and desktop contexts. It checks the
-footer, latest record, UTC date, short revision, duplicates, record limit and page width.
-A preview bundle cannot pass as a tagged release. Separately compare the served image
-digest with the release receipt. Record both results with the exact workflow and tag
-under #380. A matching browser label alone cannot prove the deployment digest.
+The read-only check opens /releases directly in fresh phone and desktop contexts. It
+checks the visible footer version and link, short revision and latest record, including
+the displayed en-GB UTC date and its datetime attribute. It also checks duplicates,
+the record limit and page width. A preview bundle cannot pass as a tagged release.
+
+The checker allows same-origin GET and HEAD and fails if a page attempts another
+method, an external request, a redirect or a WebSocket connection. Use the canonical
+origin that serves /releases and its assets directly. With Playwright and Chromium
+available (tested with Playwright 1.66.1), run the disposable loopback regressions.
+
+```sh
+node --test verification/web-release.test.mjs
+```
+
+Separately compare the served image digest with the release receipt. Record both
+results with the exact workflow and tag under #380. A matching browser label alone
+cannot prove the deployment digest.
