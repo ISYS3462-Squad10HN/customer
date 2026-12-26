@@ -192,8 +192,12 @@ public class PartnerOutcomes {
         "QUOTE",
         order -> {
           if (!order.awaitsQuote()) return;
+          require(refusal.orderId() == null || order.id().equals(refusal.orderId()));
           // The reason says more than the code, for example that the earlier order was paid.
           var code = refusal.reason() == null ? refusal.code() : refusal.reason();
+          // This one proves that the earlier page is spent, so only its agreed form counts.
+          if (code.equals(PartnerBookings.PREVIOUS_ORDER_PAID))
+            require(refusal.code().equals("QUOTE_MISMATCH") && !refusal.retryable());
           jdbc.update(
               "update commerce_partner_order set failure_code=? where id=?", code, order.id());
           if (refusal.retryable()) {
