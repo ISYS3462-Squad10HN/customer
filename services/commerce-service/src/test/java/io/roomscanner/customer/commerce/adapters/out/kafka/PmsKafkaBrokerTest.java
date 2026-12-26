@@ -227,7 +227,7 @@ class PmsKafkaBrokerTest extends CommerceDatabaseTest {
         room.toString(),
         answer(asked.getLast(), "Quote", price()));
     await("the price", () -> bookings.get(customer, id).status().equals("QUOTED"));
-    bookings.openPayment(customer, id);
+    bookings.openPayment(customer, id, null);
   }
 
   private void bookConfirmAndCancel(PartnerBookings bookings, KafkaProducer<String, byte[]> pms)

@@ -53,7 +53,11 @@ const quoted = {
   cancellationPolicy: 'Free cancellation before check-in.',
   expiresAt: '2026-12-14T03:10:00Z',
 };
-const opened = { ...quoted, paymentOpened: true };
+const opened = {
+  ...quoted,
+  paymentOpened: true,
+  paymentStatus: 'UNVERIFIED',
+};
 const waiting = {
   ...opened,
   status: 'OUTCOME_UNKNOWN',
@@ -446,6 +450,67 @@ test('paying needs the terms accepted, then opens the hotel’s own page', async
   );
 });
 
+test('a second open payment page needs a clear yes to this exact separate stay', async () => {
+  current = quoted;
+  replies['POST /' + id + '/payment'] = (request) =>
+    (request as { amountMinor?: number }).amountMinor
+      ? json({ paymentUrl: 'https://checkout.stripe.com/c/pay/cs_1' })
+      : json({ code: 'SEPARATE_STAY_UNCONFIRMED', message: 'Confirm.' }, 409);
+  const accept = () =>
+    act(async () =>
+      host.querySelector<HTMLInputElement>('[type=checkbox]')!.click(),
+    );
+  const separate = () =>
+    host.querySelector<HTMLInputElement>('[name=separateStay]');
+  await mount(page);
+  await accept();
+  expect(separate()).toBeNull();
+  await click('Continue to payment');
+  expect(separate()!.checked).toBe(false);
+  expect(document.activeElement).toBe(separate());
+  expect(text()!.replace(/\s/g, ' ')).toContain(
+    'separate stay and will pay Hanoi Lotus Hotel USD 360.00',
+  );
+  await click('Continue to payment');
+  expect(alert()).toContain('Tick the box');
+  expect(sent('POST', '/' + id + '/payment')).toHaveLength(1);
+
+  // Leaving the page forgets the answer, so it is asked again.
+  await act(async () => separate()!.click());
+  await act(async () => navigate(form));
+  await act(async () => navigate(page));
+  expect(separate()).toBeNull();
+  await accept();
+  await click('Continue to payment');
+  expect(leavePortal).not.toHaveBeenCalled();
+
+  await act(async () => separate()!.click());
+  await click('Continue to payment');
+  expect(body(sent('POST', '/' + id + '/payment').at(-1))).toEqual({
+    squadCode: 'SQUAD-9',
+    amountMinor: 36000,
+    currency: 'USD',
+  });
+  expect(leavePortal).toHaveBeenCalledExactlyOnceWith(
+    'https://checkout.stripe.com/c/pay/cs_1',
+  );
+});
+
+test('a refused replacement is never sent again as a separate stay', async () => {
+  current = quoted;
+  replies['POST '] = () =>
+    json({ code: 'PREVIOUS_PAYMENT_OPEN', message: 'Still open.' }, 409);
+  await mount(form + '&from=' + id);
+  await fill(guest);
+  await submit();
+  expect(alert()).toContain('Still open');
+  await submit();
+  expect(sent('POST', '').map((init) => body(init).replacesOrderId)).toEqual([
+    id,
+    id,
+  ]);
+});
+
 test.each([
   'https://paypal.example/checkout',
   'http://checkout.stripe.com/pay',
@@ -574,6 +639,8 @@ test('a stay can be cancelled as soon as its payment page was opened', async () 
   expect(text()).toContain('Waiting for the hotel to answer');
   expect(control('I’ve paid')).toBeUndefined();
   expect(control('Continue to payment')).toBeUndefined();
+  // The first request still counts, so there is nothing to send again.
+  expect(control('Ask the hotel again')).toBeUndefined();
 });
 
 test.each([quoted, { ...opened, status: 'EXPIRED' }])(
@@ -765,9 +832,9 @@ test('a cancellation whose reply was lost still shows its result', async () => {
 });
 
 test('an update that removes the focused button moves focus to the status', async () => {
-  current = { ...waiting, cancellation: 'REQUESTED' };
+  current = waiting;
   await mount(page);
-  control('Ask the hotel again')!.focus();
+  control('Cancel stay')!.focus();
   current = { ...waiting, status: 'CANCELLED', cancelledBy: 'CUSTOMER' };
   await wait(10_000);
   expect(document.activeElement).toBe(

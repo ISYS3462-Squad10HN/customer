@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
-import { api } from './commerceService';
+import { api, CheckoutError } from './commerceService';
 import { leavePortal } from './leavePortal';
 import {
   canAskNewPrice,
@@ -208,16 +208,6 @@ function OrderStatus(props: StatusProps) {
           }
         />
       )}
-      {order.cancellation === 'REQUESTED' && order.status !== 'CANCELLED' && (
-        <button
-          type="button"
-          className="rs-button"
-          aria-disabled={isBlocked}
-          onClick={() => act(() => send('cancellation'))}
-        >
-          Ask the hotel again
-        </button>
-      )}
     </div>
   );
 }
@@ -253,20 +243,39 @@ function PayOwner({
   const isAccepted = order.paymentOpened || isTicked;
   const [isReminded, setIsReminded] = useState(false);
   const box = useRef<HTMLInputElement>(null);
+  // Commerce asks for this while another payment page may still take a payment. The answer is kept
+  // only here, so it is asked again after a reload.
+  const [separateStay, setSeparateStay] = useState<'asked' | 'wanted'>();
+  const separateBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (separateStay === 'asked') separateBox.current?.focus();
+  }, [separateStay]);
+  const isReady = isAccepted && separateStay !== 'asked';
   function pay() {
-    if (!isAccepted) {
+    if (!isReady) {
       setIsReminded(true);
-      box.current?.focus();
+      (isAccepted ? separateBox : box).current?.focus();
       return;
     }
+    const { squadCode, amountMinor, currency } = order;
+    const consent = separateStay ? { squadCode, amountMinor, currency } : {};
     act(() =>
       run(async (signal) => {
-        const { paymentUrl } = await api<{ paymentUrl?: unknown }>(
-          `${partnerPath}/${order.orderId}/payment`,
-          signal,
-          {},
-        );
-        leavePortal(readPaymentUrl(paymentUrl));
+        try {
+          const { paymentUrl } = await api<{ paymentUrl?: unknown }>(
+            `${partnerPath}/${order.orderId}/payment`,
+            signal,
+            consent,
+          );
+          leavePortal(readPaymentUrl(paymentUrl));
+        } catch (cause) {
+          if (
+            !(cause instanceof CheckoutError) ||
+            cause.code !== 'SEPARATE_STAY_UNCONFIRMED'
+          )
+            throw cause;
+          setSeparateStay('asked');
+        }
       }),
     );
   }
@@ -286,10 +295,34 @@ function PayOwner({
           I accept the hotel’s total and cancellation policy
         </label>
       )}
+      {separateStay && (
+        <div className="partner-notice">
+          <p id="partner-separate-hint">
+            You opened another hotel payment page that isn’t settled yet. If you
+            pay here too, you pay for both stays.{' '}
+            <a href={partnerLink('all')}>Check Partner stays</a>
+          </p>
+          <label className="rs-choice">
+            <input
+              ref={separateBox}
+              type="checkbox"
+              name="separateStay"
+              aria-describedby="partner-separate-hint"
+              checked={separateStay === 'wanted'}
+              onChange={(event) => {
+                setIsReminded(false);
+                setSeparateStay(event.target.checked ? 'wanted' : 'asked');
+              }}
+            />
+            I want this as a separate stay and will pay Hanoi Lotus Hotel{' '}
+            {formatBookingMoney(order.currency!, order.amountMinor!)} for it
+          </label>
+        </div>
+      )}
       <button
         type="button"
         className="rs-button rs-button--primary"
-        aria-disabled={!isAccepted || busy || !online}
+        aria-disabled={!isReady || busy || !online}
         aria-describedby={isReminded ? 'partner-acceptance' : undefined}
         onClick={pay}
       >
@@ -297,7 +330,9 @@ function PayOwner({
       </button>
       {isReminded && (
         <p id="partner-acceptance" role="alert">
-          Tick the box to accept the hotel’s total, then continue.
+          {isAccepted
+            ? 'Tick the box if you want both stays, then continue.'
+            : 'Tick the box to accept the hotel’s total, then continue.'}
         </p>
       )}
     </>

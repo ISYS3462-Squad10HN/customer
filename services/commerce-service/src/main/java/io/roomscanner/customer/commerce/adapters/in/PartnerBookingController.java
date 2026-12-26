@@ -4,6 +4,7 @@ import io.roomscanner.customer.commerce.application.PartnerBookings;
 import io.roomscanner.customer.commerce.application.PartnerBookings.Order;
 import io.roomscanner.customer.commerce.application.PartnerBookings.Payment;
 import io.roomscanner.customer.commerce.application.PartnerBookings.QuoteRequest;
+import io.roomscanner.customer.commerce.application.PartnerBookings.SeparateStay;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -55,8 +56,11 @@ public class PartnerBookingController {
   }
 
   @PostMapping("/{id}/payment")
-  public Payment openPayment(@RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
-    return bookings.openPayment(customer, id);
+  public Payment openPayment(
+      @RequestAttribute("customerId") UUID customer,
+      @PathVariable UUID id,
+      @RequestBody(required = false) SeparateStay separateStay) {
+    return bookings.openPayment(customer, id, separateStay);
   }
 
   @PostMapping("/{id}/payment-return")

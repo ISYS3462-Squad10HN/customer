@@ -34,6 +34,7 @@ const paymentStatuses = [
 
 export type PmsOrder = {
   orderId: string;
+  squadCode: string;
   stay: PartnerStayRequest;
   replacesOrderId: string | null;
   status: (typeof statuses)[number];
