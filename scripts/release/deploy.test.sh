@@ -113,11 +113,43 @@ chmod 600 .env.vm
 
 reject_before_docker manifest.json "$approved" "$tag"
 diff -u <(printf '%s\n' attestation verify "oci://$image@$digest" \
-  --repo ISYS3462-Squad10HN/customer \
+  --repo ISYS3462-Squad10HN/customer --deny-self-hosted-runners --source-digest "$approved" \
   --signer-workflow ISYS3462-Squad10HN/customer/.github/workflows/release.yml \
-  --deny-self-hosted-runners --source-digest "$approved" --source-ref refs/tags/commerce-service/v1.2.3) attestation-args
+  --source-ref refs/tags/commerce-service/v1.2.3) attestation-args
 grep -Fq 'Could not verify release image provenance.' check.log
 [[ ! -e deployed/commerce-service.json ]]
+
+# The old release workflow attests an image that it built itself. Only an image from main may be deployed.
+cat > bin/gh <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> attestation-calls
+[[ "$*" != *"$REFUSED_SIGNER"* ]]
+STUB
+provenance() { # tag, optional digest
+  bash "$(dirname -- "$deploy")/verify-image.sh" "$image" "${2:-$digest}" "$approved" "$1"
+}
+export REFUSED_SIGNER=main-validation.yml
+# Nobody released event-service/v0.0.1, and web/v0.0.3 names another image than this one.
+for new in "$tag" commerce-service/v0.0.5 event-service/v0.0.1 web/v0.0.3; do
+  if provenance "$new"; then echo "$new needs the attestation from main." >&2; exit 1; fi
+done
+old_releases=$(dirname -- "$deploy")/built-by-release.txt
+[[ $(wc -l < "$old_releases") == 29 ]]
+while read -r old old_digest; do provenance "$old" "$old_digest"; done < "$old_releases"
+read -r old old_digest < "$old_releases"
+export REFUSED_SIGNER=release.yml
+if provenance "$tag" || provenance "$old" "$old_digest"; then exit 1; fi
+rm attestation-calls
+export REFUSED_SIGNER=none
+provenance "$tag"
+diff -u <(for signed in "release.yml refs/tags/$tag" 'main-validation.yml refs/heads/main'; do
+  read -r workflow ref <<< "$signed"
+  echo "attestation verify oci://$image@$digest --repo ISYS3462-Squad10HN/customer" \
+    "--deny-self-hosted-runners --source-digest $approved" \
+    "--signer-workflow ISYS3462-Squad10HN/customer/.github/workflows/$workflow --source-ref $ref"
+done) attestation-calls
+unset REFUSED_SIGNER
+echo 'A new release needs both the release attestation and the one from main.'
 
 # A higher release version cannot roll code back beneath a deployed commit.
 rm -f attestation-args
@@ -488,11 +520,13 @@ set -eu
 [[ "$1 $2" == 'attestation verify' && "$3" == "$PWD/production-evidence/$HASH.manifest" ]]
 [[ "$4" == --bundle && "$5" == "$PWD/production-evidence/$HASH.jsonl" ]]
 [[ "$6" == --custom-trusted-root && "$7" == "$PWD/production-trust/roots.jsonl" ]]
+[[ "$*" != *"${REFUSED_SIGNER:-none}"* ]]
 jq -cn --arg sha "$HASH" '[{verificationResult:{statement:{subject:[{name:"example/web",digest:{sha256:$sha}}]}}}]'
 STUB
 export HASH="$hash"
 offline() { bash "$verify" "$1" "sha256:$hash" "$approved" web/v1.0.0; }
 offline example/web
+if REFUSED_SIGNER=main-validation.yml offline example/web; then exit 1; fi
 if offline example/wrong; then exit 1; fi
 printf 'modified\n' > "production-evidence/$hash.manifest"
 if offline example/web; then exit 1; fi

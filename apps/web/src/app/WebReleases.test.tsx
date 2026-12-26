@@ -17,8 +17,8 @@ test('untagged builds never borrow a published version', () => {
     'Local web build',
   );
   const preview = render(webBuild('', undefined, sha));
-  expect(preview.querySelector('.web-build')?.textContent).toContain(
-    'Web preview · Build 01234567',
+  expect(preview.querySelector('.web-build')?.textContent).toBe(
+    'Build 01234567',
   );
   expect(preview.innerHTML).not.toContain(sha);
   expect(preview.querySelector('h1')?.textContent).toBe('Release history');

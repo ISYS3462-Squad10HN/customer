@@ -479,19 +479,57 @@ class AcceptanceTests(unittest.TestCase):
         self.api.history.clear()
         self.api.tip = A
         self.poll()
-        self.assertEqual((self.written(), list(self.state.iterdir())), ([], []))
+        self.assertEqual(self.written(), [])
 
-    def test_replay_of_a_failed_update_is_never_accepted(self):
-        """Main ran again after the failure, so the registry holds another image than the replayed bundle."""
+    def test_healthy_update_is_accepted_on_the_next_poll_when_the_answer_was_lost(self):
+        def drop_connection():
+            self.current = C
+            raise OSError("connection lost")
+        self.after_apply = drop_connection
+        with self.assertRaises(OSError):
+            self.poll()
+        self.assertEqual(self.written(), [])
+        self.now += timedelta(minutes=5)
+        self.assertIn("already", self.poll())
+        record = json.loads((self.folder / f"testing-acceptance-web-{C}.json").read_text())
+        self.assertEqual((record["testing_revision"], record["build_run"], record["accepted_at"]),
+                         (C, {"id": 11, "attempt": 2}, "2026-12-24T04:35:00Z"))
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_replay_is_not_accepted_when_two_bundles_of_the_commit_had_different_images(self):
+        """Only the revision is known after a replay, so it cannot tell which of the two images Testing runs."""
         self.after_apply = self.refuse
         with self.assertRaises(Refused):
             self.poll()
-        self.api.history[C][0][0]["run_attempt"] = 3
-        with self.assertRaises(Refused):
-            self.poll()
+        self.api.labels = {"another": "build"}
+        for _ in range(2):
+            with self.assertRaises(Refused):
+                self.poll()
         self.current = C
         self.assertIn("already", self.poll())
-        self.assertEqual((self.written(), list(self.state.iterdir())), ([], []))
+        self.assertEqual(self.written(), [])
+
+    def test_damaged_recovery_file_does_not_block_testing(self):
+        for damaged in ("", "[]", "{}"):
+            with self.subTest(damaged):
+                self.current = A
+                (self.state / "pending.json").write_text(damaged)
+                self.assertIn("applied", self.poll())
+                self.assertEqual(len(self.written()), 2)
+
+    def test_failed_write_after_activation_is_retried(self):
+        write_text = Path.write_text
+
+        def fail_after_activation(path, text, *args, **kwargs):
+            if path.parent == self.state and "accepted_at" in text:
+                raise OSError("no space left on device")
+            return write_text(path, text, *args, **kwargs)
+        with patch.object(Path, "write_text", autospec=True, side_effect=fail_after_activation):
+            self.assertIn("applied", self.poll())
+        self.assertIn("not recorded", self.log.getvalue())
+        self.assertEqual(self.written(), [])
+        self.assertIn("already", self.poll())
+        self.assertEqual(len(self.written()), 2)
 
     def test_damaged_state_file_does_not_block_testing_or_other_records(self):
         (self.state / f"accepted-{A}.json").write_text("")

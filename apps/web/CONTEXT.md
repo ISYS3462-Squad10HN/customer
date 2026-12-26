@@ -28,13 +28,16 @@ keeps the dated records out of the navigation. For support, open Release history
 and quote the version and eight-character build ID. A cached tab can show an older build.
 A rollback restores the bundled record with the image. Backend components ship separately.
 
-The release workflow supplies the published web tag, publication time (UTC) and source SHA
-to Vite. It reads stable web tags and dates from GitHub Releases with the existing read
+A release does not build the app, so CI no longer supplies release data to Vite. The next
+paragraph describes that input until runtime release data replaces it (issue 300).
+
+The release workflow supplied the published web tag, publication time (UTC) and source SHA
+to Vite. It read stable web tags and dates from GitHub Releases with the existing read
 permission. No token, release body, internal links or browser request is needed in the app.
-For replays, CI excludes records at or after the current publication instant before selecting
+For replays, CI excluded records at or after the current publication instant before selecting
 the previous nine. An empty release list stays empty. The current version always appears first.
-An untagged CI build shows Web preview and a short ID. A local build without CI metadata
-shows Local web build. Those builds show the curated history bundled in the source.
+A CI build without release data, including every image released since issue 300, shows Build
+and its short ID. A local build without CI metadata shows Local web build. Those builds show the curated history bundled in the source.
 
 For customer-facing changes, add a short highlight to src/app/WebReleases.tsx, newest
 first, with the confirmed tag and UTC publication date. Check the tagged changes against

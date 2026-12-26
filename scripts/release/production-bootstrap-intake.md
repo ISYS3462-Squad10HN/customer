@@ -83,13 +83,15 @@ the archived records and OCI attestations must identify the one `commit`.
 The verifier checks commit ancestry on main; current stable release and tag
 target; exact successful Customer release workflow and artifact identity;
 archived JSON checksum and exact pins; then hosted OCI attestation identity.
+A release outside built-by-release.txt also needs the attestation from main.
 Run `python3 scripts/release/test-verify-bootstrap-set.py -v` to exercise the
 command end to end with a fake GitHub CLI. The mocks do not assert live OCI,
 GitHub permission, package availability, guest routing, or deployment.
 
 ## Isolated targets
 
-Install the reviewed verify-image.sh alongside both deployment scripts. On
+Install the reviewed verify-image.sh and built-by-release.txt alongside both
+deployment scripts. Without the list, every older release is refused. On
 isolated guests, provision production-trust/roots.jsonl separately from the
 release channel using the trusted output of gh attestation trusted-root.
 Refresh the trust file independently as signing keys rotate. The deployment

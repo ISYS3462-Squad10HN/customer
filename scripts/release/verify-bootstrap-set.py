@@ -18,6 +18,7 @@ from urllib.parse import quote
 REPO = "ISYS3462-Squad10HN/customer"
 REPO_ID = 1464521760
 WORKFLOW = ".github/workflows/release.yml"
+MAIN_WORKFLOW = ".github/workflows/main-validation.yml"
 CANDIDATE_WORKFLOW = ".github/workflows/production-candidate.yml"
 CANDIDATE_EVENTS = {"push", "workflow_run", "workflow_dispatch", "schedule"}
 ROLES = {
@@ -34,6 +35,9 @@ ROLES = {
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+# The listed images came out before main published any, so their release run built them. Nothing else is exempt:
+# a new tag on an old commit, or a re-run of an old release, still builds an image that Testing never ran.
+BUILT_BY_RELEASE = Path(__file__).with_name("built-by-release.txt")
 ARCHIVE_LIMIT = 32 * 1024
 PLAINTEXT_LIMIT = 8 * 1024
 
@@ -181,7 +185,7 @@ def candidate_policy_id():
     root = Path(__file__).resolve().parents[2]
     policy = hashlib.sha256()
     for path in (CANDIDATE_WORKFLOW, "scripts/release/verify-bootstrap-set.py",
-                 "scripts/release/verify-image.sh"):
+                 "scripts/release/verify-image.sh", "scripts/release/built-by-release.txt"):
         policy.update(hashlib.sha256((root / path).read_bytes()).digest())
     return policy.hexdigest()
 
@@ -281,10 +285,14 @@ def verify_release(component, approved, commit, *, candidate=False):
     }
     require(record == expected, "release record does not match its reviewed pin: " + tag)
 
-    gh("attestation", "verify", f"oci://{record['image']}@{record['digest']}",
-       "--repo", REPO, "--signer-workflow", REPO + "/" + WORKFLOW,
-       "--deny-self-hosted-runners", "--source-digest", commit,
-       "--source-ref", "refs/tags/" + tag, purpose="OCI provenance check for " + tag)
+    signers = [(WORKFLOW, "refs/tags/" + tag, "OCI")]
+    if f"{tag} {record['digest']}" not in BUILT_BY_RELEASE.read_text().splitlines():
+        signers.append((MAIN_WORKFLOW, "refs/heads/main", "main"))
+    for workflow, ref, name in signers:
+        gh("attestation", "verify", f"oci://{record['image']}@{record['digest']}",
+           "--repo", REPO, "--signer-workflow", REPO + "/" + workflow,
+           "--deny-self-hosted-runners", "--source-digest", commit,
+           "--source-ref", ref, purpose=f"{name} provenance check for {tag}")
     return {
         **record, "tag": tag, "roles": list(ROLES[component]),
         "run_id": run_id, "artifact_id": artifact_id,

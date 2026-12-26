@@ -3,12 +3,18 @@
 set -euo pipefail
 image=$1 digest=$2 sha=$3 tag=$4
 repo=ISYS3462-Squad10HN/customer
-policy=(--repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml"
-        --deny-self-hosted-runners --source-digest "$sha" --source-ref "refs/tags/$tag")
+common=(--repo "$repo" --deny-self-hosted-runners --source-digest "$sha")
+signed_by_release=("${common[@]}" --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag")
+signed_by_main=("${common[@]}" --signer-workflow "$repo/.github/workflows/main-validation.yml" --source-ref refs/heads/main)
+# The listed images came out before main published any, so their release run built them. Nothing else is exempt:
+# a new tag on an old commit, or a re-run of an old release, still builds an image that Testing never ran.
+built_by_release() { grep -Fxq -- "$tag $digest" "$(dirname -- "${BASH_SOURCE[0]}")/built-by-release.txt"; }
 root=${ROOMSCANNER_DEPLOY_ROOT:?}
 trust="$root/production-trust"
 if [[ ! -e "$trust" && ! -L "$trust" ]]; then
-  exec gh attestation verify "oci://$image@$digest" "${policy[@]}"
+  gh attestation verify "oci://$image@$digest" "${signed_by_release[@]}"
+  built_by_release || gh attestation verify "oci://$image@$digest" "${signed_by_main[@]}"
+  exit
 fi
 
 # The trust root is provisioned independently and must never come from a release archive.
@@ -29,8 +35,11 @@ for file in "$roots" "$manifest" "$bundle"; do
 done
 actual=$(sha256sum < "$manifest")
 [[ "${actual%% *}" == "${digest#sha256:}" ]]
-gh attestation verify "$manifest" --bundle "$bundle" --custom-trusted-root "$roots" \
-  "${policy[@]}" --format json |
-  jq -e --arg image "$image" --arg hash "${digest#sha256:}" '
-    any(.[].verificationResult.statement.subject[];
-        .name == $image and .digest.sha256 == $hash)' >/dev/null
+verify_offline() {
+  gh attestation verify "$manifest" --bundle "$bundle" --custom-trusted-root "$roots" "$@" --format json |
+    jq -e --arg image "$image" --arg hash "${digest#sha256:}" '
+      any(.[].verificationResult.statement.subject[];
+          .name == $image and .digest.sha256 == $hash)' >/dev/null
+}
+verify_offline "${signed_by_release[@]}"
+built_by_release || verify_offline "${signed_by_main[@]}"

@@ -348,8 +348,8 @@ def acceptance_records(api, release, inspected, scratch):
 class Acceptances:
     """Signs what a poll just deployed. Records stay in the state folder until they are delivered.
 
-    Nothing is kept for a failed update. A replay can finish it with an older bundle than the registry copy,
-    so only the poll that delivered the bundle knows which image Testing runs.
+    The records are saved before activation, so a lost answer or a failed write does not lose the acceptance.
+    They count only once the guest reports that revision as its healthy state, so a failed update gets nothing.
     """
 
     state: Path
@@ -358,15 +358,51 @@ class Acceptances:
     sign: Callable
     now: Callable = lambda: datetime.now(timezone.utc)
 
+    @property
+    def pending(self):
+        return self.state / "pending.json"
+
+    def read_pending(self):
+        """Return the revision and records that a deployment saved. A damaged file only loses that recovery."""
+        try:
+            saved = json.loads(self.pending.read_text())
+            return saved["revision"], saved["records"]
+        except FileNotFoundError:
+            return None, []
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"{self.pending.name} not readable ({type(error).__name__})", file=sys.stderr)
+            return None, []
+
+    def prepare(self, revision, records):
+        saved_revision, saved = self.read_pending()
+        # A replay reports only the revision. With two different sets it cannot tell which images Testing runs.
+        if saved_revision == revision and saved != records:
+            records = []
+        try:
+            self.save({"revision": revision, "records": records}, self.pending)
+        except OSError as error:
+            print(f"acceptance not prepared ({type(error).__name__})", file=sys.stderr)
+
+    def recover(self, current):
+        """Accept what an earlier poll deployed when the guest now reports that revision as healthy."""
+        revision, records = self.read_pending()
+        if revision == current:
+            self.accept(revision, records)
+
     def accept(self, revision, records):
         now = self.now()
         times = {"accepted_at": utc(now), "expires_at": utc(now + ACCEPTANCE_LIFETIME)}
-        partial = self.state / f"partial-{revision}"
         try:
-            partial.write_text(json.dumps([{**record, **times} for record in records]))
-            partial.replace(self.state / f"accepted-{revision}.json")
+            if records:
+                self.save([{**record, **times} for record in records], self.state / f"accepted-{revision}.json")
+            self.pending.unlink(missing_ok=True)
         except OSError as error:
-            print(f"acceptance not recorded ({type(error).__name__}); release a later image", file=sys.stderr)
+            print(f"acceptance not recorded ({type(error).__name__}); the next poll will retry", file=sys.stderr)
+
+    def save(self, content, path):
+        partial = self.state / f"partial-{path.name}"
+        partial.write_text(json.dumps(content))
+        partial.replace(path)
 
     def deliver_waiting(self):
         """Testing itself is healthy, so a missing folder or a damaged file must not stop its deployments."""
@@ -400,6 +436,7 @@ def poll(api, workflow, transport, state, key, sign, acceptances=None):
     sha = api.branch()
     current = transport("--current").strip()
     if acceptances:
+        acceptances.recover(current)
         acceptances.deliver_waiting()
     release = resolve(api, workflow, sha, current)
     if not release.runs:
@@ -440,9 +477,11 @@ def poll(api, workflow, transport, state, key, sign, acceptances=None):
             raise Pending("another run attempt superseded the release")
         if api.branch() != sha:
             raise Pending("main advanced immediately before activation")
+        if acceptances:
+            acceptances.prepare(sha, records)
         transport("--source-sha", sha, "--bundle", str(bundle))
         insist(transport("--current").strip() == sha, "transport returned without verified activation")
-        if records:
+        if acceptances:
             acceptances.accept(sha, records)
             acceptances.deliver_waiting()
     return f"testing applied {sha} ({len(images)} changed app images)"

@@ -51,8 +51,10 @@ jobs:
       VERSION: ${{ needs.identify.outputs.version }}
       IMAGE_REPO: ${{ needs.identify.outputs.image }}
     steps:
+      # The rules and the Testing key come from main today, not from the tagged commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -67,10 +69,21 @@ jobs:
           echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
           export DOCKER_CONFIG
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Find the image that main built and attested for this commit
+      - name: Get Testing's signed acceptance from this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir acceptance \
+            --pattern "testing-acceptance-$COMPONENT-$GITHUB_SHA.json*" || {
+            echo '::error::Could not get the acceptance. If it is not attached to this release, attach it and its signature. Then run the failed jobs again.'
+            exit 1
+          }
+      - name: Find the image that main built and Testing accepted for this commit
         id: main
         env:
           GH_TOKEN: ${{ github.token }}
+          ACCEPTANCE_KEY: infra/testing-cd/testing-acceptance.pub
         run: bash scripts/release/promote.sh find
       - name: Scan it again for high and critical vulnerabilities
         run: bash scripts/ci/scan-images.sh

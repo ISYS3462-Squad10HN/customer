@@ -43,7 +43,7 @@ elif sys.argv[1:3] == ["attestation", "verify"]:
     uri, *opts = sys.argv[3:]
     with open(os.environ["FAKE_GH_TRACE"], "a") as trace:
         trace.write(json.dumps([uri, *opts]) + "\\n")
-    if (expected := json.load(open(os.environ["FAKE_GH_PROVENANCE"])).get(uri)) != opts:
+    if opts not in json.load(open(os.environ["FAKE_GH_PROVENANCE"])).get(uri, []):
         sys.exit(1)
 else:
     sys.exit(1)
@@ -92,12 +92,16 @@ class EntryPointTests(unittest.TestCase):
             },
         }
         self.provenance = {}
+        self.publish("v0.0.2")
+
+    def publish(self, version):
+        """Fake a complete release of every component."""
         for i, component in enumerate(COMPONENTS, 1):
             digest = "sha256:" + format(i, "064x")
-            tag = f"{component}/v0.0.2"
+            tag = f"{component}/{version}"
             uri = f"oci://ghcr.io/{REPO.lower()}-{component}@{digest}"
             self.policy["components"][component] = {
-                "digest": digest, "version": "v0.0.2", "run_id": 10 + i, "artifact_id": 50 + i,
+                "digest": digest, "version": version, "run_id": 10 + i, "artifact_id": 50 + i,
             }
             self.api[self.key(f"releases/tags/{tag.replace('/', '%2F')}")] = {
                 "tag_name": tag, "draft": False, "prerelease": False, "published_at": "2026-12-19T00:00:00Z",
@@ -116,13 +120,16 @@ class EntryPointTests(unittest.TestCase):
                 "workflow_run": {"id": 10 + i, "head_sha": SHA, "repository_id": REPO_ID, "head_repository_id": REPO_ID},
             }
             self.archive(50 + i, "component-release.json", {
-                "component": component, "version": "v0.0.2", "commit": SHA,
+                "component": component, "version": version, "commit": SHA,
                 "image": f"ghcr.io/{REPO.lower()}-{component}", "digest": digest,
             })
-            self.provenance[uri] = [
-                "--repo", REPO, "--signer-workflow", REPO + "/.github/workflows/release.yml",
-                "--deny-self-hosted-runners", "--source-digest", SHA, "--source-ref", "refs/tags/" + tag,
-            ]
+            self.provenance[uri] = [self.signed_by("release.yml", "refs/tags/" + tag),
+                                    self.signed_by("main-validation.yml", "refs/heads/main")]
+
+    @staticmethod
+    def signed_by(workflow, ref):
+        return ["--repo", REPO, "--signer-workflow", f"{REPO}/.github/workflows/{workflow}",
+                "--deny-self-hosted-runners", "--source-digest", SHA, "--source-ref", ref]
 
     @staticmethod
     def key(path):
@@ -170,7 +177,7 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual([part["component"] for part in receipt["records"]], COMPONENTS)
         self.assertEqual(receipt["records"][2]["roles"], ["backend-a", "backend-b"])
         self.assertEqual(receipt["records"][7]["roles"], ["backend-a", "backend-b"])
-        self.assertEqual(len(self.trace.read_text().splitlines()), 9)
+        self.assertEqual(len(self.trace.read_text().splitlines()), 18)
 
     def test_incomplete_policy_never_calls_api(self):
         del self.policy["components"]["web"]
@@ -188,7 +195,7 @@ class EntryPointTests(unittest.TestCase):
             self.assertIs(receipt["apply_authorized"], False)
             self.assertEqual(receipt["record"]["component"], component)
             self.assertEqual(receipt["record"]["commit"], SHA)
-        self.assertEqual(len(self.trace.read_text().splitlines()), 2)
+        self.assertEqual(len(self.trace.read_text().splitlines()), 4)
 
     def test_scheduled_reuses_only_fresh_same_attempt_main_evidence(self):
         helpers = runpy.run_path(str(SELECTOR))
@@ -311,7 +318,30 @@ class EntryPointTests(unittest.TestCase):
         denied = next(uri for uri in self.provenance if "-web@" in uri)
         del self.provenance[denied]
         self.refused("OCI provenance check for web/v0.0.2 failed")
-        self.assertEqual(len(self.trace.read_text().splitlines()), 9)
+        self.assertEqual(len(self.trace.read_text().splitlines()), 17)
+
+    def test_new_release_needs_the_attestation_from_main(self):
+        # event-service/v0.0.1 was never released, and v0.0.2 of these components was, but not with this digest.
+        for version in ("v0.0.1", "v0.0.2", "v0.0.5"):
+            with self.subTest(version):
+                self.publish(version)
+                for signed in self.provenance.values():
+                    del signed[1]
+                self.refused(f"main provenance check for service-registry/{version} failed")
+
+    def test_exact_image_of_an_old_release_needs_no_attestation_from_main(self):
+        old = SELECTOR.with_name("built-by-release.txt").read_text().splitlines()
+        self.assertEqual(len(old), 29)
+        digest = dict(line.split() for line in old)["web/v0.0.2"]
+        self.provenance = {f"oci://ghcr.io/{REPO.lower()}-web@{digest}": [self.signed_by("release.yml", "refs/tags/web/v0.0.2")]}
+        self.archive(59, "component-release.json", {
+            "component": "web", "version": "v0.0.2", "commit": SHA,
+            "image": f"ghcr.io/{REPO.lower()}-web", "digest": digest,
+        })
+        self.api[self.key("actions/runs/19/artifacts?per_page=100")] = {
+            "total_count": 1, "artifacts": [{"id": 59, "name": "release-web"}]}
+        result = self.run_cli(run=19)
+        self.assertEqual(result.returncode, 0, result)
 
     def test_duplicate_run_pins(self):
         self.policy["components"]["web"]["run_id"] = self.policy["components"]["api-gateway"]["run_id"]

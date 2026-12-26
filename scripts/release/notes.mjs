@@ -17,6 +17,9 @@ export const requiredJobs = [
 ];
 const commands = ['changes', 'draft', 'document', 'changelog'];
 const RELEASE_WORKFLOW = '.github/workflows/release.yml';
+const MAIN_WORKFLOW = '.github/workflows/main-validation.yml';
+// Images from before main published any. verify-image.sh explains why nothing else is exempt.
+const builtByRelease = new Set(readFileSync(new URL('built-by-release.txt', import.meta.url), 'utf8').split(/\r?\n/));
 const flags = ['dry-run', 'rewrite', 'with-changes'];
 const valued = ['tag', 'base', 'sha', 'record', 'run'];
 const components = [...javaModules.map(unit => unit.name), 'web'];
@@ -218,31 +221,35 @@ export function verifyReleaseRun(run, { repository, tag, commit }) {
 
 /**
  * One stored attestation must name this image and digest, come from the release workflow at this tag,
- * build this commit and belong to this run. The bundles are read from GitHub's attestation store for
- * this repository. The deployment gate performs the full signature check.
+ * build this commit and belong to this run. Another one must come from main validation of the same commit,
+ * because a release only promotes the image that main built. The bundles are read from GitHub's attestation
+ * store for this repository. The deployment gate performs the full signature check.
  */
 export function verifyAttestation(attestations, { repository, image, digest, tag, commit, run }) {
   const url = `https://github.com/${repository}`.toLowerCase();
-  for (const attestation of attestations || []) {
+  const attested = (path, ref, invocationPrefix) => (attestations || []).some(attestation => {
     let statement;
     try {
       statement = JSON.parse(Buffer.from(attestation.bundle?.dsseEnvelope?.payload || '', 'base64').toString('utf8'));
     } catch {
-      continue;
+      return false;
     }
-    const [subject] = statement.subject || [];
     const definition = statement.predicate?.buildDefinition || {};
     const workflow = definition.externalParameters?.workflow || {};
     const source = definition.resolvedDependencies?.[0]?.digest || {};
     const invocation = String(statement.predicate?.runDetails?.metadata?.invocationId || '').toLowerCase();
-    if (subject?.name === image && subject?.digest?.sha256 === digest.slice('sha256:'.length)
-      && String(workflow.repository || '').toLowerCase() === url && workflow.path === RELEASE_WORKFLOW
-      && workflow.ref === `refs/tags/${tag}` && source.gitCommit === commit
-      && invocation.startsWith(`${url}/actions/runs/${run}/attempts/`)) {
-      return true;
-    }
+    return (statement.subject || []).some(subject => subject.name === image
+        && subject.digest?.sha256 === digest.slice('sha256:'.length))
+      && String(workflow.repository || '').toLowerCase() === url && workflow.path === path
+      && workflow.ref === ref && source.gitCommit === commit && invocation.startsWith(invocationPrefix);
+  });
+  if (!attested(RELEASE_WORKFLOW, `refs/tags/${tag}`, `${url}/actions/runs/${run}/attempts/`)) {
+    throw new Error(`No hosted attestation names ${image} at ${digest} for ${tag}, commit ${commit} and run ${run}.`);
   }
-  throw new Error(`No hosted attestation names ${image} at ${digest} for ${tag}, commit ${commit} and run ${run}.`);
+  if (!builtByRelease.has(`${tag} ${digest}`) && !attested(MAIN_WORKFLOW, 'refs/heads/main', `${url}/actions/runs/`)) {
+    throw new Error(`Main validation never published ${image} at ${digest}, so ${tag} is not a usable release.`);
+  }
+  return true;
 }
 
 /** The published image section. mergeBlock adds the markers that let a later run replace it. */

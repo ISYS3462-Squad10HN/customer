@@ -216,7 +216,9 @@ test('every required job name is a job name in the release workflow', () => {
 
 test('a release promotes the image from main and never builds one', () => {
   const text = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8');
-  const steps = ['promote.sh find', 'scan-images.sh', 'actions/attest@', 'promote.sh tag'].map(step => text.indexOf(step));
+  assert.match(text, /ref: main\n/);
+  assert.match(text, /ACCEPTANCE_KEY: infra\/testing-cd\/testing-acceptance\.pub\n/);
+  const steps = ['gh release download', 'promote.sh find', 'scan-images.sh', 'actions/attest@', 'promote.sh tag'].map(step => text.indexOf(step));
   assert.ok(steps.every(position => position > 0));
   assert.deepEqual(steps, [...steps].sort((left, right) => left - right));
   assert.doesNotMatch(text, /ci\.yml|docker build(?!x)|docker push/);
@@ -460,10 +462,32 @@ const attestation = ({ image = 'ghcr.io/example/customer-web', hash = 'a'.repeat
   })).toString('base64') } },
 });
 
+const mainAttestation = options => attestation({ path: '.github/workflows/main-validation.yml', ref: 'refs/heads/main', run: '70', ...options });
+
+test('a new release also needs an attestation from main for the same image and commit', () => {
+  const expected = { repository: REPO, image: 'ghcr.io/example/customer-web', digest: DIGEST, tag: 'web/v0.0.2', commit: COMMIT, run: '1' };
+  const refused = /Main validation never published ghcr\.io\/example\/customer-web at sha256:a{64}, so web\/v0\.0\.2 is not/;
+  for (const main of [
+    [], [mainAttestation({ commit: 'd'.repeat(40) })], [mainAttestation({ hash: 'c'.repeat(64) })],
+    [mainAttestation({ ref: 'refs/heads/other' })], [mainAttestation({ repository: 'https://github.com/other/customer' })],
+  ]) {
+    assert.throws(() => verifyAttestation([attestation(), ...main], expected), refused);
+  }
+  // One main run attests all its images together, in any order.
+  const statement = JSON.parse(Buffer.from(mainAttestation().bundle.dsseEnvelope.payload, 'base64').toString('utf8'));
+  statement.subject.unshift({ name: 'ghcr.io/example/customer-api-gateway', digest: { sha256: 'c'.repeat(64) } });
+  const together = attestation({ payload: Buffer.from(JSON.stringify(statement)).toString('base64') });
+  assert.equal(verifyAttestation([attestation(), together], expected), true);
+  // Only the exact image of an old release is exempt.
+  const [old] = readFileSync(new URL('built-by-release.txt', import.meta.url), 'utf8').split('\n').filter(line => line.startsWith('web/v0.0.2 '));
+  const digest = old.split(' ')[1].trim();
+  assert.equal(verifyAttestation([attestation({ hash: digest.slice(7) })], { ...expected, digest }), true);
+});
+
 test('one stored attestation must name this image, workflow, tag, commit and run', () => {
   const expected = { repository: REPO, image: 'ghcr.io/example/customer-web', digest: DIGEST, tag: 'web/v0.0.2', commit: COMMIT, run: '1' };
-  assert.equal(verifyAttestation([attestation()], expected), true);
-  assert.equal(verifyAttestation([attestation({ payload: 'not base64 json' }), attestation()], expected), true);
+  assert.equal(verifyAttestation([attestation(), mainAttestation()], expected), true);
+  assert.equal(verifyAttestation([attestation({ payload: 'not base64 json' }), mainAttestation(), attestation()], expected), true);
   for (const other of [
     attestation({ image: 'ghcr.io/example/customer-api-gateway' }), attestation({ hash: 'c'.repeat(64) }),
     attestation({ repository: 'https://github.com/other/customer' }), attestation({ path: '.github/workflows/ci.yml' }),
@@ -515,7 +539,7 @@ function fakeApi(overrides = {}, commit = '') {
       editRelease: (id, body) => calls.edits.push({ id, body }),
       releaseRecord: () => asset,
       upload: (tag, bytes) => { asset = bytes; calls.uploads.push({ tag, bytes }); },
-      attestations: () => [attestation({ commit })],
+      attestations: () => [attestation({ commit }), mainAttestation({ commit })],
       run: () => releaseRun(commit),
       runJobs: passedRun,
       createTag: (tag, commit) => calls.tags.push({ tag, commit }),

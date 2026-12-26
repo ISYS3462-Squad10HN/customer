@@ -33,7 +33,7 @@ export function webLabel(
   return build.version
     ? 'Web ' + build.version
     : build.revision
-      ? 'Web preview'
+      ? 'Build ' + build.revision
       : 'Local web build';
 }
 
@@ -62,7 +62,7 @@ export function WebReleases({
         <h1>Release history</h1>
         <p className="web-build">
           {webLabel(build)}
-          {revision && (
+          {version && revision && (
             <>
               {' '}
               · Build <code>{revision}</code>
