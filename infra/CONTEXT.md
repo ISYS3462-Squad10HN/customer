@@ -19,6 +19,33 @@ Redis instances have one of two roles, capped by `ROOMSCANNER_REDIS_MAXMEMORY` (
 
 Each application receives only its own local data password. Notification uses its own Postgres role/database, Redis cache and bootstrap Kafka principal. It has no public gateway route or SMTP configuration in this scaffold. The administrator credentials are confined to bootstrap and verification. Each service authenticates to Kafka with SASL/SCRAM-SHA-512 over TLS, so its password never crosses the network and messages are encrypted. The `kafka-tls` job creates a squad CA and the broker certificate once in the git-ignored `infra/.kafka-tls`; clients mount only the public `ca/` folder, and only the broker mounts `broker/`. Only the bootstrap admin uses SASL/PLAIN, and only to create topics, ACLs and SCRAM users. The gateway and Eureka are infrastructure components with readiness and discovery responsibilities.
 
+## Provider Portal stand-in on Testing
+
+The Testing Discovery image carries a synthetic Provider Portal (PP). It receives the room-search and provider-rooms requests from Kafka and sends the contract's replies, so Discovery uses its real adapter. It is off by default. Without it, the Testing image answers from the same data inside its own process. Production images contain neither, and [CI checks this](../scripts/ci/CONTEXT.md#testing-fixtures).
+
+The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requests and read replies, but cannot write replies. To turn it on, on Testing only:
+
+1. Choose a new password of at least 16 letters, digits, `-` or `_` and set it as `FIXTURE_PROVIDER_KAFKA_PASSWORD` in the Testing environment file. Keep it out of Git.
+2. On the Testing VM, first copy `data/provider-fixture.sh` into the stack's `data` folder. After `kafka-init` has finished, create the topics, login and permissions. The script is safe to run again:
+
+   `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint "bash /bootstrap/provider-fixture.sh" kafka-init`
+
+3. On the Testing VM, copy the settings from `compose.provider-fixture.yml` into the guest's `compose.feature.yml`. The [deployer](../scripts/deploy/testing/README.md) loads only its three fixed Compose files, so a separate overlay would be dropped at the next deployment without an error. Elsewhere, add the overlay as the last Compose file. Then recreate Discovery and the gateway. On the Testing VM, also pass the deployer's generated `images.json` as the last `-f` file and use `--no-deps --no-build --pull never`. Otherwise the running images change and the next deployment stops. Discovery refuses to start if a topic or permission is missing.
+4. Check that Kafka is really in use. The deployer's own Tokyo Bay check passes in both modes, so it does not prove this.
+   1. Search Tokyo through the gateway. Find the request and the reply with the same `correlationId` on the two room-search topics.
+   2. Use `kafka-acls.sh` to remove the `Write` permission of `User:pp-fixture` on `rs.pp.cp.room-search.reply`, then make a search you have not made before. It must answer 503 `SEARCH_UNAVAILABLE` with no hotels. Run `provider-fixture.sh` again to give the permission back.
+   3. Roll back as described below and search once more to prove recovery.
+
+Leave the stand-in off on the shared Testing site until this check has passed there. Adding it to the deployer belongs to [issue 229](https://github.com/ISYS3462-Squad10HN/customer/issues/229).
+
+Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapter accepts only Tokyo and Seoul. With the switch on, the stand-in refuses a search for any other city with `ERR_INVALID_LOCATION`, so the API answers 400 instead of offering hotels whose rooms cannot open. With the switch off, search still covers every sample city. The website offers only those two cities in Japan and Korea, because the contract has no message for a city list, and it refuses a typed link to another one.
+
+Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check has passed on Testing. Check both cities from search to room list to a freshly opened room page with the same hotel and room IDs. Also check that a direct API search for another city, such as `JP-SPK`, is refused, that an outage has no fallback, that the switch is off by default, and that rollback works.
+
+A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
+
+To roll back, remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
+
 ## Service networks
 
 | Network | Members | Traffic |

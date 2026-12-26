@@ -41,7 +41,7 @@ public class ApiGatewayApplication {
       builder.route(
           "provider-search-local-exact",
           route ->
-              searchEndpoint(
+              discoveryEndpoint(
                   route
                       .path("/api/providers/search")
                       .and()
@@ -61,18 +61,29 @@ public class ApiGatewayApplication {
         .route(
             "provider-search",
             route ->
-                searchEndpoint(
+                discoveryEndpoint(
                     route.path("/api/providers/search").and().method(HttpMethod.GET), 5000))
+        .route(
+            "provider-rooms",
+            route ->
+                discoveryEndpoint(
+                    route
+                        .path(
+                            "/api/providers/{providerId}/rooms",
+                            "/api/providers/{providerId}/rooms/{roomId}")
+                        .and()
+                        .method(HttpMethod.GET),
+                    5000))
         .build();
   }
 
-  private static org.springframework.cloud.gateway.route.builder.Buildable<Route> searchEndpoint(
+  private static org.springframework.cloud.gateway.route.builder.Buildable<Route> discoveryEndpoint(
       BooleanSpec route, int responseTimeoutMs) {
     return route
         .filters(
             filters ->
                 filters
-                    .setPath("/providers/search")
+                    .stripPrefix(1)
                     .removeRequestHeader("Authorization")
                     .removeRequestHeader("Cookie")
                     .filter(

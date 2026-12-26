@@ -90,6 +90,31 @@ class ReviewFeedbackRouteTest {
   }
 
   @Test
+  void forwardsPublicRoomListAndDetailWithoutBrowserCredentials() throws Exception {
+    String list = "/api/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms?cityCode=JP-TYO";
+    String detail = "/api/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms/room-1";
+    for (String path : new String[] {list, detail}) {
+      await()
+          .atMost(Duration.ofSeconds(25))
+          .untilAsserted(
+              () -> {
+                var result =
+                    send(
+                        request(path)
+                            .header("Authorization", "Bearer fixture")
+                            .header("Cookie", "sid=fixture")
+                            .GET());
+                assertThat(result.statusCode()).isEqualTo(200);
+                assertThat(result.body()).isEqualTo(path.substring(4));
+              });
+      assertThat(send(request(path).POST(HttpRequest.BodyPublishers.noBody())).statusCode())
+          .isEqualTo(404);
+    }
+    assertThat(send(request("/api/providers/one/rooms/two/internal").GET()).statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
   void readyDiscoveryTimeoutReturnsTypedUnavailableAndHealthyRetrySucceeds() throws Exception {
     String path = "/api/providers/search?city=Slow";
     await()
@@ -182,7 +207,7 @@ class ReviewFeedbackRouteTest {
       var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       server.setExecutor(EXECUTOR);
       server.createContext(
-          "/providers/search",
+          "/providers/",
           exchange -> {
             try (exchange) {
               var headers = exchange.getRequestHeaders();

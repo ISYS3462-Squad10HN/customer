@@ -258,6 +258,10 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > "ci-images/$MODULE.tar.gz"
           sha256sum "ci-images/$MODULE.tar.gz" > "ci-images/$MODULE.sha256"
+      - name: Keep fixtures in Testing images only
+        env:
+          EXPECTED: ${{ inputs.testing_discovery_fixture && matrix.name == 'discovery-service' && 'present' || 'absent' }}
+        run: bash scripts/ci/check-fixture-boundary.sh "$EXPECTED" "roomscanner/$MODULE:ci-$GITHUB_SHA"
       - name: Block credentials before publishing the module image artifact
         run: bash scripts/ci/check-image-secrets.sh "ci-images/$MODULE.tar.gz"
       - name: Upload this module image
@@ -366,6 +370,9 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
           sha256sum ci-images/web.tar.gz > ci-images/web.sha256
+      - name: Keep fixtures out of the web image
+        if: needs.plan.outputs.web == 'true'
+        run: bash scripts/ci/check-fixture-boundary.sh absent "roomscanner/web:ci-$GITHUB_SHA"
       - name: Block credentials before publishing the web image artifact
         if: needs.plan.outputs.web == 'true'
         run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz

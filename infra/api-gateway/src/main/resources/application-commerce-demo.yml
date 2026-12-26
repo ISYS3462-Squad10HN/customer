@@ -21,6 +21,8 @@ spring:
             - RemoveRequestHeader=X-Customer-Id
           routes:
             - id: demo-catalogue
+              # Discovery does not register with Eureka in the demo, so its direct address must win.
+              order: -1
               uri: http://discovery-service:8082
               predicates:
                 - Path=/api/providers/search,/api/providers/*/rooms,/api/providers/*/rooms/*

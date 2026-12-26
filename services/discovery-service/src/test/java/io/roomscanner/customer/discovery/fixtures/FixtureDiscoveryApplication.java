@@ -26,15 +26,18 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
 
 /** Synthetic catalogue on the test classpath. Run it explicitly with spring-boot:test-run. */
 @TestConfiguration(proxyBeanMethods = false)
+@Import(FixtureProviderPortalConfiguration.class)
 public class FixtureDiscoveryApplication {
   public static final String NO_DATABASE =
       "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration";
@@ -98,10 +101,19 @@ public class FixtureDiscoveryApplication {
         .run(args);
   }
 
+  // With Kafka on, Discovery must reach the same data through its real adapter instead.
   @Bean
+  @ConditionalOnProperty(
+      name = "discovery.catalogue.enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   Catalogue fixtureCatalogue(
       @Value("${fixture.outage-market:}") String outageMarket,
       @Value("${fixture.retry-market:}") String retryMarket) {
+    return syntheticCatalogue(outageMarket, retryMarket);
+  }
+
+  static Catalogue syntheticCatalogue(String outageMarket, String retryMarket) {
     var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return query -> {
       var code = FixtureMarkets.resolve(query).code();
@@ -114,6 +126,10 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
+  @ConditionalOnProperty(
+      name = "discovery.catalogue.rooms",
+      havingValue = "false",
+      matchIfMissing = true)
   RouterFunction<ServerResponse> fixtureProviderRooms(
       @Value("${fixture.retry-market:}") String retryMarket,
       @Value("${fixture.outage-market:}") String outageMarket) {
@@ -135,23 +151,41 @@ public class FixtureDiscoveryApplication {
   }
 
   public static Page findExact(Query query) throws TimeoutException {
+    return find(query, Mode.EXACT);
+  }
+
+  /** The contract's older search without a match mode: one matching criterion is enough. */
+  static Page findAny(Query query) {
+    return find(query, Mode.ANY_CRITERION);
+  }
+
+  private enum Mode {
+    EXACT,
+    ANY_CRITERION
+  }
+
+  private static Page find(Query query, Mode mode) {
     var market = FixtureMarkets.resolve(query);
     var matching =
         withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
-            ? matchingProviders(query, market)
+            ? switch (mode) {
+              case EXACT -> matchingProviders(query, market);
+              case ANY_CRITERION -> providersWithAnyCriterion(query, market);
+            }
             : List.<Match>of();
 
-    // Fixture-only cursors identify the preceding page boundary under the same criteria.
+    // Fixture-only cursors identify the preceding page boundary under the same mode and criteria.
     int start = 0;
     if (query.cursor() != null) {
       for (int offset = query.limit(); offset < matching.size(); offset += query.limit()) {
-        if (query.cursor().equals(cursor(query, offset))) start = offset;
+        if (query.cursor().equals(cursor(mode, market, query, offset))) start = offset;
       }
       if (start == 0) throw new InvalidSelection(Reason.CURSOR);
     }
     int end = Math.min(start + query.limit(), matching.size());
     return new Page(
-        matching.subList(start, end), end < matching.size() ? cursor(query, end) : null);
+        matching.subList(start, end),
+        end < matching.size() ? cursor(mode, market, query, end) : null);
   }
 
   static List<Provider> providers(FixtureMarkets market, LocalDate arrival, LocalDate departure) {
@@ -310,9 +344,48 @@ public class FixtureDiscoveryApplication {
     return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
   }
 
+  private static List<Match> providersWithAnyCriterion(Query query, FixtureMarkets market) {
+    var stayOnly =
+        new Query(
+            query.city(),
+            query.country(),
+            query.cityCode(),
+            null,
+            Set.of(),
+            Set.of(),
+            Set.of(),
+            query.limit(),
+            query.stay(),
+            null);
+    return matchingProviders(stayOnly, market).stream()
+        .filter(match -> meetsAnyCriterion(query, match))
+        .toList();
+  }
+
+  private static boolean meetsAnyCriterion(Query query, Match match) {
+    String term = searchTerm(query);
+    boolean hasTerm = !term.isEmpty();
+    if (!hasTerm
+        && query.categories().isEmpty()
+        && query.roomTypes().isEmpty()
+        && query.amenities().isEmpty()) return true;
+    return query.categories().contains(match.category())
+        || query.roomTypes().stream().anyMatch(match.roomTypes()::contains)
+        || query.amenities().stream().anyMatch(match.amenities()::contains)
+        || (hasTerm && describes(match, term));
+  }
+
+  /** The contract only calls this term broad. Here any of its words may match any listed text. */
+  private static boolean describes(Match match, String term) {
+    var listed =
+        (match.name() + " " + match.category() + match.roomTypes() + match.amenities())
+            .toLowerCase(Locale.ROOT);
+    return Stream.of(term.split("\\s+")).anyMatch(listed::contains);
+  }
+
   private static List<Match> matchingProviders(Query query, FixtureMarkets market) {
     var matches = new java.util.ArrayList<Match>();
-    String term = query.providerName() == null ? "" : query.providerName().toLowerCase(Locale.ROOT);
+    String term = searchTerm(query);
     int requestedRooms = query.stay().rooms() == null ? 1 : query.stay().rooms();
     for (Provider provider : providers(market, query.stay().checkIn(), query.stay().checkOut())) {
       if (!query.categories().isEmpty() && !query.categories().contains(provider.category()))
@@ -353,13 +426,19 @@ public class FixtureDiscoveryApplication {
     return matches;
   }
 
-  private static String cursor(Query query, int offset) {
+  /** Matching and cursors share this, so equivalent spellings stay the same search. */
+  private static String searchTerm(Query query) {
+    return query.providerName() == null
+        ? ""
+        : query.providerName().strip().toLowerCase(Locale.ROOT);
+  }
+
+  private static String cursor(Mode mode, FixtureMarkets market, Query query, int offset) {
     var scope =
         List.of(
-            query.city(),
-            query.country(),
-            String.valueOf(query.cityCode()),
-            String.valueOf(query.providerName()),
+            mode,
+            market.code(),
+            searchTerm(query),
             query.categories().stream().sorted().toList(),
             query.roomTypes().stream().sorted().toList(),
             query.amenities().stream().sorted().toList(),
