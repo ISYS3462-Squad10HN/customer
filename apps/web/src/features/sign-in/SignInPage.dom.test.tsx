@@ -45,7 +45,17 @@ test('CP-LOGIN-S01: signs in with a phone number after switching the method', as
     page.form.querySelector<HTMLInputElement>('input[value="phone"]')!.click();
   });
   expect(page.field('email')).toBeNull();
-  page.field('phone.dialCode').value = '+84';
+  // The country list, with the flag of the chosen country beside it.
+  const code = page.form.querySelector<HTMLSelectElement>(
+    'select[name="phone.dialCode"]',
+  )!;
+  act(() => {
+    code.value = '+84';
+    code.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(page.form.querySelector('.dial-code > img')?.getAttribute('src')).toBe(
+    '/flags/vn.svg',
+  );
   page.field('phone.number').value = '900 000 001';
   page.field('password').value = 'Synthetic1!';
   await page.submit();

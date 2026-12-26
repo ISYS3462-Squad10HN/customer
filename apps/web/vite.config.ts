@@ -1,4 +1,4 @@
-import { webBuild } from './src/app/webBuild';
+import { webBuild } from './src/app/webBuild.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
