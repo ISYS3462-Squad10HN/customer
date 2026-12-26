@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -22,7 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 
 /**
- * Connects {@link FixtureBookings} to Kafka on one thread.
+ * Connects a {@link FixtureBookingPartner} to Kafka on one thread.
  *
  * <p>A deployment restarts this stand-in, so it first reads every request the topics still hold.
  * Only then does it answer. It uses no consumer group, because it always starts from the beginning.
@@ -35,6 +34,7 @@ final class FixtureBookingLink implements SmartLifecycle {
 
   private record LateReply(Instant at, ProducerRecord<String, byte[]> message) {}
 
+  private final Supplier<FixtureBookingPartner> partners;
   private final Supplier<Consumer<String, byte[]>> consumers;
   private final Producer<String, byte[]> producer;
   private final Clock clock;
@@ -42,10 +42,12 @@ final class FixtureBookingLink implements SmartLifecycle {
   private volatile Thread worker;
 
   FixtureBookingLink(
+      Supplier<FixtureBookingPartner> partners,
       Supplier<Consumer<String, byte[]>> consumers,
       Producer<String, byte[]> producer,
       Clock clock,
       Duration retryDelay) {
+    this.partners = partners;
     this.consumers = consumers;
     this.producer = producer;
     this.clock = clock;
@@ -88,28 +90,28 @@ final class FixtureBookingLink implements SmartLifecycle {
   }
 
   private void serve(Consumer<String, byte[]> consumer) {
-    var partitions = FixtureBookings.REQUEST_TOPICS.stream().flatMap(t -> partitions(consumer, t));
+    var bookings = partners.get();
+    var partitions = Stream.of(bookings.requestTopics()).flatMap(t -> partitions(consumer, t));
     consumer.assign(partitions.toList());
     consumer.seekToBeginning(consumer.assignment());
-    var bookings = new FixtureBookings();
     var ends = consumer.endOffsets(consumer.assignment(), LOOKUP_LIMIT);
     while (ends.entrySet().stream()
         .anyMatch(end -> consumer.position(end.getKey()) < end.getValue())) {
       consumer.poll(POLL).forEach(bookings::remember);
       if (Thread.currentThread().isInterrupted()) return;
     }
-    FixtureBookings.REPLY_TOPICS.forEach(producer::partitionsFor);
-    LOG.info("The booking stand-in is ready");
+    bookings.replyTopics().forEach(producer::partitionsFor);
+    LOG.info("The booking stand-in is ready to answer on {}", bookings.replyTopics());
     var lateReplies = new ArrayList<LateReply>();
     while (!Thread.currentThread().isInterrupted()) {
       // Taken before reading, so a slow send cannot announce a decision ahead of a cancellation.
       var readUpTo = clock.instant();
       inTimeOrder(consumer)
-          .map(bookings::answer)
-          .filter(Objects::nonNull)
           .forEach(
-              reply -> {
-                for (var delay : bookings.sendAfter(reply)) {
+              request -> {
+                var reply = bookings.answer(request);
+                if (reply == null) return;
+                for (var delay : bookings.sendAfter(request)) {
                   if (delay.isZero()) send(reply);
                   else lateReplies.add(new LateReply(clock.instant().plus(delay), reply));
                 }

@@ -17,3 +17,5 @@ services:
       # Partner cities such as Hanoi. Needs its own login from data/provider-fixture.sh.
       DISCOVERY_CATALOGUE_PMS: "${DISCOVERY_CATALOGUE_PMS:-false}"
       FIXTURE_PMS_KAFKA_PASSWORD: "${FIXTURE_PMS_KAFKA_PASSWORD:-}"
+      # Turn on together with COMMERCE_PMS_KAFKA_ENABLED. Needs DISCOVERY_CATALOGUE_PMS too.
+      FIXTURE_PMS_BOOKINGS: "${FIXTURE_PMS_BOOKINGS:-false}"

@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -102,18 +103,28 @@ class FixtureProviderPortalConfiguration {
   @ConditionalOnProperty(name = "fixture.bookings", havingValue = "true")
   FixtureBookingLink fixtureBookings(
       KafkaProperties properties, @Value("${fixture.provider-kafka-password:}") String password) {
+    return bookingLink(FixtureBookings::new, properties, USER, password);
+  }
+
+  /** Lets a stand-in keep bookings with its own broker login. */
+  static FixtureBookingLink bookingLink(
+      Supplier<FixtureBookingPartner> partners,
+      KafkaProperties properties,
+      String user,
+      String password) {
     var consumer =
-        withOwnLogin(KafkaConfigBuilder.of(properties).consumer().build(), USER, password);
+        withOwnLogin(KafkaConfigBuilder.of(properties).consumer().build(), user, password);
     consumer.remove(ConsumerConfig.GROUP_ID_CONFIG);
     consumer.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
     consumer.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
     // Old messages may expire while they are being read again.
     consumer.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
     var producer =
-        withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), USER, password);
+        withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), user, password);
     // A missing topic is reported after ten seconds instead of a minute.
     producer.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 10_000);
     return new FixtureBookingLink(
+        partners,
         () -> new KafkaConsumer<>(consumer, new StringDeserializer(), new ByteArrayDeserializer()),
         new KafkaProducer<>(producer, new StringSerializer(), new ByteArraySerializer()),
         Clock.systemUTC(),

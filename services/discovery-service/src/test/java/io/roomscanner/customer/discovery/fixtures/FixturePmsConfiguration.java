@@ -11,6 +11,8 @@ import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 @TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "discovery.catalogue.pms", havingValue = "true")
 class FixturePmsConfiguration {
+  private static final String USER = "pms-fixture";
+
   @Bean
   FixturePms fixturePms() {
     return new FixturePms();
@@ -22,6 +24,15 @@ class FixturePmsConfiguration {
       KafkaProperties properties,
       @Value("${fixture.pms-kafka-password:}") String password) {
     return FixtureProviderPortalConfiguration.listen(
-        pms, properties, "pms-fixture", password, "roomscanner.pms.fixture");
+        pms, properties, USER, password, "roomscanner.pms.fixture");
+  }
+
+  /** Off by default: Commerce uses these topics only once its own PMS link is switched on. */
+  @Bean
+  @ConditionalOnProperty(name = "fixture.pms-bookings", havingValue = "true")
+  FixtureBookingLink fixturePmsBookings(
+      KafkaProperties properties, @Value("${fixture.pms-kafka-password:}") String password) {
+    return FixtureProviderPortalConfiguration.bookingLink(
+        FixturePmsBookings::new, properties, USER, password);
   }
 }
