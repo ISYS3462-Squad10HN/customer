@@ -336,6 +336,7 @@ def save_image(stream, manifest, record, path):
     need(content.get("layers"), "the manifest has no layers")
     parts = {part["digest"]: part["size"] for part in (content["config"], *content["layers"])}
     need(all(DIGEST.fullmatch(digest) and type(size) is int and size > 0 for digest, size in parts.items())
+         and content["config"]["size"] <= MAX_TEXT
          and sum(parts.values()) <= MAX_IMAGE, "the manifest lists unusable parts")
     need(shutil.disk_usage(path.parent).free > sum(parts.values()) * (UNPACKED_RATIO + 1) + SPARE_BYTES,
          "not enough free disk space")
@@ -350,11 +351,24 @@ def save_image(stream, manifest, record, path):
         for name, text in (("oci-layout", b'{"imageLayoutVersion": "1.0.0"}'),
                            ("index.json", json.dumps(index).encode()), (blob_name(record["digest"]), manifest)):
             add(name, len(text), HashedPart(BytesIO(text)))
+        config = stream.read(parts.pop(content["config"]["digest"]))
+        need(digest_of(config) == content["config"]["digest"], "the image config does not match the attested manifest")
+        check_image_config(json.loads(config).get("config") or {}, record)
+        add(blob_name(content["config"]["digest"]), len(config), BytesIO(config))
         for digest, size in parts.items():
             part = HashedPart(stream)
             add(blob_name(digest), size, part)
             need("sha256:" + part.hash.hexdigest() == digest, "an image layer does not match the attested manifest")
     return path
+
+
+def check_image_config(config, record):
+    """Used on the received config before Docker sees the image, and again on what Docker imported."""
+    labels = config.get("Labels") or {}
+    command = " ".join((config.get("Entrypoint") or []) + (config.get("Cmd") or []))
+    need("io.roomscanner.fixture" not in labels and "fixture" not in command.lower(), "image carries test data")
+    need(labels.get("org.opencontainers.image.revision") == record["commit"]
+         and labels.get("org.opencontainers.image.source") == SOURCE, "image was built from another commit")
 
 
 def blob_name(digest):
@@ -533,13 +547,7 @@ class Docker:
 
     def load(self, archive, record):
         run("docker", "image", "load", "--input", archive, timeout=600)
-        config = self.inspect("image", reference(record))["Config"]
-        labels = config["Labels"] or {}
-        command = " ".join((config.get("Entrypoint") or []) + (config.get("Cmd") or []))
-        need("io.roomscanner.fixture" not in labels and "fixture" not in command.lower(),
-             "image carries test data")
-        need(labels.get("org.opencontainers.image.revision") == record["commit"]
-             and labels.get("org.opencontainers.image.source") == SOURCE, "image was built from another commit")
+        check_image_config(self.inspect("image", reference(record))["Config"], record)
 
     def runs(self, component, record):
         return self.uses(component, record) and self.container(component)["State"]["Running"]

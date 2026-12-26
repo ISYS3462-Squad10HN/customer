@@ -69,7 +69,14 @@ def registry_manifest(*blobs):
                        "config": config, "layers": layers}).encode()
 
 
-BLOBS = (b"config", b"layer one", b"layer two")
+def image_config(commit=COMMIT, **settings):
+    labels = {"org.opencontainers.image.revision": commit, "org.opencontainers.image.source": apply.SOURCE}
+    settings["Labels"] = labels | settings.get("Labels", {})
+    return json.dumps({"config": settings}).encode()
+
+
+CONFIG = image_config()
+BLOBS = (CONFIG, b"layer one", b"layer two")
 IMAGE = registry_manifest(*BLOBS)
 
 
@@ -302,9 +309,9 @@ class ProductionApply(unittest.TestCase):
         self.assertEqual({"blobs/sha256/" + sha(blob)[7:]: blob for blob in (IMAGE, *BLOBS)}, layout)
 
     def test_layer_used_twice_is_sent_once(self):
-        image = registry_manifest(b"config", b"layer", b"layer")
+        image = registry_manifest(CONFIG, b"layer", b"layer")
         self.provenance.attested.append((sha(image), COMMIT, "v0.0.3"))
-        self.deploy(request=self.request(digest=sha(image)), image=image, blobs=(b"config", b"layer"))
+        self.deploy(request=self.request(digest=sha(image)), image=image, blobs=(CONFIG, b"layer"))
         self.assertEqual("v0.0.3", self.version())
 
     def test_evidence_is_kept_for_a_later_rollback(self):
@@ -328,11 +335,36 @@ class ProductionApply(unittest.TestCase):
                 self.assert_refused_untouched(self.upload(self.request(**change)), "no valid attestation")
 
     def test_manifest_that_is_not_the_attested_digest_is_refused(self):
-        self.assert_refused_untouched(self.upload(image=registry_manifest(b"config", b"evil")), "digest")
+        self.assert_refused_untouched(self.upload(image=registry_manifest(CONFIG, b"evil")), "digest")
 
     def test_changed_layer_is_refused_before_the_image_loads(self):
-        self.assert_refused_untouched(self.upload(blobs=(b"config", b"layer one", b"layer EVIL")), "layer")
+        self.assert_refused_untouched(self.upload(blobs=(CONFIG, b"layer one", b"layer EVIL")), "layer")
         self.assertEqual([], self.docker.loaded)
+
+    def test_image_with_test_data_or_another_source_never_reaches_docker(self):
+        fixture = ["java", "-cp", "fixtures:classes:libs/*",
+                   "io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication"]
+        for config, reason in ((image_config(Labels={"io.roomscanner.fixture": "true"}), "test data"),
+                               (image_config(Entrypoint=fixture), "test data"),
+                               (image_config(Cmd=fixture), "test data"),
+                               (image_config(commit=OLD_COMMIT), "another commit"),
+                               (image_config(Labels={"org.opencontainers.image.source": "https://other"}),
+                                "another commit"),
+                               (b'{"config": null}', "another commit")):
+            with self.subTest(config=config):
+                blobs = (config, b"layer one", b"layer two")
+                image = registry_manifest(*blobs)
+                self.provenance.attested.append((sha(image), COMMIT, "v0.0.3"))
+                self.assert_refused_untouched(
+                    self.upload(self.request(digest=sha(image)), image=image, blobs=blobs), reason)
+                self.assertEqual([], self.docker.loaded)
+                self.assertFalse((self.state / "pending.json").exists())
+
+    def test_oversized_image_config_is_refused(self):
+        whole = json.loads(IMAGE)
+        image = json.dumps({**whole, "config": {**whole["config"], "size": apply.MAX_TEXT + 1}}).encode()
+        self.provenance.attested.append((sha(image), COMMIT, "v0.0.3"))
+        self.assert_refused_untouched(self.upload(self.request(digest=sha(image)), image=image), "unusable parts")
 
     def test_manifest_with_unusable_contents_is_refused(self):
         whole = json.loads(IMAGE)

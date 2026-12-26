@@ -59,7 +59,7 @@ These negative cases must stay refused in any later change. [ADR-004](ADR-004-au
 - A pre-release with a higher number than the latest stable release. The selection tests in the same file cover this today.
 - A canary digest given to a production guest with a stable tag name.
 - A canary that passed its scan but was never approved.
-- An image built from a test fixture, even if Testing accepted it. The release build refuses to make one, and the ADR-004 server script refuses to load one ([`test_image_with_test_data_is_never_released`](../../scripts/deploy/production/test_apply.py)).
+- An image built from a test fixture, even if Testing accepted it. The release build refuses to make one, and the ADR-004 server script refuses one before Docker imports it ([`test_image_with_test_data_or_another_source_never_reaches_docker`](../../scripts/deploy/production/test_apply.py)).
 - A rebuilt image from the commit that Testing accepted, because its digest is different.
 - A digest with no signed Testing acceptance, or with an acceptance that has expired or names another digest.
 
