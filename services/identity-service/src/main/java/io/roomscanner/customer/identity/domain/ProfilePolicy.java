@@ -27,7 +27,7 @@ public final class ProfilePolicy {
       Phone phone, String countryOfResidence, LocalDate birthday, String passportNumber) {
     @Override
     public String toString() {
-      return "Details[country=" + countryOfResidence + "]";
+      return "Details[hidden]";
     }
   }
 

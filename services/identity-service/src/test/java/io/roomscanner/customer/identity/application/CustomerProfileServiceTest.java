@@ -31,6 +31,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -63,7 +64,8 @@ class CustomerProfileServiceTest {
     UPDATE,
     UPDATE_LOST,
     FINISH,
-    SETTLE
+    SETTLE,
+    RETRY
   }
 
   H2Stores stores;
@@ -74,6 +76,8 @@ class CustomerProfileServiceTest {
   CustomerProfileService profiles;
   List<String> activationTokens;
   Set<Step> failing;
+  Set<UUID> failingCustomers;
+  Duration settleTakes;
   ShardId shardDown;
   Runnable beforeUpdate;
   UUID customer;
@@ -84,6 +88,8 @@ class CustomerProfileServiceTest {
     clock = new MutableClock(START);
     routes = new MapRouteCache();
     failing = EnumSet.noneOf(Step.class);
+    failingCustomers = new HashSet<>();
+    settleTakes = Duration.ZERO;
     shardDown = null;
     beforeUpdate = null;
     activationTokens = new ArrayList<>();
@@ -139,14 +145,20 @@ class CustomerProfileServiceTest {
     }
 
     @Override
-    public void finish(UUID customerId, UUID changeId, String phoneKey) {
+    public boolean finish(UUID customerId, UUID changeId, String phoneKey) {
       failAt(Step.FINISH);
-      stores.phoneClaims.finish(customerId, changeId, phoneKey);
+      return stores.phoneClaims.finish(customerId, changeId, phoneKey);
     }
 
     @Override
     public List<OpenChange> unfinished(ShardId shard, Instant startedBy, int limit) {
       return stores.phoneClaims.unfinished(shard, startedBy, limit);
+    }
+
+    @Override
+    public boolean retry(OpenChange change, Instant now) {
+      failAt(Step.RETRY);
+      return stores.phoneClaims.retry(change, now);
     }
   }
 
@@ -179,8 +191,12 @@ class CustomerProfileServiceTest {
 
     @Override
     public Optional<Phone> settle(UUID customerId) {
+      clock.advance(settleTakes);
       check();
       failAt(Step.SETTLE);
+      if (failingCustomers.contains(customerId)) {
+        throw new IllegalStateException("synthetic failure for " + customerId + " " + NEW.key());
+      }
       return store.settle(customerId);
     }
 
@@ -543,23 +559,18 @@ class CustomerProfileServiceTest {
 
   @Test
   void cleanupAndRecoveryLogOnlyTheOperationAndExceptionType() {
-    var output = new ByteArrayOutputStream();
-    var logger = Logger.getLogger(CustomerProfileService.class.getName());
-    var handler = new StreamHandler(output, new SimpleFormatter());
-    logger.addHandler(handler);
-    try {
-      failing.add(Step.FINISH);
-      assertThat(profiles.edit(customer, phone(NEW)).details().phone()).isEqualTo(NEW);
-      clock.advance(SETTLE_AFTER);
-      assertThat(profiles.settleUnfinished(50)).isZero();
-    } finally {
-      logger.removeHandler(handler);
-      handler.close();
-    }
-    assertThat(output.toString(StandardCharsets.UTF_8))
+    String log =
+        logged(
+            () -> {
+              failing.add(Step.FINISH);
+              assertThat(profiles.edit(customer, phone(NEW)).details().phone()).isEqualTo(NEW);
+              clock.advance(SETTLE_AFTER);
+              assertThat(profiles.settleUnfinished(50)).isZero();
+            });
+    assertThat(log)
         .contains(
             "Phone change cleanup failed: IllegalStateException",
-            "Phone change recovery failed: IllegalStateException")
+            "Phone change recovery failed 1 times in shard A: IllegalStateException")
         .doesNotContain(
             NEW.number(),
             "P1234567",
@@ -660,6 +671,162 @@ class CustomerProfileServiceTest {
     shardDown = null;
     assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
     assertThat(numbers(customer)).containsExactly(OLD.key());
+  }
+
+  /** One change that always fails neither stops the next one nor blocks it on later passes. */
+  @Test
+  void aChangeThatKeepsFailingDoesNotHoldUpTheOthersInItsShard() {
+    UUID other = register("b@example.com", new Phone("+81", "311111111"), "JP", null);
+    halfway(customer, "+81911");
+    clock.advance(Duration.ofSeconds(1));
+    halfway(other, "+81922");
+    clock.advance(SETTLE_AFTER);
+    failingCustomers.add(customer);
+
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
+    assertThat(numbers(other)).containsExactly("+81311111111");
+    assertThat(numbers(customer)).containsExactlyInAnyOrder(OLD.key(), "+81911");
+    for (int pass = 0; pass < 3; pass++) {
+      clock.advance(Duration.ofMinutes(1));
+      assertThat(profiles.settleUnfinished(50)).isZero();
+    }
+    assertThat(openChanges()).isOne();
+
+    failingCustomers.clear();
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
+    assertThat(numbers(customer)).containsExactly(OLD.key());
+    assertThat(openChanges()).isZero();
+  }
+
+  @Test
+  void failuresThatFillTheBatchGoBehindTheChangesNotYetTried() {
+    List<UUID> broken = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      UUID id =
+          register("broken" + i + "@example.com", new Phone("+81", "32000000" + i), "JP", null);
+      halfway(id, "+8193" + i);
+      clock.advance(Duration.ofSeconds(1));
+      broken.add(id);
+    }
+    halfway(customer, "+81911");
+    clock.advance(SETTLE_AFTER);
+    failingCustomers.addAll(broken);
+
+    // The batch holds two, so the four broken ones fill the first two passes.
+    int settled = 0;
+    for (int pass = 0; pass < 3; pass++) {
+      settled += profiles.settleUnfinished(2);
+      clock.advance(Duration.ofMinutes(1));
+    }
+    assertThat(settled).isEqualTo(1);
+    assertThat(numbers(customer)).containsExactly(OLD.key());
+
+    // One that arrives later waits its turn too, and the broken ones finish once they can.
+    halfway(customer, "+81912");
+    failingCustomers.removeAll(broken.subList(0, 3));
+    clock.advance(SETTLE_AFTER);
+    for (int pass = 0; pass < 3; pass++) {
+      settled += profiles.settleUnfinished(2);
+      clock.advance(Duration.ofMinutes(1));
+    }
+    assertThat(settled).isEqualTo(5);
+    assertThat(openChanges()).isOne();
+    failingCustomers.clear();
+    assertThat(profiles.settleUnfinished(2)).isEqualTo(1);
+    assertThat(openChanges()).isZero();
+  }
+
+  /** During an outage every change waits for a timeout, and the other shard waits behind it. */
+  @Test
+  void aSlowShardLeavesTimeForTheOther() {
+    for (int i = 0; i < 9; i++) {
+      UUID id = register("slow" + i + "@example.com", new Phone("+81", "33000000" + i), "JP", null);
+      halfway(id, "+8194" + i);
+    }
+    clock.advance(SETTLE_AFTER);
+    settleTakes = Duration.ofSeconds(6);
+    shardDown = ShardId.A;
+    Instant start = clock.instant();
+
+    assertThat(profiles.settleUnfinished(50)).isZero();
+
+    assertThat(Duration.between(start, clock.instant())).isEqualTo(Duration.ofSeconds(24));
+    settleTakes = Duration.ZERO;
+    shardDown = null;
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(9);
+    assertThat(openChanges()).isZero();
+  }
+
+  /** Without the account nothing says which number is right, so nothing is released or counted. */
+  @Test
+  void aChangeWhoseAccountIsMissingStaysOpenAndIsReported() {
+    halfway(customer, NEW.key());
+    var shard = stores.shardSql(ShardId.A);
+    shard.sql("SET REFERENTIAL_INTEGRITY FALSE").update();
+    shard.sql("DELETE FROM customer_account").update();
+    clock.advance(SETTLE_AFTER);
+
+    String log = logged(() -> assertThat(profiles.settleUnfinished(50)).isZero());
+
+    assertThat(log)
+        .contains("Phone changes left open in shard A because it has no such account: 1")
+        .doesNotContain(customer.toString(), NEW.number());
+    assertThat(openChanges()).isOne();
+    assertThat(numbers(customer)).containsExactlyInAnyOrder(OLD.key(), NEW.key());
+  }
+
+  @Test
+  void aChangeReplacedDuringRecoveryIsNotCounted() {
+    UUID newer = UUID.randomUUID();
+    halfway(customer, NEW.key());
+    var old = stores.phoneClaims.unfinished(ShardId.A, clock.instant(), 50).getFirst();
+    clock.advance(SETTLE_AFTER);
+    stores.phoneClaims.claim(customer, "+81999", newer, clock.instant());
+
+    assertThat(stores.phoneClaims.retry(old, clock.instant())).isFalse();
+    assertThat(stores.phoneClaims.finish(customer, old.changeId(), OLD.key())).isFalse();
+    assertThat(profiles.settleUnfinished(50)).isZero();
+
+    assertThat(openChanges()).isOne();
+    assertThat(numbers(customer)).hasSize(3);
+    clock.advance(SETTLE_AFTER);
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
+    assertThat(numbers(customer)).containsExactly(OLD.key());
+  }
+
+  /** The rollback of README.md: the profile is off, and the count still has to reach zero. */
+  @Test
+  void rollbackDrainsEveryOpenChangeToZero() {
+    for (int i = 0; i < 60; i++) {
+      boolean japan = i % 2 == 0;
+      var phone = new Phone(japan ? "+81" : "+82", "3400000" + (10 + i));
+      UUID id = register("drain" + i + "@example.com", phone, japan ? "JP" : "KR", null);
+      halfway(id, "+8195" + i);
+    }
+    assertThat(openChanges()).isEqualTo(60);
+
+    CustomerProfileConfigurationTest.restartWithProfileOff(stores);
+
+    assertThat(openChanges()).isZero();
+  }
+
+  /** A claim whose request never got further. */
+  private void halfway(UUID id, String phoneKey) {
+    assertThat(stores.phoneClaims.claim(id, phoneKey, UUID.randomUUID(), clock.instant())).isTrue();
+  }
+
+  private static String logged(Runnable work) {
+    var output = new ByteArrayOutputStream();
+    var logger = Logger.getLogger(CustomerProfileService.class.getName());
+    var handler = new StreamHandler(output, new SimpleFormatter());
+    logger.addHandler(handler);
+    try {
+      work.run();
+    } finally {
+      logger.removeHandler(handler);
+      handler.close();
+    }
+    return output.toString(StandardCharsets.UTF_8);
   }
 
   private static StoredProfile with(StoredProfile stored, Phone phone) {

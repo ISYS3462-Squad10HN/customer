@@ -69,26 +69,33 @@ public final class JdbcPhoneClaims implements PhoneClaims {
   }
 
   @Override
-  public void finish(UUID customerId, UUID changeId, String phoneKey) {
-    transactions.executeWithoutResult(
-        status -> {
-          takeTurn(customerId);
-          int latest =
-              sql.sql("DELETE FROM phone_change WHERE customer_id = :id AND change_id = :change")
-                  .param("id", customerId)
-                  .param("change", changeId)
-                  .update();
-          if (latest == 1) {
-            sql.sql(
-                    """
-                    DELETE FROM login_identifier WHERE customer_id = :id
-                        AND identifier_type = 'PHONE' AND normalized_value <> :phone
-                    """)
-                .param("id", customerId)
-                .param("phone", phoneKey)
-                .update();
-          }
-        });
+  public boolean finish(UUID customerId, UUID changeId, String phoneKey) {
+    return Boolean.TRUE.equals(
+        transactions.execute(
+            status -> {
+              takeTurn(customerId);
+              boolean latest =
+                  sql.sql(
+                              """
+                              DELETE FROM phone_change
+                              WHERE customer_id = :id AND change_id = :change
+                              """)
+                          .param("id", customerId)
+                          .param("change", changeId)
+                          .update()
+                      == 1;
+              if (latest) {
+                sql.sql(
+                        """
+                        DELETE FROM login_identifier WHERE customer_id = :id
+                            AND identifier_type = 'PHONE' AND normalized_value <> :phone
+                        """)
+                    .param("id", customerId)
+                    .param("phone", phoneKey)
+                    .update();
+              }
+              return latest;
+            }));
   }
 
   @Override
@@ -98,7 +105,7 @@ public final class JdbcPhoneClaims implements PhoneClaims {
             SELECT c.customer_id, c.change_id FROM phone_change c
             JOIN account_route r ON r.customer_id = c.customer_id
             WHERE r.shard_id = :shard AND c.started_at <= :startedBy
-            ORDER BY c.started_at LIMIT :limit
+            ORDER BY COALESCE(c.tried_at, c.started_at), c.started_at LIMIT :limit
             """)
         .param("shard", shard.name())
         .param("startedBy", utc(startedBy), Types.TIMESTAMP_WITH_TIMEZONE)
@@ -109,6 +116,20 @@ public final class JdbcPhoneClaims implements PhoneClaims {
                     row.getObject("customer_id", UUID.class),
                     row.getObject("change_id", UUID.class)))
         .list();
+  }
+
+  @Override
+  public boolean retry(OpenChange change, Instant now) {
+    return sql.sql(
+                """
+                UPDATE phone_change SET tried_at = :now
+                WHERE customer_id = :id AND change_id = :change
+                """)
+            .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+            .param("id", change.customerId())
+            .param("change", change.changeId())
+            .update()
+        == 1;
   }
 
   /** Changes of one customer take turns on the route row. */

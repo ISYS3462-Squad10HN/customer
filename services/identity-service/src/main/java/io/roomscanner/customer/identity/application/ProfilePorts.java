@@ -18,7 +18,7 @@ public final class ProfilePorts {
   public record Profile(UUID customerId, String email, String authMethod, Details details) {
     @Override
     public String toString() {
-      return "Profile[customerId=" + customerId + "]";
+      return "Profile[hidden]";
     }
   }
 
@@ -59,7 +59,7 @@ public final class ProfilePorts {
       int version) {
     @Override
     public String toString() {
-      return "StoredProfile[customerId=" + customerId + ", version=" + version + "]";
+      return "StoredProfile[hidden]";
     }
   }
 
@@ -87,7 +87,12 @@ public final class ProfilePorts {
   }
 
   /** A change of phone number that was started and not finished. */
-  public record OpenChange(UUID customerId, UUID changeId) {}
+  public record OpenChange(UUID customerId, UUID changeId) {
+    @Override
+    public String toString() {
+      return "OpenChange[hidden]";
+    }
+  }
 
   /**
    * Phone numbers in the directory while an account changes its own. A number is only ever dropped
@@ -103,10 +108,24 @@ public final class ProfilePorts {
      */
     boolean claim(UUID customerId, String phoneKey, UUID changeId, Instant now);
 
-    /** Keeps only the given number. Does nothing if this is no longer the latest change. */
-    void finish(UUID customerId, UUID changeId, String phoneKey);
+    /**
+     * Keeps only the given number and closes the change.
+     *
+     * @return false if this is no longer the latest change; nothing changes
+     */
+    boolean finish(UUID customerId, UUID changeId, String phoneKey);
 
-    /** Changes for accounts in one shard that started at or before the given time. */
+    /**
+     * Changes for accounts in one shard that started at or before the given time. The one that has
+     * waited longest since it started, or since it was last tried, comes first.
+     */
     List<OpenChange> unfinished(ShardId shard, Instant startedBy, int limit);
+
+    /**
+     * Records that recovery is about to settle this change, which puts it behind the others.
+     *
+     * @return false if it is no longer the latest change
+     */
+    boolean retry(OpenChange change, Instant now);
   }
 }

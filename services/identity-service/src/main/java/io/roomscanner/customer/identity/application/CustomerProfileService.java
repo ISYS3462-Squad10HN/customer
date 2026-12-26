@@ -18,10 +18,13 @@ import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -45,6 +48,9 @@ public final class CustomerProfileService implements Profiles {
   private static final ZoneOffset LATEST_ZONE = ZoneOffset.ofHours(14);
   // Edits of one account at the same moment are rare; each round lets at least one of them through.
   private static final int ATTEMPTS = 5;
+  // While a store is down every change waits for a timeout. Recovery shares its thread with the
+  // mail retry and with the other shard, so it takes up no new change after this.
+  private static final Duration RECOVERY_TIME = Duration.ofSeconds(20);
 
   private final AccountLocator directory;
   private final PhoneClaims phones;
@@ -123,31 +129,82 @@ public final class CustomerProfileService implements Profiles {
 
   /**
    * Finishes phone changes that stopped halfway, so that a number nobody uses can be registered
-   * again. Returns how many were settled.
+   * again. A change that fails is tried again next time, after the ones that have waited longer.
+   *
+   * @return how many were closed
    */
   public int settleUnfinished(int limitPerShard) {
     int settled = 0;
     for (ShardId shard : ShardId.values()) {
-      try {
-        var startedBy = clock.instant().minus(settleAfter);
-        for (OpenChange change : phones.unfinished(shard, startedBy, limitPerShard)) {
-          settle(shard, change);
-          settled++;
-        }
-      } catch (RuntimeException ex) {
-        // One unavailable shard must not stop the other.
-        LOG.log(Level.WARNING, "Phone change recovery failed: {0}", ex.getClass().getSimpleName());
-      }
+      settled += settleUnfinished(shard, limitPerShard);
     }
     return settled;
   }
 
+  private int settleUnfinished(ShardId shard, int limit) {
+    int settled = 0;
+    int withoutAccount = 0;
+    int failed = 0;
+    // Only the types: a database message could contain a phone number.
+    Set<String> causes = new TreeSet<>();
+    Instant start = clock.instant();
+    try {
+      for (OpenChange change : phones.unfinished(shard, start.minus(settleAfter), limit)) {
+        Instant now = clock.instant();
+        if (now.isAfter(start.plus(RECOVERY_TIME))) {
+          break;
+        }
+        try {
+          // Moves it to the back first, so a change that always fails cannot hold up the others.
+          if (!phones.retry(change, now)) {
+            continue;
+          }
+          switch (settle(shard, change)) {
+            case SETTLED -> settled++;
+            case NO_ACCOUNT -> withoutAccount++;
+            case REPLACED -> {}
+          }
+        } catch (RuntimeException ex) {
+          failed++;
+          causes.add(ex.getClass().getSimpleName());
+        }
+      }
+    } catch (RuntimeException ex) {
+      failed++;
+      causes.add(ex.getClass().getSimpleName());
+    }
+    if (failed > 0) {
+      LOG.log(
+          Level.WARNING,
+          "Phone change recovery failed {0} times in shard {1}: {2}",
+          new Object[] {failed, shard, String.join(", ", causes)});
+    }
+    if (withoutAccount > 0) {
+      LOG.log(
+          Level.WARNING,
+          "Phone changes left open in shard {0} because it has no such account: {1}",
+          new Object[] {shard, withoutAccount});
+    }
+    return settled;
+  }
+
+  private enum Outcome {
+    SETTLED,
+    /** A newer change took over, and is settled on its own. */
+    REPLACED,
+    /** Nothing says which number is right, so both stay claimed until somebody finds out. */
+    NO_ACCOUNT
+  }
+
   /** The shard decides which number the account has. Its answer also ends updates still running. */
-  private void settle(ShardId shard, OpenChange change) {
-    shards
-        .shard(shard)
-        .settle(change.customerId())
-        .ifPresent(kept -> phones.finish(change.customerId(), change.changeId(), kept.key()));
+  private Outcome settle(ShardId shard, OpenChange change) {
+    var kept = shards.shard(shard).settle(change.customerId());
+    if (kept.isEmpty()) {
+      return Outcome.NO_ACCOUNT;
+    }
+    return phones.finish(change.customerId(), change.changeId(), kept.get().key())
+        ? Outcome.SETTLED
+        : Outcome.REPLACED;
   }
 
   private static void requireSameShard(ShardId shard, Details current, Details next) {

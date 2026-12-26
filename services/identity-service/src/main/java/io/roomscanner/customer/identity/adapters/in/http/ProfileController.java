@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.adapters.in.http;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController.ApiError;
 import io.roomscanner.customer.identity.application.ProfileFailure;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
@@ -64,9 +65,9 @@ public final class ProfileController {
   @PatchMapping(consumes = "application/merge-patch+json")
   public ResponseEntity<ProfileResult> edit(
       @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-      @RequestBody JsonNode body) {
+      @RequestBody ProfilePatch patch) {
     UUID customerId = customer(authorization);
-    return result(profiles.edit(customerId, edit(body)));
+    return result(profiles.edit(customerId, edit(patch.fields())));
   }
 
   private UUID customer(String authorization) {
@@ -204,7 +205,26 @@ public final class ProfileController {
     return answer;
   }
 
-  public record PhoneResult(String dialCode, String number) {}
+  /**
+   * The body as it was sent. At DEBUG and TRACE, Spring logs the argument and the answer of a
+   * request with {@code toString}, so none of these three records shows its values there.
+   */
+  public record ProfilePatch(JsonNode fields) {
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    public ProfilePatch {}
+
+    @Override
+    public String toString() {
+      return "ProfilePatch[hidden]";
+    }
+  }
+
+  public record PhoneResult(String dialCode, String number) {
+    @Override
+    public String toString() {
+      return "PhoneResult[hidden]";
+    }
+  }
 
   public record ProfileResult(
       UUID customerId,
@@ -213,5 +233,10 @@ public final class ProfileController {
       String countryOfResidence,
       String birthday,
       String passportNumber,
-      String authMethod) {}
+      String authMethod) {
+    @Override
+    public String toString() {
+      return "ProfileResult[hidden]";
+    }
+  }
 }
