@@ -165,7 +165,13 @@
     gap: var(--rs-space-2);
     min-block-size: 2.5rem;
     padding-inline: var(--rs-space-2);
+    /* Long names wrap, so the list never scrolls sideways. */
+    white-space: normal;
     border-radius: var(--rs-radius-control);
+  }
+
+  .dial-code option:focus-visible {
+    outline-offset: -3px;
   }
 
   .dial-code option::checkmark {
@@ -236,6 +242,8 @@
 }
 
 .auth__methods legend {
+  /* A floated legend is an ordinary grid item, so it stays inside the box and not on its edge. */
+  float: inline-start;
   grid-column: 1 / -1;
   margin-block-end: var(--rs-space-2);
 }

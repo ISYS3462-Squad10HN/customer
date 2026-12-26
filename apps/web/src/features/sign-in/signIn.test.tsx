@@ -73,6 +73,10 @@ test('CP-LOGIN-S01: reads either identifier and keeps the password as typed', ()
       }),
     ),
   ).toEqual(phone);
+  // Countries that share a code have their own option in the list.
+  expect(
+    readSignIn(formOf({ method: 'phone', 'phone.dialCode': '+1 CA' })),
+  ).toMatchObject({ phone: { dialCode: '+1' } });
   expect(readSignInMethod(new FormData())).toBe('email');
   expect(readSignIn(new FormData())).toEqual({ email: '', password: '' });
 });
@@ -87,8 +91,13 @@ test('CP-LOGIN-S01: checks the identifier shape and asks for a password', () => 
   expect(
     validateSignIn({ phone: { dialCode: '84', number: '12a' }, password: 'x' }),
   ).toEqual({
-    'phone.dialCode': 'Enter a country code such as +84.',
+    'phone.dialCode': 'Enter a country code like +247: a + and 1 to 4 digits.',
     'phone.number': 'Enter 1 to 12 digits, without the country code.',
+  });
+  expect(
+    validateSignIn({ phone: { dialCode: '', number: '1' }, password: 'x' }),
+  ).toEqual({
+    'phone.dialCode': 'Choose or enter your phone’s country code.',
   });
   expect(isSignInField('password')).toBe(true);
   expect(isSignInField('passportNumber')).toBe(false);

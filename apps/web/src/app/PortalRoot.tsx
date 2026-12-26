@@ -81,11 +81,16 @@ export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
 
   const left = useRef(false);
   const signOut = useCallback(async () => {
-    const done = await portalKeeper.signOut();
-    if (done) {
+    // Home opens in the same step that ends the session. Otherwise the account page would ask the
+    // customer who just signed out to sign in.
+    const stop = portalSession.subscribe(() => {
+      if (portalSession.getSession().status === 'signed-in') return;
+      stop();
       left.current = true;
       navigate('/');
-    }
+    });
+    const done = await portalKeeper.signOut();
+    stop();
     return done;
   }, []);
   const href = useSyncExternalStore(subscribeToNavigation, browserHref);

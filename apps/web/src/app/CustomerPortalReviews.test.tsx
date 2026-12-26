@@ -327,12 +327,13 @@ test.each(['list', 'detail', 'recent'] as const)(
     );
     await render();
     expect(host.textContent).not.toContain('Private synthetic stay');
-    expect(host.querySelector('main a[href^="/sign-in"]')).toBeTruthy();
+    expect(location.pathname).toBe('/sign-in');
     expect(refused).toHaveBeenCalledOnce();
     await route('/account/reviews');
     expect(host.querySelector('.review-list')).toBeNull();
     bookings = bookingSource();
     await render('replacement');
+    expect(location.pathname).toBe('/account/reviews');
     expect(host.querySelector('[data-review-open]')).toBeTruthy();
   },
 );
@@ -348,11 +349,13 @@ test('Reviews refusal clears shared private state even if the session owner call
   await render();
   expect(refused).toHaveBeenCalledOnce();
   expect(host.textContent).not.toContain('PRIVATE');
-  expect(host.querySelector('main a[href^="/sign-in"]')).toBeTruthy();
+  expect(location.pathname).toBe('/sign-in');
   // Refreshing entitlement must not revive this rejected login.
   await render('first', true, '2099-01-01T00:00:00Z');
   await route('/inbox');
-  expect(host.querySelector('main a[href^="/sign-in"]')).toBeTruthy();
+  expect(location.pathname + location.search).toBe(
+    '/sign-in?returnTo=%2Finbox',
+  );
   expect(refused).toHaveBeenCalledOnce();
   await route('/trips');
   expect(host.textContent).not.toContain('Private synthetic stay');
