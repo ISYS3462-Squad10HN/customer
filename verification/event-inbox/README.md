@@ -15,6 +15,8 @@ The standalone test compiles both service sources without adding a runtime servi
 
 Expect two passing tests. The first checks disabled defaults. The second saves a Seoul favourite, consumes the actual request and publishes the same reply twice. Expect the reply group's next offset to reach 2, one durable Inbox row, no mail, and no access for an untrusted source or another account. The exact Event bytes pass to the Notification receiver. Replaying them after rebuilding the store deduplicates. A description edit preserves access. Removing and saving again creates a new correlation and denies the old bytes at acceptance, history and SSE.
 
+The fixture then replays the old reply twice and sends two matching `NO_AVAILABLE_PROVIDERS` replies for the new favourite. At offset 6, only the new Seoul event should be visible. Its date and city code remain available for Search, with no provider cards. Reading from the last push cursor must not repeat the hint. Neither notification queues email.
+
 ## Access before activation
 
 [Topic ownership](../../docs/api/README.md) and the [Notification boundary](../../architecture/notification-boundary.md) govern this proposal. The [local bootstrap ACL](../../infra/data/kafka.sh) for `roomscanner.cp.event.` does not grant access to either partner topic. Leave deployment disabled until CP infrastructure and [Provider #19](https://github.com/ISYS3462-Squad10HN/provider/issues/19) verify identities, TLS, partitions, replication, retention and the following literal resource permissions.
