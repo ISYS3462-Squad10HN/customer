@@ -1,9 +1,11 @@
 package io.roomscanner.customer.discovery.fixtures;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
@@ -12,6 +14,12 @@ import tools.jackson.databind.JsonNode;
 class FixtureBookingDeliveryTest extends FixtureBookingScenario {
   // How long Commerce waits for a price.
   private static final Duration QUOTE_WAIT = Duration.ofMillis(8_500);
+
+  // How long Commerce waits for a status before it sends the command again.
+  private static final Duration STATUS_WAIT = Duration.ofSeconds(2);
+
+  // The hotel has confirmed by now but has not cancelled yet.
+  private static final Duration CONFIRMED_ONLY = Duration.ofSeconds(20);
 
   @ParameterizedTest
   @CsvSource({"JP-TYO,Tokyo Bay Hotel", "KR-SEL,Garden Hotel"})
@@ -85,6 +93,54 @@ class FixtureBookingDeliveryTest extends FixtureBookingScenario {
             outcome ->
                 assertThat(outcome.path("paymentDecision").path("action").asString())
                     .isEqualTo("REFUND"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"JP-TYO,Mori Retreat", "KR-SEL,Sori Retreat"})
+  void theNewestDecisionArrivesFirst(String market, String hotel) {
+    book(room(market, hotel));
+    later(CONFIRMED_ONLY);
+    assertThat(outcomes()).as("the confirmation is held back").isEmpty();
+    assertThat(status().path("reservation").path("bookingStatus").asString())
+        .isEqualTo("CONFIRMED");
+
+    later(LONG_AFTER);
+    assertThat(outcomes())
+        .extracting(
+            outcome -> outcome.path("revision").asInt(),
+            outcome -> outcome.path("bookingStatus").asString())
+        .containsExactly(tuple(3, "CANCELLED_BY_PROVIDER"), tuple(2, "CONFIRMED"));
+    assertThat(outcomes()).as("each decision is sent once").isEmpty();
+  }
+
+  @Test
+  void aCustomersCancellationAlsoArrivesBeforeTheOlderConfirmation() {
+    var bookingId = book(room("JP-TYO", "Mori Retreat")).path("bookingId").asString();
+    later(CONFIRMED_ONLY);
+    ask("booking-cancel", cancel(bookingId, "cus-1", null));
+    assertThat(outcomes())
+        .extracting(outcome -> outcome.path("bookingStatus").asString())
+        .containsExactly("CANCELLED_BY_CUSTOMER", "CONFIRMED");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"JP-TYO,Aoi Residence", "KR-SEL,Bom Residence"})
+  void repliesArriveAfterTheDecision(String market, String hotel) {
+    var choice = room(market, hotel);
+    assertThat(quoteDelays(choice)).containsExactly(Duration.ZERO);
+    var quote = ask("booking-quote", "{" + stay(choice) + "}");
+    assertThat(createDelays(choice, quote))
+        .singleElement()
+        .satisfies(delay -> assertThat(delay).isGreaterThan(CONFIRMED_ONLY));
+    assertThat(delays("booking-status", statusRequest()))
+        .singleElement()
+        .satisfies(delay -> assertThat(delay).isGreaterThan(STATUS_WAIT));
+
+    later(CONFIRMED_ONLY);
+    assertThat(outcomes()).hasSize(1);
+    assertThat(delays("booking-cancel", cancel(null, "cus-1", payment(quote))))
+        .singleElement()
+        .satisfies(delay -> assertThat(delay).isGreaterThan(STATUS_WAIT));
   }
 
   private List<Duration> quoteDelays(Choice choice) {

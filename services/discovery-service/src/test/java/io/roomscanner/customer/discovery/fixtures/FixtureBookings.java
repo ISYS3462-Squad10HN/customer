@@ -58,6 +58,12 @@ final class FixtureBookings {
   /** Longer than CP waits for a price, so it must ignore the reply. */
   private static final Duration TOO_LATE = Duration.ofSeconds(10);
 
+  /** Longer than the hotel takes to decide, so the outcome reaches CP before these replies. */
+  private static final Duration AFTER_THE_DECISION = Duration.ofSeconds(25);
+
+  /** Longer than CP waits for a status before it sends the command again. */
+  private static final Duration LATE_STATUS = Duration.ofSeconds(5);
+
   private record StatusRequest(String originSquadId, String orderId) {}
 
   /** CP's report of what happened to the money after a decision. */
@@ -144,6 +150,10 @@ final class FixtureBookings {
     if (booking == null) return List.of(Duration.ZERO);
     if (booking.quotesLate() && reply.topic().equals(replyTopic(QUOTE))) return List.of(TOO_LATE);
     if (booking.losesReplies() && LOSABLE_REPLIES.contains(reply.topic())) return List.of();
+    if (booking.repliesSlowly() && LOSABLE_REPLIES.contains(reply.topic()))
+      return List.of(AFTER_THE_DECISION);
+    if (booking.repliesSlowly() && reply.topic().equals(replyTopic(STATUS)))
+      return List.of(LATE_STATUS);
     return Collections.nCopies(booking.repeatsMessages() ? 2 : 1, Duration.ZERO);
   }
 
