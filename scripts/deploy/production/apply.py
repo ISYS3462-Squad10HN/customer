@@ -179,8 +179,10 @@ class Server:
     def deploy(self, record, archive):
         component, version = record["component"], record["version"]
         need(self.peers.reachable(component), f"a service that {component} depends on is not available")
+        self.refuse_if_stopped()
         self.docker.load(archive, record)
         self.prove_running(component)
+        self.refuse_if_stopped()  # The steps above take minutes, and a person may have stopped the server meanwhile.
         pending = {"record": record, "previous": self.record(component)}
         write_json(self.journal, pending)
         try:
@@ -192,6 +194,10 @@ class Server:
             self.roll_back(pending)
             raise RuntimeError(f"{component} {version} was rolled back: {describe(error)}") from error
         self.finish(pending)
+
+    def refuse_if_stopped(self):
+        if self.stop.exists():
+            raise Halted(self.stop.read_text().strip())
 
     def prove_running(self, component):
         """A release may only replace a build that could be restored."""
@@ -227,8 +233,7 @@ class Server:
         """Settle a deployment that a restart left unfinished. Never retry past a failed rollback."""
         for left_over in self.state.glob("incoming-*"):
             shutil.rmtree(left_over)
-        if self.stop.exists():
-            raise Halted(self.stop.read_text().strip())
+        self.refuse_if_stopped()
         if not self.journal.exists():
             return
         pending = json.loads(self.journal.read_text())

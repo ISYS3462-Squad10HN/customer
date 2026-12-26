@@ -12,7 +12,7 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
 4. The controller signs a request for one service on one server and sends it over SSH. The controller opens every connection, so no port is forwarded and no public port is added.
 5. The [server](../../scripts/deploy/production/apply.py) trusts none of that. Before it changes anything, it checks:
    - the signature, and that the request is for this server and a newer version;
-   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. Testing knows an image by the ID of its configuration, so the server also compares that ID with the attested manifest. The server checks that the file names a Testing revision and a build run, but not that they are the right ones. [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) has to produce this file, and nothing deploys without it;
+   - Testing's signature on the acceptance, that it has not expired, and that it names this service, commit and digest. Testing knows an image by the ID of its configuration, so the server also compares that ID with the attested manifest. The server checks that the file names a Testing revision and a build run, but not that they are the right ones. ADR-004 makes that check a condition for switching this on. [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) has to produce this file, and nothing deploys without it;
    - GitHub's signature on the approval, offline, that it is less than one day old, that it names this service, version, commit and digest, that the approver did not publish the release, and that the first attempt of the named run signed it;
    - the settings in `.env.vm`, with the same check as `deploy.sh`;
    - the running build: attested, running from its recorded digest, healthy, connected to the other services, and passing the smoke test;
@@ -143,6 +143,6 @@ The operator gets one message when something needs attention, one when the probl
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 
-**To stop a server at once**, write the reason to `/var/lib/roomscanner-production/halted` on it. It then refuses every release, also one that is already approved. Delete the file to continue. If the file already exists, add your reason and follow the next paragraph instead.
+**To stop a server at once**, write the reason to `/var/lib/roomscanner-production/halted` on it. It then refuses every release, also one that is already approved or still uploading. Only a replacement that has already started finishes or rolls back. Delete the file to continue. If the file already exists, add your reason and follow the next paragraph instead.
 
 **To clear a stop** after a failed rollback, read `/var/lib/roomscanner-production/halted` on that server and repair the cause. Then delete only that file. The next check starts the previous version again and verifies it. If that fails, the server stops again. If you deployed another build with `deploy.sh` meanwhile, the next check keeps it.

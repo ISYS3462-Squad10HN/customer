@@ -45,7 +45,13 @@ Proposed: option 2, under these rules. The first draft proposed option 3. The [i
 - Nothing deploys until [#300](https://github.com/ISYS3462-Squad10HN/customer/issues/300) publishes the image that Testing accepted and signs the acceptance. Discovery also needs Testing to run its normal image.
 - Database migrations are not rolled back.
 
-Before the timer starts, the team accepts this record, a reviewed smoke script is installed on each server, and one real rollback is verified.
+These conditions cannot be waived. The code stays switched off until all of them are met:
+
+- The team accepts this record.
+- Testing's acceptance is bound to the run on `main` that built the image, and a server refuses a well-formed acceptance that names another run or attempt. Today a server checks only the format of the run and of the Testing revision. One test has to pass a record from the real producer ([#392](https://github.com/ISYS3462-Squad10HN/customer/pull/392)) to the server.
+- That acceptance comes only from Testing's normal setup, without fixtures and after its smoke check.
+- A reviewed smoke script is installed on each server.
+- One real rollback is verified.
 
 ## Affected requirements / contract entries
 

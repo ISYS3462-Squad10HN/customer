@@ -403,6 +403,35 @@ class ProductionApply(unittest.TestCase):
         self.assertEqual("incident", self.current()["halted"])
         self.assertEqual([], self.docker.loaded)
 
+    def stop_after(self, target, method):
+        """An operator writes the stop file while the server is inside this step."""
+        original = getattr(target, method)
+
+        def step(*args):
+            result = original(*args)
+            (self.state / "halted").write_text("incident\n")
+            return result
+        return patch.object(target, method, step)
+
+    def test_stop_during_the_upload_prevents_the_replacement(self):
+        with self.stop_after(self.provenance, "verify_approval"):
+            self.assert_refused_untouched(self.upload(), "incident")
+        self.assertEqual([], self.docker.loaded)
+        self.assertIsNone(self.service()["failed"], "the release may be tried again after the stop")
+
+    def test_stop_while_the_image_loads_prevents_the_replacement(self):
+        with self.stop_after(self.docker, "load"):
+            self.assert_refused_untouched(self.upload(), "incident")
+        self.assertIsNone(self.service()["failed"])
+
+    def test_stop_during_a_replacement_lets_it_finish_and_refuses_the_next_one(self):
+        with self.stop_after(self.docker, "up"):
+            self.assertEqual("applied", self.deploy())
+        self.assertEqual("v0.0.3", self.version())
+        with self.assertRaisesRegex(Halted, "incident"):
+            self.deploy(request=self.newer())
+        self.assertEqual("v0.0.3", self.version())
+
     # The signed request
 
     def test_changed_request_is_refused_before_the_image_loads(self):
