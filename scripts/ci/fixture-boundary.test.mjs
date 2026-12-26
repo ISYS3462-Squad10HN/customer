@@ -120,5 +120,5 @@ test('only main validation can request the Testing fixtures', () => {
 
 test('shared deployment files never configure the provider fixture', () => {
   for (const file of ['compose.dev.yml', 'compose.deploy.yml', 'compose.vm.yml', 'data/kafka.sh'])
-    assert.doesNotMatch(read(`infra/${file}`), /pp-fixture|FIXTURE_PROVIDER/, file);
+    assert.doesNotMatch(read(`infra/${file}`), /(pp|pms)-fixture|FIXTURE_(PROVIDER|PMS)/, file);
 });

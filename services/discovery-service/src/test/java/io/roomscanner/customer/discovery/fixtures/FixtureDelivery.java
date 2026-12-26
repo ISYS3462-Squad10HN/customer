@@ -8,13 +8,19 @@ import java.util.stream.Stream;
 /** When the stand-in sends its reply. Testers pick a case by search text or by hotel. */
 enum FixtureDelivery {
   NORMAL("", List.of(), Duration.ZERO),
-  NO_ANSWER("test no answer", List.of("Mori Retreat", "Sori Retreat")),
+  NO_ANSWER("test no answer", List.of("Mori Retreat", "Sori Retreat", "Sen Retreat")),
   // Longer than one search attempt, so CP asks again and then succeeds.
   SLOW("test slow answer", List.of(), Duration.ofSeconds(3)),
   // Longer than CP waits for a search or a room list, so it must ignore this reply.
-  LATE("test late answer", List.of("Aoi Residence", "Bom Residence"), Duration.ofSeconds(10)),
+  LATE(
+      "test late answer",
+      List.of("Aoi Residence", "Bom Residence", "Tre Residence"),
+      Duration.ofSeconds(10)),
   REPEATED(
-      "test repeated answer", List.of("Kumo House", "Dalsoop House"), Duration.ZERO, Duration.ZERO);
+      "test repeated answer",
+      List.of("Kumo House", "Dalsoop House", "May House"),
+      Duration.ZERO,
+      Duration.ZERO);
 
   private final String searchText;
   private final List<String> hotels;

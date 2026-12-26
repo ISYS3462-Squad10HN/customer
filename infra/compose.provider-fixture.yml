@@ -12,3 +12,6 @@ services:
       DISCOVERY_CATALOGUE_ROOMS: "${DISCOVERY_CATALOGUE_ROOMS:-false}"
       DISCOVERY_CATALOGUE_REPLY_GROUP: roomscanner.cp.discovery.testing-replies
       FIXTURE_PROVIDER_KAFKA_PASSWORD: "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?set the provider fixture password}"
+      # Partner cities such as Hanoi. Needs its own login from data/provider-fixture.sh.
+      DISCOVERY_CATALOGUE_PMS: "${DISCOVERY_CATALOGUE_PMS:-false}"
+      FIXTURE_PMS_KAFKA_PASSWORD: "${FIXTURE_PMS_KAFKA_PASSWORD:-}"

@@ -32,7 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Answers the published CP–PP Kafka messages with synthetic data. It lives on the test classpath,
  * so only the Testing image carries it.
  */
-final class FixtureProviderPortal {
+final class FixtureProviderPortal implements FixtureResponder {
   @FunctionalInterface
   private interface Operation {
     Map<String, Object> reply(byte[] request) throws TimeoutException;
@@ -69,12 +69,13 @@ final class FixtureProviderPortal {
     this.onlyRoomMarkets = onlyRoomMarkets;
   }
 
-  String[] requestTopics() {
+  @Override
+  public String[] requestTopics() {
     return exchanges.keySet().toArray(String[]::new);
   }
 
-  /** When to send each copy of the reply, counted from the request. */
-  List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
+  @Override
+  public List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
     return delivery(request).sendAfter();
   }
 
@@ -94,7 +95,8 @@ final class FixtureProviderPortal {
   }
 
   /** Returns null when the provider must stay silent, so CP takes its own timeout path. */
-  ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
+  @Override
+  public ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
     var exchange = exchanges.get(request.topic());
     Header correlation = request.headers().lastHeader("correlationId");
     Header replyTo = request.headers().lastHeader("replyTo");
