@@ -152,7 +152,11 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
-  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) =>
+    url === '/api/demo/partner/link'
+      ? json({ mode: 'SIMULATED' })
+      : request(url, init),
+  );
   signInAs('guest-a');
   nextCustomer = 'guest-b';
   request.mockReset().mockImplementation(async (url) => {
@@ -326,6 +330,20 @@ test('a lost Hanoi quote keeps the same request key on reload and clears it on s
   await act(async () => navigate('/checkout?partner=hanoi'));
   await submit();
   expect(calls('demo/partner')[2]!.headers).not.toEqual(first!.headers);
+});
+
+test('the simulated partner still accepts a stay over 30 nights', async () => {
+  request.mockImplementation(async () => json(partnerFixture));
+  await mount('/checkout?partner=hanoi');
+  const form = host.querySelector('form')!;
+  const night = (offset: number) =>
+    new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  await act(async () => {
+    const checkOut = form.elements.namedItem('checkOut') as HTMLInputElement;
+    checkOut.value = night(45);
+    form.requestSubmit();
+  });
+  expect(calls('demo/partner')).toHaveLength(1);
 });
 
 test('a paid partner quote never offers a second payment', async () => {

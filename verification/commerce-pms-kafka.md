@@ -21,9 +21,9 @@ The first create must leave within three minutes of the quote's expiry, and the 
 
 ## What the customer's order goes through
 
-The `/demo/partner` endpoints keep their address. With the link on they answer at once, and the browser reads the order until it changes.
+The `/demo/partner` endpoints keep their address. With the link on they answer at once, and the browser reads the order until it changes. `GET /demo/partner/link` answers `PMS` or `SIMULATED`, so the portal shows the page that fits the switch.
 
-1. `POST /demo/partner` stores the order as `QUOTE_PENDING`. The browser sends Commerce the stay, the owner's squad code and the guest's name, email, phone and country. The price request to the PMS carries only the stay and the guest counts. The contact details go out with the create.
+1. `POST /demo/partner` stores the order as `QUOTE_PENDING`. The browser sends Commerce the stay, the owner's squad code and the guest's name, email, phone and country. The price request to the PMS carries only the stay and the guest counts. The contact details go out with the create. If no price arrives, `POST /demo/partner/{id}/quote` asks again for the same order.
 2. `POST /demo/partner/{id}/payment` returns the owner's payment page once the order is `QUOTED`. Only `checkout.stripe.com` for Squad 4 and the configured PayPal host for Squad 9 are accepted. From then on the payment shows as `UNVERIFIED`, until the owner reports something else.
 3. `POST /demo/partner/{id}/payment-return` asks the owner to check the payment and create the booking. Coming back from the page proves nothing about the payment. If the customer opened the page and never came back, Commerce asks within a minute of the quote's expiry.
 4. The owner's answer moves the order to `PENDING_APPROVAL`, `CONFIRMED` or `NOT_BOOKED`.
@@ -36,6 +36,8 @@ Asking for a new price with `replacesOrderId` closes the earlier order first, so
 A new price without `replacesOrderId` is a separate stay, also for the same dates. While another payment page may still take a payment, Commerce opens the next one only after the customer confirmed that they want both. `POST /demo/partner/{id}/payment` then needs `squadCode`, `amountMinor` and `currency` of exactly this price, or it answers `SEPARATE_STAY_UNCONFIRMED`. So leaving out `replacesOrderId` does not get around a refused replacement.
 
 A page that its owner closed for a newer price does not count. Neither does a page whose owner refused the replacement with `QUOTE_MISMATCH` and the reason `PREVIOUS_ORDER_PAID`, when the next price comes from that same owner: the page was paid and takes no second payment. The earlier payment still shows as `UNVERIFIED` until its refund is reported, and for another owner the page keeps counting until the full refund.
+
+Orders carry `paymentOpened`. Once the customer has opened the owner's payment page, the portal stops offering a new price for that order, because the money may already be on its way. It offers to cancel instead.
 
 Only the refusal codes the contract lists for a create can end an order as `NOT_BOOKED`, and only when the reply names the order and its PMS booking ID. `NOT_CREATED` also needs the full refund to have succeeded. The one exception is an owner that never reported a refund, which the contract allows when it held no payment. The payment then stays `UNVERIFIED`, and a later refund still counts. News about a refund never changes the booking.
 
@@ -78,6 +80,8 @@ To roll back, set `COMMERCE_CHECKOUT_ENABLED=false` and wait until both queries 
 
 ## Check it
 
+`PmsStay.test.tsx` covers the portal's page. To see it, build the portal with `VITE_COMMERCE_DEMO=true` and open `/checkout?partner=hanoi`.
+
 `PmsBookingFlowTest` and `PmsKafkaConfigurationTest` run in the normal build with a mocked broker.
 
 `PmsKafkaBrokerTest` completes one stay on a real broker. Set it up as described for the [Provider Portal check](commerce-provider-kafka.md#check-it), then run `mvn -pl services/commerce-service -Dtest=PmsKafkaBrokerTest test` with the same variables. It adds a `pms-check` login, so use a throwaway broker.
@@ -88,7 +92,7 @@ The PMS, Squad 4 and Squad 9 have not taken part in any of these checks.
 
 ## Still open
 
-- The portal's partner page still drives the simulated partner. It needs a guest form, a link to the owner's payment page and the waiting states before this link can be used from the browser.
+- The portal's partner page books one fixed room, the Hanoi Lotus Hotel's Lotus Double from Squad 9. Rooms that partners share through search do not lead to it yet.
 - The contract says the PMS issues its booking ID with the price, but the quote answer has no field for it. Commerce keeps `pmsBookingId` if the quote carries it and otherwise learns it from a later answer. Squad 9 (Team 17) still has to confirm the field.
 - The browser contract has no fields yet for the payment page or the guest's details of a partner stay. Until it does, partner stays have no address outside `commerce-demo`.
 - The PMS needs its own login and permissions on our broker. `kafka.sh` does not create them.

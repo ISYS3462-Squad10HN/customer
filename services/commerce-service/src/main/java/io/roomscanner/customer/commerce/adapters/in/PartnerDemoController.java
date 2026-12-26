@@ -40,6 +40,11 @@ public class PartnerDemoController {
     return partner.history(customer);
   }
 
+  @GetMapping("/link")
+  public PartnerLink link() {
+    return PartnerLink.SIMULATED;
+  }
+
   @GetMapping("/{id}")
   public Order get(@RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
     return partner.get(customer, id);

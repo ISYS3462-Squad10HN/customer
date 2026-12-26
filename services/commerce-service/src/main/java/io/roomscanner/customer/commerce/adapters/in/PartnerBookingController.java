@@ -39,9 +39,20 @@ public class PartnerBookingController {
     return bookings.list(customer);
   }
 
+  @GetMapping("/link")
+  public PartnerLink link() {
+    return PartnerLink.PMS;
+  }
+
   @GetMapping("/{id}")
   public Order get(@RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
     return bookings.get(customer, id);
+  }
+
+  /** Asks the owner once more after it never answered the first request for a price. */
+  @PostMapping("/{id}/quote")
+  public Order askAgain(@RequestAttribute("customerId") UUID customer, @PathVariable UUID id) {
+    return bookings.askAgain(customer, id);
   }
 
   @PostMapping("/{id}/payment")
