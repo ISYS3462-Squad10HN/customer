@@ -10,6 +10,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -197,20 +198,11 @@ public class PartnerBookings {
    */
   private static void requireOnlyPaymentPage(
       Held held, Map<UUID, Held> all, SeparateStay separateStay) {
-    var others = new LinkedHashMap<>(all);
-    others.remove(held.order().orderId());
-    var newer = held.order();
-    while (newer.replacesOrderId() != null) {
-      var earlier = others.remove(newer.replacesOrderId());
-      // The same owner closed its earlier page before it named the newer price.
-      if (!earlier.order().squadCode().equals(newer.squadCode()) && mayStillTakePayment(earlier))
-        throw previousPaymentOpen();
-      newer = earlier.order();
-    }
     var order = held.order();
+    var openPages = openPages(all);
+    requireEarlierPagesClosed(order, all, openPages);
     var thisStay = new SeparateStay(order.squadCode(), order.amountMinor(), order.currency());
-    if (others.values().stream().anyMatch(PartnerBookings::mayStillTakePayment)
-        && !thisStay.equals(separateStay))
+    if (!openPages.isEmpty() && !thisStay.equals(separateStay))
       throw new CommerceError(
           409,
           "SEPARATE_STAY_UNCONFIRMED",
@@ -322,12 +314,15 @@ public class PartnerBookings {
    * @return whether the new price comes from the same owner, who closes the earlier payment page
    */
   private boolean supersede(UUID customer, UUID id, String newOwner) {
-    var held = lock(customer, id);
+    var all = lockAll(customer);
+    var held = all.get(id);
+    if (held == null) throw notFound();
     requireReplaceable(held.order());
     boolean sameOwner = held.order().squadCode().equals(newOwner);
+    var openPages = openPages(all);
     // The same owner closes this order's page itself, but knows no page behind an unpriced order.
-    if ((!sameOwner && mayStillTakePayment(held)) || hidesOpenPage(customer, held))
-      throw previousPaymentOpen();
+    if (!sameOwner && openPages.contains(id)) throw previousPaymentOpen();
+    requireEarlierPagesClosed(held.order(), all, openPages);
     jdbc.update("update commerce_partner_order set status='SUPERSEDED',guest=null where id=?", id);
     return sameOwner;
   }
@@ -357,12 +352,28 @@ public class PartnerBookings {
     };
   }
 
-  /** An owner closes the page of the order before this one only when it answers with a price. */
-  private boolean hidesOpenPage(UUID customer, Held held) {
-    var earlierId = held.order().replacesOrderId();
-    if (held.quoteId() != null || earlierId == null) return false;
-    var earlier = lock(customer, earlierId);
-    return mayStillTakePayment(earlier) || hidesOpenPage(customer, earlier);
+  /** The orders whose payment page may still take the customer's money. */
+  private static Set<UUID> openPages(Map<UUID, Held> all) {
+    var open = new HashSet<UUID>();
+    all.forEach(
+        (id, held) -> {
+          if (mayStillTakePayment(held)) open.add(id);
+        });
+    for (var newer : all.values()) {
+      var earlier = all.get(newer.order().replacesOrderId());
+      // An owner closes its earlier page before it answers with the newer price.
+      if (earlier != null
+          && newer.quoteId() != null
+          && earlier.order().squadCode().equals(newer.order().squadCode()))
+        open.remove(earlier.order().orderId());
+    }
+    return open;
+  }
+
+  private static void requireEarlierPagesClosed(
+      Order order, Map<UUID, Held> all, Set<UUID> openPages) {
+    for (var id = order.replacesOrderId(); id != null; id = all.get(id).order().replacesOrderId())
+      if (openPages.contains(id)) throw previousPaymentOpen();
   }
 
   private void requireReplacementRefused(UUID id) {
@@ -413,7 +424,7 @@ public class PartnerBookings {
     if ("REFUSED".equals(order.cancellation()))
       throw new CommerceError(
           409, "CANCELLATION_NOT_ALLOWED", "The owner refused to cancel this stay.");
-    // The first request still counts. The PMS keeps working on it and reports the result.
+    // The first request still counts, and the agreement allows no second round for it.
     if ("REQUESTED".equals(order.cancellation())) return;
     dropUnsentCreate(order.orderId());
     var payload = new LinkedHashMap<String, Object>();
@@ -520,8 +531,12 @@ public class PartnerBookings {
         .orElseThrow(PartnerBookings::notFound);
   }
 
-  /** Always in the same order, so that two payment pages opened together wait for each other. */
+  /**
+   * One step at a time per customer, so that no second payment page opens unseen beside another.
+   * The row locks keep the owners' answers out meanwhile.
+   */
   private Map<UUID, Held> lockAll(UUID customer) {
+    jdbc.query("select pg_advisory_xact_lock(hashtextextended(?::text,0))", row -> {}, customer);
     var all = new LinkedHashMap<UUID, Held>();
     jdbc.query(
             "select * from commerce_partner_order where customer_id=? order by id for update",
@@ -637,7 +652,7 @@ public class PartnerBookings {
     return new CommerceError(
         409,
         "PREVIOUS_PAYMENT_OPEN",
-        "The earlier payment page may still take a payment. Wait until its owner settles it.");
+        "The earlier payment page may still take a payment. Wait until its owner settles it, or ask for a separate stay.");
   }
 
   private static CommerceError changed() {
