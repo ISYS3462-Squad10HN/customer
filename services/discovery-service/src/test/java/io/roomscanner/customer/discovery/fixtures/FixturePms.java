@@ -4,7 +4,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
-import io.roomscanner.customer.discovery.application.SharedCatalogue;
 import io.roomscanner.customer.discovery.fixtures.FixturePmsHotel.Amenity;
 import io.roomscanner.customer.discovery.fixtures.FixturePmsHotel.City;
 import io.roomscanner.customer.discovery.fixtures.FixturePmsHotel.Room;
@@ -25,7 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Answers the city, hotel and room requests of PMS Part 1 with synthetic hotels. It lives on the
@@ -33,8 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 final class FixturePms implements FixtureResponder {
   private static final Logger LOG = LoggerFactory.getLogger(FixturePms.class);
-  private static final JsonMapper JSON = new JsonMapper();
-  private static final String OWNER = "SQUAD-9";
+  static final String OWNER = "SQUAD-9";
   private static final String ROOMS = "pms.search.rooms.request";
   private static final String PROVIDERS = "pms.search.providers.request";
 
@@ -128,7 +125,7 @@ final class FixturePms implements FixtureResponder {
 
   @Override
   public List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
-    var payload = read(request).path("payload");
+    var payload = FixturePmsMessages.read(request).path("payload");
     var delivery =
         switch (request.topic()) {
           case PROVIDERS -> FixtureDelivery.forSearch(payload.path("q").asString(""));
@@ -145,7 +142,7 @@ final class FixturePms implements FixtureResponder {
 
   @Override
   public ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
-    var envelope = read(request);
+    var envelope = FixturePmsMessages.read(request);
     if (!isContractRequest(request.topic(), envelope)) {
       LOG.warn("Ignored a message on {} that is not a PMS contract request", request.topic());
       return null;
@@ -155,55 +152,28 @@ final class FixturePms implements FixtureResponder {
       LOG.warn("Ignored an ANY search: CP does not send one, so the stand-in has no ranking");
       return null;
     }
-    var reply = new LinkedHashMap<String, Object>();
-    reply.put("messageId", UUID.randomUUID());
-    reply.put("correlationId", envelope.path("correlationId").asString());
-    reply.put("type", TYPES.get(request.topic()) + "Response");
-    reply.put("version", 1);
-    reply.put("source", "PMS");
-    reply.put("squadCode", SharedCatalogue.REQUESTER);
-    reply.put("sentAt", Instant.now().toString());
+    var reply =
+        FixturePmsMessages.envelope(
+            TYPES.get(request.topic()) + "Response", envelope.path("correlationId").asString());
     try {
       var result = result(request.topic(), payload);
       reply.put("status", "OK");
       reply.put("payload", result);
     } catch (Refusal refusal) {
       reply.put("status", "ERROR");
-      reply.put(
-          "error",
-          Map.of(
-              "code",
-              refusal.code,
-              "message",
-              "The synthetic PMS refused this request.",
-              "retryable",
-              refusal.isRetryable()));
+      reply.put("error", FixturePmsMessages.error(refusal.code, refusal.isRetryable()));
       reply.put("payload", null);
     }
     return new ProducerRecord<>(
-        replyTopic(request.topic()), request.key(), JSON.writeValueAsBytes(reply));
-  }
-
-  private static JsonNode read(ConsumerRecord<String, byte[]> request) {
-    try {
-      return request.value() == null ? JSON.missingNode() : JSON.readTree(request.value());
-    } catch (JacksonException malformed) {
-      return JSON.missingNode();
-    }
+        FixturePmsMessages.responseTopic(request.topic()),
+        request.key(),
+        FixturePmsMessages.JSON.writeValueAsBytes(reply));
   }
 
   private static boolean isContractRequest(String topic, JsonNode envelope) {
     return TYPES.containsKey(topic)
-        && envelope.path("type").asString("").equals(TYPES.get(topic) + "Request")
-        && envelope.path("version").asInt(0) == 1
-        && envelope.path("source").asString("").equals("CP")
-        && envelope.path("squadCode").asString("").equals(SharedCatalogue.REQUESTER)
-        && envelope.path("replyTo").asString("").equals(replyTopic(topic))
-        && !envelope.path("correlationId").asString("").isBlank();
-  }
-
-  private static String replyTopic(String topic) {
-    return topic.replaceFirst("request$", "response");
+        && FixturePmsMessages.isRequest(
+            envelope, TYPES.get(topic) + "Request", FixturePmsMessages.responseTopic(topic));
   }
 
   private static Map<String, Object> result(String topic, JsonNode payload) {
@@ -229,7 +199,7 @@ final class FixturePms implements FixtureResponder {
 
   private static Criteria criteria(JsonNode payload) {
     try {
-      var criteria = JSON.treeToValue(payload, Criteria.class);
+      var criteria = FixturePmsMessages.JSON.treeToValue(payload, Criteria.class);
       if (criteria.isValid()) return criteria;
     } catch (JacksonException unknownValue) {
       // The contract has one code for an unknown value and for a value out of range.
@@ -368,7 +338,7 @@ final class FixturePms implements FixtureResponder {
     return listing;
   }
 
-  private static Map<String, Object> branch(FixturePmsHotel hotel) {
+  static Map<String, Object> branch(FixturePmsHotel hotel) {
     var branch = new LinkedHashMap<String, Object>();
     branch.put("branchId", hotel.branchId());
     branch.put("name", hotel.name());
@@ -387,7 +357,7 @@ final class FixturePms implements FixtureResponder {
     return result;
   }
 
-  private static Map<String, String> money(int dollars) {
+  static Map<String, String> money(int dollars) {
     return Map.of("currency", "USD", "value", dollars + ".00");
   }
 

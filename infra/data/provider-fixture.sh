@@ -89,3 +89,16 @@ allow discovery Read "${replies[@]}"
 allow pms-fixture Read "${requests[@]}"
 allow pms-fixture Write "${replies[@]}"
 allow pms-fixture Read --group roomscanner.pms.fixture
+
+# Partner bookings. Commerce creates the topics it reads (data/kafka.sh). The PMS side creates the
+# requests and keeps them for seven days, because the stand-in reads them again after a restart.
+booking_requests=()
+booking_answers=(--topic pms.booking.outcome)
+for operation in quote create cancel; do
+  booking_requests+=(--topic "pms.booking.$operation.request")
+  booking_answers+=(--topic "pms.booking.$operation.response")
+  kafka topics --create --if-not-exists --topic "pms.booking.$operation.request" --partitions 3 \
+    --replication-factor 1 --config retention.ms=604800000
+done
+allow pms-fixture Read "${booking_requests[@]}"
+allow pms-fixture Write "${booking_answers[@]}"

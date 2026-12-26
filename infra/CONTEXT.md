@@ -75,7 +75,7 @@ The stand-in ignores `ANY` searches, because the Customer Portal does not send t
 
 A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 
-To roll back, turn [bookings](#bookings) off first, then remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
+To roll back, turn [bookings](#bookings) and [partner bookings](#partner-bookings-through-the-pms) off first, then remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
 
 ### Bookings
 
@@ -109,6 +109,62 @@ The stand-in stores nothing. After a restart it reads the request topics again a
 - Run one instance. A second one would answer every request again.
 
 To turn bookings off, switch Commerce back first. Its guide lists the open orders to settle, because the simulated owner does not know them.
+
+### Partner bookings through the PMS
+
+With `FIXTURE_PMS_BOOKINGS=true` the synthetic PMS also gives prices, books, cancels and sends the outcomes of [PMS Parts 2 and 4](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479c/technical-documents/pms-contract). It needs the [partner search settings](#partner-cities-through-the-pms) as well. Turn it on together with Commerce's PMS link, [pull request 379](https://github.com/ISYS3462-Squad10HN/customer/pull/379):
+
+1. Run `kafka.sh` from that change, which creates the topics Commerce reads. Then run `provider-fixture.sh` again. It creates the request topics.
+2. Set `FIXTURE_PMS_BOOKINGS=true` and recreate Discovery. Its log says `The booking stand-in is ready to answer on [pms.booking...`.
+3. Switch Commerce to the PMS with its own guide.
+
+The partner page books one fixed hotel room, so testers choose the case by the number of rooms and nights. Everything else, such as 4 rooms or 1 room for 1 night, is normal: the hotel confirms after about 15 seconds, and a cancellation refunds the payment about 15 seconds later.
+
+**1 room: the price**
+
+| Nights | What happens |
+|---|---|
+| 2 | Every message of this order arrives twice. It must still be booked and refunded once. |
+| 3 | The price arrives after 15 seconds, when Commerce has asked again. |
+| 4 | No price arrives. Commerce gives up after about a minute. |
+| 5 | The hotel is busy twice, then gives its price. |
+| 6 | The hotel stays busy. Commerce gives up after about 20 seconds. |
+| 7, 8, 9, 10, 11, 12 | The price is refused: `ROOM_NOT_FOUND`, `INVALID_DATE_RANGE`, `INVALID_QUANTITY`, `NOT_ENOUGH_ROOMS`, `INVALID_REQUEST`, `QUOTE_MISMATCH`. |
+| 13 | A new price for an earlier order fails, because its payment page is still open. The first price is normal. |
+| 14 | A new price for an earlier order is refused, because that order was paid. The first price is normal. |
+
+**2 rooms: the result of the booking**
+
+| Nights | What happens |
+|---|---|
+| 1 | The reply gets lost. The outcome tells the result after about 10 seconds. |
+| 2 | The result is unknown, then booked. |
+| 3 | The result is unknown, then the payment is refunded and nothing is booked. |
+| 4 | The reply gets lost, then the hotel says that it was too late (`DEADLINE_EXPIRED`) and refunds. |
+| 5 | The result stays unknown until the customer cancels. |
+| 6 | The reply takes 25 seconds and arrives after the hotel's confirmation. |
+| 7, 9, 10, 11, 13, 15, 16 | The booking is refused and the payment refunded: `ROOM_NOT_FOUND`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, `QUOTE_SUPERSEDED`, `QUANTITY_EXCEEDS_GUESTS`, `PAYMENT_AMOUNT_MISMATCH`, `NOT_ENOUGH_ROOMS`. |
+| 8, 12, 14 | The booking is refused without a refund: `QUOTE_NOT_FOUND`, `INVALID_REQUEST`, `PAYMENT_NOT_COMPLETED`. |
+
+**3 rooms: after the booking.** Cancel the stay for 5 nights and more.
+
+| Nights | What happens |
+|---|---|
+| 1 | The hotel never decides. |
+| 2 | The hotel declines after about 15 seconds and refunds. |
+| 3 | The hotel confirms, cancels 30 seconds later and refunds. |
+| 4 | The same, but the outcomes arrive together with the newest first. |
+| 5 | The refund fails. |
+| 6 | The refund fails, then the hotel returns the money another way. |
+| 7 | The refund succeeds, then the bank sends it back. |
+| 8 | The stay is cancelled without a refund. |
+| 9, 10, 11, 12 | The cancellation is refused: past check-in, wrong status, `BOOKING_ENDED`, `INVALID_REQUEST`. |
+| 13 | The reply to the cancellation gets lost. The outcome arrives after about 10 seconds. |
+| 14, 15 | The result of the cancellation is unknown, then cancelled (14) or refused (15). |
+
+No payment page exists. PayPal does not know the test order, so go back to the site yourself. A customer who comes back in time counts as paid, and one who never comes back counts as not paid.
+
+The limits of the [bookings](#bookings) above apply here too: nothing is stored, a restart sends the outcomes again, and bookings do not reduce the free rooms. To turn it off, switch Commerce back first.
 
 ## Service networks
 
