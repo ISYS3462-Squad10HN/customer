@@ -44,26 +44,37 @@ class FixtureProviderPortalConfiguration {
       FixtureProviderPortal portal,
       KafkaProperties properties,
       @Value("${fixture.provider-kafka-password:}") String password) {
+    return listen(portal, properties, USER, password, "roomscanner.pp.fixture");
+  }
+
+  /** Lets a stand-in answer its request topics with its own broker login. */
+  static ConcurrentMessageListenerContainer<String, byte[]> listen(
+      FixtureResponder partner,
+      KafkaProperties properties,
+      String user,
+      String password,
+      String group) {
     var producers =
         new DefaultKafkaProducerFactory<>(
-            withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), password),
+            withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), user, password),
             new StringSerializer(),
             new ByteArraySerializer());
     var replies = new KafkaTemplate<>(producers);
 
-    var consumer = withOwnLogin(KafkaConfigBuilder.of(properties).consumer().build(), password);
+    var consumer =
+        withOwnLogin(KafkaConfigBuilder.of(properties).consumer().build(), user, password);
     consumer.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
     // CP has already timed out on a request older than this group.
     consumer.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
-    var container = new ContainerProperties(portal.requestTopics());
-    container.setGroupId("roomscanner.pp.fixture");
+    var container = new ContainerProperties(partner.requestTopics());
+    container.setGroupId(group);
     container.setMissingTopicsFatal(true);
     container.setMessageListener(
         (MessageListener<String, byte[]>)
             request -> {
-              var reply = portal.answer(request);
+              var reply = partner.answer(request);
               if (reply == null) return;
-              for (var delay : portal.sendAfter(request)) {
+              for (var delay : partner.sendAfter(request)) {
                 // Waiting on another thread keeps the next request from waiting too.
                 CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS)
                     .execute(() -> replies.send(reply));
@@ -82,16 +93,17 @@ class FixtureProviderPortalConfiguration {
   }
 
   /** Discovery may never produce provider replies, so its own login must not be reused here. */
-  private static Map<String, Object> withOwnLogin(Map<String, Object> config, String password) {
+  private static Map<String, Object> withOwnLogin(
+      Map<String, Object> config, String user, String password) {
     if (!password.matches("[A-Za-z0-9_-]{16,}"))
       throw new IllegalStateException(
-          "The provider fixture needs its own Kafka password: at least 16 letters, digits, - or _");
+          user + " needs its own Kafka password: at least 16 letters, digits, - or _");
     var own = new HashMap<>(config);
-    own.put(CommonClientConfigs.CLIENT_ID_CONFIG, USER);
+    own.put(CommonClientConfigs.CLIENT_ID_CONFIG, user);
     own.put(
         SaslConfigs.SASL_JAAS_CONFIG,
         "org.apache.kafka.common.security.scram.ScramLoginModule required username=\"%s\" password=\"%s\";"
-            .formatted(USER, password));
+            .formatted(user, password));
     return own;
   }
 }

@@ -11,6 +11,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Page;
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.StockBasis;
+import io.roomscanner.customer.discovery.application.SharedCatalogue;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
@@ -31,13 +32,14 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.web.servlet.function.RequestPredicate;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
 
 /** Synthetic catalogue on the test classpath. Run it explicitly with spring-boot:test-run. */
 @TestConfiguration(proxyBeanMethods = false)
-@Import(FixtureProviderPortalConfiguration.class)
+@Import({FixtureProviderPortalConfiguration.class, FixturePmsConfiguration.class})
 public class FixtureDiscoveryApplication {
   public static final String NO_DATABASE =
       "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration";
@@ -134,11 +136,17 @@ public class FixtureDiscoveryApplication {
       @Value("${fixture.retry-market:}") String retryMarket,
       @Value("${fixture.outage-market:}") String outageMarket) {
     var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
+    // Rooms in a partner city come from the PMS, through Discovery's own endpoint.
+    RequestPredicate ownCity =
+        request -> SharedCatalogue.owner(request.params().getFirst("cityCode")) == null;
     return RouterFunctions.route()
         .GET(
-            "/providers/{providerId}/rooms", request -> FixtureRoomList.list(request, outageMarket))
+            "/providers/{providerId}/rooms",
+            ownCity,
+            request -> FixtureRoomList.list(request, outageMarket))
         .GET(
             "/providers/{providerId}/rooms/{roomId}",
+            ownCity,
             request -> FixtureRoomList.detail(request, outageMarket))
         .filter(
             (request, next) ->

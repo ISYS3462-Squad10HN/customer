@@ -8,6 +8,10 @@ umask 077
   echo 'Use at least 16 letters, digits, - or _ for the provider fixture password' >&2
   exit 1
 }
+[[ -z "${FIXTURE_PMS_KAFKA_PASSWORD:-}" || "$FIXTURE_PMS_KAFKA_PASSWORD" =~ ^[A-Za-z0-9_-]{16,}$ ]] || {
+  echo 'Use at least 16 letters, digits, - or _ for the PMS fixture password' >&2
+  exit 1
+}
 
 config=$(mktemp)
 trap 'rm -f "$config"' EXIT
@@ -49,3 +53,23 @@ allow discovery Read "${replies[@]}"
 allow pp-fixture Read "${requests[@]}"
 allow pp-fixture Write "${replies[@]}"
 allow pp-fixture Read --group roomscanner.pp.fixture
+
+# The PMS stand-in is optional: set its password to create its topics and login too.
+[[ -n "${FIXTURE_PMS_KAFKA_PASSWORD:-}" ]] || exit 0
+kafka configs --alter --entity-type users --entity-name pms-fixture \
+  --add-config "SCRAM-SHA-512=[iterations=8192,password=$FIXTURE_PMS_KAFKA_PASSWORD]" >/dev/null
+requests=()
+replies=()
+for operation in cities providers rooms; do
+  requests+=(--topic "pms.search.$operation.request")
+  replies+=(--topic "pms.search.$operation.response")
+  for topic in "pms.search.$operation.request" "pms.search.$operation.response"; do
+    kafka topics --create --if-not-exists --topic "$topic" --partitions 1 --replication-factor 1 \
+      --config retention.ms=3600000
+  done
+done
+allow discovery Write "${requests[@]}"
+allow discovery Read "${replies[@]}"
+allow pms-fixture Read "${requests[@]}"
+allow pms-fixture Write "${replies[@]}"
+allow pms-fixture Read --group roomscanner.pms.fixture
