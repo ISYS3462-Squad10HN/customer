@@ -18,12 +18,13 @@ The guest script requires exactly this setup: the port, the read-only config mou
 
 To add it to a guest that still publishes web directly:
 
-1. Confirm that `--current` prints the active SHA. Then take an exclusive `flock` on the `lock` file in the state directory and keep it until step 4, so that no deployment runs in between. Keep a copy of the installed guest script.
-2. Copy `compose.testing-ingress.yml` and `nginx/testing.conf` into the stack directory, owned by root, mode 0644 in a 0755 folder.
+1. Pause automatic deployments, so that the active SHA cannot change before step 5. Stop `roomscanner-testing-poll.timer` on the controller and `roomscanner-retain.timer` on the guest, and wait until neither service is running. Then run `--current` and write down the SHA. If it reports a pending deployment, stop here and recover that first. Keep a copy of the installed guest script.
+2. Take an exclusive `flock` on the `lock` file in the state directory. Copy `compose.testing-ingress.yml` and `nginx/testing.conf` into the stack directory, owned by root, mode 0644 in a 0755 folder.
 3. Run Compose as `Stack` in apply.py does: with `--project-name roomscanner-feature-testing`, the stack directory as `--project-directory`, its `.env` as `--env-file`, every file in `COMPOSE_FILES` and last the `images.json` release overlay. Use this order: `create nginx`, `up -d --no-deps --no-build --pull never web`, `start nginx`. Web must give up port 3000 before nginx can take it. The site is away for these few seconds.
-4. Check `/healthz`, a search and the `Content-Security-Policy` header on 127.0.0.1:3000. Install the new guest script, release the lock and run `--current` again. It must print the same SHA.
+4. Check `/healthz`, a search and the `Content-Security-Policy` header on 127.0.0.1:3000. Install the new guest script. Release the lock before the next step, because `--current` takes it itself and refuses while it is held.
+5. Run `--current`. It must print the SHA from step 1. If any check fails, undo the switch as below. Start both timers again only after this check, or the one after the undo, has passed.
 
-To undo it, take the lock, remove the nginx container, run the same `up` for web without `compose.testing-ingress.yml`, restore the earlier guest script and remove the two files.
+To undo it, keep the timers stopped, or stop them as in step 1. Take the lock, remove the nginx container, run the same `up` for web without `compose.testing-ingress.yml`, restore the earlier guest script and remove the two files. Then release the lock and run `--current` with the restored script. It must print the same SHA.
 
 ## Health versus feature acceptance
 
