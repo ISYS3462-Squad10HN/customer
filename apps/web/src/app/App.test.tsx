@@ -92,7 +92,7 @@ test.each([
 });
 
 test.each([
-  ['/releases', 'Release history', 'First release'],
+  ['/releases', 'Release history', 'First published web build'],
   ['/privacy', 'Privacy Policy', 'Clearing browser data'],
   ['/terms', 'Terms of Service', 'Exploring the demo'],
 ])('%s is public and has a current footer link', (href, title, section) => {
