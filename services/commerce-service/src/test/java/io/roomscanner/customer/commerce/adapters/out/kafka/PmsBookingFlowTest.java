@@ -202,6 +202,21 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
         .formatted(reservation, id, status, room, NO_REFUND);
   }
 
+  private static String ids(UUID id) {
+    return "{\"orderId\":\"%s\",\"pmsBookingId\":\"pms-1\"}".formatted(id);
+  }
+
+  private static String cancelledResult(UUID id) {
+    return "{\"result\":\"CANCELLED\",\"orderId\":\"%s\",\"pmsBookingId\":\"pms-1\",\"booking\":null,\"funds\":%s}"
+        .formatted(id, NO_REFUND);
+  }
+
+  private UUID openedPage() {
+    var id = quoted();
+    web.openPayment(customer, id);
+    return id;
+  }
+
   private String createdResult(UUID id) {
     return "{\"result\":\"CREATED\",\"orderId\":\"%s\",\"pmsBookingId\":\"pms-1\",\"booking\":%s}"
         .formatted(id, stayRecord(id, "PENDING_APPROVAL"));
@@ -224,7 +239,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
         """
         {"messageId":"%s","correlationId":"%s","type":"BookingOutcome","version":1,"source":"PMS",
          "squadCode":"SQUAD-10","sentAt":"2026-12-23T00:00:00Z","payload":{"outcomeId":"%s","type":"%s",
-         "orderId":"%s","squadCode":"SQUAD-9","occurredAt":"2026-12-23T00:00:00Z",%s}}"""
+         "orderId":"%s","pmsBookingId":"pms-1","squadCode":"SQUAD-9","occurredAt":"2026-12-23T00:00:00Z",%s}}"""
             .formatted(UUID.randomUUID(), outcomeId, outcomeId, type, id, fields));
   }
 
@@ -818,7 +833,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     outcome(
         id,
         "CREATE_RESOLVED",
-        "\"result\":\"FAILED\",\"failureCode\":\"NOT_CREATED\",\"version\":1,\"funds\":"
+        "\"result\":\"FAILED\",\"failureCode\":\"NOT_ENOUGH_ROOMS\",\"version\":1,\"funds\":"
             + refund("PENDING", ""));
     assertThat(order(id).failureCode()).isEqualTo("NOT_ENOUGH_ROOMS");
     assertThat(order(id).paymentStatus()).isEqualTo("REFUND_PENDING");
@@ -827,18 +842,177 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void aBrokerOutageDoesNotUseUpAnAttempt() {
-    var id = asked();
+  void anUnacknowledgedSendMayHaveArrivedSoItUsesAnAttempt() {
+    var key = nextKey();
+    var request = new QuoteRequest(stay(), "SQUAD-9", guest(), null);
+    var id = web.quote(customer, key, request).orderId();
+    brokerRefuses();
+    dispatcher.dispatch();
+    brokerAccepts();
+    for (int tick = 0; tick < 5; tick++) {
+      everythingIsDue();
+      dispatcher.dispatch();
+    }
+
+    assertThat(requests(QUOTE).stream().map(this::body))
+        .extracting(b -> b.get("attempt").asInt())
+        .containsExactly(2, 3, 4);
+    assertThat(order(id).status()).isEqualTo("QUOTE_UNANSWERED");
+  }
+
+  @Test
+  void aCreateTheBrokerNeverAcknowledgedStaysUnknownAfterFourAttempts() {
+    var id = openedPage();
+    web.paymentReturn(customer, id);
     brokerRefuses();
     for (int tick = 0; tick < 6; tick++) {
       everythingIsDue();
       dispatcher.dispatch();
     }
-    assertThat(order(id).status()).isEqualTo("QUOTE_PENDING");
     brokerAccepts();
     everythingIsDue();
+    new PmsDispatcher(jdbc, tx, kafka).dispatch();
+    web.paymentReturn(customer, id);
+    bookings.closeExpiredQuotes();
     dispatcher.dispatch();
-    assertThat(body(requests(QUOTE).getFirst()).get("attempt").asInt()).isEqualTo(1);
+
+    assertThat(requests(CREATE)).isEmpty();
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
+    assertThat(order(id).paymentStatus()).isEqualTo("UNVERIFIED");
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "NOT_ENOUGH_ROOMS|BOOKING_NOT_FOUND",
+        "NOT_ENOUGH_ROOMS|NOT_CREATED",
+        "NOT_ENOUGH_ROOMS|SOMETHING_NEW",
+        "\"retryable\":false|\"retryable\":true",
+        "\"pmsBookingId\":\"pms-1\"|\"pmsBookingId\":null",
+        "\"pmsBookingId\":\"pms-1\"|\"pmsBookingId\":\"pms-2\"",
+        "ORDER|11111111-1111-4111-8111-111111111111",
+        "\"orderId\":\"ORDER\"|\"orderId\":null"
+      })
+  void aRefusalOutsideTheAgreementLeavesAPaidOrderUnknown(String agreed, String broken) {
+    var id = booking();
+    reply(CREATE, ok("BookingResult", unknown(id)));
+    var refusal =
+        error("BookingResult", "NOT_ENOUGH_ROOMS", false, ids(id).replace(id.toString(), "ORDER"))
+            .replace(agreed, broken)
+            .replace("ORDER", id.toString());
+
+    assertThatThrownBy(() -> reply(CREATE, refusal)).isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
+    assertThat(order(id).failureCode()).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "ROOM_NOT_FOUND",
+        "QUOTE_NOT_FOUND",
+        "QUOTE_EXPIRED",
+        "QUOTE_MISMATCH",
+        "QUOTE_SUPERSEDED",
+        "INVALID_REQUEST",
+        "QUANTITY_EXCEEDS_GUESTS",
+        "PAYMENT_NOT_COMPLETED",
+        "PAYMENT_AMOUNT_MISMATCH",
+        "NOT_ENOUGH_ROOMS"
+      })
+  void anAgreedRefusalEndsTheBookingAndLeavesTheMoneyToTheOwner(String code) {
+    var id = booking();
+    reply(CREATE, error("BookingResult", code, false, ids(id)));
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    assertThat(order(id).failureCode()).isEqualTo(code);
+
+    funds(id, "PENDING", 1);
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUND_PENDING");
+  }
+
+  @Test
+  void anUnusedPaymentEndsTheCreateOnlyAfterItsFullRefund() {
+    var id = booking();
+    for (var refund :
+        List.of(
+            refund("PENDING", ""),
+            refund("FAILED", ""),
+            refund("SUCCEEDED", "").replace("360.00", "100.00")))
+      assertThatThrownBy(() -> notCreated(id, 1, refund))
+          .isInstanceOf(IllegalArgumentException.class);
+    funds(id, "PENDING", 1);
+    assertThatThrownBy(() -> notCreated(id, 1, NO_REFUND))
+        .isInstanceOf(IllegalArgumentException.class);
+    funds(id, "SUCCEEDED", 2);
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUNDED");
+
+    notCreated(id, 2, refund("SUCCEEDED", ""));
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    assertThat(order(id).failureCode()).isEqualTo("NOT_CREATED");
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUNDED");
+  }
+
+  @Test
+  void aCreateThatHeldNoPaymentEndsWithoutARefund() {
+    var id = booking();
+    notCreated(id, 1, NO_REFUND);
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    // No refund does not prove that nothing was paid, so later news still counts.
+    assertThat(order(id).paymentStatus()).isEqualTo("UNVERIFIED");
+    funds(id, "PENDING", 2);
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUND_PENDING");
+  }
+
+  private void notCreated(UUID id, int version, String funds) {
+    outcome(
+        id,
+        "CREATE_RESOLVED",
+        "\"result\":\"FAILED\",\"failureCode\":\"NOT_CREATED\",\"version\":%d,\"funds\":%s"
+            .formatted(version, funds));
+  }
+
+  @Test
+  void aBookingOutcomeMustNameItsPmsBooking() {
+    var id = booking();
+    assertThatThrownBy(
+            () ->
+                outcome(
+                    id,
+                    "CREATE_RESOLVED",
+                    "\"pmsBookingId\":null,\"result\":\"FAILED\",\"failureCode\":\"NOT_ENOUGH_ROOMS\""))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () -> outcome(id, "CREATE_RESOLVED", "\"result\":\"FAILED\",\"failureCode\":\"LOST\""))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                reply(CREATE, ok("BookingResult", createdResult(id).replace("\"pms-1\"", "null"))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
+
+    // A refund of an unused payment can come before the PMS read any create.
+    outcome(
+        id,
+        "FUNDS_UPDATED",
+        "\"pmsBookingId\":null,\"version\":1,\"funds\":" + refund("PENDING", ""));
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUND_PENDING");
+  }
+
+  @Test
+  void aBookingIdThatComesWithThePriceIsKept() {
+    var id = asked();
+    dispatcher.dispatch();
+    answerQuote(quoteReply().replaceFirst("\\{", "{\"pmsBookingId\":\"pms-1\","));
+    assertThat(order(id).pmsBookingId()).isEqualTo("pms-1");
+
+    web.openPayment(customer, id);
+    web.cancel(customer, id, null);
+    dispatcher.dispatch();
+    assertThat(body(requests(CANCEL).getFirst()).get("payload").get("pmsBookingId").asString())
+        .isEqualTo("pms-1");
   }
 
   // --- replacing a quote ---
@@ -932,6 +1106,130 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     dispatcher.dispatch();
     assertThat(body(requests(QUOTE).getLast()).get("payload").has("replacesOrderId")).isFalse();
     assertThat(order(first).status()).isEqualTo("SUPERSEDED");
+  }
+
+  @Test
+  void anotherOwnerWaitsUntilTheOpenedPaymentPageIsSettled() {
+    var first = openedPage();
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    assertThat(order(first).status()).isEqualTo("QUOTED");
+    assertThat(web.list(customer)).hasSize(1);
+
+    // Nobody returns. The recovery job makes the owner close the page and say what was paid.
+    quoteExpired(1);
+    bookings.closeExpiredQuotes();
+    refused("ORDER_ALREADY_BOOKING", () -> ask(nextKey(), "SQUAD-4", first));
+    dispatcher.dispatch();
+    reply(CREATE, error("BookingResult", "PAYMENT_NOT_COMPLETED", false, ids(first)));
+    assertThat(order(first).paymentStatus()).isEqualTo("UNPAID");
+
+    assertThat(ask(nextKey(), "SQUAD-4", null).status()).isEqualTo("QUOTE_PENDING");
+    // The old tab comes back afterwards.
+    assertThat(web.paymentReturn(customer, first).status()).isEqualTo("NOT_BOOKED");
+    refused("ORDER_CHANGED", () -> web.openPayment(customer, first));
+    dispatcher.dispatch();
+    assertThat(requests(CREATE)).hasSize(1);
+  }
+
+  @Test
+  void aLatePaymentToTheFirstOwnerIsRefundedThereOnly() {
+    var first = openedPage();
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    web.paymentReturn(customer, first);
+    dispatcher.dispatch();
+    reply(CREATE, error("BookingResult", "QUOTE_EXPIRED", false, ids(first)));
+    funds(first, "PENDING", 1);
+    funds(first, "SUCCEEDED", 2);
+    funds(first, "SUCCEEDED", 2);
+
+    assertThat(order(first).status()).isEqualTo("NOT_BOOKED");
+    assertThat(order(first).paymentStatus()).isEqualTo("REFUNDED");
+    assertThat(web.list(customer)).hasSize(1);
+    assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
+        .isZero();
+  }
+
+  @Test
+  void aLatePaymentToTheFirstOwnerCanStillBookThatOrder() {
+    var first = openedPage();
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    quoteExpired(1);
+    bookings.closeExpiredQuotes();
+    dispatcher.dispatch();
+    reply(CREATE, ok("BookingResult", createdResult(first)));
+
+    assertThat(order(first).bookingId()).isNotNull();
+    refused("ORDER_ALREADY_BOOKING", () -> ask(nextKey(), "SQUAD-4", first));
+    assertThat(web.list(customer)).hasSize(1);
+  }
+
+  @Test
+  void twoReplacementsAtTheSameMomentLeaveOneNewOrder() throws Exception {
+    var id = quoted();
+    var one = new CompletableFuture<Boolean>();
+    var other = new CompletableFuture<Boolean>();
+    tx.executeWithoutResult(
+        ignored -> {
+          jdbc.queryForList("select id from commerce_partner_order where id=? for update", id);
+          one.completeAsync(() -> succeeds(() -> ask(nextKey(), "SQUAD-4", id)));
+          other.completeAsync(() -> succeeds(() -> ask(nextKey(), "SQUAD-9", id)));
+          awaitBlocked(2);
+        });
+    assertThat(one.get(10, TimeUnit.SECONDS)).isNotEqualTo(other.get(10, TimeUnit.SECONDS));
+    assertThat(order(id).status()).isEqualTo("SUPERSEDED");
+    assertThat(web.list(customer)).hasSize(2);
+  }
+
+  @Test
+  void aRefundedEarlierOrderNoLongerHoldsUpAnotherOwner() {
+    var first = openedPage();
+    quoteExpired(181);
+    bookings.closeExpiredQuotes();
+    assertThat(order(first).status()).isEqualTo("EXPIRED");
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+
+    funds(first, "PENDING", 1);
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    funds(first, "SUCCEEDED", 2);
+    assertThat(ask(nextKey(), "SQUAD-4", first).status()).isEqualTo("QUOTE_PENDING");
+  }
+
+  @Test
+  void anUnpricedReplacementDoesNotHideTheFirstPaymentPage() {
+    var first = openedPage();
+    var second = ask(nextKey(), "SQUAD-9", first).orderId();
+    jdbc.update(
+        "update commerce_partner_order set created_at=now()-interval '25 hours' where id=?",
+        second);
+    bookings.closeExpiredQuotes();
+    assertThat(order(second).status()).isEqualTo("EXPIRED");
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", second));
+  }
+
+  @Test
+  void openingThePageAndLeavingForAnotherOwnerAtTheSameMomentHaveOneWinner() throws Exception {
+    var id = quoted();
+    var opening = new CompletableFuture<Boolean>();
+    var leaving = new CompletableFuture<Boolean>();
+    tx.executeWithoutResult(
+        ignored -> {
+          jdbc.queryForList("select id from commerce_partner_order where id=? for update", id);
+          opening.completeAsync(() -> succeeds(() -> web.openPayment(customer, id)));
+          leaving.completeAsync(() -> succeeds(() -> ask(nextKey(), "SQUAD-4", id)));
+          awaitBlocked(2);
+        });
+    boolean isOpened = opening.get(10, TimeUnit.SECONDS);
+    assertThat(leaving.get(10, TimeUnit.SECONDS)).isEqualTo(!isOpened);
+    assertThat(order(id).status()).isEqualTo(isOpened ? "QUOTED" : "SUPERSEDED");
+  }
+
+  private static boolean succeeds(Runnable step) {
+    try {
+      step.run();
+      return true;
+    } catch (CommerceError refused) {
+      return false;
+    }
   }
 
   @Test
@@ -1075,7 +1373,8 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
               "CancellationResult",
               "CANCELLATION_NOT_ALLOWED",
               false,
-              "{\"denyReason\":\"PAST_CHECKIN\"}"));
+              "{\"denyReason\":\"PAST_CHECKIN\",\"orderId\":\"%s\",\"pmsBookingId\":\"pms-1\"}"
+                  .formatted(id)));
 
     var order = order(id);
     assertThat(order.status()).isEqualTo("CONFIRMED");
@@ -1091,7 +1390,14 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     web.cancel(customer, id, null);
     dispatcher.dispatch();
     var first = body(requests(CANCEL).getFirst()).get("correlationId");
-    reply(CANCEL, error("CancellationResult", "BOOKING_NOT_FOUND", false, "null"));
+    var requestedAt = body(requests(CANCEL).getFirst()).get("payload").get("requestedAt");
+    reply(
+        CANCEL,
+        error(
+            "CancellationResult",
+            "BOOKING_NOT_FOUND",
+            false,
+            "{\"orderId\":\"%s\"}".formatted(id)));
     assertThat(order(id).cancellation()).isNull();
     assertThat(order(id).cancellationRefusal()).isEqualTo("BOOKING_NOT_FOUND");
 
@@ -1099,6 +1405,8 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     dispatcher.dispatch();
     assertThat(order(id).cancellation()).isEqualTo("REQUESTED");
     assertThat(body(requests(CANCEL).getLast()).get("correlationId")).isNotEqualTo(first);
+    assertThat(body(requests(CANCEL).getLast()).get("payload").get("requestedAt"))
+        .isEqualTo(requestedAt);
   }
 
   @Test
@@ -1110,6 +1418,163 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(order(id).status()).isEqualTo("EXPIRED");
     assertThat(stored()).doesNotContain("Linh");
     assertThat(sent).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-900, 1, 181})
+  void anOpenedPaymentCanBeCancelledBeforeAnyCreate(int secondsPastExpiry) {
+    var id = openedPage();
+    quoteExpired(secondsPastExpiry);
+    assertThat(web.cancel(customer, id, null).cancellation()).isEqualTo("REQUESTED");
+    // The customer returns, the recovery job runs and Commerce restarts.
+    web.paymentReturn(customer, id);
+    bookings.closeExpiredQuotes();
+    new PmsDispatcher(jdbc, tx, kafka).dispatch();
+
+    assertThat(requests(CREATE)).isEmpty();
+    var payload = body(requests(CANCEL).getFirst()).get("payload");
+    assertThat(payload.get("orderId").asString()).isEqualTo(id.toString());
+    assertThat(payload.has("pmsBookingId")).isFalse();
+    assertThat(stored()).doesNotContain("Linh");
+    reply(CANCEL, ok("CancellationResult", cancelledResult(id)));
+    assertThat(order(id).status()).isEqualTo("CANCELLED");
+
+    // The payment arrived late. Its owner refunds it once and repeats the news.
+    funds(id, "PENDING", 1);
+    funds(id, "SUCCEEDED", 2);
+    funds(id, "SUCCEEDED", 2);
+    assertThat(order(id).status()).isEqualTo("CANCELLED");
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUNDED");
+    assertThat(order(id).refundAmountMinor()).isEqualTo(36000);
+    assertThat(requests(CREATE)).isEmpty();
+  }
+
+  @Test
+  void aCustomerWhoPaidTooLateCanStillCancelTheExpiredOrder() {
+    var id = openedPage();
+    quoteExpired(181);
+    bookings.closeExpiredQuotes();
+    assertThat(web.cancel(customer, id, null).cancellation()).isEqualTo("REQUESTED");
+    dispatcher.dispatch();
+    reply(CANCEL, ok("CancellationResult", cancelledResult(id)));
+    assertThat(order(id).status()).isEqualTo("CANCELLED");
+  }
+
+  @Test
+  void cancellingWhileTheCreateStillWaitsSendsOnlyTheCancellation() {
+    var id = openedPage();
+    web.paymentReturn(customer, id);
+    web.cancel(customer, id, new Cancellation("Plans changed"));
+    var requestedAt = payloadOf("CANCEL").get("requestedAt");
+    // An outage outlasts the create window.
+    brokerRefuses();
+    dispatcher.dispatch();
+    quoteExpired(300);
+    brokerAccepts();
+    everythingIsDue();
+    new PmsDispatcher(jdbc, tx, kafka).dispatch();
+
+    assertThat(requests(CREATE)).isEmpty();
+    assertThat(body(requests(CANCEL).getFirst()).get("payload").get("requestedAt"))
+        .isEqualTo(requestedAt);
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
+    assertThat(order(id).cancellation()).isEqualTo("REQUESTED");
+    assertThat(stored()).doesNotContain("Linh");
+  }
+
+  @Test
+  void aCancellationWaitsForACreateThatMayBeOnItsWay() {
+    var id = openedPage();
+    web.paymentReturn(customer, id);
+    brokerRefuses();
+    dispatcher.dispatch();
+    web.cancel(customer, id, null);
+    brokerAccepts();
+    dispatcher.dispatch();
+    assertThat(requests(CANCEL)).isEmpty();
+
+    var correlationId =
+        jdbc.queryForObject(
+            "select correlation_id::text from commerce_partner_command where kind='CREATE'",
+            String.class);
+    everythingIsDue();
+    dispatcher.dispatch();
+    dispatcher.dispatch();
+    assertThat(body(requests(CREATE).getFirst()).get("correlationId").asString())
+        .isEqualTo(correlationId);
+    assertThat(sent.indexOf(requests(CREATE).getFirst()))
+        .isLessThan(sent.indexOf(requests(CANCEL).getFirst()));
+  }
+
+  @Test
+  void aBookingThePmsNeverSawNeedsNoOrderIdInItsRefusal() {
+    var id = booking();
+    web.cancel(customer, id, null);
+    dispatcher.dispatch();
+    assertThatThrownBy(
+            () ->
+                reply(
+                    CANCEL,
+                    error(
+                        "CancellationResult",
+                        "BOOKING_NOT_FOUND",
+                        false,
+                        "{\"orderId\":\"11111111-1111-4111-8111-111111111111\"}")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).cancellation()).isEqualTo("REQUESTED");
+
+    reply(CANCEL, error("CancellationResult", "BOOKING_NOT_FOUND", false, "null"));
+    assertThat(order(id).cancellation()).isNull();
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
+  }
+
+  private JsonNode payloadOf(String kind) {
+    return json.readTree(
+        jdbc.queryForObject(
+            "select payload::text from commerce_partner_command where kind=?", String.class, kind));
+  }
+
+  @Test
+  void aRefusedCancellationOfAStayNobodyRequestedEndsTheOrder() {
+    var id = openedPage();
+    web.cancel(customer, id, null);
+    dispatcher.dispatch();
+    reply(
+        CANCEL,
+        error(
+            "CancellationResult",
+            "BOOKING_NOT_FOUND",
+            false,
+            "{\"orderId\":\"%s\"}".formatted(id)));
+    // No create ever left Commerce, so no booking can exist. The payment is still the owner's.
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    assertThat(order(id).paymentStatus()).isEqualTo("UNVERIFIED");
+
+    // The PMS repeats every final refusal as an outcome.
+    outcome(id, "CANCELLATION_REFUSED", "\"failureCode\":\"INVALID_REQUEST\"");
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    assertThat(order(id).cancellation()).isNull();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "CANCELLATION_NOT_ALLOWED|SOMETHING_NEW",
+        "CANCELLATION_NOT_ALLOWED|BOOKING_IN_PROGRESS",
+        "\"retryable\":false|\"retryable\":true",
+        "\"pmsBookingId\":\"pms-1\"|\"pmsBookingId\":null",
+        "\"orderId\"|\"otherId\""
+      })
+  void aCancellationRefusalOutsideTheAgreementKeepsTheRequest(String agreed, String broken) {
+    var id = created();
+    web.cancel(customer, id, null);
+    dispatcher.dispatch();
+    var refusal =
+        error("CancellationResult", "CANCELLATION_NOT_ALLOWED", false, ids(id))
+            .replace(agreed, broken);
+    assertThatThrownBy(() -> reply(CANCEL, refusal)).isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).cancellation()).isEqualTo("REQUESTED");
   }
 
   @Test

@@ -95,3 +95,7 @@ if ! bash infra/smoke-stack.sh "$cert_dir/fullchain.pem"; then
   exit 1
 fi
 bash infra/data/verify.sh
+if [[ "${ROOMSCANNER_COMMERCE_REPLICAS:-1}" == 2 ]]; then
+  # About three minutes, so only the full runs with two Commerce replicas include it.
+  ROOMSCANNER_DISPOSABLE_STACK=1 bash infra/registry-log-check.sh "${compose[@]:2}"
+fi

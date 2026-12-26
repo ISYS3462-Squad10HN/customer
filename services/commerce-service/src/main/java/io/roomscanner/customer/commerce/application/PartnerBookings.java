@@ -6,6 +6,7 @@ import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -145,7 +146,7 @@ public class PartnerBookings {
           var id = Ids.next();
           var replaced = request.replacesOrderId();
           boolean sameOwner =
-              replaced != null && supersede(customer, replaced).equals(request.squadCode());
+              replaced != null && supersede(customer, replaced, request.squadCode());
           insert(customer, id, request);
           enqueue(id, "QUOTE", quotePayload(id, request, sameOwner));
           store.bindKey(customer, KEY_SCOPE, key, id);
@@ -195,10 +196,17 @@ public class PartnerBookings {
       throw invalid("Use at most 500 characters for the reason.");
     return tx.execute(
         ignored -> {
-          var order = lock(customer, id).order();
+          var held = lock(customer, id);
+          var order = held.order();
           switch (order.status()) {
             case "CANCELLED" -> {
               return order;
+            }
+            case "QUOTED", "EXPIRED" -> {
+              // Without the payment page nothing was paid, so there is nothing to cancel.
+              if (!held.order().paymentOpened()) throw changed();
+              giveUpBooking(id);
+              requestCancel(order, reason);
             }
             case "OUTCOME_UNKNOWN", "PENDING_APPROVAL", "CONFIRMED" -> requestCancel(order, reason);
             default -> throw changed();
@@ -271,21 +279,42 @@ public class PartnerBookings {
    * Closes the earlier order before the owner is asked for the new price. Its payment can then
    * never start a booking, however late the replacement's answer arrives.
    *
-   * @return the earlier order's owner
+   * @return whether the new price comes from the same owner, who closes the earlier payment page
    */
-  private String supersede(UUID customer, UUID id) {
-    var earlier = lock(customer, id).order();
+  private boolean supersede(UUID customer, UUID id, String newOwner) {
+    var held = lock(customer, id);
+    requireReplaceable(held.order());
+    boolean sameOwner = held.order().squadCode().equals(newOwner);
+    if (!sameOwner && mayStillTakePayment(held))
+      throw new CommerceError(
+          409,
+          "PREVIOUS_PAYMENT_OPEN",
+          "The earlier payment page may still take a payment. Wait until its owner settles it.");
+    jdbc.update("update commerce_partner_order set status='SUPERSEDED',guest=null where id=?", id);
+    return sameOwner;
+  }
+
+  private void requireReplaceable(Order earlier) {
     switch (earlier.status()) {
-      case "QUOTED", "EXPIRED" ->
-          jdbc.update(
-              "update commerce_partner_order set status='SUPERSEDED',guest=null where id=?", id);
-      case "SUPERSEDED" -> requireReplacementRefused(id);
+      case "QUOTED", "EXPIRED" -> {}
+      case "SUPERSEDED" -> requireReplacementRefused(earlier.orderId());
       case "OUTCOME_UNKNOWN", "PENDING_APPROVAL", "CONFIRMED" ->
           throw new CommerceError(
               409, "ORDER_ALREADY_BOOKING", "The earlier order is already being booked.");
       default -> throw changed();
     }
-    return earlier.squadCode();
+  }
+
+  /**
+   * Another owner cannot close this order's payment page, and its expiry does not prove it closed.
+   * Only a page nobody opened, or a payment that was refunded, is certain.
+   */
+  private static boolean mayStillTakePayment(Held held) {
+    var order = held.order();
+    if (order.paymentStatus().equals("REFUNDED")) return false;
+    // An owner closes the page of the order before this one only when it answers with a price.
+    boolean mayHideEarlierPage = order.replacesOrderId() != null && held.quoteId() == null;
+    return held.order().paymentOpened() || mayHideEarlierPage;
   }
 
   private void requireReplacementRefused(UUID id) {
@@ -304,6 +333,34 @@ public class PartnerBookings {
     }
   }
 
+  /** From here on no return and no recovery job can start a booking for this order. */
+  private void giveUpBooking(UUID id) {
+    jdbc.update(
+        "update commerce_partner_order set status='OUTCOME_UNKNOWN',guest=null where id=?", id);
+  }
+
+  /** A create that was never sent would only be cancelled again, so it is dropped. */
+  private void dropUnsentCreate(UUID id) {
+    jdbc.update(
+        """
+        update commerce_partner_command set state='ANSWERED',payload=payload-'customer'
+        where order_id=? and kind='CREATE' and sent_at is null
+        """,
+        id);
+  }
+
+  private Instant firstCancelRequest(UUID id) {
+    return jdbc.queryForObject(
+            """
+            update commerce_partner_order set cancel_requested_at=coalesce(cancel_requested_at,?)
+            where id=? returning cancel_requested_at
+            """,
+            Timestamp.class,
+            Timestamp.from(Instant.now().truncatedTo(ChronoUnit.MILLIS)),
+            id)
+        .toInstant();
+  }
+
   private void requestCancel(Order order, String reason) {
     if ("REFUSED".equals(order.cancellation()))
       throw new CommerceError(
@@ -312,12 +369,13 @@ public class PartnerBookings {
       restart(order.orderId(), "CANCEL");
       return;
     }
+    dropUnsentCreate(order.orderId());
     var payload = new LinkedHashMap<String, Object>();
     payload.put("orderId", order.orderId());
     if (order.pmsBookingId() != null) payload.put("pmsBookingId", order.pmsBookingId());
     if (order.bookingId() != null) payload.put("bookingId", order.bookingId());
     if (reason != null && !reason.isBlank()) payload.put("reason", reason);
-    payload.put("requestedAt", Instant.now().truncatedTo(ChronoUnit.MILLIS).toString());
+    payload.put("requestedAt", firstCancelRequest(order.orderId()).toString());
     enqueue(order.orderId(), "CANCEL", payload);
     jdbc.update(
         """

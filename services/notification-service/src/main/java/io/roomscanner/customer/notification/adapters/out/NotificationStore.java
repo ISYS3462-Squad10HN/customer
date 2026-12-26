@@ -29,7 +29,7 @@ public final class NotificationStore {
 
   private boolean allowed(Intent intent) {
     return intent.event() == null
-        || eligibility.eligible(intent.recipient(), intent.event().eventId());
+        || eligibility.eligible(intent.recipient(), intent.event().eventId(), intent.intentId());
   }
 
   private boolean visible(Intent intent) {

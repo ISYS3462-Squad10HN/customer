@@ -39,6 +39,28 @@ public class PartnerOutcomes {
       Set.of("PENDING_APPROVAL", "CONFIRMED", "CANCELLED");
   private static final Set<String> REFUND_STATUSES = Set.of("PENDING", "SUCCEEDED", "FAILED");
 
+  /** The only refusals that end a create. Anything else may hide a paid booking. */
+  private static final Set<String> CREATE_REFUSALS =
+      Set.of(
+          "ROOM_NOT_FOUND",
+          "QUOTE_NOT_FOUND",
+          "QUOTE_EXPIRED",
+          "QUOTE_MISMATCH",
+          "QUOTE_SUPERSEDED",
+          "INVALID_REQUEST",
+          "QUANTITY_EXCEEDS_GUESTS",
+          "PAYMENT_NOT_COMPLETED",
+          "PAYMENT_AMOUNT_MISMATCH",
+          "NOT_ENOUGH_ROOMS");
+
+  /** Ends of a create that only an outcome can report. */
+  private static final Set<String> CREATE_ENDINGS =
+      Set.of("NOT_CREATED", "DEADLINE_EXPIRED", "CANCELLED");
+
+  private static final Set<String> CANCEL_REFUSALS =
+      Set.of("CANCELLATION_NOT_ALLOWED", "BOOKING_ENDED", "INVALID_REQUEST");
+  private static final int MAX_PMS_BOOKING_ID = 64;
+
   /** A booked order only ever moves to the right. */
   private static final List<String> PROGRESS =
       List.of("OUTCOME_UNKNOWN", "PENDING_APPROVAL", "CONFIRMED", "NOT_BOOKED", "CANCELLED");
@@ -78,7 +100,8 @@ public class PartnerOutcomes {
       PaymentMode payment,
       String paymentUrl,
       UUID paymentSessionId,
-      String cancellationPolicy) {}
+      String cancellationPolicy,
+      String pmsBookingId) {}
 
   public record Funds(
       String movement, String status, Money amount, String failureReason, Long version) {}
@@ -142,6 +165,9 @@ public class PartnerOutcomes {
         order -> {
           if (!order.awaitsQuote()) return;
           requireAgreed(order, quote);
+          // The agreement issues this ID with the price but names no field for it, so it may be
+          // absent.
+          identify(order, quote.pmsBookingId(), null);
           jdbc.update(
               """
               update commerce_partner_order set status='QUOTED',failure_code=null,quote_id=?,
@@ -186,7 +212,8 @@ public class PartnerOutcomes {
         correlationId,
         "CREATE",
         order -> {
-          require(order.id().equals(reply.orderId()) && reply.result() != null);
+          requireBinding(order, reply.orderId(), reply.pmsBookingId());
+          require(reply.result() != null);
           identify(order, reply.pmsBookingId(), null);
           switch (reply.result()) {
             // The outcome topic carries the final result, so there is nothing left to resend.
@@ -205,11 +232,8 @@ public class PartnerOutcomes {
         correlationId,
         "CREATE",
         order -> {
-          require(refusal.orderId() == null || refusal.orderId().equals(order.id()));
-          if (refusal.retryable()) {
-            retrySooner(correlationId);
-            return;
-          }
+          requireBinding(order, refusal.orderId(), refusal.pmsBookingId());
+          require(!refusal.retryable() && CREATE_REFUSALS.contains(refusal.code()));
           identify(order, refusal.pmsBookingId(), null);
           recordNotBooked(order, refusal.code());
         });
@@ -220,12 +244,18 @@ public class PartnerOutcomes {
         correlationId,
         "CANCEL",
         order -> {
-          require(order.id().equals(reply.orderId()) && reply.result() != null);
+          requireBinding(order, reply.orderId(), reply.pmsBookingId());
+          require(reply.result() != null);
           identify(order, reply.pmsBookingId(), null);
           switch (reply.result()) {
             case "OUTCOME_UNKNOWN" -> stopSending(order.id(), "CANCEL");
             case "CANCELLED" -> {
-              if (reply.booking() != null) identify(order, null, reply.booking().bookingId());
+              var booking = reply.booking();
+              if (booking != null) {
+                require(
+                    order.id().equals(booking.orderId()) && "CANCELLED".equals(booking.status()));
+                identify(order, null, booking.bookingId());
+              }
               recordCancelled(order, "CUSTOMER", null);
               applyRefund(order, reply.funds());
             }
@@ -239,8 +269,15 @@ public class PartnerOutcomes {
         correlationId,
         "CANCEL",
         order -> {
-          if (refusal.retryable()) retrySooner(correlationId);
-          else if (refusal.code().equals("BOOKING_NOT_FOUND") && order.createResult() == null)
+          boolean isUnknownToPms = refusal.code().equals("BOOKING_NOT_FOUND");
+          require(
+              !refusal.retryable() && (isUnknownToPms || CANCEL_REFUSALS.contains(refusal.code())));
+          // The agreement does not promise any ID for a booking the PMS never saw.
+          if (isUnknownToPms)
+            require(refusal.orderId() == null || order.id().equals(refusal.orderId()));
+          else requireBinding(order, refusal.orderId(), refusal.pmsBookingId());
+          identify(order, refusal.pmsBookingId(), null);
+          if (isUnknownToPms && order.createResult() == null && wasCreateSent(order.id()))
             forgetCancellation(order);
           else recordCancelRefused(order, refusal.code(), refusal.denyReason());
         });
@@ -261,7 +298,11 @@ public class PartnerOutcomes {
   }
 
   private void apply(Held order, Outcome outcome) {
-    require(order.isBooking() || outcome.type().equals("FUNDS_UPDATED"));
+    // A refund of an unused payment can come before the PMS read any create.
+    if (!outcome.type().equals("FUNDS_UPDATED")) {
+      require(order.isBooking());
+      requireBinding(order, outcome.orderId(), outcome.pmsBookingId());
+    }
     identify(order, outcome.pmsBookingId(), outcome.bookingId());
     switch (outcome.type()) {
       case "CREATE_RESOLVED" -> recordResolved(order, outcome);
@@ -270,8 +311,10 @@ public class PartnerOutcomes {
         finish(order.id(), "CREATE");
       }
       case "BOOKING_CANCELLED" -> recordCancelled(order, outcome.cancelledBy(), outcome.reason());
-      case "CANCELLATION_REFUSED" ->
-          recordCancelRefused(order, outcome.failureCode(), outcome.denyReason());
+      case "CANCELLATION_REFUSED" -> {
+        require(outcome.failureCode() != null && CANCEL_REFUSALS.contains(outcome.failureCode()));
+        recordCancelRefused(order, outcome.failureCode(), outcome.denyReason());
+      }
       case "FUNDS_UPDATED" -> require(isRefund(outcome.funds()));
       default -> throw unusable();
     }
@@ -279,10 +322,25 @@ public class PartnerOutcomes {
   }
 
   private void recordResolved(Held order, Outcome outcome) {
-    if ("CREATED".equals(outcome.result())) recordCreated(order, outcome.booking());
-    else if ("FAILED".equals(outcome.result()) && outcome.failureCode() != null)
-      recordNotBooked(order, outcome.failureCode());
-    else throw unusable();
+    if ("CREATED".equals(outcome.result())) {
+      recordCreated(order, outcome.booking());
+      return;
+    }
+    var code = outcome.failureCode();
+    require("FAILED".equals(outcome.result()) && code != null);
+    require(CREATE_REFUSALS.contains(code) || CREATE_ENDINGS.contains(code));
+    if (code.equals("NOT_CREATED")) requireNothingOwed(order, outcome.funds());
+    recordNotBooked(order, code);
+  }
+
+  /** An unused payment ends the create only after the owner returned all of it. */
+  private void requireNothingOwed(Held order, Funds funds) {
+    var fullRefund = refundContent("SUCCEEDED", order.amountMinor(), null);
+    if (isRefund(funds))
+      require(
+          fullRefund.equals(
+              refundContent(funds.status(), minorUnits(funds.amount()), funds.failureReason())));
+    else require(order.refundVersion() == 0 || fullRefund.equals(order.refund()));
   }
 
   private void recordCreated(Held order, Booking booking) {
@@ -344,8 +402,12 @@ public class PartnerOutcomes {
   }
 
   private void recordCancelRefused(Held order, String code, String denyReason) {
-    require(code != null);
-    if (order.status().equals("CANCELLED")) return;
+    if (order.status().equals("CANCELLED") || order.status().equals("NOT_BOOKED")) return;
+    if (order.createResult() == null && !wasCreateSent(order.id())) {
+      // The PMS was never asked to book, so without the cancellation there is still no stay.
+      recordNotBooked(order, "CANCELLED");
+      return;
+    }
     jdbc.update(
         """
         update commerce_partner_order set cancellation='REFUSED',cancellation_refusal=?,deny_reason=?
@@ -355,6 +417,16 @@ public class PartnerOutcomes {
         denyReason,
         order.id());
     finish(order.id(), "CANCEL");
+  }
+
+  private boolean wasCreateSent(UUID orderId) {
+    return jdbc.queryForObject(
+        """
+        select exists(select 1 from commerce_partner_command
+          where order_id=? and kind='CREATE' and sent_at is not null)
+        """,
+        Boolean.class,
+        orderId);
   }
 
   /** The PMS has not seen the create yet. The customer may ask again, as a new request. */
@@ -467,8 +539,15 @@ public class PartnerOutcomes {
       jdbc.update("update commerce_partner_order set status=? where id=?", status, order.id());
   }
 
+  private static void requireBinding(Held order, UUID orderId, String pmsBookingId) {
+    require(order.id().equals(orderId) && pmsBookingId != null);
+  }
+
   /** Learns the partner's IDs. One order never belongs to two bookings. */
   private void identify(Held order, String pmsBookingId, UUID bookingId) {
+    require(
+        pmsBookingId == null
+            || (!pmsBookingId.isBlank() && pmsBookingId.length() <= MAX_PMS_BOOKING_ID));
     require(
         pmsBookingId == null
             || order.pmsBookingId() == null

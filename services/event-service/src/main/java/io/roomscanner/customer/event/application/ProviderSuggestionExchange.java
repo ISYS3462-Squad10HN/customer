@@ -44,7 +44,7 @@ public final class ProviderSuggestionExchange {
       String eventCityCode,
       LocalDate eventStartDate,
       LocalDate eventEndDate) {
-    private boolean matches(ReplyPayload reply) {
+    public boolean matches(ReplyPayload reply) {
       return favoriteId.equals(reply.favoriteId())
           && eventId.equals(reply.eventId())
           && eventCountry.equals(reply.eventCountry())
@@ -74,6 +74,21 @@ public final class ProviderSuggestionExchange {
       Objects.requireNonNull(status, "status");
       Objects.requireNonNull(publishedAt, "publishedAt");
       topProviders = List.copyOf(topProviders);
+      if (status == Status.SUCCESS && topProviders.isEmpty())
+        throw new IllegalArgumentException("Empty success");
+      Provider previous = null;
+      for (var provider : topProviders) {
+        if (provider.overallRating() == null
+            || Integer.valueOf(0).equals(provider.availableRooms()))
+          throw new IllegalArgumentException("Expected rated available stays");
+        if (previous != null) {
+          int order = previous.overallRating().compareTo(provider.overallRating());
+          int ids = previous.providerId().compareTo(provider.providerId());
+          if (order < 0 || ids == 0 || (order == 0 && ids > 0))
+            throw new IllegalArgumentException("Invalid Provider ranking");
+        }
+        previous = provider;
+      }
       if (topProviders.size() > 2 || (status != Status.SUCCESS && !topProviders.isEmpty())) {
         throw new IllegalArgumentException("Providers do not match the suggestion status");
       }

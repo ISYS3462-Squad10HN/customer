@@ -152,7 +152,7 @@ class PmsKafkaBrokerTest extends CommerceDatabaseTest {
         id.toString(),
         "BookingOutcome",
         """
-        "payload":{"outcomeId":"%s","type":"%s","orderId":"%s","squadCode":"SQUAD-9",%s}"""
+        "payload":{"outcomeId":"%s","type":"%s","orderId":"%s","pmsBookingId":"pms-1","squadCode":"SQUAD-9",%s}"""
             .formatted(id, type, order, fields));
   }
 

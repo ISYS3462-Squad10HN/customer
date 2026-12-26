@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS commerce_partner_order (
   pms_booking_id text,
   booking_id uuid UNIQUE,
   cancellation text CHECK (cancellation IN ('REQUESTED','REFUSED')),
+  -- When the customer first asked. The owner judges its policy by this time, so it never changes.
+  cancel_requested_at timestamptz,
   cancellation_refusal text,
   deny_reason text,
   cancelled_by text,

@@ -13,23 +13,29 @@ That contract is still marked as proposed. Keep this link off in shared environm
 | Cancel | `pms.booking.cancel.request` | `pms.booking.cancel.response` | The cancellation stays `REQUESTED`. The customer can ask again. |
 | Outcome | | `pms.booking.outcome` | |
 
-Each request is sent at most four times. An attempt waits ten seconds for its answer, then two, four and eight seconds before the next one. Every resend keeps its correlation ID and payload and gets a new message ID. A send the broker did not acknowledge does not count.
+Each request is sent at most four times. An attempt waits ten seconds for its answer, then two, four and eight seconds before the next one. Every resend keeps its correlation ID and payload and gets a new message ID. A send the broker did not acknowledge counts too, because it may have arrived. After the fourth attempt a create stays `OUTCOME_UNKNOWN`, and Commerce never starts another round for it. Only the customer can start one more round, by asking again for an unanswered price or cancellation.
 
 Quotes use the room ID as the Kafka key. Everything else uses the order ID.
 
-The first create must leave within three minutes of the quote's expiry, and the last resend within 3 minutes 44 seconds. A create that Commerce never tried to send in time becomes `NOT_BOOKED` with `CREATE_WINDOW_MISSED`. If the broker was down and never acknowledged it, Commerce stops at three minutes and the order stays `OUTCOME_UNKNOWN`, because the message may still have arrived. The customer can cancel such an order, and the PMS accepts that at once when it never saw a create. Silence never counts as a failure, because the owner may have taken the money.
+The first create must leave within three minutes of the quote's expiry, and the last resend within 3 minutes 44 seconds. A create that Commerce never tried to send in time becomes `NOT_BOOKED` with `CREATE_WINDOW_MISSED`. If the broker was down and never acknowledged it, Commerce stops at three minutes and the order stays `OUTCOME_UNKNOWN`, because the message may still have arrived. The customer can cancel such an order, and the PMS accepts that at once when it never saw a create. If the broker is down for about a minute, all four attempts can be used up. The owner then refunds the unused payment. The order itself stays `OUTCOME_UNKNOWN` until an outcome arrives or the customer cancels it. Silence never counts as a failure, because the owner may have taken the money.
 
 ## What the customer's order goes through
 
 The `/demo/partner` endpoints keep their address. With the link on they answer at once, and the browser reads the order until it changes. `GET /demo/partner/link` answers `PMS` or `SIMULATED`, so the portal shows the page that fits the switch.
 
-1. `POST /demo/partner` stores the order as `QUOTE_PENDING`. The body needs the stay, the owner's squad code and the guest's name, email, phone and country, which the owner requires for the booking. If no price arrives, `POST /demo/partner/{id}/quote` asks again for the same order.
+1. `POST /demo/partner` stores the order as `QUOTE_PENDING`. The browser sends Commerce the stay, the owner's squad code and the guest's name, email, phone and country. The price request to the PMS carries only the stay and the guest counts. The contact details go out with the create. If no price arrives, `POST /demo/partner/{id}/quote` asks again for the same order.
 2. `POST /demo/partner/{id}/payment` returns the owner's payment page once the order is `QUOTED`. Only `checkout.stripe.com` for Squad 4 and the configured PayPal host for Squad 9 are accepted.
 3. `POST /demo/partner/{id}/payment-return` asks the owner to check the payment and create the booking. Coming back from the page proves nothing, so the payment shows as `UNVERIFIED`. If the customer opened the page and never came back, Commerce asks within a minute of the quote's expiry.
 4. The owner's answer moves the order to `PENDING_APPROVAL`, `CONFIRMED` or `NOT_BOOKED`.
-5. `POST /demo/partner/{id}/cancellation` asks the owner to cancel. Refund news arrives with the answer or later as an outcome.
+5. `POST /demo/partner/{id}/cancellation` asks the owner to cancel. It works from the moment the payment page was opened, also after the price expired. Refund news arrives with the answer or later as an outcome.
 
-Asking for a new price with `replacesOrderId` closes the earlier order first, so its payment can no longer start a booking. Orders carry `paymentOpened`. Once the customer has opened the owner's payment page, the portal stops offering a new price for that order, because the money may already be on its way.
+A cancellation before the create stops it for good: coming back from the payment page or the recovery job can no longer book. It is sent by order ID when the PMS booking ID is not known yet, and it always keeps the time the customer first asked.
+
+Asking for a new price with `replacesOrderId` closes the earlier order first, so its payment can no longer start a booking. The same owner closes its earlier payment page before it answers. Another owner cannot, so Commerce refuses with `PREVIOUS_PAYMENT_OPEN` once the earlier page was opened. If the customer does not return, Commerce asks the earlier owner to book within a minute of the expiry. That owner then books the stay, or closes the page and answers `PAYMENT_NOT_COMPLETED`. After that the customer asks for a new price without `replacesOrderId`. If Commerce was down for that whole time, the order becomes `EXPIRED` without asking the owner, and only a refund ends the wait. PMS part 4 allows the switch at once and relies on a refund. Commerce follows the stricter rule of [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203). A new price without `replacesOrderId` counts as a separate stay and is not held back, even for the same dates.
+
+Orders carry `paymentOpened`. Once the customer has opened the owner's payment page, the portal stops offering a new price for that order, because the money may already be on its way. It offers to cancel instead.
+
+Only the refusal codes the contract lists for a create can end an order as `NOT_BOOKED`, and only when the reply names the order and its PMS booking ID. `NOT_CREATED` also needs the full refund to have succeeded. The one exception is an owner that never reported a refund, which the contract allows when it held no payment. The payment then stays `UNVERIFIED`, and a later refund still counts. News about a refund never changes the booking.
 
 Orders and requests are stored before anything is sent, so a restart continues where it stopped. Two instances can run together because each request is claimed in the database. Repeated outcomes are recognised by their ID, a cancelled order never reopens, and the highest refund version wins. A price that does not match the requested stay, or does not add up, is refused.
 
@@ -56,7 +62,10 @@ SELECT id, squad_code, status, cancellation FROM commerce_partner_order
 WHERE status IN ('QUOTE_PENDING', 'QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL')
    OR (status = 'CONFIRMED' AND check_out >= current_date)
    OR (cancellation = 'REQUESTED' AND status <> 'CANCELLED')
-   OR refund_status = 'PENDING';
+   OR refund_status = 'PENDING'
+   -- The owner may still report a refund for these.
+   OR (status IN ('EXPIRED', 'SUPERSEDED', 'NOT_BOOKED') AND opened_at IS NOT NULL
+       AND refund_status IS NULL AND expires_at > now() - interval '1 day');
 
 SELECT order_id, kind, attempt, state FROM commerce_partner_command WHERE state <> 'ANSWERED';
 ```
@@ -80,9 +89,8 @@ The PMS, Squad 4 and Squad 9 have not taken part in any of these checks.
 ## Still open
 
 - The portal's partner page books one fixed room, the Hanoi Lotus Hotel's Lotus Double from Squad 9. Rooms that partners share through search do not lead to it yet.
-- The contract says the PMS issues its booking ID with the price, but the quote answer has no field for it. Commerce learns it from the create answer.
+- The contract says the PMS issues its booking ID with the price, but the quote answer has no field for it. Commerce keeps `pmsBookingId` if the quote carries it and otherwise learns it from a later answer. Squad 9 (Team 17) still has to confirm the field.
 - The browser contract has no fields yet for the payment page or the guest's details of a partner stay. Until it does, partner stays have no address outside `commerce-demo`.
-- A send the broker did not acknowledge may still have arrived, yet it does not count towards the four attempts. The Provider Portal link counts it. Counting it here would lose a paid create when the broker is down for about a minute.
 - The PMS needs its own login and permissions on our broker. `kafka.sh` does not create them.
 - Commerce does not yet notify the customer about a confirmation or a failed refund, or flag a refund that stays pending for 26 hours.
-- The squads still have to agree on Squad 10's return addresses for Testing and production.
+- Squad 10's HTTPS return addresses for Testing, demo and production are not registered with Squad 9 (Team 17) yet. The contract only settles `localhost`.

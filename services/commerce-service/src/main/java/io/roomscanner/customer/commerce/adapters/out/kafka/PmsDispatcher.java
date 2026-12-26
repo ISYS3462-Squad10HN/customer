@@ -17,7 +17,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Sends the stored PMS requests, each at most four times.
+ * Sends the stored PMS requests, each at most four times. A send the broker did not acknowledge
+ * counts, because the message may still have arrived.
  *
  * <p>An attempt waits ten seconds for its answer, then two, four and eight seconds before the next.
  * After the last one a price waits for the customer to ask again. A create or a cancellation waits
@@ -27,7 +28,6 @@ class PmsDispatcher {
   private static final Logger LOG = LoggerFactory.getLogger(PmsDispatcher.class);
   private static final int MAX_ATTEMPTS = 4;
   private static final int ANSWER_SECONDS = 10;
-  private static final int BROKER_RETRY_SECONDS = 2;
   private static final int BATCH = 32;
 
   /** The fourth attempt of a create that started at the end of its window: 12 + 14 + 18 later. */
@@ -135,24 +135,10 @@ class PmsDispatcher {
         ANSWER_SECONDS + pause,
         row.correlationId());
     return () -> {
-      try {
-        ProviderMessages.send(kafka, message(row, attempt));
-        jdbc.update(
-            "update commerce_partner_command set acknowledged=true where correlation_id=?",
-            row.correlationId());
-      } catch (TimeoutException brokerDown) {
-        // Only acknowledged messages count, or an outage would use up every attempt.
-        jdbc.update(
-            """
-            update commerce_partner_command set attempt=?,due_at=now()+?*interval '1 second'
-            where correlation_id=? and attempt=? and state='OPEN'
-            """,
-            row.attempt(),
-            BROKER_RETRY_SECONDS,
-            row.correlationId(),
-            attempt);
-        throw brokerDown;
-      }
+      ProviderMessages.send(kafka, message(row, attempt));
+      jdbc.update(
+          "update commerce_partner_command set acknowledged=true where correlation_id=?",
+          row.correlationId());
     };
   }
 
@@ -188,19 +174,22 @@ class PmsDispatcher {
     return NOTHING_TO_SEND;
   }
 
-  /** Nothing was ever sent and the PMS would refuse it now, so no booking can exist. */
+  /**
+   * Nothing was ever sent and the PMS would refuse it now, so no booking can exist. A cancellation
+   * drops an unsent create, so none can be waiting here.
+   */
   private Step abandonCreate(Row row) {
     LOG.error("Order {} missed the window for its create", row.orderId());
     jdbc.update(
         """
         update commerce_partner_command set state='ANSWERED',payload=payload-'customer'
-        where order_id=? and state='OPEN'
+        where correlation_id=?
         """,
-        row.orderId());
+        row.correlationId());
     jdbc.update(
         """
         update commerce_partner_order set status='NOT_BOOKED',create_result='FAILED',
-          failure_code='CREATE_WINDOW_MISSED',cancellation=null where id=?
+          failure_code='CREATE_WINDOW_MISSED' where id=?
         """,
         row.orderId());
     return NOTHING_TO_SEND;
