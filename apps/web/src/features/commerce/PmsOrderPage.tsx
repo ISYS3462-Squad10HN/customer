@@ -201,6 +201,7 @@ function OrderStatus(props: StatusProps) {
       {canCancel(order) && (
         <CancelStay
           isBlocked={isBlocked}
+          isPayable={order.status === 'QUOTED'}
           onConfirm={(reason) =>
             act(async () => {
               await send('cancellation', reason ? { reason } : {});
@@ -298,9 +299,9 @@ function PayOwner({
       {separateStay && (
         <div className="partner-notice">
           <p id="partner-separate-hint">
-            You opened another hotel payment page that isn’t settled yet. If you
-            pay here too, you pay for both stays.{' '}
-            <a href={partnerLink('all')}>Check Partner stays</a>
+            Another hotel payment of yours isn’t settled yet. It may still go
+            through or be waiting for a refund, so paying here could mean paying
+            twice. <a href={partnerLink('all')}>Check Partner stays</a>
           </p>
           <label className="rs-choice">
             <input
@@ -323,15 +324,17 @@ function PayOwner({
         type="button"
         className="rs-button rs-button--primary"
         aria-disabled={!isReady || busy || !online}
-        aria-describedby={isReminded ? 'partner-acceptance' : undefined}
+        aria-describedby={
+          isReminded && !isReady ? 'partner-acceptance' : undefined
+        }
         onClick={pay}
       >
         Continue to payment
       </button>
-      {isReminded && (
+      {isReminded && !isReady && (
         <p id="partner-acceptance" role="alert">
           {isAccepted
-            ? 'Tick the box if you want both stays, then continue.'
+            ? 'Tick the box to confirm this separate stay, then continue.'
             : 'Tick the box to accept the hotel’s total, then continue.'}
         </p>
       )}
@@ -341,9 +344,11 @@ function PayOwner({
 
 function CancelStay({
   isBlocked,
+  isPayable,
   onConfirm,
 }: {
   isBlocked: boolean;
+  isPayable: boolean;
   onConfirm: (reason: string) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -376,6 +381,7 @@ function CancelStay({
       <p>
         This can’t be undone. The hotel decides on a refund under the policy
         above.
+        {isPayable && ' Don’t pay on a payment page that is still open.'}
       </p>
       <label>
         Reason (optional)

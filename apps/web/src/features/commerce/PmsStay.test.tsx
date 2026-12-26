@@ -471,8 +471,11 @@ test('a second open payment page needs a clear yes to this exact separate stay',
   expect(text()!.replace(/\s/g, ' ')).toContain(
     'separate stay and will pay Hanoi Lotus Hotel USD 360.00',
   );
+  // The other stay may already be cancelled, so the page must not claim that both go ahead.
+  expect(text()).toContain('may still go through or be waiting for a refund');
+  expect(text()).not.toContain('both stays');
   await click('Continue to payment');
-  expect(alert()).toContain('Tick the box');
+  expect(alert()).toContain('Tick the box to confirm this separate stay');
   expect(sent('POST', '/' + id + '/payment')).toHaveLength(1);
 
   // Leaving the page forgets the answer, so it is asked again.
@@ -496,7 +499,7 @@ test('a second open payment page needs a clear yes to this exact separate stay',
   );
 });
 
-test('after a paid earlier order the hotel’s next price opens with the usual consent only', async () => {
+test('after a paid earlier order the page sends the next price with the usual consent only', async () => {
   current = {
     ...asked,
     status: 'QUOTE_REFUSED',
@@ -518,6 +521,51 @@ test('after a paid earlier order the hotel’s next price opens with the usual c
   expect(host.querySelector('[name=separateStay]')).toBeNull();
   expect(body(sent('POST', '/' + nextId + '/payment')[0])).toEqual({});
   expect(leavePortal).toHaveBeenCalledOnce();
+});
+
+test('a reminder goes away once the box it names is gone', async () => {
+  current = quoted;
+  await mount(page);
+  await click('Continue to payment');
+  expect(alert()).toContain('Tick the box');
+  current = opened;
+  await wait(10_000);
+  expect(control('I’ve paid')).toBeDefined();
+  expect(alert()).toBeUndefined();
+});
+
+test.each(['PREVIOUS_PAYMENT_OPEN', 'PREVIOUS_ORDER_PAID'])(
+  'after %s the customer can choose to start a new request',
+  async (code) => {
+    current = { ...quoted, status: 'EXPIRED' };
+    replies['POST '] = () => json({ code, message: 'Refused.' }, 409);
+    await mount(form + '&from=' + id);
+    await fill(guest);
+    expect(control('Start a new request')).toBeUndefined();
+    await submit();
+    // jsdom does not have it.
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    await click('Start a new request');
+    expect(document.activeElement?.id).toBe('portal-content');
+    expect(location.pathname + location.search).toBe(form);
+    expect(control('Start a new request')).toBeUndefined();
+    expect(field('email').value).toBe(guest.email);
+
+    replies['POST '] = () => json({ ...asked, orderId: nextId });
+    await submit();
+    expect(body(sent('POST', '')[1])).not.toHaveProperty('replacesOrderId');
+  },
+);
+
+test('other refusals offer no new request', async () => {
+  current = quoted;
+  replies['POST '] = () =>
+    json({ code: 'CHECKOUT_PAUSED', message: 'Paused.' }, 409);
+  await mount(form + '&from=' + id);
+  await fill(guest);
+  await submit();
+  expect(alert()).toContain('Paused');
+  expect(control('Start a new request')).toBeUndefined();
 });
 
 test('a refused replacement is never sent again as a separate stay', async () => {
@@ -659,12 +707,13 @@ test('a stay can be cancelled as soon as its payment page was opened', async () 
     json((current = { ...waiting, cancellation: 'REQUESTED' }));
   await mount(page);
   await click('Cancel stay');
+  expect(text()).toContain('Don’t pay on a payment page that is still open');
   await click('Yes, cancel it');
   expect(text()).toContain('Waiting for the hotel to answer');
   expect(control('I’ve paid')).toBeUndefined();
   expect(control('Continue to payment')).toBeUndefined();
   // The first request still counts, so there is nothing to send again.
-  expect(control('Ask the hotel again')).toBeUndefined();
+  expect(control('Cancel stay')).toBeUndefined();
 });
 
 test.each([quoted, { ...opened, status: 'EXPIRED' }])(

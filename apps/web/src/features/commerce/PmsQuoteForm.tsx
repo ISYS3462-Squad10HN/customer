@@ -6,7 +6,7 @@ import {
   type FormEvent,
   type InputHTMLAttributes,
 } from 'react';
-import { navigate } from '../../app/navigation';
+import { navigate, skipToContent } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { DialCodeField } from '../registration/DialCodeField';
 import { FieldShell, describedBy } from '../registration/FieldShell';
@@ -19,6 +19,7 @@ import {
   guestFields,
   partnerLink,
   partnerPath,
+  quoteLink,
   readGuest,
   readOrder,
   replacedBy,
@@ -34,6 +35,9 @@ import { StayFields, readStay } from './StayFields';
 /** The PMS contract names this owner for the demo room. */
 const HOTEL_SQUAD = 'SQUAD-9';
 const MAX_NIGHTS = 30;
+
+/** After these the earlier order can’t be replaced now, and perhaps never. */
+const REPLACEMENT_REFUSALS = ['PREVIOUS_PAYMENT_OPEN', 'PREVIOUS_ORDER_PAID'];
 
 /**
  * The last guest, so asking for a new price doesn't mean typing it all again. Kept in memory only:
@@ -121,6 +125,7 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
   const { run, busy, error } = useAsyncAction();
   const form = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<GuestErrors>({});
+  const [isRefused, setIsRefused] = useState(false);
   // A request whose reply was lost must reach Commerce as the same request. It is not checked
   // again first, so a payment page opened in between is left to the hotel, which refunds it.
   const attempt = useRef<{ typed: string; key: string; request: object }>(
@@ -171,8 +176,10 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
         attempt.current.key,
       ).catch((cause: unknown) => {
         // Commerce refused it, so the next try starts from the earlier order's current state.
-        if (cause instanceof CheckoutError && cause.status === 409)
+        if (cause instanceof CheckoutError && cause.status === 409) {
           attempt.current = undefined;
+          setIsRefused(REPLACEMENT_REFUSALS.includes(cause.code));
+        }
         throw cause;
       });
       // Back must not return to a filled form that would ask for the same stay again.
@@ -232,6 +239,19 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
         <GuestCountry {...field} />
       </fieldset>
       {error && <p role="alert">{error}</p>}
+      {earlier && isRefused && (
+        <a
+          className="partner-link"
+          href={quoteLink()}
+          onClick={(event) => {
+            // The path stays the same, so the portal wouldn't move the focus itself.
+            skipToContent(event);
+            if (event.defaultPrevented) navigate(quoteLink());
+          }}
+        >
+          Start a new request
+        </a>
+      )}
       {!online && <p role="status">You’re offline. Reconnect to continue.</p>}
       <button
         type="submit"
