@@ -271,10 +271,11 @@ public class PartnerOutcomes {
         order -> {
           boolean isUnknownToPms = refusal.code().equals("BOOKING_NOT_FOUND");
           require(
-              order.id().equals(refusal.orderId())
-                  && !refusal.retryable()
-                  && (isUnknownToPms || CANCEL_REFUSALS.contains(refusal.code())));
-          if (!isUnknownToPms) requireBinding(order, refusal.orderId(), refusal.pmsBookingId());
+              !refusal.retryable() && (isUnknownToPms || CANCEL_REFUSALS.contains(refusal.code())));
+          // The agreement does not promise any ID for a booking the PMS never saw.
+          if (isUnknownToPms)
+            require(refusal.orderId() == null || order.id().equals(refusal.orderId()));
+          else requireBinding(order, refusal.orderId(), refusal.pmsBookingId());
           identify(order, refusal.pmsBookingId(), null);
           if (isUnknownToPms && order.createResult() == null && wasCreateSent(order.id()))
             forgetCancellation(order);

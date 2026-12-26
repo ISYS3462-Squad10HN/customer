@@ -13,11 +13,11 @@ That contract is still marked as proposed. Keep this link off in shared environm
 | Cancel | `pms.booking.cancel.request` | `pms.booking.cancel.response` | The cancellation stays `REQUESTED`. The customer can ask again. |
 | Outcome | | `pms.booking.outcome` | |
 
-Each request is sent at most four times. An attempt waits ten seconds for its answer, then two, four and eight seconds before the next one. Every resend keeps its correlation ID and payload and gets a new message ID. A send the broker did not acknowledge counts too, because it may have arrived. After the fourth attempt a create stays `OUTCOME_UNKNOWN`, and Commerce never starts another round for it.
+Each request is sent at most four times. An attempt waits ten seconds for its answer, then two, four and eight seconds before the next one. Every resend keeps its correlation ID and payload and gets a new message ID. A send the broker did not acknowledge counts too, because it may have arrived. After the fourth attempt a create stays `OUTCOME_UNKNOWN`, and Commerce never starts another round for it. Only the customer can start one more round, by asking again for an unanswered price or cancellation.
 
 Quotes use the room ID as the Kafka key. Everything else uses the order ID.
 
-The first create must leave within three minutes of the quote's expiry, and the last resend within 3 minutes 44 seconds. A create that Commerce never tried to send in time becomes `NOT_BOOKED` with `CREATE_WINDOW_MISSED`. If the broker was down and never acknowledged it, Commerce stops at three minutes and the order stays `OUTCOME_UNKNOWN`, because the message may still have arrived. The customer can cancel such an order, and the PMS accepts that at once when it never saw a create. If the broker is down for about a minute, all four attempts can be used up. The owner then refunds the unused payment. Silence never counts as a failure, because the owner may have taken the money.
+The first create must leave within three minutes of the quote's expiry, and the last resend within 3 minutes 44 seconds. A create that Commerce never tried to send in time becomes `NOT_BOOKED` with `CREATE_WINDOW_MISSED`. If the broker was down and never acknowledged it, Commerce stops at three minutes and the order stays `OUTCOME_UNKNOWN`, because the message may still have arrived. The customer can cancel such an order, and the PMS accepts that at once when it never saw a create. If the broker is down for about a minute, all four attempts can be used up. The owner then refunds the unused payment. The order itself stays `OUTCOME_UNKNOWN` until an outcome arrives or the customer cancels it. Silence never counts as a failure, because the owner may have taken the money.
 
 ## What the customer's order goes through
 
@@ -31,9 +31,9 @@ The `/demo/partner` endpoints keep their address. With the link on they answer a
 
 A cancellation before the create stops it for good: coming back from the payment page or the recovery job can no longer book. It is sent by order ID when the PMS booking ID is not known yet, and it always keeps the time the customer first asked.
 
-Asking for a new price with `replacesOrderId` closes the earlier order first, so its payment can no longer start a booking. The same owner closes its earlier payment page before it answers. Another owner cannot, so Commerce refuses with `PREVIOUS_PAYMENT_OPEN` once the earlier page was opened. If the customer does not return, Commerce asks the earlier owner to book within a minute of the expiry. That owner then books the stay, or closes the page and answers `PAYMENT_NOT_COMPLETED`. After that the customer asks for a new price without `replacesOrderId`. PMS part 4 allows the switch at once and relies on a refund. Commerce follows the stricter rule of [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203). A new price without `replacesOrderId` counts as a separate stay and is not held back.
+Asking for a new price with `replacesOrderId` closes the earlier order first, so its payment can no longer start a booking. The same owner closes its earlier payment page before it answers. Another owner cannot, so Commerce refuses with `PREVIOUS_PAYMENT_OPEN` once the earlier page was opened. If the customer does not return, Commerce asks the earlier owner to book within a minute of the expiry. That owner then books the stay, or closes the page and answers `PAYMENT_NOT_COMPLETED`. After that the customer asks for a new price without `replacesOrderId`. If Commerce was down for that whole time, the order becomes `EXPIRED` without asking the owner, and only a refund ends the wait. PMS part 4 allows the switch at once and relies on a refund. Commerce follows the stricter rule of [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203). A new price without `replacesOrderId` counts as a separate stay and is not held back, even for the same dates.
 
-Only the refusal codes the contract lists for a create can end an order as `NOT_BOOKED`, and only when the reply names the order and its PMS booking ID. `NOT_CREATED` also needs the full refund to have succeeded. News about a refund never changes the booking.
+Only the refusal codes the contract lists for a create can end an order as `NOT_BOOKED`, and only when the reply names the order and its PMS booking ID. `NOT_CREATED` also needs the full refund to have succeeded. The one exception is an owner that never reported a refund, which the contract allows when it held no payment. The payment then stays `UNVERIFIED`, and a later refund still counts. News about a refund never changes the booking.
 
 Orders and requests are stored before anything is sent, so a restart continues where it stopped. Two instances can run together because each request is claimed in the database. Repeated outcomes are recognised by their ID, a cancelled order never reopens, and the highest refund version wins. A price that does not match the requested stay, or does not add up, is refused.
 
@@ -60,7 +60,10 @@ SELECT id, squad_code, status, cancellation FROM commerce_partner_order
 WHERE status IN ('QUOTE_PENDING', 'QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL')
    OR (status = 'CONFIRMED' AND check_out >= current_date)
    OR (cancellation = 'REQUESTED' AND status <> 'CANCELLED')
-   OR refund_status = 'PENDING';
+   OR refund_status = 'PENDING'
+   -- The owner may still report a refund for these.
+   OR (status IN ('EXPIRED', 'SUPERSEDED', 'NOT_BOOKED') AND opened_at IS NOT NULL
+       AND refund_status IS NULL AND expires_at > now() - interval '1 day');
 
 SELECT order_id, kind, attempt, state FROM commerce_partner_command WHERE state <> 'ANSWERED';
 ```

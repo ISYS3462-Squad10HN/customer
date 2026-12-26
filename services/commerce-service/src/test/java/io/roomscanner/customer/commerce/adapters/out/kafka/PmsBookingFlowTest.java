@@ -921,6 +921,17 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(order(id).paymentStatus()).isEqualTo("REFUNDED");
   }
 
+  @Test
+  void aCreateThatHeldNoPaymentEndsWithoutARefund() {
+    var id = booking();
+    notCreated(id, 1, NO_REFUND);
+    assertThat(order(id).status()).isEqualTo("NOT_BOOKED");
+    // No refund does not prove that nothing was paid, so later news still counts.
+    assertThat(order(id).paymentStatus()).isEqualTo("UNVERIFIED");
+    funds(id, "PENDING", 2);
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUND_PENDING");
+  }
+
   private void notCreated(UUID id, int version, String funds) {
     outcome(
         id,
@@ -1087,7 +1098,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void aLatePaymentToTheFirstOwnerBooksOrRefundsThatOrderOnly() {
+  void aLatePaymentToTheFirstOwnerIsRefundedThereOnly() {
     var first = openedPage();
     refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
     web.paymentReturn(customer, first);
@@ -1102,6 +1113,37 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(web.list(customer)).hasSize(1);
     assertThat(jdbc.queryForObject("select count(*) from commerce_payment", Integer.class))
         .isZero();
+  }
+
+  @Test
+  void aLatePaymentToTheFirstOwnerCanStillBookThatOrder() {
+    var first = openedPage();
+    refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
+    quoteExpired(1);
+    bookings.closeExpiredQuotes();
+    dispatcher.dispatch();
+    reply(CREATE, ok("BookingResult", createdResult(first)));
+
+    assertThat(order(first).bookingId()).isNotNull();
+    refused("ORDER_ALREADY_BOOKING", () -> ask(nextKey(), "SQUAD-4", first));
+    assertThat(web.list(customer)).hasSize(1);
+  }
+
+  @Test
+  void twoReplacementsAtTheSameMomentLeaveOneNewOrder() throws Exception {
+    var id = quoted();
+    var one = new CompletableFuture<Boolean>();
+    var other = new CompletableFuture<Boolean>();
+    tx.executeWithoutResult(
+        ignored -> {
+          jdbc.queryForList("select id from commerce_partner_order where id=? for update", id);
+          one.completeAsync(() -> succeeds(() -> ask(nextKey(), "SQUAD-4", id)));
+          other.completeAsync(() -> succeeds(() -> ask(nextKey(), "SQUAD-9", id)));
+          awaitBlocked(2);
+        });
+    assertThat(one.get(10, TimeUnit.SECONDS)).isNotEqualTo(other.get(10, TimeUnit.SECONDS));
+    assertThat(order(id).status()).isEqualTo("SUPERSEDED");
+    assertThat(web.list(customer)).hasSize(2);
   }
 
   @Test
@@ -1389,6 +1431,52 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
     assertThat(order(id).cancellation()).isEqualTo("REQUESTED");
     assertThat(stored()).doesNotContain("Linh");
+  }
+
+  @Test
+  void aCancellationWaitsForACreateThatMayBeOnItsWay() {
+    var id = openedPage();
+    web.paymentReturn(customer, id);
+    brokerRefuses();
+    dispatcher.dispatch();
+    web.cancel(customer, id, null);
+    brokerAccepts();
+    dispatcher.dispatch();
+    assertThat(requests(CANCEL)).isEmpty();
+
+    var correlationId =
+        jdbc.queryForObject(
+            "select correlation_id::text from commerce_partner_command where kind='CREATE'",
+            String.class);
+    everythingIsDue();
+    dispatcher.dispatch();
+    dispatcher.dispatch();
+    assertThat(body(requests(CREATE).getFirst()).get("correlationId").asString())
+        .isEqualTo(correlationId);
+    assertThat(sent.indexOf(requests(CREATE).getFirst()))
+        .isLessThan(sent.indexOf(requests(CANCEL).getFirst()));
+  }
+
+  @Test
+  void aBookingThePmsNeverSawNeedsNoOrderIdInItsRefusal() {
+    var id = booking();
+    web.cancel(customer, id, null);
+    dispatcher.dispatch();
+    assertThatThrownBy(
+            () ->
+                reply(
+                    CANCEL,
+                    error(
+                        "CancellationResult",
+                        "BOOKING_NOT_FOUND",
+                        false,
+                        "{\"orderId\":\"11111111-1111-4111-8111-111111111111\"}")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).cancellation()).isEqualTo("REQUESTED");
+
+    reply(CANCEL, error("CancellationResult", "BOOKING_NOT_FOUND", false, "null"));
+    assertThat(order(id).cancellation()).isNull();
+    assertThat(order(id).status()).isEqualTo("OUTCOME_UNKNOWN");
   }
 
   private JsonNode payloadOf(String kind) {
