@@ -1,0 +1,10 @@
+# Web VM only. Joins nginx to the private network it shares with the Cloudflare
+# tunnel, so the tunnel reaches nginx and nothing else. See five-vm-layout.md.
+services:
+  nginx:
+    networks: [tunnel]
+
+networks:
+  tunnel:
+    name: roomscanner-ingress
+    external: true

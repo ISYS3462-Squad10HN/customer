@@ -36,12 +36,23 @@ Initialize stateful dependencies through the deployment script. It rejects missi
 bash "$ROOMSCANNER_DEPLOY_ROOT/scripts/release/deploy.sh" init-stores
 ```
 
-Copy only the broker's public CA certificate, `infra/.kafka-tls/ca/ca.crt`, to VMs 1 and 2. Verify broker initialization before starting clients. Use the [verified release procedure](../scripts/release/CONTEXT.md) to deploy the registry and gateway on VM 4, the application services on VMs 1 and 2, and a web instance on VM 3. From the deployment root on VM 3, start TLS ingress after configuring the certificate in `.env.vm`.
+Copy only the broker's public CA certificate, `infra/.kafka-tls/ca/ca.crt`, to VMs 1 and 2. Verify broker initialization before starting clients. Use the [verified release procedure](../scripts/release/CONTEXT.md) to deploy the registry and gateway on VM 4, the application services on VMs 1 and 2, and a web instance on VM 3. From the deployment root on VM 3, create the tunnel network once with `docker network create --internal roomscanner-ingress`. Then start TLS ingress after configuring the certificate in `.env.vm`.
 
 ```bash
 docker compose --project-name roomscanner-customer-deploy --env-file .env.vm -f infra/compose.dev.yml \
-  -f infra/compose.deploy.yml -f infra/compose.vm.yml -f infra/compose.ingress.yml up -d --no-build --no-deps nginx
+  -f infra/compose.deploy.yml -f infra/compose.vm.yml -f infra/compose.ingress.yml \
+  -f infra/compose.tunnel.yml up -d --no-build --no-deps nginx
 ```
+
+### Cloudflare tunnel
+
+Visitors reach the portal through the Cloudflare tunnel, then nginx, then the web container. All three run as containers on VM 3.
+
+- The tunnel container joins two networks: its own network for the outbound connection to Cloudflare, and `roomscanner-ingress`, which [compose.tunnel.yml](compose.tunnel.yml) shares with nginx. It stays off the `edge` network, so it cannot reach web directly.
+- The published application in Cloudflare points at `https://nginx:8443`, with Access required. Certificate checks stay on. The CA pool in the tunnel container holds nginx's certificate, which must name `nginx`.
+- The tunnel container runs outside Compose. After you recreate it, join it again with `docker network connect roomscanner-ingress <tunnel container>`.
+- To replace the certificate, add the new one to the CA pool next to the old one and restart the tunnel container. Then replace the certificate and key, and run `nginx -s reload` in the nginx container. Once the check below passes, remove the old certificate from the CA pool and restart the tunnel container again.
+- To check the path without a public request, call `https://nginx:8443/healthz` from the tunnel container's network namespace with that CA pool.
 
 Test guest resource headroom before increasing replica counts.
 
