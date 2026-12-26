@@ -50,6 +50,14 @@ class DeploymentTest(unittest.TestCase):
             "org.opencontainers.image.revision": B,
             "org.opencontainers.image.source": deploy.REPOSITORY}}}])
 
+    def test_provider_enables_room_reads_without_replacing_gateway_routes(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True}})
+        with patch.object(deploy, "run"):
+            stack.use_images(self.previous, [], True)
+        env = json.loads(stack.overlay.read_text())["services"]["api-gateway"]["environment"]
+        self.assertEqual(env, {"DISCOVERY_CATALOGUE_ENABLED": "true", "ROOMSCANNER_TESTING_ROOMS": "true"})
+
     def test_provider_bootstraps_with_signed_image_and_survives_partial_and_empty_updates(self):
         self.candidate = {deploy.DISCOVERY: self.candidate["web"]}
         image = json.loads(self.image_ok())

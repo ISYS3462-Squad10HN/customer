@@ -499,13 +499,10 @@ class Stack:
                                 "DISCOVERY_CATALOGUE_ROOMS": "true",
                                 "DISCOVERY_CATALOGUE_REPLY_GROUP": "roomscanner.cp.discovery.testing-replies"},
             })
-            route = {"id": "testing-provider-rooms", "uri": "lb://discovery-service",
-                     "predicates": ["Method=GET", "Path=/api/providers/*/rooms,/api/providers/*/rooms/*"],
-                     "filters": ["StripPrefix=1", "RemoveRequestHeader=Authorization",
-                                 "RemoveRequestHeader=Cookie"]}
             services["api-gateway"]["environment"] = {
                 "DISCOVERY_CATALOGUE_ENABLED": "true",
-                "SPRING_APPLICATION_JSON": json.dumps({"spring.cloud.gateway.server.webflux.routes": [route]})}
+                "ROOMSCANNER_TESTING_ROOMS": "true",
+            }
         elif self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
         atomic_json(self.overlay, {"services": services})

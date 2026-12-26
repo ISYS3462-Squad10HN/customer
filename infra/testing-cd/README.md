@@ -29,7 +29,8 @@ do not compile the standalone provider. The source stays in `infra/testing-cd/pr
    the marked image, the next signed runtime update can activate it.
 
 The adapter binds both processes to the same verified image ID, adds only GET
-room routes in Testing and checks Tokyo Bay search and rooms through the web
+room routes via `ROOMSCANNER_TESTING_ROOMS=true` without replacing the active
+gateway profile's routes. It checks Tokyo Bay search and rooms through the web
 endpoint. It recreates a missing provider on partial updates and signed replays.
 Documentation-only pushes leave the running stack alone. A failed first activation
 removes the extra container and restores the previous Discovery and gateway
