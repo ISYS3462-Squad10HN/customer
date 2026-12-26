@@ -450,7 +450,7 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     web.openPayment(customer, id, null);
 
     assertThat(order(id).paymentOpened()).isTrue();
-    assertThat(order(id).paymentStatus()).isEqualTo("UNPAID");
+    assertThat(order(id).paymentStatus()).isEqualTo("UNVERIFIED");
   }
 
   @Test
