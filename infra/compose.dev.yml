@@ -11,9 +11,9 @@ x-discovery-environment: &discovery-env
   SPRING_CLOUD_INETUTILS_IGNOREDINTERFACES: "eth[1-9][0-9]*"
   JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
   DISCOVERY_ENABLED: "true"
-  # The registry client logs the address below. This hides the login part of any address in a message or stack trace.
+  EUREKA_DEFAULT_ZONE: "http://service-registry:8761/eureka/"
+  EUREKA_AUTH_PASSWORD: "${REGISTRY_PASSWORD:?set a local registry password}"
   LOGGING_PATTERN_CONSOLE: "%replace(%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %5p [%t] %-40.40logger{39} : %m%n%wEx){'://[^@/ ]+@', '://***@'}"
-  EUREKA_DEFAULT_ZONE: "http://registry:${REGISTRY_PASSWORD:?set a local registry password}@service-registry:8761/eureka/"
 
 x-data-environment: &data-env
   <<: *discovery-env

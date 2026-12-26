@@ -232,13 +232,20 @@ jobs:
           REVIEW_TEST_JDBC_URL: ${{ matrix.name == 'review-service' && format('jdbc:postgresql://127.0.0.1:{0}/review_test', job.services.review-postgres.ports['5432']) || '' }}
           REVIEW_TEST_JDBC_USER: ${{ matrix.name == 'review-service' && 'review_test' || '' }}
           REVIEW_TEST_JDBC_PASSWORD: ${{ matrix.name == 'review-service' && format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am install
       - name: Require 90% coverage on changed executable lines
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Verify changed shared registry auth code and runtime
+        if: matrix.registryAuth
+        timeout-minutes: 4
+        run: |
+          module=services/registry-client-security
+          node scripts/ci/coverage.mjs jacoco "$module/target/site/jacoco/jacoco.xml" "$module/src/main/java"
+          python3 scripts/ci/verify-registry-auth.py "$MODULE_PATH/target/api-gateway.jar"
       - name: Package for a runtime-only change
         if: '!matrix.verify'
-        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true package
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true install
       - name: Write resolved dependency SBOM
         run: mvn --batch-mode --no-transfer-progress -f "$MODULE_PATH/pom.xml" org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
       - name: Build and export this module image
