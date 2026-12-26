@@ -2,6 +2,8 @@ package io.roomscanner.customer.discovery.fixtures;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.config.SaslConfigs;
@@ -60,7 +62,12 @@ class FixtureProviderPortalConfiguration {
         (MessageListener<String, byte[]>)
             request -> {
               var reply = portal.answer(request);
-              if (reply != null) replies.send(reply);
+              if (reply == null) return;
+              for (var delay : portal.sendAfter(request)) {
+                // Waiting on another thread keeps the next request from waiting too.
+                CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS)
+                    .execute(() -> replies.send(reply));
+              }
             });
     return new ConcurrentMessageListenerContainer<>(
         new DefaultKafkaConsumerFactory<>(

@@ -42,6 +42,15 @@ Keep `DISCOVERY_CATALOGUE_ROOMS` off on the shared Testing site. The room adapte
 
 Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check has passed on Testing. Check both cities from search to room list to a freshly opened room page with the same hotel and room IDs. Also check that a direct API search for another city, such as `JP-SPK`, is refused, that an outage has no fallback, that the switch is off by default, and that rollback works.
 
+Testers choose when the reply arrives. For a search, type the phrase as the hotel name. For rooms, open the hotel in Tokyo or Seoul, with `DISCOVERY_CATALOGUE_ROOMS` on.
+
+| Case | Search phrase | Hotel, Tokyo / Seoul | Expected result |
+| --- | --- | --- | --- |
+| No answer | `test no answer` | Mori Retreat / Sori Retreat | Unavailable |
+| Slow, 3 seconds | `test slow answer` | None | The city's hotels, after a retry |
+| Too late, 10 seconds | `test late answer` | Aoi Residence / Bom Residence | Unavailable, and the late reply is ignored |
+| Sent twice | `test repeated answer` | Kumo House / Dalsoop House | Normal, with nothing shown twice |
+
 A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 
 To roll back, remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.

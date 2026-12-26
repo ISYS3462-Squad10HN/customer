@@ -12,6 +12,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
 import io.roomscanner.customer.discovery.fixtures.FixtureRoomList.RoomListing;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,6 +42,7 @@ final class FixtureProviderPortal {
 
   private static final Logger LOG = LoggerFactory.getLogger(FixtureProviderPortal.class);
   private static final JsonMapper JSON = new JsonMapper();
+  private static final String SEARCH_REQUEST = "rs.cp.pp.room-search.request";
   private static final String EXACT = "EXACT";
   private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
   private static final String INVALID_LOCATION = "ERR_INVALID_LOCATION";
@@ -53,7 +55,7 @@ final class FixtureProviderPortal {
   // Add a booking operation here once Commerce sends its contract request.
   private final Map<String, Exchange> exchanges =
       Map.of(
-          "rs.cp.pp.room-search.request",
+          SEARCH_REQUEST,
           new Exchange("rs.pp.cp.room-search.reply", this::search),
           "rs.cp.pp.provider-rooms.request",
           new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
@@ -69,6 +71,26 @@ final class FixtureProviderPortal {
 
   String[] requestTopics() {
     return exchanges.keySet().toArray(String[]::new);
+  }
+
+  /** When to send each copy of the reply, counted from the request. */
+  List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
+    return delivery(request).sendAfter();
+  }
+
+  private static FixtureDelivery delivery(ConsumerRecord<String, byte[]> request) {
+    if (request.topic().equals(SEARCH_REQUEST)) {
+      var search = read(request.value(), SearchRequest.class);
+      return FixtureDelivery.forSearch(search == null ? null : search.q());
+    }
+    var rooms = read(request.value(), RoomsRequest.class);
+    if (rooms == null || rooms.providerId() == null) return FixtureDelivery.NORMAL;
+    return FixtureMarkets.all().stream()
+        .flatMap(market -> FixtureDiscoveryApplication.providers(market, null, null).stream())
+        .filter(provider -> provider.id().equalsIgnoreCase(rooms.providerId()))
+        .findFirst()
+        .map(provider -> FixtureDelivery.forHotel(provider.name()))
+        .orElse(FixtureDelivery.NORMAL);
   }
 
   /** Returns null when the provider must stay silent, so CP takes its own timeout path. */
@@ -271,11 +293,13 @@ final class FixtureProviderPortal {
     }
 
     Query query() {
+      // A test phrase picks the delivery. The search itself then covers the whole city.
+      boolean isTestPhrase = FixtureDelivery.forSearch(q) != FixtureDelivery.NORMAL;
       return new Query(
           city,
           country,
           cityCode,
-          q == null ? null : q.strip(),
+          q == null || isTestPhrase ? null : q.strip(),
           orEmpty(categories),
           orEmpty(roomTypes),
           orEmpty(amenities),
