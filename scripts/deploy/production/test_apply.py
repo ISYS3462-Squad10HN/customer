@@ -822,6 +822,19 @@ class LoadedImage(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "another commit"):
                         docker.load("image.tar", record("web", "v0.0.3", COMMIT))
 
+    def test_image_with_test_data_is_never_released(self):
+        labels = {"org.opencontainers.image.revision": COMMIT, "org.opencontainers.image.source": apply.SOURCE}
+        testing_entrypoint = ["java", "-cp", "fixtures:classes:libs/*",
+                              "io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication"]
+        docker = apply.Docker("env", {})
+        for config in ({"Labels": labels | {"io.roomscanner.fixture": "true"}},
+                       {"Labels": labels, "Entrypoint": testing_entrypoint},
+                       {"Labels": labels, "Entrypoint": None, "Cmd": testing_entrypoint}):
+            with self.subTest(config), patch.object(apply, "run"), \
+                    patch.object(docker, "inspect", return_value={"Config": config}), \
+                    self.assertRaisesRegex(RuntimeError, "test data"):
+                docker.load("image.tar", record("discovery-service", "v0.0.3", COMMIT))
+
 
 class ReleaseScripts(unittest.TestCase):
     """The repository's own release scripts make the decision; these stand-ins record how they are called."""

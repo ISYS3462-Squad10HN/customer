@@ -533,7 +533,11 @@ class Docker:
 
     def load(self, archive, record):
         run("docker", "image", "load", "--input", archive, timeout=600)
-        labels = self.inspect("image", reference(record))["Config"]["Labels"] or {}
+        config = self.inspect("image", reference(record))["Config"]
+        labels = config["Labels"] or {}
+        command = " ".join((config.get("Entrypoint") or []) + (config.get("Cmd") or []))
+        need("io.roomscanner.fixture" not in labels and "fixture" not in command.lower(),
+             "image carries test data")
         need(labels.get("org.opencontainers.image.revision") == record["commit"]
              and labels.get("org.opencontainers.image.source") == SOURCE, "image was built from another commit")
 
