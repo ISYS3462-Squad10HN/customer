@@ -21,7 +21,7 @@ Each application receives only its own local data password. Notification uses it
 
 ## Provider Portal stand-in on Testing
 
-The Testing Discovery image carries a synthetic Provider Portal (PP). It receives the room-search and provider-rooms requests from Kafka and sends the contract's replies, so Discovery uses its real adapter. It is off by default. Without it, the Testing image answers from the same data inside its own process. Production images contain neither, and [CI checks this](../scripts/ci/CONTEXT.md#testing-fixtures).
+The Testing Discovery image carries a synthetic Provider Portal (PP). It receives the room-search and provider-rooms requests from Kafka and sends the contract's replies, so Discovery uses its real adapter. A second switch makes it answer Commerce's [booking messages](#bookings) too. It is off by default. Without it, the Testing image answers from the same data inside its own process. Production images contain neither, and [CI checks this](../scripts/ci/CONTEXT.md#testing-fixtures).
 
 The stand-in signs in to Kafka as `pp-fixture`. Discovery's login can write requests and read replies, but cannot write replies. To turn it on, on Testing only:
 
@@ -44,7 +44,34 @@ Nam and Vinh agreed to turn rooms on for Tokyo and Seoul after the search check 
 
 A search without `matchMode` gets the contract's older matching, where one matching criterion is enough, and a reply without `matchMode`. `EXACT` requests get exact matching and the echo. `FULL_TEXT_V1` is not supported.
 
-To roll back, remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
+To roll back, turn [bookings](#bookings) off first, then remove those settings and recreate the two services the same way. The topics and login can stay. Do this before the real PP connects to the Testing broker: two responders on the same topics would both answer each request. Never load the overlay or run the script on Production, where the real PP answers these topics.
+
+### Bookings
+
+With `FIXTURE_BOOKINGS=true` the stand-in also answers quote, create, status and cancel requests, sends the hotel's decisions and records settlement reports. It records each report once in memory and logs it. A report that is pending, failed or unknown counts as not settled, and no report changes a booking. Turn it on together with Commerce's Provider Portal link, [issue 369](https://github.com/ISYS3462-Squad10HN/customer/issues/369):
+
+1. Run `kafka.sh` from that change, which creates the topics Commerce writes. Then run `provider-fixture.sh` again. It creates the reply topics, which Commerce needs in order to start.
+2. Set `FIXTURE_BOOKINGS=true` and recreate Discovery. Its log says `The booking stand-in is ready`. If a topic is missing it logs a warning and tries again, while search and rooms keep working. A missing write permission shows only at the first answer.
+3. Switch Commerce to Kafka with its own guide.
+
+Testers choose the result by choosing the hotel. The name is the same in every sample city, after the city's name:
+
+| Hotel in Japan | Hotel in South Korea | What happens |
+|---|---|---|
+| Nami Hostel | Nabi Hostel | The hotel declines after about 15 seconds. The payment is refunded. |
+| Tsubaki Villa | Haebit Villa | The hotel confirms after about 15 seconds and cancels 30 seconds later. The payment is refunded. |
+| Any other | Any other | The hotel confirms after about 15 seconds. |
+
+A customer can cancel while the booking waits or after it is confirmed.
+
+The stand-in stores nothing. After a restart it reads the request topics again and reaches the same prices, booking IDs and decisions. It then sends every decision again, and Commerce ignores the ones it already has. This has limits:
+
+- It forgets a booking when its messages expire after about seven days. A later cancellation may be refused or stay open in Commerce.
+- Changing a sample price or a hotel's behaviour also changes how older bookings are read. Settle open bookings on Testing first.
+- Bookings do not reduce the number of free rooms.
+- Run one instance. A second one would answer every request again.
+
+To turn bookings off, switch Commerce back first. Its guide lists the open orders to settle, because the simulated owner does not know them.
 
 ## Service networks
 

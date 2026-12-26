@@ -49,3 +49,19 @@ allow discovery Read "${replies[@]}"
 allow pp-fixture Read "${requests[@]}"
 allow pp-fixture Write "${replies[@]}"
 allow pp-fixture Read --group roomscanner.pp.fixture
+
+# Bookings. Commerce creates the topics it writes. The Provider Portal side creates its replies.
+# The stand-in reads the requests again after a restart, so both sides keep them for seven days.
+booking_requests=(--topic rs.cp.pp.payment-settlement)
+booking_replies=(--topic rs.pp.cp.booking-outcome)
+for operation in booking-quote booking-create booking-status booking-cancel; do
+  booking_requests+=(--topic "rs.cp.pp.$operation.request")
+  booking_replies+=(--topic "rs.pp.cp.$operation.reply")
+done
+for topic in "${booking_replies[@]}"; do
+  [[ "$topic" == --topic ]] && continue
+  kafka topics --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=604800000
+done
+allow pp-fixture Read "${booking_requests[@]}"
+allow pp-fixture Write "${booking_replies[@]}"
