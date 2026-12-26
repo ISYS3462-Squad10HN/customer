@@ -2,12 +2,14 @@ package io.roomscanner.customer.registry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.netflix.eureka.cluster.PeerEurekaNodes;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
@@ -17,6 +19,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
     properties = "REGISTRY_PASSWORD=test-registry-password")
 class ServiceRegistryApplicationTest {
   @LocalServerPort private int port;
+
+  @Autowired private PeerEurekaNodes peers;
 
   private final HttpClient client =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -35,6 +39,11 @@ class ServiceRegistryApplicationTest {
     var response = get("/eureka/apps");
 
     assertThat(response.statusCode()).isEqualTo(401);
+  }
+
+  @Test
+  void doesNotTreatItselfAsAnotherRegistry() {
+    assertThat(peers.getPeerEurekaNodes()).isEmpty();
   }
 
   private HttpResponse<String> get(String path) throws Exception {
