@@ -22,7 +22,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
-import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -152,33 +151,41 @@ public class FixtureDiscoveryApplication {
   }
 
   public static Page findExact(Query query) throws TimeoutException {
-    return find(query, FixtureDiscoveryApplication::matchingProviders);
+    return find(query, Mode.EXACT);
   }
 
   /** The contract's older search without a match mode: one matching criterion is enough. */
   static Page findAny(Query query) {
-    return find(query, FixtureDiscoveryApplication::providersWithAnyCriterion);
+    return find(query, Mode.ANY_CRITERION);
   }
 
-  private static Page find(
-      Query query, BiFunction<Query, FixtureMarkets, List<Match>> matchingProviders) {
+  private enum Mode {
+    EXACT,
+    ANY_CRITERION
+  }
+
+  private static Page find(Query query, Mode mode) {
     var market = FixtureMarkets.resolve(query);
     var matching =
         withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
-            ? matchingProviders.apply(query, market)
+            ? switch (mode) {
+              case EXACT -> matchingProviders(query, market);
+              case ANY_CRITERION -> providersWithAnyCriterion(query, market);
+            }
             : List.<Match>of();
 
-    // Fixture-only cursors identify the preceding page boundary under the same criteria.
+    // Fixture-only cursors identify the preceding page boundary under the same mode and criteria.
     int start = 0;
     if (query.cursor() != null) {
       for (int offset = query.limit(); offset < matching.size(); offset += query.limit()) {
-        if (query.cursor().equals(cursor(query, offset))) start = offset;
+        if (query.cursor().equals(cursor(mode, market, query, offset))) start = offset;
       }
       if (start == 0) throw new InvalidSelection(Reason.CURSOR);
     }
     int end = Math.min(start + query.limit(), matching.size());
     return new Page(
-        matching.subList(start, end), end < matching.size() ? cursor(query, end) : null);
+        matching.subList(start, end),
+        end < matching.size() ? cursor(mode, market, query, end) : null);
   }
 
   static List<Provider> providers(FixtureMarkets market, LocalDate arrival, LocalDate departure) {
@@ -356,7 +363,8 @@ public class FixtureDiscoveryApplication {
   }
 
   private static boolean meetsAnyCriterion(Query query, Match match) {
-    boolean hasTerm = query.providerName() != null && !query.providerName().isBlank();
+    String term = searchTerm(query);
+    boolean hasTerm = !term.isEmpty();
     if (!hasTerm
         && query.categories().isEmpty()
         && query.roomTypes().isEmpty()
@@ -364,7 +372,7 @@ public class FixtureDiscoveryApplication {
     return query.categories().contains(match.category())
         || query.roomTypes().stream().anyMatch(match.roomTypes()::contains)
         || query.amenities().stream().anyMatch(match.amenities()::contains)
-        || (hasTerm && describes(match, query.providerName()));
+        || (hasTerm && describes(match, term));
   }
 
   /** The contract only calls this term broad. Here any of its words may match any listed text. */
@@ -372,12 +380,12 @@ public class FixtureDiscoveryApplication {
     var listed =
         (match.name() + " " + match.category() + match.roomTypes() + match.amenities())
             .toLowerCase(Locale.ROOT);
-    return Stream.of(term.toLowerCase(Locale.ROOT).split("\\s+")).anyMatch(listed::contains);
+    return Stream.of(term.split("\\s+")).anyMatch(listed::contains);
   }
 
   private static List<Match> matchingProviders(Query query, FixtureMarkets market) {
     var matches = new java.util.ArrayList<Match>();
-    String term = query.providerName() == null ? "" : query.providerName().toLowerCase(Locale.ROOT);
+    String term = searchTerm(query);
     int requestedRooms = query.stay().rooms() == null ? 1 : query.stay().rooms();
     for (Provider provider : providers(market, query.stay().checkIn(), query.stay().checkOut())) {
       if (!query.categories().isEmpty() && !query.categories().contains(provider.category()))
@@ -418,13 +426,19 @@ public class FixtureDiscoveryApplication {
     return matches;
   }
 
-  private static String cursor(Query query, int offset) {
+  /** Matching and cursors share this, so equivalent spellings stay the same search. */
+  private static String searchTerm(Query query) {
+    return query.providerName() == null
+        ? ""
+        : query.providerName().strip().toLowerCase(Locale.ROOT);
+  }
+
+  private static String cursor(Mode mode, FixtureMarkets market, Query query, int offset) {
     var scope =
         List.of(
-            query.city(),
-            query.country(),
-            String.valueOf(query.cityCode()),
-            String.valueOf(query.providerName()),
+            mode,
+            market.code(),
+            searchTerm(query),
             query.categories().stream().sorted().toList(),
             query.roomTypes().stream().sorted().toList(),
             query.amenities().stream().sorted().toList(),

@@ -4,8 +4,6 @@ import { AuthLayout } from '../shared/ui/AuthLayout';
 import type { PortalPageProps } from './App';
 import { readPortalUrl } from './routes';
 
-const forms = { signIn: <SignInPage />, register: <RegisterPage /> };
-
 /**
  * Serves both /sign-in and /register. The shell renders the same component for either
  * address, so the card stays mounted and animates between the two forms.
@@ -15,7 +13,8 @@ export function AuthRoute({ href }: PortalPageProps) {
   return (
     <AuthLayout
       side={path === '/register' ? 'register' : 'signIn'}
-      forms={forms}
+      // The sign-in form reads returnTo from this address.
+      forms={{ signIn: <SignInPage href={href} />, register: <RegisterPage /> }}
     />
   );
 }

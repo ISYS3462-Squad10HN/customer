@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: check-fixture-boundary.sh <absent|present> <image or directory>
-# Only Testing images may carry the synthetic provider catalogue. "absent" fails on any trace of it.
-# "present" needs every fixture of that image, listed from this repository. Run it from the root.
+# Only the Testing Discovery image may carry the synthetic provider catalogue. "absent" fails on any trace of it.
+# "present" needs every fixture of the image, listed from this repository. Run it from the root.
 set -euo pipefail
 expected=$1
 target=$2
@@ -65,20 +65,6 @@ case "$target" in
     done
     require_copy "$catalogue/markets.tsv" app/fixtures/markets.tsv
     require_copy "$catalogue/branches.tsv" app/fixtures/branches.tsv
-    ;;
-  roomscanner/web:*)
-    sources=("$catalogue"/*.webp)
-    for source in "${sources[@]}"; do
-      require_copy "$source" "html/src/features/discovery/fixtures/$(basename "$source")"
-    done
-    # The web build inlines the city list into its scripts. It leaves branches.tsv out on purpose,
-    # because only the development map reads that file.
-    cut -f2 "$catalogue/markets.tsv" | tr -d '\r' | sort -u > "$work/wanted"
-    cat /dev/null "$files"/html/assets/*.js > "$work/scripts"
-    { grep -oaF -f "$work/wanted" "$work/scripts" || [[ $? -eq 1 ]]; } | sort -u > "$work/bundled"
-    while IFS= read -r value; do
-      missing+=("city $value")
-    done < <(comm -23 "$work/wanted" "$work/bundled")
     ;;
   *)
     echo "No fixtures are defined for $target" >&2

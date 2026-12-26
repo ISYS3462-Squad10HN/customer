@@ -9,7 +9,7 @@ on:
         required: false
         type: string
       testing_discovery_fixture:
-        description: Use the synthetic JP/KR catalogue in the Discovery and web images, only for Testing
+        description: Use the synthetic JP/KR catalogue only for Testing
         type: boolean
         default: false
       base_sha:
@@ -355,38 +355,24 @@ jobs:
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
         env:
-          TESTING_FIXTURE: ${{ inputs.testing_discovery_fixture || false }}
           WEB_HISTORY: ${{ steps.web_history.outputs.records }}
           WEB_RELEASE_TAG: ${{ github.event.release.tag_name }}
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
-        run: |
-          if [[ "$TESTING_FIXTURE" == true ]]; then
-            # Never export the fixture in a tagged component release.
-            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != release ]]
-            export WEB_TESTING_FIXTURES=true
-          fi
-          npm run build
+        run: npm run build
       - name: Build and export the web image
         if: needs.plan.outputs.web == 'true'
-        env:
-          TESTING_FIXTURE: ${{ inputs.testing_discovery_fixture || false }}
         run: |
           mkdir -p ci-images
           image="roomscanner/web:ci-$GITHUB_SHA"
-          labels=()
-          # Release publishing skips images with this label.
-          [[ "$TESTING_FIXTURE" != true ]] || labels+=(--label io.roomscanner.fixture=true)
-          docker build --file infra/docker/web.Dockerfile "${labels[@]}" \
+          docker build --file infra/docker/web.Dockerfile \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
           sha256sum ci-images/web.tar.gz > ci-images/web.sha256
-      - name: Keep fixtures in Testing images only
+      - name: Keep fixtures out of the web image
         if: needs.plan.outputs.web == 'true'
-        env:
-          EXPECTED: ${{ inputs.testing_discovery_fixture && 'present' || 'absent' }}
-        run: bash scripts/ci/check-fixture-boundary.sh "$EXPECTED" "roomscanner/web:ci-$GITHUB_SHA"
+        run: bash scripts/ci/check-fixture-boundary.sh absent "roomscanner/web:ci-$GITHUB_SHA"
       - name: Block credentials before publishing the web image artifact
         if: needs.plan.outputs.web == 'true'
         run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz

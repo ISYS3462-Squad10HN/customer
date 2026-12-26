@@ -46,8 +46,6 @@ const java =
 const sources = {
   [web + 'markets.tsv']: 'JP-TYO\tTokyo\nJP-ABQ\tAmakusa\n',
   [web + 'branches.tsv']: 'JP-TYO\towner\tDOUBLE_BED\tbranch-1\nJP-TYO\towner\tBUNK_BED\tbranch-2\n',
-  [web + 'double.webp']: 'double photo',
-  [web + 'twin.webp']: 'twin photo',
   [java + 'FixtureMarkets.java']: 'source',
   [java + 'FixtureProviderPortal.java']: 'source',
   [java + 'FixtureProviderPortalTest.java']: 'source',
@@ -59,12 +57,6 @@ const images = {
     [classes + 'FixtureProviderPortal.class']: 'bytecode',
     'app/fixtures/markets.tsv': sources[web + 'markets.tsv'],
     'app/fixtures/branches.tsv': sources[web + 'branches.tsv'],
-  },
-  web: {
-    'html/index.html': 'portal',
-    'html/assets/index.js': 'x=`JP-TYO\\tTokyo\\nJP-ABQ\\tAmakusa`',
-    'html/src/features/discovery/fixtures/double.webp': 'double photo',
-    'html/src/features/discovery/fixtures/twin.webp': 'twin photo',
   },
 };
 
@@ -79,26 +71,20 @@ function checkImage(name, contents, repository = sources) {
 const without = (files, path) =>
   Object.fromEntries(Object.entries(files).filter(([name]) => name !== path));
 
-test('a Testing image needs every fixture of its own component', () => {
-  for (const [name, contents] of Object.entries(images)) {
-    assert.equal(checkImage(name, contents), 0, name);
-    for (const path of Object.keys(contents).filter((file) => file !== 'html/index.html')) {
-      assert.equal(checkImage(name, without(contents, path)), 1, `${name} without ${path}`);
-      assert.equal(checkImage(name, { ...contents, [path]: '' }), 1, `${name}, empty ${path}`);
-    }
+test('a Testing Discovery image needs every fixture', () => {
+  const contents = images['discovery-service'];
+  assert.equal(checkImage('discovery-service', contents), 0);
+  for (const path of Object.keys(contents)) {
+    assert.equal(checkImage('discovery-service', without(contents, path)), 1, `without ${path}`);
+    assert.equal(checkImage('discovery-service', { ...contents, [path]: '' }), 1, `empty ${path}`);
   }
+  // An unknown list must not pass.
+  assert.notEqual(checkImage('discovery-service', contents, {}), 0);
 });
 
-test("one component's fixtures never satisfy the other", () => {
-  assert.equal(checkImage('web', images['discovery-service']), 1);
-  assert.equal(checkImage('discovery-service', images.web), 1);
-  // No other component may be a fixture image, and an unknown list must not pass.
-  assert.notEqual(checkImage('identity-service', images['discovery-service']), 0);
-  for (const name of Object.keys(images)) assert.notEqual(checkImage(name, images[name], {}), 0);
-});
-
-test('a Testing web bundle needs every sample city', () => {
-  assert.equal(checkImage('web', { ...images.web, 'html/assets/index.js': 'Tokyo' }), 1);
+test('no other component may be a fixture image', () => {
+  for (const name of ['web', 'identity-service'])
+    assert.equal(checkImage(name, images['discovery-service']), 2, name);
 });
 
 test('fails when Docker reports an error, even if it copied some files', () => {
@@ -119,15 +105,12 @@ test('only main validation can request the Testing fixtures', () => {
     read('.github/workflows/release.yml'),
     /testing_discovery_fixture|WEB_TESTING_FIXTURES/,
   );
-  // The Discovery image and the web bundle each refuse a release or another branch.
+  // The fixture build refuses a release or another branch.
   const guard = '[[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != release ]]';
-  assert.equal(ci.split(guard).length - 1, 2);
-  // Release publishing skips images with this label, so only the fixture build may add it.
-  assert.match(
-    ci,
-    /\[\[ "\$TESTING_FIXTURE" != true \]\] \|\| labels\+=\(--label io\.roomscanner\.fixture=true\)/,
-  );
-  assert.equal(ci.split('io.roomscanner.fixture').length - 1, 1);
+  assert.equal(ci.split(guard).length - 1, 1);
+  // The website is always the normal build, so Testing runs the one that can be released.
+  assert.match(ci, /check-fixture-boundary\.sh absent "roomscanner\/web:ci-\$GITHUB_SHA"/);
+  assert.doesNotMatch(read('apps/web/vite.config.ts'), /TESTING_FIXTURE/);
   // Both images are inspected before they are uploaded.
   assert.equal(ci.split(script).length - 1, 2);
 });
