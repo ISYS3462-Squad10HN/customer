@@ -10,6 +10,7 @@ import io.roomscanner.customer.event.application.*;
 import io.roomscanner.customer.event.domain.*;
 import io.roomscanner.customer.notification.adapters.in.SuggestionReceiver;
 import io.roomscanner.customer.notification.adapters.out.NotificationStore;
+import io.roomscanner.customer.notification.application.Delivery.Hint;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -174,13 +175,7 @@ class EventInboxTest {
           """
               .formatted(fav, event, Instant.now());
       KafkaTemplate<String, byte[]> template = ctx.getBean(KafkaTemplate.class);
-      for (int i = 0; i < 2; i++) {
-        var reply =
-            new ProducerRecord<String, byte[]>(
-                REPLY_TOPIC, req.key(), body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        reply.headers().add(req.headers().lastHeader("correlationId"));
-        template.send(reply).get();
-      }
+      replay(template, req, body);
 
       var partition = new TopicPartition(REPLY_TOPIC, 0);
       org.awaitility.Awaitility.await()
@@ -244,6 +239,53 @@ class EventInboxTest {
           hint -> {
             throw new AssertionError("Old suggestion visible after re-favourite");
           });
+
+      // A late reply for the first favourite must not populate the new one.
+      replay(template, req, body);
+      var empty =
+          """
+          {"favoriteId":"%s","eventId":"%s","eventCity":"Seoul","eventCountry":"KR","eventCityCode":"KR-SEL","status":"NO_AVAILABLE_PROVIDERS","publishedAt":"%s","topProviders":[]}
+          """
+              .formatted(next.key(), event, Instant.now());
+      replay(template, next, empty);
+      org.awaitility.Awaitility.await()
+          .atMost(Duration.ofSeconds(40))
+          .untilAsserted(
+              () -> {
+                var checkpoint =
+                    offsets
+                        .listConsumerGroupOffsets(group)
+                        .partitionsToOffsetAndMetadata()
+                        .get(5, TimeUnit.SECONDS);
+                assertThat(checkpoint.get(partition).offset()).isEqualTo(6L);
+                assertThat(restarted.inbox(user, null, 10).items()).hasSize(1);
+              });
+      var item = restarted.inbox(user, null, 10).items().getFirst();
+      assertThat(item.notificationId()).isNotEqualTo(items.getFirst().notificationId());
+      assertThat(item.event().eventId()).isEqualTo(event);
+      assertThat(item.event().cityCode()).isEqualTo("KR-SEL");
+      assertThat(item.event().startDate()).isEqualTo(date);
+      assertThat(item.topProviders()).isEmpty();
+      var hints = new ArrayList<Hint>();
+      long cursor = restarted.push(user, 0, hints::add);
+      restarted.push(user, cursor, hints::add);
+      assertThat(hints).containsExactly(new Hint(item.notificationId(), item.type()));
+      assertThat(restarted.inbox(UUID.randomUUID(), null, 10).items()).isEmpty();
+      assertThat(
+              pg.queryForList("SELECT mail_state FROM notification_delivery", String.class))
+          .containsExactly("NONE", "NONE");
+    }
+  }
+
+  private void replay(
+      KafkaTemplate<String, byte[]> template, ConsumerRecord<String, byte[]> request, String body)
+      throws Exception {
+    for (int i = 0; i < 2; i++) {
+      var reply =
+          new ProducerRecord<String, byte[]>(
+              REPLY_TOPIC, request.key(), body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      reply.headers().add(request.headers().lastHeader("correlationId"));
+      template.send(reply).get(10, TimeUnit.SECONDS);
     }
   }
 
