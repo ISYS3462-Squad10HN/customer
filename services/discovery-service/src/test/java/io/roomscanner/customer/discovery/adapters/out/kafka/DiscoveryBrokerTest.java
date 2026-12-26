@@ -9,6 +9,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.apache.kafka.clients.consumer.*;
 import org.apache.kafka.clients.producer.*;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.serialization.*;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.MessageListenerContainer;
 
 /** Real TLS broker, two independent listener contexts and a synthetic request/reply peer. */
@@ -62,9 +64,17 @@ class DiscoveryBrokerTest {
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              assertThat(container.getAssignedPartitions()).hasSize(3);
+              assertFullReplyAssignment(container);
               assertThat(gate.ready(SearchExchange.REPLY)).isTrue();
             });
+  }
+
+  private static void assertFullReplyAssignment(MessageListenerContainer container) {
+    assertThat(container.getAssignedPartitions())
+        .containsExactlyInAnyOrder(
+            new TopicPartition(SearchExchange.REPLY, 0),
+            new TopicPartition(SearchExchange.REPLY, 1),
+            new TopicPartition(SearchExchange.REPLY, 2));
   }
 
   @Test
@@ -118,13 +128,14 @@ class DiscoveryBrokerTest {
     var first = a.getBean(SearchExchange.class);
     var second = b.getBean(SearchExchange.class);
     var gate = a.getBean(ReplyAssignment.class);
+    var otherGate = b.getBean(ReplyAssignment.class);
     var listener =
         a.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers().iterator().next();
     var other =
         b.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers().iterator().next();
     assertThat(listener.getGroupId()).isNotEqualTo(other.getGroupId());
     ready(gate, listener);
-    ready(b.getBean(ReplyAssignment.class), other);
+    ready(otherGate, other);
     var left = pool.submit(() -> first.request("left".getBytes(UTF_8)));
     var right = pool.submit(() -> second.request("right".getBytes(UTF_8)));
     var pair = receive(reader, 2);
@@ -150,16 +161,64 @@ class DiscoveryBrokerTest {
 
     listener.stop();
     assertThat(gate.ready(SearchExchange.REPLY)).isFalse();
+    var requestPartitions = reader.assignment();
+    var beforeStoppedRequest = reader.endOffsets(requestPartitions, Duration.ofSeconds(5));
     assertThatThrownBy(() -> first.request("stopped".getBytes(UTF_8)))
         .isInstanceOf(TimeoutException.class);
-    assertThat(b.getBean(ReplyAssignment.class).ready(SearchExchange.REPLY)).isTrue();
+    // Flush any send queued by the stopped call before checking every request partition.
+    a.getBean("searchTemplate", KafkaTemplate.class).flush();
+    assertThat(reader.endOffsets(requestPartitions, Duration.ofSeconds(5)))
+        .as("request topic offsets after the stopped A call")
+        .isEqualTo(beforeStoppedRequest);
+
+    assertThat(otherGate.ready(SearchExchange.REPLY)).isTrue();
+    var duringStop = pool.submit(() -> second.request("during-a-stop".getBytes(UTF_8)));
+    var whileStopped = receive(reader, 1);
+    assertThat(whileStopped).containsOnlyKeys("during-a-stop");
+    var bReply = "reply-during-a-stop".getBytes(UTF_8);
+    respond(writer, whileStopped.get("during-a-stop"), bReply);
+    assertThat(duringStop.get(10, TimeUnit.SECONDS)).isEqualTo(bReply);
+    assertFullReplyAssignment(other);
+    assertThat(otherGate.ready(SearchExchange.REPLY)).isTrue();
+    assertThat(listener.isRunning()).isFalse();
+
     listener.start();
     ready(gate, listener);
     var next = pool.submit(() -> first.request("fresh".getBytes(UTF_8)));
-    var request = receive(reader, 1).get("fresh");
-    respond(writer, missed);
-    respond(writer, request);
-    assertThat(next.get(10, TimeUnit.SECONDS)).isEqualTo("fresh".getBytes(UTF_8));
+    var afterRestart = receive(reader, 1);
+    assertThat(afterRestart).containsOnlyKeys("fresh");
+    var request = afterRestart.get("fresh");
+    var previousARequest = pair.get("left");
+    assertThat(request.key()).isNotEqualTo(previousARequest.key());
+    assertThat(next.isDone()).as("fresh A request before the late reply").isFalse();
+    var lateReply = respond(writer, previousARequest);
+    awaitReplyCommit(listener.getGroupId(), lateReply);
+    assertThat(next.isDone()).as("fresh A request after A consumed the late reply").isFalse();
+    var freshReply = "fresh-reply".getBytes(UTF_8);
+    respond(writer, request, freshReply);
+    assertThat(next.get(10, TimeUnit.SECONDS)).isEqualTo(freshReply);
+  }
+
+  private static void awaitReplyCommit(String group, RecordMetadata record) {
+    var config = new HashMap<>(connection("discovery", "DISCOVERY_PASSWORD"));
+    config.put("group.id", group);
+    config.put("enable.auto.commit", false);
+    var partition = new TopicPartition(record.topic(), record.partition());
+    // This consumer only reads stored offsets. It never joins the listener's group.
+    try (var observer =
+        new KafkaConsumer<>(config, new StringDeserializer(), new ByteArrayDeserializer())) {
+      await()
+          .pollInSameThread()
+          .atMost(Duration.ofSeconds(5))
+          .untilAsserted(
+              () -> {
+                var committed = observer.committed(Set.of(partition), Duration.ofSeconds(1));
+                assertThat(committed.get(partition)).isNotNull();
+                assertThat(committed.get(partition).offset())
+                    .as("A's committed position after consuming the late reply")
+                    .isEqualTo(record.offset() + 1);
+              });
+    }
   }
 
   private static Map<String, ConsumerRecord<String, byte[]>> receive(
@@ -181,11 +240,17 @@ class DiscoveryBrokerTest {
     return seen;
   }
 
-  private static void respond(
+  private static RecordMetadata respond(
       KafkaProducer<String, byte[]> writer, ConsumerRecord<String, byte[]> request)
       throws Exception {
-    var response = new ProducerRecord<>(SearchExchange.REPLY, request.key(), request.value());
+    return respond(writer, request, request.value());
+  }
+
+  private static RecordMetadata respond(
+      KafkaProducer<String, byte[]> writer, ConsumerRecord<String, byte[]> request, byte[] body)
+      throws Exception {
+    var response = new ProducerRecord<>(SearchExchange.REPLY, request.key(), body);
     response.headers().add("correlationId", request.headers().lastHeader("correlationId").value());
-    writer.send(response).get(5, TimeUnit.SECONDS);
+    return writer.send(response).get(5, TimeUnit.SECONDS);
   }
 }

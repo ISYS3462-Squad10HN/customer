@@ -52,42 +52,71 @@ Java 25 Maven cache first. The replay itself runs on the internal data network.
 From the repository root in Bash, with Docker Compose and the local dev images:
 
 ```bash
-set -eu
-export REGISTRY_PASSWORD="$(openssl rand -hex 24)"
-export SEARCH_CHECK_PASSWORD="$(openssl rand -hex 24)"
-export DISCOVERY_PASSWORD="$(openssl rand -hex 24)"
-export DATA_ADMIN_PASSWORD="$(openssl rand -hex 24)"
-project="discovery113$(openssl rand -hex 6)"
-compose() { docker compose -p "$project" -f infra/compose.dev.yml "$@"; }
-compose up -d kafka-init
-compose wait kafka-init
-compose run --rm --no-deps --entrypoint bash -e DISCOVERY_REPLAY=disposable \
-  -e SEARCH_CHECK_PASSWORD -v "$PWD/verification:/checks:ro" kafka-init /checks/discovery-broker.sh
-docker run --rm --network "${project}_data" -e DISCOVERY_REPLAY=disposable \
-  -e SEARCH_CHECK_PASSWORD -e DISCOVERY_PASSWORD \
-  -v "$PWD/infra/.kafka-tls/ca:/tls:ro" -v "$HOME/.m2/repository:/root/.m2/repository:ro" \
-  -v "$PWD/pom.xml:/src/pom.xml:ro" -v "$PWD/services:/src/services:ro" \
-  -v "$PWD/infra/api-gateway:/src/infra/api-gateway:ro" \
-  -v "$PWD/infra/service-registry:/src/infra/service-registry:ro" \
-  -w /tmp/build maven:3.9.11-eclipse-temurin-25 sh -ec '
-    cp /src/pom.xml .
-    cp -r /src/services /src/infra .
-    mvn -o -ntp -B -pl services/discovery-service -Dtest=DiscoveryBrokerTest test'
+(
+  set -euo pipefail
+  if [[ -e infra/.kafka-tls || -L infra/.kafka-tls ]]; then
+    printf '%s\n' 'Use a fresh checkout without infra/.kafka-tls.' >&2
+    exit 1
+  fi
+  export REGISTRY_PASSWORD="$(openssl rand -hex 24)"
+  export SEARCH_CHECK_PASSWORD="$(openssl rand -hex 24)"
+  export DISCOVERY_PASSWORD="$(openssl rand -hex 24)"
+  export DATA_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+  project="discovery113$(openssl rand -hex 6)"
+  compose() { docker compose -p "$project" -f infra/compose.dev.yml "$@"; }
+  mkdir infra/.kafka-tls
+  cleanup() {
+    local status=$?
+    if compose down -v; then
+      # The TLS bootstrap sets the broker directory to read-only and may own files as root.
+      if [[ -d infra/.kafka-tls/ca || -d infra/.kafka-tls/broker ]]; then
+        docker run --rm --pull never --network none --user 0:0 --entrypoint sh \
+          -v "$PWD/infra/.kafka-tls:/tls" alpine/openssl:3.5.9 \
+          -ec 'rm -rf -- /tls/ca /tls/broker' || status=1
+      fi
+      rmdir infra/.kafka-tls || status=1
+    else
+      status=1
+    fi
+    exit "$status"
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  compose up -d kafka-init
+  compose wait kafka-init
+  compose run --rm --no-deps --entrypoint bash -e DISCOVERY_REPLAY=disposable \
+    -e SEARCH_CHECK_PASSWORD -v "$PWD/verification:/checks:ro" kafka-init /checks/discovery-broker.sh
+  docker run --rm --network "${project}_data" -e DISCOVERY_REPLAY=disposable \
+    -e SEARCH_CHECK_PASSWORD -e DISCOVERY_PASSWORD \
+    -v "$PWD/infra/.kafka-tls/ca:/tls:ro" -v "$HOME/.m2/repository:/root/.m2/repository:ro" \
+    -v "$PWD/pom.xml:/src/pom.xml:ro" -v "$PWD/services:/src/services:ro" \
+    -v "$PWD/infra/api-gateway:/src/infra/api-gateway:ro" \
+    -v "$PWD/infra/service-registry:/src/infra/service-registry:ro" \
+    -w /tmp/build maven:3.9.11-eclipse-temurin-25 sh -ec '
+      cp /src/pom.xml .
+      cp -r /src/services /src/infra .
+      mvn -o -ntp -B -pl services/discovery-service -Dtest=DiscoveryBrokerTest test'
+)
 ```
 
-Expect one test executed with zero skips. After the run, remove only the
-disposable Compose project and its volumes with `compose down -v`. Discard its
-temporary checkout and TLS material. Do not publish credentials or broker logs.
+Expect one test executed with zero skips. The exit trap removes the disposable
+Compose project and its volumes, then deletes the TLS material it generated.
+Discard the temporary checkout after the run. Do not publish credentials or
+broker logs.
 
-On 25 December, the local replay used Kafka 4.1.1, TLS with host verification,
-SCRAM-SHA-512, and separate Discovery and search-check logins. Each group
+The replay uses Kafka 4.1.1, TLS with host verification, SCRAM-SHA-512, and
+separate Discovery and search-check logins. Each group
 (roomscanner.cp.discovery.replay-a and roomscanner.cp.discovery.replay-b)
-owned reply partitions 0, 1 and 2. The first simultaneous requests received
-their own responses even when the peer answered in reverse order. Withholding
-a reply preserved the key, correlation ID, idempotency key and sentAt on retry.
-Stopping listener A blocked its sends while B stayed ready. A reacquired all
-three partitions, ignored a late response and completed the fresh request.
-Kafka denied a write to the reply topic using Discovery's login.
+must own reply partitions 0, 1 and 2. The two simultaneous requests must
+receive their own responses when the peer answers in reverse order. Withholding
+a reply must preserve the key, correlation ID, idempotency key and sentAt on retry.
+While A is stopped, request offsets must stay unchanged after A rejects a
+search, and B must complete its own search and retain all three reply partitions.
+After A restarts, its first search must stay pending after A commits the
+partition offset for a late reply to its earlier search. Publishing the matching
+reply must then complete the fresh search with the exact payload.
+Kafka must deny a write to the reply topic using Discovery's login.
 
 This tests the transport using two Spring contexts in one process and opaque
 test payloads. It does not establish partner schema acceptance, production IDs,
