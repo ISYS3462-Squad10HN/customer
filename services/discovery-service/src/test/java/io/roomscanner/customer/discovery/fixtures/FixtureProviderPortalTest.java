@@ -115,6 +115,72 @@ class FixtureProviderPortalTest {
     assertThat(body(cursor).has("matchMode") || body(location).has("matchMode")).isFalse();
   }
 
+  @Test
+  void aCursorFromOneModeIsInvalidInTheOther() {
+    var exactPage = search(TOKYO + ",\"limit\":1");
+    var legacyPage = search(LEGACY + ",\"limit\":1");
+
+    var legacyCursorInExact = search(TOKYO + ",\"limit\":1," + cursorOf(legacyPage));
+    var exactCursorInLegacy = search(LEGACY + ",\"limit\":1," + cursorOf(exactPage));
+
+    assertFailure(legacyCursorInExact, "ERR_INVALID_CURSOR");
+    assertThat(exactCursorInLegacy.has("matchMode")).isFalse();
+    assertRejected(exactCursorInLegacy, "ERR_INVALID_CURSOR");
+  }
+
+  @Test
+  void eachModeCanPageToTheEndWithItsOwnCursor() {
+    for (String mode : new String[] {TOKYO, LEGACY}) {
+      var everything = search(mode + ",\"limit\":50").path("items").valueStream().toList();
+      var paged = new java.util.ArrayList<JsonNode>();
+      var page = search(mode + ",\"limit\":3");
+      paged.addAll(page.path("items").valueStream().toList());
+      while (page.path("hasMore").asBoolean() && paged.size() < everything.size()) {
+        page = search(mode + ",\"limit\":3," + cursorOf(page));
+        assertThat(page.path("status").asString()).isEqualTo("SUCCESS");
+        paged.addAll(page.path("items").valueStream().toList());
+      }
+      assertThat(page.path("hasMore").asBoolean()).isFalse();
+      assertThat(paged).hasSizeGreaterThan(3).isEqualTo(everything);
+    }
+  }
+
+  @Test
+  void anExactCursorSurvivesAnEquivalentSearchButNotAChangedOne() {
+    var first = search(TOKYO + ",\"limit\":1,\"q\":\"tokyo\"");
+    var same = search(TOKYO + ",\"limit\":1,\"q\":\"  tOkYo \"," + cursorOf(first));
+    assertThat(same.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(same.path("items")).isNotEqualTo(first.path("items"));
+    var cityInCapitals = TOKYO.replace("\"Tokyo\"", "\"TOKYO\"");
+    assertThat(
+            search(cityInCapitals + ",\"limit\":1,\"q\":\"tokyo\"," + cursorOf(first))
+                .path("items"))
+        .isEqualTo(same.path("items"));
+
+    var withoutTerm = search(TOKYO + ",\"limit\":1");
+    for (String blank : new String[] {"\"q\":null", "\"q\":\"\"", "\"q\":\"   \""})
+      assertThat(
+              search(TOKYO + ",\"limit\":1," + blank + "," + cursorOf(withoutTerm))
+                  .path("status")
+                  .asString())
+          .as(blank)
+          .isEqualTo("SUCCESS");
+
+    assertFailure(
+        search(TOKYO + ",\"limit\":1,\"q\":\"hotel\"," + cursorOf(first)), "ERR_INVALID_CURSOR");
+    assertFailure(
+        search(TOKYO + ",\"limit\":1,\"q\":\"tokyo\"," + cursorOf(withoutTerm)),
+        "ERR_INVALID_CURSOR");
+  }
+
+  private JsonNode search(String fields) {
+    return body(answer(SEARCH, SEARCH_REPLY, "{" + fields + "}"));
+  }
+
+  private static String cursorOf(JsonNode page) {
+    return "\"cursor\":" + page.get("nextCursor");
+  }
+
   private java.util.List<String> legacyNames(String criteria) {
     var reply = answer(SEARCH, SEARCH_REPLY, "{" + LEGACY + criteria + ",\"limit\":50}");
     return body(reply)
@@ -258,6 +324,10 @@ class FixtureProviderPortalTest {
 
   private void assertFailure(JsonNode page, String code) {
     assertThat(page.path("matchMode").asString()).isEqualTo("EXACT");
+    assertRejected(page, code);
+  }
+
+  private static void assertRejected(JsonNode page, String code) {
     assertThat(page.path("status").asString()).isEqualTo("FAILURE");
     assertThat(page.path("items").isEmpty()).isTrue();
     assertThat(page.get("nextCursor").isNull()).isTrue();
