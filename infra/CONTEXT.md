@@ -64,6 +64,8 @@ Testers choose the result by choosing the hotel. The name is the same in every s
 | Kiri Guesthouse | Nuri Guesthouse | The price arrives after 10 seconds, too late, so no booking can start. |
 | Sora Inn | Boram Inn | The replies to the booking and to a cancellation get lost. Commerce recovers from the status and the outcome. |
 | Kumo House | Dalsoop House | Every message arrives twice. The booking and the payment must still happen once. |
+| Mori Retreat | Sori Retreat | The hotel confirms and then cancels, but the cancellation arrives first and the confirmation second. The payment is refunded and never released. |
+| Aoi Residence | Bom Residence | Booking and cancellation replies take 25 seconds and status replies take 5. The hotel's confirmation arrives before them, and the booking must still happen once. |
 | Any other | Any other | The hotel confirms after about 15 seconds. |
 
 A customer can cancel while the booking waits or after it is confirmed.

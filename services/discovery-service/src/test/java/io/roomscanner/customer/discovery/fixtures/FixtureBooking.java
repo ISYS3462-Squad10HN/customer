@@ -34,11 +34,14 @@ final class FixtureBooking {
 
   // Testers choose a result by choosing a hotel. Every Japanese and Korean city has one of each.
   private static final Set<String> DECLINING_HOTELS = Set.of("Nami Hostel", "Nabi Hostel");
-  private static final Set<String> CANCELLING_HOTELS = Set.of("Tsubaki Villa", "Haebit Villa");
+  private static final Set<String> CANCELLING_HOTELS =
+      Set.of("Tsubaki Villa", "Haebit Villa", "Mori Retreat", "Sori Retreat");
   private static final Set<String> UNDECIDED_HOTELS = Set.of("Hikari Suites", "Haneul Suites");
   private static final Set<String> LATE_QUOTE_HOTELS = Set.of("Kiri Guesthouse", "Nuri Guesthouse");
   private static final Set<String> LOST_REPLY_HOTELS = Set.of("Sora Inn", "Boram Inn");
   private static final Set<String> REPEATING_HOTELS = Set.of("Kumo House", "Dalsoop House");
+  private static final Set<String> NEWEST_FIRST_HOTELS = Set.of("Mori Retreat", "Sori Retreat");
+  private static final Set<String> SLOW_REPLY_HOTELS = Set.of("Aoi Residence", "Bom Residence");
 
   record Payment(String status, Long amountMinor, String currency, Instant capturedAt) {
     @JsonIgnore
@@ -197,13 +200,15 @@ final class FixtureBooking {
   List<Decision> unsentOutcomes(Instant now) {
     var current = current(now);
     if (current == null) return List.of();
+    boolean newestFirst = isAt(NEWEST_FIRST_HOTELS);
+    if (newestFirst && current.revision() < decisions().getLast().revision()) return List.of();
     var unsent =
         decisions().stream()
             .filter(decision -> decision.revision() > sentRevision)
             .filter(decision -> decision.revision() <= current.revision())
             .toList();
     sentRevision = Math.max(sentRevision, current.revision());
-    return unsent;
+    return newestFirst ? unsent.reversed() : unsent;
   }
 
   private boolean isAuthorised(Cancel cancel) {
@@ -283,6 +288,10 @@ final class FixtureBooking {
 
   boolean losesReplies() {
     return isAt(LOST_REPLY_HOTELS);
+  }
+
+  boolean repliesSlowly() {
+    return isAt(SLOW_REPLY_HOTELS);
   }
 
   boolean repeatsMessages() {
