@@ -366,7 +366,10 @@ class Acceptances:
         """Return the revision and records that a deployment saved. A damaged file only loses that recovery."""
         try:
             saved = json.loads(self.pending.read_text())
-            return saved["revision"], saved["records"]
+            revision, records = saved["revision"], saved["records"]
+            if not (isinstance(records, list) and all(isinstance(record, dict) for record in records)):
+                raise ValueError("records must be a list of objects")
+            return revision, records
         except FileNotFoundError:
             return None, []
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -376,9 +379,10 @@ class Acceptances:
     def prepare(self, revision, records):
         saved_revision, saved = self.read_pending()
         # A replay reports only the revision. With two different sets it cannot tell which images Testing runs.
-        if saved_revision == revision and saved != records:
+        if saved_revision == revision and without_run(saved) != without_run(records):
             records = []
         try:
+            self.pending.unlink(missing_ok=True)
             self.save({"revision": revision, "records": records}, self.pending)
         except OSError as error:
             print(f"acceptance not prepared ({type(error).__name__})", file=sys.stderr)
@@ -425,6 +429,11 @@ class Acceptances:
             for path in (signature, data):
                 path.chmod(0o644)
                 path.replace(self.folder / path.name)
+
+
+def without_run(records):
+    """A re-run can deliver the same images again, so only the run may differ."""
+    return [{key: value for key, value in record.items() if key != "build_run"} for record in records]
 
 
 def utc(moment):

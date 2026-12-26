@@ -509,8 +509,31 @@ class AcceptanceTests(unittest.TestCase):
         self.assertIn("already", self.poll())
         self.assertEqual(self.written(), [])
 
+    def test_replay_is_accepted_after_a_rerun_with_the_same_images(self):
+        self.after_apply = self.refuse
+        with self.assertRaises(Refused):
+            self.poll()
+        self.api.history[C][0][0]["run_attempt"] = 3
+        with self.assertRaises(Refused):
+            self.poll()
+        self.current = C
+        self.poll()
+        self.assertEqual(len(self.written()), 2)
+
+    def test_older_records_are_dropped_when_new_ones_cannot_be_saved(self):
+        self.after_apply = self.refuse
+        with self.assertRaises(Refused):
+            self.poll()
+        self.api.labels = {"another": "build"}
+        with patch.object(Path, "write_text", autospec=True, side_effect=self.disk_full(Path.write_text)):
+            with self.assertRaises(Refused):
+                self.poll()
+        self.current = C
+        self.poll()
+        self.assertEqual(self.written(), [])
+
     def test_damaged_recovery_file_does_not_block_testing(self):
-        for damaged in ("", "[]", "{}"):
+        for damaged in ("", "[]", "{}", *(json.dumps({"revision": A, "records": bad}) for bad in (5, [1], {"a": 1}))):
             with self.subTest(damaged):
                 self.current = A
                 (self.state / "pending.json").write_text(damaged)

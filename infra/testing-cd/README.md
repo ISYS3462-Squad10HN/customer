@@ -101,7 +101,7 @@ Testing accepts only a main run that succeeded completely, and that includes its
 | `build_run` | `id` and `attempt` of the main validation run |
 | `accepted_at`, `expires_at` | UTC times like `2026-12-24T04:30:00Z`, 14 days apart |
 
-Each `testing-acceptance-COMPONENT-SOURCE_REVISION.json` has a detached SHA-256 signature in `.json.sig`. The record does not depend on GitHub's build artifacts, which expire after 7 days. The registry keeps the image and GitHub keeps its attestation, so a release can use the record for its full 14 days. The 7 days limit only how long Testing can wait before it first deploys a commit. After that, merge a new commit.
+Each `testing-acceptance-COMPONENT-SOURCE_REVISION.json` has a detached SHA-256 signature in `.json.sig`. The record does not depend on GitHub's build artifacts, which expire after 7 days. The registry keeps the image and GitHub keeps its attestation, so a release can use the record for its full 14 days. The 7 days limit only how long Testing can wait before it first deploys an image. After that, build every component again: set the repository variable `ROOMSCANNER_TESTING_FORCE_FULL` to `true` before a fresh push that is not documentation only, and remove it afterwards.
 
 The signature arrives first. Check it with the public key:
 
