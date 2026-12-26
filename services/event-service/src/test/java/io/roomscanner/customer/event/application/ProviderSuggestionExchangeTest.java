@@ -52,7 +52,7 @@ class ProviderSuggestionExchangeTest {
           ProviderCategory.HOTEL,
           null,
           new BigDecimal("52.00"),
-          null,
+          new BigDecimal("4.9"),
           null);
 
   private final Fixture fixtures = new Fixture();
@@ -222,7 +222,7 @@ class ProviderSuggestionExchangeTest {
     ReplyPayload reply = reply(Status.SUCCESS, List.of(PROVIDER));
     assertTrue(exchange.accept(CORRELATION, reply));
     assertEquals(List.of(PROVIDER), fixtures.saved.topProviders());
-    assertNull(fixtures.saved.topProviders().getFirst().overallRating());
+    assertEquals(new BigDecimal("4.9"), fixtures.saved.topProviders().getFirst().overallRating());
     assertNull(fixtures.saved.topProviders().getFirst().logoUrl());
     assertFalse(exchange.accept(CORRELATION, reply));
     assertEquals(1, fixtures.completions);
@@ -440,6 +440,33 @@ class ProviderSuggestionExchangeTest {
     @Override
     public Page list(UUID customerId, String cursor, int limit) {
       throw new UnsupportedOperationException();
+    }
+  }
+
+  private Provider ranked(String id, String score) {
+    return new Provider(
+        id,
+        "Group",
+        "Hotel",
+        ProviderCategory.HOTEL,
+        null,
+        BigDecimal.TEN,
+        score == null ? null : new BigDecimal(score),
+        1);
+  }
+
+  @Test
+  void rejectUnratedReversedAndDuplicateResultsWithoutSorting() {
+    var a = ranked("a", "4.9");
+    var b = ranked("b", "4.90");
+    assertEquals(List.of(a, b), reply(Status.SUCCESS, List.of(a, b)).topProviders());
+    for (var invalid :
+        List.of(
+            List.of(ranked("x", null)),
+            List.of(b, a),
+            List.of(a, a),
+            List.of(ranked("a", "3.0"), b))) {
+      assertThrows(IllegalArgumentException.class, () -> reply(Status.SUCCESS, invalid));
     }
   }
 }

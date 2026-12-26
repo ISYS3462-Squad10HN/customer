@@ -34,6 +34,7 @@ import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPag
 import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
 import { passwordResetEnabled } from '../features/password-reset/availability';
 import { ActivatePage } from '../features/registration/ActivatePage';
+import { CompleteSignInPage } from '../features/sso/CompleteSignInPage';
 import { AuthRoute } from './AuthRoute';
 import {
   TripsProvider,
@@ -261,6 +262,7 @@ const basePages: PortalPages = {
   register: AuthRoute,
   activate: ActivatePage,
   signIn: AuthRoute,
+  completeSignIn: CompleteSignInPage,
 };
 
 /** The reset pages join only when the build enables them; see `passwordResetEnabled`. */
