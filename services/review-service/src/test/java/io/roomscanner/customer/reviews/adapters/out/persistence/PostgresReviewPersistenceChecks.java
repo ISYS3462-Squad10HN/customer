@@ -50,6 +50,37 @@ import javax.sql.DataSource;
 
 /** Explicit disposable PostgreSQL acceptance suite. Never target a deployed database. */
 final class PostgresReviewPersistenceChecks {
+  static void publicReviewRowsPageByCreationAndSkipArchivedRows() throws Exception {
+    try (var db = new Fixture()) {
+      UUID firstOrder = UUID.randomUUID();
+      UUID secondOrder = UUID.randomUUID();
+      UUID firstId = UUID.fromString("f1111111-1111-4111-8111-111111111111");
+      UUID secondId = UUID.fromString("01111111-1111-4111-8111-111111111111");
+      db.projection.apply(evidence(firstOrder, 1, ReservationStatus.CONFIRMED));
+      db.projection.apply(evidence(secondOrder, 1, ReservationStatus.CONFIRMED));
+      var first = new CustomerReviewService(db.shard, CLOCK, () -> firstId);
+      var second = new CustomerReviewService(db.shard, CLOCK, () -> secondId);
+      first.create(OWNER, firstOrder, CONTENT);
+      second.create(OWNER, secondOrder, CONTENT);
+      var page = db.shard.transaction(tx -> tx.publicReviewRows(PROVIDER, null, 1));
+      assertEquals(List.of(firstId), page.stream().map(r -> r.position().reviewId()).toList());
+
+      second.edit(
+          OWNER, secondId, old -> new ReviewContent(old.scores(), old.feedback(), "Café, 서울"));
+      first.delete(OWNER, firstId);
+      var next =
+          db.shard.transaction(tx -> tx.publicReviewRows(PROVIDER, page.getFirst().position(), 1));
+      assertEquals(List.of(secondId), next.stream().map(r -> r.position().reviewId()).toList());
+      assertEquals("Café, 서울", next.getFirst().comment());
+      assertEquals(
+          List.of(secondId),
+          db.shard.transaction(tx -> tx.publicReviewRows(PROVIDER, null, 10)).stream()
+              .map(r -> r.position().reviewId())
+              .toList());
+      check(db.shard.transaction(tx -> tx.publicReviewRows("unrelated", null, 10)).isEmpty());
+    }
+  }
+
   static void ownedUxPatchesAndArchiveReachTheRatingWire() throws Exception {
     var json = new tools.jackson.databind.json.JsonMapper();
     Map<?, ?> fixture;

@@ -388,6 +388,37 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
     }
 
     @Override
+    public List<PublicReviewRow> publicReviewRows(String providerId, Cursor cursor, int limit) {
+      if (limit < 1 || limit > 11) throw new IllegalArgumentException("Invalid public page limit");
+      String columns =
+          """
+          SELECT r.provider_id, r.created_at, r.review_id, r.overall, r.service,
+                 r.friendliness, r.room, r.comment,
+                 ARRAY(SELECT f.option_code FROM review_feedback f
+                     WHERE f.review_id = r.review_id ORDER BY f.option_code) AS feedback_codes
+          FROM review r WHERE r.provider_id = ?
+          """;
+      String sort = " ORDER BY r.created_at DESC, r.review_id DESC LIMIT ?";
+      Row<PublicReviewRow> row =
+          result ->
+              new PublicReviewRow(
+                  result.getString("provider_id"),
+                  new Cursor(instant(result, "created_at"), uuid(result, "review_id")),
+                  scores(result),
+                  feedback(result),
+                  result.getString("comment"));
+      return cursor == null
+          ? query(columns + sort, row, providerId, limit)
+          : query(
+              columns + " AND (r.created_at, r.review_id) < (?, ?)" + sort,
+              row,
+              providerId,
+              utc(cursor.createdAt()),
+              cursor.reviewId(),
+              limit);
+    }
+
+    @Override
     public List<RatingInput.Row> ratingRows(String providerId) {
       return query(
           """

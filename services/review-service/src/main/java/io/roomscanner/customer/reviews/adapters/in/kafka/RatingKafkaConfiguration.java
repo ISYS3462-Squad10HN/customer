@@ -7,6 +7,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
@@ -28,6 +29,11 @@ public class RatingKafkaConfiguration {
   @Bean
   ConcurrentKafkaListenerContainerFactory<String, byte[]> ratingListenerFactory(
       KafkaProperties properties, @Value("${reviews.ratings.kafka.group-id:}") String groupId) {
+    return listenerFactory(properties, groupId);
+  }
+
+  static ConcurrentKafkaListenerContainerFactory<String, byte[]> listenerFactory(
+      KafkaProperties properties, String groupId) {
     if (groupId == null || groupId.isBlank())
       throw new IllegalStateException("Ratings consumer group is required");
     var consumer = KafkaConfigBuilder.of(properties).consumer().build();
@@ -50,8 +56,12 @@ public class RatingKafkaConfiguration {
     return factory;
   }
 
-  @Bean(destroyMethod = "destroy")
+  @Bean(destroyMethod = "destroy", defaultCandidate = false)
   DefaultKafkaProducerFactory<String, byte[]> ratingProducerFactory(KafkaProperties properties) {
+    return producerFactory(properties);
+  }
+
+  static DefaultKafkaProducerFactory<String, byte[]> producerFactory(KafkaProperties properties) {
     var producer = KafkaConfigBuilder.of(properties).producer().build();
     requireSecure(producer);
     producer.put(ProducerConfig.ACKS_CONFIG, "all");
@@ -67,7 +77,8 @@ public class RatingKafkaConfiguration {
   @Bean
   RatingKafkaListener ratingKafkaListener(
       ProviderRatingService ratings,
-      DefaultKafkaProducerFactory<String, byte[]> ratingProducerFactory) {
+      @Qualifier("ratingProducerFactory")
+          DefaultKafkaProducerFactory<String, byte[]> ratingProducerFactory) {
     return new RatingKafkaListener(
         new RatingKafkaAdapter(ratings), new KafkaTemplate<>(ratingProducerFactory));
   }

@@ -21,7 +21,7 @@ management:
         enabled: true
       group:
         readiness:
-          include: readinessState,ratingKafka
+          include: readinessState,ratingKafka,publicReviewFeedKafka
 eureka:
   instance:
     instance-id: ${spring.application.name}:${HOSTNAME:${random.uuid}}:${server.port}
