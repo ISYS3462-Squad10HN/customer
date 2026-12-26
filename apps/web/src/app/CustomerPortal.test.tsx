@@ -38,6 +38,7 @@ afterEach(() => {
   host.remove();
   history.replaceState(null, '', '/');
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -97,16 +98,44 @@ test('password reset pages stay unavailable unless the build enables them', asyn
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test('protected links preserve the destination and signed-out visitors can return to Search', async () => {
+test.each([
+  '?code=synthetic&state=synthetic',
+  '?error=access_denied&state=synthetic',
+  '?error=server_error',
+  '',
+])(
+  'a build without Google opens the sign-in form for its reply %s and sends nothing',
+  async (query) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', '');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    history.replaceState(null, '', '/sign-in/complete' + query);
+    await act(async () => root.render(<CustomerPortal />));
+    expect(location.pathname + location.search).toBe('/sign-in');
+    expect(host.querySelector('main h1')?.textContent).toBe('Sign in');
+    expect(host.querySelector('main input[name="password"]')).toBeTruthy();
+    expect(host.innerHTML).not.toMatch(/google|sso/i);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+test('a protected link opens the sign-in form, says why and keeps the destination', async () => {
   history.replaceState(null, '', '/trips/123?source=inbox');
   await act(async () => root.render(<CustomerPortal />));
-  expect(host.querySelector('main a')?.getAttribute('href')).toBe(
+  expect(location.pathname + location.search).toBe(
     '/sign-in?returnTo=%2Ftrips%2F123%3Fsource%3Dinbox',
   );
-  expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
-  await act(async () => navigate('/sign-in'));
   expect(host.querySelector('main h1')?.textContent).toBe('Sign in');
+  const lead = () => host.querySelector('.auth__lead')?.textContent;
+  expect(lead()).toContain('To open Order details, sign in first.');
   expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
+  // Opened directly, or for a page that needs no account, the form gives no reason.
+  for (const href of ['/sign-in', '/sign-in?returnTo=%2Fsearch']) {
+    await act(async () => navigate(href));
+    expect(lead()).toBe(
+      'Use the email or phone number of your RoomScanner account.',
+    );
+  }
 });
 
 test('Trips opens the selected order and drops it when the login changes', async () => {

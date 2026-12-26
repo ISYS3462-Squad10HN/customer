@@ -18,8 +18,8 @@ const releases = [
   {
     version: 'v0.0.1',
     date: '2026-12-19',
-    title: 'Customer portal launch',
-    note: 'First release of the web app for browsing stays in Japan and South Korea.',
+    title: 'First published web build',
+    note: 'Browse stays in Japan and South Korea.',
   },
 ];
 const dates = new Intl.DateTimeFormat('en-GB', {

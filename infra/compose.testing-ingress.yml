@@ -1,0 +1,16 @@
+# Testing VM only. Same nginx container as compose.ingress.yml, without TLS,
+# because the Cloudflare tunnel ends TLS and speaks HTTP to 127.0.0.1:3000.
+services:
+  web:
+    ports: !reset []
+  nginx:
+    image: nginx:1.31-alpine
+    pull_policy: never
+    cpus: 0.25
+    mem_limit: 64m
+    networks: [edge]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:8080"
+    volumes:
+      - ./nginx/testing.conf:/etc/nginx/conf.d/default.conf:ro

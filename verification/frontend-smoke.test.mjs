@@ -46,6 +46,7 @@ test('checks the release files and distinguishes gateway errors from a working S
     assert.equal(req.method, 'GET');
     assert.equal(req.headers.cookie, undefined);
     const url = req.url;
+    if (url === '/releases' && fault === 'history') return res.end('stale');
     if (url === '/healthz') return res.end('ok\n');
     if (url === '/trips/demo' && fault === 'stale') return res.end('stale');
     if (build.assets.has(url)) {
@@ -70,9 +71,10 @@ test('checks the release files and distinguishes gateway errors from a working S
   await once(server, 'listening');
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
-  assert.deepEqual(await checkPortal(build, origin), { links: 15, assets: 2, gateway: 'search' });
+  assert.deepEqual(await checkPortal(build, origin), { links: 16, assets: 2, gateway: 'search' });
   assert.equal((await checkPortal(build, origin, 'e2e')).gateway, 'e2e');
   for (const [name, reason] of Object.entries({
+    history: /Different HTML shell at .*releases/,
     stale: /Different HTML shell/,
     asset: /Asset differs/,
     missing: /missing-smoke.js returned HTTP 200/,
