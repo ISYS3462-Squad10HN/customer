@@ -62,6 +62,8 @@ Testers choose the result by choosing the hotel. The name is the same in every s
 | Tsubaki Villa | Haebit Villa | The hotel confirms after about 15 seconds and cancels 30 seconds later. The payment is refunded. |
 | Any other | Any other | The hotel confirms after about 15 seconds. |
 
+Premium members get 10% off twin and double rooms, and the room list shows that offer once dates are chosen. Bunk rooms have no offer.
+
 A customer can cancel while the booking waits or after it is confirmed.
 
 The stand-in stores nothing. After a restart it reads the request topics again and reaches the same prices, booking IDs and decisions. It then sends every decision again, and Commerce ignores the ones it already has. This has limits:

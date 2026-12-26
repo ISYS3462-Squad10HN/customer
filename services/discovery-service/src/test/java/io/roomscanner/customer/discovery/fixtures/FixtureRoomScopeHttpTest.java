@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -92,6 +93,19 @@ class FixtureRoomScopeHttpTest {
     assertThat(refused.toString()).contains("cityCode", "ERR_INVALID_LOCATION");
     assertThat(refused.has("items")).isFalse();
     get("/providers/" + FixtureDiscoveryApplication.SPLIT_ID + "/rooms?cityCode=" + city, 400);
+  }
+
+  @Test
+  void customersSeeTheOfferOnlyOnceTheyChooseDates() throws Exception {
+    var hostel = FixtureBookingScenario.room("JP-TYO", "Nami Hostel").providerId();
+    var rooms = "/providers/" + hostel + "/rooms?cityCode=JP-TYO";
+    var arrival = LocalDate.now().plusDays(30);
+    var dated =
+        get(rooms + "&checkInDate=" + arrival + "&checkOutDate=" + arrival.plusDays(2), 200);
+    assertThat(dated.at("/rooms/0/discountPolicy").isNull()).as("bunk room").isTrue();
+    assertThat(dated.at("/rooms/1/discountPolicy/packageName").asString())
+        .isEqualTo("Premium Stay 10% Off");
+    assertThat(get(rooms, 200).at("/rooms/1/discountPolicy").isNull()).as("no dates").isTrue();
   }
 
   @Nested

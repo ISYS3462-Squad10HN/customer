@@ -1,5 +1,6 @@
 package io.roomscanner.customer.discovery.fixtures;
 
+import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
@@ -12,7 +13,15 @@ import java.time.temporal.ChronoUnit;
 record FixtureQuote(Hotel hotel, Terms terms, String errorCode) {
   private static final Duration VALIDITY = Duration.ofMinutes(10);
   private static final String PREMIUM = "PREMIUM";
-  private static final String DISCOUNT = "fixture-premium-10";
+  private static final DiscountPolicy PREMIUM_OFFER =
+      new DiscountPolicy(
+          "fixture-premium-10", "Premium Stay 10% Off", BigDecimal.valueOf(10), PREMIUM);
+
+  record DiscountPolicy(
+      String policyId,
+      String packageName,
+      BigDecimal discountPercentage,
+      String eligibleMembership) {}
 
   /** The names a customer sees. */
   record Hotel(String providerName, String roomName) {}
@@ -60,6 +69,11 @@ record FixtureQuote(Hotel hotel, Terms terms, String errorCode) {
 
   private record Offer(FixtureMarkets market, Hotel hotel, FixtureRoomList.RoomListing room) {}
 
+  /** Null for a bunk room, so a hostel shows rooms with and without an offer. */
+  static DiscountPolicy discountPolicy(RoomType roomType) {
+    return roomType == RoomType.BUNK_BED ? null : PREMIUM_OFFER;
+  }
+
   static FixtureQuote price(Request request, Instant at) {
     if (!request.isValid(at)) return new FixtureQuote(null, null, "ERR_INVALID_REQUEST");
     // The day of the request, not today: an old quote must not change when it is read again.
@@ -99,16 +113,22 @@ record FixtureQuote(Hotel hotel, Terms terms, String errorCode) {
             * (korea ? 1400 : 100)
             * nights
             * request.roomQuantity();
-    boolean premium = PREMIUM.equals(request.membershipTier());
+    var policy =
+        PREMIUM.equals(request.membershipTier()) ? discountPolicy(offer.room().roomType()) : null;
     long discount =
-        premium
-            ? BigDecimal.valueOf(gross, 1).setScale(0, RoundingMode.HALF_UP).longValueExact()
-            : 0;
+        policy == null
+            ? 0
+            : policy
+                .discountPercentage()
+                .movePointLeft(2)
+                .multiply(BigDecimal.valueOf(gross))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact();
     return new Terms(
         FixtureBooking.stableId("quote", request.orderId(), 0),
         gross - discount,
         korea ? "KRW" : "USD",
-        premium ? DISCOUNT : null,
+        policy == null ? null : policy.policyId(),
         discount,
         at.plus(VALIDITY));
   }
