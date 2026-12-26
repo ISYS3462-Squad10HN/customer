@@ -527,7 +527,8 @@ class NotificationPostgresTest {
                   .build(),
               string);
       assertThat(rejected.statusCode()).isEqualTo(410);
-      assertThat(rejected.body()).doesNotContain(foreign.toString(), own.toString());
+      assertThat(rejected.headers().firstValue("Cache-Control")).contains("no-store");
+      assertThat(rejected.body()).isEmpty();
       var snapshot =
           client.send(request("").header("Authorization", "Bearer test-reconnect").build(), string);
       assertThat(snapshot.statusCode()).isEqualTo(200);

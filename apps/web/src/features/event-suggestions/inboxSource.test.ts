@@ -84,3 +84,40 @@ test('CP-EVENT-U02: split frames, replay, Last-Event-ID, reconnect snapshot and 
     vi.useRealTimers();
   }
 });
+
+test.each([410, 503, 401])(
+  'CP-EVENT-M03: recover a resumed Inbox stream after HTTP %i',
+  async (status) => {
+    vi.useFakeTimers();
+    const stream = (data: string) =>
+      new Response(data, { headers: { 'Content-Type': 'text/event-stream' } });
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce(stream('id: ' + id + '\ndata: {}\n\n'))
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(stream(':ready\n\n'));
+    const refresh = vi.fn();
+    const stop = createInboxSource(send).subscribe(refresh);
+    try {
+      await vi.advanceTimersByTimeAsync(5);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(send.mock.calls[1]?.[1].headers['Last-Event-ID']).toBe(id);
+      // A reset or sign-out invalidates the snapshot. An outage alone does not.
+      expect(refresh).toHaveBeenCalledTimes(status === 503 ? 1 : 2);
+      await vi.advanceTimersByTimeAsync(2000);
+      if (status === 401) {
+        expect(send).toHaveBeenCalledTimes(2);
+        return;
+      }
+      expect(send).toHaveBeenCalledTimes(3);
+      const headers = send.mock.calls[2]?.[1].headers;
+      if (status === 410) expect(headers).not.toHaveProperty('Last-Event-ID');
+      else expect(headers['Last-Event-ID']).toBe(id);
+      expect(refresh).toHaveBeenCalledTimes(status === 410 ? 3 : 2);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  },
+);
