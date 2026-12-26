@@ -169,6 +169,7 @@ test.each<[Response | Error, RegistrationOutcome]>([
   ],
   [response(429, {}, { 'Retry-After': 'soon' }), { kind: 'limited' }],
   [response(503), { kind: 'unavailable' }],
+  [response(502), { kind: 'unknown' }],
   [response(504), { kind: 'unknown' }],
   [new TypeError('offline'), { kind: 'unknown' }],
 ])('maps registration reply %#', async (reply, outcome) => {
@@ -181,6 +182,7 @@ test.each<[Response | Error, ActivationOutcome]>([
   [response(410), { kind: 'gone' }],
   [response(429), { kind: 'limited' }],
   [response(503), { kind: 'unavailable' }],
+  [response(502), { kind: 'unknown' }],
   [response(504), { kind: 'unknown' }],
   [new TypeError('offline'), { kind: 'unknown' }],
 ])('maps activation reply %#', async (reply, outcome) => {
@@ -293,6 +295,7 @@ test.each<[Response | Error, ResendOutcome]>([
     { kind: 'limited', retryAfter: 30 },
   ],
   [response(503), { kind: 'unavailable' }],
+  [response(502), { kind: 'unknown' }],
   [response(504), { kind: 'unknown' }],
   [new TypeError('offline'), { kind: 'unknown' }],
 ])('CP-REG-S03: maps resend reply %#', async (reply, outcome) => {
@@ -341,3 +344,30 @@ test.each<[ResendOutcome, object]>([
     expect(flow.getState()).toEqual({ status: 'editing', ...state });
   },
 );
+
+test('a refused activation works after the wait, and a lost one is never sent again by itself', async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(response(429, {}, { 'Retry-After': '12' }))
+    .mockResolvedValueOnce(response(504));
+  const flow = createActivationFlow(createRegistrationApi(send), 'A.synthetic');
+
+  await flow.activate();
+  expect(flow.getState()).toEqual({
+    status: 'ready',
+    message: 'Too many attempts. Try again in 12 seconds.',
+  });
+
+  await flow.activate();
+  expect(flow.getState()).toMatchObject({
+    status: 'ready',
+    message: expect.stringContaining('could not confirm'),
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+
+  // The lost request did activate the account, so the link is used up.
+  send.mockResolvedValueOnce(response(410));
+  await flow.activate();
+  expect(flow.getState()).toEqual({ status: 'gone' });
+  expect(send).toHaveBeenCalledTimes(3);
+});

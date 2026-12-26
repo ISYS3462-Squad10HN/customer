@@ -25,6 +25,8 @@ import {
   signInHref,
 } from './routes';
 import type { PortalRoute, PortalSession, RouteId } from './routes';
+import { waitMessage } from '../shared/http';
+import type { Limited } from '../shared/http';
 import { FooterCoast } from '../shared/ui/FooterCoast';
 import { badgeCount, subscribeBadges } from '../shared/headless/navBadges';
 import { PrivacyPolicy } from './PrivacyPolicy';
@@ -32,6 +34,8 @@ import { TermsOfService } from './TermsOfService';
 import './portal-notice.css';
 
 const guest: PortalSession = { status: 'signed-out' };
+
+export type SignOutRequest = () => Promise<boolean | Limited>;
 
 export type PortalPageProps = {
   href: string;
@@ -47,8 +51,8 @@ type AppProps = {
   pages?: PortalPages;
   session?: PortalSession;
   retrySession?: () => void;
-  /** Resolves to false when the server did not confirm the sign-out. */
-  signOut?: () => Promise<boolean>;
+  /** Resolves to true only when the server confirmed the sign-out. */
+  signOut?: SignOutRequest;
 };
 type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 
@@ -83,8 +87,11 @@ function PortalBrand() {
   );
 }
 
-function SignOut({ signOut }: { signOut: () => Promise<boolean> }) {
-  const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle');
+function SignOut({ signOut }: { signOut: SignOutRequest }) {
+  const [state, setState] = useState<'idle' | 'pending' | 'failed' | Limited>(
+    'idle',
+  );
+  const failed = state === 'failed' || typeof state === 'object';
   return (
     <>
       <button
@@ -95,14 +102,18 @@ function SignOut({ signOut }: { signOut: () => Promise<boolean> }) {
         onClick={async () => {
           if (state === 'pending') return;
           setState('pending');
-          if (!(await signOut())) setState('failed');
+          const result = await signOut();
+          if (result !== true) setState(result || 'failed');
         }}
       >
         {state === 'pending' ? 'Signing out…' : 'Sign out'}
       </button>
-      {state === 'failed' && (
+      {failed && (
         <p role="alert">
-          We could not confirm whether you signed out. Try again.
+          We could not confirm whether you signed out.{' '}
+          {typeof state === 'object'
+            ? waitMessage(state.retryAfter)
+            : 'Try again.'}
         </p>
       )}
     </>
@@ -114,7 +125,7 @@ function AccountLinks({
   signOut,
 }: {
   admin: boolean;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
 }) {
   return (
     <section className="portal-page">
@@ -214,7 +225,12 @@ function RouteContent({
     return (
       <PortalNotice title={route.title}>
         <p role="status">
-          Your session could not be checked. Try again or{' '}
+          Your session could not be checked.{' '}
+          {session.status !== 'signed-in' && session.retryAfter ? (
+            <>{waitMessage(session.retryAfter)} You can also </>
+          ) : (
+            'Try again or '
+          )}
           <PortalLink href="/search">go to Search</PortalLink>.
         </p>
         {retrySession && (

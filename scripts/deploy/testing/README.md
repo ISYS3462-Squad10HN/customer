@@ -26,6 +26,18 @@ To add it to a guest that still publishes web directly:
 
 To undo it, keep the timers stopped, or stop them as in step 1. Take the lock, remove the nginx container, run the same `up` for web without `compose.testing-ingress.yml`, restore the earlier guest script and remove the two files. Then release the lock and run `--current` with the restored script. It must print the same SHA.
 
+## Count sign-in attempts per visitor
+
+The gateway allows 10 requests to `/api/auth` a minute from one address. Until these steps are done, it cannot tell visitors apart and all of Testing shares that allowance. The gateway log then says `GATEWAY_TRUSTED_PEERS is empty`.
+
+1. Prepare as in step 1 above, take the lock, and keep copies of the two files and of `.env`. Copy the reviewed `compose.dev.yml` and `nginx/testing.conf` into the stack directory with the same owner and mode.
+2. Read the subnet with `docker network inspect roomscanner-feature-testing_edge --format '{{(index .IPAM.Config 0).Subnet}}'`. Only nginx, web and the gateway may be on that network. Set `GATEWAY_TRUSTED_PEERS` in `.env` to that subnet.
+3. Run Compose as in step 3 above: `up -d --no-deps --no-build --pull never --force-recreate api-gateway nginx`. A reload is not enough, because the containers keep the old file and settings.
+4. Check that the warning is gone from the new gateway log. From two devices on different networks, through the tester hostname, send sign-in attempts with a made-up account. The first device gets 429 on its eleventh attempt within a minute, and the second still gets an ordinary refusal.
+5. Release the lock, run `--current`, and start both timers after it prints the SHA from before.
+
+To undo it, restore the copies and repeat step 3.
+
 ## Health versus feature acceptance
 
 The rollback gate checks exact matching runtime image IDs, all six private service readiness endpoints, Kafka bootstrap and data container state, gateway readiness, registered Eureka instances, RoomScanner HTML, and /healthz. For each new signed candidate, including a zero-image runtime candidate, the rollback gate also requires the seeded Tokyo Bay Hotel ID and name through the browser-facing Nginx route. A 503, empty page or unrelated 200 cannot activate it. Old non-fixture revisions may still be rolled back to. Testing opts in to the fixture Docker target only in main validation; PR and tagged release builds use the normal service image. The JP/KR catalogue answers in process rather than contacting a partner Kafka broker. Internal VM6 Kafka remains real; unavailable partner markets do not gain synthetic inventory. Install this version of the VM6 apply script via the existing operator procedure to enable the new rollback gate. Sign-off for a synthetic release requires a separately reviewed fixture with expected catalogue results and verification across Search -> Checkout -> same order in Trips; signed-in tester access via Cloudflare and performance at 2 GiB are separate live checks.

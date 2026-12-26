@@ -1,4 +1,5 @@
-import { requestApi, type ApiOptions } from '../../shared/http';
+import { limited, requestApi } from '../../shared/http';
+import type { ApiOptions, Limited } from '../../shared/http';
 import { readJson, readSession } from './signInApi';
 import type { SignedInSession } from './signInApi';
 
@@ -6,12 +7,19 @@ export type RefreshResult =
   | { kind: 'refreshed'; session: SignedInSession }
   /** Identity refused the refresh cookie: the customer has to sign in again. */
   | { kind: 'ended' }
-  /** No usable answer, so the session may still exist. */
+  /** Refused before Identity saw it, so the cookie still works once the wait is over. */
+  | Limited
+  /**
+   * No usable answer. Identity may have replaced the cookie already, and then the next refresh is
+   * refused and the customer signs in again. Only that answer ends the session here.
+   */
   | { kind: 'unavailable' };
 
 export type SessionApi = {
   refresh: () => Promise<RefreshResult>;
-  signOut: (accessToken: string) => Promise<'done' | 'refused' | 'unavailable'>;
+  signOut: (
+    accessToken: string,
+  ) => Promise<'done' | 'refused' | 'unavailable' | Limited>;
 };
 
 /** refreshSession and revokeCurrentSession (CP-LOGIN-M03, M04, U02). */
@@ -45,6 +53,7 @@ export function createSessionApi(
         method: 'POST',
       });
       if (response?.status === 401) return { kind: 'ended' };
+      if (response?.status === 429) return limited(response);
       const session =
         response?.status === 200
           ? readSession(await readJson(response))
@@ -57,6 +66,7 @@ export function createSessionApi(
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (response?.status === 204) return 'done';
+      if (response?.status === 429) return limited(response);
       return response?.status === 401 ? 'refused' : 'unavailable';
     },
   };

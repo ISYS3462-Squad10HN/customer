@@ -2,11 +2,12 @@ import {
   createPost,
   emailRequestOutcome,
   fieldErrors,
-  limited,
   readJson,
 } from '../registration/registrationApi';
 import type { Json, ResendOutcome } from '../registration/registrationApi';
 import type { FieldErrors } from '../registration/registrationRules';
+import { limited } from '../../shared/http';
+import type { Limited } from '../../shared/http';
 
 export type NewPassword = {
   token: string;
@@ -17,7 +18,7 @@ export type NewPassword = {
 export type ResetOutcome =
   | { kind: 'changed' | 'malformed' | 'gone' | 'unchanged' | 'unknown' }
   | { kind: 'invalid'; errors: FieldErrors }
-  | { kind: 'limited'; retryAfter?: number };
+  | Limited;
 
 export type PasswordResetApi = {
   request: (email: string) => Promise<ResendOutcome>;

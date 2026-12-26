@@ -42,7 +42,8 @@ final class SourceRateLimit implements GatewayFilter {
 
   /**
    * @param trustedProxies the most forwarded addresses to go back through
-   * @param trustedPeers the networks the proxies are in; only they are believed about a client
+   * @param trustedPeers the proxies' own addresses, or networks that hold nothing else. Only they
+   *     are believed about a client, so an empty list believes nobody.
    */
   SourceRateLimit(int limit, int trustedProxies, List<String> trustedPeers, LongSupplier nanoTime) {
     if (limit < 1 || trustedProxies < 1) {
@@ -50,10 +51,7 @@ final class SourceRateLimit implements GatewayFilter {
     }
     this.limit = limit;
     this.trustedProxies = trustedProxies;
-    this.trustedPeers =
-        trustedPeers.stream()
-            .map(network -> new IpSubnetFilterRule(network.strip(), IpFilterRuleType.ACCEPT))
-            .toList();
+    this.trustedPeers = trustedPeers.stream().map(SourceRateLimit::trusted).toList();
     this.nanoTime = nanoTime;
   }
 
@@ -99,9 +97,9 @@ final class SourceRateLimit implements GatewayFilter {
 
   /**
    * The customer's address as the last known proxy saw it. Every proxy appends its peer to {@code
-   * X-Forwarded-For}, so this starts at the connection and goes left, but only past an address in a
-   * trusted network. An entry that is no address, or a chain that ends early, leaves the request
-   * with the proxy that sent it, so a browser cannot pick a new key for each request.
+   * X-Forwarded-For}, so this starts at the connection and goes left, but only past a trusted
+   * proxy. An entry that is no address, or a chain that ends early, leaves the request with the
+   * proxy that sent it, so a browser cannot pick a new key for each request.
    */
   private String source(ServerHttpRequest request) {
     var peer = request.getRemoteAddress();
@@ -122,6 +120,20 @@ final class SourceRateLimit implements GatewayFilter {
       source = before;
     }
     return network(source);
+  }
+
+  private static IpSubnetFilterRule trusted(String setting) {
+    String[] parts = setting.strip().split("/", 2);
+    var address = address(parts[0]);
+    if (address == null) {
+      // Never looked up as a name: whoever answers for the name would be believed.
+      throw new IllegalArgumentException("A trusted proxy is an IP address or network: " + setting);
+    }
+    int bits = parts.length == 1 ? address.getAddress().length * 8 : Integer.parseInt(parts[1]);
+    if (bits < 1) {
+      throw new IllegalArgumentException("A trusted proxy cannot be everyone: " + setting);
+    }
+    return new IpSubnetFilterRule(address, bits, IpFilterRuleType.ACCEPT);
   }
 
   private boolean isTrusted(InetAddress address) {

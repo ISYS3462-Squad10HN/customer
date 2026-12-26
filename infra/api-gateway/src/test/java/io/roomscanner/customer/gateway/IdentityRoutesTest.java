@@ -36,7 +36,8 @@ import tools.jackson.databind.json.JsonMapper;
     properties = {
       "spring.cloud.discovery.enabled=true",
       "eureka.client.enabled=false",
-      "roomscanner.gateway.auth.response-timeout=700ms"
+      "roomscanner.gateway.auth.response-timeout=700ms",
+      "roomscanner.gateway.trusted-peers=127.0.0.1,10.0.0.2"
     })
 class IdentityRoutesTest {
   private static final String REFRESH_COOKIE =
@@ -52,7 +53,11 @@ class IdentityRoutesTest {
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
   /** Every test calls from its own address, so they do not share a limit. */
-  private final String customer = "203.0.113." + CUSTOMERS.incrementAndGet();
+  private String customer = "203.0.113." + CUSTOMERS.incrementAndGet();
+
+  private void restartLimit() {
+    customer = "203.0.113." + CUSTOMERS.incrementAndGet();
+  }
 
   @DynamicPropertySource
   static void discovery(DynamicPropertyRegistry properties) {
@@ -202,9 +207,19 @@ class IdentityRoutesTest {
   void rejectsUnsupportedContentEncodingsBeforeIdentitySeesAnyWrite() throws Exception {
     int before = SEEN.get();
     for (String method : List.of("POST", "PATCH", "DELETE")) {
-      assertThat(write(method, "{}", false, "gzip").statusCode()).isEqualTo(415);
-      assertThat(write(method, "{}", true, "identity, gzip").statusCode()).isEqualTo(415);
-      assertThat(write(method, "{}", true, "identity", "br").statusCode()).isEqualTo(415);
+      for (var refused :
+          List.of(
+              write(method, "{}", false, "gzip"),
+              write(method, "{}", true, "identity, gzip"),
+              write(method, "{}", true, "identity", "br"))) {
+        assertThat(refused.statusCode()).isEqualTo(415);
+        assertThat(refused.headers().firstValue("Content-Type")).contains("application/json");
+        assertThat(refused.headers().firstValue("Cache-Control")).contains("no-store");
+        var error = new JsonMapper().readTree(refused.body());
+        assertThat(error.path("code").asString()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
+        assertThat(error.path("message").asString()).isNotEmpty();
+        assertThat(error.path("traceId").asString()).matches("[0-9a-f-]{36}");
+      }
     }
     assertThat(SEEN).hasValue(before);
   }
@@ -266,6 +281,33 @@ class IdentityRoutesTest {
     }
   }
 
+  /** Google's code, the emailed links and the refresh cookie work once, so a copy does harm. */
+  @Test
+  void sendsARequestWhoseAnswerIsLostToIdentityOnlyOnce() throws Exception {
+    for (String behaviour : List.of("drop", "stall")) {
+      for (String operation :
+          List.of(
+              "GET sso/google/callback?code=" + behaviour + "&state=s",
+              "DELETE sessions/current",
+              "POST tokens/refresh",
+              "POST activations")) {
+        String[] parts = operation.split(" ");
+        int before = SEEN.get();
+        // Leaves a kept connection behind, which is when an HTTP client is tempted to try again.
+        assertThat(send(customer, "GET", "sso/google/authorization", "").statusCode())
+            .isEqualTo(200);
+
+        var lost = send(customer, parts[0], parts[1], parts[0].equals("GET") ? "" : behaviour);
+
+        assertThat(lost.statusCode()).as(operation).isEqualTo(504);
+        assertThat(lost.body()).contains("GATEWAY_TIMEOUT", "may still have gone through");
+        Thread.sleep(200);
+        assertThat(SEEN).as("%s %s", behaviour, operation).hasValue(before + 2);
+      }
+      restartLimit();
+    }
+  }
+
   private HttpResponse<String> send(String addresses, String method, String path, String body)
       throws Exception {
     return send(addresses, method, "auth/" + path, "application/json", body);
@@ -317,7 +359,10 @@ class IdentityRoutesTest {
   private static void echo(HttpExchange exchange) throws IOException {
     try (exchange) {
       SEEN.incrementAndGet();
+      String asked = exchange.getRequestURI().toString();
       String body = new String(exchange.getRequestBody().readAllBytes());
+      if (asked.contains("code=drop")) return;
+      if (asked.contains("code=stall")) DONE.await(5, TimeUnit.SECONDS);
       if (body.equals("drop")) return; // Closes the connection without an answer.
       if (body.equals("stall")) DONE.await(5, TimeUnit.SECONDS);
       var response = exchange.getResponseHeaders();

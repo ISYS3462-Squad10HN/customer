@@ -1,5 +1,5 @@
-import { requestApi } from '../../shared/http';
-import type { ApiOptions } from '../../shared/http';
+import { limited, requestApi, unanswered } from '../../shared/http';
+import type { ApiOptions, Limited } from '../../shared/http';
 import { readJson, readSession } from '../sign-in/signInApi';
 import type { SignedInSession } from '../sign-in/signInApi';
 import type { Exclusive } from '../sign-in/sessionKeeper';
@@ -20,13 +20,20 @@ export type SsoProfile = {
 export type SsoCompletion =
   | { kind: 'signed-in'; session: SignedInSession }
   | { kind: 'registration'; registrationToken: string; missingFields: string[] }
-  | { kind: 'expired' | 'denied' | 'unavailable' };
+  | { kind: 'expired' | 'denied' | 'unavailable' }
+  /** Refused before Identity saw it, so the same code still works once the wait is over. */
+  | Limited
+  /** No usable answer. The code works once and may be used up, so it is never sent again. */
+  | { kind: 'unknown' };
 
 export type SsoRegistrationOutcome =
   | { kind: 'signed-in'; session: SignedInSession }
   | { kind: 'invalid'; errors: FieldErrors }
   | { kind: 'email-taken' | 'phone-taken' | 'account-exists' | 'expired' }
-  | { kind: 'unavailable' };
+  | { kind: 'unavailable' }
+  | Limited
+  /** No usable answer, so the account may exist now. */
+  | { kind: 'unknown' };
 
 export type SsoApi = {
   /** An aborted signal means the page was left: a request still waiting its turn is not sent. */
@@ -81,20 +88,27 @@ export function createSsoApi(
   timeoutMs = 15_000,
   exclusive: Exclusive = (work) => work(),
 ): SsoApi {
-  const request = (path: string, init: ApiOptions) =>
-    requestApi(
-      path,
-      {
-        ...init,
-        // The state cookie goes out and the refresh cookie comes back, both same-origin.
-        credentials: 'same-origin',
-        signal: AbortSignal.any([
-          ...(init.signal ? [init.signal] : []),
-          AbortSignal.timeout(timeoutMs),
-        ]),
-      },
-      send,
-    );
+  // Undefined means that no answer arrived. Only a page that was left stops it before it is sent.
+  const request = async (path: string, init: ApiOptions) => {
+    init.signal?.throwIfAborted();
+    try {
+      return await requestApi(
+        path,
+        {
+          ...init,
+          // The state cookie goes out and the refresh cookie comes back, both same-origin.
+          credentials: 'same-origin',
+          signal: AbortSignal.any([
+            ...(init.signal ? [init.signal] : []),
+            AbortSignal.timeout(timeoutMs),
+          ]),
+        },
+        send,
+      );
+    } catch {
+      return undefined;
+    }
+  };
 
   return {
     // A refresh that finishes later would replace the cookie set here, so the two take turns.
@@ -104,12 +118,12 @@ export function createSsoApi(
           `/api/auth/sso/${ssoProvider}/callback?${new URLSearchParams({ code, state })}`,
           { method: 'GET', signal },
         );
+        if (unanswered(response)) return { kind: 'unknown' };
+        if (response.status === 429) return limited(response);
         const body = await readJson(response);
         if (response.status === 200 && body.status === 'AUTHENTICATED') {
           const session = readSession(body);
-          return session
-            ? { kind: 'signed-in', session }
-            : { kind: 'unavailable' };
+          return session ? { kind: 'signed-in', session } : { kind: 'unknown' };
         }
         if (
           response.status === 200 &&
@@ -127,7 +141,7 @@ export function createSsoApi(
         }
         if (response.status === 400) return { kind: 'expired' };
         if (response.status === 401) return { kind: 'denied' };
-        return { kind: 'unavailable' };
+        return { kind: response.status === 200 ? 'unknown' : 'unavailable' };
       }).catch(() => ({ kind: 'unavailable' }) as const),
 
     register: (registrationToken, profile, signal) =>
@@ -138,12 +152,12 @@ export function createSsoApi(
           body: JSON.stringify({ registrationToken, ...profile }),
           signal,
         });
+        if (unanswered(response)) return { kind: 'unknown' };
+        if (response.status === 429) return limited(response);
         const body = await readJson(response);
         if (response.status === 201) {
           const session = readSession(body);
-          return session
-            ? { kind: 'signed-in', session }
-            : { kind: 'unavailable' };
+          return session ? { kind: 'signed-in', session } : { kind: 'unknown' };
         }
         if (response.status === 400) {
           return names(body).includes('registrationToken')

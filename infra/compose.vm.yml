@@ -120,7 +120,6 @@ services:
     environment:
       <<: *vm-discovery
       DISCOVERY_CATALOGUE_ENABLED: "${DISCOVERY_CATALOGUE_ENABLED:-false}"
-      GATEWAY_TRUSTED_PROXIES: "${GATEWAY_TRUSTED_PROXIES:-2}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8080:8080"]
   service-registry:
     <<: *vm-workload

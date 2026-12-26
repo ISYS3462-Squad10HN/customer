@@ -55,7 +55,12 @@ import {
   TripsOrderRoute,
 } from '../features/trips/pages/TripsRoutes';
 import type { BookingService } from '../features/trips/services/bookingService';
-import { App, type PortalPageProps, type PortalPages } from './App';
+import {
+  App,
+  type PortalPageProps,
+  type PortalPages,
+  type SignOutRequest,
+} from './App';
 import { followPortalLink } from './navigation';
 import type { PortalSession } from './routes';
 
@@ -289,7 +294,7 @@ export function CustomerPortal({
 }: {
   session?: Session;
   retrySession?: () => void;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
   onUnauthorized?: () => void;
   pages?: PortalPages;
 }) {
@@ -322,7 +327,7 @@ function SignedInPortal({
 }: {
   login: Login;
   retrySession?: () => void;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
   onUnauthorized?: () => void;
   extensions?: PortalPages;
 }) {
@@ -415,7 +420,7 @@ function ReviewPortal({
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
   extensions?: PortalPages;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');

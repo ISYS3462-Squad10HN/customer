@@ -26,8 +26,11 @@ final class RequestBodyLimit {
     var headers = request.getHeaders();
     if (headers.getOrEmpty(HttpHeaders.CONTENT_ENCODING).stream()
         .anyMatch(value -> !"identity".equalsIgnoreCase(value.trim()))) {
-      exchange.getResponse().setStatusCode(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
-      return exchange.getResponse().setComplete();
+      return ApiErrors.answer(
+          exchange,
+          HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+          "UNSUPPORTED_MEDIA_TYPE",
+          "Send the request body without compression.");
     }
     if (headers.getContentLength() > maxBytes) return tooLarge.get();
 

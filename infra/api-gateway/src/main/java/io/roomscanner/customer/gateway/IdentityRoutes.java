@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.time.Duration;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -31,6 +33,7 @@ import reactor.core.publisher.Mono;
  */
 @Configuration(proxyBeanMethods = false)
 class IdentityRoutes {
+  private static final Logger log = LoggerFactory.getLogger(IdentityRoutes.class);
   private static final int MAX_BYTES = 16 * 1024;
 
   @Bean
@@ -42,6 +45,12 @@ class IdentityRoutes {
       @Value("${roomscanner.gateway.auth.response-timeout}") Duration responseTimeout) {
     var limit =
         new SourceRateLimit(requestsPerMinute, trustedProxies, trustedPeers, System::nanoTime);
+    if (trustedPeers.isEmpty()) {
+      log.warn(
+          "GATEWAY_TRUSTED_PEERS is empty, so X-Forwarded-For is ignored. All customers behind one"
+              + " proxy share {} auth requests a minute.",
+          requestsPerMinute);
+    }
     int timeout = Math.toIntExact(responseTimeout.toMillis());
     return routes
         .routes()

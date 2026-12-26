@@ -18,7 +18,7 @@ import reactor.core.publisher.Mono;
 
 class SourceRateLimitTest {
   private static final String INGRESS = ", 10.0.0.2";
-  private static final List<String> PROXIES = List.of("10.0.0.0/8", "fc00::/7");
+  private static final List<String> PROXIES = List.of("10.0.0.2", " 10.0.0.3/32", "fd00::3");
 
   /** Starts near the end of the range, because System.nanoTime may be any value and wrap. */
   private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - Duration.ofSeconds(5).toNanos());
@@ -95,6 +95,46 @@ class SourceRateLimitTest {
     assertThat(status(exchange("10.0.0.3", "203.0.113.8"))).isNull();
   }
 
+  /** The web container and the ingress share private networks with things that are no proxy. */
+  @Test
+  void aPrivateAddressIsNotAProxyUnlessItIsNamed() {
+    // Straight to the gateway.
+    for (int i = 0; i < 3; i++) {
+      assertThat(status(exchange("10.0.0.9", "203.0.113." + i))).isNull();
+    }
+    assertThat(status(exchange("10.0.0.9", "203.0.113.9"))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    // Through the web server, which appended the caller it saw.
+    for (int i = 0; i < 3; i++) {
+      assertThat(status(exchange("10.0.0.3", "203.0.113." + i + ", 10.0.0.8"))).isNull();
+    }
+    assertThat(status(exchange("10.0.0.3", "203.0.113.9, 10.0.0.8")))
+        .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    accepted("203.0.113.9");
+  }
+
+  @Test
+  void believesNobodyWithoutNamedProxies() {
+    var closed = new SourceRateLimit(3, 2, List.of(), now::get);
+    for (String peer : List.of("127.0.0.1", "10.0.0.3", "fd00::3", "198.51.100.4")) {
+      for (int i = 0; i < 3; i++) {
+        assertThat(status(closed, exchange(peer, "203.0.113." + i + INGRESS))).as(peer).isNull();
+      }
+      assertThat(status(closed, exchange(peer, "203.0.113.9" + INGRESS)))
+          .as(peer)
+          .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
+  @Test
+  void goesBackThroughNoMoreThanTheConfiguredProxies() {
+    var one = new SourceRateLimit(1, 1, PROXIES, now::get);
+    // One proxy is expected, so its peer is the customer, even if that is a proxy's address.
+    assertThat(status(one, exchange("10.0.0.3", "203.0.113.7" + INGRESS))).isNull();
+    assertThat(status(one, exchange("10.0.0.3", "203.0.113.8" + INGRESS)))
+        .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    assertThat(status(one, exchange("fd00::3", "203.0.113.7"))).isNull();
+  }
+
   @Test
   void countsTheProxyThatSentNoUsableAddress() {
     for (String text : new String[] {"unknown", "example.test", ""}) accepted(text);
@@ -160,8 +200,20 @@ class SourceRateLimitTest {
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> new SourceRateLimit(10, 0, PROXIES, now::get))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new SourceRateLimit(10, 2, List.of("anywhere"), now::get))
-        .isInstanceOf(IllegalArgumentException.class);
+    for (String peer :
+        List.of(
+            "anywhere",
+            "",
+            "localhost",
+            "web/32",
+            "0.0.0.0/0",
+            "::/0",
+            "10.0.0.0/x",
+            "10.0.0.0/33")) {
+      assertThatThrownBy(() -> new SourceRateLimit(10, 2, List.of(peer), now::get))
+          .as(peer)
+          .isInstanceOf(IllegalArgumentException.class);
+    }
   }
 
   private void accepted(String addresses) {
@@ -201,6 +253,10 @@ class SourceRateLimitTest {
   }
 
   private HttpStatus status(MockServerWebExchange exchange) {
+    return status(limit, exchange);
+  }
+
+  private HttpStatus status(SourceRateLimit limit, MockServerWebExchange exchange) {
     limit
         .filter(exchange, forward -> Mono.fromRunnable(forwarded::incrementAndGet))
         .block(Duration.ofSeconds(5));

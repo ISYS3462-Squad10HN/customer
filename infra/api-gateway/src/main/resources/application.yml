@@ -54,8 +54,9 @@ roomscanner:
   gateway:
     # Proxies in front of the gateway that append to X-Forwarded-For: the ingress, then the web server.
     trusted-proxies: ${GATEWAY_TRUSTED_PROXIES:2}
-    # Networks those proxies are in. What any other address says about its client is ignored.
-    trusted-peers: "${GATEWAY_TRUSTED_PEERS:127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
+    # The addresses of those proxies, or networks that hold nothing else. What any other address says
+    # about its client is ignored, and so is everything while this is empty.
+    trusted-peers: "${GATEWAY_TRUSTED_PEERS:}"
     auth:
       # BE-U04: requests to /api/auth from one address in any 60 seconds.
       requests-per-minute: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:10}

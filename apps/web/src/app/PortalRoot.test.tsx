@@ -490,6 +490,24 @@ test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the
   expect(location.pathname).toBe('/account');
 });
 
+test('CP-LOGIN-U02: a session check refused by the rate limit says how long to wait', async () => {
+  returningTo('/account');
+  send.mockResolvedValueOnce(
+    new Response(null, { status: 429, headers: { 'Retry-After': '25' } }),
+  );
+  await act(async () => root.render(<PortalRoot />));
+  const page = host.querySelector('main')!;
+  expect(page.querySelector('[role="status"]')!.textContent).toBe(
+    'Your session could not be checked. Too many attempts. Try again in 25 seconds. You can also go to Search.',
+  );
+  expect(location.pathname).toBe('/account');
+  expect(send).toHaveBeenCalledTimes(1);
+
+  send.mockImplementationOnce(async () => session());
+  await act(async () => page.querySelector('button')!.click());
+  expect(host.querySelector('main')?.textContent).toContain('My reviews');
+});
+
 test('a disabled Google callback keeps the protected destination for manual phone sign-in', async () => {
   vi.stubEnv('VITE_SSO_GOOGLE', '');
   const target = '/account?source=trips#contact';
@@ -705,20 +723,33 @@ const signOutButton = () =>
 
 const unconfirmed = 'We could not confirm whether you signed out. Try again.';
 
-test.each([429, 504, 'lost response'] as const)(
+const refusedFor = (seconds?: string) =>
+  new Response(null, {
+    status: 429,
+    headers: seconds ? { 'Retry-After': seconds } : {},
+  });
+const notConfirmed = 'We could not confirm whether you signed out. ';
+
+test.each([
+  ['429 and a wait', refusedFor('42'), 'Try again in 42 seconds.'],
+  ['429 alone', refusedFor(), 'Wait a minute, then try again.'],
+  ['504', new Response(null, { status: 504 }), undefined],
+  ['a lost response', undefined, undefined],
+])(
   'CP-LOGIN-M03: sign-out with %s makes no claim about the server session',
-  async (failure) => {
+  async (_, answer, wait) => {
     await signInFrom('/sign-in');
     const key = portalSession.getSessionKey();
     const control = signOutButton();
     control.focus();
     send.mockClear();
-    if (failure === 'lost response')
-      send.mockRejectedValueOnce(new TypeError('offline'));
-    else send.mockResolvedValueOnce(new Response(null, { status: failure }));
+    if (answer) send.mockResolvedValueOnce(answer);
+    else send.mockRejectedValueOnce(new TypeError('offline'));
     await act(async () => control.click());
 
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(unconfirmed);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      wait ? `${notConfirmed}Too many attempts. ${wait}` : unconfirmed,
+    );
     expect(document.activeElement).toBe(control);
     expect(control.getAttribute('aria-disabled')).toBe('false');
     expect(location.pathname).toBe('/account');
