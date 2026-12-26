@@ -496,6 +496,30 @@ test('a second open payment page needs a clear yes to this exact separate stay',
   );
 });
 
+test('after a paid earlier order the hotel’s next price opens with the usual consent only', async () => {
+  current = {
+    ...asked,
+    status: 'QUOTE_REFUSED',
+    failureCode: 'PREVIOUS_ORDER_PAID',
+    replacesOrderId: id,
+  };
+  replies['POST '] = () => json({ ...asked, orderId: nextId });
+  replies['GET /' + nextId] = () => json({ ...quoted, orderId: nextId });
+  replies['POST /' + nextId + '/payment'] = () =>
+    json({ paymentUrl: 'https://www.sandbox.paypal.com/checkoutnow?token=1' });
+  await mount(form + '&from=' + id);
+  await fill(guest);
+  await submit();
+  expect(body(sent('POST', '')[0])).not.toHaveProperty('replacesOrderId');
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('[type=checkbox]')!.click(),
+  );
+  await click('Continue to payment');
+  expect(host.querySelector('[name=separateStay]')).toBeNull();
+  expect(body(sent('POST', '/' + nextId + '/payment')[0])).toEqual({});
+  expect(leavePortal).toHaveBeenCalledOnce();
+});
+
 test('a refused replacement is never sent again as a separate stay', async () => {
   current = quoted;
   replies['POST '] = () =>
