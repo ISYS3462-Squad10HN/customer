@@ -60,3 +60,21 @@ done
   --add --allow-principal User:commerce --operation Read --operation Describe "${reads[@]/#/--topic=}"
 /opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
   --add --allow-principal User:commerce --operation Read --operation Describe --group cp-commerce
+
+# Commerce's exchanges with the PMS (PMS contract parts 2 and 4). The reader provisions a topic, so
+# Commerce owns the answers and outcomes. The PMS, or its Testing stand-in, provisions the requests.
+answers=(pms.booking.{{quote,create,cancel}.response,outcome})
+for topic in "${answers[@]}" "${answers[@]/%/.dlq}"; do
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+    --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=604800000
+done
+writes=(pms.booking.{quote,create,cancel}.request "${answers[@]/%/.dlq}")
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Write --operation Describe \
+  "${writes[@]/#/--topic=}"
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe \
+  "${answers[@]/#/--topic=}"
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe --group cp-commerce-pms

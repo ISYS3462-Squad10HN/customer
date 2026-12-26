@@ -329,7 +329,7 @@ public class BookingCheckoutService {
     return bookingId + "." + fingerprint(List.of(customer, group, bookingId, limit));
   }
 
-  private static String fingerprint(Object request) {
+  static String fingerprint(Object request) {
     try {
       return HexFormat.of()
           .formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.writeValueAsBytes(request)));

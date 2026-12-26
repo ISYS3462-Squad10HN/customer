@@ -82,6 +82,10 @@ services:
       # Off: the simulated owner answers. On: the Provider Portal's topics must exist first.
       COMMERCE_PROVIDER_KAFKA_ENABLED: ${COMMERCE_PROVIDER_KAFKA_ENABLED:-false}
       COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP: ${COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP:-}
+      # Off: a simulated partner answers. On: the PMS request topics must exist first.
+      COMMERCE_PMS_KAFKA_ENABLED: ${COMMERCE_PMS_KAFKA_ENABLED:-false}
+      COMMERCE_PMS_RETURN_ORIGIN: ${COMMERCE_PMS_RETURN_ORIGIN:-}
+      COMMERCE_PMS_PAYPAL_HOST: ${COMMERCE_PMS_PAYPAL_HOST:-www.sandbox.paypal.com}
     depends_on:
       discovery-service:
         condition: service_started
