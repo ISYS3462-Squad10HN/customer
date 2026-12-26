@@ -33,7 +33,11 @@ DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 TARGET = Path("/etc/roomscanner-testing/target.json")
 KEY = Path("/etc/roomscanner-testing/handoff.pub")
 MACHINE = Path("/etc/machine-id")
-COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml")
+COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
+                 "compose.testing-ingress.yml")
+INGRESS_CONFIG = "nginx/testing.conf"
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -88,6 +92,8 @@ def check_target():
     root_chain(source / "data")
     for name in ("kafka-tls.sh", "kafka.sh", "postgres.sql"):
         secure(source / "data" / name, 0)
+    root_chain((source / INGRESS_CONFIG).parent)
+    secure(source / INGRESS_CONFIG, 0)
     root_chain(Path(target["state_directory"]).parent)
     need(not run("ip", "route", "show", "default") and
          not run("ip", "-6", "route", "show", "default"), "VM has a default route")
@@ -273,7 +279,7 @@ def atomic_json(path, value):
 
 
 def guard_compose(config, directory):
-    allowed_ports = {"web": {("3000", 8080)}, "api-gateway": {("8080", 8080)},
+    allowed_ports = {"nginx": {("3000", 8080)}, "api-gateway": {("8080", 8080)},
                      "service-registry": {("8761", 8761)}}
     binds = {
         "kafka-tls": {("data", "/bootstrap", True), (".kafka-tls", "/tls", False)},
@@ -281,6 +287,7 @@ def guard_compose(config, directory):
         "kafka": {(".kafka-tls/broker", "/etc/kafka/tls/broker", True),
                   (".kafka-tls/ca", "/etc/kafka/tls/ca", True)},
         "postgres": {("data/postgres.sql", "/docker-entrypoint-initdb.d/010-service-databases.sql", True)},
+        "nginx": {(INGRESS_CONFIG, "/etc/nginx/conf.d/default.conf", True)},
     }
     static_volumes = {"postgres": ("postgres-data", "/var/lib/postgresql/data"),
                       "kafka": ("kafka-data", "/var/lib/kafka/data")}
@@ -337,7 +344,7 @@ class Stack:
     def config(self):
         config = json.loads(self.compose("config", "--format", "json"))
         need(config.get("name") == PROJECT and set(config["services"]) == set(PORTS) | {
-                 "postgres", "kafka", "kafka-init", "kafka-tls", *(
+                 "nginx", "postgres", "kafka", "kafka-init", "kafka-tls", *(
                      "redis-" + p.removesuffix("-service") for p in PORTS if p.endswith("-service")
                      and p != "service-registry")},
              "unexpected Compose configuration")

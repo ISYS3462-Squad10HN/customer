@@ -10,6 +10,7 @@ import tarfile
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -207,6 +208,68 @@ class DeploymentTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unsafe Compose option"):
             deploy.guard_compose({"services": {"web": {"post_start": [{"command": "id"}]}}},
                                  self.root)
+
+    def ingress_config(self, **web):
+        config_file = self.root.resolve() / "nginx" / "testing.conf"
+        config_file.parent.mkdir(exist_ok=True)
+        config_file.write_text("server {}")
+        return {"services": {"web": web, "nginx": {
+            "ports": [{"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}],
+            "volumes": [{"type": "bind", "source": str(config_file),
+                         "target": "/etc/nginx/conf.d/default.conf", "read_only": True}]}}}
+
+    def test_nginx_ingress_owns_the_public_loopback_port(self):
+        deploy.guard_compose(self.ingress_config(), self.root.resolve())
+
+    def test_web_may_not_bypass_the_ingress(self):
+        config = self.ingress_config(ports=[
+            {"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}])
+        with self.assertRaisesRegex(RuntimeError, "unexpected exposure in test service: web"):
+            deploy.guard_compose(config, self.root.resolve())
+
+    def test_ingress_mount_must_be_the_reviewed_read_only_config(self):
+        for change in ({"read_only": False}, {"target": "/etc/nginx/nginx.conf"}, {"source": "/etc"}):
+            with self.subTest(change=change):
+                config = self.ingress_config()
+                config["services"]["nginx"]["volumes"][0].update(change)
+                with self.assertRaisesRegex(RuntimeError, "unexpected host mount: nginx"):
+                    deploy.guard_compose(config, self.root.resolve())
+
+    def test_stack_without_the_ingress_is_refused(self):
+        services = {name: {} for name in (
+            *deploy.PORTS, "postgres", "kafka", "kafka-init", "kafka-tls", "redis-identity",
+            "redis-discovery", "redis-commerce", "redis-event", "redis-notification", "redis-review")}
+        stack = deploy.Stack(self.root, self.root)
+        self.assertIn(str(self.root / "compose.testing-ingress.yml"), stack.cmd)
+        for extra, accepted in (({}, False), ({"nginx": {}}, True)):
+            rendered = json.dumps({"name": deploy.PROJECT, "services": services | extra})
+            with self.subTest(accepted=accepted), patch.object(deploy, "run", return_value=rendered):
+                if accepted:
+                    stack.config()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "unexpected Compose configuration"):
+                        stack.config()
+
+    def test_target_check_covers_the_ingress_config(self):
+        stack = self.root / "roomscanner-feature-test"
+        target, key, mid = (self.root / p for p in ("target", "key", "mid"))
+        target.write_text(json.dumps({"machine_id": "vm6", "project": deploy.PROJECT,
+                                      "stack_directory": str(stack),
+                                      "state_directory": str(self.root / "state")}))
+        mid.write_text("vm6")
+        with patch.multiple(deploy, TARGET=target, KEY=key, MACHINE=mid), \
+             patch.object(deploy, "secure") as secure, patch.object(deploy, "root_chain") as chain, \
+             patch.object(deploy, "run", return_value=""):
+            deploy.check_target()
+        self.assertIn(unittest.mock.call(stack / "nginx" / "testing.conf", 0), secure.mock_calls)
+        self.assertIn(unittest.mock.call(stack / "nginx"), chain.mock_calls)
+
+    def test_testing_ingress_keeps_the_https_edge_headers(self):
+        nginx = Path(__file__).resolve().parents[3] / "infra" / "nginx"
+        headers = [[line.strip() for line in (nginx / name).read_text().splitlines()
+                    if "add_header" in line] for name in ("testing.conf", "https.conf.template")]
+        self.assertTrue(headers[0])
+        self.assertEqual(*headers)
 
     def test_untrusted_stack_parent_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "path not root-controlled"):
