@@ -1,5 +1,47 @@
 # Automatic RoomScanner testing delivery
 
+## Standalone provider on Testing
+
+The existing signed Discovery **Testing** image supplies two separate processes. The
+Discovery JVM uses only application classes and libraries. The provider JVM loads
+the synthetic catalogue and booking listeners on the private data network, with
+its own Kafka principal and no published port. Production and local demo builds
+do not compile the standalone provider. The source stays in `infra/testing-cd/provider`.
+
+### One-time setup after independent review and merge
+
+1. Use the reviewed main revision on the isolated Testing guest. Check the guest
+   identity and confirm no pending rollout. Keep the controller idle during setup.
+   Retain the previous root-owned adapter and private environment file for recovery.
+2. Add a unique, locally generated `FIXTURE_PROVIDER_KAFKA_PASSWORD` to the existing
+   protected stack environment file. Use at least 32 random alphanumeric characters.
+   Keep the same value across deployments and never put it in the bundle.
+3. Install the reviewed `infra/testing-cd/provider-fixture.sh` as a root-owned,
+   read-only file in the stack's data directory. With Kafka running, use the
+   existing Testing Compose project, its environment file and three base files.
+   Run `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint bash kafka-init /bootstrap/provider-fixture.sh`
+   with the fixture credential supplied in the private process environment.
+   The script adds missing topics and ACLs and sets only the fixture login.
+   Never use the production broker. Do not recreate the data services.
+4. Install the reviewed `scripts/deploy/testing/apply.py` at the existing root-owned
+   adapter path and resume the normal signed handoff. No VM-side image build or
+   manual application start is needed. If the previous adapter already accepted
+   the marked image, the next signed runtime update can activate it.
+
+The adapter binds both processes to the same verified image ID, adds only GET
+room routes in Testing and checks Tokyo Bay search and rooms through the web
+endpoint. It recreates a missing provider on partial updates and signed replays.
+Documentation-only pushes leave the running stack alone. A failed first activation
+removes the extra container and restores the previous Discovery and gateway
+settings. Later failures restore the previous provider image. A rollback does
+not rewind Kafka history. Booking state can only be rebuilt within topic retention.
+
+Verify the booking listener reports ready and correlate synthetic requests with
+their replies. The fixture cannot enable customer login, payment credentials or
+the Commerce provider flag. Those require separate application acceptance.
+Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
+`testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
+
 This is the testing-only part of #208 and includes #230 main validation. Prod
 tags, manual rollout, credentials, network and tunnel are unchanged.
 
