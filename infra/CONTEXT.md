@@ -29,7 +29,7 @@ Each application receives only its own local data password. Notification uses it
 | cache-OWNER | One business service and its Redis | Private cache connections for that service |
 | diagnostic | Eureka in local development | Loopback access for local checks |
 
-The optional k6 container joins edge and app to reach the HTTP endpoints. The deployment combines the release and [HTTPS ingress overlays](compose.ingress.yml), which publish only Nginx and keep Web, the gateway and Eureka off host ports. Deployments and manual PR validation use the [same HTTPS Nginx template](nginx/https.conf.template). This Compose deployment targets one Docker host. Business services remain on internal networks. Partner connectivity requires a route through the target network when those integrations are added. The [deployment setup](../scripts/release/CONTEXT.md) explains credentials and release bootstrap.
+The optional k6 container joins edge and app to reach the HTTP endpoints. The deployment combines the release and [HTTPS ingress overlays](compose.ingress.yml), which publish only Nginx and keep Web, the gateway and Eureka off host ports. Deployments and manual PR validation use the [same HTTPS Nginx template](nginx/https.conf.template). This Compose deployment targets one Docker host. Business services remain on internal networks. Partner connectivity requires a route through the target network when those integrations are added. The [deployment setup](../scripts/release/CONTEXT.md) explains credentials and release bootstrap. On the Testing VM, [compose.testing-ingress.yml](compose.testing-ingress.yml) runs the same nginx container over plain HTTP, because the Cloudflare tunnel ends TLS.
 
 ## Replica routing and resource limits
 

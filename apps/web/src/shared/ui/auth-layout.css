@@ -148,6 +148,11 @@
   outline-color: var(--auth-focus-on-teal);
 }
 
+/* The country list opens on white, where the ring for teal is too faint. */
+.auth-layout .rs-stay .dial-code option:focus-visible {
+  outline-color: var(--rs-color-focus);
+}
+
 .auth-layout .auth__methods {
   padding: 0.25rem;
   background: rgb(3 38 36 / 0.35);

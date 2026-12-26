@@ -66,6 +66,17 @@ test('CP-LOGIN-U02: a guest page load makes no session request', async () => {
   expect(store.getSession()).toEqual({ status: 'signed-out' });
 });
 
+test('CP-LOGIN-U02: a returning customer starts unchecked, never as a guest', async () => {
+  sessionHint.remember();
+  const { store, api, keeper } = setup();
+  expect(store.getSession()).toEqual({ status: 'checking' });
+  // Another tab signs out before this page asks.
+  sessionHint.forget();
+  await keeper.restore();
+  expect(store.getSession()).toEqual({ status: 'signed-out' });
+  expect(api.refresh).not.toHaveBeenCalled();
+});
+
 test('CP-LOGIN-U02: a reload restores the session from the cookie', async () => {
   setup().store.signIn(customer('before-reload'));
   const { store, api, keeper } = setup();

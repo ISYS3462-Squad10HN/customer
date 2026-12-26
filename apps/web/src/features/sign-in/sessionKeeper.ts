@@ -64,10 +64,10 @@ export function createSessionKeeper(
   return {
     refresh,
     async restore() {
-      const { status } = store.getSession();
-      if (status === 'signed-in' || status === 'checking') return;
-      // A guest has no session to restore, so no request is made.
-      if (!hint.exists()) return;
+      if (pending || store.getSession().status === 'signed-in') return;
+      // A guest has no session to restore, so no request is made. Another tab may also have signed
+      // out while this page was loading.
+      if (!hint.exists()) return store.end();
       store.setStatus('checking');
       const result = await refresh();
       if (
