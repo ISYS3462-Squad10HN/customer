@@ -1226,6 +1226,8 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     var first = openedPage();
     refused("PREVIOUS_PAYMENT_OPEN", () -> ask(nextKey(), "SQUAD-4", first));
     var second = quotedAgain(null);
+    // Its price comes from the other owner. This test can only produce prices of Squad 9.
+    jdbc.update("update commerce_partner_order set squad_code='SQUAD-4' where id=?", second);
     refused("SEPARATE_STAY_UNCONFIRMED", () -> web.openPayment(customer, second, null));
 
     // A reload and a restart remember nothing that could count as consent.
@@ -1278,6 +1280,16 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     web.openPayment(customer, second, null);
     var third = quotedAgain(second);
     assertThat(web.openPayment(customer, third, null).paymentUrl()).isNotBlank();
+  }
+
+  @Test
+  void aPageItsOwnerClosedForANewPriceNeedsNoSeparateConsent() {
+    var booked = quotedAgain(openedPage());
+    web.openPayment(customer, booked, null);
+    web.paymentReturn(customer, booked);
+    dispatcher.dispatch();
+    reply(CREATE, ok("BookingResult", createdResult(booked)));
+    assertThat(web.openPayment(customer, quotedAgain(null), null).paymentUrl()).isNotBlank();
   }
 
   @Test
@@ -1430,7 +1442,6 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
 
     var bodies = requests(CANCEL).stream().map(this::body).toList();
     assertThat(bodies).extracting(b -> b.get("attempt").asInt()).containsExactly(1, 2, 3, 4);
-    assertThat(bodies).extracting(b -> b.get("correlationId")).hasSameSizeAs(bodies);
     assertThat(bodies)
         .extracting(b -> b.get("correlationId"))
         .containsOnly(bodies.getFirst().get("correlationId"));
