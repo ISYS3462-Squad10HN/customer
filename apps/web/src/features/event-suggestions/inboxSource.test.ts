@@ -103,7 +103,7 @@ test.each([410, 503, 401, 403])(
       expect(refresh).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1000);
       expect(send.mock.calls[1]?.[1].headers['Last-Event-ID']).toBe(id);
-      // A reset or sign-out invalidates the snapshot. An outage alone does not.
+      // Invalidate on a reset or an authentication or authorization failure, but keep the snapshot on 503.
       expect(refresh).toHaveBeenCalledTimes(status === 503 ? 1 : 2);
       await vi.advanceTimersByTimeAsync(2000);
       if (status === 401 || status === 403) {
