@@ -171,8 +171,12 @@ export function replacedBy(order: PmsOrder) {
   return undefined;
 }
 
+/** Once the payment page was opened, the customer may have paid and can still change their mind. */
 export const canCancel = (order: PmsOrder) =>
-  ['OUTCOME_UNKNOWN', 'PENDING_APPROVAL', 'CONFIRMED'].includes(order.status) &&
+  (['OUTCOME_UNKNOWN', 'PENDING_APPROVAL', 'CONFIRMED'].includes(
+    order.status,
+  ) ||
+    (order.status === 'QUOTED' && order.paymentOpened)) &&
   order.cancellation === null;
 
 // --- what the customer reads ---
@@ -213,6 +217,7 @@ const bookingFailures: Record<string, string> = {
   PAYMENT_NOT_COMPLETED:
     'The hotel didn’t receive a payment, so nothing was booked.',
   QUOTE_EXPIRED: 'The payment came after the price expired.',
+  CANCELLED: 'You cancelled before the hotel booked this stay.',
 };
 const cancellationRefusals: Record<string, string> = {
   PAST_CHECKIN: 'The hotel won’t cancel because the check-in date has passed.',

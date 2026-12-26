@@ -564,6 +564,27 @@ test('once the payment page was opened, no new price is offered until the hotel 
   expect(heading()).toBe('Checking your payment');
 });
 
+test('a stay can be cancelled as soon as its payment page was opened', async () => {
+  current = opened;
+  replies['POST /' + id + '/cancellation'] = () =>
+    json((current = { ...waiting, cancellation: 'REQUESTED' }));
+  await mount(page);
+  await click('Cancel stay');
+  await click('Yes, cancel it');
+  expect(text()).toContain('Waiting for the hotel to answer');
+  expect(control('I’ve paid')).toBeUndefined();
+  expect(control('Continue to payment')).toBeUndefined();
+});
+
+test.each([quoted, { ...opened, status: 'EXPIRED' }])(
+  '%#: a price nobody can book any more, or never paid, has nothing to cancel',
+  async (order) => {
+    current = order;
+    await mount(page);
+    expect(control('Cancel stay')).toBeUndefined();
+  },
+);
+
 test('an unopened price expires on the page and offers a new one', async () => {
   current = quoted;
   await mount(page);
@@ -680,6 +701,15 @@ test.each([
   [
     { ...waiting, status: 'CANCELLED', cancelledBy: 'CUSTOMER' },
     'You cancelled this stay. If you paid, the hotel decides on a refund',
+  ],
+  [
+    {
+      ...opened,
+      status: 'NOT_BOOKED',
+      failureCode: 'CANCELLED',
+      paymentStatus: 'UNVERIFIED',
+    },
+    'You cancelled before the hotel booked this stay. If you paid, the hotel refunds it in full.',
   ],
   [{ ...asked, status: 'SUPERSEDED' }, 'You asked for another price'],
 ])('%#: says what became of the request', async (order, message) => {
