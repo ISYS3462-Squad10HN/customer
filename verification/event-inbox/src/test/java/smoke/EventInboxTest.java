@@ -102,8 +102,23 @@ class EventInboxTest {
             });
   }
 
+  private enum Original {
+    COMPLETED,
+    UNANSWERED
+  }
+
   @Test
   void replayAndRevoke() throws Exception {
+    exercise(Original.COMPLETED);
+  }
+
+  @Test
+  void firstReplyAfterReplacement() throws Exception {
+    exercise(Original.UNANSWERED);
+  }
+
+  private void exercise(Original original) throws Exception {
+    delivered.set(null);
     var admin = new JdbcTemplate(local(""));
     var b = new EmbeddedKafkaKraftBroker(1, 1, REQUEST_TOPIC, REPLY_TOPIC);
     b.brokerProperty("auto.create.topics.enable", "false");
@@ -111,7 +126,7 @@ class EventInboxTest {
       admin.execute("CREATE SCHEMA " + schema + "_event");
       admin.execute("CREATE SCHEMA " + schema + "_inbox");
       b.afterPropertiesSet();
-      runExchange(b);
+      runExchange(b, original);
     } finally {
       try {
         b.destroy();
@@ -123,7 +138,7 @@ class EventInboxTest {
   }
 
   @SuppressWarnings("unchecked")
-  private void runExchange(EmbeddedKafkaKraftBroker b) throws Exception {
+  private void runExchange(EmbeddedKafkaKraftBroker b, Original original) throws Exception {
     try (var ctx =
             new SpringApplicationBuilder(EventServiceApplication.class, EventInboxTest.class)
                 .web(WebApplicationType.NONE)
@@ -175,73 +190,106 @@ class EventInboxTest {
           """
               .formatted(fav, event, Instant.now());
       KafkaTemplate<String, byte[]> template = ctx.getBean(KafkaTemplate.class);
-      replay(template, req, body);
-
       var partition = new TopicPartition(REPLY_TOPIC, 0);
-      org.awaitility.Awaitility.await()
-          .atMost(Duration.ofSeconds(40))
-          .untilAsserted(
-              () -> {
-                assertThat(
-                        sql.sql(
-                                "SELECT count(*) FROM regional_event_exchange WHERE"
-                                    + " delivery_state='ACCEPTED'")
-                            .query(Integer.class)
-                            .single())
-                    .isOne();
-                var checkpoint =
-                    offsets
-                        .listConsumerGroupOffsets(group)
-                        .partitionsToOffsetAndMetadata()
-                        .get(5, TimeUnit.SECONDS);
-                assertThat(checkpoint).containsKey(partition);
-                assertThat(checkpoint.get(partition).offset()).isEqualTo(2L);
-              });
       var authority = ctx.getBean(EventFavouriteService.class);
-      var bytes = delivered.get();
-      assertThatThrownBy(() -> new SuggestionReceiver(store, () -> false).accept(bytes))
-          .isInstanceOf(SecurityException.class);
       var restarted = new NotificationStore(pg, Clock.systemUTC(), authority::authorizesSuggestion);
       var receiver = new SuggestionReceiver(restarted, () -> true);
-      assertThat(receiver.accept(bytes)).isTrue();
-      assertThat(
-              pg.queryForObject(
-                  "SELECT count(*) FROM notification_delivery WHERE in_inbox AND mail_state='NONE'",
-                  Integer.class))
-          .isOne();
-      assertThat(restarted.inbox(UUID.randomUUID(), null, 10).items()).isEmpty();
-      sql.sql("UPDATE regional_event SET description='Edited'").update();
-      var items = restarted.inbox(user, null, 10).items();
-      assertThat(items).hasSize(1);
-      assertThat(items.getFirst().event().cityCode()).isEqualTo("KR-SEL");
-      assertThat(items.getFirst().topProviders().getFirst().name()).isEqualTo("Riverside");
       var favourites = new JdbcEventFavouriteStore(sql, tx);
-      verifyExpiryDuringLookup(favourites, bytes);
+      var other = UUID.randomUUID();
+      UUID previous = null;
+      final byte[] bytes;
+      var oldId = correlation(req);
+      awaitSent(sql, fav, oldId);
+      if (original == Original.COMPLETED) {
+        replay(template, req, body);
+
+        org.awaitility.Awaitility.await()
+            .atMost(Duration.ofSeconds(40))
+            .untilAsserted(
+                () -> {
+                  assertThat(
+                          sql.sql(
+                                  "SELECT count(*) FROM regional_event_exchange WHERE"
+                                      + " delivery_state='ACCEPTED'")
+                              .query(Integer.class)
+                              .single())
+                      .isOne();
+                  var checkpoint =
+                      offsets
+                          .listConsumerGroupOffsets(group)
+                          .partitionsToOffsetAndMetadata()
+                          .get(5, TimeUnit.SECONDS);
+                  assertThat(checkpoint).containsKey(partition);
+                  assertThat(checkpoint.get(partition).offset()).isEqualTo(2L);
+                });
+        bytes = delivered.get();
+        assertThatThrownBy(() -> new SuggestionReceiver(store, () -> false).accept(bytes))
+            .isInstanceOf(SecurityException.class);
+        assertThat(receiver.accept(bytes)).isTrue();
+        assertThat(
+                pg.queryForObject(
+                    "SELECT count(*) FROM notification_delivery WHERE in_inbox AND mail_state='NONE'",
+                    Integer.class))
+            .isOne();
+        assertThat(restarted.inbox(UUID.randomUUID(), null, 10).items()).isEmpty();
+        sql.sql("UPDATE regional_event SET description='Edited'").update();
+        var items = restarted.inbox(user, null, 10).items();
+        assertThat(items).hasSize(1);
+        assertThat(items.getFirst().event().cityCode()).isEqualTo("KR-SEL");
+        assertThat(items.getFirst().topProviders().getFirst().name()).isEqualTo("Riverside");
+        previous = items.getFirst().notificationId();
+        verifyExpiryDuringLookup(favourites, bytes);
+      } else {
+        bytes = null;
+        assertThat(
+                sql.sql(
+                        "SELECT count(*) FROM regional_event_exchange WHERE correlation_id = ?"
+                            + " AND received_body IS NULL AND completed_at IS NULL")
+                    .param(oldId)
+                    .query(Integer.class)
+                    .single())
+            .isOne();
+      }
       favourites.remove(user, event);
       favourites.save(user, event, UUID.randomUUID(), Instant.now());
       new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now());
       var next = consumer.poll(Duration.ofSeconds(15)).iterator().next();
-      assertThat(next.headers().lastHeader("correlationId").value())
-          .isNotEqualTo(req.headers().lastHeader("correlationId").value());
-      org.awaitility.Awaitility.await()
-          .untilAsserted(
-              () ->
-                  assertThat(
-                          sql.sql("SELECT status FROM regional_event_suggestion_job")
-                              .query(String.class)
-                              .single())
-                      .isEqualTo("SENT"));
-      assertThat(receiver.accept(bytes)).isFalse();
-      assertThat(restarted.inbox(user, null, 10).items()).isEmpty();
-      restarted.push(
-          user,
-          0,
-          hint -> {
-            throw new AssertionError("Old suggestion visible after re-favourite");
-          });
+      assertThat(next.key()).isEqualTo(req.key());
+      assertThat(correlation(next)).isNotEqualTo(oldId);
+      awaitSent(sql, fav, correlation(next));
+      if (original == Original.COMPLETED) {
+        assertThat(receiver.accept(bytes)).isFalse();
+        assertThat(restarted.inbox(user, null, 10).items()).isEmpty();
+        restarted.push(
+            user,
+            0,
+            hint -> {
+              throw new AssertionError("Old suggestion visible after re-favourite");
+            });
+      }
 
-      // A late reply for the first favourite must not populate the new one.
+      long lateOffset = original == Original.COMPLETED ? 4L : 2L;
       replay(template, req, body);
+      org.awaitility.Awaitility.await()
+          .atMost(Duration.ofSeconds(40))
+          .untilAsserted(
+              () -> {
+                var positions =
+                    offsets
+                        .listConsumerGroupOffsets(group)
+                        .partitionsToOffsetAndMetadata()
+                        .get(5, TimeUnit.SECONDS);
+                assertThat(positions).containsKey(partition);
+                assertThat(positions.get(partition).offset()).isEqualTo(lateOffset);
+              });
+      if (original == Original.UNANSWERED) {
+        assertBufferedWithoutIntent(sql, oldId);
+        assertThat(delivered.get()).isNull();
+        assertThat(pg.queryForObject("SELECT count(*) FROM notification_delivery", Integer.class))
+            .isZero();
+      }
+      assertInvisible(restarted, user);
+      assertInvisible(restarted, other);
       var empty =
           """
           {"favoriteId":"%s","eventId":"%s","eventCity":"Seoul","eventCountry":"KR","eventCityCode":"KR-SEL","status":"NO_AVAILABLE_PROVIDERS","publishedAt":"%s","topProviders":[]}
@@ -257,11 +305,11 @@ class EventInboxTest {
                         .listConsumerGroupOffsets(group)
                         .partitionsToOffsetAndMetadata()
                         .get(5, TimeUnit.SECONDS);
-                assertThat(checkpoint.get(partition).offset()).isEqualTo(6L);
+                assertThat(checkpoint.get(partition).offset()).isEqualTo(lateOffset + 2);
                 assertThat(restarted.inbox(user, null, 10).items()).hasSize(1);
               });
       var item = restarted.inbox(user, null, 10).items().getFirst();
-      assertThat(item.notificationId()).isNotEqualTo(items.getFirst().notificationId());
+      assertThat(item.notificationId()).isNotNull().isNotEqualTo(previous);
       assertThat(item.event().eventId()).isEqualTo(event);
       assertThat(item.event().cityCode()).isEqualTo("KR-SEL");
       assertThat(item.event().startDate()).isEqualTo(date);
@@ -270,11 +318,52 @@ class EventInboxTest {
       long cursor = restarted.push(user, 0, hints::add);
       restarted.push(user, cursor, hints::add);
       assertThat(hints).containsExactly(new Hint(item.notificationId(), item.type()));
-      assertThat(restarted.inbox(UUID.randomUUID(), null, 10).items()).isEmpty();
-      assertThat(
-              pg.queryForList("SELECT mail_state FROM notification_delivery", String.class))
-          .containsExactly("NONE", "NONE");
+      assertInvisible(restarted, other);
+      if (original == Original.UNANSWERED) assertBufferedWithoutIntent(sql, oldId);
+      assertThat(pg.queryForList("SELECT mail_state FROM notification_delivery", String.class))
+          .hasSize(original == Original.COMPLETED ? 2 : 1)
+          .containsOnly("NONE");
     }
+  }
+
+  private static UUID correlation(ConsumerRecord<String, byte[]> record) {
+    return UUID.fromString(
+        new String(
+            record.headers().lastHeader("correlationId").value(),
+            java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  private static void awaitSent(JdbcClient sql, UUID favourite, UUID id) {
+    org.awaitility.Awaitility.await()
+        .untilAsserted(
+            () ->
+                assertThat(
+                        sql.sql(
+                                "SELECT favourite_id FROM regional_event_suggestion_job"
+                                    + " WHERE correlation_id = ? AND status = 'SENT' AND published_at IS NOT NULL")
+                            .param(id)
+                            .query(UUID.class)
+                            .optional())
+                    .contains(favourite));
+  }
+
+  private static void assertBufferedWithoutIntent(JdbcClient sql, UUID id) {
+    assertThat(
+            sql.sql(
+                    "SELECT count(*) FROM regional_event_exchange WHERE correlation_id = ?"
+                        + " AND received_body IS NOT NULL AND delivery_state IS NULL"
+                        + " AND recipient_id IS NULL AND delivery_body IS NULL")
+                .param(id)
+                .query(Integer.class)
+                .single())
+        .isOne();
+  }
+
+  private static void assertInvisible(NotificationStore inbox, UUID recipient) {
+    assertThat(inbox.inbox(recipient, null, 10).items()).isEmpty();
+    var hints = new ArrayList<Hint>();
+    inbox.push(recipient, 0, hints::add);
+    assertThat(hints).isEmpty();
   }
 
   private void replay(
