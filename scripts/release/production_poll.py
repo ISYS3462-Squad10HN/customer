@@ -201,12 +201,23 @@ def deploy(api, servers, target, state, current, sign):
         with ZipFile(path) as archive:
             record = candidate_record(archive, run, (component, version))
             image = image_parts(archive, record["digest"])
-            for role in roles:
-                request, signature = temp / "request.json", temp / "request.sig"
-                request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": role,
-                                               **record}, sort_keys=True))
-                sign(request, signature)
-                servers.apply(role, [*map(file_part, (request, signature)), *image])
+            started = False
+            try:
+                for role in roles:
+                    request, signature = temp / "request.json", temp / "request.sig"
+                    request.write_text(json.dumps({"schema": 2, "target": "roomscanner-production", "role": role,
+                                                   **record}, sort_keys=True))
+                    sign(request, signature)
+                    parts = [*map(file_part, (request, signature)), *image]
+                    started = True
+                    servers.apply(role, parts)
+            except ApplyFailed:
+                raise
+            except Exception as error:
+                if not started:
+                    raise
+                # A previous replica may already have changed. Reconcile before continuing.
+                raise ApplyFailed(f"rollout interrupted on {role}: {type(error).__name__}") from error
 
 
 def release_run(api, tag):

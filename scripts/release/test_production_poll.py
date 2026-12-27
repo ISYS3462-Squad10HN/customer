@@ -198,6 +198,20 @@ class ProductionPoll(unittest.TestCase):
         self.tick(api, servers)
         self.assertEqual([("web", "web", "v0.0.4")], servers.applied)
 
+    def test_second_signature_failure_stops_before_discovery(self):
+        api, servers = API("identity-service/v0.0.3", "discovery-service/v0.0.3"), Servers()
+
+        def sign(_key, request, signature):
+            if json.loads(request.read_text())["role"] == "backend-b":
+                raise OSError("private signer error")
+            signature.write_bytes(b"signed")
+
+        messages, healthy = poll(api, servers, self.state, Path("key"), sign)
+        self.assertFalse(healthy)
+        self.assertNotIn("private signer error", str(messages))
+        self.assertEqual([("backend-a", "identity-service", "v0.0.3")], servers.applied)
+        self.assertTrue(any("different versions of identity-service" in m for m in messages))
+
     def test_failure_on_the_second_server_holds_every_other_service(self):
         api, servers = API("identity-service/v0.0.3", "web/v0.0.3"), Servers()
         servers.rejecting = {"backend-b"}
