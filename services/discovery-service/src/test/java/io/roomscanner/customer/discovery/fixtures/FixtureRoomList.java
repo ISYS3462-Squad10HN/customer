@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.function.ServerRequest;
@@ -24,16 +25,17 @@ final class FixtureRoomList {
 
   private FixtureRoomList() {}
 
-  static ServerResponse list(ServerRequest request, String outageMarket) {
-    return lookup(request, null, outageMarket);
+  static ServerResponse list(ServerRequest request, String outageMarket, boolean ranked) {
+    return lookup(request, null, outageMarket, ranked);
   }
 
-  static ServerResponse detail(ServerRequest request, String outageMarket) {
+  static ServerResponse detail(ServerRequest request, String outageMarket, boolean ranked) {
     String roomId = request.pathVariable("roomId");
-    return roomId.matches(RESOURCE_ID) ? lookup(request, roomId, outageMarket) : invalid();
+    return roomId.matches(RESOURCE_ID) ? lookup(request, roomId, outageMarket, ranked) : invalid();
   }
 
-  private static ServerResponse lookup(ServerRequest request, String roomId, String outageMarket) {
+  private static ServerResponse lookup(
+      ServerRequest request, String roomId, String outageMarket, boolean ranked) {
     var params = request.params();
     if (params.keySet().stream()
             .anyMatch(
@@ -61,18 +63,26 @@ final class FixtureRoomList {
         return unavailable();
       }
       boolean withinStay = FixtureDiscoveryApplication.withinFixtureWindow(checkIn, checkOut);
-      var provider =
+      var catalogue =
           FixtureDiscoveryApplication.providers(
-                  market, withinStay ? checkIn : null, withinStay ? checkOut : null)
-              .stream()
+              market, withinStay ? checkIn : null, withinStay ? checkOut : null);
+      var rankedProviders =
+          ranked && cityCode.equals("JP-TYO")
+              ? RankedSearchFixture.providers(checkOut)
+              : List.<FixtureDiscoveryApplication.Provider>of();
+      var provider =
+          Stream.concat(catalogue.stream(), rankedProviders.stream())
               .filter(candidate -> candidate.id().equalsIgnoreCase(id))
               .findFirst()
               .orElse(null);
       if (provider == null) return missing();
       boolean hasDates = checkIn != null;
+      boolean rankedProvider = rankedProviders.contains(provider);
       if (roomId != null) {
         return provider.rooms().stream()
-            .map(room -> project(cityCode, provider.id(), room, hasDates, withinStay))
+            .map(
+                room ->
+                    project(cityCode, provider.id(), room, hasDates, withinStay, rankedProvider))
             .filter(room -> room.roomId().equalsIgnoreCase(roomId))
             .findFirst()
             .map(room -> json(200).body(room))
@@ -82,7 +92,9 @@ final class FixtureRoomList {
           withinStay
               ? provider.rooms().stream()
                   .filter(room -> room.quantity() >= quantity)
-                  .map(room -> project(cityCode, provider.id(), room, hasDates, true))
+                  .map(
+                      room ->
+                          project(cityCode, provider.id(), room, hasDates, true, rankedProvider))
                   .toList()
               : List.<RoomListing>of();
       return json(200)
@@ -107,7 +119,20 @@ final class FixtureRoomList {
       FixtureDiscoveryApplication.Room room,
       boolean hasStay,
       boolean withinStay) {
-    var branch = FixtureBranch.forRoom(cityCode, providerId, room.type());
+    return project(cityCode, providerId, room, hasStay, withinStay, false);
+  }
+
+  private static RoomListing project(
+      String cityCode,
+      String providerId,
+      FixtureDiscoveryApplication.Room room,
+      boolean hasStay,
+      boolean withinStay,
+      boolean rankedProvider) {
+    var branch =
+        rankedProvider
+            ? RankedSearchFixture.branch(providerId)
+            : FixtureBranch.forRoom(cityCode, providerId, room.type());
     // Preserve issued room IDs for existing links. The additional branch needs its own ID.
     String key = providerId + "/" + room.type();
     if (cityCode.equals("JP-CVZ") && providerId.equals(FixtureDiscoveryApplication.ELIGIBLE_ID))
