@@ -71,35 +71,38 @@ test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
     expect(switchForm().getAttribute('href')).toBe('/sign-in' + query);
     await act(async () => switchForm().click());
     expect(browserHref()).toBe('/sign-in' + query);
-    if (target.startsWith('/trips'))
-      expect(host.querySelector('.auth__lead')?.textContent).toContain(
-        'My trips',
-      );
+    expect(host.querySelector('.auth__lead strong')?.textContent).toBe(
+      target === '/account' ? 'Account' : 'My trips',
+    );
     await signIn();
     expect(browserHref()).toBe(target);
   },
 );
 
-test.each([
-  '',
-  'https://example.org',
-  '//example.org',
-  '/unknown',
-  '/register',
-])(
-  'does not carry an absent or invalid destination %s to registration',
-  async (target) => {
-    history.replaceState(
-      null,
-      '',
-      '/sign-in?' + new URLSearchParams({ returnTo: target }),
-    );
+for (const [from, to] of [
+  ['/sign-in', '/register'],
+  ['/register', '/sign-in'],
+]) {
+  test.each([
+    undefined,
+    '',
+    'https://example.org',
+    '//example.org',
+    '/unknown',
+    '/register',
+    '/sign-in',
+  ])(`switching from ${from} to ${to} drops returnTo=%s`, async (target) => {
+    const query =
+      target === undefined
+        ? ''
+        : '?' + new URLSearchParams({ returnTo: target });
+    history.replaceState(null, '', from + query);
     await act(async () => root.render(<PortalRoot />));
     expect(host.querySelector('.auth__switch a')?.getAttribute('href')).toBe(
-      '/register',
+      to,
     );
-  },
-);
+  });
+}
 
 async function signInFrom(href: string) {
   history.replaceState(null, '', href);
