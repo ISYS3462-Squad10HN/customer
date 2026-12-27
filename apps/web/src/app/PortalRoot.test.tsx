@@ -52,6 +52,55 @@ function returningTo(href: string) {
   history.replaceState(null, '', href);
 }
 
+test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
+  'registration round trip retains the protected destination %s',
+  async (target) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    history.replaceState(null, '', target);
+    await act(async () => root.render(<PortalRoot />));
+    const query = '?' + new URLSearchParams({ returnTo: target });
+    const switchForm = () =>
+      host.querySelector<HTMLAnchorElement>('.auth__switch a')!;
+    expect(switchForm().getAttribute('href')).toBe('/register' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/register' + query);
+    expect(switchForm().getAttribute('href')).toBe('/sign-in' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/sign-in' + query);
+    if (target.startsWith('/trips'))
+      expect(host.querySelector('.auth__lead')?.textContent).toContain(
+        'My trips',
+      );
+    await signIn();
+    expect(browserHref()).toBe(target);
+  },
+);
+
+test.each([
+  '',
+  'https://example.org',
+  '//example.org',
+  '/unknown',
+  '/register',
+])(
+  'does not carry an absent or invalid destination %s to registration',
+  async (target) => {
+    history.replaceState(
+      null,
+      '',
+      '/sign-in?' + new URLSearchParams({ returnTo: target }),
+    );
+    await act(async () => root.render(<PortalRoot />));
+    expect(host.querySelector('.auth__switch a')?.getAttribute('href')).toBe(
+      '/register',
+    );
+  },
+);
+
 async function signInFrom(href: string) {
   history.replaceState(null, '', href);
   await act(async () => root.render(<PortalRoot />));
