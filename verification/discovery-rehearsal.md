@@ -1,6 +1,6 @@
 # Discovery rehearsal for Customer
 
-Nam owns the demo through the Checkout link. [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91), [#89](https://github.com/ISYS3462-Squad10HN/customer/issues/89), [#79](https://github.com/ISYS3462-Squad10HN/customer/issues/79), [#92](https://github.com/ISYS3462-Squad10HN/customer/issues/92), [#113](https://github.com/ISYS3462-Squad10HN/customer/issues/113) and [#108](https://github.com/ISYS3462-Squad10HN/customer/issues/108) share this evidence. Full-text decisions stay in the [separate proposal](discovery-full-text.md).
+Nam owns the demo through the Checkout link. [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91), [#89](https://github.com/ISYS3462-Squad10HN/customer/issues/89), [#79](https://github.com/ISYS3462-Squad10HN/customer/issues/79), [#92](https://github.com/ISYS3462-Squad10HN/customer/issues/92), [#113](https://github.com/ISYS3462-Squad10HN/customer/issues/113) and [#108](https://github.com/ISYS3462-Squad10HN/customer/issues/108) share this evidence. Full-text decisions stay in the [ranked search acceptance guide](discovery-full-text.md).
 
 Use a clean checkout, Java 25 and the pinned Node 26 release. The loopback-only route uses Spring Cloud Gateway with a static service list, health checks and a synthetic Discovery catalogue. It does not use Eureka, real PP, PMS, customer accounts or payments. Never load this override in a deployment.
 
