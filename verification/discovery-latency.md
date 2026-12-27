@@ -42,6 +42,8 @@ Expect two samples, one timeout, one discarded reply and one success. All-call p
 
 On Customer [0ae23488](https://github.com/ISYS3462-Squad10HN/customer/commit/0ae234881558da07b34a37266ee387dee4c5323e) and Node 26.15.1, the existing eight checker tests passed. The JSON example yielded two synthetic PMS search samples: one result, one timeout, zero retries and one discarded reply. All-call p50/p95/max were 150/2,000/2,000 ms, and success p50/p95/max were 150/150/150 ms. The count strictly above 2,000 ms was zero. The Discovery web tests exercised a late page after a market change and retryable 503 followed by a genuine empty result. These fixture values and outcomes describe the replay.
 
+On protected main [105c9b4e](https://github.com/ISYS3462-Squad10HN/customer/commit/105c9b4e314865861afba603f92c1503cefdee77), all eight offline checker tests passed on Node 26.15.1. The JSON example reported the synthetic counts and distributions above.
+
 ## Blank acceptance record (#85)
 
 Use this with [the #85 checklist](https://github.com/ISYS3462-Squad10HN/customer/issues/85) and the [#81 cases DSC-02/04/07/08](81-staging-acceptance-package.md#deployment-account-access-and-discovery). Fill the local CP–PP and shared CP–PMS columns from separate runs. Keep normal samples separate from injected faults. CP-SEARCH-S01–S03/M02 and INT-U02/U03 trace to [Customer SRS v1.2 §3](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1), [Common Requirements v1.1](https://rmit.instructure.com/courses/181252/files/57580408?wrap=1) and the [requirements coverage](../docs/design/Requirements-Coverage.md).

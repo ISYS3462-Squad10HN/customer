@@ -1,6 +1,6 @@
 # Discovery rehearsal for Customer
 
-Nam owns the demo through the Checkout link. [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91), [#89](https://github.com/ISYS3462-Squad10HN/customer/issues/89), [#79](https://github.com/ISYS3462-Squad10HN/customer/issues/79), [#92](https://github.com/ISYS3462-Squad10HN/customer/issues/92), [#113](https://github.com/ISYS3462-Squad10HN/customer/issues/113) and [#108](https://github.com/ISYS3462-Squad10HN/customer/issues/108) share this evidence. Full-text decisions stay in the [separate proposal](discovery-full-text.md).
+Nam owns the demo through the Checkout link. [#91](https://github.com/ISYS3462-Squad10HN/customer/issues/91), [#89](https://github.com/ISYS3462-Squad10HN/customer/issues/89), [#79](https://github.com/ISYS3462-Squad10HN/customer/issues/79), [#92](https://github.com/ISYS3462-Squad10HN/customer/issues/92), [#113](https://github.com/ISYS3462-Squad10HN/customer/issues/113) and [#108](https://github.com/ISYS3462-Squad10HN/customer/issues/108) share this evidence. Full-text decisions stay in the [ranked search acceptance guide](discovery-full-text.md).
 
 Use a clean checkout, Java 25 and the pinned Node 26 release. The loopback-only route uses Spring Cloud Gateway with a static service list, health checks and a synthetic Discovery catalogue. It does not use Eureka, real PP, PMS, customer accounts or payments. Never load this override in a deployment.
 
@@ -26,7 +26,7 @@ npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4329 --strictPort
 
 After both services are ready run `node verification/discovery-gateway.mjs`. For the optional desktop and phone replay use an existing Playwright installation with Chromium available to Node. Set NODE_PATH to its node_modules folder if installed outside the project. PLAYWRIGHT_CHROMIUM_EXECUTABLE can select a compatible local browser. Set ND_OUT to an existing local folder for screenshots. Run `node verification/discovery-browser.cjs`. The browser test blocks external requests. Stop all three processes when finished.
 
-On the documented Seoul outage setup, the gateway runner's wrong-market room probe uses KR-SEL and expects 404. That probe receives the configured 503. To replay all 13 reads, save a scratch copy of the runner and change only the city code in that 404 assertion to KR-PUS. Keep KR-SEL in the outage search. Run the scratch copy with Node while the same loopback stack is up.
+The gateway runner checks the Tokyo room under the available Busan market (KR-PUS) for a wrong-market 404. Seoul (KR-SEL) stays the outage fixture and returns 503 `SEARCH_UNAVAILABLE` on search. Hanoi (VN-HAN) returns the same 503 with the PMS adapter disconnected. The runner gained the distinct wrong-market assertion in [#432](https://github.com/ISYS3462-Squad10HN/customer/pull/432).
 
 ## What to show
 
@@ -54,7 +54,9 @@ Use the [#81 staging runbook](81-staging-acceptance-package.md#deployment-accoun
 
 ### Synthetic replay on 27 December 2026 ICT
 
-Customer [0ae23488](https://github.com/ISYS3462-Squad10HN/customer/commit/0ae234881558da07b34a37266ee387dee4c5323e), Java 25.0.1, Node 26.15.1, Playwright 1.66.1, Chromium 161.0.8219.4. The existing browser runner printed `cold/list/search/empty/outage/home ok` at 390 and 1440 px, captured 12 screenshots, and passed the injected 429 keyboard retry. The unmodified gateway runner stopped on the 503/404 mismatch above. The scratch replay printed `Passed 13 gateway reads`. The focused Discovery and sign-in/quote handoff web suite passed 242 tests with fixture responses. The browser run ended at the Checkout link.
+On protected main [105c9b4e](https://github.com/ISYS3462-Squad10HN/customer/commit/105c9b4e314865861afba603f92c1503cefdee77), the unmodified gateway runner passed all 13 reads. It observed 404 for the Tokyo room in Busan and 503 `SEARCH_UNAVAILABLE` for the Seoul outage and disconnected Hanoi searches. The browser runner passed Home, search, room list, cold detail, empty and unavailable at 390 and 1440 CSS px, captured 12 screenshots and sent exactly one request after the synthetic 429 keyboard retry. It ended at the Checkout link. Java 25.0.1, Node 26.15.1, Playwright 1.66.1 and Chromium 161.0.8219.4.
+
+The earlier [0ae23488](https://github.com/ISYS3462-Squad10HN/customer/commit/0ae234881558da07b34a37266ee387dee4c5323e) fixture run also passed the browser checks. Its original gateway runner stopped on the 404 assertion when it queried the configured Seoul outage (503). A separately corrected local run passed 13 reads. [Original review record](https://github.com/ISYS3462-Squad10HN/customer/pull/434#pullrequestreview-6522172023)
 
 ### Demo evidence record
 
