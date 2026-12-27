@@ -299,6 +299,48 @@ async function openMembership() {
   await act(async () => root.render(<PortalRoot />));
 }
 
+test('CP-SUB-S01: returning to the Premium tab reads Commerce without starting another payment', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  try {
+    send.mockResolvedValueOnce(Response.json(standard));
+    await openMembership();
+    visibility.mockReturnValue('hidden');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockResolvedValueOnce(Response.json(member));
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(host.textContent).toContain('Premium valid until');
+    expect(
+      send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+    ).toEqual([
+      ['/api/memberships/me', 'GET'],
+      ['/api/memberships/me', 'GET'],
+    ]);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test('CP-SUB-S02: a restored Premium page cannot rely on an old entitlement during an outage', async () => {
+  send.mockResolvedValueOnce(Response.json(member));
+  await openMembership();
+  await act(async () => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(host.textContent).toContain('couldn’t load your membership');
+  expect(host.textContent).not.toContain('Premium valid until');
+  send.mockResolvedValueOnce(Response.json(standard));
+  await press('Check membership status');
+  expect(host.textContent).toContain('Standard membership');
+});
+
 test('CP-SUB-S01: reads the authenticated membership without exposing a mock payment', async () => {
   send.mockResolvedValueOnce(Response.json(standard));
   await openMembership();
