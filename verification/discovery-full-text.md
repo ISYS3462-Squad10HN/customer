@@ -49,7 +49,21 @@ WEB_API_PROXY_TARGET=http://127.0.0.1:18430 VITE_PP_FULL_TEXT=true \
   npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4329 --strictPort
 ```
 
-Run `node verification/discovery-full-text.cjs` after startup. The browser uses a fixed January 2027 clock and fresh Chromium contexts at 390 and 1440 CSS pixels. It allows loopback HTTP GET requests to the Vite origin and blocks external HTTP requests. For the disabled check, restart Discovery without `--fixture.full-text=true` and Vite without `VITE_PP_FULL_TEXT=true`. Run `node verification/discovery-full-text.cjs --disabled`. Stop all three services when done.
+When Vite prints its local URL, run the enabled rehearsal.
+
+```sh
+node verification/discovery-full-text.cjs
+```
+
+The script starts by waiting up to 30 seconds for an exact Tokyo search through the loopback gateway to return HTTP 200 with the Tokyo Bay Hotel fixture. This covers the period when Discovery starts or the gateway has yet to discover its instance. A failed readiness check stops the rehearsal and reports the last result. Only this startup probe retries a 503, a transient connection failure, or a timed-out probe. Each acceptance probe, including the expected empty and unavailable results, runs once.
+
+For the disabled rehearsal, restart Discovery without `--fixture.full-text=true` and Vite without `VITE_PP_FULL_TEXT=true`. When Vite prints its local URL, run the disabled command. It performs the same gateway readiness check after the restart.
+
+```sh
+node verification/discovery-full-text.cjs --disabled
+```
+
+Both commands use a fixed January 2027 browser clock and fresh Chromium contexts at 390 and 1440 CSS pixels. Browser requests are limited to loopback HTTP GETs to the Vite origin. Stop all three services when done.
 
 ## Evidence boundary
 

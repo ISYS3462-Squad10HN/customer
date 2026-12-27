@@ -1,5 +1,6 @@
 // Run only against the loopback Customer #104 rehearsal in discovery-full-text.md.
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
 
 const origin = 'http://127.0.0.1:4329';
@@ -21,6 +22,7 @@ const stay = {
   children: '0',
 };
 const tokyo = { city: 'Tokyo', country: 'JP', ...stay };
+const exactTokyo = { ...tokyo, q: 'Tokyo Bay Hotel' };
 const ranked = { ...tokyo, q: terms, matchMode: mode };
 const filters = { roomTypes: 'SINGLE_TWIN_BED', amenities: 'FREE_WIFI' };
 const soldOut = { ...ranked, ...filters, checkOutDate: '2027-01-14' };
@@ -46,6 +48,55 @@ async function get(params, expectedStatus) {
   return response.json();
 }
 
+async function waitForGateway() {
+  const url = searchUrl(gateway + '/api/providers/search', exactTokyo);
+  const deadline = performance.now() + 30_000;
+  let lastResult = 'no response';
+
+  // Retry startup transients only on the known-good exact fixture search.
+  while (performance.now() < deadline) {
+    const remaining = Math.ceil(deadline - performance.now());
+    const response = await fetch(url, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(Math.min(3000, Math.max(1, remaining))),
+    }).catch((error) => {
+      const code = error.cause?.code;
+      if (
+        error.name !== 'TimeoutError' &&
+        !['ECONNREFUSED', 'ECONNRESET', 'UND_ERR_SOCKET'].includes(code)
+      )
+        throw error;
+      lastResult = code ?? 'request timed out';
+    });
+
+    if (response?.status === 200) {
+      assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+      const exact = await response.json();
+      assert.equal(exact.items?.[0]?.providerName, exactTokyo.q);
+      assert.equal(exact.matchMode, undefined);
+      return;
+    }
+    if (response) {
+      await response.body?.cancel();
+      if (response.status !== 503)
+        throw new Error(
+          'Exact Tokyo gateway readiness expected HTTP 200, received HTTP ' +
+            response.status +
+            '.',
+        );
+      lastResult = 'HTTP 503';
+    }
+    await delay(Math.max(0, Math.min(500, deadline - performance.now())));
+  }
+
+  throw new Error(
+    'Exact Tokyo search did not become ready through the loopback gateway within 30 seconds ' +
+      '(last attempt: ' +
+      lastResult +
+      '). Check the local gateway and Discovery fixture.',
+  );
+}
+
 function assertPage(page, ids, hasMore) {
   assert.equal(page.matchMode, mode);
   assert.deepEqual(
@@ -64,9 +115,6 @@ function assertUnavailable(error) {
 }
 
 async function verifyGateway(disabled) {
-  const exact = await get({ ...tokyo, q: 'Tokyo Bay Hotel' }, 200);
-  assert.equal(exact.items[0].providerName, 'Tokyo Bay Hotel');
-  assert.equal(exact.matchMode, undefined);
   if (disabled) {
     assertUnavailable(await get(ranked, 503));
     return;
@@ -189,10 +237,9 @@ async function verifyBrowser(browser, width, disabled) {
       await page.getByText(/This search link has invalid criteria/).waitFor();
       assert.equal(searches.length, 0);
     }
-    const exactCriteria = { ...tokyo, q: 'Tokyo Bay Hotel' };
-    await page.goto(searchUrl(origin + '/search', exactCriteria));
+    await page.goto(searchUrl(origin + '/search', exactTokyo));
     await exact.waitFor();
-    assertSearch(exactCriteria);
+    assertSearch(exactTokyo);
     await openFilters();
     if (disabled) {
       assert.equal(await modeToggle.count(), 0);
@@ -321,6 +368,8 @@ async function main() {
       (process.argv.length === 3 && process.argv[2] === '--disabled'),
   );
   const disabled = process.argv[2] === '--disabled';
+  await waitForGateway();
+  console.log('Loopback gateway ready: exact Tokyo search returned HTTP 200.');
   await verifyGateway(disabled);
   console.log('Gateway/Discovery checks passed.');
   const browser = await chromium.launch({
