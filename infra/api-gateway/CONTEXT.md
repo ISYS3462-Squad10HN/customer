@@ -27,27 +27,20 @@ Every profile routes the contract's `/auth` operations to Identity: registration
 
 **Identity writes.** The gateway reads the full body of each allowed Identity POST, PATCH and DELETE before forwarding it. The limit is 16,384 bytes, including for chunked requests. Larger bodies get 413 `PAYLOAD_TOO_LARGE`. Omit `Content-Encoding` or use `identity`. Other encodings get 415 `UNSUPPORTED_MEDIA_TYPE`. These refusals never reach Identity. The auth limiter runs first.
 
-**Answers by route.** The gateway adds these to Identity's own answers. Each has the contract's `ApiError` body. "Not declared" means that API contract `77f6065` does not list the status for that operation yet.
+**Answers by route.** Compare the [proposed Identity contract at b960e71](https://github.com/ISYS3462-Squad10HN/api-contract/blob/b960e71ad9a8df011b0546ca1a720bec811c8e06/API%20contracts/customer-portal.openapi.yaml) with [API #49](https://github.com/ISYS3462-Squad10HN/api-contract/pull/49) before adopting the merged revision. The responses below use `ApiError`. See [Testing sign-in](../testing-cd/README.md#testing-sign-in) for the separate Identity prerequisites.
 
-| Operation | 429 with `Retry-After` | 413, 415 | 503 | 504 |
-|---|---|---|---|---|
-| `POST /auth/registrations` | Declared | Not declared | Declared | Not declared |
-| `POST /auth/activations` | Not declared | Not declared | Declared | Not declared |
-| `POST /auth/activations/resend` | Declared | Not declared | Declared | Not declared |
-| `POST /auth/sessions` | Declared | Not declared | Declared | Not declared |
-| `POST /auth/tokens/refresh` | Not declared | Not declared | Declared | Not declared |
-| `DELETE /auth/sessions/current` | Not declared | Not declared | Declared | Not declared |
-| `POST /auth/password-resets`, `POST /auth/password-resets/confirm` | Declared | Not declared | Declared | Not declared |
-| `GET /auth/sso/{provider}/authorization`, `GET /auth/sso/{provider}/callback` | Not declared | 413 only, not declared | Declared | Not declared |
-| `POST /auth/sso/registrations` | Not declared | Not declared | Not declared | Not declared |
-| `GET /customers/me` | Never sent | 413 only, not declared | Declared | Not declared |
-| `PATCH /customers/me` | Never sent | Not declared | Declared | Not declared |
+| Gateway response | Applicable operations |
+|---|---|
+| 429 with `Retry-After` | All `/auth` operations. This limiter excludes `/customers/me`. |
+| 413 | All 13 operations. GET checks only the declared length. Writes check the complete body. |
+| 415 | POST, PATCH and DELETE only. |
+| 503 and 504 | All `/auth` operations and GET/PATCH `/customers/me`. |
 
-- **429, 413, 415:** refused before Identity saw the request. The same link, code or cookie still works after the wait.
+- **429, 413, 415** mean the gateway refused the request before Identity saw it. Respect any retry delay and check that the credential is still valid.
 - **503:** from the gateway, no Identity instance was reached and nothing happened. Identity can also answer 503 itself, and then the operation's own contract text applies.
 - **504, 502 from nginx, or no answer:** unknown. The request may have been carried out, so the web app says that it could not confirm the result and never sends it again by itself.
 
-**One dispatch.** The gateway sends each Identity request once. Nginx retries other requests on a second upstream, but not `/api/auth/`: an emailed link, a Google code and a refresh cookie work once, also when the request is a `GET`. [nginx-auth-replay.test.mjs](../../scripts/ci/nginx-auth-replay.test.mjs) loses the first answer and counts the requests.
+**One dispatch.** Each handling gateway attempt dispatches to Identity at most once. Nginx retries other requests on a second upstream, but not `/api/auth/`: an emailed link, a Google code and a refresh cookie work once, also when the request is a `GET`. [nginx-auth-replay.test.mjs](../../scripts/ci/nginx-auth-replay.test.mjs) loses the first answer and counts the requests.
 
 **Source.** The limiter starts at the connection and goes left through `X-Forwarded-For`, but only past an address in `GATEWAY_TRUSTED_PEERS` and at most `GATEWAY_TRUSTED_PROXIES` times (default 2: the ingress, then the web container). It stops at the first address that is not listed. Anything further left was written by the client and is ignored. A short chain, or an entry that is no address, is counted for the proxy that sent it. An IPv6 customer counts as one /64.
 

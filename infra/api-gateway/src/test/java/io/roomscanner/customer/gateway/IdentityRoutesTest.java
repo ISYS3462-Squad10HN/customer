@@ -200,6 +200,9 @@ class IdentityRoutesTest {
     }
     int before = SEEN.get();
     assertThat(profile("GET", "me", "x".repeat(16_385)).statusCode()).isEqualTo(413);
+    for (String path : List.of("sso/google/authorization", "sso/google/callback")) {
+      assertThat(send(customer, "GET", path, "x".repeat(16_385)).statusCode()).isEqualTo(413);
+    }
     assertThat(SEEN).hasValue(before);
   }
 

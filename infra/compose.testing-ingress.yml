@@ -1,6 +1,11 @@
 # Testing VM only. Same nginx container as compose.ingress.yml, without TLS,
 # because the Cloudflare tunnel ends TLS and speaks HTTP to 127.0.0.1:3000.
 services:
+  identity-service:
+    # Installed only after the Testing directory and both shards are provisioned.
+    env_file:
+      - path: ./.env.testing-identity
+        required: false
   web:
     ports: !reset []
   nginx:
