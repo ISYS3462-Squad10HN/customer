@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from testing_poll import poll, sign_manifest
 from testing_transport import receive
@@ -63,8 +63,10 @@ class HandoffCase(unittest.TestCase):
             "org.opencontainers.image.source": guest.REPOSITORY}}}])
         with (patch.object(guest, "run", side_effect=["loaded", fake_inspect]),
               patch.object(guest, "verify_testing_fixture") as fixture_gate):
+            recovering = self.journal.exists()
             guest.transact(self.stack, self.checkpoint, self.journal, rev, base, entries, {})
-            fixture_gate.assert_called_once()
+            # A retained journal requires a successful recovery probe before the candidate probe.
+            self.assertEqual(fixture_gate.call_args_list, [call(False)] * (2 if recovering else 1))
 
 
 class SignedHandoff(HandoffCase):
