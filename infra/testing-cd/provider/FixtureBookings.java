@@ -22,12 +22,13 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Answers the published CP–PP booking messages for the synthetic hotels.
  *
- * <p>Every answer follows only from the requests and their timestamps. Nothing is stored, because
- * reading the request topics again gives the same bookings. Not thread-safe.
+ * <p>Restore durable closures before rebuilding the other decisions from retained requests.
  */
 final class FixtureBookings {
   private static final Logger LOG = LoggerFactory.getLogger(FixtureBookings.class);
   private static final JsonMapper JSON = new JsonMapper();
+  private static final String ORIGIN = "SQUAD-10";
+  static final String CLOSURES = "roomscanner.testing.pp.closures";
   private static final String QUOTE = "booking-quote";
   private static final String CREATE = "booking-create";
   private static final String STATUS = "booking-status";
@@ -79,6 +80,7 @@ final class FixtureBookings {
   }
 
   // Testing volumes only: every order from the topics' seven days stays in memory.
+  // Only the Customer Portal squad is served. Reject every other origin before lookup.
   private final Map<String, FixtureBooking> orders = new HashMap<>();
   private final Map<String, Settlement> settlements = new HashMap<>();
 
@@ -95,13 +97,39 @@ final class FixtureBookings {
     return "rs.pp.cp." + exchange + ".reply";
   }
 
-  /** Learns from a request that CP no longer waits for. CP asks again when it still needs to. */
-  void remember(ConsumerRecord<String, byte[]> request) {
+  void restore(List<ConsumerRecord<String, byte[]>> history) {
+    // A cancellation with an existing booking must see its create even if the
+    // cancellation partition was read first.
+    for (var record : history) if (record.topic().equals(CLOSURES)) remember(record);
+    for (var record : history)
+      if (!record.topic().equals(CLOSURES) && !record.topic().equals(requestTopic(CANCEL)))
+        remember(record);
+    for (var record : history) if (record.topic().equals(requestTopic(CANCEL))) remember(record);
+  }
+
+  private void remember(ConsumerRecord<String, byte[]> request) {
+    if (request.topic().equals(CLOSURES)) {
+      var cancel = read(request, Cancel.class);
+      if (cancel == null
+          || !cancel.isUsable()
+          || !ORIGIN.equals(cancel.originSquadId())
+          || cancel.bookingId() != null
+          || !cancel.orderId().equals(request.key()))
+        throw new IllegalStateException("Invalid persisted cancellation");
+      order(cancel.orderId()).cancel(cancel, Instant.ofEpochMilli(request.timestamp()));
+      return;
+    }
     handle(request);
   }
 
   /** Returns null for a message without an answer, so CP takes its own timeout path. */
   ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
+    return answer(request, ignored -> {});
+  }
+
+  ProducerRecord<String, byte[]> answer(
+      ConsumerRecord<String, byte[]> request,
+      java.util.function.Consumer<ProducerRecord<String, byte[]>> persist) {
     if (request.topic().equals(SETTLEMENT_TOPIC)) {
       settle(request);
       return null;
@@ -121,6 +149,14 @@ final class FixtureBookings {
     if (body == null) {
       LOG.warn("Ignored a request on {} that does not match the contract", request.topic());
       return null;
+    }
+    if ("TERMINAL_REJECTION".equals(body.get("decision"))) {
+      // Acknowledge the closure before exposing the refund.
+      String orderId = (String) body.get("orderId");
+      var closed = orders.get(orderId).closure();
+      persist.accept(
+          new ProducerRecord<>(
+              CLOSURES, null, closed.at().toEpochMilli(), orderId, request.value()));
     }
     var reply =
         new ProducerRecord<>(
@@ -186,7 +222,8 @@ final class FixtureBookings {
   }
 
   private Map<String, Object> quote(FixtureQuote.Request request, Instant at) {
-    if (request == null || request.orderId() == null) return null;
+    if (request == null || request.orderId() == null || !ORIGIN.equals(request.originSquadId()))
+      return null;
     var quote = order(request.orderId()).quote(request, at);
     var reply = reply(request.orderId());
     if (quote.terms() == null) {
@@ -206,9 +243,11 @@ final class FixtureBookings {
   }
 
   private Map<String, Object> create(Create request, Instant at) {
-    if (request == null || !request.isUsable()) return null;
+    if (request == null || !request.isUsable() || !ORIGIN.equals(request.originSquadId()))
+      return null;
     var booking = order(request.orderId());
     var decision = booking.create(request, at);
+    if (decision == null) return null;
     var reply = reply(request.orderId());
     boolean rejected = decision.status().equals(FixtureBooking.REJECTED);
     reply.put("bookingId", rejected ? null : booking.id());
@@ -225,7 +264,8 @@ final class FixtureBookings {
   }
 
   private Map<String, Object> cancel(Cancel request, Instant at) {
-    if (request == null || !request.isUsable()) return null;
+    if (request == null || !request.isUsable() || !ORIGIN.equals(request.originSquadId()))
+      return null;
     var booking = order(request.orderId());
     var answer = booking.cancel(request, at);
     var reply = reply(request.orderId());
@@ -255,7 +295,7 @@ final class FixtureBookings {
     if (request == null || request.orderId() == null || request.originSquadId() == null)
       return null;
     var reply = reply(request.orderId());
-    var booking = orders.get(request.orderId());
+    var booking = ORIGIN.equals(request.originSquadId()) ? orders.get(request.orderId()) : null;
     var decision = booking == null ? null : booking.current(at);
     if (decision == null) {
       reply.put("result", "UNKNOWN");

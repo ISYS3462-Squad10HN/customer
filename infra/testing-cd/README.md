@@ -37,7 +37,13 @@ removes the extra container and restores the previous Discovery and gateway
 settings. Later failures restore the previous provider image. A rollback does
 not rewind Kafka history. Booking state can only be rebuilt within topic retention.
 
-Verify the booking listener reports ready and correlate synthetic requests with
+Booking replies default to off. Set `FIXTURE_BOOKINGS=true` in the protected
+Testing environment only for the separate booking rehearsal. The fixture login
+needs read and write access to its compacted closure topic before activation.
+Keep this topic across restarts. It preserves paid cancellations even when
+the original requests expire. Use a single provider instance.
+
+Verify the booking listener reports ready when enabled and correlate synthetic requests with
 their replies. The fixture cannot enable customer login, payment credentials or
 the Commerce provider flag. Those require separate application acceptance.
 Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the

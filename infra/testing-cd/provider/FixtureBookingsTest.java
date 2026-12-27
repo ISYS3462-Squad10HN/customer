@@ -228,6 +228,36 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   }
 
   @Test
+  void aDelayedCreateCannotReopenARefundedOrder() {
+    var quote = ask("booking-quote", "{" + stay(BAY) + "}");
+    var paid = payment(quote);
+    later(Duration.ofSeconds(2));
+    var closed = ask("booking-cancel", cancel(null, "cus-1", paid));
+    var original = now;
+    for (var timestamp : List.of(original, original.minusSeconds(1))) {
+      now = timestamp;
+      var response = ask("booking-create", create(BAY, quote, paid));
+      assertThat(response.path("bookingStatus").asString()).isEqualTo("REJECTED");
+      assertThat(response.get("paymentDecision")).isEqualTo(closed.get("paymentDecision"));
+      assertThat(status().get("paymentDecision")).isEqualTo(closed.get("paymentDecision"));
+    }
+    now = original;
+    assertThat(
+            ask("booking-status", statusRequest().replace("SQUAD-10", "SQUAD-99"))
+                .path("result")
+                .asString())
+        .isEqualTo("UNKNOWN");
+    assertThat(ask("booking-cancel", cancel(null, "other", paid)).has("paymentDecision")).isFalse();
+    assertThat(
+            ask("booking-cancel", cancel(null, "cus-1", paid.replace("pay-1", "pay-2")))
+                .has("paymentDecision"))
+        .isFalse();
+    later(LONG_AFTER);
+    assertThat(outcomes()).isEmpty();
+    assertThat(status().get("paymentDecision")).isEqualTo(closed.get("paymentDecision"));
+  }
+
+  @Test
   void aCancellationWithoutABookingIdStillFindsTheBooking() {
     var quote = ask("booking-quote", "{" + stay(BAY) + "}");
     ask("booking-create", create(BAY, quote, payment(quote)));

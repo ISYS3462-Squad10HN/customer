@@ -486,7 +486,7 @@ class Stack:
                 "environment": {
                     "SPRING_PROFILES_ACTIVE": "local", "ROOMSCANNER_SERVICE_PASSWORD": "unused",
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
-                    "FIXTURE_BOOKINGS": "true",
+                    "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
                     "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx96m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
                 },
             }
@@ -509,13 +509,30 @@ class Stack:
         if provider:
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          PROVIDER, overlay=True, timeout=90)
-            info = self.inspect(PROVIDER)
-            need(info["Image"] == images[DISCOVERY] and info["State"]["Running"],
-                 "wrong or stopped Testing provider")
+            self.verify_provider(images)
         for unit in ORDER:
             if unit in changed:
                 self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                              unit, overlay=True, timeout=90)
+    def verify_provider(self, images):
+        info = self.inspect(PROVIDER)
+        need(info["Image"] == images[DISCOVERY] and info["State"]["Running"]
+             and not info["State"]["OOMKilled"], "wrong or stopped Testing provider")
+
+    def verify_restored_mode(self, images, provider):
+        if provider:
+            self.verify_provider(images)
+        else:
+            ids = run(*DOCKER, "ps", "--all", "--quiet",
+                      "--filter", f"label=com.docker.compose.project={PROJECT}",
+                      "--filter", f"label=com.docker.compose.service={PROVIDER}")
+            need(not ids.strip(), "unexpected Testing provider in legacy mode")
+
+
+def verify_recovery(stack, images, config, provider):
+    stack.verify(images, config)
+    stack.verify_restored_mode(images, provider)
+    verify_testing_fixture(provider)
 
 
 def transact(stack, state_file, journal_file, revision, base, candidates, config):
@@ -524,10 +541,10 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
     if journal_file.exists():
         journal = json.loads(journal_file.read_text())
         if state and state["revision"] == journal["next_revision"]:
-            stack.verify(state["images"], config)
+            verify_recovery(stack, state["images"], config, had_provider)
         else:
             stack.use_images(journal["previous"], journal["changed"], had_provider)
-            stack.verify(journal["previous"], config)
+            verify_recovery(stack, journal["previous"], config, had_provider)
         journal_file.unlink()
     if state and state["revision"] == revision:
         need(all(accepted_image(state["images"].get(unit), image) for unit, (_, _, image, _) in candidates.items()),
@@ -596,7 +613,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
         if not committed:
             try:
                 stack.use_images(previous, changed, had_provider)
-                stack.verify(previous, config)
+                verify_recovery(stack, previous, config, had_provider)
                 journal_file.unlink()
             except Exception as rollback:
                 raise RuntimeError("rollback not verified: journal retained for recovery") from rollback

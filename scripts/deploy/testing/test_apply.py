@@ -52,7 +52,7 @@ class DeploymentTest(unittest.TestCase):
 
     def test_provider_enables_room_reads_without_replacing_gateway_routes(self):
         stack = deploy.Stack(self.root, self.root)
-        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True}})
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
         with patch.object(deploy, "run"):
             stack.use_images(self.previous, [], True)
         env = json.loads(stack.overlay.read_text())["services"]["api-gateway"]["environment"]
@@ -82,13 +82,39 @@ class DeploymentTest(unittest.TestCase):
         self.candidate = {deploy.DISCOVERY: self.candidate["web"]}
         image = json.loads(self.image_ok())
         image[0]["Config"]["Labels"][deploy.PROVIDER_LABEL] = "1"
-        self.fixture_probe.side_effect = RuntimeError("rooms unavailable")
+        self.fixture_probe.side_effect = [RuntimeError("rooms unavailable"), None]
         with patch.object(deploy, "run", side_effect=["loaded", json.dumps(image)]):
             with self.assertRaisesRegex(RuntimeError, "rooms unavailable"):
                 self.go()
         self.stack.use_images.assert_called_with(self.previous, [deploy.DISCOVERY, "api-gateway"], False)
+        self.assertEqual(self.fixture_probe.call_args_list, [unittest.mock.call(True), unittest.mock.call(False)])
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
         self.assertFalse(self.journal.exists())
+
+    def test_failed_provider_rollback_keeps_journal_until_recovery_probe_passes(self):
+        deploy.atomic_json(self.state, {"revision": A, "images": self.previous, "provider": True})
+        self.fixture_probe.side_effect = RuntimeError("provider cannot answer")
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
+            with self.assertRaisesRegex(RuntimeError, "rollback not verified"):
+                self.go()
+        self.assertTrue(self.journal.exists())
+        with self.assertRaisesRegex(RuntimeError, "provider cannot answer"):
+            self.go()
+        self.assertTrue(self.journal.exists())
+        self.fixture_probe.assert_called_with(True)
+        self.fixture_probe.side_effect = None
+        self.candidate = {}
+        self.go()
+        self.assertFalse(self.journal.exists())
+
+    def test_recovery_rejects_oom_provider_and_legacy_leftovers(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": True}})
+        with self.assertRaisesRegex(RuntimeError, "Testing provider"):
+            stack.verify_restored_mode(self.previous, True)
+        with patch.object(deploy, "run", return_value="leftover"):
+            with self.assertRaisesRegex(RuntimeError, "legacy mode"):
+                stack.verify_restored_mode(self.previous, False)
 
     def test_active_provider_cannot_be_silently_dropped(self):
         deploy.atomic_json(self.state, {"revision": A, "images": self.previous, "provider": True})
@@ -101,11 +127,12 @@ class DeploymentTest(unittest.TestCase):
     def test_provider_overlay_reuses_the_verified_image_and_is_removed_on_rollback(self):
         stack = deploy.Stack(self.root, self.root)
         stack.compose = Mock()
-        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True}})
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
         with patch.object(deploy, "run"):
             stack.use_images(self.previous, [], True)
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]
+            self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
             self.assertEqual(fixture["image"], services[deploy.DISCOVERY]["image"])
             self.assertEqual(fixture["networks"], ["data"])
             self.assertNotIn("fixtures", services[deploy.DISCOVERY]["entrypoint"][2])
@@ -493,10 +520,10 @@ class DeploymentTest(unittest.TestCase):
         self.candidate = {"discovery-service": (self.root / "disk.tar.gz",
                           "roomscanner/discovery-service:ci-" + B, NEW, B)}
         with patch.object(deploy, "run", return_value=self.image_ok()), \
-             patch.object(deploy, "verify_testing_fixture", side_effect=RuntimeError("missing fixture")) as probe:
+             patch.object(deploy, "verify_testing_fixture", side_effect=[RuntimeError("missing fixture"), None]) as probe:
             with self.assertRaisesRegex(RuntimeError, "missing fixture"):
                 self.go()
-        probe.assert_called_once()
+        self.assertEqual(probe.call_count, 2)
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
         self.stack.use_images.assert_called_with(self.previous, ["discovery-service"], False)
 

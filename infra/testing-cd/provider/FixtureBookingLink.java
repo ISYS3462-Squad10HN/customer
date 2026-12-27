@@ -2,6 +2,7 @@ package io.roomscanner.customer.discovery.fixtures;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -84,21 +85,32 @@ final class FixtureBookingLink implements SmartLifecycle {
 
   private void serve(Consumer<String, byte[]> consumer) {
     var partitions = FixtureBookings.REQUEST_TOPICS.stream().flatMap(t -> partitions(consumer, t));
-    consumer.assign(partitions.toList());
+    consumer.assign(
+        Stream.concat(partitions, partitions(consumer, FixtureBookings.CLOSURES)).toList());
     consumer.seekToBeginning(consumer.assignment());
     var bookings = new FixtureBookings();
     var ends = consumer.endOffsets(consumer.assignment(), LOOKUP_LIMIT);
+    var live = new ArrayList<ConsumerRecord<String, byte[]>>();
+    var history = new ArrayList<ConsumerRecord<String, byte[]>>();
     while (ends.entrySet().stream()
         .anyMatch(end -> consumer.position(end.getKey()) < end.getValue())) {
-      consumer.poll(POLL).forEach(bookings::remember);
+      for (var record : consumer.poll(POLL)) {
+        var partition = new TopicPartition(record.topic(), record.partition());
+        if (record.offset() < ends.get(partition)) history.add(record);
+        else live.add(record);
+      }
       if (Thread.currentThread().isInterrupted()) return;
     }
+    bookings.restore(history);
+    history.clear();
     FixtureBookings.REPLY_TOPICS.forEach(producer::partitionsFor);
+    answer(bookings, live.stream());
+    live.clear();
     LOG.info("The booking stand-in is ready");
     while (!Thread.currentThread().isInterrupted()) {
       // Taken before reading, so a slow send cannot announce a decision ahead of a cancellation.
       var readUpTo = clock.instant();
-      inTimeOrder(consumer).map(bookings::answer).forEach(this::send);
+      answer(bookings, StreamSupport.stream(consumer.poll(POLL).spliterator(), false));
       bookings.due(readUpTo).forEach(this::send);
     }
   }
@@ -112,10 +124,12 @@ final class FixtureBookingLink implements SmartLifecycle {
   }
 
   /** One poll can return a cancellation before the create it follows. */
-  private static Stream<ConsumerRecord<String, byte[]>> inTimeOrder(
-      Consumer<String, byte[]> consumer) {
-    return StreamSupport.stream(consumer.poll(POLL).spliterator(), false)
-        .sorted(Comparator.comparingLong(ConsumerRecord::timestamp));
+  private void answer(FixtureBookings bookings, Stream<ConsumerRecord<String, byte[]>> records) {
+    records
+        .filter(record -> !record.topic().equals(FixtureBookings.CLOSURES))
+        .sorted(Comparator.comparingLong(ConsumerRecord::timestamp))
+        .map(record -> bookings.answer(record, this::send))
+        .forEach(this::send);
   }
 
   private void send(ProducerRecord<String, byte[]> message) {
@@ -124,6 +138,8 @@ final class FixtureBookingLink implements SmartLifecycle {
       producer.send(message).get(SEND_LIMIT_SECONDS, TimeUnit.SECONDS);
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
+      throw new IllegalStateException(
+          "Interrupted while sending to " + message.topic(), interrupted);
     } catch (ExecutionException | TimeoutException failure) {
       throw new IllegalStateException("Could not send to " + message.topic(), failure);
     }

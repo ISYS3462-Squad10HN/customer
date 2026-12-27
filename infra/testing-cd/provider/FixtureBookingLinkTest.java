@@ -59,7 +59,9 @@ class FixtureBookingLinkTest {
     var consumer = new MockConsumer<String, byte[]>("earliest");
     var begin = new HashMap<TopicPartition, Long>();
     var end = new HashMap<TopicPartition, Long>();
-    for (var topic : FixtureBookings.REQUEST_TOPICS) {
+    var topics = new ArrayList<>(FixtureBookings.REQUEST_TOPICS);
+    topics.add(FixtureBookings.CLOSURES);
+    for (var topic : topics) {
       consumer.updatePartitions(topic, List.of(new PartitionInfo(topic, 0, null, null, null)));
       begin.put(new TopicPartition(topic, 0), 0L);
       end.put(new TopicPartition(topic, 0), 0L);
@@ -118,6 +120,88 @@ class FixtureBookingLinkTest {
     await(() -> !answered().isEmpty());
     assertThat(answered()).containsExactly("new");
     assertThat(link.isRunning()).isTrue();
+  }
+
+  @Test
+  void aPollCrossingTheRestartBoundaryAnswersOnlyTheNewCorrelation() throws Exception {
+    var consumer = consumer(1);
+    var live = statusRequest(1, "new");
+    consumer.schedulePollTask(
+        () -> {
+          consumer.addRecord(statusRequest(0, "old"));
+          consumer.addRecord(live);
+        });
+    consumers.add(consumer);
+    start();
+    await(() -> !answered().isEmpty());
+    assertThat(answered()).containsExactly("new");
+    assertThat(producer.history().getFirst().headers().lastHeader("correlationId").value())
+        .isEqualTo(live.headers().lastHeader("correlationId").value());
+  }
+
+  @Test
+  void liveStatusWaitsForHistoryFromAnotherPartitionBeforeDueOutcomes() throws Exception {
+    var customer = new FixtureBookingScenario();
+    customer.book(FixtureBookingScenario.BAY);
+    var consumer = consumer(0);
+    var live = statusRequest(0, customer.order);
+    consumer.schedulePollTask(() -> consumer.addRecord(live));
+    deliver(consumer, customer.history);
+    consumers.add(consumer);
+    clock = new ManualClock(FixtureBookingScenario.START.plusSeconds(60));
+    start();
+    await(() -> !decisions().isEmpty());
+    var replies = producer.history();
+    assertThat(replies).hasSize(2);
+    assertThat(replies.getFirst().headers().lastHeader("correlationId").value())
+        .isEqualTo(live.headers().lastHeader("correlationId").value());
+    assertThat(FixtureBookingScenario.json(replies.getFirst()).path("result").asString())
+        .isEqualTo("FOUND");
+    assertThat(decisions()).containsExactly("CONFIRMED");
+  }
+
+  @Test
+  void aPersistedCancellationSurvivesReorderedReplayAndAConcurrentStatus() throws Exception {
+    var customer = new FixtureBookingScenario();
+    var quote =
+        customer.ask("booking-quote", "{" + customer.stay(FixtureBookingScenario.BAY) + "}");
+    var payment = FixtureBookingScenario.payment(quote);
+    customer.later(Duration.ofSeconds(2));
+    var cancel = customer.request("booking-cancel", customer.cancel(null, "cus-1", payment));
+    var stored = new ArrayList<ProducerRecord<String, byte[]>>();
+    var reply = customer.bookings.answer(cancel, stored::add);
+    assertThat(stored).hasSize(1);
+    var closure = stored.getFirst();
+    assertThat(closure.topic()).isEqualTo(FixtureBookings.CLOSURES);
+    var record =
+        new ConsumerRecord<>(
+            closure.topic(),
+            0,
+            0,
+            closure.timestamp(),
+            TimestampType.CREATE_TIME,
+            0,
+            0,
+            closure.key(),
+            closure.value(),
+            new RecordHeaders(),
+            Optional.empty());
+    customer.now = FixtureBookingScenario.START;
+    var create =
+        customer.request(
+            "booking-create", customer.create(FixtureBookingScenario.BAY, quote, payment));
+    var consumer = consumer(0);
+    deliver(consumer, List.of(create, record));
+    consumer.schedulePollTask(() -> consumer.addRecord(statusRequest(0, closure.key())));
+    consumers.add(consumer);
+    clock = new ManualClock(FixtureBookingScenario.START.plusSeconds(60));
+    start();
+    await(() -> !answered().isEmpty());
+    var status = FixtureBookingScenario.json(producer.history().getFirst());
+    assertThat(status.path("result").asString()).isEqualTo("TERMINAL_REJECTION");
+    assertThat(status.get("paymentDecision"))
+        .isEqualTo(FixtureBookingScenario.json(reply).get("paymentDecision"));
+    assertThat(decisions()).isEmpty();
   }
 
   /** A clock that moves only when a test moves it. */

@@ -36,12 +36,24 @@ final class FixtureBooking {
   private static final Set<String> DECLINING_HOTELS = Set.of("Nami Hostel", "Nabi Hostel");
   private static final Set<String> CANCELLING_HOTELS = Set.of("Tsubaki Villa", "Haebit Villa");
 
-  record Payment(String status, Long amountMinor, String currency, Instant capturedAt) {
+  record Payment(
+      String paymentId,
+      String providerReference,
+      String status,
+      Long amountMinor,
+      String currency,
+      Instant capturedAt) {
     @JsonIgnore
     boolean isCaptured() {
       return "CAPTURED".equals(status)
+          && paymentId != null
+          && !paymentId.isBlank()
+          && providerReference != null
+          && !providerReference.isBlank()
           && amountMinor != null
+          && amountMinor > 0
           && currency != null
+          && !currency.isBlank()
           && capturedAt != null;
     }
   }
@@ -121,6 +133,7 @@ final class FixtureBooking {
   private Received<FixtureQuote.Request> quote;
   private FixtureQuote price;
   private Received<Create> create;
+  private Received<Cancel> closed;
   private int sentRevision = 1;
 
   FixtureBooking(String orderId) {
@@ -153,18 +166,32 @@ final class FixtureBooking {
 
   /** The answer to a create never changes. Later decisions reach CP as outcomes. */
   Decision create(Create request, Instant at) {
+    if (closed != null) {
+      var original = closed.request();
+      return original.customerId().equals(request.customerId())
+              && original.payment().equals(request.payment())
+          ? closure()
+          : null;
+    }
+    if (create != null
+        && (!create.request().customerId().equals(request.customerId())
+            || !create.request().payment().equals(request.payment()))) return null;
     create = Received.earliest(create, request, at);
     return decisions().getFirst();
   }
 
   CancelAnswer cancel(Cancel request, Instant at) {
-    cancels.add(new Received<>(request, at));
-    if (create == null)
-      return request.bookingId() == null
+    if (closed != null)
+      return closed.request().equals(request)
           ? CancelAnswer.TERMINAL_REJECTION
           : CancelAnswer.OUTCOME_UNKNOWN;
+    if (create == null) {
+      if (request.bookingId() != null) return CancelAnswer.OUTCOME_UNKNOWN;
+      closed = new Received<>(request, at);
+      return CancelAnswer.TERMINAL_REJECTION;
+    }
     if (!isAuthorised(request)) return CancelAnswer.REJECTED;
-    if (closure() != null) return CancelAnswer.TERMINAL_REJECTION;
+    cancels.add(new Received<>(request, at));
     return decisions().getLast().status().equals(CANCELLED_BY_CUSTOMER)
         ? CancelAnswer.ACCEPTED
         : CancelAnswer.REJECTED;
@@ -172,17 +199,14 @@ final class FixtureBooking {
 
   /** Set when the customer cancelled a paid order before any create arrived. */
   Decision closure() {
-    var cancel = cancellation();
-    boolean cameFirst =
-        cancel != null
-            && cancel.request().bookingId() == null
-            && (create == null || cancel.at().isBefore(create.at()));
-    if (!cameFirst) return null;
-    return rejection(cancel.at(), cancel.request().payment(), "ERR_CANCELLED_BEFORE_CREATE");
+    return closed == null
+        ? null
+        : rejection(closed.at(), closed.request().payment(), "ERR_CANCELLED_BEFORE_CREATE");
   }
 
   /** The newest decision at that moment, or null for an order without a create or closure. */
   Decision current(Instant now) {
+    if (closed != null) return closure();
     return decisions().stream()
         .filter(decision -> !decision.visibleAt().isAfter(now))
         .reduce((earlier, later) -> later)
@@ -205,7 +229,8 @@ final class FixtureBooking {
   private boolean isAuthorised(Cancel cancel) {
     if (create == null) return cancel.bookingId() == null;
     return cancel.customerId().equals(create.request().customerId())
-        && (cancel.bookingId() == null || cancel.bookingId().equals(id()));
+        && (cancel.bookingId() == null || cancel.bookingId().equals(id()))
+        && (cancel.payment() == null || cancel.payment().equals(create.request().payment()));
   }
 
   private Received<Cancel> cancellation() {

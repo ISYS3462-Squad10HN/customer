@@ -141,6 +141,6 @@ class FixtureBookingScenario {
   /** A deployment restarts the stand-in, which then only has the topics to learn from. */
   void restart(List<ConsumerRecord<String, byte[]>> messages) {
     bookings = new FixtureBookings();
-    messages.forEach(bookings::remember);
+    bookings.restore(messages);
   }
 }

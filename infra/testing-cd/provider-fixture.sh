@@ -63,3 +63,10 @@ allow commerce Read "${reads[@]/#/--topic=}"
 allow commerce Read --group cp-commerce
 allow pp-fixture Read "${writes[@]/#/--topic=}"
 allow pp-fixture Write "${reads[@]/#/--topic=}"
+
+# A paid cancellation must survive a restart even after the requests expire.
+closure=roomscanner.testing.pp.closures
+kafka topics --create --if-not-exists --topic "$closure" --partitions 1 --replication-factor 1 \
+  --config cleanup.policy=compact
+allow pp-fixture Read --topic "$closure"
+allow pp-fixture Write --topic "$closure"
