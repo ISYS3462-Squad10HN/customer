@@ -14,17 +14,24 @@ This entry point updates an existing **RoomScanner testing** stack on the isolat
 
 [compose.testing-ingress.yml](../../../infra/compose.testing-ingress.yml) adds the nginx ingress from the C4 frontend view. It takes 127.0.0.1:3000 and passes every request to the web container, which is then reachable only inside the `edge` network. The tunnel already ends at 127.0.0.1:3000, so it needs no change. Cloudflare ends TLS, so [testing.conf](../../../infra/nginx/testing.conf) listens on plain HTTP and otherwise keeps the headers and routing of the HTTPS ingress.
 
-The guest script requires exactly this setup: the port, the read-only config mount, the `edge` network, and no published web port. It checks the Compose files and also the running containers, in `--current` and before and after every deployment. New files with the old containers are therefore refused. The nginx container is not a deployed unit: the poller never replaces it, and a new nginx image is an operator step. The guest has no route to a registry, so load the image there first (`docker save` and `docker load`).
+The guest script checks the Compose files and running containers in `--current` and before and after each deployment. Only nginx publishes the application port on loopback. Web serves the frontend and forwards `/api/` to the gateway over `edge`. The gateway also joins `app` for service calls. Neither web nor gateway publishes a host port. The readiness check reads the gateway's current private `app` address from Docker. The poller never replaces nginx. Load any new nginx image on the guest before switching.
 
 To add it to a guest that still publishes web directly:
 
 1. Pause automatic deployments, so that the active SHA cannot change before step 5. Stop `roomscanner-testing-poll.timer` on the controller and `roomscanner-retain.timer` on the guest, and wait until neither service is running. Then run `--current` and write down the SHA. If it reports a pending deployment, stop here and recover that first. Keep a copy of the installed guest script.
 2. Take an exclusive `flock` on the `lock` file in the state directory. Copy `compose.testing-ingress.yml` and `nginx/testing.conf` into the stack directory, owned by root, mode 0644 in a 0755 folder.
-3. Run Compose as `Stack` in apply.py does: with `--project-name roomscanner-feature-testing`, the stack directory as `--project-directory`, its `.env` as `--env-file`, every file in `COMPOSE_FILES` and last the `images.json` release overlay. Use this order: `create nginx`, `up -d --no-deps --no-build --pull never web`, `start nginx`. Web must give up port 3000 before nginx can take it. The site is away for these few seconds.
+3. Run Compose as `Stack` in apply.py does: with `--project-name roomscanner-feature-testing`, the stack directory as `--project-directory`, its `.env` as `--env-file`, every file in `COMPOSE_FILES` and last the `images.json` release overlay. Use this order: `create nginx`, `up -d --no-deps --no-build --pull never api-gateway web`, `start nginx`. Web must give up port 3000 before nginx can take it. The site is away during the switch.
 4. Check `/healthz`, a search and the `Content-Security-Policy` header on 127.0.0.1:3000. Install the new guest script. Release the lock before the next step, because `--current` takes it itself and refuses while it is held.
 5. Run `--current`. It must print the SHA from step 1. If any check fails, undo the switch as below. Start both timers again only after this check, or the one after the undo, has passed.
 
-To undo it, keep the timers stopped, or stop them as in step 1. Take the lock, remove the nginx container, run the same `up` for web without `compose.testing-ingress.yml`, restore the earlier guest script and remove the two files. Then release the lock and run `--current` with the restored script. It must print the same SHA.
+To undo it, keep the timers stopped, or stop them as in step 1. Take the lock, remove the nginx container, run the same `up` for gateway and web without `compose.testing-ingress.yml`, restore the earlier guest script and remove the two files. Then release the lock and run `--current` with the restored script. It must print the same SHA.
+
+### Remove the gateway host port on an existing Testing ingress
+
+1. Follow step 1 above, then take the lock. Back up the current ingress overlay and guest script. Use the reviewed files from the same merged revision, including any installed fixture support. Check the rendered Compose configuration for the existing project with its signed image overlay. Confirm the gateway image matches the active checkpoint.
+2. Install the new `compose.testing-ingress.yml` and recreate only the gateway with the Compose arguments above and `up -d --no-deps --no-build --pull never --force-recreate api-gateway`. Keep the current nginx and web containers. Install the matching guest script.
+3. Verify no published gateway port, HTTP 200 readiness on its current private app address, and Tokyo search through port 3000. Check the ingress headers and, if enabled, verify the standalone room route and trusted proxy addresses. Release the lock and run `--current` as the deployment account. Resume both timers after the original SHA is confirmed.
+4. On failure, stop or keep both timers stopped. Under the lock restore the previous overlay and script together, then recreate only the gateway from the same signed image. Repeat readiness and search, release the lock and check the original SHA before resuming.
 
 ## Health versus feature acceptance
 
