@@ -228,7 +228,16 @@ def verify_testing_fixture():
     previous_success = False
     while (remaining := deadline - time.monotonic()) > 0:
         try:
-            verify_testing_fixture_once(timeout=min(8, remaining))
+            def expired(signum, frame):
+                raise TimeoutError("Testing fixture deadline exceeded")
+
+            previous_handler = signal.signal(signal.SIGALRM, expired)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, remaining)
+                verify_testing_fixture_once(timeout=min(8, remaining))
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous_handler)
         except (OSError, ValueError, RuntimeError):
             previous_success = False
             delay = 2

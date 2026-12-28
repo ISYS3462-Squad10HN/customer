@@ -578,6 +578,24 @@ class DeploymentTest(unittest.TestCase):
 
 
 class FixtureGateTest(unittest.TestCase):
+    def test_slow_response_is_interrupted_at_deadline(self):
+        elapsed = 0
+
+        def probe(timeout):
+            nonlocal elapsed
+            elapsed = 86
+            import signal
+            handler = signal.getsignal(signal.SIGALRM)
+            elapsed = 90
+            handler(signal.SIGALRM, None)
+
+        with (patch.object(deploy, "verify_testing_fixture_once", side_effect=probe),
+              patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(deploy.time, "sleep", return_value=None),
+              self.assertRaisesRegex(RuntimeError, "did not stabilize")):
+            deploy.verify_testing_fixture()
+        self.assertEqual(elapsed, 90)
+
     def test_fixture_gate_waits_for_recovery_after_a_transient_success(self):
         elapsed = 0
         attempts = []
