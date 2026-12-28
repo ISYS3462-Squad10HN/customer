@@ -7,7 +7,10 @@ export type RefreshResult =
   | { kind: 'refreshed'; session: SignedInSession }
   /** Identity refused the refresh cookie: the customer has to sign in again. */
   | { kind: 'ended' }
-  /** Refused before Identity saw it, so the cookie still works once the wait is over. */
+  /**
+   * Refused before Identity saw it, so this attempt did not use up the cookie. It can still expire
+   * or be revoked during the wait, and then the next refresh is refused.
+   */
   | Limited
   /**
    * No usable answer. Identity may have replaced the cookie already, and then the next refresh is

@@ -21,7 +21,10 @@ export type SsoCompletion =
   | { kind: 'signed-in'; session: SignedInSession }
   | { kind: 'registration'; registrationToken: string; missingFields: string[] }
   | { kind: 'expired' | 'denied' | 'unavailable' }
-  /** Refused before Identity saw it, so the same code still works once the wait is over. */
+  /**
+   * Refused before Identity saw it, so this attempt did not use up the code. It can still expire
+   * during the wait, and then the answer is expired or denied.
+   */
   | Limited
   /** No usable answer. The code works once and may be used up, so it is never sent again. */
   | { kind: 'unknown' };

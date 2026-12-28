@@ -47,9 +47,13 @@ export function createPasswordResetApi(send?: typeof fetch): PasswordResetApi {
       if (response.status === 200) return { kind: 'changed' };
       if (response.status === 410) return { kind: 'gone' };
       if (response.status === 429) return limited(response);
+      // The gateway refuses these before Identity sees them, so nothing was saved and the link is
+      // unused.
+      if (response.status === 413 || response.status === 415)
+        return { kind: 'unchanged' };
       const { code, details } = await readJson(response);
-      // Identity alone knows that nothing was saved, and only this code says so. Any other
-      // failure, from Identity or the gateway, may follow a saved change.
+      // Once Identity has the request, it alone knows that nothing was saved, and only this code
+      // says so. Any other failure, from Identity or the gateway, may follow a saved change.
       if (response.status === 503 && code === 'PASSWORD_NOT_CHANGED')
         return { kind: 'unchanged' };
       if (response.status !== 400) return { kind: 'unknown' };

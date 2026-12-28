@@ -47,6 +47,10 @@ test.each<[Response | Error, ResetOutcome]>([
   [reply(410), { kind: 'gone' }],
   [reply(429, {}, { 'Retry-After': '9' }), { kind: 'limited', retryAfter: 9 }],
   [reply(503, { code: 'PASSWORD_NOT_CHANGED' }), { kind: 'unchanged' }],
+  // Refused by the gateway before Identity saw them, also when a proxy sends no JSON.
+  [reply(413, { code: 'PAYLOAD_TOO_LARGE' }), { kind: 'unchanged' }],
+  [new Response('', { status: 413 }), { kind: 'unchanged' }],
+  [reply(415, { code: 'UNSUPPORTED_MEDIA_TYPE' }), { kind: 'unchanged' }],
   // The change may have been saved before any of these.
   [reply(503, { code: 'SERVICE_UNAVAILABLE' }), { kind: 'unknown' }],
   [new Response('', { status: 503 }), { kind: 'unknown' }],
@@ -142,6 +146,22 @@ test('a refused change works after the wait, and a lost one is never sent again 
   expect(send).toHaveBeenCalledTimes(2);
   expect(onChanged).not.toHaveBeenCalled();
 });
+
+test.each([413, 415])(
+  'a change the gateway refused with %i never suggests that the new password works',
+  async (status) => {
+    const onChanged = vi.fn();
+    const flow = createResetFlow(apiWith(reply(status)).api, token, onChanged);
+    await flow.submit(password, password);
+    expect(flow.getState()).toEqual({
+      status: 'editing',
+      errors: {},
+      message:
+        'Your password was not changed. Your link still works, so try again shortly.',
+    });
+    expect(onChanged).not.toHaveBeenCalled();
+  },
+);
 
 test('an ambiguous 503 never promises that the link or password is unchanged', async () => {
   const { api } = apiWith(reply(503, { code: 'SERVICE_UNAVAILABLE' }));
