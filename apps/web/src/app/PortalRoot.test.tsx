@@ -991,6 +991,7 @@ test.each([false, true])(
     await act(async () => {
       window.dispatchEvent(new StorageEvent('storage', { key }));
     });
+    expect(recover.isConnected).toBe(false);
     await act(async () => slow.resolve(Response.json(standard)));
     expect(host.textContent).toContain('Premium valid until');
     expect(localStorage.getItem(key)).toBeNull();
