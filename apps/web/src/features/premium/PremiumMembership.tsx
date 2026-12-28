@@ -175,6 +175,8 @@ export function PremiumMembership({
         }}
         onBlurCapture={() => {
           const button = focusedAction.current;
+          // A window switch can blur the button without moving focus within the page.
+          if (document.activeElement === button) return;
           if (button?.isConnected && !button.disabled)
             focusedAction.current = null;
         }}
