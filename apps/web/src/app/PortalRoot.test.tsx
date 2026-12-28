@@ -871,6 +871,90 @@ test.each([
     expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
   },
 );
+test('a new Google account completes registration before returning to Trips', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+  const target = '/trips?source=inbox#latest';
+  history.replaceState(
+    null,
+    '',
+    '/register?' + new URLSearchParams({ returnTo: target }),
+  );
+  await act(async () => root.render(<PortalRoot />));
+  const link = host.querySelector<HTMLAnchorElement>('main .sso__google')!;
+  expect(link.textContent).toContain('Sign up with Google');
+  link.addEventListener('click', (event) => event.preventDefault());
+  link.click();
+  send
+    .mockResolvedValueOnce(
+      Response.json({
+        status: 'REGISTRATION_REQUIRED',
+        registrationToken: 'sealed',
+        missingFields: ['phone', 'countryOfResidence', 'birthday'],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          accessToken: 'synthetic-new',
+          expiresInSeconds: 900,
+          customer: { customerId: 'new-google', role: 'CUSTOMER', email: null },
+        },
+        { status: 201 },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(standard));
+  await act(async () => navigate('/sign-in/complete?code=c&state=s'));
+  expect(send).toHaveBeenCalledTimes(1);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement;
+  field('phone.dialCode').value = '+84';
+  field('phone.number').value = '912 345 678';
+  field('countryOfResidence').value = 'VN';
+  field('birthday').value = '1999-04-02';
+  await act(async () => form.requestSubmit());
+  expect(send.mock.calls[1]).toEqual([
+    '/api/auth/sso/registrations',
+    expect.objectContaining({ method: 'POST' }),
+  ]);
+  expect(browserHref()).toBe(target);
+  expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+});
+
+test.each([true, false])(
+  'offline recovery disables the button and respects current focus (still focused: %s)',
+  async (stillFocused) => {
+    vi.stubEnv(
+      'VITE_PREMIUM_SANDBOX_ORIGIN',
+      'https://checkout.example.invalid',
+    );
+    const browser = { onLine: true, locks: { request: vi.fn() } };
+    vi.stubGlobal('navigator', browser);
+    localStorage.setItem('roomscanner:premium:a', 'original');
+    send.mockResolvedValueOnce(Response.json(standard));
+    await openMembership();
+    const recover = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Recover original checkout',
+    )!;
+    const other = host.querySelector<HTMLAnchorElement>(
+      'nav a[href="/account"]',
+    )!;
+    recover.focus();
+    expect(document.activeElement).toBe(recover);
+    if (!stillFocused) other.focus();
+    browser.onLine = false;
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect(recover.isConnected).toBe(true);
+    expect(recover.disabled).toBe(true);
+    expect(document.activeElement).toBe(
+      stillFocused ? host.querySelector('.premium-membership__status') : other,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
 test('a delayed return and storage refresh keep the hosted attempt read-only and retain focus', async () => {
   vi.stubEnv('VITE_PREMIUM_SANDBOX_ORIGIN', 'https://checkout.example.invalid');
   vi.stubGlobal('navigator', { onLine: true, locks: { request: vi.fn() } });
