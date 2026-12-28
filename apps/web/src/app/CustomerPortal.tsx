@@ -100,8 +100,7 @@ function Order(props: PortalPageProps) {
   return (
     login && (
       <TripsOrderRoute
-        key={login.reviewRevision}
-        focusOnMount={login.reviewRevision === 0}
+        reviewRevision={login.reviewRevision}
         {...props}
         service={login.bookings}
         sessionKey={login.sessionKey}
