@@ -2,9 +2,11 @@ package io.roomscanner.customer.reviews.adapters.out.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
 import io.roomscanner.customer.reviews.application.ProviderRatingService;
+import io.roomscanner.customer.reviews.application.PublicReviewFeed;
 import io.roomscanner.customer.reviews.application.RatingCalculator;
 import io.roomscanner.customer.reviews.application.ReviewContent;
 import io.roomscanner.customer.reviews.application.ReviewEditPatch;
@@ -96,6 +98,10 @@ final class PostgresReviewPersistenceChecks {
       db.projection.apply(evidence(order, 1, ReservationStatus.CONFIRMED));
       var customer = service(db.shard);
       var review = customer.create(OWNER, order, CONTENT);
+      var providerId = UUID.fromString(PROVIDER);
+      var feed =
+          new PublicReviewFeed(
+              Map.of(providerId, List.of(db.shard)), mock(PublicReviewFeed.Cursors.class));
       var adapter =
           new io.roomscanner.customer.reviews.adapters.in.kafka.RatingKafkaAdapter(
               new ProviderRatingService(Map.of(PROVIDER, List.of(db.shard))));
@@ -130,6 +136,7 @@ final class PostgresReviewPersistenceChecks {
       var response = adapter.reply(request).orElseThrow();
       var provider = json.readTree(response.value()).path("providers").get(0);
       assertEquals(2.0, provider.path("overallRating").asDouble());
+      assertEquals(1, provider.path("overallRatingCount").asInt());
       assertEquals(1.0, provider.path("subcategories").get(0).path("averageScore").asDouble());
       assertEquals(
           100.0,
@@ -143,9 +150,21 @@ final class PostgresReviewPersistenceChecks {
       var stored = customer.get(OWNER, review.reviewId());
       assertEquals(null, stored.comment());
       assertEquals(3, stored.scores().room());
+      var page = feed.read(providerId, null, 10);
+      assertEquals(PublicReviewFeed.Status.OK, page.status());
+      assertEquals(1, page.items().size());
+      var publicReview = page.items().getFirst();
+      assertEquals(2, publicReview.overall());
+      assertEquals(Map.of("service", 1, "room", 3), publicReview.subratings());
+      assertEquals(
+          List.of(new PublicReviewFeed.Preset("service", FeedbackOption.SERVICE_SLOW.label())),
+          publicReview.presetFeedback());
+      assertEquals(null, publicReview.comment());
       customer.edit(
           OWNER, review.reviewId(), ReviewEditPatch.from((Map<?, ?>) fixture.get("commentOnly")));
       assertEquals(2, customer.get(OWNER, review.reviewId()).scores().overall());
+      assertEquals(
+          "Follow-up comment", feed.read(providerId, null, 10).items().getFirst().comment());
       check(
           !new String(adapter.reply(request).orElseThrow().value(), StandardCharsets.UTF_8)
               .contains("Follow-up comment"));
@@ -155,6 +174,9 @@ final class PostgresReviewPersistenceChecks {
       check(empty.path("overallRating").isNull());
       assertEquals(0, empty.path("overallRatingCount").asInt());
       assertEquals(0, empty.path("subcategories").size());
+      assertEquals(
+          new PublicReviewFeed.Result(PublicReviewFeed.Status.OK, List.of(), null),
+          feed.read(providerId, null, 10));
       try (var connection = db.shardSource.getConnection();
           var statement = connection.createStatement()) {
         statement.execute("ALTER TABLE review_feedback RENAME TO missing_feedback");
