@@ -69,7 +69,7 @@ export function createResetFlow(
         case 'unchanged':
           edit(
             {},
-            'Your password was not changed. Your link still works, so try again shortly.',
+            'Your password was not changed. Try again shortly. If your link no longer works, request a new one.',
           );
       }
     },

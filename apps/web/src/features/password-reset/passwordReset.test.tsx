@@ -112,7 +112,10 @@ test.each<[ResetOutcome, object]>([
     { message: expect.stringContaining('in 5 seconds') },
   ],
   [{ kind: 'unknown' }, { message: expect.stringContaining('could not') }],
-  [{ kind: 'unchanged' }, { message: expect.stringContaining('still works') }],
+  [
+    { kind: 'unchanged' },
+    { message: expect.stringContaining('was not changed') },
+  ],
 ])('explains %j and keeps the local session', async (outcome, state) => {
   const onChanged = vi.fn();
   const flow = createResetFlow(
@@ -157,7 +160,7 @@ test.each([413, 415])(
       status: 'editing',
       errors: {},
       message:
-        'Your password was not changed. Your link still works, so try again shortly.',
+        'Your password was not changed. Try again shortly. If your link no longer works, request a new one.',
     });
     expect(onChanged).not.toHaveBeenCalled();
   },
