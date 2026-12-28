@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Headers;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonWriteFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -29,6 +30,7 @@ public final class PublicReviewFeedKafkaAdapter {
   private static final String SIZING_CURSOR = new UUID(0, 0).toString();
   private static final String UUID_FORMAT = "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
   private final PublicReviewFeed feed;
+  private final int maxRequestBytes;
   private final int maxReplyBytes;
   private final JsonMapper json =
       JsonMapper.builder()
@@ -40,8 +42,18 @@ public final class PublicReviewFeedKafkaAdapter {
   private final int finalPageBytes = json.writeValueAsBytes(successPage(null)).length;
   private final int continuingPageBytes = json.writeValueAsBytes(successPage(SIZING_CURSOR)).length;
 
-  public PublicReviewFeedKafkaAdapter(PublicReviewFeed feed, int maxReplyBytes) {
+  public PublicReviewFeedKafkaAdapter(PublicReviewFeed feed, int maxPayloadBytes) {
+    this(feed, maxPayloadBytes, maxPayloadBytes);
+  }
+
+  public PublicReviewFeedKafkaAdapter(
+      PublicReviewFeed feed, int maxRequestBytes, int maxReplyBytes) {
     this.feed = Objects.requireNonNull(feed);
+    // Every cursor that fits the byte budget must also fit the JSON parser's string limit.
+    if (maxRequestBytes <= 0
+        || maxRequestBytes > StreamReadConstraints.defaults().getMaxStringLength())
+      throw new IllegalArgumentException("Unsupported public request byte limit");
+    this.maxRequestBytes = maxRequestBytes;
     if (maxReplyBytes < MIN_REPLY_BYTES) {
       throw new IllegalArgumentException("Public reply limit must be at least " + MIN_REPLY_BYTES);
     }
@@ -134,7 +146,7 @@ public final class PublicReviewFeedKafkaAdapter {
       throw new IllegalArgumentException();
     }
     OffsetDateTime.parse(header(record.headers(), "sentAt"));
-    if (record.value() == null || record.value().length > 4096)
+    if (record.value() == null || record.value().length > maxRequestBytes)
       throw new IllegalArgumentException();
     var body = json.readTree(decode(record.value()));
     if (!body.isObject() || !body.path("providerId").isString())

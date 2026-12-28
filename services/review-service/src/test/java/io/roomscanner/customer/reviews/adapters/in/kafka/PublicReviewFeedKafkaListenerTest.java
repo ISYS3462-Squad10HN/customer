@@ -86,6 +86,7 @@ class PublicReviewFeedKafkaListenerTest {
         .withPropertyValues(
             "reviews.public-feed.kafka.enabled=true",
             "reviews.public-feed.kafka.group-id=synthetic-public-reviews",
+            "reviews.public-feed.kafka.max-request-bytes=65536",
             "reviews.public-feed.kafka.cursor-ttl=PT1M",
             "reviews.public-feed.kafka.max-reply-bytes="
                 + PublicReviewFeedKafkaAdapter.MIN_REPLY_BYTES)
@@ -127,6 +128,7 @@ class PublicReviewFeedKafkaListenerTest {
             "reviews.ratings.kafka.group-id=fixture-statistics",
             "reviews.public-feed.kafka.enabled=true",
             "reviews.public-feed.kafka.group-id=fixture-public-reviews",
+            "reviews.public-feed.kafka.max-request-bytes=65536",
             "reviews.public-feed.kafka.cursor-ttl=PT1M",
             "reviews.public-feed.kafka.max-reply-bytes="
                 + PublicReviewFeedKafkaAdapter.MIN_REPLY_BYTES)
@@ -160,10 +162,13 @@ class PublicReviewFeedKafkaListenerTest {
     var grants = new ProviderGrants(Map.of());
     var redis = mock(StringRedisTemplate.class);
     try {
-      assertNotNull(config.publicReviewFeedKafkaListener(grants, redis, "PT1M", 1047552, producer));
+      assertNotNull(
+          config.publicReviewFeedKafkaListener(grants, redis, "PT1M", 65536, 1047552, producer));
       assertThrows(
           IllegalArgumentException.class,
-          () -> config.publicReviewFeedKafkaListener(grants, redis, "PT1M", 1047553, producer));
+          () ->
+              config.publicReviewFeedKafkaListener(
+                  grants, redis, "PT1M", 65536, 1047553, producer));
     } finally {
       producer.destroy();
     }

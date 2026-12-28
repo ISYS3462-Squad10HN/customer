@@ -78,11 +78,57 @@ class PublicReviewFeedKafkaAdapterTest {
             ",\"limit\":1.5}",
             ",\"limit\":2147483648}",
             ",\"limit\":1,\"limit\":2}",
+            ",\"cursor\":\"\"}",
+            ",\"cursor\":null}",
             ",\"customerId\":\"private\"}",
             "}{}")) {
       assertTrue(adapter.reply(request(BODY + bad)).isEmpty());
     }
     verifyNoInteractions(feed);
+  }
+
+  @Test
+  void repliesToUnknownCursorsThroughTheInclusiveRequestBudgetAndChecksTheGrantFirst() {
+    String token = "界".repeat(5000);
+    String payload = BODY + ",\"limit\":1,\"cursor\":\"" + token + "\"}";
+    int budget = payload.getBytes(StandardCharsets.UTF_8).length;
+    var cursors = mock(PublicReviewFeed.Cursors.class);
+    var shard = mock(ReviewShardRepository.class);
+    var granted = new PublicReviewFeed(Map.of(PROVIDER, List.of(shard)), cursors);
+    var denied = new PublicReviewFeed(Map.of(), cursors);
+    var request = request(payload);
+
+    var forbidden =
+        new PublicReviewFeedKafkaAdapter(denied, budget, MIN_REPLY_BYTES)
+            .reply(request)
+            .orElseThrow();
+    assertEquals(
+        "{\"status\":\"FORBIDDEN\"}", new String(forbidden.value(), StandardCharsets.UTF_8));
+    verifyNoInteractions(cursors, shard);
+
+    var adapter = new PublicReviewFeedKafkaAdapter(granted, budget, MIN_REPLY_BYTES);
+    assertTrue(adapter.reply(request(payload + " ")).isEmpty());
+    verifyNoInteractions(cursors, shard);
+    when(cursors.resolve(PROVIDER, token)).thenReturn(Optional.empty());
+    var reply = adapter.reply(request).orElseThrow();
+    assertEquals(
+        "{\"status\":\"INVALID_CURSOR\"}", new String(reply.value(), StandardCharsets.UTF_8));
+    assertEquals(
+        CORRELATION,
+        new String(reply.headers().lastHeader("correlationId").value(), StandardCharsets.UTF_8));
+    verify(cursors).resolve(PROVIDER, token);
+    verifyNoInteractions(shard);
+  }
+
+  @Test
+  void refusesRequestLimitsOutsideTheSupportedParserRange() {
+    var feed = mock(PublicReviewFeed.class);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PublicReviewFeedKafkaAdapter(feed, 0, MIN_REPLY_BYTES));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PublicReviewFeedKafkaAdapter(feed, Integer.MAX_VALUE, MIN_REPLY_BYTES));
   }
 
   @Test
