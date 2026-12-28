@@ -92,16 +92,17 @@ export function newPasswordErrors(password: string, repeatPassword: string) {
 }
 
 /**
- * Early feedback for CP-REG-S01, S04 and M01-M04. Identity repeats every check, because a direct
- * request can skip this form.
+ * Phone, residence, birthday and passport: the fields an SSO registration adds as well
+ * (CP-REG-U02).
  */
-export function validateRegistration(
-  input: LocalRegistration,
+export function validateProfile(
+  input: Pick<
+    LocalRegistration,
+    'phone' | 'countryOfResidence' | 'birthday' | 'passportNumber'
+  >,
   today = localToday(),
 ): FieldErrors {
   const errors: FieldErrors = {};
-  const email = emailError(input.email);
-  if (email) errors.email = email;
   if (!/^\+[1-9][0-9]{0,3}$/.test(input.phone.dialCode)) {
     errors['phone.dialCode'] = input.phone.dialCode
       ? 'Enter a country code like +247: a + and 1 to 4 digits.'
@@ -119,8 +120,23 @@ export function validateRegistration(
   if (input.passportNumber && [...input.passportNumber].length > 64) {
     errors.passportNumber = 'Use at most 64 characters, or leave this empty.';
   }
+  return errors;
+}
+
+/**
+ * Early feedback for CP-REG-S01, S04 and M01-M04. Identity repeats every check, because a direct
+ * request can skip this form.
+ */
+export function validateRegistration(
+  input: LocalRegistration,
+  today = localToday(),
+): FieldErrors {
+  const errors: FieldErrors = {};
+  const email = emailError(input.email);
+  if (email) errors.email = email;
   return {
     ...errors,
+    ...validateProfile(input, today),
     ...newPasswordErrors(input.password, input.repeatPassword),
   };
 }
