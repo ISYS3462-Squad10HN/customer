@@ -52,6 +52,58 @@ function returningTo(href: string) {
   history.replaceState(null, '', href);
 }
 
+test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
+  'registration round trip retains the protected destination %s',
+  async (target) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    history.replaceState(null, '', target);
+    await act(async () => root.render(<PortalRoot />));
+    const query = '?' + new URLSearchParams({ returnTo: target });
+    const switchForm = () =>
+      host.querySelector<HTMLAnchorElement>('.auth__switch a')!;
+    expect(switchForm().getAttribute('href')).toBe('/register' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/register' + query);
+    expect(switchForm().getAttribute('href')).toBe('/sign-in' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/sign-in' + query);
+    expect(host.querySelector('.auth__lead strong')?.textContent).toBe(
+      target === '/account' ? 'Account' : 'My trips',
+    );
+    await signIn();
+    expect(browserHref()).toBe(target);
+  },
+);
+
+for (const [from, to] of [
+  ['/sign-in', '/register'],
+  ['/register', '/sign-in'],
+]) {
+  test.each([
+    undefined,
+    '',
+    'https://example.org',
+    '//example.org',
+    '/unknown',
+    '/register',
+    '/sign-in',
+  ])(`switching from ${from} to ${to} drops returnTo=%s`, async (target) => {
+    const query =
+      target === undefined
+        ? ''
+        : '?' + new URLSearchParams({ returnTo: target });
+    history.replaceState(null, '', from + query);
+    await act(async () => root.render(<PortalRoot />));
+    expect(host.querySelector('.auth__switch a')?.getAttribute('href')).toBe(
+      to,
+    );
+  });
+}
+
 async function signInFrom(href: string) {
   history.replaceState(null, '', href);
   await act(async () => root.render(<PortalRoot />));
