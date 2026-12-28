@@ -955,39 +955,50 @@ test.each([true, false])(
   },
 );
 
-test('a delayed return and storage refresh keep the hosted attempt read-only and retain focus', async () => {
-  vi.stubEnv('VITE_PREMIUM_SANDBOX_ORIGIN', 'https://checkout.example.invalid');
-  vi.stubGlobal('navigator', { onLine: true, locks: { request: vi.fn() } });
-  const key = 'roomscanner:premium:a';
-  localStorage.setItem(key, 'original');
-  const slow = pendingResponse();
-  send
-    .mockResolvedValueOnce(Response.json(standard))
-    .mockReturnValueOnce(slow.promise)
-    .mockResolvedValueOnce(Response.json(member));
-  await openMembership();
-  const recover = [...host.querySelectorAll('button')].find(
-    (b) => b.textContent === 'Recover original checkout',
-  )!;
-  recover.focus();
-  expect(document.activeElement).toBe(recover);
-  await act(async () => {
-    window.dispatchEvent(
-      new PageTransitionEvent('pageshow', { persisted: true }),
+test.each([false, true])(
+  'delayed return and storage refresh retain focus without a payment POST (window lost focus: %s)',
+  async (windowBlurred) => {
+    vi.stubEnv(
+      'VITE_PREMIUM_SANDBOX_ORIGIN',
+      'https://checkout.example.invalid',
     );
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  expect(localStorage.getItem(key)).toBe('original');
-  await act(async () => {
-    window.dispatchEvent(new StorageEvent('storage', { key }));
-  });
-  await act(async () => slow.resolve(Response.json(standard)));
-  expect(host.textContent).toContain('Premium valid until');
-  expect(localStorage.getItem(key)).toBeNull();
-  expect(
-    send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
-  ).toEqual(Array(3).fill(['/api/memberships/me', 'GET']));
-  expect(document.activeElement).toBe(
-    host.querySelector('.premium-membership__status'),
-  );
-});
+    vi.stubGlobal('navigator', { onLine: true, locks: { request: vi.fn() } });
+    const key = 'roomscanner:premium:a';
+    localStorage.setItem(key, 'original');
+    const slow = pendingResponse();
+    send
+      .mockResolvedValueOnce(Response.json(standard))
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(Response.json(member));
+    await openMembership();
+    const recover = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Recover original checkout',
+    )!;
+    recover.focus();
+    expect(document.activeElement).toBe(recover);
+    if (windowBlurred) {
+      // Switching windows fires focusout but leaves this document's active element in place.
+      recover.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      expect(document.activeElement).toBe(recover);
+    }
+    await act(async () => {
+      window.dispatchEvent(
+        new PageTransitionEvent('pageshow', { persisted: true }),
+      );
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(localStorage.getItem(key)).toBe('original');
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    });
+    await act(async () => slow.resolve(Response.json(standard)));
+    expect(host.textContent).toContain('Premium valid until');
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(
+      send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+    ).toEqual(Array(3).fill(['/api/memberships/me', 'GET']));
+    expect(document.activeElement).toBe(
+      host.querySelector('.premium-membership__status'),
+    );
+  },
+);
