@@ -1550,8 +1550,7 @@ test('paying the owner before accepting the terms explains what is missing and s
 test('a signed-out visitor to Checkout is sent to sign in and Commerce is never called', async () => {
   portalSession.signOut();
   await mount(checkout);
-  const link = host.querySelector<HTMLAnchorElement>('a[href^="/sign-in"]');
-  expect(link?.getAttribute('href')).toBe(
+  expect(location.pathname + location.search).toBe(
     '/sign-in?returnTo=' + encodeURIComponent(checkout),
   );
   expect(calls('booking-quotes')).toHaveLength(0);
@@ -1576,7 +1575,8 @@ test('a session Identity no longer accepts ends checkout and asks the customer t
   );
   await mount(checkout);
   expect(calls('auth/tokens/refresh')).toHaveLength(1);
-  expect(host.textContent).toContain('Sign in to continue');
+  expect(location.pathname).toBe('/sign-in');
+  expect(host.textContent).toContain('To open Checkout, sign in first.');
   expect(calls('bookings')).toHaveLength(0);
 });
 

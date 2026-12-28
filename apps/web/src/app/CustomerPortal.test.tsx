@@ -119,16 +119,23 @@ test.each([
   },
 );
 
-test('protected links preserve the destination and signed-out visitors can return to Search', async () => {
+test('a protected link opens the sign-in form, says why and keeps the destination', async () => {
   history.replaceState(null, '', '/trips/123?source=inbox');
   await act(async () => root.render(<CustomerPortal />));
-  expect(host.querySelector('main a')?.getAttribute('href')).toBe(
+  expect(location.pathname + location.search).toBe(
     '/sign-in?returnTo=%2Ftrips%2F123%3Fsource%3Dinbox',
   );
-  expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
-  await act(async () => navigate('/sign-in'));
   expect(host.querySelector('main h1')?.textContent).toBe('Sign in');
+  const lead = () => host.querySelector('.auth__lead')?.textContent;
+  expect(lead()).toContain('To open Order details, sign in first.');
   expect(host.querySelector('main a[href="/search"]')).toBeTruthy();
+  // Opened directly, or for a page that needs no account, the form gives no reason.
+  for (const href of ['/sign-in', '/sign-in?returnTo=%2Fsearch']) {
+    await act(async () => navigate(href));
+    expect(lead()).toBe(
+      'Use the email or phone number of your RoomScanner account.',
+    );
+  }
 });
 
 test('Trips opens the selected order and drops it when the login changes', async () => {
