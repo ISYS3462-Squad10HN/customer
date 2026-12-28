@@ -18,6 +18,7 @@ import {
 import {
   afterSignIn,
   matchPortalRoute,
+  openHref,
   primaryNavigation,
   readPortalUrl,
   routeAccess,
@@ -193,19 +194,12 @@ function RouteContent({
     );
   }
   if (access === 'signed-out') {
+    // App opens the sign-in form instead, so only a layout used on its own shows this link.
     return (
       <PortalNotice title={route.title}>
         <p>
-          {route.id === 'trips'
-            ? 'Sign in to view your bookings and payment status.'
-            : route.id === 'inbox'
-              ? 'Sign in to see your notifications.'
-              : 'Sign in to continue.'}
+          <PortalLink href={signInHref(href)}>Sign in</PortalLink> to continue.
         </p>
-        <div className="portal-notice-actions">
-          <PortalLink href={signInHref(href)}>Sign in</PortalLink>
-          <PortalLink href="/search">Browse stays</PortalLink>
-        </div>
       </PortalNotice>
     );
   }
@@ -504,11 +498,12 @@ export function App({
   retrySession,
   signOut,
 }: AppProps = {}) {
-  const href = useSyncExternalStore(
+  const address = useSyncExternalStore(
     subscribeToNavigation,
     browserHref,
     () => '/',
   );
+  const href = openHref(address, session);
   const pathname = readPortalUrl(href)?.pathname ?? '/';
   const route = matchPortalRoute(pathname);
   const main = useRef<HTMLElement>(null);
@@ -541,6 +536,11 @@ export function App({
       navigate(afterSignIn(href, session), true);
     }
   }, [href, route?.id, session]);
+
+  // The sign-in form takes over a protected address, so Back leaves the form.
+  useLayoutEffect(() => {
+    if (href !== address) navigate(href, true);
+  }, [address, href]);
 
   return (
     <PortalLayout

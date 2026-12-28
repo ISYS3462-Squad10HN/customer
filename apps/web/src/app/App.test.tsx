@@ -92,7 +92,7 @@ test.each([
 });
 
 test.each([
-  ['/releases', 'Release history', 'First release'],
+  ['/releases', 'Release history', 'First published web build'],
   ['/privacy', 'Privacy Policy', 'Clearing browser data'],
   ['/terms', 'Terms of Service', 'Exploring the demo'],
 ])('%s is public and has a current footer link', (href, title, section) => {
@@ -134,9 +134,10 @@ test.each([
         'footer a[href="/trips"]',
       )!;
       await act(() => trips.click());
-      expect(
-        host.querySelector('main a[href="/sign-in?returnTo=%2Ftrips"]'),
-      ).not.toBeNull();
+      expect(location.pathname + location.search).toBe(
+        '/sign-in?returnTo=%2Ftrips',
+      );
+      expect(document.activeElement).toBe(host.querySelector('main'));
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -181,11 +182,8 @@ test.each([
         'footer a[href="/trips"]',
       )!;
       await act(() => trips.click());
-      expect(location.pathname).toBe('/trips');
-      expect(trips.getAttribute('aria-current')).toBe('page');
-      expect(host.querySelector('main a[href^="/sign-in"]') !== null).toBe(
-        !session,
-      );
+      expect(location.pathname).toBe(session ? '/trips' : '/sign-in');
+      expect(trips.getAttribute('aria-current')).toBe(session ? 'page' : null);
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -105,7 +105,7 @@ jobs:
         run: bash scripts/ci/performance.sh
       - name: Capture stack logs
         if: failure() && steps.docker.outcome == 'success'
-        run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml logs --no-color > compose.log
+        run: docker compose -f infra/compose.dev.yml -f infra/compose.ingress.yml -f infra/compose.e2e.yml logs --no-color | node scripts/ci/hide-secrets.mjs > compose.log
       - name: Upload validation evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

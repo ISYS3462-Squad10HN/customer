@@ -9,12 +9,16 @@ import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useOnline } from '../../shared/headless/useOnline';
 import { LoadingState, OfflineState } from '../../shared/ui/StateView';
 import { followPortalLink } from '../../app/navigation';
+import { signInDestination } from '../../app/routes';
+import { DialCodeField } from '../registration/DialCodeField';
 import { AuthSwitch } from '../registration/RegisterPage';
 import '../registration/registration.css';
 import './sign-in.css';
 import { passwordResetEnabled } from '../password-reset/availability';
 import { portalSession } from './session';
 import { acrossTabs } from './sessionKeeper';
+import { GoogleSignIn } from '../sso/GoogleSignIn';
+import { googleSignInEnabled } from '../sso/availability';
 import { createSignInApi } from './signInApi';
 import { createSignInFlow } from './signInFlow';
 import type { SignInFlow, SignInState } from './signInFlow';
@@ -110,10 +114,16 @@ export function SignInForm({
   state,
   onSubmit,
   defaultMethod = 'email',
+  destination,
+  sso,
 }: {
   state: Exclude<SignInState, { status: 'signed-in' }>;
   onSubmit: (form: HTMLFormElement) => void;
   defaultMethod?: SignInMethod;
+  /** Title of the page that asked for this sign-in. */
+  destination?: string;
+  /** Continue with Google, when the build enables it. */
+  sso?: ReactNode;
 }) {
   const [method, setMethod] = useState<SignInMethod>(defaultMethod);
   const form = useRef<HTMLFormElement>(null);
@@ -134,6 +144,11 @@ export function SignInForm({
     <section className="portal-page rs-stay auth">
       <h1>Sign in</h1>
       <p className="auth__lead">
+        {destination && (
+          <>
+            To open <strong>{destination}</strong>, sign in first.{' '}
+          </>
+        )}
         Use the email or phone number of your RoomScanner account.
       </p>
       <form
@@ -159,15 +174,7 @@ export function SignInForm({
           />
         ) : (
           <div className="registration__phone">
-            <Field
-              name="phone.dialCode"
-              label="Country code"
-              type="tel"
-              autoComplete="tel-country-code"
-              pattern="\+[1-9][0-9]{0,3}"
-              required
-              errors={errors}
-            />
+            <DialCodeField errors={errors} />
             <Field
               name="phone.number"
               label="Phone number"
@@ -216,6 +223,7 @@ export function SignInForm({
         </button>
         {submitting && <LoadingState label="Signing you in." rows={1} />}
       </form>
+      {sso}
       <AuthSwitch>
         New to RoomScanner?{' '}
         <PortalAnchor href="/register">Create an account</PortalAnchor>
@@ -227,7 +235,15 @@ export function SignInForm({
   );
 }
 
-export function SignInView({ flow }: { flow: SignInFlow }) {
+export function SignInView({
+  flow,
+  destination,
+  sso,
+}: {
+  flow: SignInFlow;
+  destination?: string;
+  sso?: ReactNode;
+}) {
   const state = useSyncExternalStore(
     flow.subscribe,
     flow.getState,
@@ -251,15 +267,26 @@ export function SignInView({ flow }: { flow: SignInFlow }) {
     <SignInForm
       state={state}
       onSubmit={(form) => void flow.submit(readSignIn(new FormData(form)))}
+      destination={destination}
+      sso={sso}
     />
   );
 }
 
 const api = createSignInApi(undefined, undefined, acrossTabs);
 
-export function SignInPage() {
+export function SignInPage({ href = '/sign-in' }: { href?: string }) {
   const [flow] = useState(() => createSignInFlow(api, portalSession));
   // Leaving the page abandons a pending attempt so it cannot sign in later.
   useEffect(() => () => flow.cancel(), [flow]);
-  return <SignInView flow={flow} />;
+  // The card still shows this form while it turns to registration, so only a sign-in address counts.
+  const [address, setAddress] = useState(href);
+  if (href !== address && href.startsWith('/sign-in')) setAddress(href);
+  return (
+    <SignInView
+      flow={flow}
+      destination={signInDestination(address)}
+      sso={googleSignInEnabled() ? <GoogleSignIn href={href} /> : undefined}
+    />
+  );
 }

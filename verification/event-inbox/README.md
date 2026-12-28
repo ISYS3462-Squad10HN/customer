@@ -13,7 +13,19 @@ mvn -f verification/event-inbox/pom.xml test
 
 The standalone test compiles both service sources without adding a runtime service dependency. It creates random schemas, applies Event V001–V004 and Notification V1–V2 and drops the fixture schemas on exit. The broker starts with both topics provisioned and automatic topic creation disabled.
 
-Expect two passing tests. The first checks disabled defaults. The second saves a Seoul favourite, consumes the actual request and publishes the same reply twice. Expect the reply group's next offset to reach 2, one durable Inbox row, no mail, and no access for an untrusted source or another account. The exact Event bytes pass to the Notification receiver. Replaying them after rebuilding the store deduplicates. A description edit preserves access. Removing and saving again creates a new correlation and denies the old bytes at acceptance, history and SSE.
+Expect three passing tests. One checks disabled defaults. The two replay cases use separate brokers and fresh schemas.
+
+### Completed request
+
+`replayAndRevoke` saves a Seoul favourite, consumes the actual request and publishes the same reply twice. Expect the reply group's next offset to reach 2, one durable Inbox row, no mail, and no access for an untrusted source or another account. The exact Event bytes pass to the Notification receiver. Replaying them after rebuilding the store deduplicates. A description edit preserves access. Removing and saving again creates a new correlation and denies the old bytes at acceptance, history and SSE.
+
+The fixture then replays the old reply twice and sends two matching `NO_AVAILABLE_PROVIDERS` replies for the new favourite. At offset 6, only the new Seoul event should be visible. Its date and city code remain available for Search, with no provider cards. Reading from the last push cursor must not repeat the hint. Neither notification queues email.
+
+### Unanswered request
+
+Run `mvn -f verification/event-inbox/pom.xml "-Dtest=EventInboxTest#firstReplyAfterReplacement" test` to isolate this case. Wait for the original publication acknowledgement without sending a reply. Remove and save the favourite again. Both acknowledged requests must use the same persisted favourite ID and Kafka key, with different correlation IDs.
+
+Send the original success twice. At committed offset 2, the listener has buffered the old reply. Check that Event created no delivery intent and made no handoff to Notification. Neither account should have an item or a push hint. Only then send two empty replies for the replacement. At offset 4 the recipient should have one Seoul item with its date and city code, no hotels and one hint across cursor reads. The other account still receives nothing. No mail is queued.
 
 ## Access before activation
 
