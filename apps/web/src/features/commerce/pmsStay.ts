@@ -142,8 +142,14 @@ export function pollDelay(order: PmsOrder) {
   if (order.status === 'QUOTE_PENDING') return 2_000;
   const isChanging =
     ['QUOTED', 'OUTCOME_UNKNOWN', 'PENDING_APPROVAL'].includes(order.status) ||
-    order.paymentStatus === 'REFUND_PENDING' ||
-    (order.cancellation === 'REQUESTED' && order.status === 'CONFIRMED');
+    ['UNVERIFIED', 'REFUND_PENDING', 'REFUND_FAILED'].includes(
+      order.paymentStatus,
+    ) ||
+    (order.paymentStatus === 'PAID' &&
+      ['EXPIRED', 'SUPERSEDED', 'NOT_BOOKED', 'CANCELLED'].includes(
+        order.status,
+      )) ||
+    order.cancellation === 'REQUESTED';
   return isChanging ? 10_000 : undefined;
 }
 
@@ -177,7 +183,7 @@ export const canCancel = (order: PmsOrder) =>
   (['OUTCOME_UNKNOWN', 'PENDING_APPROVAL', 'CONFIRMED'].includes(
     order.status,
   ) ||
-    (order.status === 'QUOTED' && order.paymentOpened)) &&
+    (['QUOTED', 'EXPIRED'].includes(order.status) && order.paymentOpened)) &&
   order.cancellation === null;
 
 // --- what the customer reads ---
@@ -244,9 +250,15 @@ export function explanation(order: PmsOrder, isExpired = false) {
         ? 'You opened the hotel’s payment page. Finish paying there, or tell us once you’ve paid.'
         : 'You pay the hotel on its own payment page, then come back here.';
     case 'EXPIRED':
-      return 'Nothing is booked.';
+      return order.paymentOpened && order.paymentStatus === 'UNVERIFIED'
+        ? 'The price expired. If you paid, we’re checking with the hotel. Don’t pay again.'
+        : order.paymentOpened
+          ? 'The price expired. Check the payment status below.'
+          : 'Nothing is booked.';
     case 'SUPERSEDED':
-      return 'You asked for another price. Use the newer one in Partner stays.';
+      return order.paymentOpened && order.paymentStatus === 'UNVERIFIED'
+        ? 'A newer price replaced this one. If you paid, check the payment status here before paying again.'
+        : 'You asked for another price. Use the newer one in Partner stays.';
     case 'OUTCOME_UNKNOWN':
       return 'The hotel is checking your payment and your room. Your stay isn’t confirmed yet. Don’t pay again.';
     case 'PENDING_APPROVAL':
@@ -281,11 +293,17 @@ export function paymentText(order: PmsOrder) {
       return undefined;
     case 'UNVERIFIED':
       if (order.status === 'CANCELLED')
-        return 'If you paid, the hotel decides on a refund under its policy.';
+        return 'The hotel is checking whether you paid and whether a refund is due under its policy. Don’t pay again.';
       return ['EXPIRED', 'SUPERSEDED', 'NOT_BOOKED'].includes(order.status)
-        ? 'If you paid, the hotel refunds it in full.'
+        ? 'If you paid, the hotel refunds it in full. We’re checking with the hotel. Don’t pay again.'
         : 'Payment not verified yet.';
     case 'PAID':
+      if (
+        ['EXPIRED', 'SUPERSEDED', 'NOT_BOOKED', 'CANCELLED'].includes(
+          order.status,
+        )
+      )
+        return 'Paid to the hotel. We’re waiting for the hotel’s refund update. Contact the hotel if you need help.';
       return 'Paid to the hotel.';
     case 'REFUND_PENDING':
       return `The hotel is refunding${refund || ' your payment'}.`;

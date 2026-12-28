@@ -201,7 +201,9 @@ function OrderStatus(props: StatusProps) {
       {canCancel(order) && (
         <CancelStay
           isBlocked={isBlocked}
-          isPayable={order.status === 'QUOTED'}
+          isPayable={
+            order.paymentOpened && ['QUOTED', 'EXPIRED'].includes(order.status)
+          }
           onConfirm={(reason) =>
             act(async () => {
               await send('cancellation', reason ? { reason } : {});

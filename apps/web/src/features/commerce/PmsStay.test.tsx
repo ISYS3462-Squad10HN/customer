@@ -257,19 +257,37 @@ test('a lost reply reuses its key for the same request and takes a new one after
 });
 
 test.each([
-  [{ checkOut: '2026-12-21' }, 'Choose a check-out date after check-in.'],
-  [{ checkOut: '2027-03-01' }, 'Book at most 30 nights.'],
-  [{ checkIn: '2026-12-01' }, 'Choose a check-in date from today.'],
-  [{ checkIn: '' }, 'Choose your check-in and check-out dates.'],
-  [{ adults: '5' }, 'Choose one or two guests per room.'],
-  [{ adults: '0', children: '2' }, 'Choose at least one adult.'],
+  [
+    { checkOut: '2026-12-21' },
+    'checkOut',
+    'Choose a check-out date after check-in.',
+  ],
+  [{ checkOut: '2027-03-01' }, 'checkOut', 'Book at most 30 nights.'],
+  [{ checkIn: '2026-12-01' }, 'checkIn', 'Choose a check-in date from today.'],
+  [{ checkIn: '' }, 'checkIn', 'Choose a check-in date.'],
+  [{ checkOut: '' }, 'checkOut', 'Choose a check-out date.'],
+  [
+    { children: '' },
+    'children',
+    'Enter a whole number from 0 to 8 for children.',
+  ],
+  [{ rooms: '5' }, 'rooms', 'Enter a whole number from 1 to 4 for rooms.'],
+  [{ adults: '9' }, 'adults', 'Enter a whole number from 1 to 8 for adults.'],
+  [{ adults: '5' }, 'rooms', 'Choose one or two guests per room.'],
+  [
+    { adults: '0', children: '2' },
+    'adults',
+    'Enter a whole number from 1 to 8 for adults.',
+  ],
 ])(
   'an impossible stay %j is explained before it is sent',
-  async (change, message) => {
+  async (change, name, message) => {
     await mount(form);
     await fill({ ...guest, ...change });
     await submit();
-    expect(alert()).toBe(message);
+    expect(text()).toContain(message);
+    expect(document.activeElement).toBe(field(name));
+    expect(field(name).getAttribute('aria-invalid')).toBe('true');
     expect(sent('POST', '')).toHaveLength(0);
   },
 );
@@ -716,14 +734,28 @@ test('a stay can be cancelled as soon as its payment page was opened', async () 
   expect(control('Cancel stay')).toBeUndefined();
 });
 
-test.each([quoted, { ...opened, status: 'EXPIRED' }])(
-  '%#: a price nobody can book any more, or never paid, has nothing to cancel',
+test.each([quoted, { ...quoted, status: 'EXPIRED' }])(
+  '%#: a price whose payment page was never opened has nothing to cancel',
   async (order) => {
     current = order;
     await mount(page);
     expect(control('Cancel stay')).toBeUndefined();
   },
 );
+
+test('an expired quote with an open payment page can still be cancelled', async () => {
+  current = { ...opened, status: 'EXPIRED' };
+  replies['POST /' + id + '/cancellation'] = () =>
+    json((current = { ...current, cancellation: 'REQUESTED' }));
+  await mount(page);
+  expect(text()).toContain('Don’t pay again');
+  await click('Cancel stay');
+  expect(text()).toContain('Don’t pay on a payment page that is still open');
+  await click('Yes, cancel it');
+  expect(text()).toContain('Waiting for the hotel to answer');
+  expect(control('Cancel stay')).toBeUndefined();
+  expect(sent('POST', '/' + id + '/cancellation')).toHaveLength(1);
+});
 
 test('an unopened price expires on the page and offers a new one', async () => {
   current = quoted;
@@ -840,7 +872,7 @@ test.each([
   ],
   [
     { ...waiting, status: 'CANCELLED', cancelledBy: 'CUSTOMER' },
-    'You cancelled this stay. If you paid, the hotel decides on a refund',
+    'You cancelled this stay. The hotel is checking whether you paid',
   ],
   [
     {
@@ -872,6 +904,32 @@ test('a pending refund updates by itself', async () => {
   await wait(10_000);
   expect(text()).toContain('The hotel refunded your payment');
 });
+
+test.each(['EXPIRED', 'SUPERSEDED', 'CANCELLED'] as const)(
+  'an unresolved payment on a %s stay follows the owner refund without a reload',
+  async (status) => {
+    current = { ...opened, status };
+    await mount(page);
+    expect(text()).toContain('Don’t pay again');
+    current = {
+      ...current,
+      paymentStatus: 'REFUND_PENDING',
+      refundAmountMinor: 36000,
+    };
+    await wait(10_000);
+    expect(text()!.replace(/\s/g, ' ')).toContain(
+      'The hotel is refunding USD 360.00',
+    );
+    current = { ...current, paymentStatus: 'REFUNDED' };
+    await wait(10_000);
+    expect(text()!.replace(/\s/g, ' ')).toContain(
+      'The hotel refunded USD 360.00',
+    );
+    const statusText = host.querySelector('.partner-status')?.textContent;
+    expect(statusText).not.toContain('we’re checking');
+    expect(statusText).not.toContain('before paying again');
+  },
+);
 
 // --- cancelling ---
 

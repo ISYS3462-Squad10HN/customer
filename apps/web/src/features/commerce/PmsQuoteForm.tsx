@@ -30,7 +30,7 @@ import {
   type PmsOrder,
 } from './pmsStay';
 import { useCommerce, useOnline } from './session';
-import { StayFields, readStay } from './StayFields';
+import { StayFields, readStay, useStayValidation } from './StayFields';
 
 /** The PMS contract names this owner for the demo room. */
 const HOTEL_SQUAD = 'SQUAD-9';
@@ -125,6 +125,7 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
   const { run, busy, error } = useAsyncAction();
   const form = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<GuestErrors>({});
+  const stay = useStayValidation(MAX_NIGHTS);
   const [isRefused, setIsRefused] = useState(false);
   // A request whose reply was lost must reach Commerce as the same request. It is not checked
   // again first, so a payment page opened in between is left to the hotel, which refunds it.
@@ -145,11 +146,12 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
     const guest = readGuest(data);
     const found = guestErrors(guest);
     setErrors(found);
+    if (!stay.validate(event.currentTarget, data)) return;
     const first = guestFields.find((name) => found[name]);
     if (first) return focusField(event.currentTarget, first);
     void run(async (signal) => {
       const details = {
-        stay: readStay(data, MAX_NIGHTS),
+        stay: readStay(data),
         squadCode: HOTEL_SQUAD,
         guest: toGuest(guest),
       };
@@ -198,14 +200,16 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
       onBlur={({ target }) => {
         if (isGuestField(target) && target.value) recheck(target.name);
       }}
-      onChange={({ target }) => {
+      onChange={(event) => {
+        stay.recheck(event);
+        const { target } = event;
         if (isGuestField(target) && errors[target.name]) recheck(target.name);
       }}
     >
       <h2>{earlier ? 'Get a new price' : 'Get the hotel’s price'}</h2>
       <fieldset className="partner-group">
         <legend>Your stay</legend>
-        <StayFields initial={earlier?.stay} />
+        <StayFields initial={earlier?.stay} errors={stay.errors} />
       </fieldset>
       <fieldset className="partner-group">
         <legend>Main guest</legend>

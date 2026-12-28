@@ -10,7 +10,12 @@ import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import { api, isId } from './commerceService';
 import { useCommerce, useOnline } from './session';
-import { StayFields, hanoiRoom, readStay } from './StayFields';
+import {
+  StayFields,
+  hanoiRoom,
+  readStay,
+  useStayValidation,
+} from './StayFields';
 
 const states = {
   QUOTED: 'Review your quote',
@@ -103,9 +108,11 @@ export function PartnerStay() {
   const online = useOnline();
   const customer = useCommerce()!.customerId;
   const { run, busy, error } = useAsyncAction();
+  const fields = useStayValidation();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    if (!fields.validate(event.currentTarget, data)) return;
     void run(async (signal) => {
       const stay = readStay(data);
       const storage =
@@ -151,9 +158,14 @@ export function PartnerStay() {
             <a href={link('all')}>View partner stays in Trips</a>
           </div>
         </div>
-        <form className="purchase-summary" onSubmit={submit}>
+        <form
+          className="purchase-summary"
+          noValidate
+          onSubmit={submit}
+          onChange={fields.recheck}
+        >
           <h2>Check your dates</h2>
-          <StayFields />
+          <StayFields errors={fields.errors} />
           <button
             type="submit"
             disabled={busy || !online}
