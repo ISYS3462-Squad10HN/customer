@@ -831,3 +831,79 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
     '/sign-in?returnTo=%2Faccount',
   );
 });
+
+test.each([
+  '/trips?source=inbox#latest',
+  '/register',
+  '/unknown',
+  '//example.org',
+])(
+  'registration Google link respects the validated return target %s',
+  async (target) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+    const valid = target.startsWith('/trips');
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const query = '?' + new URLSearchParams({ returnTo: target });
+    history.replaceState(null, '', valid ? target : '/register' + query);
+    await act(async () => root.render(<PortalRoot />));
+    if (valid)
+      await act(async () =>
+        host.querySelector<HTMLAnchorElement>('.auth__switch a')!.click(),
+      );
+    const link = host.querySelector<HTMLAnchorElement>('main .sso__google')!;
+    expect(link.textContent).toContain('Sign up with Google');
+    expect(link.getAttribute('href')).toBe(
+      '/api/auth/sso/google/authorization' + (valid ? query : ''),
+    );
+    sessionStorage.setItem(ssoReturnKey, '/inbox');
+    link.addEventListener('click', (event) => event.preventDefault());
+    link.click();
+    expect(sessionStorage.getItem(ssoReturnKey)).toBe(valid ? target : null);
+    send
+      .mockResolvedValueOnce(googleReply())
+      .mockResolvedValueOnce(Response.json(standard));
+    await act(async () => navigate('/sign-in/complete?code=c&state=s'));
+    expect(browserHref()).toBe(valid ? target : '/account');
+    expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+  },
+);
+test('a delayed return and storage refresh keep the hosted attempt read-only and retain focus', async () => {
+  vi.stubEnv('VITE_PREMIUM_SANDBOX_ORIGIN', 'https://checkout.example.invalid');
+  vi.stubGlobal('navigator', { onLine: true, locks: { request: vi.fn() } });
+  const key = 'roomscanner:premium:a';
+  localStorage.setItem(key, 'original');
+  const slow = pendingResponse();
+  send
+    .mockResolvedValueOnce(Response.json(standard))
+    .mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce(Response.json(member));
+  await openMembership();
+  const recover = [...host.querySelectorAll('button')].find(
+    (b) => b.textContent === 'Recover original checkout',
+  )!;
+  recover.focus();
+  expect(document.activeElement).toBe(recover);
+  await act(async () => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(localStorage.getItem(key)).toBe('original');
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+  });
+  await act(async () => slow.resolve(Response.json(standard)));
+  expect(host.textContent).toContain('Premium valid until');
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(
+    send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+  ).toEqual(Array(3).fill(['/api/memberships/me', 'GET']));
+  expect(document.activeElement).toBe(
+    host.querySelector('.premium-membership__status'),
+  );
+});
