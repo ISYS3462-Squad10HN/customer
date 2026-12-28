@@ -577,6 +577,49 @@ class DeploymentTest(unittest.TestCase):
         self.assertNotIn("unchanged", active["previous"])
 
 
+class FixtureGateTest(unittest.TestCase):
+    def test_fixture_gate_waits_for_recovery_after_a_transient_success(self):
+        elapsed = 0
+        attempts = []
+
+        def probe(timeout):
+            attempts.append(elapsed)
+            if elapsed < 4 or 17 <= elapsed < 45:
+                raise OSError("HTTP 503")
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with (patch.object(deploy, "verify_testing_fixture_once", side_effect=probe),
+              patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(deploy.time, "sleep", side_effect=sleep)):
+            deploy.verify_testing_fixture()
+        self.assertEqual(attempts[:4], [0, 2, 4, 19])
+        self.assertEqual(attempts[-2:], [45, 60])
+
+    def test_fixture_gate_rejects_permanent_failure_or_a_late_single_success(self):
+        for first_success in (None, 86):
+            with self.subTest(first_success=first_success):
+                elapsed = 0
+
+                def probe(timeout):
+                    self.assertLessEqual(timeout, 90 - elapsed)
+                    if first_success is None or elapsed < first_success:
+                        raise OSError("HTTP 503")
+
+                def sleep(seconds):
+                    nonlocal elapsed
+                    elapsed += seconds
+
+                with (patch.object(deploy, "verify_testing_fixture_once", side_effect=probe),
+                      patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+                      patch.object(deploy.time, "sleep", side_effect=sleep),
+                      self.assertRaisesRegex(RuntimeError, "did not stabilize")):
+                    deploy.verify_testing_fixture()
+                self.assertEqual(elapsed, 90)
+
+
 class RetentionTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
