@@ -285,11 +285,49 @@ export function signInHref(href: string) {
   return '/sign-in?' + new URLSearchParams({ returnTo: href });
 }
 
-export function afterSignIn(href: string, session: PortalSession) {
+/**
+ * The page to show for an address. A signed-out visitor to a protected page gets the sign-in form,
+ * which returns to that page.
+ */
+export function openHref(href: string, session: PortalSession) {
+  const url = readPortalUrl(href);
+  const route = url && matchPortalRoute(url.pathname);
+  return route && routeAccess(route, session) === 'signed-out'
+    ? signInHref(href)
+    : href;
+}
+
+function requestedPage(href: string) {
   const requested = readPortalUrl(
     readPortalUrl(href)?.searchParams.get('returnTo') ?? null,
   );
-  const route = requested && matchPortalRoute(requested.pathname);
+  return {
+    requested,
+    route: requested && matchPortalRoute(requested.pathname),
+  };
+}
+
+/** Carry only a recognised protected destination between the two account forms. */
+export function authSwitchHref(path: '/sign-in' | '/register', href: string) {
+  const { requested, route } = requestedPage(href);
+  if (!requested || !route || route.access === 'public') return path;
+  return (
+    path +
+    '?' +
+    new URLSearchParams({
+      returnTo: requested.pathname + requested.search + requested.hash,
+    })
+  );
+}
+
+/** The title of the protected page that a sign-in address returns to. */
+export function signInDestination(href: string) {
+  const { route } = requestedPage(href);
+  return route && route.access !== 'public' ? route.title : undefined;
+}
+
+export function afterSignIn(href: string, session: PortalSession) {
+  const { requested, route } = requestedPage(href);
   const access = route && routeAccess(route, session);
   if (
     requested &&

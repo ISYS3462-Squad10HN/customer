@@ -74,7 +74,11 @@ export function createSessionStore(
     | undefined;
   let count = 0;
   let generation = 0;
-  let session = signedOut;
+  // A returning customer is only unchecked until sessionKeeper asks Identity. Starting signed out
+  // would send them to the sign-in form first.
+  let session: PortalSession = hint.exists()
+    ? { status: 'checking' }
+    : signedOut;
   const listeners = new Set<() => void>();
   const set = (next: PortalSession) => {
     session = next;

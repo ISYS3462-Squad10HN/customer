@@ -55,8 +55,9 @@ class PmsReplies {
 
   private void quote(ConsumerRecord<String, byte[]> message) {
     var reply = read(message, PmsExchange.QUOTE.responseType);
-    if (isOk(reply)) outcomes.quoted(reply.correlationId(), payload(reply, Quote.class));
-    else outcomes.quoteRefused(reply.correlationId(), refusal(reply.error()));
+    if (isOk(reply))
+      outcomes.quoted(reply.correlationId(), message.key(), payload(reply, Quote.class));
+    else outcomes.quoteRefused(reply.correlationId(), message.key(), refusal(reply.error()));
   }
 
   private void create(ConsumerRecord<String, byte[]> message) {
@@ -91,8 +92,9 @@ class PmsReplies {
   }
 
   private static boolean isOk(Envelope reply) {
-    if ("OK".equals(reply.status())) return true;
-    if ("ERROR".equals(reply.status())) return false;
+    if ("OK".equals(reply.status()) && reply.error() == null) return true;
+    if ("ERROR".equals(reply.status()) && reply.payload() != null && reply.payload().isNull())
+      return false;
     throw unusable();
   }
 

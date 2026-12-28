@@ -1,6 +1,6 @@
 # Premium and regional events rehearsal (#118)
 
-**Presenter** Khôi · **Local rehearsal** 13 December 2026 · **Live run** pending
+**Presenter** Khôi · **Latest local checks** 28 December 2026 ICT · **Live run** pending
 
 ## Opening
 
@@ -22,11 +22,43 @@ The local examples share **Seoul Spring Festival**, 12–18 April 2027 in Asia/S
 | 4. Exchange (#109, CP-EVENT-M02, U01–U02) | Match the CP request to the actual PP reply by correlation and event. Show up to two ranked available providers. | Redacted timestamps, topic and correlation for both sides, plus PP confirmation. A local reply object is insufficient. |
 | 5. Deliver (#111, CP-EVENT-M03, U02) | Leave the inbox open. Show one new suggestion without refreshing. Follow its search link and reload in the same city. | Screen recording with event, provider details, market and result. Check the second account receives nothing. |
 | 6. Withdraw eligibility (#105, #109) | Remove the favourite before a delayed reply. Repeat with expired membership. Simulate a temporary entitlement outage separately. | No message after removal or expiry. An outage keeps the reply pending. Recovery rechecks eligibility and delivers at most once. |
-| 7. Timing bonus (#114, CP-EVENT-U03) | Compare a favourite saved early with one saved inside the window. Change the event schedule before the original job fires. | Planned time, event time zone and version, actual dispatch and suppression of the old plan. Record separately from the main flow. |
+| 7. Ultimo timing (#114, CP-EVENT-U03) | Compare a favourite saved early with one saved inside the window and one during the event. Change the schedule before the original job fires. | Planned time, event time zone and version, actual dispatch and suppression of the old plan. Record separately from the main flow. |
 
 Use the [CP–PP decisions](../docs/design/CP-PP-Integration-Decisions.md) and confirm the release contract with both owners. The [request and reply channels](../docs/api/README.md) are `rs.cp.pp.event-suggestion.request` and `rs.pp.cp.event-suggestion.reply`. CP checks membership again on delivery because a valid purchase at the time of saving may have expired. The #114 policy subtracts two calendar months and one day from the local start date. For the April example the cutoff is 11 February 2027 at midnight in Seoul, or 10 February at 15:00 UTC. Show this policy separately from live scheduling.
 
-## What I verified locally
+## Repeat the 28 December checks
+
+Use Node 26 and a clean local web configuration. From the repository root, run
+`npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4318 --strictPort`.
+In a second terminal run `node verification/118-engagement.cjs` with Playwright
+available to Node. Set `NODE_PATH` to the external node_modules folder if needed.
+Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a compatible local browser or use
+Playwright's Chromium. Stop Vite after the replay.
+
+| Local check on the changes based on `b32447b6` | Result | Limit |
+| --- | --- | --- |
+| [Browser replay](118-engagement.cjs), Edge at 390 and 1440 px | Both passed. Returning to Premium made one new membership read. A restored page showed a lookup failure and recovered with Enter. The Inbox kept two providers in order, collapsed duplicate rows, resumed with the last event ID and kept the Seoul link after an empty result. The second account saw no suggestion. | Browser lifecycle events and API responses were simulated. The second account received a scripted empty list. This checks rendering only. |
+| Web unit and integration tests | 1,247 passed in 80 files. Formatting, lint, coverage, type checking and build passed. | No card, callback or real session. |
+| Event service | 97 tests passed. The Seoul cutoff test covers one millisecond before and after midnight, exact cutoff, removed favourite, expired Premium and an ongoing event. | Domain timing with controlled instants. |
+| Notification service | 21 tests passed with disposable PostgreSQL. All nine database cases ran and coverage passed. | No external mailbox. |
+| [Event to Inbox rehearsal](event-inbox/README.md) | Three tests passed using embedded Kafka and disposable PostgreSQL, including duplicate and late replies after re-saving. | Provider replies and Premium decisions were fixtures. The handoff was in process. |
+
+## Joint acceptance record
+
+Copy one record per scenario. Use aliases for customers, payments and correlations.
+Record the signed Customer build, Provider revision, event ID and revision,
+market, entitlement start and end, expected recipient, expected result, observed
+result, timestamps with zone, redacted evidence link and independent reviewer.
+Keep the following rows pending until the owners run them.
+
+| Owner and scenario | Evidence required | Live result |
+| --- | --- | --- |
+| Khôi and Vinh, annual Premium | Confirm USD 100 for one year. A decline grants no benefit. Two devices attempting the same purchase must produce one charge. Verify activation after the signed callback, the same period after returning and reloading, and loss of access at expiry. | Pending |
+| Khôi and Provider, timing and delivery | For 12 April in Seoul compare 10 February 2027 at 14:59:59.999, 15:00:00.000 and 15:00:00.001 UTC, then an ongoing event. Use isolated time controls only. Record dispatch time, correlation, ranking, names, types, logos, prices and ratings. Match the original city after following the link. | Pending |
+| Khôi and Provider, recovery and isolation | Reconnect the recipient, replay the same reply and verify one item. Compare an empty city with an outage. Check a late reply after removal, re-save and expiry. Capture the other account's actual history and stream showing no delivery. | Pending |
+| Phong with the sending services, mail | Keep separate mailbox evidence for activation, booking confirmation and configured expiry mail. An Inbox update cannot prove mail delivery. | Pending |
+
+## Earlier local examples
 
 Each browser example uses independent in-memory data. Run `npm ci` then `npm run dev` from `apps/web` at the indicated revisions. These are separate branch checks, so switching one example’s membership does not update another example.
 

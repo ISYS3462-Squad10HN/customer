@@ -131,7 +131,15 @@ export function CompleteSignIn({
 
   const leave = () => {
     forgetReturn();
-    navigate(afterSignIn(signIn, session.getSession()), true);
+    // Identity supplies the role. PortalRoot still has to check membership for this login.
+    const login = session.getSession();
+    const target = afterSignIn(
+      signIn,
+      login.status === 'signed-in'
+        ? { ...login, membershipCheck: 'loading' }
+        : login,
+    );
+    navigate(target, true);
   };
   const finish = (signedIn: SignedInSession) => {
     session.signIn(signedIn);
@@ -395,7 +403,11 @@ const api = createSsoApi(undefined, undefined, acrossTabs);
 
 /** Opens the sign-in form in place of this page, so Google's parameters leave the address too. */
 function PasswordSignIn() {
-  useLayoutEffect(() => portalNavigate(savedSignIn(), true), []);
+  const [href] = useState(savedSignIn);
+  useLayoutEffect(() => {
+    forgetReturn();
+    portalNavigate(href, true);
+  }, [href]);
   return null;
 }
 

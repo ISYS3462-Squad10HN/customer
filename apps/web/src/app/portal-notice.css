@@ -20,23 +20,3 @@
 .portal-notice p {
   color: var(--rs-color-muted);
 }
-.portal-notice-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.25rem;
-  margin-block-start: var(--rs-space-6);
-}
-.portal-notice-actions a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  font-weight: 650;
-}
-.portal-notice-actions a:first-child {
-  color: white;
-  background: var(--rs-color-brand);
-  border-radius: var(--rs-radius-control);
-  padding-inline: 1.5rem;
-  text-decoration: none;
-}

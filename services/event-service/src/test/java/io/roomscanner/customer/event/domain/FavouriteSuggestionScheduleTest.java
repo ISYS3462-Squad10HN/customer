@@ -38,6 +38,25 @@ class FavouriteSuggestionScheduleTest {
   }
 
   @Test
+  void seoulRehearsalChecksEligibilityOnBothSidesOfMidnightAndDuringTheEvent() {
+    RegionalEvent seoul = RegionalEvent.create(EVENT, details(SEOUL, START, END, "Festival"));
+    Instant cutoff = Instant.parse("2027-02-10T15:00:00Z");
+    Instant before = cutoff.minusMillis(1);
+    Instant after = cutoff.plusMillis(1);
+    Instant ongoing = Instant.parse("2027-04-14T03:00:00Z");
+    FavouriteSuggestionSchedule scheduled = plan(seoul, before);
+
+    assertEquals(cutoff, scheduled.dueAt());
+    assertFalse(scheduled.canDispatch(seoul, before, true, true));
+    assertTrue(scheduled.canDispatch(seoul, cutoff, true, true));
+    assertFalse(scheduled.canDispatch(seoul, cutoff, false, true));
+    assertFalse(scheduled.canDispatch(seoul, cutoff, true, false));
+    assertEquals(after, plan(seoul, after).dueAt());
+    assertEquals(ongoing, plan(seoul, ongoing).dueAt());
+    assertTrue(plan(seoul, ongoing).canDispatch(seoul, ongoing, true, true));
+  }
+
+  @Test
   void cutoffAndFebruaryFifteenthFavouritesAreImmediatelyDue() {
     Instant februaryFifteenth = Instant.parse("2027-02-15T02:00:00Z");
 

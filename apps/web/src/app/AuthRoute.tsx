@@ -2,7 +2,7 @@ import { RegisterPage } from '../features/registration/RegisterPage';
 import { SignInPage } from '../features/sign-in/SignInPage';
 import { AuthLayout } from '../shared/ui/AuthLayout';
 import type { PortalPageProps } from './App';
-import { readPortalUrl } from './routes';
+import { authSwitchHref, readPortalUrl } from './routes';
 
 /**
  * Serves both /sign-in and /register. The shell renders the same component for either
@@ -13,8 +13,12 @@ export function AuthRoute({ href }: PortalPageProps) {
   return (
     <AuthLayout
       side={path === '/register' ? 'register' : 'signIn'}
-      // The sign-in form reads returnTo from this address.
-      forms={{ signIn: <SignInPage href={href} />, register: <RegisterPage /> }}
+      forms={{
+        signIn: <SignInPage href={href} />,
+        register: (
+          <RegisterPage signInHref={authSwitchHref('/sign-in', href)} />
+        ),
+      }}
     />
   );
 }

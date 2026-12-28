@@ -66,7 +66,7 @@ public class NotificationController {
       after = last == null ? store.latest(user) : store.position(user, last);
     } catch (IllegalArgumentException unknownCursor) {
       requireSameCustomer(session, user);
-      throw new ResponseStatusException(HttpStatus.GONE);
+      return ResponseEntity.status(HttpStatus.GONE).cacheControl(CacheControl.noStore()).build();
     }
     requireSameCustomer(session, user);
     var stream = new SseEmitter(60000L);
