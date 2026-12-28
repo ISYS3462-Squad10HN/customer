@@ -33,9 +33,13 @@ export type SsoRegistrationOutcome =
   | { kind: 'signed-in'; session: SignedInSession }
   | { kind: 'invalid'; errors: FieldErrors }
   | { kind: 'email-taken' | 'phone-taken' | 'account-exists' | 'expired' }
+  /** Refused before Identity saw it, or never sent, so nothing was created. */
   | { kind: 'unavailable' }
   | Limited
-  /** No usable answer, so the account may exist now. */
+  /**
+   * The account may exist now: no usable answer came back, or Identity answered 503. It can create
+   * the account and then fail to open the session, and a 503 does not say which part failed.
+   */
   | { kind: 'unknown' };
 
 export type SsoApi = {
@@ -172,7 +176,9 @@ export function createSsoApi(
           if (body.code === 'PHONE_TAKEN') return { kind: 'phone-taken' };
           return { kind: 'account-exists' };
         }
-        return { kind: 'unavailable' };
+        // Only the gateway answers 413 and 415, and it does so before Identity sees the form.
+        const refused = response.status === 413 || response.status === 415;
+        return { kind: refused ? 'unavailable' : 'unknown' };
       }).catch(() => ({ kind: 'unavailable' }) as const),
   };
 }

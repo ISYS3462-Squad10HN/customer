@@ -202,7 +202,14 @@ test.each([
   [201, {}, { kind: 'unknown' }],
   [502, undefined, { kind: 'unknown' }],
   [504, { code: 'GATEWAY_TIMEOUT' }, { kind: 'unknown' }],
-  [503, {}, { kind: 'unavailable' }],
+  // Identity may have created the account before any of these.
+  [503, { code: 'SERVICE_UNAVAILABLE' }, { kind: 'unknown' }],
+  [503, undefined, { kind: 'unknown' }],
+  [401, { code: 'UNAUTHENTICATED' }, { kind: 'unknown' }],
+  [500, undefined, { kind: 'unknown' }],
+  // The gateway refused these before Identity saw them.
+  [413, { code: 'PAYLOAD_TOO_LARGE' }, { kind: 'unavailable' }],
+  [415, { code: 'UNSUPPORTED_MEDIA_TYPE' }, { kind: 'unavailable' }],
 ])('registration %i %j', async (status, body, outcome) => {
   expect(
     await createSsoApi(reply(status, body)).register('t', profile),

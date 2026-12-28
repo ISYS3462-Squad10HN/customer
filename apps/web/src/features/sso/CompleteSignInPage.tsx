@@ -35,6 +35,7 @@ export type CompleteState =
         | 'denied'
         | 'unavailable'
         | 'unknown'
+        | 'unconfirmed'
         | 'registered';
     }
   | (Limited & { status: 'limited' })
@@ -260,14 +261,9 @@ export function CompleteSignIn({
         });
         return;
       case 'unknown':
-        // The form stays. If the account exists, sending it again leads to the 'registered' page.
-        setState({
-          ...state,
-          submitting: false,
-          errors: {},
-          message:
-            'We could not confirm whether your account was created. Try again. If it was, we will ask you to continue with Google.',
-        });
+        // The form goes away, so it cannot be sent again. A new Google sign-in finds the account, or
+        // asks for these details again if there is none.
+        setState({ status: 'unconfirmed' });
         return;
       case 'unavailable':
         setState({
@@ -347,6 +343,10 @@ export function CompleteSignIn({
         'We could not confirm your sign-in',
         'No answer came back, so your Google sign-in may or may not have finished. Each one works once. Start again.',
       ],
+      unconfirmed: [
+        'Your account may already exist',
+        'We could not confirm whether it was created. Continue with Google to check. If it exists, you will be signed in. If not, we will ask for your details again.',
+      ],
       registered: [
         'You already have an account',
         'This Google account is already registered with RoomScanner. Continue with Google to sign in.',
@@ -364,7 +364,7 @@ export function CompleteSignIn({
           href={signIn}
           divider={false}
           label={
-            state.status === 'registered'
+            state.status === 'registered' || state.status === 'unconfirmed'
               ? 'Continue with Google'
               : 'Try Google again'
           }
