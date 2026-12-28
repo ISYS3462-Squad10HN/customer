@@ -221,10 +221,13 @@ def verify_testing_fixture_once(timeout=8):
              "Testing browser route did not return the expected Tokyo Bay fixture")
 
 
+FIXTURE_CHECK_SECONDS = 90
+
+
 def verify_testing_fixture():
     # A single success can precede a stale registry refresh. Require a second
     # successful browser response after the observed 13-second recovery gap.
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + FIXTURE_CHECK_SECONDS
     previous_success = False
     while (remaining := deadline - time.monotonic()) > 0:
         try:
@@ -247,7 +250,7 @@ def verify_testing_fixture():
             previous_success = True
             delay = 15
         time.sleep(min(delay, max(0, deadline - time.monotonic())))
-    raise RuntimeError("Testing browser route did not stabilize within 90 seconds")
+    raise RuntimeError(f"Testing browser route did not stabilize within {FIXTURE_CHECK_SECONDS} seconds")
 
 
 def accepted_image(actual, expected):
