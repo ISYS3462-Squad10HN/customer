@@ -21,6 +21,8 @@ management:
       probes:
         enabled: true
 eureka:
+  instance:
+    hostname: localhost # Matches the default peer URL, so the server skips itself.
   client:
     register-with-eureka: false
     fetch-registry: false
