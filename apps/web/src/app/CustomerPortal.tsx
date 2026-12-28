@@ -139,6 +139,39 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
 function MembershipPage() {
   const login = useContext(LoginContext);
   const membership = login?.membership;
+  const refresh = membership?.refresh;
+  useEffect(() => {
+    if (!refresh) return;
+    // A checkout on another device produces no local storage event. Re-read
+    // Commerce on return without submitting or recovering a payment.
+    let hidden = document.visibilityState === 'hidden';
+    let cached = false;
+    function leaving(event: PageTransitionEvent) {
+      cached = event.persisted;
+    }
+    function visibilityChanged() {
+      if (document.visibilityState === 'hidden') {
+        hidden = true;
+      } else if (hidden && !cached) {
+        hidden = false;
+        refresh?.();
+      }
+    }
+    function restored(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      cached = false;
+      hidden = true;
+      visibilityChanged();
+    }
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('pagehide', leaving);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      window.removeEventListener('pagehide', leaving);
+      window.removeEventListener('pageshow', restored);
+    };
+  }, [refresh]);
   if (!membership) return <p role="status">Membership is unavailable.</p>;
   const origin = import.meta.env.VITE_PREMIUM_SANDBOX_ORIGIN;
   if (

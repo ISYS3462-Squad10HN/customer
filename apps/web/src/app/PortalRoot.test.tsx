@@ -52,6 +52,58 @@ function returningTo(href: string) {
   history.replaceState(null, '', href);
 }
 
+test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
+  'registration round trip retains the protected destination %s',
+  async (target) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    history.replaceState(null, '', target);
+    await act(async () => root.render(<PortalRoot />));
+    const query = '?' + new URLSearchParams({ returnTo: target });
+    const switchForm = () =>
+      host.querySelector<HTMLAnchorElement>('.auth__switch a')!;
+    expect(switchForm().getAttribute('href')).toBe('/register' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/register' + query);
+    expect(switchForm().getAttribute('href')).toBe('/sign-in' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/sign-in' + query);
+    expect(host.querySelector('.auth__lead strong')?.textContent).toBe(
+      target === '/account' ? 'Account' : 'My trips',
+    );
+    await signIn();
+    expect(browserHref()).toBe(target);
+  },
+);
+
+for (const [from, to] of [
+  ['/sign-in', '/register'],
+  ['/register', '/sign-in'],
+]) {
+  test.each([
+    undefined,
+    '',
+    'https://example.org',
+    '//example.org',
+    '/unknown',
+    '/register',
+    '/sign-in',
+  ])(`switching from ${from} to ${to} drops returnTo=%s`, async (target) => {
+    const query =
+      target === undefined
+        ? ''
+        : '?' + new URLSearchParams({ returnTo: target });
+    history.replaceState(null, '', from + query);
+    await act(async () => root.render(<PortalRoot />));
+    expect(host.querySelector('.auth__switch a')?.getAttribute('href')).toBe(
+      to,
+    );
+  });
+}
+
 async function signInFrom(href: string) {
   history.replaceState(null, '', href);
   await act(async () => root.render(<PortalRoot />));
@@ -298,6 +350,48 @@ async function openMembership() {
   portalSession.signIn(customer('a'));
   await act(async () => root.render(<PortalRoot />));
 }
+
+test('CP-SUB-S01: returning to the Premium tab reads Commerce without starting another payment', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  try {
+    send.mockResolvedValueOnce(Response.json(standard));
+    await openMembership();
+    visibility.mockReturnValue('hidden');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockResolvedValueOnce(Response.json(member));
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(host.textContent).toContain('Premium valid until');
+    expect(
+      send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+    ).toEqual([
+      ['/api/memberships/me', 'GET'],
+      ['/api/memberships/me', 'GET'],
+    ]);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test('CP-SUB-S02: a restored Premium page cannot rely on an old entitlement during an outage', async () => {
+  send.mockResolvedValueOnce(Response.json(member));
+  await openMembership();
+  await act(async () => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(host.textContent).toContain('couldn’t load your membership');
+  expect(host.textContent).not.toContain('Premium valid until');
+  send.mockResolvedValueOnce(Response.json(standard));
+  await press('Check membership status');
+  expect(host.textContent).toContain('Standard membership');
+});
 
 test('CP-SUB-S01: reads the authenticated membership without exposing a mock payment', async () => {
   send.mockResolvedValueOnce(Response.json(standard));

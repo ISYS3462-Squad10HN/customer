@@ -294,8 +294,7 @@ def atomic_json(path, value):
 
 
 def guard_compose(config, directory):
-    allowed_ports = {"nginx": {("3000", 8080)}, "api-gateway": {("8080", 8080)},
-                     "service-registry": {("8761", 8761)}}
+    allowed_ports = {"nginx": {("3000", 8080)}, "service-registry": {("8761", 8761)}}
     binds = {
         "kafka-tls": {("data", "/bootstrap", True), (".kafka-tls", "/tls", False)},
         "kafka-init": {("data", "/bootstrap", True), (".kafka-tls/ca", "/tls", True)},
@@ -355,6 +354,9 @@ def guard_ingress(config, directory):
          and set(nginx.get("networks") or ()) == {"edge"}, "incomplete ingress configuration: nginx")
     need(not web.get("ports") and set(web.get("networks") or ()) == {"edge"},
          "web must be reachable only through the ingress")
+    gateway = config["services"]["api-gateway"]
+    need(not gateway.get("ports") and set(gateway.get("networks") or ()) == {"app", "edge"},
+         "gateway must stay on the private app and edge networks")
 
 
 class Stack:
@@ -416,8 +418,12 @@ class Stack:
         need(published == {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3000"}]}
              and mounts == [("bind", str(self.directory / INGRESS_CONFIG), INGRESS_TARGET, False)],
              "running ingress differs from the reviewed one")
-        need(not web["HostConfig"].get("PortBindings") and not any(web["NetworkSettings"]["Ports"].values()),
-             "running web bypasses the ingress")
+        gateway = self.inspect("api-gateway")
+        need(set(gateway["NetworkSettings"]["Networks"]) == {f"{PROJECT}_app", f"{PROJECT}_edge"},
+             "running gateway has unexpected networks")
+        for unit, data in (("web", web), ("gateway", gateway)):
+            need(not data["HostConfig"].get("PortBindings") and not any(data["NetworkSettings"]["Ports"].values()),
+                 f"running {unit} bypasses the ingress")
 
     def address(self, unit):
         network = self.inspect(unit)["NetworkSettings"]["Networks"][f"{PROJECT}_app"]
@@ -437,7 +443,7 @@ class Stack:
                     need(data["Image"] == image and st["Running"] and not st["OOMKilled"] and
                          data["RestartCount"] == 0, f"unexpected runtime state: {unit}")
                 for unit, port in PORTS.items():
-                    if unit in ("web", "api-gateway", "service-registry"):
+                    if unit in ("web", "service-registry"):
                         continue
                     address = self.address(unit)
                     with OPEN.open(f"http://{address}:{port}/actuator/health/readiness",
@@ -448,8 +454,6 @@ class Stack:
                     need(response.read() == b"ok\n", "web health failed")
                 with get("http://127.0.0.1:3000/") as response:
                     need(b"RoomScanner" in response.read(128 * 1024), "not the RoomScanner frontend")
-                with get("http://127.0.0.1:8080/actuator/health/readiness") as response:
-                    need(json.load(response).get("status") == "UP", "gateway not ready")
                 env = config["services"]["service-registry"]["environment"]
                 user = env.get("REGISTRY_USER", "registry")
                 credential = base64.b64encode(f"{user}:{env['REGISTRY_PASSWORD']}".encode()).decode()

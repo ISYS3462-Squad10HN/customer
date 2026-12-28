@@ -341,7 +341,8 @@ class DeploymentTest(unittest.TestCase):
         config_file = self.root.resolve() / "nginx" / "testing.conf"
         config_file.parent.mkdir(exist_ok=True)
         config_file.write_text("server {}")
-        return {"services": {"web": {"networks": {"edge": None}} | web, "nginx": {
+        return {"services": {"api-gateway": {"networks": {"app": None, "edge": None}},
+                             "web": {"networks": {"edge": None}} | web, "nginx": {
             "networks": {"edge": None},
             "ports": [{"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}],
             "volumes": [{"type": "bind", "source": str(config_file),
@@ -349,6 +350,28 @@ class DeploymentTest(unittest.TestCase):
 
     def test_nginx_ingress_owns_the_public_loopback_port(self):
         deploy.guard_compose(self.ingress_config(), self.root.resolve())
+
+    def test_gateway_may_not_publish_its_readiness_port(self):
+        config = self.ingress_config()
+        config["services"]["api-gateway"]["ports"] = [
+            {"host_ip": "127.0.0.1", "target": 8080, "published": "8080"}]
+        with self.assertRaisesRegex(RuntimeError, "unexpected exposure in test service: api-gateway"):
+            deploy.guard_compose(config, self.root.resolve())
+
+    def test_gateway_readiness_uses_the_private_app_address(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.assert_data_services = Mock()
+        stack.verify_ingress = Mock()
+        stack.address = Mock(return_value="172.22.0.6")
+        response = io.BytesIO(b'{"status":"UP"}')
+        with patch.dict(deploy.PORTS, {"api-gateway": 8080}, clear=True), \
+                patch.object(deploy.OPEN, "open", side_effect=[response, RuntimeError("stop")]) as request, \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 151]), \
+                self.assertRaisesRegex(RuntimeError, "stop"):
+            stack.verify({}, {"services": {}})
+        self.assertEqual(request.call_args_list[0].args[0],
+                         "http://172.22.0.6:8080/actuator/health/readiness")
+        stack.address.assert_called_with("api-gateway")
 
     def test_web_may_not_bypass_the_ingress(self):
         config = self.ingress_config(ports=[
@@ -387,11 +410,13 @@ class DeploymentTest(unittest.TestCase):
                                 ("nginx", {"networks": {}}), ("nginx", {"networks": {"edge": None, "app": None}}),
                                 ("nginx", {"ports": [port | {"host_ip": "0.0.0.0"}]}),
                                 ("nginx", {"ports": [port | {"protocol": "udp"}]}),
-                                ("web", {"ports": [port]}), ("web", {"networks": {"app": None}})):
+                                ("web", {"ports": [port]}), ("web", {"networks": {"app": None}}),
+                                ("api-gateway", {"networks": {"edge": None}}),
+                                ("api-gateway", {"ports": [port]})):
             with self.subTest(service=service, change=change):
                 config = self.ingress_config()
                 config["services"][service].update(change)
-                with self.assertRaisesRegex(RuntimeError, "ingress"):
+                with self.assertRaisesRegex(RuntimeError, "ingress|gateway"):
                     deploy.guard_ingress(config, self.root.resolve())
 
     def running_ingress(self):
@@ -400,7 +425,9 @@ class DeploymentTest(unittest.TestCase):
             return {"State": {"Running": True, "OOMKilled": False}, "Mounts": mounts,
                     "HostConfig": {"PortBindings": {name: rows for name, rows in ports.items() if rows}},
                     "NetworkSettings": {"Ports": ports, "Networks": {f"{deploy.PROJECT}_edge": {}}}}
-        return {"web": container({"8080/tcp": None}, []), "nginx": container(
+        gateway = container({"8080/tcp": None}, [])
+        gateway["NetworkSettings"]["Networks"][f"{deploy.PROJECT}_app"] = {}
+        return {"api-gateway": gateway, "web": container({"8080/tcp": None}, []), "nginx": container(
             {"80/tcp": None, "8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3000"}]},
             [{"Type": "bind", "Source": str(self.root / "nginx/testing.conf"), "RW": False,
               "Destination": "/etc/nginx/conf.d/default.conf"}])}
@@ -427,6 +454,16 @@ class DeploymentTest(unittest.TestCase):
                 containers = self.running_ingress()
                 containers[service][part].update(change)
                 self.assert_runtime(containers, "ingress")
+
+    def test_running_gateway_must_be_private_even_with_updated_files(self):
+        binding = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8080"}]}
+        for field, update in (("HostConfig", {"PortBindings": binding}),
+                              ("NetworkSettings", {"Ports": binding}),
+                              ("NetworkSettings", {"Networks": {f"{deploy.PROJECT}_edge": {}}})):
+            with self.subTest(field=field, update=update):
+                containers = self.running_ingress()
+                containers["api-gateway"][field].update(update)
+                self.assert_runtime(containers, "gateway")
 
     def test_running_ingress_must_use_the_reviewed_read_only_file(self):
         for change in ({"RW": True}, {"Source": "/tmp/other.conf"}, {"Destination": "/etc/nginx/nginx.conf"}):
