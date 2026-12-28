@@ -306,9 +306,10 @@ class NotificationDeliveryTest {
     user.set(bob);
     assertThat(store.latest(bob)).isZero();
     assertThat(store.latest(alice)).isEqualTo(store.position(alice, id));
-    assertThatThrownBy(() -> reader.stream(id))
-        .isInstanceOf(ResponseStatusException.class)
-        .hasMessageContaining("410");
+    var gone = reader.stream(id);
+    assertThat(gone.getStatusCode().value()).isEqualTo(410);
+    assertThat(gone.getHeaders().getCacheControl()).isEqualTo("no-store");
+    assertThat(gone.getBody()).isNull();
     assertThatThrownBy(() -> reader.list(null, 51)).isInstanceOf(IllegalArgumentException.class);
     config.mailWorker(store, (u, i, k, b) -> MailResult.FAILED).send();
     assertThat(db.queryForObject("SELECT mail_state FROM notification_delivery", String.class))

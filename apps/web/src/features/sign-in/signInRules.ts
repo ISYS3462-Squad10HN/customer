@@ -1,3 +1,5 @@
+import { toDialCode } from '../registration/countries';
+
 /** Request body of createLocalSession: an email or a phone, never both. */
 export type LocalLogin =
   | { email: string; password: string }
@@ -34,7 +36,7 @@ export function readSignIn(form: FormData): LocalLogin {
   if (readSignInMethod(form) === 'phone') {
     return {
       phone: {
-        dialCode: text(form, 'phone.dialCode').trim(),
+        dialCode: toDialCode(text(form, 'phone.dialCode')),
         number: text(form, 'phone.number').replace(/\s/g, ''),
       },
       password,
@@ -55,7 +57,9 @@ export function validateSignIn(input: LocalLogin): SignInErrors {
     }
   } else {
     if (!/^\+[1-9][0-9]{0,3}$/.test(input.phone.dialCode)) {
-      errors['phone.dialCode'] = 'Enter a country code such as +84.';
+      errors['phone.dialCode'] = input.phone.dialCode
+        ? 'Enter a country code like +247: a + and 1 to 4 digits.'
+        : 'Choose or enter your phone’s country code.';
     }
     if (!/^[0-9]{1,12}$/.test(input.phone.number)) {
       errors['phone.number'] =

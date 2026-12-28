@@ -6,6 +6,7 @@ import { join, basename } from 'node:path';
 const city = 'city=Seoul&country=KR&cityCode=KR-SEL';
 const links = [
   '/',
+  '/releases',
   '/sign-in',
   '/forgot-password',
   '/search?' + city,
