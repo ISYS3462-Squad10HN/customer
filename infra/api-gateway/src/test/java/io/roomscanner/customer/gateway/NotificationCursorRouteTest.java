@@ -42,13 +42,24 @@ class NotificationCursorRouteTest {
   private static final String STALE = UUID.randomUUID().toString();
   private static final String SECRET = UUID.randomUUID().toString();
   private static final AtomicInteger SEEN = new AtomicInteger();
-  private static HttpServer upstream;
+  private static final List<HttpServer> UPSTREAMS = new java.util.ArrayList<>();
   @LocalServerPort int port;
   @MockitoBean ReactiveStringRedisTemplate revocations;
 
   @DynamicPropertySource
   static void fixture(DynamicPropertyRegistry properties) throws IOException {
-    upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    for (var service : List.of("event-service", "notification-service", "commerce-service")) {
+      var upstream = fixtureServer(service);
+      UPSTREAMS.add(upstream);
+      properties.add(
+          "spring.cloud.discovery.client.simple.instances." + service + "[0].uri",
+          () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
+    }
+    properties.add("GATEWAY_COMMERCE_SECRET", () -> SECRET);
+  }
+
+  private static HttpServer fixtureServer(String service) throws IOException {
+    var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     upstream.createContext(
         "/",
         request -> {
@@ -61,7 +72,8 @@ class NotificationCursorRouteTest {
             SEEN.incrementAndGet();
             var h = request.getRequestHeaders();
             var response = request.getResponseHeaders();
-            response.set("X-Fixture-Path", path);
+            response.set("X-Fixture-Service", service);
+            response.set("X-Fixture-Path", request.getRequestURI().toString());
             response.set("X-Fixture-Method", request.getRequestMethod());
             response.set("X-Fixture-Bearer", String.valueOf(h.containsKey("Authorization")));
             response.set(
@@ -74,26 +86,28 @@ class NotificationCursorRouteTest {
                     : h.containsKey("X-Commerce-Gateway") ? "unexpected" : "absent");
             response.set("X-Fixture-Cookie", String.valueOf(h.containsKey("Cookie")));
             response.set("X-Fixture-Role", String.valueOf(h.containsKey("X-Customer-Role")));
-            response.set("Cache-Control", "no-store");
-            int status =
-                path.equals("/notifications/stream") && STALE.equals(h.getFirst("Last-Event-ID"))
-                    ? 410
-                    : 200;
-            request.sendResponseHeaders(status, -1);
+            if (path.equals("/notifications/stream")) {
+              if (STALE.equals(h.getFirst("Last-Event-ID"))) {
+                request.sendResponseHeaders(410, -1);
+                return;
+              }
+              response.set("Content-Type", "text/event-stream");
+              request.sendResponseHeaders(200, 0);
+              request
+                  .getResponseBody()
+                  .write(":ready\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+              return;
+            }
+            request.sendResponseHeaders(200, -1);
           }
         });
     upstream.start();
-    for (var service : List.of("event-service", "notification-service", "commerce-service")) {
-      properties.add(
-          "spring.cloud.discovery.client.simple.instances." + service + "[0].uri",
-          () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
-    }
-    properties.add("GATEWAY_COMMERCE_SECRET", () -> SECRET);
+    return upstream;
   }
 
   @AfterAll
   static void stop() {
-    upstream.stop(0);
+    UPSTREAMS.forEach(server -> server.stop(0));
   }
 
   @BeforeEach
@@ -132,15 +146,20 @@ class NotificationCursorRouteTest {
     for (var operation :
         List.of(
             "GET /events",
+            "GET /events?limit=5",
             "GET /events/favorites",
             "GET /events/" + EVENT,
             "PUT /events/" + EVENT + "/favorite",
             "DELETE /events/" + EVENT + "/favorite",
             "GET /notifications",
+            "GET /notifications?limit=10",
             "GET /notifications/stream")) {
       var parts = operation.split(" ", 2);
       var result = send(parts[0], parts[1], customer(), null);
       assertThat(result.statusCode()).as(operation).isEqualTo(200);
+      assertThat(result.headers().firstValue("X-Fixture-Service"))
+          .contains(parts[1].startsWith("/events") ? "event-service" : "notification-service");
+      assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
       assertThat(result.headers().firstValue("X-Fixture-Path")).contains(parts[1]);
       assertThat(result.headers().firstValue("X-Fixture-Method")).contains(parts[0]);
       assertThat(result.headers().firstValue("X-Fixture-Bearer")).contains("true");
@@ -157,6 +176,8 @@ class NotificationCursorRouteTest {
             "DELETE /events/" + EVENT,
             "POST /events/" + EVENT + "/favorite",
             "PUT /events/favorites",
+            "PUT /events/favorites/favorite",
+            "GET /events/" + EVENT + "/favorite",
             "GET /events/internal",
             "POST /notifications",
             "GET /notifications/internal",
@@ -175,6 +196,8 @@ class NotificationCursorRouteTest {
     var result = send("GET", "/memberships/me", customer(), null);
     assertThat(result.statusCode()).isEqualTo(200);
     assertThat(result.headers().firstValue("X-Fixture-Path")).contains("/memberships/me");
+    assertThat(result.headers().firstValue("X-Fixture-Service")).contains("commerce-service");
+    assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
     assertThat(result.headers().firstValue("X-Fixture-Customer")).contains(CUSTOMER.toString());
     assertThat(result.headers().firstValue("X-Fixture-Hop")).contains("verified");
     assertThat(result.headers().firstValue("X-Fixture-Bearer")).contains("false");
@@ -217,6 +240,8 @@ class NotificationCursorRouteTest {
     assertThat(response.statusCode()).isEqualTo(410);
     assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
     assertThat(response.body()).isEmpty();
-    assertThat(send("GET", "/notifications/stream", customer(), null).statusCode()).isEqualTo(200);
+    var fresh = send("GET", "/notifications/stream", customer(), null);
+    assertThat(fresh.statusCode()).isEqualTo(200);
+    assertThat(fresh.body()).isEqualTo(":ready\n\n");
   }
 }

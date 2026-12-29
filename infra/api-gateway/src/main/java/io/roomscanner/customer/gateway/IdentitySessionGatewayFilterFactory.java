@@ -103,7 +103,10 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
       if (!CUSTOMER_ROLE.equals(session.role())
           && !(allowAdmin && "ADMIN".equals(session.role()))) {
         return reject(
-            exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "This account cannot use bookings.");
+            exchange,
+            HttpStatus.FORBIDDEN,
+            "FORBIDDEN",
+            "This operation requires a customer account.");
       }
       return isRevoked(session)
           .flatMap(

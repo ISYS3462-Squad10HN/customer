@@ -137,7 +137,8 @@ class EngagementRoutes {
                                             : isUnavailable(failure)
                                                 ? unavailable(exchange)
                                                 : Mono.error(failure)))
-                    .stripPrefix(1))
+                    .stripPrefix(1)
+                    .setResponseHeader("Cache-Control", "no-store"))
         .metadata(CONNECT_TIMEOUT_ATTR, 2000)
         .metadata(RESPONSE_TIMEOUT_ATTR, timeout)
         .uri("lb://" + service);
