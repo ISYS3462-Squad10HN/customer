@@ -175,21 +175,36 @@ public final class RegistrationPolicy {
       String passport,
       LocalDate latestToday,
       List<FieldIssue> issues) {
+    phone(dialCode, phoneNumber, issues);
+    country(country, issues);
+    LocalDate date = birthday(birthday, latestToday, issues);
+    passport(passport, issues);
+    return date;
+  }
+
+  // One rule per field, so that a profile edit checks only the fields it was sent (#102).
+
+  static void phone(String dialCode, String number, List<FieldIssue> issues) {
     if (dialCode == null || !DIAL_CODE.matcher(dialCode).matches()) {
       issues.add(new FieldIssue("phone.dialCode", "Use an international dialing code such as +84"));
     }
-    if (phoneNumber == null || !PHONE_NUMBER.matcher(phoneNumber).matches()) {
+    if (number == null || !PHONE_NUMBER.matcher(number).matches()) {
       issues.add(new FieldIssue("phone.number", "Use 1 to 12 digits after the dialing code"));
     }
+  }
+
+  static void country(String country, List<FieldIssue> issues) {
     if (country == null || !COUNTRY.matcher(country).matches() || !COUNTRIES.contains(country)) {
       issues.add(new FieldIssue("countryOfResidence", "Select a country from the list"));
     }
-    LocalDate date = birthday(birthday, latestToday, issues);
+  }
+
+  /** The passport number is optional, so null is fine. */
+  static void passport(String passport, List<FieldIssue> issues) {
     if (passport != null
         && (passport.isBlank() || passport.codePointCount(0, passport.length()) > PASSPORT_MAX)) {
       issues.add(new FieldIssue("passportNumber", "Leave empty or use up to 64 characters"));
     }
-    return date;
   }
 
   /** Problems with a new password (CP-REG-M01), for registration and password reset. */
@@ -240,7 +255,7 @@ public final class RegistrationPolicy {
     return dialCode + number;
   }
 
-  private static LocalDate birthday(String value, LocalDate latestToday, List<FieldIssue> issues) {
+  static LocalDate birthday(String value, LocalDate latestToday, List<FieldIssue> issues) {
     if (value != null && ISO_DATE.matcher(value).matches()) {
       try {
         LocalDate date = LocalDate.parse(value);

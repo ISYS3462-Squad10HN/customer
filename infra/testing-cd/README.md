@@ -62,6 +62,69 @@ the Commerce provider flag. Those require separate application acceptance.
 Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
 `testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
 
+## Testing sign-in
+
+The normal gateway needs the Identity routes from #395. Identity itself also needs
+the registration stores and the session controller. Its readiness check alone
+can pass while both routes return 404. The optional `.env.testing-identity` file
+enables them only on the Testing stack. Other deployments and the Commerce demo
+profile are unchanged.
+
+### First activation after review and merge
+
+1. Coordinate a maintenance window with the Testing operator. Check the signed
+   revision, wait for an idle controller and take the existing deployment lock.
+   Save the installed Compose files and protected environment for rollback.
+   Keep the tester access policy in place.
+2. Back up PostgreSQL. For a **fresh** install verify that the `identity`
+   database has no application tables and that `identity_a` and `identity_b`
+   do not exist. Create both databases owned by the existing `identity` role
+   and revoke PUBLIC connect on both. As that role apply the reviewed
+   `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`
+   to `identity`, then shard V1 through V6 in order to **each** new shard
+   with psql error-stop and a transaction per database. Stop on a partial or
+   existing layout and reconcile migration history with the Identity owner.
+   Never reinitialize existing data or run the demo account helper on Testing.
+3. In the protected project environment retain `IDENTITY_PASSWORD` and set
+   `ROOMSCANNER_IDENTITY_SEALING_KEY` and `ROOMSCANNER_IDENTITY_ACCESS_KEY` to
+   independent base64 values of 32 random bytes each. Preserve them on updates.
+   Install [identity.env.example](identity.env.example) as `.env.testing-identity`
+   beside the installed `compose.testing-ingress.yml`. Use the reviewed ingress
+   file and [nginx configuration](../nginx/testing.conf). Restrict file access
+   to the installer and deployment account. Never log rendered Compose values.
+4. Follow the [gateway proxy rules](../api-gateway/CONTEXT.md) and verify the
+   two actual proxy addresses before enabling traffic. Validate the existing
+   four-file stack with `docker compose config --quiet`. Apply the new configuration
+   with the signed images only. If the images already landed, reconcile the
+   affected containers with the approved image overlay during maintenance.
+   A documentation-only push does not recreate them.
+5. Run the check below, then verify an activated test account by email and
+   phone, reload, sign out and confirm a protected link requires sign-in.
+   Verify separate client allowances through the real ingress. Mail delivery
+   and SSO require their own setup. Release the lock and resume the controller.
+
+For rollback, restore the previous installed configuration and approved image
+set together. Recheck the signed checkpoint and search. Preserve the keys and
+databases for recovery. Do not delete accounts or roll back schema in place.
+
+### Session route check
+
+Run on Testing after readiness. Empty JSON must reach Identity validation.
+This check never submits a password and cannot prove a successful login.
+
+```bash
+set -eu
+reply=$(mktemp)
+trap 'rm -f "$reply"' EXIT
+status=$(curl -sS --max-time 15 -o "$reply" -w '%{http_code}' \
+  -H 'Content-Type: application/json' --data '{}' \
+  http://127.0.0.1:3000/api/auth/sessions)
+test "$status" = 400
+jq -e '.code == "VALIDATION_FAILED" and any(.details[]; .field == "password")' "$reply"
+```
+
+## Signed delivery
+
 This is the testing-only part of #208 and includes #230 main validation. Prod
 tags, manual rollout, credentials, network and tunnel are unchanged.
 

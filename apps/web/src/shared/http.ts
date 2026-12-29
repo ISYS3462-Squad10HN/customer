@@ -26,6 +26,37 @@ export async function requestApi(
   return send(path, { ...options, redirect: 'error' });
 }
 
+/** 429: the gateway refused the request before any service saw it, so it is safe to send again. */
+export type Limited = { kind: 'limited'; retryAfter?: number };
+
+export function limited(response: Response): Limited {
+  const seconds = Number(response.headers.get('Retry-After') ?? NaN);
+  return {
+    kind: 'limited',
+    ...(Number.isSafeInteger(seconds) && seconds > 0
+      ? { retryAfter: seconds }
+      : {}),
+  };
+}
+
+export function waitMessage(retryAfter?: number) {
+  if (!retryAfter) return 'Too many attempts. Wait a minute, then try again.';
+  return `Too many attempts. Try again in ${retryAfter} ${retryAfter === 1 ? 'second' : 'seconds'}.`;
+}
+
+/**
+ * True when the request may have been carried out although its answer was lost: nothing came back,
+ * a proxy lost the connection (502) or the gateway stopped waiting (504).
+ */
+export function unanswered(
+  response: Response | undefined,
+): response is undefined {
+  return !response || response.status === 502 || response.status === 504;
+}
+
+/** What asking for a new access token came to. */
+export type RefreshOutcome = 'refreshed' | 'ended' | 'unavailable' | Limited;
+
 type Credentials = {
   getAccessToken: () => string | undefined;
   getSessionKey: () => string | undefined;
@@ -34,7 +65,7 @@ export function authenticatedApi(
   store: Credentials,
   send: typeof fetch = (url, init) => fetch(url, init),
   timeoutMs = 10000,
-  refresh?: () => Promise<'refreshed' | 'ended' | 'unavailable'>,
+  refresh?: () => Promise<RefreshOutcome>,
 ): ApiRequest {
   return async (path, options) => {
     if (!isApiPath(path)) throw new TypeError('Not a same-origin API path');
@@ -90,8 +121,15 @@ export function authenticatedApi(
         refresh(),
         signal ?? AbortSignal.timeout(timeoutMs),
       );
+      if (outcome === 'ended') return new Response(null, { status: 401 });
+      if (outcome === 'unavailable') return new Response(null, { status: 503 });
       if (outcome !== 'refreshed')
-        return new Response(null, { status: outcome === 'ended' ? 401 : 503 });
+        return new Response(null, {
+          status: 429,
+          headers: outcome.retryAfter
+            ? { 'Retry-After': String(outcome.retryAfter) }
+            : {},
+        });
     }
     const next = store.getAccessToken();
     if (store.getSessionKey() !== key || !next)
