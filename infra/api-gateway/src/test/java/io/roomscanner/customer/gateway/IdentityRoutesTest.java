@@ -284,7 +284,10 @@ class IdentityRoutesTest {
     }
   }
 
-  /** Google's code, the emailed links and the refresh cookie work once, so a copy does harm. */
+  /**
+   * Google's code, the emailed links and the refresh cookie work once, and a second registration is
+   * refused because the account exists. So a copy does harm.
+   */
   @Test
   void sendsARequestWhoseAnswerIsLostToIdentityOnlyOnce() throws Exception {
     for (String behaviour : List.of("drop", "stall")) {
@@ -293,7 +296,8 @@ class IdentityRoutesTest {
               "GET sso/google/callback?code=" + behaviour + "&state=s",
               "DELETE sessions/current",
               "POST tokens/refresh",
-              "POST activations")) {
+              "POST activations",
+              "POST sso/registrations")) {
         String[] parts = operation.split(" ");
         int before = SEEN.get();
         // Leaves a kept connection behind, which is when an HTTP client is tempted to try again.
