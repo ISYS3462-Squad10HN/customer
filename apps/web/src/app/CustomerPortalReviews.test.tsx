@@ -291,7 +291,7 @@ test.each(['footer', 'booking'] as const)(
   },
 );
 
-test('background edit revalidates an already-mounted order and keeps a retained footer focused', async () => {
+test('background edit preserves footer focus and the next order focuses its heading', async () => {
   const update = fixture.service.update;
   let finish!: () => Promise<void>;
   fixture.service.update = vi.fn(
@@ -306,14 +306,22 @@ test('background edit revalidates an already-mounted order and keeps a retained 
   await click('Save changes');
   await route(`/trips/${bookingId}`);
   expect(host.textContent).toContain('Old order snapshot');
+  const heading = host.querySelector('main .trips-panel h2');
+  expect(document.activeElement).toBe(heading);
   const before = bookings.detail.mock.calls.length;
   const footer = host.querySelector<HTMLAnchorElement>('footer a')!;
   footer.focus();
   await act(async () => finish());
   expect(host.textContent).toContain('Fresh order snapshot');
   expect(bookings.detail.mock.calls.length).toBeGreaterThan(before);
+  expect(host.querySelector('main .trips-panel h2')).toBe(heading);
   expect(document.activeElement).toBe(footer);
   expect(fixture.service.update).toHaveBeenCalledOnce();
+
+  await route(`/trips/${eligibleBooking}`);
+  const nextHeading = host.querySelector('main .trips-panel h2');
+  expect(nextHeading).not.toBe(heading);
+  expect(document.activeElement).toBe(nextHeading);
 });
 
 test.each(['list', 'detail', 'recent'] as const)(

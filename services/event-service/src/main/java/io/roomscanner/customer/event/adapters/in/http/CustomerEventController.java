@@ -54,8 +54,10 @@ public final class CustomerEventController {
       @RequestParam(defaultValue = "10") String limit) {
     UUID customer = customer(request);
     int size = Integer.parseInt(limit);
-    boolean full = catalogue.canRead(customer, request.isUserInRole("ADMIN"));
+    var access = catalogue.readAccess(customer, request.isUserInRole("ADMIN"));
+    boolean unlocked = access.getAsBoolean();
     var rows = catalogue.page(customer, city, country, cityCode, cursor, size);
+    boolean full = unlocked && access.getAsBoolean();
     var items =
         rows.stream()
             .limit(size)

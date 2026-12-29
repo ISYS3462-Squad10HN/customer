@@ -5,11 +5,17 @@ import io.roomscanner.customer.commerce.application.PartnerCheckout.*;
 import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.*;
 
+/** A simulated partner, used until the PMS link is enabled. */
 @RestController
 @Profile("commerce-demo")
+@ConditionalOnProperty(
+    name = "commerce.pms.kafka.enabled",
+    havingValue = "false",
+    matchIfMissing = true)
 @RequestMapping("/demo/partner")
 public class PartnerDemoController {
   private final PartnerCheckout partner;

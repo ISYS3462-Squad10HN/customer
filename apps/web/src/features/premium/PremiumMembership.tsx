@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { useMembershipTime } from './useMembershipTime';
 import { useOnline } from '../../shared/headless/useOnline';
 import {
@@ -79,6 +79,19 @@ export function PremiumMembership({
 }: PremiumMembershipProps) {
   const observedTime = useAccountTime(account, now);
   const status = useRef<HTMLDivElement>(null);
+  const focusedAction = useRef<HTMLButtonElement | null>(null);
+  // A background refresh can remove or disable the focused checkout action.
+  useLayoutEffect(() => {
+    const button = focusedAction.current;
+    if (!button || (button.isConnected && !button.disabled)) return;
+    focusedAction.current = null;
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === button
+    ) {
+      status.current?.focus();
+    }
+  });
   function runAction(action: () => void) {
     // The initiating button may be disabled or removed by this action.
     status.current?.focus();
@@ -154,7 +167,20 @@ export function PremiumMembership({
         )}
       </div>
 
-      <div className="rs-stay-actions">
+      <div
+        className="rs-stay-actions"
+        onFocusCapture={({ target }) => {
+          if (target instanceof HTMLButtonElement)
+            focusedAction.current = target;
+        }}
+        onBlurCapture={() => {
+          const button = focusedAction.current;
+          // A window switch can blur the button without moving focus within the page.
+          if (document.activeElement === button) return;
+          if (button?.isConnected && !button.disabled)
+            focusedAction.current = null;
+        }}
+      >
         {!onStartCheckout && membership?.tier === 'Standard' && (
           <p>Checkout is currently unavailable.</p>
         )}

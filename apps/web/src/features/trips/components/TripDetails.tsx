@@ -43,7 +43,7 @@ export function TripDetails({
   onClose,
   onUnauthorized,
   renderReviewEntry,
-  focusOnMount = true,
+  reviewRevision,
   requestFocus,
 }: {
   id: string;
@@ -51,7 +51,7 @@ export function TripDetails({
   onClose: () => void;
   onUnauthorized: () => void;
   renderReviewEntry?: (booking: Booking) => ReactNode;
-  focusOnMount?: boolean;
+  reviewRevision?: number;
   requestFocus?: (target: HTMLElement) => void;
 }) {
   const load = useCallback(
@@ -64,7 +64,7 @@ export function TripDetails({
     loading,
     error,
     retry,
-  } = useBookingRead(load);
+  } = useBookingRead(load, reviewRevision);
   // A rejection is final, so a provider that has not issued an ID never will.
   const rejectedWithoutReference =
     booking?.status === 'REJECTED' &&
@@ -85,10 +85,10 @@ export function TripDetails({
   }, [booking]);
   useEffect(() => {
     const target = heading.current;
-    if (!focusOnMount || !target) return;
+    if (!target) return;
     if (requestFocus) requestFocus(target);
     else target.focus();
-  }, [focusOnMount, requestFocus]);
+  }, [requestFocus]);
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);

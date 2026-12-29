@@ -307,6 +307,19 @@ function requestedPage(href: string) {
   };
 }
 
+/** Carry only a recognised protected destination between the two account forms. */
+export function authSwitchHref(path: '/sign-in' | '/register', href: string) {
+  const { requested, route } = requestedPage(href);
+  if (!requested || !route || route.access === 'public') return path;
+  return (
+    path +
+    '?' +
+    new URLSearchParams({
+      returnTo: requested.pathname + requested.search + requested.hash,
+    })
+  );
+}
+
 /** The title of the protected page that a sign-in address returns to. */
 export function signInDestination(href: string) {
   const { route } = requestedPage(href);

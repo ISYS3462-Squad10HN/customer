@@ -119,8 +119,10 @@ export function CountryField({ errors }: { errors: FieldErrors }) {
 export function RegistrationForm({
   state,
   onSubmit,
+  signInHref,
   sso,
 }: {
+  signInHref?: string;
   state: Exclude<RegistrationState, { status: 'created' }>;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   /** Continue with Google, when the build enables it. */
@@ -228,7 +230,8 @@ export function RegistrationForm({
       </form>
       {sso}
       <AuthSwitch>
-        Already have an account? <SignInLink>Sign in</SignInLink>
+        Already have an account?{' '}
+        <SignInLink href={signInHref}>Sign in</SignInLink>
       </AuthSwitch>
     </section>
   );
@@ -268,8 +271,10 @@ export function RegistrationCreated({
 
 export function RegistrationView({
   flow,
+  signInHref,
   sso,
 }: {
+  signInHref?: string;
   flow: RegistrationFlow;
   sso?: ReactNode;
 }) {
@@ -291,20 +296,24 @@ export function RegistrationView({
         void flow.submit(readRegistration(new FormData(event.currentTarget)));
       }}
       sso={sso}
+      signInHref={signInHref}
     />
   );
 }
 
 const api = createRegistrationApi();
 
-export function RegisterPage() {
+export function RegisterPage({
+  signInHref = '/sign-in',
+}: { signInHref?: string } = {}) {
   const [flow] = useState(() => createRegistrationFlow(api));
   return (
     <RegistrationView
       flow={flow}
+      signInHref={signInHref}
       sso={
         googleSignInEnabled() ? (
-          <GoogleSignIn href="/register" label="Sign up with Google" />
+          <GoogleSignIn href={signInHref} label="Sign up with Google" />
         ) : undefined
       }
     />

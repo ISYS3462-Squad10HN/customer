@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.Ids;
@@ -19,8 +22,14 @@ import java.time.*;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class PaymentFlowTest extends CommerceDatabaseTest {
   final UUID customer = Ids.next();
@@ -785,6 +794,229 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .containsEntry("status", "REFUND_FAILED")
         .containsEntry("refundedAmountMinor", 0L);
     verify(port, times(1)).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+  }
+
+  @Test
+  void aRefundMissingForADayIsFlaggedOnceAndCanStillComplete() {
+    var refund = pendingRefundAfterATimeout();
+    var day = now.plus(Duration.ofHours(24));
+
+    settlementAt(day.minusSeconds(1)).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNull();
+    settlementAt(day).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+
+    // A new instance stands in for a restart: the first flag stays and nothing is sent again.
+    var restarted = settlementAt(day.plusSeconds(60));
+    restarted.resume();
+    restarted.reconcileRefunds();
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+
+    when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
+    restarted.reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+    verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+  }
+
+  @Test
+  void aRefundFoundOnTheDeadlineIsNotFlagged() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+    assertThat(flaggedAt(refund)).isNull();
+  }
+
+  @Test
+  void aRefundLeftByAnOlderVersionIsAgedFromItsNextCheck() {
+    var refund = pendingRefundAfterATimeout();
+    jdbc.update("update commerce_settlement set pending_since=null where action_id=?", refund);
+    settlement.reconcileRefunds();
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNotNull();
+  }
+
+  @Test
+  void restartBackfillsALegacyRefundBeforeReconciliationAndKeepsThatTime() {
+    var refund = pendingRefundAfterATimeout();
+    jdbc.update("update commerce_settlement set pending_since=null where action_id=?", refund);
+    migrate(jdbc.getDataSource(), "V16__refund_follow_up.sql");
+    String query = "select pending_since from commerce_settlement where action_id=?";
+    var start = jdbc.queryForObject(query, Timestamp.class, refund);
+    assertThat(start).isNotNull();
+    var threshold = start.toInstant().plus(Duration.ofHours(24));
+    settlementAt(threshold.minusSeconds(1)).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNull();
+    migrate(jdbc.getDataSource(), "V16__refund_follow_up.sql");
+    settlementAt(threshold).reconcileRefunds();
+    assertThat(jdbc.queryForObject(query, Timestamp.class, refund)).isEqualTo(start);
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(threshold));
+    verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+  }
+
+  @Test
+  void anUnexpectedLookupErrorDoesNotStopTheFlag() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.lookupRefund(refund, "pi")).thenThrow(new UnsupportedOperationException("broken"));
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isNotNull();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+  }
+
+  @Test
+  void overdueFlagAndProcessorFailuresLogOnlyActionAndSafeCategory() {
+    var refund = pendingRefundAfterATimeout();
+    String syntheticSensitiveValue = "private_synthetic_token_and_payment_payload";
+    when(port.lookupRefund(refund, "pi"))
+        .thenThrow(
+            new IllegalStateException(
+                syntheticSensitiveValue,
+                new IllegalArgumentException("nested_synthetic_customer_payload")));
+    var logger = (Logger) LoggerFactory.getLogger(SettlementService.class);
+    var capture = new ListAppender<ILoggingEvent>();
+    capture.start();
+    logger.addAppender(capture);
+    try {
+      var day = now.plus(Duration.ofHours(24));
+      settlementAt(day).reconcileRefunds();
+      settlementAt(day.plusSeconds(60)).reconcileRefunds();
+      assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+      assertThat(capture.list)
+          .filteredOn(event -> event.getFormattedMessage().contains("Refund needs a manual check"))
+          .hasSize(1);
+      assertThat(capture.list)
+          .filteredOn(event -> event.getFormattedMessage().contains("Refund verification pending"))
+          .hasSize(2)
+          .allSatisfy(
+              event -> {
+                assertThat(event.getFormattedMessage())
+                    .contains(refund.toString(), "PROCESSOR_LOOKUP_UNAVAILABLE")
+                    .doesNotContain(syntheticSensitiveValue, "nested_synthetic_customer_payload");
+                assertThat(event.getThrowableProxy()).isNull();
+              });
+      assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+      verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+    } finally {
+      logger.detachAppender(capture);
+      capture.stop();
+    }
+  }
+
+  @Test
+  void batchDatabaseFailureDoesNotReachTheSchedulerWithRawDiagnostics() {
+    var unavailable =
+        new JdbcTemplate() {
+          @Override
+          public java.util.List<Map<String, Object>> queryForList(String sql, Object... arguments) {
+            throw new DataAccessResourceFailureException("synthetic_private_database_payload");
+          }
+        };
+    var logger = (Logger) LoggerFactory.getLogger(SettlementService.class);
+    var capture = new ListAppender<ILoggingEvent>();
+    capture.start();
+    logger.addAppender(capture);
+    try {
+      new SettlementService(unavailable, tx, port, outbox, clock).reconcileRefunds();
+      assertThat(capture.list)
+          .singleElement()
+          .satisfies(
+              event -> {
+                assertThat(event.getFormattedMessage())
+                    .isEqualTo("Refund reconciliation deferred: DATA_ACCESS_UNAVAILABLE");
+                assertThat(event.getThrowableProxy()).isNull();
+              });
+    } finally {
+      logger.detachAppender(capture);
+      capture.stop();
+    }
+    verify(port, never()).settle(any(), anyString(), anyString(), anyString(), anyLong());
+  }
+
+  @Test
+  void manualQueueReadRacingVerifiedReconciliationDoesNotPermitAnotherRefund() throws Exception {
+    var refund = pendingRefundAfterATimeout();
+    var day = now.plus(Duration.ofHours(24));
+    settlementAt(day).reconcileRefunds();
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+    var lookupStarted = new CountDownLatch(1);
+    var finishLookup = new CountDownLatch(1);
+    var failure = new AtomicReference<Throwable>();
+    when(port.lookupRefund(refund, "pi"))
+        .thenAnswer(
+            call -> {
+              lookupStarted.countDown();
+              if (!finishLookup.await(10, TimeUnit.SECONDS))
+                throw new IllegalStateException("test timed out");
+              return Optional.of(success("re"));
+            });
+    var reader = settlementAt(day.plusSeconds(60));
+    var worker =
+        Thread.ofPlatform()
+            .start(
+                () -> {
+                  try {
+                    reader.reconcileRefunds();
+                  } catch (Throwable error) {
+                    failure.set(error);
+                  }
+                });
+    try {
+      assertThat(lookupStarted.await(10, TimeUnit.SECONDS)).isTrue();
+      // A human's authorized read-only queue snapshot can be stale while reconciliation runs.
+      assertThat(
+              jdbc.queryForList(
+                  "select action_id from commerce_settlement where operation='REFUND' and status='PENDING' and flagged_at is not null",
+                  UUID.class))
+          .containsExactly(refund);
+      // Model a separately verified final result for the same action, not a new refund request.
+      settlement.resolve(refund, "REFUND", success("re"));
+    } finally {
+      finishLookup.countDown();
+      worker.join(15000);
+    }
+    assertThat(worker.isAlive()).isFalse();
+    assertThat(failure.get()).isNull();
+    reader.resume();
+    assertThat(
+            jdbc.queryForList(
+                "select action_id from commerce_settlement where operation='REFUND' and status='PENDING' and flagged_at is not null",
+                UUID.class))
+        .isEmpty();
+    assertThat(
+            jdbc.queryForObject(
+                "select revision from commerce_settlement where action_id=? and operation='REFUND'",
+                Long.class,
+                refund))
+        .isEqualTo(2L); // Initial pending report and exactly one final report.
+    assertThat(payments.read(customer, payment))
+        .containsEntry("status", "REFUNDED")
+        .containsEntry("refundedAmountMinor", 11475L);
+    assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
+    verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+  }
+
+  @Test
+  void unresolvedLookupFromAnotherProcessorAccountNeverCompletesOrResends() {
+    var refund = pendingRefundAfterATimeout();
+    when(port.account()).thenReturn("another-platform");
+    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    settlement.resume();
+    verify(port, never()).lookupRefund(refund, "pi");
+    verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
+    assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
+  }
+
+  private SettlementService settlementAt(Instant time) {
+    return new SettlementService(jdbc, tx, port, outbox, Clock.fixed(time, ZoneOffset.UTC));
+  }
+
+  private Timestamp flaggedAt(UUID refund) {
+    return jdbc.queryForObject(
+        "select flagged_at from commerce_settlement where action_id=? and operation='REFUND'",
+        Timestamp.class,
+        refund);
   }
 
   @Test
