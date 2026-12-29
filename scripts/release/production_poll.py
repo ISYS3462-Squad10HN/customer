@@ -354,22 +354,12 @@ def alert(state, address, messages, healthy):
     return True
 
 
-def require_automatic_authorization():
-    # No file, variable or release can switch this on. Remove it in a reviewed change once ADR-004 is accepted.
-    raise Refused("automatic delivery is not authorized: ADR-004 proposed, not accepted by the team")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--ssh-config", type=Path, required=True)
     parser.add_argument("--only", choices=ORDER, help="deploy this service and leave the others, for a rehearsal")
     args = parser.parse_args()
-    try:
-        require_automatic_authorization()
-    except Refused as error:
-        print(str(error), file=sys.stderr)
-        return 1
     os.umask(0o077)
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     token = (credentials / "github-read-token").read_text().strip()

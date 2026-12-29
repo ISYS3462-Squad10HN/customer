@@ -24,9 +24,7 @@ env:
 jobs:
   describe:
     name: Show exactly what is up for approval
-    # Remove "false" in the reviewed change that puts ADR-004 into force. Until then nothing asks for approval.
     if: >-
-      false &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.event == 'release' &&
