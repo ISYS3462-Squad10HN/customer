@@ -86,6 +86,8 @@ services:
       COMMERCE_PMS_KAFKA_ENABLED: ${COMMERCE_PMS_KAFKA_ENABLED:-false}
       COMMERCE_PMS_RETURN_ORIGIN: ${COMMERCE_PMS_RETURN_ORIGIN:-}
       COMMERCE_PMS_PAYPAL_HOST: ${COMMERCE_PMS_PAYPAL_HOST:-www.sandbox.paypal.com}
+      # Off: notices go to the local relay. On: the Notification Service must be ready first.
+      COMMERCE_NOTICES_ENABLED: ${COMMERCE_NOTICES_ENABLED:-false}
     depends_on:
       discovery-service:
         condition: service_started

@@ -113,12 +113,13 @@ class PmsKafkaConfigurationTest {
   }
 
   @Test
-  void bothPartnerLinksCanBeOnTogether() {
+  void everyKafkaLinkCanBeOnTogether() {
     enabled()
-        .withUserConfiguration(ProviderKafkaConfiguration.class)
+        .withUserConfiguration(ProviderKafkaConfiguration.class, CustomerNoticeConfiguration.class)
         .withBean(RoomListing.class, () -> mock(RoomListing.class))
         .withBean(OwnerDecisionService.class, () -> mock(OwnerDecisionService.class))
         .withPropertyValues(
+            "commerce.notices.enabled=true",
             "commerce.provider.kafka.enabled=true",
             "commerce.provider.kafka.quote-reply-group=roomscanner.cp.commerce.check")
         .run(context -> assertThat(context).hasNotFailed());

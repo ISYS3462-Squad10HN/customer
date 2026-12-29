@@ -422,6 +422,7 @@ public class SettlementService {
                     success ? "REFUNDED" : "REFUND_FAILED",
                     success ? Timestamp.from(clock.instant()) : null,
                     id);
+                if (success) notifyCustomer("REFUND_COMPLETED", booking);
               }
               publish(id, booking, "REFUND");
               return id;
@@ -449,8 +450,11 @@ public class SettlementService {
   }
 
   void notifyConfirmation(UUID booking) {
-    outbox.enqueue(
-        "BOOKING_CONFIRMED", booking, booking.toString(), "{\"bookingId\":\"" + booking + "\"}");
+    notifyCustomer("BOOKING_CONFIRMED", booking);
+  }
+
+  private void notifyCustomer(String kind, UUID booking) {
+    outbox.enqueue(kind, booking, booking.toString(), "{\"bookingId\":\"" + booking + "\"}");
   }
 
   private void publish(UUID payment, UUID booking, String action) {

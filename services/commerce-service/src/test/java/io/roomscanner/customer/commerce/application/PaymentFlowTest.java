@@ -390,6 +390,9 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .containsEntry("refundedAmountMinor", 11475L);
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     verify(port).settle(refund, "REVERSAL", "tr", "USD", 11475);
+    verify(outbox)
+        .enqueue(
+            "REFUND_COMPLETED", booking, booking.toString(), "{\"bookingId\":\"" + booking + "\"}");
     verify(outbox, atLeastOnce())
         .enqueue(eq("PAYMENT_SETTLEMENT"), eq(booking), anyString(), contains("FAILED"));
   }
@@ -701,6 +704,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .containsEntry("status", "REFUND_FAILED")
         .containsEntry("refundedAmountMinor", 0L);
     verify(port).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+    verify(outbox, never()).enqueue(eq("REFUND_COMPLETED"), any(), anyString(), anyString());
   }
 
   @Test

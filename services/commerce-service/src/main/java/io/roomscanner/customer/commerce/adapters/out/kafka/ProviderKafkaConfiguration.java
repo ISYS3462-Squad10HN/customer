@@ -32,6 +32,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ContainerProperties.AckMode;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.support.LoggingProducerListener;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionSystemException;
@@ -58,6 +59,10 @@ class ProviderKafkaConfiguration {
           new DefaultKafkaProducerFactory<>(
               config, new StringSerializer(), new ByteArraySerializer());
       template = new KafkaTemplate<>(factory);
+      // The default failure log prints the message key, which can be a customer ID.
+      var failures = new LoggingProducerListener<String, byte[]>();
+      failures.setIncludeContents(false);
+      template.setProducerListener(failures);
     }
 
     @Override
