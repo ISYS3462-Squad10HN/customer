@@ -29,6 +29,7 @@ class FixtureBookingScenario {
   final List<ConsumerRecord<String, byte[]>> history = new ArrayList<>();
   FixtureBookings bookings = new FixtureBookings();
   Instant now = START;
+  LocalDate departure = DEPARTURE;
 
   /** A hotel and one of its rooms as the room list shows them. */
   record Choice(String providerId, String roomId, int price) {}
@@ -52,7 +53,7 @@ class FixtureBookingScenario {
         "originSquadId":"SQUAD-10","orderId":"%s","providerId":"%s","roomId":"%s",
         "checkInDate":"%s","checkOutDate":"%s","roomQuantity":1,"adults":2,"children":0,
         "membershipTier":%s"""
-        .formatted(order, choice.providerId(), choice.roomId(), ARRIVAL, DEPARTURE, tier);
+        .formatted(order, choice.providerId(), choice.roomId(), ARRIVAL, departure, tier);
   }
 
   String stay(Choice choice) {

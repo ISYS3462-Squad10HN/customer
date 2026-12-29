@@ -29,9 +29,16 @@ These cases need `FIXTURE_BOOKINGS=true` and Commerce's own Provider Portal link
 | Kiri Guesthouse | Nuri Guesthouse | The price arrives after 10 seconds, too late, so no booking can start. |
 | Sora Inn | Boram Inn | The replies to the booking and to a cancellation get lost. Commerce recovers from the status and the outcome. |
 | Kumo House | Dalsoop House | Every message arrives twice. The booking and the payment must still happen once. |
-| Mori Retreat | Sori Retreat | The hotel confirms and then cancels, but the cancellation arrives first and the confirmation second. The payment is refunded and never released. |
-| Aoi Residence | Bom Residence | Booking and cancellation replies take 25 seconds and status replies take 5. The hotel's confirmation arrives before them, and the booking must still happen once. |
 | Any other | Any other | The hotel confirms after about 15 seconds. |
+
+The length of the stay adds a delivery problem at any of these hotels:
+
+| Nights | What happens |
+| --- | --- |
+| 3 | The hotel's decisions arrive newest first. At Tsubaki Villa or Haebit Villa the cancellation comes before the confirmation, so the payment is refunded and never released. |
+| 4 | Booking and cancellation replies take 25 seconds and status replies take 5. The hotel's confirmation arrives before them, and the booking must still happen once. |
+
+Mori Retreat, Sori Retreat, Aoi Residence and Bom Residence cannot be booked, because their room lists never arrive in time. Kumo House and Dalsoop House have no free rooms on weekend stays.
 
 A customer can cancel while the booking waits or after it is confirmed.
 

@@ -96,8 +96,9 @@ class FixtureBookingDeliveryTest extends FixtureBookingScenario {
   }
 
   @ParameterizedTest
-  @CsvSource({"JP-TYO,Mori Retreat", "KR-SEL,Sori Retreat"})
-  void theNewestDecisionArrivesFirst(String market, String hotel) {
+  @CsvSource({"JP-TYO,Tsubaki Villa", "KR-SEL,Haebit Villa"})
+  void afterThreeNightsTheNewestDecisionArrivesFirst(String market, String hotel) {
+    departure = ARRIVAL.plusDays(3);
     book(room(market, hotel));
     later(CONFIRMED_ONLY);
     assertThat(outcomes()).as("the confirmation is held back").isEmpty();
@@ -115,7 +116,8 @@ class FixtureBookingDeliveryTest extends FixtureBookingScenario {
 
   @Test
   void aCustomersCancellationAlsoArrivesBeforeTheOlderConfirmation() {
-    var bookingId = book(room("JP-TYO", "Mori Retreat")).path("bookingId").asString();
+    departure = ARRIVAL.plusDays(3);
+    var bookingId = book(BAY).path("bookingId").asString();
     later(CONFIRMED_ONLY);
     ask("booking-cancel", cancel(bookingId, "cus-1", null));
     assertThat(outcomes())
@@ -124,8 +126,9 @@ class FixtureBookingDeliveryTest extends FixtureBookingScenario {
   }
 
   @ParameterizedTest
-  @CsvSource({"JP-TYO,Aoi Residence", "KR-SEL,Bom Residence"})
-  void repliesArriveAfterTheDecision(String market, String hotel) {
+  @CsvSource({"JP-TYO,Tokyo Bay Hotel", "KR-SEL,Garden Hotel"})
+  void forFourNightsRepliesArriveAfterTheDecision(String market, String hotel) {
+    departure = ARRIVAL.plusDays(4);
     var choice = room(market, hotel);
     assertThat(quoteDelays(choice)).containsExactly(Duration.ZERO);
     var quote = ask("booking-quote", "{" + stay(choice) + "}");
