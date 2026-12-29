@@ -150,6 +150,55 @@ test('CP-EVENT-M03: only keepalives on the same connection reset backoff', async
   }
 });
 
+test('CP-EVENT-M03: fragmented keepalives recover from capped retries without replacing the cursor', async () => {
+  vi.useFakeTimers();
+  const headers = { 'Content-Type': 'text/event-stream' };
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response('id: ' + id + '\ndata: {}\n\n', { headers }),
+    );
+  const delays = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
+  for (const _ of delays.slice(1))
+    send.mockResolvedValueOnce(new Response(':keepalive\r\n\r\n', { headers }));
+  const fragments = new ReadableStream({
+    start(controller) {
+      for (const part of [
+        ':keep',
+        'alive\r\n\r',
+        '\n:keepali',
+        've\r\n',
+        '\r\n',
+      ])
+        controller.enqueue(new TextEncoder().encode(part));
+      controller.close();
+    },
+  });
+  send
+    .mockResolvedValueOnce(new Response(fragments, { headers }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const refresh = vi.fn();
+  const stop = createInboxSource(send).subscribe(refresh);
+  try {
+    for (const [index, delay] of delays.entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(send).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledTimes(index + 2);
+    }
+    expect(refresh).toHaveBeenCalledTimes(delays.length + 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(delays.length + 2);
+    for (const [, options] of send.mock.calls.slice(1))
+      expect(options.headers['Last-Event-ID']).toBe(id);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(send).toHaveBeenCalledTimes(delays.length + 2);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
 test.each([410, 503, 401, 403])(
   'CP-EVENT-M03: recover a resumed Inbox stream after HTTP %i',
   async (status) => {
