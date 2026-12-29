@@ -36,11 +36,8 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * getMyProfile and updateMyProfile from the pinned browser contract (#102). The gateway serves them
- * under /api.
- *
- * <p>The answer leaves out {@code membership}. Commerce owns it, no message tells Identity about
- * it, and a guess would show a Premium customer as Standard. Keep this off until the contract
- * settles where the portal reads it (README.md, "Profile").
+ * under /api. The membership is not part of the answer: Commerce owns it, and the portal reads it
+ * from getMyMembership. README.md, "Profile", lists what must be ready before this is turned on.
  */
 @RestController
 @RequestMapping("/customers/me")
