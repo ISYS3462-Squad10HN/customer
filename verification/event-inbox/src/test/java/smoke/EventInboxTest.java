@@ -188,7 +188,7 @@ class EventInboxTest {
       new JdbcEventFavouriteStore(sql, tx).save(user, event, fav, Instant.now()).orElseThrow();
       new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now());
       consumer.subscribe(List.of(REQUEST_TOPIC));
-      var req = consumer.poll(Duration.ofSeconds(20)).iterator().next();
+      var req = awaitRequest(consumer, "initial favourite", Duration.ofSeconds(20));
       if (!req.key().equals(fav.toString())) throw new AssertionError();
       var body =
           """
@@ -216,7 +216,7 @@ class EventInboxTest {
                     .param(oldId)
                     .update())
             .isOne();
-        var retry = consumer.poll(Duration.ofSeconds(15)).iterator().next();
+        var retry = awaitRequest(consumer, "delayed reply retry", Duration.ofSeconds(15));
         assertThat(retry.offset()).isGreaterThan(req.offset());
         assertThat(retry.key()).isEqualTo(req.key());
         assertThat(correlation(retry)).isEqualTo(oldId);
@@ -287,7 +287,7 @@ class EventInboxTest {
       favourites.remove(user, event);
       favourites.save(user, event, UUID.randomUUID(), Instant.now());
       new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now());
-      var next = consumer.poll(Duration.ofSeconds(15)).iterator().next();
+      var next = awaitRequest(consumer, "replacement favourite", Duration.ofSeconds(15));
       assertThat(next.key()).isEqualTo(req.key());
       assertThat(correlation(next)).isNotEqualTo(oldId);
       awaitSent(sql, fav, correlation(next));
@@ -358,6 +358,26 @@ class EventInboxTest {
           .hasSize(original == Original.COMPLETED ? 2 : 1)
           .containsOnly("NONE");
     }
+  }
+
+  private static ConsumerRecord<String, byte[]> awaitRequest(
+      Consumer<String, byte[]> consumer, String phase, Duration timeout) {
+    long start = System.nanoTime();
+    long remaining = timeout.toNanos();
+    int emptyPolls = 0;
+    while (remaining > 0) {
+      var records =
+          consumer.poll(Duration.ofNanos(Math.min(remaining, TimeUnit.SECONDS.toNanos(1))));
+      if (!records.isEmpty()) {
+        assertThat(records.count()).as("request count for %s", phase).isOne();
+        return records.iterator().next();
+      }
+      emptyPolls++;
+      remaining = timeout.toNanos() - (System.nanoTime() - start);
+    }
+    throw new AssertionError(
+        "No Kafka request for %s on %s within %s (%d empty polls, assignment %s)"
+            .formatted(phase, REQUEST_TOPIC, timeout, emptyPolls, consumer.assignment()));
   }
 
   private static UUID correlation(ConsumerRecord<String, byte[]> record) {
