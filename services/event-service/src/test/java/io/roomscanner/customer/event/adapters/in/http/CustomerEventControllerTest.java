@@ -110,6 +110,49 @@ class CustomerEventControllerTest {
   }
 
   @Test
+  void expiryDuringCatalogueReadLocksTheEvent() throws Exception {
+    expireDuringRead()
+        .perform(user(get("/events")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].isLocked").value(true))
+        .andExpect(jsonPath("$.items[0].name").doesNotExist())
+        .andExpect(jsonPath("$.items[0].isFavorite").doesNotExist());
+  }
+
+  @Test
+  void expiryDuringDetailReadHidesTheEvent() throws Exception {
+    expireDuringRead()
+        .perform(user(get(detail())))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("PREMIUM_REQUIRED"));
+  }
+
+  @Test
+  void expiryDuringFavouritesReadHidesThePage() throws Exception {
+    mvc.perform(user(put(favorite()))).andExpect(status().isOk());
+    expireDuringRead()
+        .perform(user(get("/events/favorites")))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("PREMIUM_REQUIRED"));
+  }
+
+  private MockMvc expireDuringRead() {
+    var expiry = Instant.parse("2027-01-01T00:00:00Z");
+    var clock = org.mockito.Mockito.mock(java.time.Clock.class);
+    org.mockito.Mockito.when(clock.instant()).thenReturn(expiry.minusNanos(1), expiry);
+    var service =
+        new EventFavouriteService(
+            new JdbcEventFavouriteStore(sql, tx),
+            customer -> Optional.of(new PremiumPeriod(Instant.EPOCH, expiry)),
+            UUID::randomUUID,
+            clock);
+    var catalogue =
+        new CustomerEventConfiguration()
+            .eventCatalogue(db, (city, country, code) -> Optional.of(seoul), service);
+    return MockMvcBuilders.standaloneSetup(new CustomerEventController(catalogue, service)).build();
+  }
+
+  @Test
   void storageOutageDoesNotLookLikeAnEmptyCatalogueOrMissingEvent() throws Exception {
     sql.sql("DROP TABLE regional_event_suggestion_job").update();
     sql.sql("DROP TABLE regional_event_favourite").update();
