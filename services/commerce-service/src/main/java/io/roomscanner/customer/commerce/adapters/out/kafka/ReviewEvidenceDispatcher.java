@@ -1,0 +1,115 @@
+package io.roomscanner.customer.commerce.adapters.out.kafka;
+
+import io.roomscanner.customer.commerce.application.BookingCheckoutService;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+import java.util.concurrent.TimeoutException;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Tells the Reviews Service the newest state the hotel gave each booking. Payment is not part of
+ * it.
+ */
+class ReviewEvidenceDispatcher {
+  private static final Logger LOG = LoggerFactory.getLogger(ReviewEvidenceDispatcher.class);
+  static final String TOPIC = "roomscanner.cp.commerce.booking";
+  private static final int BATCH = 32;
+
+  /**
+   * An undecided cancellation keeps the state it had before. The row stays locked while it is sent,
+   * so two instances cannot send one booking out of order. A crash in the middle of a send can
+   * still leave an older state behind a newer one.
+   */
+  private static final String NEXT =
+      """
+      select id,customer_id,provider_id,revision,check_in,city_code,
+        case status when 'CANCELLATION_REQUESTED' then before_cancel else status end as state
+      from commerce_booking
+      where revision>evidence_revision
+        and case status when 'CANCELLATION_REQUESTED' then before_cancel else status end
+          in ('PENDING_APPROVAL','CONFIRMED','REJECTED','CANCELLED_BY_CUSTOMER','CANCELLED_BY_PROVIDER')
+      order by id limit 1 for update skip locked
+      """;
+
+  private final JdbcTemplate jdbc;
+  private final TransactionTemplate tx;
+  private final KafkaTemplate<String, byte[]> kafka;
+  private final JsonMapper json = new JsonMapper();
+
+  ReviewEvidenceDispatcher(
+      JdbcTemplate jdbc, TransactionTemplate tx, KafkaTemplate<String, byte[]> kafka) {
+    this.jdbc = jdbc;
+    this.tx = tx;
+    this.kafka = kafka;
+  }
+
+  private record Evidence(
+      UUID booking,
+      UUID customer,
+      UUID provider,
+      long revision,
+      String state,
+      LocalDate checkIn,
+      String cityCode) {}
+
+  @Scheduled(fixedDelay = 1000, scheduler = "evidenceScheduler")
+  public void publish() {
+    for (int handled = 0; handled < BATCH; handled++)
+      if (!Boolean.TRUE.equals(tx.execute(ignored -> publishNext()))) return;
+  }
+
+  /** Returns false when nothing is due or the broker is down. */
+  private boolean publishNext() {
+    var due =
+        jdbc.query(
+            NEXT,
+            (row, n) ->
+                new Evidence(
+                    row.getObject("id", UUID.class),
+                    row.getObject("customer_id", UUID.class),
+                    row.getObject("provider_id", UUID.class),
+                    row.getLong("revision"),
+                    row.getString("state"),
+                    row.getObject("check_in", LocalDate.class),
+                    row.getString("city_code")));
+    if (due.isEmpty() || !send(due.getFirst())) return false;
+    jdbc.update(
+        "update commerce_booking set evidence_revision=? where id=?",
+        due.getFirst().revision(),
+        due.getFirst().booking());
+    return true;
+  }
+
+  private boolean send(Evidence evidence) {
+    var body = new LinkedHashMap<String, Object>();
+    body.put("version", 1);
+    body.put("orderId", evidence.booking());
+    body.put("customerId", evidence.customer());
+    body.put("providerId", evidence.provider());
+    body.put("appliedRevision", evidence.revision());
+    body.put("reservationStatus", evidence.state());
+    body.put("eligibleFrom", evidence.checkIn().toString());
+    // Without a zone Reviews treats the stay as unavailable instead of guessing its first day.
+    BookingCheckoutService.marketZone(evidence.cityCode())
+        .ifPresent(zone -> body.put("propertyTimeZone", zone.getId()));
+    try {
+      ProviderMessages.send(
+          kafka,
+          new ProducerRecord<>(TOPIC, evidence.booking().toString(), json.writeValueAsBytes(body)));
+      return true;
+    } catch (TimeoutException brokerDown) {
+      LOG.warn("{}. The booking state stays queued for Reviews.", brokerDown.getMessage());
+    } catch (InterruptedException stopping) {
+      Thread.currentThread().interrupt();
+    }
+    return false;
+  }
+}

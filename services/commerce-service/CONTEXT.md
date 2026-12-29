@@ -27,6 +27,8 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 Runnable JAR, code for the issue, and acceptance evidence. The local port is 8083.
 
+`commerce.review-evidence.enabled=true` sends each booking's newest hotel state to Reviews. The message and its rules are in the [booking topic](../review-service/FOUNDATION.md#booking-topic).
+
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.

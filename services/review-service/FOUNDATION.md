@@ -17,7 +17,7 @@ The separate recent-average path supports 1–100 active reviews per provider us
 
 ## Integration scaffolds
 
-- SCAFFOLD [Vinh / Vinhle1710] please implement the committed Commerce booking read-model handoff (#93), using the proposed fields and fixture below. Publish only after the authoritative order revision is applied; use the stored order and verified owner route for identity.
+- Commerce side done (#93): the committed booking handoff is on `roomscanner.cp.commerce.booking`, described [below](#booking-topic). Reviews still needs its consumer.
 - SCAFFOLD [Phong / mpe1903] please implement or provide the authenticated customer identity boundary. Reviews evaluates the trusted customer against the booking owner; REST and Kafka adapter wiring and owned review reads/writes remain follow-up work. The browser must not supply trusted customer or provider identity.
 - SCAFFOLD [Nam / ncpz] please implement or confirm the reviewed local PP/PMS rating mapping, sample scope and cache freshness rules (#98, #40, API #11). Do not publish proposed PMS snapshots from this foundation; the local PP statistics request and PMS snapshot are separate.
 - SCAFFOLD [Khôi / khoile4058565] please implement or provide the shared headless dialog and controlled selection interfaces (#115, #116, draft #136). Hùng will wire review feedback per category, clearing or rejecting incompatible codes after a star-band change.
@@ -34,6 +34,23 @@ The separate recent-average path supports 1–100 active reviews per provider us
 - Reviews checks the authenticated customer and the CP order before considering the reservation. The first eligible instant is the property's local start of day. No settlement status is an input.
 - Replaying identical revisions is a no-op; older revisions cannot overwrite a newer projection. Contradictory data at the same revision fails closed until newer reconciled evidence is applied. An order/customer/provider mismatch is rejected; the future consumer must quarantine and surface unavailable if that order cannot be safely reconciled. If incomplete evidence is enriched at the same revision, Commerce and Reviews must agree on a reconciliation mechanism before integration. Do not silently overwrite contradictory same-revision evidence.
 - SCAFFOLD [Hùng / s4045608] implement atomic compare-and-apply by order ID and durable revision/conflict state, a current-evidence read and transaction-safe creation checks. The pure policy is not yet a repository or live consumer. Do not automatically archive an existing published review on cancellation; its visibility and re-review policy are separate decisions.
+
+### Booking topic
+
+Commerce writes the newest hotel revision of each booking to `roomscanner.cp.commerce.booking` at least once, after it commits that revision. The key is the CP order ID. The topic is compacted, so a new consumer that starts from the beginning gets the newest state of every booking.
+
+```json
+{"version":1,"orderId":"<uuid>","customerId":"<uuid>","providerId":"<uuid>","appliedRevision":2,"reservationStatus":"CONFIRMED","eligibleFrom":"2027-01-12","propertyTimeZone":"Asia/Tokyo"}
+```
+
+- The fields match `BookingEligibilityEvidence`. `reservationStatus` is one of its values except `UNKNOWN`.
+- A cancellation request changes nothing until the hotel decides. Until then the message carries the state from before the request.
+- `eligibleFrom` is the check-in date of the order, the same date Trips shows. It does not come from the hotel's `reviewEligibleFrom` field yet.
+- `propertyTimeZone` comes from the rule that Commerce uses to check booking dates: Japan and South Korea each have one zone. The hotel does not send a zone. For any other market the field is missing, and the stay is unavailable for review.
+- Expect repeats and skipped revisions, and ignore a lower revision. If Commerce crashes in the middle of a send, an older revision can land after a newer one. Compaction then keeps the older one, so a rebuild from the topic can miss that change. A booking that failed before the hotel answered is never sent.
+- PMS stays are not sent yet.
+
+Commerce sends with `COMMERCE_REVIEW_EVIDENCE_ENABLED=true`, after `infra/data/kafka.sh` and the migration `V20__review_evidence.sql`. The first run also sends every earlier booking that a hotel answered. It is off by default, and production does not pass it yet.
 
 Shared synthetic fixture (eligible date 2027-01-12, Asia/Tokyo): confirmation revision 2, 2027-01-11T14:59:59.999999999Z is too early and 15:00:00Z is eligible; duplicate revision 2 is a no-op; cancellation revision 3 revokes eligibility; replaying confirmation revision 2 leaves revision 3 revoked. See `ReviewEligibilityFoundationTest`. This fixture can be reused by Commerce without importing Reviews source.
 

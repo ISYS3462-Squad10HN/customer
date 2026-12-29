@@ -1,0 +1,6 @@
+-- The last hotel revision of each booking that the Reviews Service was told about.
+-- V18 and V19 belong to the escrow and payout account changes.
+ALTER TABLE commerce_booking ADD COLUMN IF NOT EXISTS evidence_revision bigint NOT NULL DEFAULT 0;
+
+CREATE INDEX IF NOT EXISTS commerce_booking_evidence_due
+    ON commerce_booking (id) WHERE revision > evidence_revision;

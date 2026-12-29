@@ -43,6 +43,14 @@ for service in identity discovery commerce event notification review; do
     --operation Read --operation Describe --group "$prefix"
 done
 
+# Commerce tells the Reviews Service the newest state of each booking. Compaction keeps one per booking.
+topic=roomscanner.cp.commerce.booking
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+  --config cleanup.policy=compact
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:review --operation Read --operation Describe --topic "$topic"
+
 # Commerce's exchanges with the Provider Portal (API contract 2.0.0-draft.1). Each side provisions the
 # topics it writes, plus the dead-letter topics for what it reads. The Provider Portal, or its Testing
 # stand-in, provisions the reply and outcome topics.

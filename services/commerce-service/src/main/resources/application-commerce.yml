@@ -20,6 +20,7 @@ spring:
         - classpath:db/commerce/V15__pms_orders.sql
         - classpath:db/commerce/V16__refund_follow_up.sql
         - classpath:db/commerce/V17__database_identity.sql
+        - classpath:db/commerce/V20__review_evidence.sql
   kafka:
     producer:
       acks: all
