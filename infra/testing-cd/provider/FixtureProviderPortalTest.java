@@ -176,7 +176,8 @@ class FixtureProviderPortalTest {
     for (var code : new String[] {"JP-SPK", "KR-PUS"}) {
       for (var query : new String[] {TOKYO, LEGACY}) {
         var criteria =
-            query.replace("Tokyo", FixtureMarkets.get(code).city())
+            query
+                .replace("Tokyo", FixtureMarkets.get(code).city())
                 .replace("\"JP\"", "\"" + code.substring(0, 2) + "\"")
                 .replace("JP-TYO", code);
         var result = page(criteria, null);
@@ -212,6 +213,23 @@ class FixtureProviderPortalTest {
         body(answer(ROOMS, ROOMS_REPLY, "{" + request + ",\"roomId\":\"" + roomId + "\"}"));
     assertThat(detail.path("rooms").size()).isEqualTo(1);
     assertThat(detail.path("rooms").get(0).path("roomId").asString()).isEqualTo(roomId);
+  }
+
+  @Test
+  void datedRoomsOfferPremiumMembersADiscountExceptBunkRooms() {
+    var hostel = FixtureBookingScenario.room("JP-TYO", "Nami Hostel");
+    var arrival = LocalDate.now().plusDays(30);
+    var request =
+        "{\"providerId\":\"%s\",\"cityCode\":\"JP-TYO\",\"checkInDate\":\"%s\",\"checkOutDate\":\"%s\"}"
+            .formatted(hostel.providerId(), arrival, arrival.plusDays(2));
+    var rooms = body(answer(ROOMS, ROOMS_REPLY, request)).path("rooms");
+    assertThat(rooms.get(0).path("roomType").asString()).isEqualTo("BUNK_BED");
+    assertThat(rooms.get(0).get("discountPolicy").isNull()).isTrue();
+    var offer = rooms.get(1).path("discountPolicy");
+    assertThat(offer.path("policyId").asString()).isNotBlank();
+    assertThat(offer.path("packageName").asString()).isEqualTo("Premium Stay 10% Off");
+    assertThat(offer.path("discountPercentage").asInt()).isEqualTo(10);
+    assertThat(offer.path("eligibleMembership").asString()).isEqualTo("PREMIUM");
   }
 
   @Test
