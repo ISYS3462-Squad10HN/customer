@@ -211,11 +211,11 @@ def check_archive(path, unit, tag, revision, expected):
     return (expected, oci_id)
 
 
-def verify_testing_fixture_once(provider=False):
+def verify_testing_fixture_once(provider=False, *, timeout=8):
     """Exercise the browser route, not a container health endpoint or Vite mock."""
     url = ("http://127.0.0.1:3000/api/providers/search?"
            "city=Tokyo&country=JP&cityCode=JP-TYO&providerName=Bay")
-    with OPEN.open(url, timeout=8) as response:
+    with OPEN.open(url, timeout=timeout) as response:
         result = json.loads(response.read(256 * 1024))
         need(response.status == 200 and isinstance(result, dict) and
              any(isinstance(item, dict) and item.get("providerName") == "Tokyo Bay Hotel"
@@ -225,7 +225,7 @@ def verify_testing_fixture_once(provider=False):
     if provider:
         url = ("http://127.0.0.1:3000/api/providers/01a1f640-bc00-7cf6-bcad-121d5cd73070/rooms"
                "?cityCode=JP-TYO&roomQuantity=1")
-        with OPEN.open(url, timeout=8) as response:
+        with OPEN.open(url, timeout=timeout) as response:
             result = json.loads(response.read(256 * 1024))
             need(response.status == 200 and isinstance(result, dict) and
                  result.get("providerName") == "Tokyo Bay Hotel" and
@@ -234,17 +234,36 @@ def verify_testing_fixture_once(provider=False):
                  "Testing gateway did not return Tokyo Bay rooms")
 
 
+FIXTURE_CHECK_SECONDS = 90
+
+
 def verify_testing_fixture(provider=False):
-    # Registry/load-balancer caches may still point at the previous container.
-    deadline = time.monotonic() + (90 if provider else 10)
-    while True:
+    # A single success can precede a stale registry refresh. Require a second
+    # successful browser response after the observed 13-second recovery gap.
+    deadline = time.monotonic() + FIXTURE_CHECK_SECONDS
+    previous_success = False
+    while (remaining := deadline - time.monotonic()) > 0:
         try:
-            verify_testing_fixture_once(provider)
-            return
+            def expired(signum, frame):
+                raise TimeoutError("Testing fixture deadline exceeded")
+
+            previous_handler = signal.signal(signal.SIGALRM, expired)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, remaining)
+                verify_testing_fixture_once(provider=provider, timeout=min(8, remaining))
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous_handler)
         except (OSError, ValueError, RuntimeError):
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(2)
+            previous_success = False
+            delay = 2
+        else:
+            if previous_success and time.monotonic() <= deadline:
+                return
+            previous_success = True
+            delay = 15
+        time.sleep(min(delay, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"Testing browser route did not stabilize within {FIXTURE_CHECK_SECONDS} seconds")
 
 
 def accepted_image(actual, expected):

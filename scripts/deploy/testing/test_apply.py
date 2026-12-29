@@ -9,10 +9,14 @@ import os
 import tarfile
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 import urllib.error
+import urllib.request
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -534,7 +538,8 @@ class DeploymentTest(unittest.TestCase):
 
     def test_browser_fixture_gate_requires_id_and_name(self):
         good = {"providerName": "Tokyo Bay Hotel", "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}
-        for items, accepted in [([good], True), ([], False), ([good | {"providerId": "other"}], False)]:
+        for items, accepted in [([good], True), ([], False), ([good | {"providerId": "other"}], False),
+                                ([good | {"providerName": "Another Hotel"}], False)]:
             with self.subTest(items=items):
                 response = io.BytesIO(json.dumps({"items": items}).encode())
                 response.status = 200
@@ -703,6 +708,140 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual((active["previous"]["revision"], active["previous"]["images"]), (D, images))
         self.assertNotIn("unchanged", active)
         self.assertNotIn("unchanged", active["previous"])
+
+
+class FixtureGateTest(unittest.TestCase):
+    def test_provider_room_failure_resets_both_probes(self):
+        elapsed = 0
+        checks = []
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def respond(url, timeout):
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 8)
+            if "/rooms?" in url:
+                checks.append(("rooms", elapsed))
+                if elapsed == 15:
+                    raise OSError("rooms unavailable")
+                body = {"providerName": "Tokyo Bay Hotel", "rooms": [{"roomId": "a"}]}
+            else:
+                checks.append(("search", elapsed))
+                body = {"items": [{"providerName": "Tokyo Bay Hotel",
+                                   "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}]}
+            response = io.BytesIO(json.dumps(body).encode())
+            response.status = 200
+            return response
+
+        with (patch.object(deploy.OPEN, "open", side_effect=respond),
+              patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(deploy.time, "sleep", side_effect=sleep)):
+            deploy.verify_testing_fixture(provider=True)
+        self.assertEqual(checks, [(route, at) for at in (0, 15, 17, 32)
+                                  for route in ("search", "rooms")])
+
+    def test_slow_http_body_cannot_exceed_total_deadline(self):
+        started = threading.Event()
+        body = json.dumps({"items": [{"providerName": "Tokyo Bay Hotel",
+                                     "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}]}).encode()
+
+        class SlowFixture(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    for byte in body:
+                        self.wfile.write(bytes([byte]))
+                        self.wfile.flush()
+                        started.set()
+                        time.sleep(0.04)
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), SlowFixture) as server:
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            thread.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            url = f"http://127.0.0.1:{server.server_port}/fixture"
+            try:
+                with (patch.object(deploy, "FIXTURE_CHECK_SECONDS", 0.35),
+                      patch.object(deploy.OPEN, "open", side_effect=lambda _, timeout: opener.open(url, timeout=timeout)),
+                      self.assertRaisesRegex(RuntimeError, "did not stabilize")):
+                    before = time.monotonic()
+                    try:
+                        deploy.verify_testing_fixture()
+                    finally:
+                        elapsed = time.monotonic() - before
+                self.assertTrue(started.is_set(), "the local HTTP response must have started")
+                self.assertLess(elapsed, 2, "the entire response must respect the deadline")
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_slow_response_is_interrupted_at_deadline(self):
+        elapsed = 0
+
+        def probe(*, provider, timeout):
+            nonlocal elapsed
+            elapsed = 86
+            import signal
+            handler = signal.getsignal(signal.SIGALRM)
+            elapsed = 90
+            handler(signal.SIGALRM, None)
+
+        with (patch.object(deploy, "verify_testing_fixture_once", side_effect=probe),
+              patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(deploy.time, "sleep", return_value=None),
+              self.assertRaisesRegex(RuntimeError, "did not stabilize")):
+            deploy.verify_testing_fixture()
+        self.assertEqual(elapsed, 90)
+
+    def test_fixture_gate_waits_for_recovery_after_a_transient_success(self):
+        elapsed = 0
+        attempts = []
+
+        def probe(*, provider, timeout):
+            attempts.append(elapsed)
+            if elapsed < 4 or 17 <= elapsed < 45:
+                raise OSError("HTTP 503")
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with (patch.object(deploy, "verify_testing_fixture_once", side_effect=probe),
+              patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(deploy.time, "sleep", side_effect=sleep)):
+            deploy.verify_testing_fixture()
+        self.assertEqual(attempts[:4], [0, 2, 4, 19])
+        self.assertEqual(attempts[-2:], [45, 60])
+
+    def test_fixture_gate_rejects_permanent_failure_or_a_late_single_success(self):
+        for first_success in (None, 86):
+            with self.subTest(first_success=first_success):
+                elapsed = 0
+
+                def probe(*, provider, timeout):
+                    self.assertLessEqual(timeout, 90 - elapsed)
+                    if first_success is None or elapsed < first_success:
+                        raise OSError("HTTP 503")
+
+                def sleep(seconds):
+                    nonlocal elapsed
+                    elapsed += seconds
+
+                with (patch.object(deploy, "verify_testing_fixture_once", side_effect=probe),
+                      patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+                      patch.object(deploy.time, "sleep", side_effect=sleep),
+                      self.assertRaisesRegex(RuntimeError, "did not stabilize")):
+                    deploy.verify_testing_fixture()
+                self.assertEqual(elapsed, 90)
 
 
 class RetentionTest(unittest.TestCase):
