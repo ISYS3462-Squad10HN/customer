@@ -39,6 +39,16 @@ public final class SessionPorts {
     void signOut(String accessToken);
   }
 
+  /** Tells which customer sent a request, implemented by {@link SessionService}. */
+  @FunctionalInterface
+  public interface CustomerAuthenticator {
+    /**
+     * @throws SessionFailure UNAUTHENTICATED (401) for a token that is missing, expired or revoked,
+     *     or UNAVAILABLE (503) when that cannot be checked
+     */
+    UUID authenticate(String accessToken);
+  }
+
   /** Finds the shard that holds an account now, so sessions keep working after a shard move. */
   @FunctionalInterface
   public interface AccountLocator {
