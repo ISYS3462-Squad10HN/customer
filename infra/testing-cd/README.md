@@ -88,6 +88,8 @@ Install in this order, in the same maintenance window as the other Testing chang
      `GATEWAY_REDIS_PASSWORD`. `ROOMSCANNER_IDENTITY_ACCESS_KEY` is already set for
      sign-in: keep it. No Stripe webhook reaches Testing, but Commerce needs the
      webhook secret to start.
+   - `STRIPE_RELAY_ADDRESS`, the relay's address on the Testing VM. Without it
+     Commerce cannot reach Stripe. The relay passes encrypted bytes and never sees the key.
    - `TESTING_PUBLIC_ORIGIN`, the public `https` address without a final slash.
    - `TESTING_COMMERCE_PROFILES=local,commerce`.
 5. Install both files, readable only by root. Recreate `redis-identity`, then
@@ -97,7 +99,7 @@ Install in this order, in the same maintenance window as the other Testing chang
 Keep `COMMERCE_PAYOUT_ACCOUNTS_ENABLED=false` until the fixture provider is linked
 to the existing test hotel. Otherwise the first click creates a new Stripe account.
 
-To undo it, remove both files, set `TESTING_COMMERCE_PROFILES=local` and recreate
+To undo it, remove both files, set `TESTING_COMMERCE_PROFILES=local`, remove `STRIPE_RELAY_ADDRESS` and recreate
 the gateway and Commerce. The Commerce database is then marked for payments. Keep
 it, and do not start the fixture profile on it.
 

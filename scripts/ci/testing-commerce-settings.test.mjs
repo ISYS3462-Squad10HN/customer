@@ -65,6 +65,16 @@ test('the installed files turn on payments and partner links but not payout setu
   assert.equal(gateway.environment.STRIPE_SECRET_KEY, undefined);
 });
 
+test('only Commerce is pointed at the Stripe relay', () => {
+  const stripeHosts = values => Object.entries(services(installed, values))
+    .filter(([, service]) => service.extra_hosts)
+    .map(([name, service]) => [name, service.extra_hosts]);
+
+  assert.deepEqual(stripeHosts({ ...settings, STRIPE_RELAY_ADDRESS: '172.22.0.1' }),
+    [['commerce-service', ['api.stripe.com=172.22.0.1']]]);
+  assert.deepEqual(stripeHosts(settings), [['commerce-service', ['api.stripe.com=127.0.0.1']]]);
+});
+
 test('a missing secret stops the installation', () => {
   for (const name of ['STRIPE_SECRET_KEY', 'GATEWAY_COMMERCE_SECRET', 'GATEWAY_REDIS_PASSWORD', 'TESTING_PUBLIC_ORIGIN']) {
     const result = render(installed, { ...settings, [name]: '' });

@@ -17,6 +17,9 @@ services:
     env_file:
       - path: ./.env.testing-commerce
         required: false
+    # Testing has no internet route. The Stripe relay is the only way out, and only for Commerce.
+    extra_hosts:
+      - "api.stripe.com:${STRIPE_RELAY_ADDRESS:-127.0.0.1}"
   redis-identity:
     # Same command as compose.dev.yml. With a password it adds the gateway user, which may only
     # check whether a session was revoked (CP-LOGIN-M04).
