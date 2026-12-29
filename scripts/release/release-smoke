@@ -1,0 +1,83 @@
+#!/usr/bin/python3 -IB
+"""Health check of one running Production service. PRODUCTION-BOOTSTRAP.md describes the arguments and the answer.
+
+It needs no account and writes nothing. It does not prove that a customer can sign in, search or book.
+"""
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service": 8083, "event-service": 8084,
+         "review-service": 8085, "notification-service": 8086, "service-registry": 8761, "api-gateway": 8080,
+         "web": 8080}
+WATCH_SECONDS = 10
+
+
+def need(value, reason):
+    if not value:
+        raise RuntimeError(reason)
+
+
+def fetch(url):
+    """Return the status and body of any answer, also of an error page."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=5) as reply:
+            return reply.status, reply.read(65536)
+    except urllib.error.HTTPError as error:
+        return error.code, error.read(65536)
+
+
+def container(identifier):
+    return json.loads(subprocess.run(["docker", "inspect", "--type", "container", identifier], check=True,
+                                     capture_output=True, timeout=5).stdout)[0]
+
+
+def same_run(state):
+    return state["State"]["StartedAt"], state["RestartCount"]
+
+
+def use(component, base):
+    """Use the service without an account. Add the signed-in read here once sign-in works on Production."""
+    if component != "web":
+        # Covers everything that the service connects to and has a health check for, such as its database and Redis.
+        status, body = fetch(base + "/actuator/health")
+        need(status == 200 and json.loads(body).get("status") == "UP", f"health answered {status}")
+        return
+    status, body = fetch(base + "/")
+    need(status == 200 and b"<html" in body.lower(), f"the start page answered {status}")
+    # The gateway answers an unknown path with 404 in JSON. The proxy answers 502 or 504 if it cannot reach the gateway.
+    status, body = fetch(base + "/api/release-smoke")
+    need(status == 404 and isinstance(json.loads(body), dict), f"the route to the gateway answered {status}")
+
+
+def check(component, identifier, digest):
+    first = container(identifier)
+    need(first["Config"]["Labels"].get("com.docker.compose.service") == component, "another service is running")
+    need(first["Config"]["Image"].endswith("@" + digest), "another image is running")
+    need(first["State"]["Running"] and not first["State"]["OOMKilled"], "the container is not running")
+    address = next(net["IPAddress"] for net in first["NetworkSettings"]["Networks"].values() if net["IPAddress"])
+    base = f"http://{address}:{PORTS[component]}"
+    use(component, base)
+    time.sleep(WATCH_SECONDS)
+    use(component, base)
+    need(same_run(container(identifier)) == same_run(first), "the container restarted")
+
+
+def main(arguments):
+    phase, component, identifier, digest, _commit, _version, scope = arguments
+    try:
+        check(component, identifier, digest)
+    except Exception as error:
+        print(f"{component} failed the {phase} check: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps({"phase": phase, "component": component, "container": identifier, "digest": digest,
+                      "scope": scope, "status": "passed"}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
