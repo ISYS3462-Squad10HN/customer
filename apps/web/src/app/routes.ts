@@ -1,5 +1,9 @@
 export type PortalSession =
-  | { status: 'checking' | 'signed-out' | 'unavailable' }
+  | {
+      status: 'checking' | 'signed-out' | 'unavailable';
+      /** Seconds until the session may be checked again, when too many checks are the reason. */
+      retryAfter?: number;
+    }
   | {
       status: 'signed-in';
       admin: boolean;
