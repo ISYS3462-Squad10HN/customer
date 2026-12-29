@@ -21,6 +21,22 @@ Outbox rows hold the schedule, so a restart continues where it stopped. Two inst
 
 A message Commerce cannot use goes to `<topic>.dlq` at once. While the database is down, the message is retried until it returns, and later messages on that partition wait. Any other failure is retried six times first. Nothing reads the dead-letter topics automatically. Fix the cause, then ask PP to send the outcome again or let the status check recover an open order.
 
+### Payout accounts
+
+A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [api-contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52), which is not merged yet.
+
+| Commerce reads | Commerce writes |
+| --- | --- |
+| `rs.pp.cp.payout-account.request` | `rs.cp.pp.payout-account.reply` |
+
+- One provider has one Stripe account, and all its properties share it. Commerce saves it in `commerce_hotel_account`, where releases already look.
+- Before it creates an account, Commerce looks for the provider ID in Stripe's complete account list and reuses a unique match. It saves the attempt in `commerce_payout_setup` before it asks Stripe.
+- If the answer is lost, the next request looks again and then repeats the same attempt. After 7 days Commerce creates nothing more. It logs `Payout account creation needs a manual check` with the provider ID, and every answer is `ERR_PAYOUT_PROVIDER_UNAVAILABLE`. Look for the provider ID in the metadata of the connected accounts in Stripe. If the account exists, add it to `commerce_hotel_account`. If it does not, delete the provider's row from `commerce_payout_setup`, and the next request starts a new attempt.
+- Several Stripe accounts for one provider are never chosen between. Setup answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE` until a person adds the right one to `commerce_hotel_account`.
+- The provider ID must be a UUID, as in the rest of Commerce. Any other ID is dropped without an answer.
+- Stripe decides which countries can be paid, from the country of Commerce's own Stripe account. An Australian account cannot pay Japan or South Korea. See [the design](../docs/design/Payment-and-Refund-Flows.md#hotel-payout-accounts).
+- Emails and setup links are never logged or stored, and an unusable request is dropped without a dead letter.
+
 ### A cancellation that never gets an answer
 
 If PP leaves all four cancellation messages undecided and later still reports the booking as active, Commerce does not ask again. The order stays in "cancellation requested", and any payment release waits. Commerce logs `still has no Provider answer` with the order ID every five minutes. Ask PP for its decision on that order. Do not restore the booking by hand, because PP may still accept a cancellation it received earlier.
@@ -33,6 +49,10 @@ The link is off by default. In `commerce-demo` the simulated owner then answers.
 | --- | --- |
 | `COMMERCE_PROVIDER_KAFKA_ENABLED=true` | Use PP's topics for quotes, bookings, cancellations and settlements. |
 | `COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP` | Consumer group for quote replies. Give each running instance its own, starting with `roomscanner.cp.commerce.` |
+| `COMMERCE_PAYOUT_ACCOUNTS_ENABLED=true` | Also answer payout account requests. Off by default. |
+| `COMMERCE_PAYOUT_RETURN_URL`, `COMMERCE_PAYOUT_REFRESH_URL` | The `https` pages in PP where Stripe sends a provider after setup, and after an expired link. |
+
+Payout accounts use Stripe when `STRIPE_SECRET_KEY` holds a test-mode key. In `commerce-demo` without a key, a fixture answers instead: its link leads straight back to PP and the account is then `READY`.
 
 Every Commerce instance must use the same setting, so change it with all of them stopped:
 
@@ -60,7 +80,7 @@ To roll back, follow the same steps with `false`. Work that finished on either t
 
 ## Check it
 
-`ProviderBookingFlowTest`, `ProviderQuoteExchangeTest` and `ProviderKafkaConfigurationTest` run in the normal build with a mocked broker.
+`ProviderBookingFlowTest`, `ProviderQuoteExchangeTest`, `ProviderPayoutAccountsTest` and `ProviderKafkaConfigurationTest` run in the normal build with a mocked broker.
 
 `ProviderKafkaBrokerTest` completes one booking on a real broker. It needs a broker from `infra/compose.dev.yml` that `kafka.sh` has provisioned. It adds a `provider-check` login with its own reply topics, so use a throwaway broker. Run it from a container on the broker's network:
 
@@ -71,6 +91,8 @@ mvn -pl services/commerce-service -Dtest=ProviderKafkaBrokerTest test
 ```
 
 It loses the first quote and the first create on purpose, sends a broken outcome and a repeated one, and expects one confirmed booking, one settlement report and one dead letter. It also checks that Commerce's login cannot write PP's outcome topic.
+
+`ProviderPayoutBrokerTest` runs the same way. It asks for a status, a link for an unsupported country and a real link over the broker, with the fixture in place of Stripe, and checks that Commerce's login cannot write PP's request topic.
 
 PP itself has not taken part in any of these checks.
 

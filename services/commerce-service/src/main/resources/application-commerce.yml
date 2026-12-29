@@ -21,6 +21,7 @@ spring:
         - classpath:db/commerce/V16__refund_follow_up.sql
         - classpath:db/commerce/V17__database_identity.sql
         - classpath:db/commerce/V18__escrow.sql
+        - classpath:db/commerce/V19__payout_setup.sql
   kafka:
     producer:
       acks: all
@@ -47,6 +48,13 @@ commerce:
   payout:
     # Turn off only to show a hotel payout before the stay has ended.
     wait-for-check-out: ${COMMERCE_PAYOUT_WAIT_FOR_CHECK_OUT:true}
+  provider:
+    payout-accounts:
+      # Answers the Provider Portal's payout account requests. Also needs commerce.provider.kafka.enabled.
+      enabled: ${COMMERCE_PAYOUT_ACCOUNTS_ENABLED:false}
+      # The Provider Portal pages Stripe sends a provider back to.
+      return-url: ${COMMERCE_PAYOUT_RETURN_URL:}
+      refresh-url: ${COMMERCE_PAYOUT_REFRESH_URL:}
   stripe:
     # Test-mode key only; a live key is refused at startup. Blank starts only the demo, on its
     # fixture ledger.

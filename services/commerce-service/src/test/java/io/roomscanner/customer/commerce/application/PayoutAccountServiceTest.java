@@ -1,0 +1,199 @@
+package io.roomscanner.customer.commerce.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+import io.roomscanner.customer.commerce.CommerceDatabaseTest;
+import io.roomscanner.customer.commerce.Ids;
+import io.roomscanner.customer.commerce.application.HotelAccounts.SetupLink;
+import io.roomscanner.customer.commerce.application.HotelAccounts.State;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+
+@ExtendWith(OutputCaptureExtension.class)
+class PayoutAccountServiceTest extends CommerceDatabaseTest {
+  private static final String EMAIL = "hotel-owner@example.com";
+  private final UUID provider = Ids.next();
+  private final HotelAccounts stripe = mock(HotelAccounts.class);
+  private final PayoutAccountService accounts = new PayoutAccountService(jdbc, stripe);
+  private final SetupLink link =
+      new SetupLink("https://setup.example.com/link", Instant.parse("2027-01-05T09:05:01Z"));
+
+  @BeforeEach
+  void stripeAnswers() {
+    when(stripe.canPay("AU")).thenReturn(true);
+    when(stripe.state("acct_1")).thenReturn(State.ACTION_REQUIRED);
+    when(stripe.setupLink("acct_1")).thenReturn(link);
+  }
+
+  private long rows(String table) {
+    return jdbc.queryForObject("select count(*) from " + table, Long.class);
+  }
+
+  @Test
+  void aStatusRequestNeverCreatesAnAccount() {
+    assertThat(accounts.state(provider)).isEqualTo(State.NOT_STARTED);
+    verifyNoInteractions(stripe);
+    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  @Test
+  void everyClickReusesTheProvidersOnlyAccount() {
+    when(stripe.create(any(), eq(provider), eq("AU"), eq(EMAIL))).thenReturn("acct_1");
+
+    var first = accounts.setUp(provider, "AU", EMAIL);
+    accounts.setUp(provider, "AU", "changed@example.com");
+
+    assertThat(first).isEqualTo(new PayoutAccountService.Setup(State.ACTION_REQUIRED, link));
+    assertThat(accounts.state(provider)).isEqualTo(State.ACTION_REQUIRED);
+    verify(stripe, times(1)).create(any(), any(), any(), any());
+    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  @Test
+  void anAccountLinkedByAnOperatorIsReused() {
+    jdbc.update("insert into commerce_hotel_account values(?,'acct_1')", provider);
+
+    assertThat(accounts.setUp(provider, "KR", EMAIL).link()).isEqualTo(link);
+
+    verify(stripe, never()).create(any(), any(), any(), any());
+  }
+
+  @Test
+  void aCountryThatCannotBePaidCreatesNothing() {
+    assertThatThrownBy(() -> accounts.setUp(provider, "KR", EMAIL))
+        .isInstanceOf(PayoutAccountService.UnsupportedCountry.class);
+
+    verify(stripe, never()).create(any(), any(), any(), any());
+    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  @Test
+  void aLostCreationReplyIsRecoveredByReading() {
+    when(stripe.create(any(), any(), any(), any())).thenThrow(new IllegalStateException("lost"));
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    when(stripe.find(provider)).thenReturn(Optional.of("acct_1"));
+
+    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+
+    verify(stripe, times(1)).create(any(), any(), any(), any());
+    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  @Test
+  void anAttemptThatIsNotFoundContinuesUnderTheSameAttemptId() {
+    when(stripe.create(any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException("lost"))
+        .thenReturn("acct_1");
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    when(stripe.find(provider)).thenReturn(Optional.empty());
+
+    accounts.setUp(provider, "AU", EMAIL);
+
+    assertThat(attempts()).hasSize(2).allMatch(attempts().getFirst()::equals);
+  }
+
+  /** The synthetic recovery check for an unknown result that outlives Stripe's own memory. */
+  @Test
+  void anUnknownResultOlderThanAWeekWaitsForAPerson(CapturedOutput output) {
+    when(stripe.create(any(), any(), any(), any())).thenThrow(new IllegalStateException("lost"));
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    jdbc.update("update commerce_payout_setup set started_at=now() - interval '8 days'");
+
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .hasMessageContaining("unknown result");
+    assertThatThrownBy(() -> accounts.state(provider)).hasMessageContaining("unknown result");
+
+    verify(stripe, times(1)).create(any(), any(), any(), any());
+    assertThat(output.getAll())
+        .contains("needs a manual check, provider " + provider)
+        .doesNotContain(EMAIL);
+
+    // The operator found the account in Stripe and linked it.
+    jdbc.update("insert into commerce_hotel_account values(?,'acct_1')", provider);
+    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+    verify(stripe, times(1)).create(any(), any(), any(), any());
+  }
+
+  @Test
+  void anUnknownResultIsNeverReportedAsNotStarted() {
+    when(stripe.create(any(), any(), any(), any())).thenThrow(new IllegalStateException("lost"));
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> accounts.state(provider)).hasMessageContaining("unknown result");
+
+    when(stripe.find(provider)).thenReturn(Optional.of("acct_1"));
+    assertThat(accounts.state(provider)).isEqualTo(State.ACTION_REQUIRED);
+  }
+
+  @Test
+  void aFirstRequestReusesAnAccountThatOnlyStripeRemembers() {
+    when(stripe.find(provider)).thenReturn(Optional.of("acct_1"));
+
+    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+
+    verify(stripe, never()).create(any(), any(), any(), any());
+  }
+
+  @Test
+  void aRequestOvertakenByAnotherInstanceUsesItsAccount() {
+    when(stripe.find(provider))
+        .thenAnswer(
+            slow -> {
+              jdbc.update("insert into commerce_hotel_account values(?,'acct_1')", provider);
+              return Optional.empty();
+            });
+
+    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+
+    verify(stripe, never()).create(any(), any(), any(), any());
+    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  @Test
+  void aRefusedRepeatKeepsTheUnknownFirstAttempt() {
+    when(stripe.create(any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException("lost"))
+        .thenThrow(new HotelAccounts.Refused())
+        .thenReturn("acct_1");
+    for (var email : new String[] {EMAIL, "wrong@example.com"})
+      assertThatThrownBy(() -> accounts.setUp(provider, "AU", email))
+          .isInstanceOf(RuntimeException.class);
+
+    accounts.setUp(provider, "AU", EMAIL);
+
+    assertThat(attempts()).hasSize(3).allMatch(attempts().getFirst()::equals);
+  }
+
+  @Test
+  void aDefinitiveRefusalLetsTheNextRequestStartAgain() {
+    when(stripe.create(any(), any(), any(), any()))
+        .thenThrow(new HotelAccounts.Refused())
+        .thenReturn("acct_1");
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", "wrong@example.com"))
+        .isInstanceOf(HotelAccounts.Refused.class);
+
+    accounts.setUp(provider, "AU", EMAIL);
+
+    assertThat(attempts()).hasSize(2).doesNotHaveDuplicates();
+  }
+
+  private java.util.List<UUID> attempts() {
+    var attempt = ArgumentCaptor.forClass(UUID.class);
+    verify(stripe, atLeastOnce()).create(attempt.capture(), any(), any(), any());
+    return attempt.getAllValues();
+  }
+}
