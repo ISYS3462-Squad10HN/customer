@@ -217,7 +217,7 @@ final class FixturePms implements FixtureResponder {
         Stream.of(City.values())
             .filter(known -> known.code.equals(code))
             .findFirst()
-            .orElseThrow(() -> new Refusal("UNKNOWN_CITY"));
+            .orElseThrow(() -> missingCity(topic, payload));
     var criteria = criteria(payload);
     if (topic.equals(ROOMS)) return rooms(city, criteria);
     if (criteria.providerId() != null) {
@@ -225,6 +225,15 @@ final class FixturePms implements FixtureResponder {
       return page(List.of(details(hotel)), null);
     }
     return search(city, criteria);
+  }
+
+  // Contract part 1, sections 3 and 11. A stale link can outlive a city's last listing.
+  private static Refusal missingCity(String topic, JsonNode payload) {
+    if (topic.equals(PROVIDERS) && !payload.hasNonNull("providerId"))
+      return new Refusal("UNKNOWN_CITY");
+    if (topic.equals(ROOMS) && payload.hasNonNull("providerId") && payload.hasNonNull("roomId"))
+      return new Refusal("ROOM_NOT_FOUND");
+    return new Refusal("PROVIDER_NOT_FOUND");
   }
 
   private static Criteria criteria(JsonNode payload) {

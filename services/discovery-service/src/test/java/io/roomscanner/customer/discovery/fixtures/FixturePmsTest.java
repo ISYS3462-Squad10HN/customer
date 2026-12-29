@@ -75,11 +75,27 @@ class FixturePmsTest {
         "providers|{\"cityCode\":\"VN-HAN\",\"matchMode\":\"SOME\"}|INVALID_FILTER",
         "providers|{\"cityCode\":\"VN-HAN\",\"providerId\":\"x\"}|PROVIDER_NOT_FOUND",
         "rooms|{\"cityCode\":\"VN-HAN\"}|PROVIDER_NOT_FOUND",
-        "rooms|{\"cityCode\":\"VN-XXX\"}|UNKNOWN_CITY"
+        "rooms|{\"cityCode\":\"VN-XXX\"}|PROVIDER_NOT_FOUND",
+        "rooms|{}|CITY_REQUIRED",
+        "providers|{\"cityCode\":\"VN-XXX\"}|UNKNOWN_CITY"
       })
   void everyRefusalUsesItsContractCode(String area, String payload, String code) {
     var type = area.equals("rooms") ? "RoomListingsRequest" : "ProviderSearchRequest";
     assertError(ask(area, type, payload), code, false);
+  }
+
+  @Test
+  void staleLinksInACityWithoutSharedRoomsHaveScopedErrors() {
+    var hotel = provider("Hanoi Lake Hotel");
+    var room = rooms(hotel, "").at("/payload/items/0/roomId").asString();
+    var providerArgs = "{\"cityCode\":\"VN-XXX\",\"providerId\":\"" + hotel + "\"";
+    assertError(
+        ask("providers", "ProviderSearchRequest", providerArgs + "}"), "PROVIDER_NOT_FOUND", false);
+    assertError(ask("rooms", "RoomListingsRequest", providerArgs + "}"), "PROVIDER_NOT_FOUND", false);
+    assertError(
+        ask("rooms", "RoomListingsRequest", providerArgs + ",\"roomId\":\"" + room + "\"}"),
+        "ROOM_NOT_FOUND",
+        false);
   }
 
   @Test
