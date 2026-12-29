@@ -465,6 +465,22 @@ class DeploymentTest(unittest.TestCase):
                 containers[service][part].update(change)
                 self.assert_runtime(containers, "ingress")
 
+    def test_gateway_may_also_reach_the_session_cache_and_nothing_else(self):
+        """The commerce routes check signed-out sessions in redis-identity."""
+        for extra, allowed in (("cache-identity", True), ("data", False), ("cache-commerce", False)):
+            with self.subTest(extra=extra):
+                config = self.ingress_config()
+                config["services"]["api-gateway"]["networks"][extra] = None
+                containers = self.running_ingress()
+                containers["api-gateway"]["NetworkSettings"]["Networks"][f"{deploy.PROJECT}_{extra}"] = {}
+                if allowed:
+                    deploy.guard_ingress(config, self.root.resolve())
+                    self.assert_runtime(containers)
+                    continue
+                with self.assertRaisesRegex(RuntimeError, "gateway"):
+                    deploy.guard_ingress(config, self.root.resolve())
+                self.assert_runtime(containers, "gateway")
+
     def test_running_gateway_must_be_private_even_with_updated_files(self):
         binding = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8080"}]}
         for field, update in (("HostConfig", {"PortBindings": binding}),
