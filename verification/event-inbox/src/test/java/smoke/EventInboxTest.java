@@ -104,12 +104,18 @@ class EventInboxTest {
 
   private enum Original {
     COMPLETED,
+    RETRIED,
     UNANSWERED
   }
 
   @Test
   void replayAndRevoke() throws Exception {
     exercise(Original.COMPLETED);
+  }
+
+  @Test
+  void delayedReplyAfterRetry() throws Exception {
+    exercise(Original.RETRIED);
   }
 
   @Test
@@ -200,7 +206,25 @@ class EventInboxTest {
       final byte[] bytes;
       var oldId = correlation(req);
       awaitSent(sql, fav, oldId);
-      if (original == Original.COMPLETED) {
+      if (original == Original.RETRIED) {
+        // Advance only the disposable job's deadline. The normal dispatcher must send the retry.
+        assertThat(
+                sql.sql(
+                        "UPDATE regional_event_exchange SET retry_at=CURRENT_TIMESTAMP"
+                            + " WHERE correlation_id=? AND received_body IS NULL"
+                            + " AND completed_at IS NULL")
+                    .param(oldId)
+                    .update())
+            .isOne();
+        var retry = consumer.poll(Duration.ofSeconds(15)).iterator().next();
+        assertThat(retry.offset()).isGreaterThan(req.offset());
+        assertThat(retry.key()).isEqualTo(req.key());
+        assertThat(correlation(retry)).isEqualTo(oldId);
+        assertThat(retry.value()).isEqualTo(req.value());
+        assertThat(delivered.get()).isNull();
+        assertInvisible(restarted, user);
+      }
+      if (original != Original.UNANSWERED) {
         replay(template, req, body);
 
         org.awaitility.Awaitility.await()
@@ -238,6 +262,16 @@ class EventInboxTest {
         assertThat(items.getFirst().event().cityCode()).isEqualTo("KR-SEL");
         assertThat(items.getFirst().topProviders().getFirst().name()).isEqualTo("Riverside");
         previous = items.getFirst().notificationId();
+        if (original == Original.RETRIED) {
+          var hints = new ArrayList<Hint>();
+          long cursor = restarted.push(user, 0, hints::add);
+          restarted.push(user, cursor, hints::add);
+          assertThat(hints).containsExactly(new Hint(previous, items.getFirst().type()));
+          assertInvisible(restarted, other);
+          assertThat(pg.queryForList("SELECT mail_state FROM notification_delivery", String.class))
+              .containsExactly("NONE");
+          return;
+        }
         verifyExpiryDuringLookup(favourites, bytes);
       } else {
         bytes = null;
