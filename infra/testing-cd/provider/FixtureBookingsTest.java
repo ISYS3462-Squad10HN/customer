@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 
 /** The Testing stand-in must keep the published booking contract, whatever is lost or repeated. */
@@ -352,6 +354,20 @@ class FixtureBookingsTest extends FixtureBookingScenario {
     wrongReply.headers().add("replyTo", "rs.pp.cp.booking-quote.reply".getBytes(UTF_8));
     assertThat(bookings.answer(wrongReply)).isNull();
     assertThat(status().path("result").asString()).isEqualTo("UNKNOWN");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"correlationId", "replyTo"})
+  void aBookingIgnoredForItsHeadersStaysUnknownAfterARestart(String header) {
+    var quote = ask("booking-quote", "{" + stay(BAY) + "}");
+    var ignored = request("booking-create", create(BAY, quote, payment(quote)));
+    ignored.headers().remove(header);
+    assertThat(bookings.answer(ignored)).isNull();
+
+    restart(List.copyOf(history));
+    assertThat(status().path("result").asString()).isEqualTo("UNKNOWN");
+    later(LONG_AFTER);
+    assertThat(outcomes()).as("no booking, so no payment decision").isEmpty();
   }
 
   @Test

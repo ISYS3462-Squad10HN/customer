@@ -500,7 +500,7 @@ class Stack:
         if provider:
             # Both containers use the same signed Testing image, with disjoint entry points.
             services[PROVIDER] = {
-                **services[DISCOVERY], "networks": ["data"], "mem_limit": "224m",
+                **services[DISCOVERY], "networks": ["data"], "mem_limit": "176m",
                 "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
                 "volumes": ["./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro"],
                 "entrypoint": ["java", "-cp", "fixtures:classes:libs/*",
@@ -510,7 +510,7 @@ class Stack:
                     "SPRING_PROFILES_ACTIVE": "local", "ROOMSCANNER_SERVICE_PASSWORD": "unused",
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
                     "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
-                    "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx96m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
+                    "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
                 },
             }
             services[DISCOVERY].update({

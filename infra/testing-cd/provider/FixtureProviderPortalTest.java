@@ -176,7 +176,8 @@ class FixtureProviderPortalTest {
     for (var code : new String[] {"JP-SPK", "KR-PUS"}) {
       for (var query : new String[] {TOKYO, LEGACY}) {
         var criteria =
-            query.replace("Tokyo", FixtureMarkets.get(code).city())
+            query
+                .replace("Tokyo", FixtureMarkets.get(code).city())
                 .replace("\"JP\"", "\"" + code.substring(0, 2) + "\"")
                 .replace("JP-TYO", code);
         var result = page(criteria, null);

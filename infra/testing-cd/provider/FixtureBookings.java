@@ -134,17 +134,6 @@ final class FixtureBookings {
       settle(request);
       return null;
     }
-    var exchange = request.topic().replace("rs.cp.pp.", "").replace(".request", "");
-    var correlation = request.headers().lastHeader("correlationId");
-    var replyTo = request.headers().lastHeader("replyTo");
-    if (correlation == null
-        || correlation.value() == null
-        || replyTo == null
-        || replyTo.value() == null
-        || !replyTopic(exchange).equals(new String(replyTo.value(), UTF_8))) {
-      LOG.warn("Ignored a request on {} without its contract headers", request.topic());
-      return null;
-    }
     var body = handle(request);
     if (body == null) {
       LOG.warn("Ignored a request on {} that does not match the contract", request.topic());
@@ -160,8 +149,8 @@ final class FixtureBookings {
     }
     var reply =
         new ProducerRecord<>(
-            replyTopic(exchange), (String) body.get("orderId"), JSON.writeValueAsBytes(body));
-    reply.headers().add("correlationId", correlation.value());
+            replyTopicFor(request), (String) body.get("orderId"), JSON.writeValueAsBytes(body));
+    reply.headers().add("correlationId", request.headers().lastHeader("correlationId").value());
     return reply;
   }
 
@@ -176,16 +165,34 @@ final class FixtureBookings {
     return messages;
   }
 
+  private static String replyTopicFor(ConsumerRecord<String, byte[]> request) {
+    return replyTopic(request.topic().replace("rs.cp.pp.", "").replace(".request", ""));
+  }
+
+  private static boolean hasReplyHeaders(ConsumerRecord<String, byte[]> request) {
+    var correlation = request.headers().lastHeader("correlationId");
+    var replyTo = request.headers().lastHeader("replyTo");
+    return correlation != null
+        && correlation.value() != null
+        && replyTo != null
+        && replyTo.value() != null
+        && replyTopicFor(request).equals(new String(replyTo.value(), UTF_8));
+  }
+
+  /** Live requests and history go through here, so a restart never accepts an ignored request. */
   private Map<String, Object> handle(ConsumerRecord<String, byte[]> request) {
     var at = Instant.ofEpochMilli(request.timestamp());
     var topic = request.topic();
+    if (topic.equals(SETTLEMENT_TOPIC)) {
+      settle(request);
+      return null;
+    }
+    if (!hasReplyHeaders(request)) return null;
     if (topic.equals(requestTopic(QUOTE)))
       return quote(read(request, FixtureQuote.Request.class), at);
     if (topic.equals(requestTopic(CREATE))) return create(read(request, Create.class), at);
     if (topic.equals(requestTopic(CANCEL))) return cancel(read(request, Cancel.class), at);
-    if (topic.equals(requestTopic(STATUS))) return status(read(request, StatusRequest.class), at);
-    settle(request);
-    return null;
+    return status(read(request, StatusRequest.class), at);
   }
 
   /** Only a newer revision counts. A report never changes a booking or sends anything. */
