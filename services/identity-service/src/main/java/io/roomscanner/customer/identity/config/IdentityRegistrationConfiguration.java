@@ -5,6 +5,7 @@ import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.crypto.Argon2PasswordHasher;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountShard;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcMigrations;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcPasswordResets;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
 import io.roomscanner.customer.identity.adapters.out.mail.SmtpAccountMail;
@@ -44,14 +45,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -69,6 +74,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnableConfigurationProperties(IdentityRegistrationProperties.class)
 @EnableScheduling
 class IdentityRegistrationConfiguration {
+  private static final Logger LOG =
+      Logger.getLogger(IdentityRegistrationConfiguration.class.getName());
   // Shorter than an activation link, because this one opens an account that is already in use.
   private static final Duration PASSWORD_RESET_TTL = Duration.ofHours(1);
 
@@ -119,6 +126,24 @@ class IdentityRegistrationConfiguration {
       return database;
     }
 
+    /** A database that does not answer is left alone: the service also runs without one shard. */
+    void requireMigrations() {
+      check("directory", () -> JdbcMigrations.requireDirectory(directory));
+      shards.forEach(
+          (id, source) -> check("shard " + id, () -> JdbcMigrations.requireShard(source)));
+    }
+
+    private static void check(String name, Runnable requirement) {
+      try {
+        requirement.run();
+      } catch (DataAccessException ex) {
+        LOG.log(
+            Level.WARNING,
+            "Migrations of the Identity {0} were not checked: {1}",
+            new Object[] {name, ex.getClass().getSimpleName()});
+      }
+    }
+
     @Override
     public void close() {
       pools.forEach(HikariDataSource::close);
@@ -128,6 +153,15 @@ class IdentityRegistrationConfiguration {
   @Bean
   IdentityDatabases identityDatabases(IdentityRegistrationProperties properties) {
     return new IdentityDatabases(properties);
+  }
+
+  /**
+   * The service becomes ready only after this. If a migration is missing it stops instead, so a
+   * rollout keeps the version that still works.
+   */
+  @Bean
+  ApplicationRunner migrationCheck(IdentityDatabases databases) {
+    return arguments -> databases.requireMigrations();
   }
 
   @Bean

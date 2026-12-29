@@ -420,8 +420,13 @@ class PostgresProfileTest {
     var account = accounts.sql("SELECT * FROM customer_account").query().singleRow();
     var session = accounts.sql("SELECT * FROM refresh_session").query().singleRow();
 
+    assertThatThrownBy(() -> JdbcMigrations.requireDirectory(directory))
+        .hasMessageContaining("db/directory");
+    assertThatThrownBy(() -> JdbcMigrations.requireShard(shard)).hasMessageContaining("db/shard");
     apply(directory, H2Stores.DIRECTORY_MIGRATIONS.subList(2, 3));
     apply(shard, H2Stores.SHARD_MIGRATIONS.subList(6, 7));
+    JdbcMigrations.requireDirectory(directory);
+    JdbcMigrations.requireShard(shard);
 
     var upgraded = accounts.sql("SELECT * FROM customer_account").query().singleRow();
     assertThat(upgraded).containsKey("migration_id");

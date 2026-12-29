@@ -158,8 +158,7 @@ public final class JdbcRefreshSessions implements RefreshSessions {
                       "LOCAL".equals(row.getString("auth_method")));
                 })
             .optional();
-    // Only an SSO account has a provider identity. A local session never reads sso_identity, so it
-    // also works on a shard that does not have V5 yet.
+    // Only an SSO account has a provider identity.
     return account.map(locked -> locked.local() ? locked : withProvider(customerId, locked));
   }
 

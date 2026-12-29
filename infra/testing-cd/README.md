@@ -64,12 +64,19 @@ jq -e '.code == "VALIDATION_FAILED" and any(.details[]; .field == "password")' "
 ### Later Identity migrations
 
 The controller installs a merged Identity image but applies no migrations.
-Neither readiness nor the check above notices a missing one. Before merging a
-change that needs new migrations, back up PostgreSQL and apply them on Testing
-as in step 2. The version that is still running must work with them.
+Before merging a change that needs new migrations, back up PostgreSQL and apply
+them on Testing as in step 2. The version that is still running must work with
+them.
 
-The account moves of #97 need directory V3 and shard V7. Without shard V7
-sign-in and token refresh fail. The version before #97 works with both files.
+From #97 on, Identity with registration enabled does not start if a database
+answers without a migration it needs. The guest script then restores the images
+that were running, and Testing stays on that revision. Apply the migration, then
+[replay the update](../../scripts/deploy/testing/README.md#replay-a-failed-update).
+This only limits the damage. The version before #97 has no such check, and a
+database that does not answer at the start is not checked.
+
+The account moves of #97 need directory V3 and shard V7 on both shards. The
+version before #97 works with these files.
 
 ## Signed delivery
 
