@@ -3,6 +3,7 @@ package io.roomscanner.customer.commerce.application;
 import io.roomscanner.customer.commerce.CommerceError;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
@@ -45,6 +46,9 @@ public class BookingPaymentService {
   }
 
   private static final String HELD = "AUTHORIZED";
+
+  /** A collection that starts too close to the price's expiry could finish after it. */
+  private static final Duration COLLECTION_MARGIN = Duration.ofSeconds(10);
 
   private record Amount(String currency, long minor) {}
 
@@ -155,7 +159,11 @@ public class BookingPaymentService {
             UUID.class,
             paymentId);
     if (waiting.isEmpty()) return;
-    boolean expired = quoteExpired(waiting.getFirst(), paymentId);
+    boolean expired =
+        !clock
+            .instant()
+            .plus(COLLECTION_MARGIN)
+            .isBefore(quoteExpiry(waiting.getFirst(), paymentId));
     PaymentPort.Result outcome;
     try {
       outcome =
@@ -286,6 +294,12 @@ public class BookingPaymentService {
       // A time that has not happened yet proves nothing. Keep looking the same attempt up.
       boolean unverified = capturedAt == null || capturedAt.isAfter(clock.instant());
       if (unverified || !onTime) {
+        if (!unverified && row.get("reconciliation_capture_at") == null)
+          System.getLogger(BookingPaymentService.class.getName())
+              .log(
+                  System.Logger.Level.ERROR,
+                  "Payment {0} was collected after its price expired and needs a manual check",
+                  paymentId);
         // Retain evidence without requesting a reservation, a new charge or a refund.
         jdbc.update(
             """
@@ -359,7 +373,8 @@ public class BookingPaymentService {
         jdbc.queryForList(
             """
       select id as "paymentId", purpose, booking_id as "bookingId",currency,amount_minor as "amountMinor",
-        case when status='PROCESSING' and authorized_at is not null then 'AUTHORIZED'
+        case when status='PROCESSING' and authorized_at is not null and not reconciliation_capture_seen
+            then 'AUTHORIZED'
           when status='RELEASED' and paid_out_at is not null then 'PAID_OUT' else status end as status,
         case when refunded_at is null then 0 else amount_minor end as "refundedAmountMinor",
         case when purpose='PREMIUM' then 100 end as "amountUsd",

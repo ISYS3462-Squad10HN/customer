@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.param.ConfirmationTokenCreateParams;
+import com.stripe.param.PaymentIntentCreateParams;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.util.Optional;
 import java.util.UUID;
@@ -114,7 +115,48 @@ class StripeSandboxTest {
     assertThat(stripe.cancelHold(attempt, held.reference()).status()).isEqualTo("DECLINED");
   }
 
-  /** Needs a test-mode connected account with transfers active, in the platform's currency. */
+  /** This Stripe test card makes the money available at once, so a payout needs no waiting days. */
+  private String availablePayment() throws StripeException {
+    return new StripeClient(System.getenv("STRIPE_SECRET_KEY"))
+        .v1()
+        .paymentIntents()
+        .create(
+            PaymentIntentCreateParams.builder()
+                .setAmount(25950L)
+                .setCurrency("usd")
+                .setPaymentMethod("pm_card_bypassPending")
+                .setAutomaticPaymentMethods(
+                    PaymentIntentCreateParams.AutomaticPaymentMethods.builder()
+                        .setEnabled(true)
+                        .setAllowRedirects(
+                            PaymentIntentCreateParams.AutomaticPaymentMethods.AllowRedirects.NEVER)
+                        .build())
+                .setConfirm(true)
+                .build())
+        .getId();
+  }
+
+  /** Needs a test-mode connected account with transfers and payouts active. */
+  @Test
+  @EnabledIfEnvironmentVariable(named = "STRIPE_TEST_HOTEL_ACCOUNT", matches = "acct_.+")
+  void theHotelsMoneyIsPaidOutToItsTestBank() throws Exception {
+    var release = UUID.randomUUID();
+    var payment = availablePayment();
+    var sent = stripe.settle(release, "RELEASE", payment, "USD", 25950);
+    // Stripe needs a moment to settle a new charge. Commerce waits and asks again as well.
+    for (int tries = 0; tries < 10 && sent.status().equals("NOT_SENT"); tries++) {
+      Thread.sleep(1000);
+      sent = stripe.settle(release, "RELEASE", payment, "USD", 25950);
+    }
+    assertThat(sent.status()).isEqualTo("SUCCESS");
+
+    var payout = stripe.settle(release, "PAYOUT", sent.reference(), "USD", 25950);
+    assertThat(payout.status()).isIn("PENDING", "SUCCESS");
+    assertThat(payout.reference()).startsWith("po_");
+    assertThat(stripe.lookupTransfer(release, "PAYOUT", sent.reference()).orElseThrow().reference())
+        .isEqualTo(payout.reference());
+  }
+
   @Test
   @EnabledIfEnvironmentVariable(named = "STRIPE_TEST_HOTEL_ACCOUNT", matches = "acct_.+")
   void aCollectedPaymentIsTransferredToTheHotelAndTakenBack() {

@@ -228,6 +228,34 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
     verifyNoInteractions(outbox);
   }
 
+  @Test
+  void aHoldIsCancelledWhenTooLittleTimeIsLeftToCollectIt() {
+    when(port.cancelHold(payment, "pi")).thenReturn(result("DECLINED", "pi"));
+
+    paymentsAt(now.plusSeconds(55)).confirm(payment, result("AUTHORIZED", "pi"));
+
+    verify(port, never()).collect(any(), any());
+    assertThat(payments.read(customer, payment)).containsEntry("status", "FAILED");
+  }
+
+  @Test
+  void moneyCollectedTooLateIsKeptAsEvidenceAndNotShownAsOnlyHeld() {
+    var late = now.plusSeconds(60);
+    when(port.collect(payment, "pi")).thenThrow(new IllegalStateException("timeout"));
+    paymentsAt(now.plusSeconds(40)).confirm(payment, result("AUTHORIZED", "pi"));
+
+    paymentsAt(now.plusSeconds(61)).confirm(payment, captured("pi", late));
+
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PROCESSING");
+    assertThat(
+            jdbc.queryForObject(
+                "select reconciliation_capture_at from commerce_payment where id=?",
+                Timestamp.class,
+                payment))
+        .isEqualTo(Timestamp.from(late));
+    verifyNoInteractions(outbox);
+  }
+
   private void released() {
     payments.confirm(payment, success("pi"));
     when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr"));
@@ -347,6 +375,74 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
 
     verify(port, times(1)).settle(release, "PAYOUT", "tr", "USD", 11475);
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
+  }
+
+  @Test
+  void aWaitingPayoutIsNotSentWhileACancellationIsBeingDecided() {
+    released();
+    when(port.settle(release, "PAYOUT", "tr", "USD", 11475)).thenReturn(result("NOT_SENT", null));
+    settlementAt(AFTER_CHECK_OUT).resume();
+    jdbc.update(
+        "update commerce_booking set status='CANCELLATION_REQUESTED',before_cancel='CONFIRMED' where id=?",
+        booking);
+
+    settlementAt(AFTER_CHECK_OUT.plusSeconds(120)).resume();
+
+    verify(port, times(1)).settle(release, "PAYOUT", "tr", "USD", 11475);
+  }
+
+  @Test
+  void aPassThatStopsAfterTheRefundLeavesTheReversalReadyToSend() {
+    UUID refund = Ids.next();
+    released();
+    // An unusable refund result stops this pass the way a crash would.
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475))
+        .thenReturn(new PaymentPort.Result("SUCCESS", "re", "other", "USD", 11475));
+    when(port.settle(refund, "REVERSAL", "tr", "USD", 11475)).thenReturn(success("trr"));
+    assertThatThrownBy(
+            () -> outcomes.apply(booking, 2, "CANCELLED_BY_PROVIDER", reservation, refund))
+        .isInstanceOf(CommerceError.class);
+
+    settlement.resume();
+
+    verify(port, times(1)).settle(refund, "REFUND", "pi", "USD", 11475);
+    verify(port, times(1)).settle(refund, "REVERSAL", "tr", "USD", 11475);
+  }
+
+  private Object settlementValue(String column, String operation) {
+    return jdbc.queryForMap(
+            "select * from commerce_settlement where payment_id=? and operation=?",
+            payment,
+            operation)
+        .get(column);
+  }
+
+  @Test
+  void anAcceptedPayoutFoundByLookupKeepsItsReferenceAndIsNotFlagged() {
+    released();
+    when(port.settle(release, "PAYOUT", "tr", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    when(port.lookupTransfer(release, "PAYOUT", "tr"))
+        .thenReturn(Optional.of(result("PENDING", "po")));
+    settlementAt(AFTER_CHECK_OUT).resume();
+
+    settlementAt(AFTER_CHECK_OUT.plus(Duration.ofDays(2))).reconcilePending();
+
+    assertThat(settlementValue("result_reference", "PAYOUT")).isEqualTo("po");
+    assertThat(settlementValue("flagged_at", "PAYOUT")).isNull();
+  }
+
+  @Test
+  void anActionThatCannotBeSentForADayIsFlagged() {
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(result("NOT_SENT", null));
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    settlementAt(now.plus(Duration.ofHours(12))).resume();
+
+    settlementAt(now.plus(Duration.ofHours(25))).reconcilePending();
+
+    assertThat(settlementValue("status", "RELEASE")).isEqualTo("READY");
+    assertThat(settlementValue("flagged_at", "RELEASE")).isNotNull();
   }
 
   @Test

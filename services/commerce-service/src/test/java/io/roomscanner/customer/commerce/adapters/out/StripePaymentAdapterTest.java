@@ -673,20 +673,25 @@ class StripePaymentAdapterTest {
         200,
         """
         {"id":"acct_hotel","object":"account","capabilities":{"transfers":"active"}}""");
-    reply("GET /v1/payment_intents/pi_ok", 200, paidIn("usd"));
+    reply("GET /v1/payment_intents/pi_ok", 200, paidIn("usd", 25950));
   }
 
-  private String paidIn(String settlementCurrency) {
+  private String paidIn(String settlementCurrency, long settledAmount) {
     return intent("pi_ok", "succeeded", attempt)
         .replace(
             "\"object\":\"balance_transaction\"",
-            "\"object\":\"balance_transaction\",\"currency\":\"" + settlementCurrency + "\"");
+            "\"object\":\"balance_transaction\",\"amount\":"
+                + settledAmount
+                + ",\"currency\":\""
+                + settlementCurrency
+                + "\"");
   }
 
   private String transfer(String id, UUID owner) {
     return """
         {"id":"%s","object":"transfer","amount":25950,"currency":"usd","destination":"acct_hotel",
-         "source_transaction":"ch_1","metadata":{"actionId":"%s"}}"""
+         "source_transaction":"ch_1",
+         "metadata":{"actionId":"%s","orderCurrency":"USD","orderAmount":"25950"}}"""
         .formatted(id, owner);
   }
 
@@ -715,6 +720,48 @@ class StripePaymentAdapterTest {
     assertThat(calls).noneMatch(c -> c.path().endsWith("/capture"));
   }
 
+  /** An Australian Stripe account settles a USD charge in AUD and can only move the AUD. */
+  @Test
+  void convertedMoneyMovesInTheSettlementCurrencyAndIsReportedInTheOrdersCurrency() {
+    hotelCanReceive();
+    reply("GET /v1/payment_intents/pi_ok", 200, paidIn("aud", 39000));
+    var converted =
+        transfer("tr_1", action)
+            .replace("25950,\"currency\":\"usd\"", "39000,\"currency\":\"aud\"");
+    reply("POST /v1/transfers", 200, converted);
+    reply("GET /v1/transfers/tr_1", 200, converted);
+    reply(
+        "GET /v1/balance",
+        200,
+        """
+        {"object":"balance","available":[{"amount":39000,"currency":"aud"}]}""");
+    reply("POST /v1/payouts", 200, payout("paid"));
+    reply(
+        "POST /v1/transfers/tr_1/reversals",
+        200,
+        """
+        {"id":"trr_1","object":"transfer_reversal","amount":39000,"currency":"aud","transfer":"tr_1",
+         "metadata":{"orderCurrency":"USD","orderAmount":"25950"}}""");
+
+    for (var step :
+        Map.of(
+                "RELEASE", "/v1/transfers",
+                "PAYOUT", "/v1/payouts",
+                "REVERSAL", "/v1/transfers/tr_1/reversals")
+            .entrySet()) {
+      var original = step.getKey().equals("RELEASE") ? "pi_ok" : "tr_1";
+      var result = adapter.settle(action, step.getKey(), original, "USD", 25950);
+
+      assertThat(last("POST", step.getValue()).body())
+          .contains("amount=39000", "metadata[orderAmount]=25950", "metadata[orderCurrency]=USD");
+      assertThat(result.status()).isEqualTo("SUCCESS");
+      assertThat(result.currency()).isEqualTo("USD");
+      assertThat(result.amountMinor()).isEqualTo(25950);
+    }
+    assertThat(last("POST", "/v1/transfers").body()).contains("currency=aud");
+    assertThat(last("POST", "/v1/payouts").body()).contains("currency=aud");
+  }
+
   @Test
   void aHotelThatCannotReceiveMoneyIsLeftWaitingAndNothingIsSent() {
     hotelCanReceive();
@@ -729,12 +776,7 @@ class StripePaymentAdapterTest {
     assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
         .isEqualTo("NOT_SENT");
 
-    // Stripe refuses a transfer in another currency than the one the charge settled in.
     hotelCanReceive();
-    reply("GET /v1/payment_intents/pi_ok", 200, paidIn("aud"));
-    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
-        .isEqualTo("NOT_SENT");
-
     reply("GET /v1/payment_intents/pi_ok", 500, "{\"error\":{\"type\":\"api_error\"}}");
     assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
         .isEqualTo("NOT_SENT");
@@ -761,15 +803,35 @@ class StripePaymentAdapterTest {
         "POST /v1/transfers/tr_1/reversals",
         200,
         """
-        {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd","transfer":"tr_1"}""");
+        {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd","transfer":"tr_1",
+         "metadata":{"orderCurrency":"USD","orderAmount":"25950"}}""");
+    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
 
     var result = adapter.settle(action, "REVERSAL", "tr_1", "USD", 25950);
 
     var call = last("POST", "/v1/transfers/tr_1/reversals");
-    assertThat(call.idempotencyKey()).isEqualTo("reversal-" + action);
+    assertThat(call.idempotencyKey()).startsWith("reversal-" + action);
     assertThat(call.body()).contains("amount=25950", "metadata[actionId]=" + action);
     assertThat(result.status()).isEqualTo("SUCCESS");
     assertThat(result.reference()).isEqualTo("trr_1");
+  }
+
+  /** Stripe replays a stored refusal for a reused key, even after the hotel's balance recovers. */
+  @Test
+  void aReversalRefusedForLowBalanceIsAskedAgainUnderANewKey() {
+    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
+    reply(
+        "POST /v1/transfers/tr_1/reversals",
+        400,
+        "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"balance_insufficient\"}}");
+
+    assertThat(adapter.settle(action, "REVERSAL", "tr_1", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    var firstKey = last("POST", "/v1/transfers/tr_1/reversals").idempotencyKey();
+    adapter.settle(action, "REVERSAL", "tr_1", "USD", 25950);
+
+    assertThat(last("POST", "/v1/transfers/tr_1/reversals").idempotencyKey())
+        .isNotEqualTo(firstKey);
   }
 
   private void hotelBalance(long available) {
@@ -785,7 +847,7 @@ class StripePaymentAdapterTest {
   private String payout(String status) {
     return """
         {"id":"po_1","object":"payout","status":"%s","amount":25950,"currency":"usd",
-         "metadata":{"actionId":"%s"}}"""
+         "metadata":{"actionId":"%s","orderCurrency":"USD","orderAmount":"25950"}}"""
         .formatted(status, action);
   }
 
@@ -837,7 +899,7 @@ class StripePaymentAdapterTest {
             false,
             """
             {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd",
-             "metadata":{"actionId":"%s"}}"""
+             "metadata":{"actionId":"%s","orderCurrency":"USD","orderAmount":"25950"}}"""
                 .formatted(action)));
     reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
     reply("GET /v1/payouts", 200, list(true, payout("paid")));

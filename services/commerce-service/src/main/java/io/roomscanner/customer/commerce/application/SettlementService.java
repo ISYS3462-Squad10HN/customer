@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -185,7 +186,8 @@ public class SettlementService {
                 ? processor.lookupRefund(action, original)
                 : processor.lookupTransfer(action, operation, original);
         found
-            .filter(result -> !"PENDING".equals(result.status()))
+            .filter(
+                result -> !"PENDING".equals(result.status()) || isAcceptedPayout(operation, result))
             .ifPresent(result -> resolve(action, operation, result));
       } catch (RuntimeException unresolved) {
         // One failed check must not block other actions or the follow-up below.
@@ -196,6 +198,10 @@ public class SettlementService {
             verificationFailure(unresolved));
       }
     }
+  }
+
+  private static boolean isAcceptedPayout(String operation, PaymentPort.Result result) {
+    return "PAYOUT".equals(operation) && result.reference() != null;
   }
 
   /**
@@ -209,7 +215,7 @@ public class SettlementService {
         jdbc.queryForList(
             """
         update commerce_settlement set flagged_at=?
-        where status='PENDING' and flagged_at is null and pending_since<=?
+        where status in ('PENDING','READY') and flagged_at is null and pending_since<=?
           and (operation<>'PAYOUT' or result_reference is null)
         returning action_id,operation
         """,
@@ -226,18 +232,31 @@ public class SettlementService {
     return "PROCESSOR_LOOKUP_UNAVAILABLE";
   }
 
-  /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
+  /** Send one action at a time, so an interruption never strands an action that was not sent. */
   void execute(UUID payment) {
-    var work =
-        tx.execute(
+    for (var next = claim(payment); next.isPresent(); next = claim(payment)) send(next.get());
+  }
+
+  /** Claim in PostgreSQL before I/O. Timeouts stay pending until verified reconciliation. */
+  private Optional<Action> claim(UUID payment) {
+    var now = clock.instant();
+    return tx
+        .execute(
             ignored ->
                 jdbc.query(
                     """
-      update commerce_settlement a set status='PENDING',pending_since=?
-      from commerce_payment p join commerce_booking b on p.booking_id=b.id
-      where a.payment_id=p.id and p.id=? and a.status='READY' and p.processor_account=?
-        and (a.operation<>'RELEASE' or b.status='CONFIRMED')
-      returning a.action_id,a.operation,a.original_reference,p.currency,p.amount_minor
+      with next as (
+        select a.action_id,a.operation,p.currency,p.amount_minor
+        from commerce_settlement a join commerce_payment p on p.id=a.payment_id
+        join commerce_booking b on b.id=p.booking_id
+        where p.id=? and a.status='READY' and p.processor_account=?
+          and (a.checked_at is null or a.checked_at<=?)
+          and (a.operation not in ('RELEASE','PAYOUT') or b.status='CONFIRMED')
+        order by a.operation limit 1 for update of a skip locked
+      )
+      update commerce_settlement a set status='PENDING',pending_since=coalesce(a.pending_since,?)
+      from next where a.action_id=next.action_id and a.operation=next.operation
+      returning a.action_id,a.operation,a.original_reference,next.currency,next.amount_minor
       """,
                     (r, n) ->
                         new Action(
@@ -246,26 +265,30 @@ public class SettlementService {
                             r.getString(3),
                             r.getString(4),
                             r.getLong(5)),
-                    Timestamp.from(clock.instant()),
                     payment,
-                    processor.account()));
-    for (var command : work) {
-      PaymentPort.Result result;
-      try {
-        result =
-            processor.settle(
-                command.action(),
-                command.operation(),
-                command.original(),
-                command.currency(),
-                command.amount());
-      } catch (RuntimeException unavailable) {
-        result =
-            new PaymentPort.Result(
-                "PENDING", null, processor.account(), command.currency(), command.amount());
-      }
-      resolve(command.action(), command.operation(), result);
+                    processor.account(),
+                    Timestamp.from(now.minus(RETRY_NOT_SENT)),
+                    Timestamp.from(now)))
+        .stream()
+        .findFirst();
+  }
+
+  private void send(Action command) {
+    PaymentPort.Result result;
+    try {
+      result =
+          processor.settle(
+              command.action(),
+              command.operation(),
+              command.original(),
+              command.currency(),
+              command.amount());
+    } catch (RuntimeException unavailable) {
+      result =
+          new PaymentPort.Result(
+              "PENDING", null, processor.account(), command.currency(), command.amount());
     }
+    resolve(command.action(), command.operation(), result);
   }
 
   public void resolve(UUID action, String operation, PaymentPort.Result result) {
@@ -316,6 +339,8 @@ public class SettlementService {
                   action,
                   operation);
               if ("READY".equals(status)) return null;
+              if ("FAILED".equals(result.status()))
+                LOG.error("{} was refused and needs a manual check, action {}", operation, action);
               UUID id = (UUID) row.get("id");
               UUID booking = (UUID) row.get("booking_id");
               if ("RELEASE".equals(operation)) {
