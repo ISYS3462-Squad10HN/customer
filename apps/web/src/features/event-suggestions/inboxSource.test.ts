@@ -85,6 +85,33 @@ test('CP-EVENT-U02: split frames, replay, Last-Event-ID, reconnect snapshot and 
   }
 });
 
+test('CP-EVENT-M03: quiet stream rotations recover quickly but short failures back off', async () => {
+  vi.useFakeTimers();
+  const stream = (data: string) =>
+    new Response(data, { headers: { 'Content-Type': 'text/event-stream' } });
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(stream('id: ' + id + '\ndata: {}\n\n'))
+    .mockResolvedValueOnce(stream(':keepalive\n\n'))
+    .mockResolvedValueOnce(stream(':keepalive\n\n:keepalive\n\n'))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const refresh = vi.fn();
+  const stop = createInboxSource(send).subscribe(refresh);
+  try {
+    await vi.advanceTimersByTimeAsync(2005);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.calls[3]?.[1].headers['Last-Event-ID']).toBe(id);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
 test.each([410, 503, 401, 403])(
   'CP-EVENT-M03: recover a resumed Inbox stream after HTTP %i',
   async (status) => {
