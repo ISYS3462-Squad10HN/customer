@@ -3,6 +3,37 @@
 services:
   api-gateway:
     ports: !reset []
+    # The signed-in Commerce routes. The gateway reads revoked sessions from redis-identity.
+    env_file:
+      - path: ./.env.testing-gateway
+        required: false
+    networks:
+      cache-identity:
+        interface_name: eth2
+  # Off until .env.testing-commerce is installed and TESTING_COMMERCE_PROFILES is set.
+  commerce-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: ${TESTING_COMMERCE_PROFILES:-local}
+    env_file:
+      - path: ./.env.testing-commerce
+        required: false
+  redis-identity:
+    # Same command as compose.dev.yml. With a password it adds the gateway user, which may only
+    # check whether a session was revoked (CP-LOGIN-M04).
+    command:
+      - sh
+      - -ec
+      - |
+        set -- --appendonly yes --appendfsync everysec \
+          --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction \
+          --requirepass "$$REDIS_PASSWORD"
+        if [ -n "$$GATEWAY_REDIS_PASSWORD" ]; then
+          set -- "$$@" --user gateway on ">$$GATEWAY_REDIS_PASSWORD" "~identity:revoked:*" \
+            resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"
+        fi
+        exec redis-server "$$@"
+    environment:
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:-}
   identity-service:
     # Installed only after the Testing directory and both shards are provisioned.
     env_file:
