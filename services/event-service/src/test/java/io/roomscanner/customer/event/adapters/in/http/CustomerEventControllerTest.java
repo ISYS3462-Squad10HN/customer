@@ -1,6 +1,8 @@
 package io.roomscanner.customer.event.adapters.in.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -11,6 +13,7 @@ import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventFavouriteSto
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcSuggestionPlanner;
 import io.roomscanner.customer.event.application.EventAdministration.ScheduleChange;
+import io.roomscanner.customer.event.application.EventCatalogue;
 import io.roomscanner.customer.event.application.EventFavouriteService;
 import io.roomscanner.customer.event.application.EventFavouriteService.PremiumPeriod;
 import io.roomscanner.customer.event.domain.RegionalEvent;
@@ -19,9 +22,12 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
@@ -139,17 +145,35 @@ class CustomerEventControllerTest {
   private MockMvc expireDuringRead() {
     var expiry = Instant.parse("2027-01-01T00:00:00Z");
     var clock = org.mockito.Mockito.mock(java.time.Clock.class);
-    org.mockito.Mockito.when(clock.instant()).thenReturn(expiry.minusNanos(1), expiry);
+    var now = new AtomicReference<>(expiry.minusNanos(1));
+    var lookups = new AtomicInteger();
+    org.mockito.Mockito.when(clock.instant()).thenAnswer(call -> now.get());
+    var catalogueStore = spy(events);
+    var savedStore = spy(new JdbcEventFavouriteStore(sql, tx));
+    Answer<Object> expireOnReturn =
+        call -> {
+          var result = call.callRealMethod();
+          now.set(expiry);
+          return result;
+        };
+    doAnswer(expireOnReturn).when(catalogueStore).page(owner, null, null, null, 11);
+    doAnswer(expireOnReturn).when(catalogueStore).find(event.id());
+    doAnswer(expireOnReturn).when(savedStore).list(owner, null, 10);
     var service =
         new EventFavouriteService(
-            new JdbcEventFavouriteStore(sql, tx),
-            customer -> Optional.of(new PremiumPeriod(Instant.EPOCH, expiry)),
+            savedStore,
+            customer -> {
+              lookups.incrementAndGet();
+              return Optional.of(new PremiumPeriod(Instant.EPOCH, expiry));
+            },
             UUID::randomUUID,
             clock);
     var catalogue =
-        new CustomerEventConfiguration()
-            .eventCatalogue(db, (city, country, code) -> Optional.of(seoul), service);
-    return MockMvcBuilders.standaloneSetup(new CustomerEventController(catalogue, service)).build();
+        new EventCatalogue(catalogueStore, (city, country, code) -> Optional.of(seoul), service);
+    return MockMvcBuilders.standaloneSetup(new CustomerEventController(catalogue, service))
+        .alwaysExpect(result -> assertThat(now.get()).isEqualTo(expiry))
+        .alwaysExpect(result -> assertThat(lookups.get()).isOne())
+        .build();
   }
 
   @Test
