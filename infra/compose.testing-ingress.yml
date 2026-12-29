@@ -3,6 +3,11 @@
 services:
   api-gateway:
     ports: !reset []
+  identity-service:
+    # Installed only after the Testing directory and both shards are provisioned.
+    env_file:
+      - path: ./.env.testing-identity
+        required: false
   web:
     ports: !reset []
   nginx:
