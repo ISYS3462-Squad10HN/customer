@@ -792,7 +792,7 @@ test.each([
     { ...opened, status: 'EXPIRED', paymentStatus: 'UNVERIFIED' },
     'This price expired',
     'If you paid, the hotel refunds it in full',
-    true,
+    false,
   ],
   [
     { ...quoted, status: 'SUPERSEDED' },
@@ -930,6 +930,51 @@ test.each(['EXPIRED', 'SUPERSEDED', 'CANCELLED'] as const)(
     expect(statusText).not.toContain('before paying again');
   },
 );
+
+test('a partial refund is followed to the full amount, then checking stops', async () => {
+  current = {
+    ...confirmed,
+    status: 'CANCELLED',
+    cancelledBy: 'RECEPTIONIST',
+    paymentStatus: 'REFUND_PENDING',
+    refundAmountMinor: 18000,
+  };
+  await mount(page);
+  current = { ...current, paymentStatus: 'REFUNDED' };
+  await wait(10_000);
+  expect(text()!.replace(/\s/g, ' ')).toContain(
+    'The hotel refunded USD 180.00',
+  );
+  current = { ...current, refundAmountMinor: 36000 };
+  await wait(10_000);
+  expect(text()!.replace(/\s/g, ' ')).toContain(
+    'The hotel refunded USD 360.00',
+  );
+  const checks = sent('GET', '/' + id).length;
+  await wait(60_000);
+  expect(sent('GET', '/' + id)).toHaveLength(checks);
+});
+
+test('an expired price is replaceable again only after its payment is fully refunded', async () => {
+  current = { ...opened, status: 'EXPIRED', paymentStatus: 'UNVERIFIED' };
+  await mount(page);
+  expect(control('Get a new price')).toBeUndefined();
+  expect(control('Cancel stay')).toBeDefined();
+  for (const refund of [
+    { paymentStatus: 'PAID' },
+    { paymentStatus: 'REFUNDED', refundAmountMinor: null },
+    { paymentStatus: 'REFUND_PENDING', refundAmountMinor: 36000 },
+    { paymentStatus: 'REFUND_FAILED', refundAmountMinor: 36000 },
+    { paymentStatus: 'REFUNDED', refundAmountMinor: 18000 },
+  ] as const) {
+    current = { ...current, ...refund };
+    await wait(10_000);
+    expect(control('Get a new price')).toBeUndefined();
+  }
+  current = { ...current, refundAmountMinor: 36000 };
+  await wait(10_000);
+  expect(control('Get a new price')).toBeDefined();
+});
 
 // --- cancelling ---
 

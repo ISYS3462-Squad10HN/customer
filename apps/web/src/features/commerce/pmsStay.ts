@@ -137,6 +137,12 @@ function toUrl(value: unknown) {
   }
 }
 
+/** Refunds arrive in steps, so REFUNDED alone can still mean a part of the payment. */
+const isFullyRefunded = (order: PmsOrder) =>
+  order.paymentStatus === 'REFUNDED' &&
+  order.refundAmountMinor !== null &&
+  order.refundAmountMinor === order.amountMinor;
+
 /** How long to wait before reading the order again, or undefined when nothing is expected. */
 export function pollDelay(order: PmsOrder) {
   if (order.status === 'QUOTE_PENDING') return 2_000;
@@ -149,20 +155,24 @@ export function pollDelay(order: PmsOrder) {
       ['EXPIRED', 'SUPERSEDED', 'NOT_BOOKED', 'CANCELLED'].includes(
         order.status,
       )) ||
+    (order.paymentStatus === 'REFUNDED' && !isFullyRefunded(order)) ||
     order.cancellation === 'REQUESTED';
   return isChanging ? 10_000 : undefined;
 }
 
 /**
  * A price whose payment page was opened may already be paid. Replacing it would give up that
- * booking, so a new price waits until the owner has checked.
+ * booking, so a new price waits until the owner has checked. After expiry only a full refund
+ * settles it.
  */
 export function canAskNewPrice(order: PmsOrder) {
   return (
-    ['QUOTE_UNANSWERED', 'QUOTE_REFUSED', 'EXPIRED', 'NOT_BOOKED'].includes(
+    ['QUOTE_UNANSWERED', 'QUOTE_REFUSED', 'NOT_BOOKED'].includes(
       order.status,
     ) ||
-    (order.status === 'QUOTED' && !order.paymentOpened)
+    (order.status === 'QUOTED' && !order.paymentOpened) ||
+    (order.status === 'EXPIRED' &&
+      (!order.paymentOpened || isFullyRefunded(order)))
   );
 }
 
