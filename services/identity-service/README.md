@@ -16,7 +16,7 @@ Customer identity and accounts bounded context: registration, authentication, se
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
 - `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
 
-Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1` to `V6`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+Apply `db/directory` (V1–V2) to the directory database and `db/shard` (V1–V6) to both shards in version order before enabling registration. Phone recovery needs directory V2 even when the public profile is off. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
 
 - `registration_reservation` (directory) marks a route whose account is not confirmed yet.
 - `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
@@ -80,3 +80,24 @@ Behaviour:
 **For the gateway (#19).** A protected route must decrypt the access token, check `exp`, then refuse it if either revocation key exists, and answer 503 if Redis cannot be reached. Until the gateway does this, a signed-out access token is refused only by sign-out itself and works elsewhere until it expires.
 
 `RedisSignInStoresTest` checks routing, lockout and revocation on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.
+
+## Profile (#102)
+
+`GET /customers/me` and `PATCH /customers/me` (`getMyProfile`, `updateMyProfile`) are off unless `roomscanner.identity.profile.enabled=true`. They also need registration and sign-in enabled, and `db/directory/V2__phone_change.sql` applied to the directory. Every request needs the access token. An ended session gets 401, and 503 means that Redis could not confirm the session.
+
+**Contract.** Both operations follow the [merged contract at `d318dcf`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/d318dcfcbbdbdfadb790b9486d73573965f9d309/API%20contracts/customer-portal.openapi.yaml). The profile has no `membership`: Commerce owns it, and the portal reads it from `GET /memberships/me`. `ProfileContractTest` signs in and checks the real answers against the schemas of that revision, for local and Google accounts: 200 with and without a passport number, and 400, 401, 409 and 503. Its copy of the schemas is `src/test/resources/customer-profile-contract.json`. The gateway answers 413, a 415 for a compressed body and 504 itself. These tests cover the code, not a deployment.
+
+Keep the profile off until the gateway limits signed-in customers and #102 passes on Testing. A 409 tells whether a phone number is registered, so without that limit an account could be used to look up many numbers.
+
+- **Fields (CP-PROFILE-S01, U01).** A merge patch changes only the fields it names, with the registration rules. `passportNumber: null` clears the passport number; `null` is invalid for any other field. Email, password and unknown fields get 400, for local and SSO accounts alike. One invalid field refuses the whole edit.
+- **Saving.** An edit is saved in the account's shard before the answer, and only if the account did not change after it was read. Otherwise it is applied again to the newer account, so edits of different fields at the same moment are all kept.
+- **New phone number.** The directory and the shards are separate databases, so the number is claimed in the directory first (409 `PHONE_TAKEN` if another account has it), then saved in the shard, and then the old number is released. Sign-in compares the number with the shard, so only the saved number signs in at any point. `phone_change` in the directory marks a change that is not finished. Every minute a job settles the ones older than 2 minutes, with the shard's number as the truth. It takes up to 50 in each shard, oldest first, and the next run goes on behind the last one it tried. So a change that cannot be settled, for example because another transaction holds its row, does not stop the ones behind it. That place is kept in memory, and after a restart the job begins with the oldest again. After 20 seconds in one shard the job starts no further change there, so the other shard gets its turn. A change that has started still finishes, so 20 seconds is not the longest a run can take. Mail is retried on a thread of its own and does not wait for this job.
+- **Country of residence.** A country on the other shard gets 400 until accounts can move (#97).
+- **Logs.** The profile, the edit and the stored account print as `[hidden]`. `application.yml` holds back the Spring and PostgreSQL loggers that print arguments, SQL parameters or parts of a broken body, also when `root` or `org.springframework` is set to `TRACE`. Do not turn those up where real customers are.
+- **Avatar (CP-PROFILE-M01).** Not built yet.
+
+**Upgrade.** Apply `db/directory/V2__phone_change.sql` before this version starts with registration enabled, even while the profile is off. The recovery job reads that table. Without it the job logs a warning every minute; registration and sign-in do not use it.
+
+**Rollback.** Set `roomscanner.identity.profile.enabled=false` and restart Identity with registration enabled and directory V2 in place. This closes both profile endpoints. The recovery job still runs and retries after a database outage. Check `SELECT COUNT(*) FROM phone_change` in the directory after in-flight edits finish and the recovery window passes. Keep a recovery-capable instance running until the count reaches zero before reverting to an older image. If the count stays above zero, read the job's warnings. `Phone change recovery failed` names the error types and is tried again every minute. `Phone changes left open` means the shard in `account_route` has no such account. The job releases nothing then, because it cannot tell which number is right. Find the account in both shards first. Do not release phone claims by hand.
+
+`PostgresProfileTest` checks simultaneous edits and locked rows on PostgreSQL, under the same conditions as `PostgresRegistrationTest`.
