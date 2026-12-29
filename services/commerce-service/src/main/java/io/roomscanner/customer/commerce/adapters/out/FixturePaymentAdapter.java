@@ -68,6 +68,17 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
         : actual;
   }
 
+  // The ledger records the hold and the collection in one step, so no hold is ever left open.
+  @Override
+  public Result collect(UUID id, String reference) {
+    return lookup(id, reference).orElseThrow(() -> new IllegalStateException("Unknown payment"));
+  }
+
+  @Override
+  public Result cancelHold(UUID id, String reference) {
+    return collect(id, reference);
+  }
+
   @Override
   public Optional<Result> lookup(UUID id, String providerReference) {
     return db
@@ -139,11 +150,16 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
 
   @Override
   public Optional<Result> lookupRefund(UUID actionId, String original) {
+    return lookupTransfer(actionId, "REFUND", original);
+  }
+
+  @Override
+  public Optional<Result> lookupTransfer(UUID actionId, String operation, String original) {
     return db
         .query(
             """
         select state,reference,currency,amount_minor from commerce_demo_processor
-        where operation='REFUND' and id=? and original=?""",
+        where operation=? and id=? and original=?""",
             (row, n) ->
                 new Result(
                     row.getString(1),
@@ -151,6 +167,7 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
                     account(),
                     row.getString(3),
                     row.getLong(4)),
+            operation,
             actionId,
             original)
         .stream()
@@ -164,7 +181,8 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
 
   @Override
   public Result settle(UUID id, String operation, String original, String currency, long amount) {
-    String required = "REVERSAL".equals(operation) ? "RELEASE" : "CAPTURE";
+    String required =
+        "REVERSAL".equals(operation) || "PAYOUT".equals(operation) ? "RELEASE" : "CAPTURE";
     var verified =
         db.queryForObject(
             """

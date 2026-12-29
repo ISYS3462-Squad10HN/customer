@@ -417,7 +417,7 @@ class CommerceModeIsolationTest {
         var service =
             app.getBean(io.roomscanner.customer.commerce.application.SettlementService.class);
         when(stripe.lookupRefund(action, "pi_drain")).thenReturn(Optional.empty());
-        service.reconcileRefunds();
+        service.reconcilePending();
         var flagged =
             db.queryForObject(
                 "select flagged_at from commerce_settlement where action_id=?",
@@ -434,7 +434,7 @@ class CommerceModeIsolationTest {
             .thenReturn(
                 Optional.of(
                     new PaymentPort.Result("SUCCESS", "re_drain", "acct_test", "USD", 11475L)));
-        service.reconcileRefunds();
+        service.reconcilePending();
         service.resume();
         assertThat(
                 db.queryForObject(

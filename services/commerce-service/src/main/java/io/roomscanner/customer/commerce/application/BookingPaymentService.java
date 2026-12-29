@@ -44,6 +44,8 @@ public class BookingPaymentService {
         && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
   }
 
+  private static final String HELD = "AUTHORIZED";
+
   private record Amount(String currency, long minor) {}
 
   /** Commit the send claim first. A lost response can be reconciled, never resubmitted. */
@@ -82,8 +84,9 @@ public class BookingPaymentService {
     // A reply with no evidence must not overwrite a reference already recovered by lookup.
     if (result != null && "PENDING".equals(result.status()) && result.reference() == null) return;
     confirm(paymentId, result);
-    if (isDecline(result)) {
-      // Reconciliation can commit a terminal outcome while the capture call is in flight.
+    if (isDecline(result) || HELD.equals(result.status())) {
+      // An expired hold ends as a decline. Reconciliation can also commit a terminal outcome while
+      // the capture call is in flight.
       var saved =
           jdbc.queryForMap(
               "select status, decline_reason from commerce_payment where id=?", paymentId);
@@ -138,6 +141,34 @@ public class BookingPaymentService {
 
   public void confirm(UUID paymentId, PaymentPort.Result result) {
     recordResult(paymentId, result, false);
+    if (HELD.equals(result.status())) finishHold(paymentId, result.reference());
+  }
+
+  /** Collect held money while the price still stands. Otherwise give the hold up. */
+  private void finishHold(UUID paymentId, String reference) {
+    var waiting =
+        jdbc.queryForList(
+            """
+            select booking_id from commerce_payment
+            where id=? and status='PROCESSING' and authorized_at is not null
+            """,
+            UUID.class,
+            paymentId);
+    if (waiting.isEmpty()) return;
+    boolean expired = quoteExpired(waiting.getFirst(), paymentId);
+    PaymentPort.Result outcome;
+    try {
+      outcome =
+          expired
+              ? processor.cancelHold(paymentId, reference)
+              : processor.collect(paymentId, reference);
+    } catch (RuntimeException unresolved) {
+      // The hold is saved. Scheduled reconciliation reads its outcome and finishes it.
+      System.getLogger(BookingPaymentService.class.getName())
+          .log(System.Logger.Level.WARNING, "Held payment {0} is not finished yet", paymentId);
+      return;
+    }
+    recordResult(paymentId, outcome, false);
   }
 
   public void confirmSignedWebhook(UUID paymentId, PaymentPort.Result result) {
@@ -199,6 +230,19 @@ public class BookingPaymentService {
           paymentId);
       if (bookingId != null)
         jdbc.update("update commerce_booking set status='REJECTED' where id=?", bookingId);
+      return;
+    }
+    if (HELD.equals(result.status())) {
+      if (bookingId == null || result.reference() == null) throw mismatch();
+      jdbc.update(
+          """
+          update commerce_payment set processor_account=?,provider_reference=?,
+            authorized_at=coalesce(authorized_at,?) where id=?
+          """,
+          result.account(),
+          result.reference(),
+          Timestamp.from(clock.instant()),
+          paymentId);
       return;
     }
     if ("PENDING".equals(result.status())) {
@@ -314,11 +358,14 @@ public class BookingPaymentService {
     var result =
         jdbc.queryForList(
             """
-      select id as "paymentId", purpose, booking_id as "bookingId",status,currency,amount_minor as "amountMinor",
+      select id as "paymentId", purpose, booking_id as "bookingId",currency,amount_minor as "amountMinor",
+        case when status='PROCESSING' and authorized_at is not null then 'AUTHORIZED'
+          when status='RELEASED' and paid_out_at is not null then 'PAID_OUT' else status end as status,
         case when refunded_at is null then 0 else amount_minor end as "refundedAmountMinor",
         case when purpose='PREMIUM' then 100 end as "amountUsd",
         case when purpose='PREMIUM' then status='REQUIRES_ACTION' and capture_started_at is not null end as "cardAttemptPending",
-        captured_at as "capturedAt",released_at as "releasedAt",refunded_at as "refundedAt",
+        authorized_at as "authorizedAt",captured_at as "capturedAt",released_at as "releasedAt",
+        paid_out_at as "paidOutAt",refunded_at as "refundedAt",
         (select state from commerce_demo_processor d where d.id=commerce_payment.id
           and d.operation='AUTHORIZE') as "demoAuthorization"
         from commerce_payment where id=? and customer_id=?

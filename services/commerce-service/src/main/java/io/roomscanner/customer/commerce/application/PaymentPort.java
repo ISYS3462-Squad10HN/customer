@@ -37,12 +37,19 @@ public interface PaymentPort {
   }
 
   /**
-   * Charge once per attempt.
+   * Take a booking payment once per attempt. {@code AUTHORIZED} means the money is only held:
+   * finish it with {@link #collect} or {@link #cancelHold}.
    *
    * @throws NotCharged when the processor proves it created no payment
    * @throws IllegalStateException when the outcome is unknown
    */
   Result capture(UUID paymentId, String token, String currency, long amountMinor);
+
+  /** Collect held money. A hold that already ended returns its actual outcome. */
+  Result collect(UUID paymentId, String providerReference);
+
+  /** Give up a hold so nothing is collected. A hold that already ended returns its outcome. */
+  Result cancelHold(UUID paymentId, String providerReference);
 
   /** Read the known object, or search by original attempt. Absence is not a decline. */
   Optional<Result> lookup(UUID paymentId, String providerReference);
@@ -54,6 +61,13 @@ public interface PaymentPort {
    */
   Optional<Result> lookupRefund(UUID actionId, String originalReference);
 
+  /** As {@link #lookupRefund}, for a hotel transfer, its reversal or a payout. */
+  Optional<Result> lookupTransfer(UUID actionId, String operation, String originalReference);
+
+  /**
+   * Execute one authorized money movement. {@code NOT_SENT} proves nothing was requested, so the
+   * same action may be tried later. An exception leaves the outcome unknown.
+   */
   Result settle(
       UUID actionId, String operation, String originalReference, String currency, long amountMinor);
 

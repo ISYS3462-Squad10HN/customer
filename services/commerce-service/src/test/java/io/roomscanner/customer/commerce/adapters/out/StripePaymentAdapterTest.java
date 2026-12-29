@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,11 +26,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Runs the adapter against a local stand-in for the Stripe API. Nothing leaves the machine. */
 class StripePaymentAdapterTest {
-  record Call(String method, String path, String query, String body, String idempotencyKey) {}
+  record Call(
+      String method,
+      String path,
+      String query,
+      String body,
+      String idempotencyKey,
+      String connectedAccount) {}
 
   private final UUID attempt = UUID.randomUUID();
   private final List<Call> calls = new ArrayList<>();
   private final Map<String, String[]> replies = new HashMap<>();
+  private final Map<String, String> hotels = new HashMap<>(Map.of("pi_ok", "acct_hotel"));
   private HttpServer server;
   private StripePaymentAdapter adapter;
 
@@ -49,7 +57,8 @@ class StripePaymentAdapterTest {
                     path,
                     exchange.getRequestURI().getQuery(),
                     URLDecoder.decode(body, StandardCharsets.UTF_8),
-                    exchange.getRequestHeaders().getFirst("Idempotency-Key")));
+                    exchange.getRequestHeaders().getFirst("Idempotency-Key"),
+                    exchange.getRequestHeaders().getFirst("Stripe-Account")));
             var route = method + " " + path;
             var query = exchange.getRequestURI().getQuery();
             // A later page of a Stripe list is the same route with a cursor.
@@ -75,7 +84,8 @@ class StripePaymentAdapterTest {
                 .setApiKey("sk_test_local")
                 .setApiBase("http://127.0.0.1:" + server.getAddress().getPort())
                 .setMaxNetworkRetries(0)
-                .build());
+                .build(),
+            payment -> Optional.ofNullable(hotels.get(payment)));
   }
 
   @AfterEach
@@ -206,7 +216,7 @@ class StripePaymentAdapterTest {
 
   @Test
   void liveKeysAreRefusedSoTheDemoCannotMoveRealMoney() {
-    assertThatThrownBy(() -> new StripePaymentAdapter("sk_live_123"))
+    assertThatThrownBy(() -> new StripePaymentAdapter("sk_live_123", null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageNotContaining("sk_live_123");
   }
@@ -215,7 +225,7 @@ class StripePaymentAdapterTest {
   @ValueSource(
       strings = {"", "sk_test_", "sk_test_has space", "pk_test_public", "rk_test_restricted"})
   void absentMalformedOrWrongTypeSecretNeverCreatesStripeClient(String key) {
-    assertThatThrownBy(() -> new StripePaymentAdapter(key))
+    assertThatThrownBy(() -> new StripePaymentAdapter(key, null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Only a Stripe test-mode secret key is allowed");
   }
@@ -596,12 +606,268 @@ class StripePaymentAdapterTest {
   }
 
   @Test
-  void providerReleaseIsNotFakedWithoutConnectedAccounts() {
-    var result = adapter.settle(UUID.randomUUID(), "RELEASE", "pi_ok", "USD", 25950);
+  void aBookingPaymentIsHeldFirstAndCollectedSeparately() {
+    reply("POST /v1/payment_intents", 200, intent("pi_ok", "requires_capture", attempt));
+    reply("POST /v1/payment_intents/pi_ok/capture", 200, intent("pi_ok", "succeeded", attempt));
 
-    assertThat(result.status()).isEqualTo("PENDING");
-    assertThat(result.reference()).isNull();
-    assertThat(calls).extracting(Call::path).containsExactly("/v1/account");
+    var held = adapter.capture(attempt, "demo_success", "USD", 25950);
+
+    assertThat(last("POST", "/v1/payment_intents").body()).contains("capture_method=manual");
+    assertThat(held.status()).isEqualTo("AUTHORIZED");
+    assertThat(held.reference()).isEqualTo("pi_ok");
+    assertThat(held.capturedAt()).isNull();
+
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "requires_capture", attempt));
+    var collected = adapter.collect(attempt, "pi_ok");
+
+    assertThat(last("POST", "/v1/payment_intents/pi_ok/capture").idempotencyKey())
+        .isEqualTo("collect-" + attempt);
+    assertThat(collected.status()).isEqualTo("SUCCESS");
+    assertThat(collected.capturedAt()).isEqualTo(Instant.ofEpochSecond(1797700000));
+  }
+
+  @Test
+  void aPremiumCardPaymentIsCollectedAtOnce() {
+    reply("POST /v1/payment_intents", 200, intent("pi_card", "succeeded", attempt));
+
+    adapter.capture(attempt, "ctoken_first", "USD", 10000, 1);
+
+    assertThat(last("POST", "/v1/payment_intents").body()).contains("capture_method=automatic");
+  }
+
+  @Test
+  void anUnusedHoldIsCancelledSoNothingIsCollected() {
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "requires_capture", attempt));
+    reply("POST /v1/payment_intents/pi_ok/cancel", 200, intent("pi_ok", "canceled", attempt));
+
+    assertThat(adapter.cancelHold(attempt, "pi_ok").status()).isEqualTo("DECLINED");
+    assertThat(calls).noneMatch(call -> call.path().endsWith("/capture"));
+  }
+
+  @Test
+  void aHoldThatWasAlreadyCollectedIsReadNotCollectedAgain() {
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "succeeded", attempt));
+
+    assertThat(adapter.collect(attempt, "pi_ok").status()).isEqualTo("SUCCESS");
+    assertThat(adapter.cancelHold(attempt, "pi_ok").status()).isEqualTo("SUCCESS");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void anUnansweredCollectionStaysUnresolved() {
+    reply("GET /v1/payment_intents/pi_ok", 200, intent("pi_ok", "requires_capture", attempt));
+    reply("POST /v1/payment_intents/pi_ok/capture", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    reply("POST /v1/payment_intents/pi_ok/cancel", 500, "{\"error\":{\"type\":\"api_error\"}}");
+
+    assertThatThrownBy(() -> adapter.collect(attempt, "pi_ok"))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> adapter.cancelHold(attempt, "pi_ok"))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  private final UUID action = UUID.randomUUID();
+
+  private void hotelCanReceive() {
+    reply(
+        "GET /v1/accounts/acct_hotel",
+        200,
+        """
+        {"id":"acct_hotel","object":"account","capabilities":{"transfers":"active"}}""");
+    reply("GET /v1/payment_intents/pi_ok", 200, paidIn("usd"));
+  }
+
+  private String paidIn(String settlementCurrency) {
+    return intent("pi_ok", "succeeded", attempt)
+        .replace(
+            "\"object\":\"balance_transaction\"",
+            "\"object\":\"balance_transaction\",\"currency\":\"" + settlementCurrency + "\"");
+  }
+
+  private String transfer(String id, UUID owner) {
+    return """
+        {"id":"%s","object":"transfer","amount":25950,"currency":"usd","destination":"acct_hotel",
+         "source_transaction":"ch_1","metadata":{"actionId":"%s"}}"""
+        .formatted(id, owner);
+  }
+
+  private static String list(boolean more, String... items) {
+    return "{\"object\":\"list\",\"has_more\":"
+        + more
+        + ",\"data\":["
+        + String.join(",", items)
+        + "]}";
+  }
+
+  @Test
+  void aReleaseTransfersTheCapturedChargeToTheHotelsAccount() {
+    hotelCanReceive();
+    reply("POST /v1/transfers", 200, transfer("tr_1", action));
+
+    var result = adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950);
+
+    var call = last("POST", "/v1/transfers");
+    assertThat(call.idempotencyKey()).isEqualTo("release-" + action);
+    assertThat(call.body())
+        .contains("amount=25950", "currency=usd", "destination=acct_hotel")
+        .contains("source_transaction=ch_1", "metadata[actionId]=" + action);
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(result.reference()).isEqualTo("tr_1");
+    assertThat(calls).noneMatch(c -> c.path().endsWith("/capture"));
+  }
+
+  @Test
+  void aHotelThatCannotReceiveMoneyIsLeftWaitingAndNothingIsSent() {
+    hotelCanReceive();
+    assertThat(adapter.settle(action, "RELEASE", "pi_no_hotel", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+
+    reply(
+        "GET /v1/accounts/acct_hotel",
+        200,
+        """
+        {"id":"acct_hotel","object":"account","capabilities":{"transfers":"pending"}}""");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+
+    // Stripe refuses a transfer in another currency than the one the charge settled in.
+    hotelCanReceive();
+    reply("GET /v1/payment_intents/pi_ok", 200, paidIn("aud"));
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+
+    reply("GET /v1/payment_intents/pi_ok", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void aRefusedTransferHasFailedButAnUnansweredOneIsUnknown() {
+    hotelCanReceive();
+    reply("POST /v1/transfers", 400, "{\"error\":{\"type\":\"invalid_request_error\"}}");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("FAILED");
+
+    for (int status : new int[] {409, 500}) {
+      reply("POST /v1/transfers", status, "{\"error\":{\"type\":\"api_error\"}}");
+      assertThatThrownBy(() -> adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950))
+          .isInstanceOf(IllegalStateException.class);
+    }
+  }
+
+  @Test
+  void aReversalTakesTheOriginalTransferBackOnce() {
+    reply(
+        "POST /v1/transfers/tr_1/reversals",
+        200,
+        """
+        {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd","transfer":"tr_1"}""");
+
+    var result = adapter.settle(action, "REVERSAL", "tr_1", "USD", 25950);
+
+    var call = last("POST", "/v1/transfers/tr_1/reversals");
+    assertThat(call.idempotencyKey()).isEqualTo("reversal-" + action);
+    assertThat(call.body()).contains("amount=25950", "metadata[actionId]=" + action);
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(result.reference()).isEqualTo("trr_1");
+  }
+
+  private void hotelBalance(long available) {
+    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
+    reply(
+        "GET /v1/balance",
+        200,
+        """
+        {"object":"balance","available":[{"amount":%d,"currency":"usd"}]}"""
+            .formatted(available));
+  }
+
+  private String payout(String status) {
+    return """
+        {"id":"po_1","object":"payout","status":"%s","amount":25950,"currency":"usd",
+         "metadata":{"actionId":"%s"}}"""
+        .formatted(status, action);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "paid,SUCCESS",
+    "pending,PENDING",
+    "in_transit,PENDING",
+    "failed,FAILED",
+    "canceled,FAILED"
+  })
+  void aPayoutLeavesTheHotelsOwnAccountForItsBank(String stripeStatus, String expected) {
+    hotelBalance(25950);
+    reply("POST /v1/payouts", 200, payout(stripeStatus));
+
+    var result = adapter.settle(action, "PAYOUT", "tr_1", "USD", 25950);
+
+    var call = last("POST", "/v1/payouts");
+    assertThat(call.connectedAccount()).isEqualTo("acct_hotel");
+    assertThat(call.idempotencyKey()).isEqualTo("payout-" + action);
+    assertThat(result.status()).isEqualTo(expected);
+    assertThat(result.reference()).isEqualTo("po_1");
+  }
+
+  @Test
+  void aPayoutWaitsUntilTheHotelsMoneyIsAvailable() {
+    hotelBalance(25949);
+    assertThat(adapter.settle(action, "PAYOUT", "tr_1", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+
+    // Another payout can take the balance between the check and the request.
+    hotelBalance(25950);
+    reply(
+        "POST /v1/payouts",
+        400,
+        "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"balance_insufficient\"}}");
+    assertThat(adapter.settle(action, "PAYOUT", "tr_1", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+  }
+
+  @Test
+  void aLostTransferReplyIsRecoveredByReadingOnly() {
+    reply("GET /v1/transfers", 200, list(false, transfer("tr_1", action)));
+    reply(
+        "GET /v1/transfers/tr_1/reversals",
+        200,
+        list(
+            false,
+            """
+            {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd",
+             "metadata":{"actionId":"%s"}}"""
+                .formatted(action)));
+    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
+    reply("GET /v1/payouts", 200, list(true, payout("paid")));
+
+    assertThat(adapter.lookupTransfer(action, "RELEASE", "pi_ok").orElseThrow().reference())
+        .isEqualTo("tr_1");
+    assertThat(last("GET", "/v1/transfers").query()).contains("transfer_group=group_pi_ok");
+    assertThat(adapter.lookupTransfer(action, "REVERSAL", "tr_1").orElseThrow().reference())
+        .isEqualTo("trr_1");
+    assertThat(adapter.lookupTransfer(action, "PAYOUT", "tr_1").orElseThrow().status())
+        .isEqualTo("SUCCESS");
+    assertThat(last("GET", "/v1/payouts").connectedAccount()).isEqualTo("acct_hotel");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void aMissingOrAmbiguousTransferProvesNothing() {
+    for (var page :
+        new String[] {
+          list(false),
+          list(false, transfer("tr_other", UUID.randomUUID())),
+          list(false, transfer("tr_1", action), transfer("tr_2", action))
+        }) {
+      reply("GET /v1/transfers", 200, page);
+      assertThat(adapter.lookupTransfer(action, "RELEASE", "pi_ok")).isEmpty();
+    }
+    reply("GET /v1/transfers", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThatThrownBy(() -> adapter.lookupTransfer(action, "RELEASE", "pi_ok"))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
   }
 
   @Test

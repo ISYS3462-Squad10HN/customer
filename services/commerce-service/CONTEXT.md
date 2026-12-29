@@ -52,9 +52,35 @@ existing `code`, customer-safe `message`, and `traceId` are always sent. A
 missing reliable category still omits `reason` when enabled; rollback is to
 disable the property without discarding any stored categories.
 
-### Refunds that need a person
+### Escrow steps and hotel accounts
 
-Commerce runs refund reconciliation every 30 seconds, up to 50 least-recently-checked refunds per pass. A refund that is still pending after 24 hours is flagged once for a person, and automatic reconciliation continues on the original action. The 24 hours only start an investigation. They are not a refund SLA and never allow another transfer.
+A booking payment moves in separate steps. Each step has its own action and result:
+
+1. **Hold, then collect.** Commerce asks Stripe to hold the money (`authorizedAt`), then collects it while the quoted price is still valid (`capturedAt`). If the price has expired, it cancels the hold and nothing is collected. If a reply is lost, the hold is saved and scheduled reconciliation finishes it. Premium is not escrow and is collected at once.
+2. **Release.** When the owner approves, Commerce transfers the money to the hotel's Stripe connected account (`releasedAt`). `BOOKING_CONFIRMED` is recorded only after this succeeds, so a hotel without an account delays it.
+3. **Take back.** A refund after release refunds the customer and reverses the hotel transfer as two independent actions.
+4. **Bank payout.** After the check-out date (UTC), Commerce asks Stripe to pay the hotel's bank (`paidOutAt`). Only `paid` counts as done. Set `COMMERCE_PAYOUT_WAIT_FOR_CHECK_OUT=false` only to demonstrate a payout before the stay ends.
+
+Each request is sent once. After a lost reply Commerce only looks the action up by its ID and never sends it again. When Commerce can prove nothing was sent, for example because the hotel has no account yet or its balance is not available yet, the action goes back to `READY` and is tried again after at least a minute.
+
+Each hotel needs a **test-mode** connected account with the `transfers` capability active, in the same currency as the platform balance, and with a **manual payout schedule**. With an automatic schedule Stripe empties the balance first. After Commerce has started once on a new database, an operator adds the account:
+
+```sql
+insert into commerce_hotel_account (provider_id, connected_account)
+values ('<provider UUID>', 'acct_...')
+on conflict (provider_id) do update set connected_account = excluded.connected_account;
+```
+
+Do not add the row before the first start: Commerce refuses an unmarked database that already holds Commerce records. To list transfers and payouts that are still waiting to be sent:
+
+```sql
+select action_id, operation, checked_at from commerce_settlement
+where status = 'READY' order by checked_at nulls first;
+```
+
+### Settlements that need a person
+
+Commerce looks up pending refunds, releases, reversals and payouts every 30 seconds, up to 50 least-recently-checked actions per pass, also while new checkouts are paused. At the first check after 24 hours, an action that is still pending is flagged once for a person, and automatic reconciliation continues on the original action. A payout that Stripe has accepted is only in transit and is not flagged. The 24 hours only start an investigation. They are not a refund SLA and never allow another refund or transfer.
 
 When the 24 hours start (`pending_since`):
 
@@ -68,15 +94,15 @@ Who checks the list: a primary and a backup person, named on [#78](https://githu
 - At a handoff, the person leaving names the refunds that are still open. The person taking over checks the list right away.
 - Record who checked which action and when in the restricted operations record.
 
-The flag and its log entry send no alert, so these checks are the only way a person learns about an overdue refund.
+The flag and its log entry send no alert, so these checks are the only way a person learns about an overdue action.
 
 Use a read-only, authorized database session; the queue remains available even after restart/log loss. Do not paste identifiers or payment evidence in public issues or ordinary logs.
 
 ```sql
-select s.action_id, s.original_reference, p.processor_account, p.currency,
+select s.action_id, s.operation, s.original_reference, p.processor_account, p.currency,
        p.amount_minor, s.pending_since, s.flagged_at
 from commerce_settlement s join commerce_payment p on p.id = s.payment_id
-where s.operation = 'REFUND' and s.status = 'PENDING' and s.flagged_at is not null
+where s.status = 'PENDING' and s.flagged_at is not null
 order by s.flagged_at, s.action_id;
 ```
 
