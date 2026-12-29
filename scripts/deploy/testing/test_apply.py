@@ -138,6 +138,11 @@ class DeploymentTest(unittest.TestCase):
             fixture = services[deploy.PROVIDER]
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
+            for unit in (deploy.PROVIDER, deploy.DISCOVERY):
+                self.assertEqual(services[unit]["environment"]["DISCOVERY_CATALOGUE_PMS"],
+                                 "${DISCOVERY_CATALOGUE_PMS:-false}")
+            self.assertNotIn("FIXTURE_PMS_KAFKA_PASSWORD", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["image"], services[deploy.DISCOVERY]["image"])
             self.assertEqual(fixture["networks"], ["data"])
             self.assertNotIn("fixtures", services[deploy.DISCOVERY]["entrypoint"][2])

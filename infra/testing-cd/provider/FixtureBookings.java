@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
@@ -27,7 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Restore durable closures before rebuilding the other decisions from retained requests.
  */
-final class FixtureBookings {
+final class FixtureBookings implements FixtureBookingPartner {
   private static final Logger LOG = LoggerFactory.getLogger(FixtureBookings.class);
   private static final JsonMapper JSON = new JsonMapper();
   private static final String ORIGIN = "SQUAD-10";
@@ -54,7 +55,7 @@ final class FixtureBookings {
           OUTCOME_TOPIC);
 
   /** CP asks for the status or waits for the outcome to recover these. */
-  private static final Set<String> LOSABLE_REPLIES = Set.of(replyTopic(CREATE), replyTopic(CANCEL));
+  private static final Set<String> LOSABLE = Set.of(requestTopic(CREATE), requestTopic(CANCEL));
 
   /** Longer than CP waits for a price, so it must ignore the reply. */
   private static final Duration TOO_LATE = Duration.ofSeconds(10);
@@ -112,7 +113,18 @@ final class FixtureBookings {
     return "rs.pp.cp." + exchange + ".reply";
   }
 
-  void restore(List<ConsumerRecord<String, byte[]>> history) {
+  @Override
+  public String[] requestTopics() {
+    return Stream.concat(REQUEST_TOPICS.stream(), Stream.of(CLOSURES)).toArray(String[]::new);
+  }
+
+  @Override
+  public List<String> replyTopics() {
+    return REPLY_TOPICS;
+  }
+
+  @Override
+  public void restore(List<ConsumerRecord<String, byte[]>> history) {
     // A cancellation with an existing booking must see its create even if the
     // cancellation partition was read first.
     for (var record : history) if (record.topic().equals(CLOSURES)) remember(record);
@@ -138,11 +150,13 @@ final class FixtureBookings {
   }
 
   /** Returns null for a message without an answer, so CP takes its own timeout path. */
-  ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
+  @Override
+  public ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
     return answer(request, ignored -> {});
   }
 
-  ProducerRecord<String, byte[]> answer(
+  @Override
+  public ProducerRecord<String, byte[]> answer(
       ConsumerRecord<String, byte[]> request,
       java.util.function.Consumer<ProducerRecord<String, byte[]>> persist) {
     if (request.topic().equals(SETTLEMENT_TOPIC)) {
@@ -180,21 +194,22 @@ final class FixtureBookings {
     return reply;
   }
 
-  /** When to send each copy of a reply, counted from the request. */
-  List<Duration> sendAfter(ProducerRecord<String, byte[]> reply) {
-    var booking = orders.get(reply.key());
+  @Override
+  public List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
+    var booking = orders.get(request.key());
     if (booking == null) return List.of(Duration.ZERO);
-    if (booking.quotesLate() && reply.topic().equals(replyTopic(QUOTE))) return List.of(TOO_LATE);
-    if (booking.losesReplies() && LOSABLE_REPLIES.contains(reply.topic())) return List.of();
-    if (booking.repliesSlowly() && LOSABLE_REPLIES.contains(reply.topic()))
+    if (booking.quotesLate() && request.topic().equals(requestTopic(QUOTE)))
+      return List.of(TOO_LATE);
+    if (booking.losesReplies() && LOSABLE.contains(request.topic())) return List.of();
+    if (booking.repliesSlowly() && LOSABLE.contains(request.topic()))
       return List.of(AFTER_THE_DECISION);
-    if (booking.repliesSlowly() && reply.topic().equals(replyTopic(STATUS)))
+    if (booking.repliesSlowly() && request.topic().equals(requestTopic(STATUS)))
       return List.of(LATE_STATUS);
     return Collections.nCopies(booking.repeatsMessages() ? 2 : 1, Duration.ZERO);
   }
 
-  /** The hotels' decisions that CP has not been told about since this object was created. */
-  List<ProducerRecord<String, byte[]>> due(Instant now) {
+  @Override
+  public List<ProducerRecord<String, byte[]>> due(Instant now) {
     var messages = new ArrayList<ProducerRecord<String, byte[]>>();
     orders.forEach(
         (orderId, booking) ->

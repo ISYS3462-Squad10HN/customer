@@ -511,6 +511,9 @@ class Stack:
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
                     "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
                     "FIXTURE_EVENTS": "${FIXTURE_EVENTS:-false}",
+                    "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",
+                    "FIXTURE_PMS_KAFKA_PASSWORD": "${FIXTURE_PMS_KAFKA_PASSWORD:-}",
+                    "FIXTURE_PMS_BOOKINGS": "${FIXTURE_PMS_BOOKINGS:-false}",
                     "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx96m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
                 },
             }
@@ -521,6 +524,7 @@ class Stack:
                 "command": [],
                 "environment": {"DISCOVERY_CATALOGUE_ENABLED": "true",
                                 "DISCOVERY_CATALOGUE_ROOMS": "true",
+                                "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",
                                 "DISCOVERY_CATALOGUE_REPLY_GROUP": "roomscanner.cp.discovery.testing-replies"},
             })
             services["api-gateway"]["environment"] = {
