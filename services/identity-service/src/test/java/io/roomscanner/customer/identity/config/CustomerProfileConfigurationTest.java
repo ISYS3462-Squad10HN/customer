@@ -14,11 +14,21 @@ import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.time.Instant;
+import java.util.UUID;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.scheduling.config.ScheduledTask;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
+import org.springframework.scheduling.config.TaskExecutionOutcome;
+import org.springframework.scheduling.config.TaskExecutionOutcome.Status;
 
 public class CustomerProfileConfigurationTest {
   static ApplicationContextRunner runner() {
@@ -33,7 +43,18 @@ public class CustomerProfileConfigurationTest {
         .directorySql()
         .sql("UPDATE phone_change SET started_at = TIMESTAMP '2000-01-01 00:00:00'")
         .update();
-    runner()
+    withProfileOff(stores)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).doesNotHaveBean(ProfileController.class);
+              assertThat(context).hasSingleBean(PhoneChangeRecovery.class);
+              await().untilAsserted(() -> assertThat(openChanges(stores)).isZero());
+            });
+  }
+
+  private static ApplicationContextRunner withProfileOff(H2Stores stores) {
+    return runner()
         .withPropertyValues(
             "roomscanner.identity.profile.enabled=false",
             "roomscanner.identity.registration.enabled=true",
@@ -43,23 +64,31 @@ public class CustomerProfileConfigurationTest {
             "roomscanner.identity.shards.a.url="
                 + ((JdbcDataSource) stores.shardSources.get(ShardId.A)).getURL(),
             "roomscanner.identity.shards.b.url="
-                + ((JdbcDataSource) stores.shardSources.get(ShardId.B)).getURL())
-        .run(
-            context -> {
-              assertThat(context).hasNotFailed();
-              assertThat(context).doesNotHaveBean(ProfileController.class);
-              assertThat(context).hasSingleBean(PhoneChangeRecovery.class);
-              await()
-                  .untilAsserted(
-                      () ->
-                          assertThat(
-                                  stores
-                                      .directorySql()
-                                      .sql("SELECT COUNT(*) FROM phone_change")
-                                      .query(Integer.class)
-                                      .single())
-                              .isZero());
-            });
+                + ((JdbcDataSource) stores.shardSources.get(ShardId.B)).getURL());
+  }
+
+  private static int openChanges(H2Stores stores) {
+    return stores
+        .directorySql()
+        .sql("SELECT COUNT(*) FROM phone_change")
+        .query(Integer.class)
+        .single();
+  }
+
+  private static UUID register(H2Stores stores) {
+    return IdentityRegistrationConfiguration.create(
+            stores.directorySource, stores.shardSources, properties(KEY))
+        .register(
+            new RegistrationForm(
+                "a@example.com",
+                "+81",
+                "312345678",
+                "JP",
+                "1990-01-01",
+                "P1234567",
+                "Synthetic1!",
+                "Synthetic1!"))
+        .customerId();
   }
 
   @Test
@@ -106,23 +135,56 @@ public class CustomerProfileConfigurationTest {
             });
   }
 
+  /** Recovery can wait for a lock or for a database that is down. Mail that is due must not. */
+  @Test
+  void mailIsRetriedWhileRecoveryWaits() {
+    var stores = new H2Stores();
+    UUID id = register(stores);
+    stores.phoneClaims.claim(id, "+81387654321", UUID.randomUUID(), Instant.EPOCH);
+    var transactions = new DataSourceTransactionManager(stores.directorySource);
+    var lock = transactions.getTransaction(null);
+    stores.directorySql().sql("SELECT * FROM account_route FOR UPDATE").query().listOfRows();
+
+    withProfileOff(stores)
+        // The scheduler as application.yml sets it up.
+        .withInitializer(new ConfigDataApplicationContextInitializer())
+        .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+        .withPropertyValues("roomscanner.identity.mail-retry-interval=20ms")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              var jobs = context.getBean(ScheduledTaskHolder.class);
+              await().until(() -> last(jobs, "PhoneChangeRecovery").status() == Status.STARTED);
+              Instant waiting = Instant.now();
+
+              await()
+                  .until(
+                      () -> {
+                        var mail = last(jobs, "ActivationMailRelay");
+                        return mail.status() == Status.SUCCESS
+                            && mail.executionTime().isAfter(waiting);
+                      });
+
+              assertThat(last(jobs, "PhoneChangeRecovery").status()).isEqualTo(Status.STARTED);
+              assertThat(openChanges(stores)).isOne();
+              transactions.rollback(lock);
+              await().untilAsserted(() -> assertThat(openChanges(stores)).isZero());
+            });
+  }
+
+  private static TaskExecutionOutcome last(ScheduledTaskHolder jobs, String name) {
+    return jobs.getScheduledTasks().stream()
+        .map(ScheduledTask::getTask)
+        .filter(task -> task.toString().contains(name))
+        .findFirst()
+        .orElseThrow()
+        .getLastExecutionOutcome();
+  }
+
   @Test
   void theWiredServiceEditsARegisteredAccount() {
     var stores = new H2Stores();
-    var id =
-        IdentityRegistrationConfiguration.create(
-                stores.directorySource, stores.shardSources, properties(KEY))
-            .register(
-                new RegistrationForm(
-                    "a@example.com",
-                    "+81",
-                    "312345678",
-                    "JP",
-                    "1990-01-01",
-                    "P1234567",
-                    "Synthetic1!",
-                    "Synthetic1!"))
-            .customerId();
+    var id = register(stores);
     var profiles =
         CustomerProfileConfiguration.create(
             stores.directorySource, stores.shardSources, properties(KEY));

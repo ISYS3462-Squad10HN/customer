@@ -9,6 +9,11 @@ spring:
       # Lettuce waits 60 seconds by default, which would stall sign-in while Redis is down.
       timeout: 2s
       connect-timeout: 2s
+  task:
+    scheduling:
+      pool:
+        # Phone recovery can wait for a database that is down. Mail retries have the other thread.
+        size: 2
 
 # At DEBUG or TRACE these print access tokens, phone numbers and customer IDs. They stay quiet even
 # when everything else is turned up. ProfileLoggingTest runs with these levels.

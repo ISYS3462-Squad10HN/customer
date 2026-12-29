@@ -87,7 +87,7 @@ public final class ProfilePorts {
   }
 
   /** A change of phone number that was started and not finished. */
-  public record OpenChange(UUID customerId, UUID changeId) {
+  public record OpenChange(UUID customerId, UUID changeId, Instant startedAt) {
     @Override
     public String toString() {
       return "OpenChange[hidden]";
@@ -116,16 +116,11 @@ public final class ProfilePorts {
     boolean finish(UUID customerId, UUID changeId, String phoneKey);
 
     /**
-     * Changes for accounts in one shard that started at or before the given time. The one that has
-     * waited longest since it started, or since it was last tried, comes first.
-     */
-    List<OpenChange> unfinished(ShardId shard, Instant startedBy, int limit);
-
-    /**
-     * Records that recovery is about to settle this change, which puts it behind the others.
+     * Changes for accounts in one shard that started at or before the given time, oldest first. The
+     * list begins behind the given change, and goes on with the oldest after the newest.
      *
-     * @return false if it is no longer the latest change
+     * @param after a change from an earlier list, open or closed, or null to begin with the oldest
      */
-    boolean retry(OpenChange change, Instant now);
+    List<OpenChange> unfinished(ShardId shard, Instant startedBy, OpenChange after, int limit);
   }
 }

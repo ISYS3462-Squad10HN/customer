@@ -52,6 +52,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 class CustomerProfileServiceTest {
   static final Instant START = Instant.parse("2026-12-25T03:00:00Z");
   static final Duration SETTLE_AFTER = Duration.ofMinutes(2);
+  // How long PostgreSQL lets a statement of this service wait for a lock.
+  static final Duration STATEMENT_TIMEOUT = Duration.ofSeconds(3);
   static final String PASSWORD = "Synthetic1!";
   static final Phone OLD = new Phone("+81", "312345678");
   static final Phone NEW = new Phone("+81", "387654321");
@@ -65,7 +67,7 @@ class CustomerProfileServiceTest {
     UPDATE_LOST,
     FINISH,
     SETTLE,
-    RETRY
+    LIST
   }
 
   H2Stores stores;
@@ -77,6 +79,7 @@ class CustomerProfileServiceTest {
   List<String> activationTokens;
   Set<Step> failing;
   Set<UUID> failingCustomers;
+  Set<UUID> lockedCustomers;
   Duration settleTakes;
   ShardId shardDown;
   Runnable beforeUpdate;
@@ -89,6 +92,7 @@ class CustomerProfileServiceTest {
     routes = new MapRouteCache();
     failing = EnumSet.noneOf(Step.class);
     failingCustomers = new HashSet<>();
+    lockedCustomers = new HashSet<>();
     settleTakes = Duration.ZERO;
     shardDown = null;
     beforeUpdate = null;
@@ -147,18 +151,18 @@ class CustomerProfileServiceTest {
     @Override
     public boolean finish(UUID customerId, UUID changeId, String phoneKey) {
       failAt(Step.FINISH);
+      if (lockedCustomers.contains(customerId)) {
+        clock.advance(STATEMENT_TIMEOUT);
+        throw new IllegalStateException("synthetic statement timeout");
+      }
       return stores.phoneClaims.finish(customerId, changeId, phoneKey);
     }
 
     @Override
-    public List<OpenChange> unfinished(ShardId shard, Instant startedBy, int limit) {
-      return stores.phoneClaims.unfinished(shard, startedBy, limit);
-    }
-
-    @Override
-    public boolean retry(OpenChange change, Instant now) {
-      failAt(Step.RETRY);
-      return stores.phoneClaims.retry(change, now);
+    public List<OpenChange> unfinished(
+        ShardId shard, Instant startedBy, OpenChange after, int limit) {
+      failAt(Step.LIST);
+      return stores.phoneClaims.unfinished(shard, startedBy, after, limit);
     }
   }
 
@@ -736,9 +740,52 @@ class CustomerProfileServiceTest {
     assertThat(openChanges()).isZero();
   }
 
-  /** During an outage every change waits for a timeout, and the other shard waits behind it. */
+  /** Seven locked changes use up the time of a pass. The next pass has to go on behind them. */
+  @Test
+  void lockedChangesDoNotHoldUpTheOneBehindThem() {
+    for (int i = 0; i < 7; i++) {
+      UUID id = register("lock" + i + "@example.com", new Phone("+81", "35000000" + i), "JP", null);
+      halfway(id, "+8196" + i);
+      clock.advance(Duration.ofSeconds(1));
+      lockedCustomers.add(id);
+    }
+    halfway(customer, NEW.key());
+    clock.advance(SETTLE_AFTER);
+    Instant start = clock.instant();
+
+    assertThat(profiles.settleUnfinished(50)).isZero();
+    assertThat(Duration.between(start, clock.instant()))
+        .isEqualTo(STATEMENT_TIMEOUT.multipliedBy(7));
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
+    assertThat(numbers(customer)).containsExactly(OLD.key());
+
+    lockedCustomers.clear();
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(7);
+    assertThat(openChanges()).isZero();
+  }
+
+  @Test
+  void aDirectoryThatIsDownIsAskedOnceForEachShard() {
+    halfway(customer, NEW.key());
+    clock.advance(SETTLE_AFTER);
+    failing.add(Step.LIST);
+
+    String log = logged(() -> assertThat(profiles.settleUnfinished(50)).isZero());
+
+    assertThat(log).contains("failed 1 times in shard A", "failed 1 times in shard B");
+    failing.clear();
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
+  }
+
+  /**
+   * During an outage every change waits for a timeout, and the other shard waits behind it. The 20
+   * seconds only decide whether another change starts, so the fourth one here ends after 24.
+   */
   @Test
   void aSlowShardLeavesTimeForTheOther() {
+    var korean = new Phone("+82", "1012345678");
+    UUID other = register("b@example.com", korean, "KR", null);
+    halfway(other, "+8297");
     for (int i = 0; i < 9; i++) {
       UUID id = register("slow" + i + "@example.com", new Phone("+81", "33000000" + i), "JP", null);
       halfway(id, "+8194" + i);
@@ -748,9 +795,10 @@ class CustomerProfileServiceTest {
     shardDown = ShardId.A;
     Instant start = clock.instant();
 
-    assertThat(profiles.settleUnfinished(50)).isZero();
+    assertThat(profiles.settleUnfinished(50)).isEqualTo(1);
 
-    assertThat(Duration.between(start, clock.instant())).isEqualTo(Duration.ofSeconds(24));
+    assertThat(numbers(other)).containsExactly(korean.key());
+    assertThat(Duration.between(start, clock.instant())).isEqualTo(Duration.ofSeconds(24 + 6));
     settleTakes = Duration.ZERO;
     shardDown = null;
     assertThat(profiles.settleUnfinished(50)).isEqualTo(9);
@@ -779,11 +827,10 @@ class CustomerProfileServiceTest {
   void aChangeReplacedDuringRecoveryIsNotCounted() {
     UUID newer = UUID.randomUUID();
     halfway(customer, NEW.key());
-    var old = stores.phoneClaims.unfinished(ShardId.A, clock.instant(), 50).getFirst();
+    var old = stores.phoneClaims.unfinished(ShardId.A, clock.instant(), null, 50).getFirst();
     clock.advance(SETTLE_AFTER);
     stores.phoneClaims.claim(customer, "+81999", newer, clock.instant());
 
-    assertThat(stores.phoneClaims.retry(old, clock.instant())).isFalse();
     assertThat(stores.phoneClaims.finish(customer, old.changeId(), OLD.key())).isFalse();
     assertThat(profiles.settleUnfinished(50)).isZero();
 

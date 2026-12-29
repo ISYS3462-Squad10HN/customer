@@ -7,6 +7,7 @@ import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.sql.Types;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,6 +15,9 @@ import org.springframework.transaction.support.TransactionOperations;
 
 /** Phone changes in the account directory (#102). */
 public final class JdbcPhoneClaims implements PhoneClaims {
+  private static final UUID NIL = new UUID(0, 0);
+  private static final OpenChange BEFORE_ALL = new OpenChange(NIL, NIL, Instant.EPOCH);
+
   private final JdbcClient sql;
   private final TransactionOperations transactions;
 
@@ -99,37 +103,31 @@ public final class JdbcPhoneClaims implements PhoneClaims {
   }
 
   @Override
-  public List<OpenChange> unfinished(ShardId shard, Instant startedBy, int limit) {
+  public List<OpenChange> unfinished(
+      ShardId shard, Instant startedBy, OpenChange after, int limit) {
+    OpenChange place = after == null ? BEFORE_ALL : after;
+    // False sorts before true: first the changes behind that place, then the ones up to it.
     return sql.sql(
             """
-            SELECT c.customer_id, c.change_id FROM phone_change c
+            SELECT c.customer_id, c.change_id, c.started_at FROM phone_change c
             JOIN account_route r ON r.customer_id = c.customer_id
             WHERE r.shard_id = :shard AND c.started_at <= :startedBy
-            ORDER BY COALESCE(c.tried_at, c.started_at), c.started_at LIMIT :limit
+            ORDER BY (c.started_at, c.customer_id) <= (:placeTime, :placeCustomer),
+                c.started_at, c.customer_id
+            LIMIT :limit
             """)
         .param("shard", shard.name())
         .param("startedBy", utc(startedBy), Types.TIMESTAMP_WITH_TIMEZONE)
+        .param("placeTime", utc(place.startedAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+        .param("placeCustomer", place.customerId())
         .param("limit", limit)
         .query(
             (row, n) ->
                 new OpenChange(
                     row.getObject("customer_id", UUID.class),
-                    row.getObject("change_id", UUID.class)))
+                    row.getObject("change_id", UUID.class),
+                    row.getObject("started_at", OffsetDateTime.class).toInstant()))
         .list();
-  }
-
-  @Override
-  public boolean retry(OpenChange change, Instant now) {
-    return sql.sql(
-                """
-                UPDATE phone_change SET tried_at = :now
-                WHERE customer_id = :id AND change_id = :change
-                """)
-            .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
-            .param("id", change.customerId())
-            .param("change", change.changeId())
-            .update()
-        == 1;
   }
 
   /** Changes of one customer take turns on the route row. */

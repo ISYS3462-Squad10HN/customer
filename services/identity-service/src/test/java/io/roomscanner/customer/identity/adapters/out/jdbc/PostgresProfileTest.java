@@ -2,6 +2,7 @@ package io.roomscanner.customer.identity.adapters.out.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.application.ActivationTokens;
@@ -9,6 +10,7 @@ import io.roomscanner.customer.identity.application.CustomerProfileService;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
 import io.roomscanner.customer.identity.application.ProfileFailure;
 import io.roomscanner.customer.identity.application.ProfilePorts.OpenChange;
+import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
@@ -76,8 +78,8 @@ class PostgresProfileTest {
             schema("pdir_" + suffix),
             Map.of(ShardId.A, schema("pa_" + suffix), ShardId.B, schema("pb_" + suffix)));
     pool = Executors.newFixedThreadPool(16);
-    profiles = service(NOW);
-    recovery = service(NOW.plus(Duration.ofHours(1)));
+    profiles = service(stores.phoneClaims, NOW);
+    recovery = service(stores.phoneClaims, NOW.plus(Duration.ofHours(1)));
   }
 
   @AfterEach
@@ -144,10 +146,10 @@ class PostgresProfileTest {
     assertThat(claims.claim(existing, "+84200", change, NOW)).isFalse();
     assertThat(directory.release(pending)).isTrue();
     assertThat(claims.claim(existing, "+84200", change, NOW)).isTrue();
-    assertThat(claims.unfinished(ShardId.A, NOW, 50))
-        .containsExactly(new OpenChange(existing, change));
+    assertThat(claims.unfinished(ShardId.A, NOW, null, 50))
+        .containsExactly(new OpenChange(existing, change, NOW));
     claims.finish(existing, change, "+84100");
-    assertThat(claims.unfinished(ShardId.A, NOW, 50)).isEmpty();
+    assertThat(claims.unfinished(ShardId.A, NOW, null, 50)).isEmpty();
     assertThat(directory.find(Identifier.PHONE, "+84100")).contains(new Route(existing, ShardId.A));
     assertThat(directory.find(Identifier.PHONE, "+84200")).isEmpty();
   }
@@ -278,6 +280,48 @@ class PostgresProfileTest {
     assertThat(numbers(customer)).containsExactlyInAnyOrder("+84600", "+84601");
   }
 
+  /** The transaction of a lost connection can keep its locks for a long time. */
+  @Test
+  void lockedChangesDoNotHoldUpTheOneBehindThem() {
+    for (int i = 0; i < 3; i++) {
+      UUID customer = register(700 + i, "JP");
+      assertThat(stores.phoneClaims.claim(customer, "+8480" + i, UUID.randomUUID(), NOW)).isTrue();
+    }
+    var open =
+        stores.phoneClaims.unfinished(ShardId.A, NOW, null, 50).stream()
+            .map(OpenChange::customerId)
+            .toList();
+    assertThat(open).hasSize(3);
+    // The service's own limit for a statement, only shorter.
+    var limited = new HikariConfig();
+    ((HikariDataSource) stores.directorySource).copyStateTo(limited);
+    limited.setConnectionInitSql("SET statement_timeout = 300");
+    try (var directory = new HikariDataSource(limited)) {
+      var claims =
+          new JdbcPhoneClaims(
+              JdbcClient.create(directory),
+              new TransactionTemplate(new DataSourceTransactionManager(directory)));
+      var passes = service(claims, NOW.plus(Duration.ofHours(1)));
+      new TransactionTemplate(new DataSourceTransactionManager(stores.directorySource))
+          .executeWithoutResult(
+              status -> {
+                stores
+                    .directorySql()
+                    .sql("SELECT 1 FROM phone_change WHERE customer_id IN (:ids) FOR UPDATE")
+                    .param("ids", open.subList(0, 2))
+                    .query()
+                    .listOfRows();
+
+                // A pass takes two changes here, and PostgreSQL cancels both.
+                assertThat(passes.settleUnfinished(2)).isZero();
+                assertThat(passes.settleUnfinished(2)).isEqualTo(1);
+                assertSettled(open.getLast());
+              });
+      assertThat(passes.settleUnfinished(50)).isEqualTo(2);
+    }
+    open.forEach(this::assertSettled);
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void settlingWaitsForAnUpdateThatIsStillOpen(boolean commit) throws Exception {
@@ -372,10 +416,10 @@ class PostgresProfileTest {
         .customerId();
   }
 
-  private CustomerProfileService service(Instant now) {
+  private CustomerProfileService service(PhoneClaims claims, Instant now) {
     return new CustomerProfileService(
         stores.directory,
-        stores.phoneClaims,
+        claims,
         stores.profiles::get,
         new AesGcmSecretSealer(new byte[32], new SecureRandom()),
         UUID::randomUUID,

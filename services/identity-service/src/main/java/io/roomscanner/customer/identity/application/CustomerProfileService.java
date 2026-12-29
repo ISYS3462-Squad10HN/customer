@@ -22,10 +22,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -48,8 +50,9 @@ public final class CustomerProfileService implements Profiles {
   private static final ZoneOffset LATEST_ZONE = ZoneOffset.ofHours(14);
   // Edits of one account at the same moment are rare; each round lets at least one of them through.
   private static final int ATTEMPTS = 5;
-  // While a store is down every change waits for a timeout. Recovery shares its thread with the
-  // mail retry and with the other shard, so it takes up no new change after this.
+  // While a store is down every change waits for a timeout, and the other shard waits behind it.
+  // After this time, recovery starts no further change in the shard. One that has started still
+  // finishes, so a pass can take longer.
   private static final Duration RECOVERY_TIME = Duration.ofSeconds(20);
 
   private final AccountLocator directory;
@@ -59,6 +62,8 @@ public final class CustomerProfileService implements Profiles {
   private final Supplier<UUID> ids;
   private final Clock clock;
   private final Duration settleAfter;
+  // The change that recovery tried last in each shard. The next pass goes on behind it.
+  private final Map<ShardId, OpenChange> lastTried = new ConcurrentHashMap<>();
 
   /**
    * @param settleAfter how long a phone change may stay open before {@link #settleUnfinished}
@@ -122,14 +127,16 @@ public final class CustomerProfileService implements Profiles {
     } finally {
       if (openChange != null) {
         UUID unsaved = openChange;
-        quietly(() -> settle(shard, new OpenChange(customerId, unsaved)));
+        quietly(() -> settle(shard, customerId, unsaved));
       }
     }
   }
 
   /**
    * Finishes phone changes that stopped halfway, so that a number nobody uses can be registered
-   * again. A change that fails is tried again next time, after the ones that have waited longer.
+   * again. Every pass goes on behind the change that was tried last, so one that cannot be settled
+   * never keeps the others waiting. That place is only in memory: after a restart recovery begins
+   * with the oldest change.
    *
    * @return how many were closed
    */
@@ -149,17 +156,15 @@ public final class CustomerProfileService implements Profiles {
     Set<String> causes = new TreeSet<>();
     Instant start = clock.instant();
     try {
-      for (OpenChange change : phones.unfinished(shard, start.minus(settleAfter), limit)) {
-        Instant now = clock.instant();
-        if (now.isAfter(start.plus(RECOVERY_TIME))) {
+      var open = phones.unfinished(shard, start.minus(settleAfter), lastTried.get(shard), limit);
+      for (OpenChange change : open) {
+        if (clock.instant().isAfter(start.plus(RECOVERY_TIME))) {
           break;
         }
+        // Before the attempt, and without a database write that could fail as well.
+        lastTried.put(shard, change);
         try {
-          // Moves it to the back first, so a change that always fails cannot hold up the others.
-          if (!phones.retry(change, now)) {
-            continue;
-          }
-          switch (settle(shard, change)) {
+          switch (settle(shard, change.customerId(), change.changeId())) {
             case SETTLED -> settled++;
             case NO_ACCOUNT -> withoutAccount++;
             case REPLACED -> {}
@@ -197,12 +202,12 @@ public final class CustomerProfileService implements Profiles {
   }
 
   /** The shard decides which number the account has. Its answer also ends updates still running. */
-  private Outcome settle(ShardId shard, OpenChange change) {
-    var kept = shards.shard(shard).settle(change.customerId());
+  private Outcome settle(ShardId shard, UUID customerId, UUID changeId) {
+    var kept = shards.shard(shard).settle(customerId);
     if (kept.isEmpty()) {
       return Outcome.NO_ACCOUNT;
     }
-    return phones.finish(change.customerId(), change.changeId(), kept.get().key())
+    return phones.finish(customerId, changeId, kept.get().key())
         ? Outcome.SETTLED
         : Outcome.REPLACED;
   }
