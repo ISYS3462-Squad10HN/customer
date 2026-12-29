@@ -54,9 +54,52 @@ Every Commerce instance must use the same setting, so change it with all of them
 2. Stop every instance. An instance from before migration V14 must not run after it, because its new orders would not get the ID it sends to PP.
 3. Change the setting and start them again.
 
-`infra/data/kafka.sh` creates the topics Commerce writes, its dead-letter topics and its permissions. PP creates the topics it writes. Commerce refuses to start if a topic is missing, if the reply group is blank, or if the broker connection is not `SASL_SSL` with hostname checks.
+`infra/data/kafka.sh` creates the topics Commerce writes, its dead-letter topics and its permissions. [PP's login script](#give-pp-its-login) creates the topics PP writes. Commerce refuses to start if a topic is missing, if the reply group is blank, or if the broker connection is not `SASL_SSL` with hostname checks.
 
 To roll back, follow the same steps with `false`. Work that finished on either transport stays finished.
+
+## Give PP its login
+
+`infra/data/provider-portal.sh` creates one broker login, `provider-portal`, and every topic the two portals share, with the dead-letter topics PP writes. PP can read what CP sends, write its answers and use consumer groups whose names start with `pp-`. It cannot see CP's internal topics.
+
+1. Run `kafka.sh` first. On Testing, stop the fixture provider, because it answers the same requests.
+2. Put a new password of at least 16 letters, digits, `-` or `_` in `PROVIDER_PORTAL_KAFKA_PASSWORD` in your shell. Then run the script. It ends with `The Provider Portal login is ready.`
+
+   ```text
+   docker compose --env-file infra/.env.dev -f infra/compose.dev.yml run --rm --no-deps -e PROVIDER_PORTAL_KAFKA_PASSWORD --entrypoint bash kafka-init /bootstrap/provider-portal.sh
+   ```
+
+   On Testing, copy the script to the server and use the project, files and `.env` from its [setup guide](../scripts/deploy/testing/README.md) instead.
+
+3. Give PP the password through a private channel and the public `ca.crt`. PP's services read the certificate from a password-protected store:
+
+   ```text
+   keytool -importcert -noprompt -alias cp -file ca.crt -keystore cp-kafka.p12 -storepass <store password>
+   ```
+
+4. PP sets these values in its Booking and Property services:
+
+   | Setting | Value |
+   | --- | --- |
+   | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` |
+   | `KAFKA_SECURITY_PROTOCOL` | `SASL_SSL` |
+   | `KAFKA_SASL_MECHANISM` | `SCRAM-SHA-512` |
+   | `KAFKA_SASL_JAAS_CONFIG` | `org.apache.kafka.common.security.scram.ScramLoginModule required username="provider-portal" password="<password>";` |
+   | `KAFKA_SSL_TRUSTSTORE_LOCATION`, `KAFKA_SSL_TRUSTSTORE_PASSWORD` | The store from step 3 |
+   | `BOOKING_KAFKA_ENABLED` | `true`, Booking only. Without it Booking never answers. |
+
+The broker announces itself as `kafka:9092` on a private network, so PP's containers must resolve that name. Do not put them on CP's `data` network, which also holds the databases. Make a network for Kafka and PP only:
+
+```text
+docker network create --internal cp-pp-kafka
+docker network connect --alias kafka cp-pp-kafka <Kafka container>
+```
+
+Connect it again after the Kafka container is recreated. Opening Kafka to another machine is a separate change.
+
+PP starts with new messages, not with the ones from before it joined.
+
+To remove access, run the same command with `remove` at the end. It also stops a client that is connected. Run the script again to change the password. An open connection survives a password change, so restart Kafka too if the old password leaked.
 
 ## Check it
 
