@@ -39,7 +39,7 @@ A page that its owner closed for a newer price does not count. Neither does a pa
 
 Orders carry `paymentOpened`. Once the customer has opened the owner's payment page, the portal stops offering a new price for that order, because the money may already be on its way. It offers to cancel instead.
 
-Only the refusal codes the contract lists for a create can end an order as `NOT_BOOKED`, and only when the reply names the order and its PMS booking ID. `NOT_CREATED` also needs the full refund to have succeeded. The one exception is an owner that never reported a refund, which the contract allows when it held no payment. The payment then stays `UNVERIFIED`, and a later refund still counts. News about a refund never changes the booking.
+Only the refusal codes the contract lists for a create can end an order as `NOT_BOOKED`, and only when the reply names the order and its PMS booking ID. `NOT_CREATED` also needs the full refund to have succeeded. The one exception is an owner that never reported a refund, which the contract allows when it held no payment. The payment then stays `UNVERIFIED`, and a later refund still counts. News about a refund never changes the booking. A full refund can still be followed by a newer `REFUND_FAILED`, so an open order page keeps reading the order once a minute after a full refund. It only reads and never asks for another refund.
 
 Orders and requests are stored before anything is sent, so a restart continues where it stopped. Two instances can run together because each request is claimed in the database. Repeated outcomes are recognised by their ID, a cancelled order never reopens, and the highest refund version wins. A price that does not match the requested stay, or does not add up, is refused.
 

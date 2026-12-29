@@ -931,7 +931,7 @@ test.each(['EXPIRED', 'SUPERSEDED', 'CANCELLED'] as const)(
   },
 );
 
-test('a partial refund is followed to the full amount, then checking stops', async () => {
+test('a partial refund is followed to the full amount, and a later failure still shows', async () => {
   current = {
     ...confirmed,
     status: 'CANCELLED',
@@ -951,8 +951,19 @@ test('a partial refund is followed to the full amount, then checking stops', asy
     'The hotel refunded USD 360.00',
   );
   const checks = sent('GET', '/' + id).length;
-  await wait(60_000);
+  await wait(59_000);
   expect(sent('GET', '/' + id)).toHaveLength(checks);
+
+  // The hotel can still report that the bank returned the money.
+  current = { ...current, paymentStatus: 'REFUND_FAILED' };
+  await wait(1_000);
+  expect(text()!.replace(/\s/g, ' ')).toContain(
+    'The hotel couldn’t send your refund of USD 360.00',
+  );
+  expect(text()).not.toContain('The hotel refunded');
+  expect(
+    request.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET'),
+  ).toBe(true);
 });
 
 test('an expired price is replaceable again only after its payment is fully refunded', async () => {

@@ -157,7 +157,9 @@ export function pollDelay(order: PmsOrder) {
       )) ||
     (order.paymentStatus === 'REFUNDED' && !isFullyRefunded(order)) ||
     order.cancellation === 'REQUESTED';
-  return isChanging ? 10_000 : undefined;
+  if (isChanging) return 10_000;
+  // The hotel can still report that a complete refund failed later, for example at the bank.
+  return isFullyRefunded(order) ? 60_000 : undefined;
 }
 
 /**
