@@ -1,6 +1,13 @@
 spring:
   application:
     name: api-gateway
+  data:
+    redis:
+      host: ${IDENTITY_REDIS_HOST:redis-identity}
+      username: ${IDENTITY_REDIS_USER:gateway}
+      password: ${GATEWAY_REDIS_PASSWORD:}
+      timeout: 1s
+      connect-timeout: 1s
   cloud:
     discovery:
       enabled: ${DISCOVERY_ENABLED:false}

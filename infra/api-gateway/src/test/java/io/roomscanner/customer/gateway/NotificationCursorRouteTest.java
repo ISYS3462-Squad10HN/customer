@@ -1,6 +1,9 @@
 package io.roomscanner.customer.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -10,87 +13,210 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.cloud.gateway.route.RouteLocator;
-import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
-import org.springframework.context.annotation.Bean;
-import org.springframework.http.HttpMethod;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import reactor.core.publisher.Mono;
 
-/** Transport check only. The test route and synthetic upstream do not authenticate a user. */
+/** Real default-profile routes with synthetic service endpoints and disposable sessions. */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {"eureka.client.enabled=false", "spring.cloud.discovery.enabled=false"})
+    properties = {
+      "spring.cloud.discovery.enabled=true",
+      "eureka.client.enabled=false",
+      "roomscanner.gateway.access-key=" + CommercePaymentRouteTest.ACCESS_KEY
+    })
 class NotificationCursorRouteTest {
-  @TestConfiguration
-  static class Fixture {
-    @Bean(destroyMethod = "close")
-    Upstream upstream() throws IOException {
-      return new Upstream();
-    }
+  private static final UUID CUSTOMER = UUID.randomUUID();
+  private static final UUID EVENT = UUID.randomUUID();
+  private static final String STALE = UUID.randomUUID().toString();
+  private static final String SECRET = UUID.randomUUID().toString();
+  private static final AtomicInteger SEEN = new AtomicInteger();
+  private static HttpServer upstream;
+  @LocalServerPort int port;
+  @MockitoBean ReactiveStringRedisTemplate revocations;
 
-    @Bean
-    RouteLocator testStream(RouteLocatorBuilder routes, Upstream upstream) {
-      return routes
-          .routes()
-          .route(
-              "fixture-inbox-stream",
-              r ->
-                  r.path("/api/notifications/stream")
-                      .and()
-                      .method(HttpMethod.GET)
-                      .filters(f -> f.stripPrefix(1))
-                      .uri("http://127.0.0.1:" + upstream.server.getAddress().getPort()))
-          .build();
+  @DynamicPropertySource
+  static void fixture(DynamicPropertyRegistry properties) throws IOException {
+    upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    upstream.createContext(
+        "/",
+        request -> {
+          try (request) {
+            String path = request.getRequestURI().getPath();
+            if (path.equals("/actuator/health/readiness")) {
+              request.sendResponseHeaders(200, -1);
+              return;
+            }
+            SEEN.incrementAndGet();
+            var h = request.getRequestHeaders();
+            var response = request.getResponseHeaders();
+            response.set("X-Fixture-Path", path);
+            response.set("X-Fixture-Method", request.getRequestMethod());
+            response.set("X-Fixture-Bearer", String.valueOf(h.containsKey("Authorization")));
+            response.set(
+                "X-Fixture-Customer",
+                h.getFirst("X-Customer-Id") == null ? "absent" : h.getFirst("X-Customer-Id"));
+            response.set(
+                "X-Fixture-Hop",
+                SECRET.equals(h.getFirst("X-Commerce-Gateway"))
+                    ? "verified"
+                    : h.containsKey("X-Commerce-Gateway") ? "unexpected" : "absent");
+            response.set("X-Fixture-Cookie", String.valueOf(h.containsKey("Cookie")));
+            response.set("X-Fixture-Role", String.valueOf(h.containsKey("X-Customer-Role")));
+            response.set("Cache-Control", "no-store");
+            int status =
+                path.equals("/notifications/stream") && STALE.equals(h.getFirst("Last-Event-ID"))
+                    ? 410
+                    : 200;
+            request.sendResponseHeaders(status, -1);
+          }
+        });
+    upstream.start();
+    for (var service : List.of("event-service", "notification-service", "commerce-service")) {
+      properties.add(
+          "spring.cloud.discovery.client.simple.instances." + service + "[0].uri",
+          () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
     }
+    properties.add("GATEWAY_COMMERCE_SECRET", () -> SECRET);
   }
 
-  static class Upstream implements AutoCloseable {
-    final HttpServer server;
-    final String stale = UUID.randomUUID().toString();
+  @AfterAll
+  static void stop() {
+    upstream.stop(0);
+  }
 
-    Upstream() throws IOException {
-      server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-      server.createContext(
-          "/notifications/stream",
-          exchange -> {
-            try (exchange) {
-              var cursor = exchange.getRequestHeaders().getFirst("Last-Event-ID");
-              exchange.getResponseHeaders().set("Cache-Control", "no-store");
-              exchange.sendResponseHeaders(
-                  cursor == null ? 200 : stale.equals(cursor) ? 410 : 400, -1);
-            }
-          });
-      server.start();
-    }
+  @BeforeEach
+  void ready() {
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(0L));
+    await()
+        .atMost(Duration.ofSeconds(20))
+        .untilAsserted(
+            () -> assertThat(send("GET", "/events", customer(), null).statusCode()).isEqualTo(200));
+  }
 
-    public void close() {
-      server.stop(0);
+  private static String customer() {
+    return TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+  }
+
+  private HttpResponse<String> send(String method, String path, String token, String cursor)
+      throws Exception {
+    try (var client = HttpClient.newHttpClient()) {
+      var request =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + path))
+              .timeout(Duration.ofSeconds(10))
+              .header("Accept", "text/event-stream, application/json")
+              .header("X-Customer-Id", UUID.randomUUID().toString())
+              .header("X-Commerce-Gateway", "forged")
+              .header("X-Customer-Role", "ADMIN")
+              .header("Cookie", "rs_refresh=fixture")
+              .method(method, HttpRequest.BodyPublishers.noBody());
+      if (token != null) request.header("Authorization", "Bearer " + token);
+      if (cursor != null) request.header("Last-Event-ID", cursor);
+      return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
   }
 
   @Test
-  void forwardsStaleCursorAndAllowsFreshConnection(
-      @LocalServerPort int port,
-      @org.springframework.beans.factory.annotation.Autowired Upstream upstream)
-      throws Exception {
-    var uri = URI.create("http://127.0.0.1:" + port + "/api/notifications/stream");
-    try (var client = HttpClient.newHttpClient()) {
-      var request =
-          HttpRequest.newBuilder(uri)
-              .timeout(Duration.ofSeconds(10))
-              .header("Accept", "text/event-stream");
-      var fresh = request.build();
-      var stale = request.header("Last-Event-ID", upstream.stale).build();
-      var response = client.send(stale, HttpResponse.BodyHandlers.ofString());
-      assertThat(response.statusCode()).isEqualTo(410);
-      assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
-      assertThat(response.body()).isEmpty();
-      assertThat(client.send(fresh, HttpResponse.BodyHandlers.ofString()).statusCode())
-          .isEqualTo(200);
+  void forwardsOnlyContractOperations() throws Exception {
+    for (var operation :
+        List.of(
+            "GET /events",
+            "GET /events/favorites",
+            "GET /events/" + EVENT,
+            "PUT /events/" + EVENT + "/favorite",
+            "DELETE /events/" + EVENT + "/favorite",
+            "GET /notifications",
+            "GET /notifications/stream")) {
+      var parts = operation.split(" ", 2);
+      var result = send(parts[0], parts[1], customer(), null);
+      assertThat(result.statusCode()).as(operation).isEqualTo(200);
+      assertThat(result.headers().firstValue("X-Fixture-Path")).contains(parts[1]);
+      assertThat(result.headers().firstValue("X-Fixture-Method")).contains(parts[0]);
+      assertThat(result.headers().firstValue("X-Fixture-Bearer")).contains("true");
+      assertThat(result.headers().firstValue("X-Fixture-Customer")).contains("absent");
+      assertThat(result.headers().firstValue("X-Fixture-Hop")).contains("absent");
+      assertThat(result.headers().firstValue("X-Fixture-Cookie")).contains("false");
+      assertThat(result.headers().firstValue("X-Fixture-Role")).contains("false");
     }
+    int prior = SEEN.get();
+    for (var operation :
+        List.of(
+            "POST /events",
+            "PATCH /events/" + EVENT,
+            "DELETE /events/" + EVENT,
+            "POST /events/" + EVENT + "/favorite",
+            "PUT /events/favorites",
+            "GET /events/internal",
+            "POST /notifications",
+            "GET /notifications/internal",
+            "POST /memberships/me",
+            "GET /memberships/internal")) {
+      var parts = operation.split(" ", 2);
+      assertThat(send(parts[0], parts[1], customer(), null).statusCode())
+          .as(operation)
+          .isEqualTo(404);
+    }
+    assertThat(SEEN.get()).isEqualTo(prior);
+  }
+
+  @Test
+  void membershipUsesPrivateCommerceIdentity() throws Exception {
+    var result = send("GET", "/memberships/me", customer(), null);
+    assertThat(result.statusCode()).isEqualTo(200);
+    assertThat(result.headers().firstValue("X-Fixture-Path")).contains("/memberships/me");
+    assertThat(result.headers().firstValue("X-Fixture-Customer")).contains(CUSTOMER.toString());
+    assertThat(result.headers().firstValue("X-Fixture-Hop")).contains("verified");
+    assertThat(result.headers().firstValue("X-Fixture-Bearer")).contains("false");
+  }
+
+  @Test
+  void rejectsAnonymousRevokedAndWrongRoleBeforeUpstream() throws Exception {
+    int prior = SEEN.get();
+    for (var path :
+        List.of(
+            "/events",
+            "/events/favorites",
+            "/events/" + EVENT,
+            "/notifications",
+            "/notifications/stream",
+            "/memberships/me")) {
+      assertThat(send("GET", path, null, STALE).statusCode()).as(path).isEqualTo(401);
+    }
+    assertThat(send("PUT", "/events/" + EVENT + "/favorite", null, null).statusCode())
+        .isEqualTo(401);
+    assertThat(send("DELETE", "/events/" + EVENT + "/favorite", null, null).statusCode())
+        .isEqualTo(401);
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(1L));
+    assertThat(send("GET", "/notifications/stream", customer(), STALE).statusCode()).isEqualTo(401);
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.empty());
+    assertThat(send("GET", "/events", customer(), null).statusCode()).isEqualTo(503);
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(0L));
+    var admin = TestTokens.customer(CUSTOMER, Instant.now());
+    admin.put("role", "ADMIN");
+    var token = TestTokens.seal(admin, new byte[32]);
+    assertThat(send("PUT", "/events/" + EVENT + "/favorite", token, null).statusCode())
+        .isEqualTo(403);
+    assertThat(SEEN.get()).isEqualTo(prior);
+    assertThat(send("GET", "/events", token, null).statusCode()).isEqualTo(200);
+  }
+
+  @Test
+  void forwardsStaleCursorAndAllowsFreshConnection() throws Exception {
+    var response = send("GET", "/notifications/stream", customer(), STALE);
+    assertThat(response.statusCode()).isEqualTo(410);
+    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+    assertThat(response.body()).isEmpty();
+    assertThat(send("GET", "/notifications/stream", customer(), null).statusCode()).isEqualTo(200);
   }
 }

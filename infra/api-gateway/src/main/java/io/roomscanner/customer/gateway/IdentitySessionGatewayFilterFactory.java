@@ -44,7 +44,8 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
 
   @Autowired
   public IdentitySessionGatewayFilterFactory(
-      @Value("${roomscanner.gateway.access-key:}") String accessKey,
+      @Value("${roomscanner.gateway.access-key:${ROOMSCANNER_IDENTITY_ACCESS_KEY:}}")
+          String accessKey,
       ReactiveStringRedisTemplate revocations) {
     this(accessKey, revocations, Clock.systemUTC());
   }
@@ -66,14 +67,41 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
       throw new IllegalStateException(
           "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
     }
+    return verifiedSession(false, false);
+  }
+
+  /**
+   * For engagement services that must independently recheck the original bearer, including on every
+   * Inbox stream poll. Never replace their identity input with a client-supplied header.
+   */
+  GatewayFilter verifiedBearer(boolean allowAdmin) {
+    return verifiedSession(true, allowAdmin);
+  }
+
+  /**
+   * A default-profile membership route can reject anonymous traffic before secrets are installed.
+   */
+  GatewayFilter membershipSession() {
+    return verifiedSession(false, false);
+  }
+
+  private GatewayFilter verifiedSession(boolean keepBearer, boolean allowAdmin) {
     return (exchange, chain) -> {
-      var claims =
-          bearer(exchange.getRequest()).flatMap(token -> tokens.open(token, clock.instant()));
+      var credential = bearer(exchange.getRequest());
+      if (credential.isPresent() && tokens == null) {
+        return reject(
+            exchange,
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Sign-in cannot be checked yet.");
+      }
+      var claims = credential.flatMap(token -> tokens.open(token, clock.instant()));
       if (claims.isEmpty()) {
         return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.");
       }
       var session = claims.get();
-      if (!CUSTOMER_ROLE.equals(session.role())) {
+      if (!CUSTOMER_ROLE.equals(session.role())
+          && !(allowAdmin && "ADMIN".equals(session.role()))) {
         return reject(
             exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "This account cannot use bookings.");
       }
@@ -89,7 +117,8 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
                       : revoked.get()
                           ? reject(
                               exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
-                          : chain.filter(asCustomer(exchange, session.customerId())));
+                          : chain.filter(
+                              keepBearer ? exchange : asCustomer(exchange, session.customerId())));
     };
   }
 
