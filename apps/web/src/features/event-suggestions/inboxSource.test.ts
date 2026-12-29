@@ -112,6 +112,44 @@ test('CP-EVENT-M03: quiet stream rotations recover quickly but short failures ba
   }
 });
 
+test('CP-EVENT-M03: only keepalives on the same connection reset backoff', async () => {
+  vi.useFakeTimers();
+  const headers = { 'Content-Type': 'text/event-stream' };
+  const heartbeat = ':keepalive\n\n';
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(heartbeat, { headers }))
+    .mockResolvedValueOnce(new Response(heartbeat, { headers }))
+    .mockImplementationOnce(() => {
+      const body = new ReadableStream({
+        start(controller) {
+          const bytes = new TextEncoder().encode(heartbeat);
+          controller.enqueue(bytes);
+          setTimeout(() => {
+            controller.enqueue(bytes);
+            controller.close();
+          }, 15000);
+        },
+      });
+      return new Response(body, { headers });
+    })
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const stop = createInboxSource(send).subscribe(vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(2005);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(send).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(4);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
 test.each([410, 503, 401, 403])(
   'CP-EVENT-M03: recover a resumed Inbox stream after HTTP %i',
   async (status) => {
