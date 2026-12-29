@@ -253,7 +253,8 @@ class SsoServiceTest {
             "KR",
             stored.birthday(),
             stored.passportNumberSealed(),
-            stored.version());
+            stored.version(),
+            stored.moving());
     assertThat(stores.moves(clock).move(ShardId.A, ShardId.B, edited)).isTrue();
     assertThat(stores.directory.shardOf(id)).contains(ShardId.B);
   }

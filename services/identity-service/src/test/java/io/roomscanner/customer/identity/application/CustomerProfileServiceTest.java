@@ -885,6 +885,7 @@ class CustomerProfileServiceTest {
         stored.countryOfResidence(),
         stored.birthday(),
         stored.passportNumberSealed(),
-        stored.version());
+        stored.version(),
+        stored.moving());
   }
 }

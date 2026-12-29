@@ -22,7 +22,6 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -253,7 +252,8 @@ public final class CustomerProfileService implements Profiles {
         next.countryOfResidence(),
         next.birthday(),
         sealed,
-        stored.version());
+        stored.version(),
+        stored.moving());
   }
 
   private Details details(StoredProfile stored) {
@@ -287,7 +287,7 @@ public final class CustomerProfileService implements Profiles {
                             .shard(shard)
                             .find(customerId)
                             .map(profile -> new Located(shard, profile)),
-                    Optional::isEmpty))
+                    account -> account.isEmpty() || account.get().profile().moving()))
         .orElseThrow(CustomerProfileService::unauthenticated);
   }
 

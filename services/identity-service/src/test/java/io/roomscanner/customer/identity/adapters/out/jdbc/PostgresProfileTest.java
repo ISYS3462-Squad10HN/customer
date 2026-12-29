@@ -8,27 +8,39 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.AccountMovePorts.Move;
+import io.roomscanner.customer.identity.application.AccountMovePorts.MoveJournal;
 import io.roomscanner.customer.identity.application.AccountMovePorts.Phase;
 import io.roomscanner.customer.identity.application.AccountMoveService;
+import io.roomscanner.customer.identity.application.AccountMoving;
 import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.CustomerProfileService;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
+import io.roomscanner.customer.identity.application.LocalSignInService;
+import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
 import io.roomscanner.customer.identity.application.ProfileFailure;
+import io.roomscanner.customer.identity.application.ProfilePorts.AccountMoves;
 import io.roomscanner.customer.identity.application.ProfilePorts.OpenChange;
 import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
+import io.roomscanner.customer.identity.application.RegistrationPorts.ActivationToken;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.RegistrationPorts.OutboxMail;
 import io.roomscanner.customer.identity.application.SessionFailure;
 import io.roomscanner.customer.identity.application.SessionPorts.RevokedIds;
 import io.roomscanner.customer.identity.application.SessionService;
+import io.roomscanner.customer.identity.application.SignInFailure;
+import io.roomscanner.customer.identity.application.SignInPorts.LoginAttempts;
 import io.roomscanner.customer.identity.application.SignInPorts.Route;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteCache;
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -36,25 +48,28 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -77,8 +92,10 @@ class PostgresProfileTest {
   private static final String PASSWORD = System.getenv("IDENTITY_TEST_JDBC_PASSWORD");
   private static final Instant NOW = Instant.parse("2026-12-25T03:00:00Z");
 
+  private final List<String> schemas = new ArrayList<>();
   // A small connection pool per schema, as in the service.
-  private final Map<String, HikariDataSource> schemas = new LinkedHashMap<>();
+  private final List<HikariDataSource> pools = new ArrayList<>();
+  private String suffix;
   private H2Stores stores;
   private ExecutorService pool;
   private CustomerProfileService profiles;
@@ -87,12 +104,12 @@ class PostgresProfileTest {
 
   @BeforeEach
   void setUp() {
-    String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     stores =
         H2Stores.using(
             schema("pdir_" + suffix),
             Map.of(ShardId.A, schema("pa_" + suffix), ShardId.B, schema("pb_" + suffix)));
-    pool = Executors.newFixedThreadPool(16);
+    pool = Executors.newFixedThreadPool(24);
     profiles = service(stores.phoneClaims, NOW);
     recovery = service(stores.phoneClaims, NOW.plus(Duration.ofHours(1)));
   }
@@ -100,12 +117,9 @@ class PostgresProfileTest {
   @AfterEach
   void tearDown() {
     pool.shutdownNow();
+    pools.forEach(HikariDataSource::close);
     var admin = JdbcClient.create(new DriverManagerDataSource(URL, USER, PASSWORD));
-    schemas.forEach(
-        (schema, source) -> {
-          source.close();
-          admin.sql("DROP SCHEMA IF EXISTS " + schema + " CASCADE").update();
-        });
+    schemas.forEach(schema -> admin.sql("DROP SCHEMA IF EXISTS " + schema + " CASCADE").update());
   }
 
   @Test
@@ -437,7 +451,7 @@ class PostgresProfileTest {
     assertThat(moves.move(ShardId.A, ShardId.B, stored)).isTrue();
 
     assertThat(locator.shardOf(customer)).contains(ShardId.B);
-    assertThat(from.has(customer)).isFalse();
+    assertThat(accounts.sql("SELECT * FROM customer_account").query().listOfRows()).isEmpty();
     var moved = stores.shardSql(ShardId.B);
     var arrived = moved.sql("SELECT * FROM customer_account").query().singleRow();
     assertThat(arrived.get("version")).isEqualTo(4);
@@ -453,7 +467,7 @@ class PostgresProfileTest {
   void nothingIsLostWhenAnAccountMovesWhileItIsUsed(boolean recovering) throws Exception {
     for (int round = 0; round < 10; round++) {
       UUID customer = activated(2000 + round, "JP");
-      var sessions = sessions();
+      var sessions = sessions(stores);
       List<SignedIn> devices = new ArrayList<>();
       for (int i = 0; i < 4; i++) {
         devices.add(open(sessions, customer));
@@ -506,13 +520,21 @@ class PostgresProfileTest {
 
   @Test
   void movesInBothDirectionsEndInOneShard() throws Exception {
+    var second = secondInstance();
     for (int round = 0; round < 10; round++) {
       UUID customer = activated(4000 + round, "JP");
       List<Callable<Object>> tasks = new ArrayList<>();
+      var overtaking = stores.moves(Clock.fixed(NOW.plus(Duration.ofHours(1)), ZoneOffset.UTC));
+      var sessions = sessions(second);
+      var request = SignInRequest.byEmail("p" + (4000 + round) + "@example.com", "Synthetic1!");
       for (int i = 0; i < 6; i++) {
         Edit edit = to(i % 2 == 0 ? "KR" : "JP");
         tasks.add(() -> profiles.edit(customer, edit));
+        tasks.add(() -> overtaking.settleUnfinished(50));
         tasks.add(() -> recovery.settleUnfinished(50));
+        // Another instance signs in at the same time, and its cache names both shards in turn.
+        var route = new Route(customer, i % 2 == 0 ? ShardId.A : ShardId.B);
+        tasks.add(() -> signIn(second, sessions, route).signIn(request));
       }
 
       List<Object> results = run(tasks);
@@ -522,9 +544,18 @@ class PostgresProfileTest {
               r ->
                   r instanceof Profile
                       || r instanceof Integer
+                      || r instanceof SignedIn
+                      || r instanceof SignInFailure refused
+                          && refused.kind() == SignInFailure.Kind.UNAVAILABLE
                       || r instanceof ProfileFailure failure
                           && failure.kind() == ProfileFailure.Kind.UNAVAILABLE);
       settleAll();
+      // Whoever was told to be signed in still is, wherever the account has ended.
+      for (Object result : results) {
+        if (result instanceof SignedIn signedIn) {
+          sessions.refresh(signedIn.refreshToken().value());
+        }
+      }
       String country = profiles.read(customer).details().countryOfResidence();
       assertOnlyIn(ShardId.forResidence(country), customer);
       assertSettled(customer);
@@ -577,9 +608,9 @@ class PostgresProfileTest {
           return true;
         });
 
-    assertThat(target.has(customer)).isFalse();
+    assertThat(stores.has(ShardId.B, customer)).isFalse();
     assertThat(target.copy(move, account, stored, NOW)).isFalse();
-    assertThat(target.has(customer)).isFalse();
+    assertThat(stores.has(ShardId.B, customer)).isFalse();
   }
 
   /** The route and the decision to give up are in the same database, and only one of them wins. */
@@ -600,6 +631,194 @@ class PostgresProfileTest {
     assertThat(decided).contains(commit ? Phase.SWITCHED : Phase.UNDOING);
     assertThat(stores.moveJournal.switchRoute(move, NOW)).isFalse();
     assertThat(stores.directory.shardOf(customer)).contains(commit ? ShardId.B : ShardId.A);
+  }
+
+  /**
+   * The first instance moves an account back to a shard that it has left before, and stops when the
+   * copy is stored. The second instance still has the cached routes from that time.
+   */
+  @ParameterizedTest
+  @CsvSource({"A, true", "A, false", "B, true", "B, false"})
+  void anotherInstanceWithAStaleRouteWaitsForTheSwitch(ShardId home, boolean switched)
+      throws Exception {
+    ShardId away = home == ShardId.A ? ShardId.B : ShardId.A;
+    Edit back = to(home == ShardId.A ? "JP" : "KR");
+    UUID customer = activated(6000, back.countryOfResidence());
+    profiles.edit(customer, to(home == ShardId.A ? "KR" : "JP"));
+    var second = secondInstance();
+    var sessions = sessions(second);
+    var signIn = signIn(second, sessions, new Route(customer, home));
+    var device = open(sessions, customer);
+    var copied = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    var first =
+        service(
+            stores.phoneClaims,
+            moves(
+                () -> {
+                  copied.countDown();
+                  await(goOn);
+                  if (!switched) {
+                    throw new IllegalStateException("synthetic failure");
+                  }
+                }),
+            NOW);
+
+    var move = pool.submit(() -> first.edit(customer, back));
+    assertThat(copied.await(30, TimeUnit.SECONDS)).isTrue();
+    var byEmail = SignInRequest.byEmail("p6000@example.com", "Synthetic1!");
+    var byPhone = SignInRequest.byPhone("+84", "6000", "Synthetic1!");
+    List<Future<SignedIn>> requests =
+        List.of(
+            pool.submit(() -> patiently(() -> signIn.signIn(byEmail))),
+            pool.submit(() -> patiently(() -> signIn.signIn(byPhone))),
+            pool.submit(() -> patiently(() -> sessions.refresh(device.refreshToken().value()))));
+    Thread.sleep(300);
+
+    // Nobody has been told anything yet, and the copy still has only the session that came along.
+    assertThat(requests).noneMatch(Future::isDone);
+    assertThat(second.directory.shardOf(customer)).contains(away);
+    assertThat(second.has(home, customer)).isTrue();
+    var devices = second.shardSql(home).sql("SELECT COUNT(*) FROM refresh_session");
+    assertThat(devices.query(Integer.class).single()).isOne();
+    goOn.countDown();
+    if (switched) {
+      assertThat(move.get(30, TimeUnit.SECONDS).details().countryOfResidence())
+          .isEqualTo(back.countryOfResidence());
+    } else {
+      assertThatThrownBy(() -> move.get(30, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(ProfileFailure.class);
+    }
+    for (var request : requests) {
+      sessions.refresh(request.get(30, TimeUnit.SECONDS).refreshToken().value());
+    }
+    assertOnlyIn(switched ? home : away, customer);
+  }
+
+  /** Tries again after a 503, because a slow machine can need longer than a request waits. */
+  private static SignedIn patiently(Supplier<SignedIn> request) {
+    for (int attempt = 0; ; attempt++) {
+      try {
+        return request.get();
+      } catch (SignInFailure | SessionFailure ex) {
+        boolean unavailable =
+            ex instanceof SignInFailure refused
+                ? refused.kind() == SignInFailure.Kind.UNAVAILABLE
+                : ((SessionFailure) ex).kind() == SessionFailure.Kind.UNAVAILABLE;
+        if (!unavailable || attempt == 9) {
+          throw ex;
+        }
+      }
+    }
+  }
+
+  /** The link is read before the freeze is committed, and has to notice it afterwards. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aResetLinkWaitsForAFreezeThatIsStillOpen(boolean commit) throws Exception {
+    UUID customer = activated(5300, "JP");
+    var source = stores.shardSources.get(ShardId.A);
+    var resets =
+        new JdbcPasswordResets(
+            JdbcClient.create(source),
+            new TransactionTemplate(new DataSourceTransactionManager(source)));
+    String hash = "0".repeat(64);
+    var link = new ActivationToken(hash, NOW.plus(Duration.ofHours(1)));
+    var mail = new OutboxMail(UUID.randomUUID(), "p5300@example.com", new byte[] {1});
+    assertThat(resets.queue(customer, link, mail, NOW)).isTrue();
+    var move = new Move(UUID.randomUUID(), customer, ShardId.A, ShardId.B);
+    int version = version(ShardId.A, customer);
+    List<Object> changes = new CopyOnWriteArrayList<>();
+
+    Object answer =
+        whileOpen(
+            source,
+            commit,
+            // Joins the open transaction, so the account is frozen but not committed yet.
+            sql -> assertThat(stores.movable.get(ShardId.A).freeze(move, version)).isPresent(),
+            () -> {
+              try {
+                return resets.complete(
+                    hash, "new-hash", Clock.fixed(NOW, ZoneOffset.UTC), changes::add);
+              } catch (AccountMoving ex) {
+                return "moving";
+              }
+            });
+
+    assertThat(answer).isEqualTo(commit ? "moving" : true);
+    assertThat(changes).hasSize(commit ? 0 : 1);
+    var used = stores.shardSql(ShardId.A).sql("SELECT used_at IS NOT NULL FROM one_time_token");
+    // The activation link of the registration was never used, so only the reset link counts here.
+    assertThat(used.query(Boolean.class).list()).contains(!commit).hasSize(2);
+  }
+
+  /** Moves through this instance that stop when the copy is stored, before the switch. */
+  private AccountMoveService moves(Runnable beforeTheSwitch) {
+    var journal =
+        (MoveJournal)
+            Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {MoveJournal.class},
+                (proxy, method, arguments) -> {
+                  if (method.getName().equals("switchRoute")) {
+                    beforeTheSwitch.run();
+                  }
+                  try {
+                    return method.invoke(stores.moveJournal, arguments);
+                  } catch (InvocationTargetException ex) {
+                    throw ex.getCause();
+                  }
+                });
+    return new AccountMoveService(
+        journal,
+        stores.directory,
+        stores.movable::get,
+        (type, key) -> {},
+        UUID::randomUUID,
+        Clock.fixed(NOW, ZoneOffset.UTC),
+        Duration.ofSeconds(30));
+  }
+
+  /** Sign-in through one instance whose cache always has this route. Every password is right. */
+  private LocalSignInService signIn(H2Stores instance, SessionService sessions, Route cached) {
+    return new LocalSignInService(
+        new RouteCache() {
+          @Override
+          public Optional<Route> find(Identifier type, String key) {
+            return Optional.of(cached);
+          }
+
+          @Override
+          public void remember(Identifier type, String key, Route route) {}
+
+          @Override
+          public void forget(Identifier type, String key) {}
+        },
+        instance.directory::find,
+        instance.shards::get,
+        (raw, hash) -> true,
+        () -> "test-hash",
+        new LoginAttempts() {
+          @Override
+          public Optional<Duration> lockedFor(UUID customerId, Instant now) {
+            return Optional.empty();
+          }
+
+          @Override
+          public Optional<Duration> recordFailure(UUID customerId, Instant now) {
+            return Optional.empty();
+          }
+
+          @Override
+          public Optional<Duration> confirmSuccess(UUID customerId, Instant now) {
+            return Optional.empty();
+          }
+
+          @Override
+          public void clear(UUID customerId) {}
+        },
+        sessions,
+        Clock.fixed(NOW, ZoneOffset.UTC));
   }
 
   /** Starts a call while a transaction is open, checks that it waits, and ends the transaction. */
@@ -639,8 +858,8 @@ class PostgresProfileTest {
   private void assertOnlyIn(ShardId home, UUID customer) {
     ShardId other = home == ShardId.A ? ShardId.B : ShardId.A;
     assertThat(stores.directory.shardOf(customer)).contains(home);
-    assertThat(stores.movable.get(home).has(customer)).isTrue();
-    assertThat(stores.movable.get(other).has(customer)).isFalse();
+    assertThat(stores.has(home, customer)).isTrue();
+    assertThat(stores.has(other, customer)).isFalse();
     assertThat(
             stores
                 .directorySql()
@@ -679,16 +898,16 @@ class PostgresProfileTest {
     return sessions.open(ShardId.A, identity, "test-hash", NOW);
   }
 
-  private SessionService sessions() {
+  private SessionService sessions(H2Stores instance) {
     var random = new SecureRandom();
     Set<UUID> revoked = ConcurrentHashMap.newKeySet();
     return new SessionService(
-        stores.directory,
+        instance.directory,
         shard ->
             new JdbcRefreshSessions(
-                stores.shardSql(shard),
+                instance.shardSql(shard),
                 new TransactionTemplate(
-                    new DataSourceTransactionManager(stores.shardSources.get(shard)))),
+                    new DataSourceTransactionManager(instance.shardSources.get(shard)))),
         new RevokedIds() {
           @Override
           public boolean anyRevoked(List<UUID> ids) {
@@ -771,12 +990,16 @@ class PostgresProfileTest {
   }
 
   private CustomerProfileService service(PhoneClaims claims, Instant now) {
+    return service(claims, stores.moves(Clock.fixed(now, ZoneOffset.UTC)), now);
+  }
+
+  private CustomerProfileService service(PhoneClaims claims, AccountMoves moves, Instant now) {
     var clock = Clock.fixed(now, ZoneOffset.UTC);
     return new CustomerProfileService(
         stores.directory,
         claims,
         stores.profiles::get,
-        stores.moves(clock),
+        moves,
         new AesGcmSecretSealer(new byte[32], new SecureRandom()),
         UUID::randomUUID,
         clock,
@@ -786,14 +1009,26 @@ class PostgresProfileTest {
   private DataSource schema(String name) {
     var admin = JdbcClient.create(new DriverManagerDataSource(URL, USER, PASSWORD));
     admin.sql("CREATE SCHEMA " + name).update();
+    schemas.add(name);
+    return pool(name);
+  }
+
+  private DataSource pool(String schema) {
     var source = new HikariDataSource();
-    source.setJdbcUrl(URL + (URL.contains("?") ? "&" : "?") + "currentSchema=" + name);
+    source.setJdbcUrl(URL + (URL.contains("?") ? "&" : "?") + "currentSchema=" + schema);
     source.setUsername(USER);
     source.setPassword(PASSWORD);
     source.setMaximumPoolSize(8);
     source.setMinimumIdle(0);
-    schemas.put(name, source);
+    pools.add(source);
     return source;
+  }
+
+  /** Another instance of the service: its own connections to the same databases. */
+  private H2Stores secondInstance() {
+    return H2Stores.joining(
+        pool("pdir_" + suffix),
+        Map.of(ShardId.A, pool("pa_" + suffix), ShardId.B, pool("pb_" + suffix)));
   }
 
   private List<Object> run(List<Callable<Object>> tasks) throws Exception {

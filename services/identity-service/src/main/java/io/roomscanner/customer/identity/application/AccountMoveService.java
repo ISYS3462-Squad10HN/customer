@@ -3,6 +3,7 @@ package io.roomscanner.customer.identity.application;
 import io.roomscanner.customer.identity.application.AccountMovePorts.MovableAccountShards;
 import io.roomscanner.customer.identity.application.AccountMovePorts.Move;
 import io.roomscanner.customer.identity.application.AccountMovePorts.MoveJournal;
+import io.roomscanner.customer.identity.application.AccountMovePorts.OpenMove;
 import io.roomscanner.customer.identity.application.AccountMovePorts.Phase;
 import io.roomscanner.customer.identity.application.ProfilePorts.AccountMoves;
 import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
@@ -30,11 +31,12 @@ import java.util.logging.Logger;
  * <ol>
  *   <li>The directory's journal records the move.
  *   <li>The old shard freezes the account, so nothing changes any more, and returns all of it.
- *   <li>The new shard stores the copy together with the edit, and checks it.
- *   <li>The directory switches the route. Until then the old account stays in use, and from then on
- *       the new one is.
- *   <li>The cached routes are forgotten. The old account is removed once the new route and the new
- *       account have been checked, and the move leaves the journal.
+ *   <li>The new shard stores the copy together with the edit, and checks it. The copy is frozen as
+ *       well, because a request with an outdated route can already find it.
+ *   <li>The directory switches the route. Until then the old account counts, and from then on the
+ *       new one does.
+ *   <li>The new shard opens its account, once the new route has been checked. The cached routes are
+ *       forgotten, the old account is removed, and the move leaves the journal.
  * </ol>
  *
  * <p>Any step can fail, and its answer can be lost. The journal then tells how the move ends:
@@ -53,6 +55,8 @@ public final class AccountMoveService implements AccountMoves {
   private final Supplier<UUID> ids;
   private final Clock clock;
   private final Duration settleAfter;
+  // The move that recovery tried last. The next pass goes on behind it.
+  private volatile OpenMove lastTried;
 
   /**
    * @param forgetRoute drops a cached route of sign-in
@@ -114,7 +118,9 @@ public final class AccountMoveService implements AccountMoves {
   }
 
   /**
-   * Ends moves that stopped halfway.
+   * Ends moves that stopped halfway. Every pass goes on behind the move that was tried last, so one
+   * that cannot be ended never keeps the others waiting. That place is only in memory: after a
+   * restart recovery begins with the oldest move.
    *
    * @return how many were ended
    */
@@ -125,10 +131,13 @@ public final class AccountMoveService implements AccountMoves {
     Set<String> causes = new TreeSet<>();
     Instant start = clock.instant();
     try {
-      for (Move move : journal.unfinished(start.minus(settleAfter), limit)) {
+      for (OpenMove open : journal.unfinished(start.minus(settleAfter), lastTried, limit)) {
         if (clock.instant().isAfter(start.plus(RECOVERY_TIME))) {
           break;
         }
+        // Before the attempt, and without a database write that could fail as well.
+        lastTried = open;
+        Move move = open.move();
         try {
           journal.decide(move.id()).ifPresent(phase -> end(move, phase));
           settled++;
@@ -155,12 +164,13 @@ public final class AccountMoveService implements AccountMoves {
    */
   private void end(Move move, Phase phase) {
     if (phase == Phase.SWITCHED) {
-      forgetRoutes(move.customerId());
-      // The old account is the only other copy, so it goes last, and only if the new one exists.
+      // First, because the customer's other requests wait for it. A slow cache must not hold it up.
       if (!directory.shardOf(move.customerId()).equals(Optional.of(move.to()))
-          || !shards.shard(move.to()).has(move.customerId())) {
+          || !shards.shard(move.to()).open(move)) {
         throw new MissingAccount();
       }
+      forgetRoutes(move.customerId());
+      // The old account is the only other copy, so it goes last, and only if the new one exists.
       shards.shard(move.from()).remove(move);
     } else {
       // The old shard first: the account works again even if the new shard is down.

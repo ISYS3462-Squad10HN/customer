@@ -12,3 +12,5 @@ CREATE TABLE migration_journal (
     started_at timestamp with time zone NOT NULL,
     CHECK (source_shard <> target_shard)
 );
+-- Recovery goes through the open moves in this order.
+CREATE INDEX migration_journal_started ON migration_journal (started_at, migration_id);

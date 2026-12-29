@@ -69,10 +69,7 @@ public final class JdbcMovableAccounts implements MovableAccounts {
             return Optional.<AccountCopy>empty();
           }
           AccountCopy account = read(move.customerId());
-          sql.sql("UPDATE customer_account SET migration_id = :move WHERE customer_id = :id")
-              .param("move", move.id())
-              .param("id", move.customerId())
-              .update();
+          markMoving(move);
           return Optional.of(account);
         });
   }
@@ -93,17 +90,37 @@ public final class JdbcMovableAccounts implements MovableAccounts {
               if (!profiles.update(edited)) {
                 throw new IllegalStateException("The edit does not fit the copy");
               }
+              markMoving(move);
               return true;
             }));
   }
 
+  /** From now on every change to the account is refused in this shard. */
+  private void markMoving(Move move) {
+    sql.sql("UPDATE customer_account SET migration_id = :move WHERE customer_id = :id")
+        .param("move", move.id())
+        .param("id", move.customerId())
+        .update();
+  }
+
   @Override
-  public boolean has(UUID customerId) {
-    return sql.sql("SELECT COUNT(*) FROM customer_account WHERE customer_id = :id")
-            .param("id", customerId)
-            .query(Integer.class)
-            .single()
-        == 1;
+  public boolean open(Move move) {
+    int opened =
+        sql.sql(
+                """
+                UPDATE customer_account SET migration_id = NULL
+                WHERE customer_id = :id AND migration_id = :move
+                """)
+            .param("id", move.customerId())
+            .param("move", move.id())
+            .update();
+    // A repeat finds an open account, or one that a newer move has frozen again.
+    return opened == 1
+        || sql.sql("SELECT COUNT(*) FROM customer_account WHERE customer_id = :id")
+                .param("id", move.customerId())
+                .query(Integer.class)
+                .single()
+            == 1;
   }
 
   @Override
@@ -148,9 +165,7 @@ public final class JdbcMovableAccounts implements MovableAccounts {
                   .param("move", move.id())
                   .update();
           if (copied == 1) {
-            sql.sql("DELETE FROM customer_account WHERE customer_id = :id")
-                .param("id", move.customerId())
-                .update();
+            remove(move);
           }
         });
   }

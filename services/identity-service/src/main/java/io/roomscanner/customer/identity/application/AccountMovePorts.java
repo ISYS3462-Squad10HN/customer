@@ -16,11 +16,14 @@ public final class AccountMovePorts {
   /** One account on its way from one shard to the other. */
   public record Move(UUID id, UUID customerId, ShardId from, ShardId to) {}
 
+  /** A move that has not ended. */
+  public record OpenMove(Move move, Instant startedAt) {}
+
   /** Where a move stands. SWITCHED and UNDOING are final. */
   public enum Phase {
     /** The old shard has the account, and the new one may get a copy. */
     COPYING,
-    /** The new shard has the account. The old one still has to be removed. */
+    /** The new shard has the account. It has to be opened there, and the old one removed. */
     SWITCHED,
     /** The move was given up, so the old shard keeps the account. A copy still has to go. */
     UNDOING
@@ -62,10 +65,13 @@ public final class AccountMovePorts {
     void end(UUID moveId);
 
     /**
-     * Moves that started at or before the given time, in random order. So one that cannot be ended
-     * never keeps the others waiting for good.
+     * Moves that started at or before the given time, oldest first. The list begins behind the
+     * given move, and goes on with the oldest after the newest. So one that cannot be ended never
+     * keeps the others waiting for good.
+     *
+     * @param after null to begin with the oldest
      */
-    List<Move> unfinished(Instant startedBy, int limit);
+    List<OpenMove> unfinished(Instant startedBy, OpenMove after, int limit);
 
     /** Every identifier that leads to the account, including a phone number that is changing. */
     List<LoginKey> loginKeys(UUID customerId);
@@ -94,7 +100,8 @@ public final class AccountMovePorts {
 
     /**
      * New shard: writes the account, compares what was stored with the original, and applies the
-     * edit.
+     * edit. The copy is frozen too. A request with an outdated route can find it, and the directory
+     * may never name this shard.
      *
      * @return false when the move was given up in the meantime; nothing is written
      * @throws RuntimeException when anything does not fit, such as an email address that another
@@ -102,8 +109,12 @@ public final class AccountMovePorts {
      */
     boolean copy(Move move, AccountCopy account, StoredProfile edited, Instant now);
 
-    /** New shard: whether the account is there. */
-    boolean has(UUID customerId);
+    /**
+     * New shard: lets the copy of this move take changes. Only for a move that was switched.
+     *
+     * @return false when the account is not there
+     */
+    boolean open(Move move);
 
     /** Old shard: removes the account that this move has frozen, and no other. */
     void remove(Move move);

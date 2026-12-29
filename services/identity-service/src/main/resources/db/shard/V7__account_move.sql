@@ -1,6 +1,7 @@
 -- Moves of an account to the other shard (#97). Apply to shard A and shard B.
--- Set while the account moves away. It is frozen then: the move has already read it, so a change saved
--- here would be lost. It can still be read until it is gone.
+-- Set while the account moves, in both shards. It is frozen then. In the old shard the move has already
+-- read it, so a change saved there would be lost. In the new shard the copy does not count until the
+-- directory has switched the route, and a request with an outdated route can find it before that.
 ALTER TABLE customer_account ADD COLUMN migration_id uuid;
 
 -- The same kind of fence as registration_fence, for the copy in the new shard. A move writes COPIED in

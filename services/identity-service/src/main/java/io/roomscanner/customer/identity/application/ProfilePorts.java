@@ -49,6 +49,8 @@ public final class ProfilePorts {
    * One account as its shard stores it.
    *
    * @param version changes with every write to the account
+   * @param moving whether the account is on its way to the other shard. Both shards can have it
+   *     then, and the directory tells which one counts.
    */
   public record StoredProfile(
       UUID customerId,
@@ -58,7 +60,8 @@ public final class ProfilePorts {
       String countryOfResidence,
       LocalDate birthday,
       byte[] passportNumberSealed,
-      int version) {
+      int version,
+      boolean moving) {
     @Override
     public String toString() {
       return "StoredProfile[hidden]";

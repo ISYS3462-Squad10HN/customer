@@ -1,6 +1,5 @@
 package io.roomscanner.customer.identity.application;
 
-import io.roomscanner.customer.identity.domain.ShardId;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Function;
@@ -16,40 +15,40 @@ final class MovingAccounts {
   private MovingAccounts() {}
 
   /**
-   * Asks the shard that has the account. A shard that the account is leaving refuses changes
-   * ({@link AccountMoving}) and then no longer knows it. So neither answer counts before the
-   * directory has been asked where the account is now.
+   * Asks the shard that has the account. While it moves, both shards can have it and refuse changes
+   * ({@link AccountMoving}), and then one of them no longer knows it. So no such answer counts
+   * before the directory has been asked where the account is now. Even if it still names the same
+   * shard, that shard is asked again, because the account can have arrived after the first time.
    *
-   * @param first the shard to ask first
+   * @param first the route to try first, which can be outdated
    * @param route where the directory says the account is
-   * @param missed whether the answer could mean that the account is not in this shard
+   * @param missed whether the answer counts only if the account is there now
    * @throws AccountMoving when the account has not arrived in time
    */
-  static <T> T follow(
-      ShardId first,
-      Supplier<Optional<ShardId>> route,
-      Function<ShardId, T> ask,
-      Predicate<T> missed) {
-    ShardId shard = first;
+  static <R, T> T follow(
+      R first, Supplier<Optional<R>> route, Function<R, T> ask, Predicate<T> missed) {
+    R asked = first;
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
       T answer = null;
       boolean moving = false;
       try {
-        answer = ask.apply(shard);
+        answer = ask.apply(asked);
         if (!missed.test(answer)) {
           return answer;
         }
       } catch (AccountMoving ex) {
         moving = true;
       }
-      ShardId now = route.get().orElse(shard);
-      if (now == shard) {
-        if (!moving) {
+      R now = route.get().orElse(asked);
+      if (now.equals(asked)) {
+        if (moving) {
+          pause();
+        } else if (attempt > 0) {
+          // The directory named this shard before it was asked, and still does.
           return answer;
         }
-        pause();
       }
-      shard = now;
+      asked = now;
     }
     throw new AccountMoving();
   }

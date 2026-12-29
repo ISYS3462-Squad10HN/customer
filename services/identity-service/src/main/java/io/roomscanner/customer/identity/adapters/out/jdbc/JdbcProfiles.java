@@ -26,7 +26,7 @@ public final class JdbcProfiles implements ProfileStore {
     return sql.sql(
             """
             SELECT email, auth_method, dial_code, phone_number, country_of_residence, birthday,
-                passport_number_enc, version
+                passport_number_enc, version, migration_id
             FROM customer_account WHERE customer_id = :id
             """)
         .param("id", customerId)
@@ -40,7 +40,8 @@ public final class JdbcProfiles implements ProfileStore {
                     row.getString("country_of_residence"),
                     row.getObject("birthday", LocalDate.class),
                     row.getBytes("passport_number_enc"),
-                    row.getInt("version")))
+                    row.getInt("version"),
+                    row.getObject("migration_id") != null))
         .optional();
   }
 

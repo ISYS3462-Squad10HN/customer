@@ -5,12 +5,15 @@ import static io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDire
 import io.roomscanner.customer.identity.application.AccountMovePorts.LoginKey;
 import io.roomscanner.customer.identity.application.AccountMovePorts.Move;
 import io.roomscanner.customer.identity.application.AccountMovePorts.MoveJournal;
+import io.roomscanner.customer.identity.application.AccountMovePorts.OpenMove;
 import io.roomscanner.customer.identity.application.AccountMovePorts.Phase;
 import io.roomscanner.customer.identity.application.AccountMoving;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.sql.Types;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +22,9 @@ import org.springframework.transaction.support.TransactionOperations;
 
 /** Open account moves in the account directory (#97). */
 public final class JdbcMoveJournal implements MoveJournal {
+  private static final OpenMove BEFORE_ALL =
+      new OpenMove(new Move(new UUID(0, 0), null, null, null), Instant.EPOCH);
+
   private final JdbcClient sql;
   private final TransactionOperations transactions;
 
@@ -141,21 +147,39 @@ public final class JdbcMoveJournal implements MoveJournal {
   }
 
   @Override
-  public List<Move> unfinished(Instant startedBy, int limit) {
+  public List<OpenMove> unfinished(Instant startedBy, OpenMove after, int limit) {
+    OpenMove place = after == null ? BEFORE_ALL : after;
+    // Two ranges of the index: the moves behind that place, and then the ones up to it.
+    List<OpenMove> moves = new ArrayList<>(range(">", place, startedBy, limit));
+    if (moves.size() < limit) {
+      moves.addAll(range("<=", place, startedBy, limit - moves.size()));
+    }
+    return moves;
+  }
+
+  private List<OpenMove> range(String side, OpenMove place, Instant startedBy, int limit) {
     return sql.sql(
             """
-            SELECT migration_id, customer_id, source_shard, target_shard FROM migration_journal
-            WHERE started_at <= :startedBy ORDER BY RANDOM() LIMIT :limit
-            """)
+            SELECT migration_id, customer_id, source_shard, target_shard, started_at
+            FROM migration_journal
+            WHERE started_at <= :startedBy
+                AND (started_at, migration_id) %s (:placeTime, :placeMove)
+            ORDER BY started_at, migration_id LIMIT :limit
+            """
+                .formatted(side))
         .param("startedBy", utc(startedBy), Types.TIMESTAMP_WITH_TIMEZONE)
+        .param("placeTime", utc(place.startedAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+        .param("placeMove", place.move().id())
         .param("limit", limit)
         .query(
             (row, n) ->
-                new Move(
-                    row.getObject("migration_id", UUID.class),
-                    row.getObject("customer_id", UUID.class),
-                    ShardId.valueOf(row.getString("source_shard")),
-                    ShardId.valueOf(row.getString("target_shard"))))
+                new OpenMove(
+                    new Move(
+                        row.getObject("migration_id", UUID.class),
+                        row.getObject("customer_id", UUID.class),
+                        ShardId.valueOf(row.getString("source_shard")),
+                        ShardId.valueOf(row.getString("target_shard"))),
+                    row.getObject("started_at", OffsetDateTime.class).toInstant()))
         .list();
   }
 

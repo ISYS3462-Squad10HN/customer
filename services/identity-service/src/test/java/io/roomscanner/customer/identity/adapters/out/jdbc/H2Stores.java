@@ -52,17 +52,23 @@ public final class H2Stores {
   }
 
   private H2Stores(Supplier<DataSource> databases) {
-    this(databases.get(), Map.of(ShardId.A, databases.get(), ShardId.B, databases.get()));
+    this(
+        migrate(databases.get(), DIRECTORY_MIGRATIONS),
+        Map.of(
+            ShardId.A,
+            migrate(databases.get(), SHARD_MIGRATIONS),
+            ShardId.B,
+            migrate(databases.get(), SHARD_MIGRATIONS)));
   }
 
   private H2Stores(DataSource directorySource, Map<ShardId, DataSource> shardSources) {
-    this.directorySource = migrate(directorySource, DIRECTORY_MIGRATIONS);
+    this.directorySource = directorySource;
     directory =
         new JdbcAccountDirectory(JdbcClient.create(directorySource), transactions(directorySource));
     phoneClaims = new JdbcPhoneClaims(directorySql(), transactions(directorySource));
     moveJournal = new JdbcMoveJournal(directorySql(), transactions(directorySource));
     for (ShardId shard : ShardId.values()) {
-      DataSource source = migrate(shardSources.get(shard), SHARD_MIGRATIONS);
+      DataSource source = shardSources.get(shard);
       this.shardSources.put(shard, source);
       shards.put(shard, new JdbcAccountShard(JdbcClient.create(source), transactions(source)));
       profiles.put(shard, new JdbcProfiles(JdbcClient.create(source), transactions(source)));
@@ -72,6 +78,13 @@ public final class H2Stores {
 
   /** Stores on empty databases supplied by the caller, such as PostgreSQL schemas. */
   public static H2Stores using(DataSource directory, Map<ShardId, DataSource> shards) {
+    migrate(directory, DIRECTORY_MIGRATIONS);
+    shards.values().forEach(shard -> migrate(shard, SHARD_MIGRATIONS));
+    return new H2Stores(directory, shards);
+  }
+
+  /** Stores on databases that are in use already, like another instance of the service. */
+  public static H2Stores joining(DataSource directory, Map<ShardId, DataSource> shards) {
     return new H2Stores(directory, shards);
   }
 
@@ -85,6 +98,16 @@ public final class H2Stores {
         UUID::randomUUID,
         clock,
         Duration.ofSeconds(30));
+  }
+
+  /** Whether the shard has the account, open or frozen. */
+  public boolean has(ShardId shard, UUID customerId) {
+    return shardSql(shard)
+            .sql("SELECT COUNT(*) FROM customer_account WHERE customer_id = :id")
+            .param("id", customerId)
+            .query(Integer.class)
+            .single()
+        == 1;
   }
 
   public JdbcClient directorySql() {

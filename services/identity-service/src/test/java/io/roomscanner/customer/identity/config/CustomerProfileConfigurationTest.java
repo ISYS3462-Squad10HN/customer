@@ -220,8 +220,11 @@ public class CustomerProfileConfigurationTest {
             });
 
     assertThat(stores.directory.shardOf(id)).contains(switched ? ShardId.B : ShardId.A);
-    assertThat(stores.movable.get(ShardId.A).has(id)).isEqualTo(!switched);
-    assertThat(stores.movable.get(ShardId.B).has(id)).isEqualTo(switched);
+    assertThat(stores.has(ShardId.A, id)).isEqualTo(!switched);
+    assertThat(stores.has(ShardId.B, id)).isEqualTo(switched);
+    // It takes changes again, wherever it is.
+    var saved = stores.profiles.get(switched ? ShardId.B : ShardId.A).find(id).orElseThrow();
+    assertThat(saved.moving()).isFalse();
   }
 
   @Test

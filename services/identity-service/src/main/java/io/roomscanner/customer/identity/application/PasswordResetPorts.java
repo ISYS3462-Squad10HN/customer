@@ -75,7 +75,9 @@ public final class PasswordResetPorts {
      * @param clock read once the account is locked
      * @param beforeCommit runs while the account is locked; if it throws, the shard is unchanged
      * @return false when the link is unknown, used or expired
-     * @throws ConfirmFailure for every failure
+     * @throws AccountMoving when the link is valid, but the account is moving to the other shard;
+     *     nothing was changed
+     * @throws ConfirmFailure for every other failure
      */
     boolean complete(
         String tokenHash, String passwordHash, Clock clock, Consumer<PasswordChange> beforeCommit);

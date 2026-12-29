@@ -42,8 +42,8 @@ public final class SignInPorts {
   /**
    * What one shard stores for password sign-in.
    *
-   * @param moving the account is moving to the other shard, or already there (#97), so this copy
-   *     may be out of date
+   * @param moving the account is on its way between the shards (#97), so this copy counts only if
+   *     the directory names its shard
    */
   public record Credentials(
       UUID customerId,

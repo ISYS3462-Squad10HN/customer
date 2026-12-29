@@ -49,6 +49,10 @@ class LocalSignInServiceTest {
   boolean passwordChanged;
   List<ShardId> openedOn;
   Runnable whileVerifying;
+
+  /** Runs instead of finding the account in the shard that was asked. */
+  Runnable whileAway;
+
   LocalRegistrationService registration;
   LocalSignInService signIn;
 
@@ -89,6 +93,10 @@ class LocalSignInServiceTest {
                       shardReads.add(shard);
                       if (shardDown) {
                         throw new IllegalStateException("synthetic shard outage");
+                      }
+                      if (whileAway != null) {
+                        whileAway.run();
+                        return Optional.empty();
                       }
                       return stores.shards.get(shard).credentials(id);
                     },
@@ -174,6 +182,40 @@ class LocalSignInServiceTest {
 
     assertThat(signedIn.identity().customerId()).isEqualTo(other);
     assertThat(cache.entries).containsEntry("EMAIL:other@example.com", new Route(other, ShardId.B));
+
+    // An entry for a number that nobody has any more is dropped.
+    cache.entries.put("PHONE:+84333", new Route(victim, ShardId.A));
+    assertFailure(SignInRequest.byPhone("+84", "333", PASSWORD), Kind.REJECTED);
+    assertThat(cache.entries).doesNotContainKey("PHONE:+84333");
+  }
+
+  /** For example a registration that has reserved the email address, but stored no account. */
+  @Test
+  void anAccountThatIsNotInItsShardLooksLikeAnUnknownOne() {
+    registerActive("a@example.com", "111", "JP");
+    whileAway = () -> {};
+
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.REJECTED);
+
+    assertThat(verified).containsExactly("decoy-hash");
+    // Asked again after the directory has named it, because an account can be on its way (#97).
+    assertThat(shardReads).containsExactly(ShardId.A, ShardId.A);
+  }
+
+  @Test
+  void anAccountThatIsSomewhereElseEveryTimeIsUnavailableAndNotUnknown() {
+    registerActive("a@example.com", "111", "JP");
+    whileAway =
+        () ->
+            stores
+                .directorySql()
+                .sql(
+                    "UPDATE account_route SET shard_id = CASE shard_id WHEN 'A' THEN 'B' ELSE 'A' END")
+                .update();
+
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
+
+    assertThat(verified).isEmpty();
   }
 
   @Test

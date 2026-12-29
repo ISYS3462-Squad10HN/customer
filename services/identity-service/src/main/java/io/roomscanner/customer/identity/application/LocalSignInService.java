@@ -40,7 +40,6 @@ import java.util.logging.Logger;
  */
 public final class LocalSignInService implements LocalSignIn {
   private static final Logger LOG = Logger.getLogger(LocalSignInService.class.getName());
-  private static final int ROUTE_ATTEMPTS = 3;
 
   /** What the customer typed. Exactly one identifier is set. */
   public record SignInRequest(String email, String dialCode, String phoneNumber, String password) {
@@ -151,33 +150,32 @@ public final class LocalSignInService implements LocalSignIn {
 
   /** The account for the identifier, read from its routed shard only. */
   private Optional<Located> locate(Identifier type, String key) {
-    Optional<Route> asked = cachedRoute(type, key);
-    Optional<Located> account = asked.flatMap(route -> read(route, type, key));
+    Optional<Route> cached = cachedRoute(type, key);
+    Optional<Located> account = cached.flatMap(route -> read(route, type, key));
     if (account.isPresent() && !account.get().account().moving()) {
       return account;
     }
-    if (asked.isPresent()) {
-      // A stale entry, or an account that is leaving this shard: the directory is authoritative.
+    if (cached.isPresent()) {
+      // A stale entry, or an account that is moving: the directory is authoritative.
       forgetQuietly(type, key);
     }
-    // More than once, because an account can leave its shard between the two reads.
-    for (int attempt = 0; attempt < ROUTE_ATTEMPTS; attempt++) {
-      Optional<Route> route = guarded(() -> directory.find(type, key));
-      if (route.isEmpty()) {
-        return Optional.empty();
-      }
-      if (route.equals(asked)) {
-        // This shard was asked already, so its answer stands.
-        return account;
-      }
-      rememberQuietly(type, key, route.get());
-      account = read(route.get(), type, key);
-      if (account.isPresent()) {
-        return account;
-      }
-      asked = route;
+    Supplier<Optional<Route>> lookup = () -> guarded(() -> directory.find(type, key));
+    Optional<Route> first = lookup.get();
+    if (first.isEmpty()) {
+      return Optional.empty();
     }
-    return Optional.empty();
+    try {
+      return MovingAccounts.follow(
+          first.get(),
+          lookup,
+          route -> {
+            rememberQuietly(type, key, route);
+            return read(route, type, key);
+          },
+          Optional::isEmpty);
+    } catch (AccountMoving ex) {
+      throw SignInFailure.unavailable(ex);
+    }
   }
 
   private Optional<Located> read(Route route, Identifier type, String key) {
