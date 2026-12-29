@@ -313,7 +313,7 @@ export function RegisterPage({
       signInHref={signInHref}
       sso={
         googleSignInEnabled() ? (
-          <GoogleSignIn href="/register" label="Sign up with Google" />
+          <GoogleSignIn href={signInHref} label="Sign up with Google" />
         ) : undefined
       }
     />

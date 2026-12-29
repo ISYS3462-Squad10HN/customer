@@ -22,11 +22,17 @@ public final class RatingKafkaHealthIndicator implements HealthIndicator {
 
   @Override
   public Health health() {
+    return listenerHealth(enabled, registries, RatingKafkaListener.LISTENER_ID);
+  }
+
+  static Health listenerHealth(
+      boolean enabled,
+      ObjectProvider<KafkaListenerEndpointRegistry> registries,
+      String listenerId) {
     if (!enabled) return Health.up().build();
     try {
       var registry = registries.getIfAvailable();
-      var container =
-          registry == null ? null : registry.getListenerContainer(RatingKafkaListener.LISTENER_ID);
+      var container = registry == null ? null : registry.getListenerContainer(listenerId);
       if (container == null
           || !container.isRunning()
           || !container.isInExpectedState()

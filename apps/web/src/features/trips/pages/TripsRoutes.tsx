@@ -15,7 +15,7 @@ type TripsRouteProps = PortalPageProps & {
   // Non-secret identity for one login; stable for that login, changed on replacement.
   sessionKey: string;
   renderReviewEntry?: (booking: Booking) => ReactNode;
-  focusOnMount?: boolean;
+  reviewRevision?: number;
 };
 
 /** Slots for #173's `trips` and `order` pages. The shell owns session access.
@@ -57,7 +57,7 @@ function OwnedOrderRoute({
   service,
   sessionKey,
   renderReviewEntry,
-  focusOnMount,
+  reviewRevision,
   requestFocus,
 }: Omit<TripsRouteProps, 'href'> & { id?: string }) {
   const [previous, setScope] = useState<ReturnType<typeof nextTripsScope>>({
@@ -93,7 +93,7 @@ function OwnedOrderRoute({
           onClose={() => navigate('/trips')}
           onUnauthorized={onUnauthorized}
           renderReviewEntry={renderReviewEntry}
-          focusOnMount={focusOnMount}
+          reviewRevision={reviewRevision}
           requestFocus={requestFocus}
         />
       ) : (

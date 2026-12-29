@@ -1,5 +1,8 @@
 import './web-releases.css';
-import type { webBuild } from './webBuild';
+import { webBuild } from './webBuild';
+
+const currentBuild: ReturnType<typeof webBuild> =
+  import.meta.env.WEB_BUILD ?? webBuild();
 
 // Public highlights from published web releases only. Keep newest first.
 const releases = [
@@ -27,9 +30,7 @@ const dates = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 });
 
-export function webLabel(
-  build: ReturnType<typeof webBuild> = import.meta.env.WEB_BUILD,
-) {
+export function webLabel(build = currentBuild) {
   return build.version
     ? 'Web ' + build.version
     : build.revision
@@ -38,7 +39,7 @@ export function webLabel(
 }
 
 export function WebReleases({
-  build = import.meta.env.WEB_BUILD,
+  build = currentBuild,
 }: {
   build?: ReturnType<typeof webBuild>;
 }) {

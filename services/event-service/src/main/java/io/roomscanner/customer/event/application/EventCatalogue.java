@@ -7,6 +7,7 @@ import io.roomscanner.customer.event.application.EventFavouriteService.Rejected;
 import io.roomscanner.customer.event.domain.RegionalEvent;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 public final class EventCatalogue {
   public record Entry(RegionalEvent event, boolean favourite) {}
@@ -25,14 +26,16 @@ public final class EventCatalogue {
     this.favourites = favourites;
   }
 
-  public boolean canRead(UUID customer, boolean admin) {
-    return admin || favourites.activePremium(customer);
+  public BooleanSupplier readAccess(UUID customer, boolean admin) {
+    return admin ? () -> true : favourites.premiumReadAccess(customer);
   }
 
   public RegionalEvent detail(UUID customer, boolean admin, UUID id) {
-    if (!canRead(customer, admin)) throw new Rejected(Failure.PREMIUM_REQUIRED);
-    return store
-        .find(id)
+    var access = readAccess(customer, admin);
+    if (!access.getAsBoolean()) throw new Rejected(Failure.PREMIUM_REQUIRED);
+    var result = store.find(id);
+    if (!access.getAsBoolean()) throw new Rejected(Failure.PREMIUM_REQUIRED);
+    return result
         .filter(event -> event.deletedAt() == null)
         .orElseThrow(() -> new Rejected(Failure.EVENT_NOT_FOUND));
   }
