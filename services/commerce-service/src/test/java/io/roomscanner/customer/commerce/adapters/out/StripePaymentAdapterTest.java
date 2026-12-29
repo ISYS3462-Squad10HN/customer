@@ -711,7 +711,7 @@ class StripePaymentAdapterTest {
     var result = adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950);
 
     var call = last("POST", "/v1/transfers");
-    assertThat(call.idempotencyKey()).isEqualTo("release-" + action);
+    assertThat(call.idempotencyKey()).startsWith("release-" + action);
     assertThat(call.body())
         .contains("amount=25950", "currency=usd", "destination=acct_hotel")
         .contains("source_transaction=ch_1", "metadata[actionId]=" + action);
@@ -735,13 +735,17 @@ class StripePaymentAdapterTest {
         200,
         """
         {"object":"balance","available":[{"amount":39000,"currency":"aud"}]}""");
-    reply("POST /v1/payouts", 200, payout("paid"));
+    reply(
+        "POST /v1/payouts",
+        200,
+        payout("paid").replace("25950,\"currency\":\"usd\"", "39000,\"currency\":\"aud\""));
     reply(
         "POST /v1/transfers/tr_1/reversals",
         200,
         """
         {"id":"trr_1","object":"transfer_reversal","amount":39000,"currency":"aud","transfer":"tr_1",
-         "metadata":{"orderCurrency":"USD","orderAmount":"25950"}}""");
+         "metadata":{"actionId":"%s","orderCurrency":"USD","orderAmount":"25950"}}"""
+            .formatted(action));
 
     for (var step :
         Map.of(
@@ -757,6 +761,7 @@ class StripePaymentAdapterTest {
       assertThat(result.status()).isEqualTo("SUCCESS");
       assertThat(result.currency()).isEqualTo("USD");
       assertThat(result.amountMinor()).isEqualTo(25950);
+      assertThat(result.moved()).isEqualTo(new PaymentPort.Moved("AUD", 39000, "acct_hotel"));
     }
     assertThat(last("POST", "/v1/transfers").body()).contains("currency=aud");
     assertThat(last("POST", "/v1/payouts").body()).contains("currency=aud");
@@ -799,12 +804,7 @@ class StripePaymentAdapterTest {
 
   @Test
   void aReversalTakesTheOriginalTransferBackOnce() {
-    reply(
-        "POST /v1/transfers/tr_1/reversals",
-        200,
-        """
-        {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd","transfer":"tr_1",
-         "metadata":{"orderCurrency":"USD","orderAmount":"25950"}}""");
+    reply("POST /v1/transfers/tr_1/reversals", 200, reversal("trr_1"));
     reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
 
     var result = adapter.settle(action, "REVERSAL", "tr_1", "USD", 25950);
@@ -814,6 +814,13 @@ class StripePaymentAdapterTest {
     assertThat(call.body()).contains("amount=25950", "metadata[actionId]=" + action);
     assertThat(result.status()).isEqualTo("SUCCESS");
     assertThat(result.reference()).isEqualTo("trr_1");
+  }
+
+  private String reversal(String id) {
+    return """
+        {"id":"%s","object":"transfer_reversal","amount":25950,"currency":"usd","transfer":"tr_1",
+         "metadata":{"actionId":"%s","orderCurrency":"USD","orderAmount":"25950"}}"""
+        .formatted(id, action);
   }
 
   /** Stripe replays a stored refusal for a reused key, even after the hotel's balance recovers. */
@@ -867,7 +874,7 @@ class StripePaymentAdapterTest {
 
     var call = last("POST", "/v1/payouts");
     assertThat(call.connectedAccount()).isEqualTo("acct_hotel");
-    assertThat(call.idempotencyKey()).isEqualTo("payout-" + action);
+    assertThat(call.idempotencyKey()).startsWith("payout-" + action);
     assertThat(result.status()).isEqualTo(expected);
     assertThat(result.reference()).isEqualTo("po_1");
   }
@@ -889,34 +896,142 @@ class StripePaymentAdapterTest {
         .isEqualTo("NOT_SENT");
   }
 
+  /** Several bookings share one hotel account, so one payout can use up the balance. */
+  @Test
+  void aSecondPayoutFromASharedBalanceWaitsAndIsAskedAgainUnderANewKey() {
+    hotelBalance(25950);
+    reply("POST /v1/payouts", 200, payout("pending"));
+    assertThat(adapter.settle(action, "PAYOUT", "tr_1", "USD", 25950).status())
+        .isEqualTo("PENDING");
+
+    hotelBalance(0);
+    var second = UUID.randomUUID();
+    reply("GET /v1/transfers/tr_2", 200, transfer("tr_2", second));
+    assertThat(adapter.settle(second, "PAYOUT", "tr_2", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    assertThat(calls).filteredOn(call -> call.method().equals("POST")).hasSize(1);
+
+    // Stripe can still refuse when both requests saw the same balance.
+    hotelBalance(25950);
+    reply(
+        "POST /v1/payouts",
+        400,
+        "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"balance_insufficient\"}}");
+    assertThat(adapter.settle(second, "PAYOUT", "tr_2", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    var refusedKey = last("POST", "/v1/payouts").idempotencyKey();
+    reply("POST /v1/payouts", 200, payout("pending").replace(action.toString(), second.toString()));
+
+    assertThat(adapter.settle(second, "PAYOUT", "tr_2", "USD", 25950).status())
+        .isEqualTo("PENDING");
+    assertThat(last("POST", "/v1/payouts").idempotencyKey()).isNotEqualTo(refusedKey);
+  }
+
+  private void hotelHistory() {
+    hotelCanReceive();
+    reply("GET /v1/transfers", 200, list(false, transfer("tr_1", action)));
+    reply("GET /v1/transfers/tr_1/reversals", 200, list(false, reversal("trr_1")));
+    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
+    reply("GET /v1/payouts", 200, list(false, payout("paid")));
+  }
+
+  private Optional<PaymentPort.Result> found(String operation) {
+    return adapter.lookupTransfer(
+        action, operation, operation.equals("RELEASE") ? "pi_ok" : "tr_1", null);
+  }
+
   @Test
   void aLostTransferReplyIsRecoveredByReadingOnly() {
-    reply("GET /v1/transfers", 200, list(false, transfer("tr_1", action)));
-    reply(
-        "GET /v1/transfers/tr_1/reversals",
-        200,
-        list(
-            false,
-            """
-            {"id":"trr_1","object":"transfer_reversal","amount":25950,"currency":"usd",
-             "metadata":{"actionId":"%s","orderCurrency":"USD","orderAmount":"25950"}}"""
-                .formatted(action)));
-    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
-    reply("GET /v1/payouts", 200, list(true, payout("paid")));
+    hotelHistory();
 
-    assertThat(adapter.lookupTransfer(action, "RELEASE", "pi_ok").orElseThrow().reference())
-        .isEqualTo("tr_1");
+    assertThat(found("RELEASE").orElseThrow().reference()).isEqualTo("tr_1");
     assertThat(last("GET", "/v1/transfers").query()).contains("transfer_group=group_pi_ok");
-    assertThat(adapter.lookupTransfer(action, "REVERSAL", "tr_1").orElseThrow().reference())
-        .isEqualTo("trr_1");
-    assertThat(adapter.lookupTransfer(action, "PAYOUT", "tr_1").orElseThrow().status())
-        .isEqualTo("SUCCESS");
+    assertThat(found("REVERSAL").orElseThrow().reference()).isEqualTo("trr_1");
+    assertThat(found("PAYOUT").orElseThrow().status()).isEqualTo("SUCCESS");
     assertThat(last("GET", "/v1/payouts").connectedAccount()).isEqualTo("acct_hotel");
     assertThat(calls).noneMatch(call -> call.method().equals("POST"));
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "RELEASE,/v1/transfers",
+    "REVERSAL,/v1/transfers/tr_1/reversals",
+    "PAYOUT,/v1/payouts"
+  })
+  void onlyACompleteHistoryWithOneMatchSettlesAnAction(String operation, String path) {
+    hotelHistory();
+    var match =
+        replies.get("GET " + path)[1].replace(
+            "\"has_more\":false", "\"url\":\"" + path + "\",\"has_more\":true");
+    var unrelated = match.replace(action.toString(), UUID.randomUUID().toString());
+    var lastPage = match.replace("\"has_more\":true", "\"has_more\":false");
+
+    reply("GET " + path, 200, match);
+    reply("GET " + path + "?next", 200, lastPage);
+    assertThat(found(operation)).as("a duplicate on page two").isEmpty();
+
+    reply("GET " + path + "?next", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThatThrownBy(() -> found(operation))
+        .as("an unreadable page two")
+        .isInstanceOf(IllegalStateException.class);
+
+    reply("GET " + path, 200, unrelated);
+    reply("GET " + path + "?next", 200, lastPage);
+    assertThat(found(operation).orElseThrow().status()).isEqualTo("SUCCESS");
+    if (operation.equals("PAYOUT"))
+      assertThat(last("GET", path).connectedAccount()).isEqualTo("acct_hotel");
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void aKnownPayoutIsReadDirectlyHoweverLongTheHotelsHistoryIs() {
+    reply("GET /v1/transfers/tr_1", 200, transfer("tr_1", action));
+    reply("GET /v1/payouts/po_1", 200, payout("paid"));
+
+    var result = adapter.lookupTransfer(action, "PAYOUT", "tr_1", "po_1").orElseThrow();
+
+    assertThat(result.status()).isEqualTo("SUCCESS");
+    assertThat(last("GET", "/v1/payouts/po_1").connectedAccount()).isEqualTo("acct_hotel");
+    assertThat(calls).noneMatch(call -> call.path().equals("/v1/payouts"));
+  }
+
+  /** The metadata is only what we wrote. What Stripe actually moved has to agree with it. */
+  @ParameterizedTest
+  @CsvSource({
+    "RELEASE,/v1/transfers,\"amount\":25950,\"amount\":1",
+    "RELEASE,/v1/transfers,\"currency\":\"usd\",\"currency\":\"jpy\"",
+    "RELEASE,/v1/transfers,acct_hotel,acct_other",
+    "RELEASE,/v1/transfers,ch_1,ch_other",
+    "REVERSAL,/v1/transfers/tr_1/reversals,\"amount\":25950,\"amount\":1",
+    "REVERSAL,/v1/transfers/tr_1/reversals,\"currency\":\"usd\",\"currency\":\"jpy\"",
+    "REVERSAL,/v1/transfers/tr_1/reversals,tr_1\",tr_other\"",
+    "PAYOUT,/v1/payouts,\"amount\":25950,\"amount\":1",
+    "PAYOUT,/v1/payouts,\"currency\":\"usd\",\"currency\":\"jpy\""
+  })
+  void moneyThatDiffersFromWhatWasAuthorizedIsNeverRecordedAsDone(
+      String operation, String path, String expected, String actual) {
+    hotelHistory();
+    hotelBalance(25950);
+    var item =
+        switch (operation) {
+          case "RELEASE" -> transfer("tr_1", action);
+          case "REVERSAL" -> reversal("trr_1");
+          default -> payout("paid");
+        };
+    var wrong = item.replace(expected, actual);
+    assertThat(wrong).isNotEqualTo(item);
+    reply("GET " + path, 200, list(false, wrong));
+    reply("POST " + path, 200, wrong);
+
+    assertThatThrownBy(() -> found(operation)).isInstanceOf(IllegalStateException.class);
+    var original = operation.equals("RELEASE") ? "pi_ok" : "tr_1";
+    assertThatThrownBy(() -> adapter.settle(action, operation, original, "USD", 25950))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
   @Test
   void aMissingOrAmbiguousTransferProvesNothing() {
+    hotelCanReceive();
     for (var page :
         new String[] {
           list(false),
@@ -924,10 +1039,10 @@ class StripePaymentAdapterTest {
           list(false, transfer("tr_1", action), transfer("tr_2", action))
         }) {
       reply("GET /v1/transfers", 200, page);
-      assertThat(adapter.lookupTransfer(action, "RELEASE", "pi_ok")).isEmpty();
+      assertThat(adapter.lookupTransfer(action, "RELEASE", "pi_ok", null)).isEmpty();
     }
     reply("GET /v1/transfers", 500, "{\"error\":{\"type\":\"api_error\"}}");
-    assertThatThrownBy(() -> adapter.lookupTransfer(action, "RELEASE", "pi_ok"))
+    assertThatThrownBy(() -> adapter.lookupTransfer(action, "RELEASE", "pi_ok", null))
         .isInstanceOf(IllegalStateException.class);
     assertThat(calls).noneMatch(call -> call.method().equals("POST"));
   }

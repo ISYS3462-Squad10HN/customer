@@ -61,7 +61,9 @@ A booking payment moves in separate steps. Each step has its own action and resu
 3. **Take back.** A refund after release refunds the customer and reverses the hotel transfer as two independent actions. In the sandbox this also worked after the hotel's bank payout: Stripe let the hotel's balance go below zero, and the platform carries that debt until later transfers cover it.
 4. **Bank payout.** After the check-out date (UTC), Commerce asks Stripe to pay the hotel's bank (`paidOutAt`). Only `paid` counts as done. A bank can still return a paid payout some days later. Commerce does not read it again, so check returned payouts in the Stripe Dashboard. Set `COMMERCE_PAYOUT_WAIT_FOR_CHECK_OUT=false` only to demonstrate a payout before the stay ends.
 
-Each request is sent once. After a lost reply Commerce only looks the action up by its ID and never sends it again. When Commerce can prove nothing was sent, for example because the hotel has no account yet or its balance is not available yet, the action goes back to `READY` and is tried again after at least a minute.
+Each request is sent once. After a lost reply Commerce only looks the action up by its ID and never sends it again. When Commerce can prove nothing was sent, for example because the hotel has no account yet or its balance is not available yet, the action goes back to `READY` and is tried again after at least a minute, with a new Stripe idempotency key, because Stripe replays a stored refusal for a reused one.
+
+A lookup reads the hotel's complete Stripe history, page by page. Exactly one match settles the action. None, several, or an unreadable page leave it pending. A payout whose Stripe ID is already saved is read directly. Before a step counts as done, the amount, currency and hotel account that Stripe reports must match the original charge or transfer. They are saved in the `moved_*` columns of `commerce_settlement`. A mismatch stays pending for a person.
 
 Each hotel needs a **test-mode** connected account with the `transfers` capability active, in the currency the platform's charges settle in, and with a **manual payout schedule**. With an automatic schedule Stripe empties the balance first. An Australian Stripe account settles US dollar charges in Australian dollars, so Stripe transfers, reverses and pays out the converted amount. Each Stripe object keeps the order's own amount and currency as metadata. The customer's refund stays in the order's currency, so an exchange rate change between payment and refund falls on the platform. After Commerce has started once on a new database, an operator adds the account:
 
@@ -92,12 +94,13 @@ where purpose = 'BOOKING' and status = 'PROCESSING' and reconciliation_capture_a
 
 ### Settlements that need a person
 
-Commerce looks up pending refunds, releases, reversals and payouts every 30 seconds, up to 50 least-recently-checked actions per pass, also while new checkouts are paused. At the first check after 24 hours, an action that is still pending, or still cannot be sent, is flagged once for a person, and automatic reconciliation continues on the original action. A payout that Stripe has accepted is only in transit and is not flagged. The 24 hours only start an investigation. They are not a refund SLA and never allow another refund or transfer.
+Commerce looks up pending refunds, releases, reversals and payouts every 30 seconds, up to 50 least-recently-checked actions per pass, also while new checkouts are paused. At the first check after 24 hours, an action that is still pending, or still cannot be sent, is flagged once for a person, and automatic reconciliation continues on the original action. A payout that Stripe has accepted is only in transit, so it is flagged after 7 days instead. Commerce keeps reading it after that. The 24 hours only start an investigation. They are not a refund SLA and never allow another refund or transfer.
 
 When the 24 hours start (`pending_since`):
 
 - **New refund:** when Commerce first saves it as pending. Later checks never reset it.
 - **Already pending before V16:** when the V16 migration runs, because its real age is unknown.
+- **Release saved before V18, never sent:** V18 makes it ready to send. If its booking is already being refunded, Commerce closes it unsent and tells the provider that nothing needs to be taken back.
 - For a pending refund saved without a timestamp by an older worker, the clock starts when either the next startup backfill or the first reconciliation sets `pending_since`, whichever comes first. Later restarts and lookups preserve that time.
 
 Who checks the list: a primary and a backup person, named on [#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78#issuecomment-8081584398) with the state of their agreement.

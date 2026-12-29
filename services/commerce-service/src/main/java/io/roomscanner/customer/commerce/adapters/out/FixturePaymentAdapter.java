@@ -150,11 +150,12 @@ public class FixturePaymentAdapter implements DemoPaymentProcessor {
 
   @Override
   public Optional<Result> lookupRefund(UUID actionId, String original) {
-    return lookupTransfer(actionId, "REFUND", original);
+    return lookupTransfer(actionId, "REFUND", original, null);
   }
 
   @Override
-  public Optional<Result> lookupTransfer(UUID actionId, String operation, String original) {
+  public Optional<Result> lookupTransfer(
+      UUID actionId, String operation, String original, String known) {
     return db
         .query(
             """

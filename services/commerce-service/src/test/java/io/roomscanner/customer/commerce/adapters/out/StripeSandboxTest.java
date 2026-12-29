@@ -153,8 +153,14 @@ class StripeSandboxTest {
     var payout = stripe.settle(release, "PAYOUT", sent.reference(), "USD", 25950);
     assertThat(payout.status()).isIn("PENDING", "SUCCESS");
     assertThat(payout.reference()).startsWith("po_");
-    assertThat(stripe.lookupTransfer(release, "PAYOUT", sent.reference()).orElseThrow().reference())
+    assertThat(
+            stripe
+                .lookupTransfer(release, "PAYOUT", sent.reference(), null)
+                .orElseThrow()
+                .reference())
         .isEqualTo(payout.reference());
+    assertThat(stripe.lookupTransfer(release, "PAYOUT", sent.reference(), payout.reference()))
+        .isPresent();
   }
 
   @Test
@@ -164,11 +170,12 @@ class StripeSandboxTest {
     var release = UUID.randomUUID();
     var sent = stripe.settle(release, "RELEASE", paid.reference(), "USD", 25950);
     assertThat(sent.status()).isEqualTo("SUCCESS");
-    assertThat(stripe.lookupTransfer(release, "RELEASE", paid.reference())).contains(sent);
+    assertThat(stripe.lookupTransfer(release, "RELEASE", paid.reference(), null)).contains(sent);
 
     var refund = UUID.randomUUID();
     var reversed = stripe.settle(refund, "REVERSAL", sent.reference(), "USD", 25950);
     assertThat(reversed.status()).isEqualTo("SUCCESS");
-    assertThat(stripe.lookupTransfer(refund, "REVERSAL", sent.reference())).contains(reversed);
+    assertThat(stripe.lookupTransfer(refund, "REVERSAL", sent.reference(), null))
+        .contains(reversed);
   }
 }

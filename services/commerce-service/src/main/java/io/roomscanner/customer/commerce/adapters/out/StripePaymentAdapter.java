@@ -322,8 +322,9 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
   }
 
   @Override
-  public Optional<Result> lookupTransfer(UUID actionId, String operation, String original) {
-    return hotels.lookup(actionId, operation, original);
+  public Optional<Result> lookupTransfer(
+      UUID actionId, String operation, String original, String known) {
+    return hotels.lookup(actionId, operation, original, known);
   }
 
   private Result refundResult(Refund refund) {

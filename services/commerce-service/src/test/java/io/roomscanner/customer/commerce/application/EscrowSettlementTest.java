@@ -308,7 +308,8 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
   @Test
   void aLostReleaseReplyIsFinishedByLookupWithoutASecondTransfer() {
     confirmedWithAnUnansweredRelease();
-    when(port.lookupTransfer(release, "RELEASE", "pi")).thenReturn(Optional.of(success("tr")));
+    when(port.lookupTransfer(release, "RELEASE", "pi", null))
+        .thenReturn(Optional.of(success("tr")));
 
     settlement.reconcilePending();
     settlement.reconcilePending();
@@ -328,7 +329,8 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
         .thenThrow(new IllegalStateException("timeout"));
     outcomes.apply(booking, 2, "CANCELLED_BY_PROVIDER", reservation, refund);
     assertThat(lastSettlementJson()).contains("PENDING");
-    when(port.lookupTransfer(refund, "REVERSAL", "tr")).thenReturn(Optional.of(success("trr")));
+    when(port.lookupTransfer(refund, "REVERSAL", "tr", null))
+        .thenReturn(Optional.of(success("trr")));
 
     settlement.reconcilePending();
 
@@ -349,7 +351,7 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
     later.resume();
     later.resume();
     assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
-    when(port.lookupTransfer(release, "PAYOUT", "tr")).thenReturn(Optional.of(success("po")));
+    when(port.lookupTransfer(release, "PAYOUT", "tr", "po")).thenReturn(Optional.of(success("po")));
     later.reconcilePending();
 
     assertThat(payments.read(customer, payment))
@@ -422,7 +424,7 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
     released();
     when(port.settle(release, "PAYOUT", "tr", "USD", 11475))
         .thenThrow(new IllegalStateException("timeout"));
-    when(port.lookupTransfer(release, "PAYOUT", "tr"))
+    when(port.lookupTransfer(release, "PAYOUT", "tr", null))
         .thenReturn(Optional.of(result("PENDING", "po")));
     settlementAt(AFTER_CHECK_OUT).resume();
 
@@ -430,6 +432,142 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
 
     assertThat(settlementValue("result_reference", "PAYOUT")).isEqualTo("po");
     assertThat(settlementValue("flagged_at", "PAYOUT")).isNull();
+  }
+
+  @Test
+  void aBankPayoutStillUnfinishedAfterAWeekIsFlaggedAndStillRead() {
+    released();
+    when(port.settle(release, "PAYOUT", "tr", "USD", 11475)).thenReturn(result("PENDING", "po"));
+    settlementAt(AFTER_CHECK_OUT).resume();
+    when(port.lookupTransfer(release, "PAYOUT", "tr", "po"))
+        .thenThrow(new IllegalStateException("unreadable"));
+
+    settlementAt(AFTER_CHECK_OUT.plus(Duration.ofDays(6))).reconcilePending();
+    assertThat(settlementValue("flagged_at", "PAYOUT")).isNull();
+    settlementAt(AFTER_CHECK_OUT.plus(Duration.ofDays(8))).reconcilePending();
+    assertThat(settlementValue("flagged_at", "PAYOUT")).isNotNull();
+
+    doReturn(Optional.of(success("po"))).when(port).lookupTransfer(release, "PAYOUT", "tr", "po");
+    settlementAt(AFTER_CHECK_OUT.plus(Duration.ofDays(9))).reconcilePending();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PAID_OUT");
+  }
+
+  /** Copies this confirmed booking, so many bookings wait for one processor. */
+  private void waitingForACancellation(int bookings) {
+    for (int n = 0; n < bookings; n++) {
+      UUID other = Ids.next(), otherPayment = Ids.next(), quote = Ids.next();
+      jdbc.update(
+          """
+          insert into commerce_quote select (jsonb_populate_record(q,jsonb_build_object(
+            'id',?::text,'order_id',?::text))).*
+          from commerce_quote q join commerce_booking b on b.quote_id=q.id where b.id=?
+          """,
+          quote,
+          other,
+          booking);
+      jdbc.update(
+          """
+          insert into commerce_booking select (jsonb_populate_record(b,jsonb_build_object(
+            'id',?::text,'payment_id',?::text,'quote_id',?::text,'provider_booking_id',null,
+            'status','CANCELLATION_REQUESTED','before_cancel','CONFIRMED'))).*
+          from commerce_booking b where id=?
+          """,
+          other,
+          otherPayment,
+          quote,
+          booking);
+      jdbc.update(
+          """
+          insert into commerce_payment select (jsonb_populate_record(p,jsonb_build_object(
+            'id',?::text,'booking_id',?::text,'provider_reference',?::text))).*
+          from commerce_payment p where id=?
+          """,
+          otherPayment,
+          other,
+          "pi_" + n,
+          payment);
+      jdbc.update(
+          """
+          insert into commerce_settlement(action_id,operation,payment_id,original_reference)
+          values(?,'RELEASE',?,?)
+          """,
+          Ids.next(),
+          otherPayment,
+          "pi_" + n);
+    }
+  }
+
+  @Test
+  void actionsWaitingForACancellationNeverBlockAReadyOneEvenAfterARestart() {
+    payments.confirm(payment, success("pi"));
+    waitingForACancellation(30);
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475))
+        .thenReturn(result("NOT_SENT", null))
+        .thenReturn(success("tr"));
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+
+    settlementAt(now.plusSeconds(61)).resume();
+
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+    verify(port, never()).settle(any(), any(), startsWith("pi_"), any(), anyLong());
+  }
+
+  @Test
+  void moneyTakenBackOrPaidOutMustBeTheMoneyThatWasTransferred() {
+    payments.confirm(payment, success("pi"));
+    var sent = new PaymentPort.Moved("AUD", 17000, "acct_hotel");
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(success("tr", sent));
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    when(port.settle(release, "PAYOUT", "tr", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    settlementAt(AFTER_CHECK_OUT).resume();
+
+    for (var wrong :
+        new PaymentPort.Moved[] {
+          new PaymentPort.Moved("AUD", 1, "acct_hotel"),
+          new PaymentPort.Moved("USD", 17000, "acct_hotel"),
+          new PaymentPort.Moved("AUD", 17000, "acct_other")
+        })
+      assertThatThrownBy(() -> settlement.resolve(release, "PAYOUT", success("po", wrong)))
+          .isInstanceOf(CommerceError.class);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+
+    settlement.resolve(release, "PAYOUT", success("po", sent));
+    assertThat(payments.read(customer, payment)).containsEntry("status", "PAID_OUT");
+    assertThat(settlementValue("moved_amount_minor", "RELEASE")).isEqualTo(17000L);
+    assertThat(settlementValue("moved_account", "PAYOUT")).isEqualTo("acct_hotel");
+  }
+
+  private PaymentPort.Result success(String reference, PaymentPort.Moved moved) {
+    return new PaymentPort.Result(
+        "SUCCESS", reference, "platform", "USD", 11475, null, null, moved);
+  }
+
+  /**
+   * The state V18 leaves for a release that was never requested before its booking was refunded.
+   */
+  @Test
+  void aReleaseNeverRequestedBeforeTheRefundIsClosedAndTheProviderIsTold() {
+    UUID refund = Ids.next();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475)).thenReturn(success("re"));
+    outcomes.apply(booking, 1, "CANCELLED_BY_PROVIDER", reservation, refund);
+    jdbc.update(
+        "insert into commerce_settlement(action_id,operation,payment_id,original_reference) values(?,'RELEASE',?,'pi')",
+        release,
+        payment);
+    assertThat(jdbc.queryForObject("select status from commerce_payment", String.class))
+        .isEqualTo("REFUNDED");
+
+    settlement.resume();
+    settlement.resume();
+
+    assertThat(settlementValue("status", "RELEASE")).isEqualTo("FAILED");
+    assertThat(settlementValue("action_id", "RELEASE")).isEqualTo(release);
+    assertThat(lastSettlementJson()).contains("REFUND").contains("NOT_REQUIRED").contains("re");
+    assertThat(settlementValue("revision", "RELEASE")).isEqualTo(1L);
+    verify(port, never()).settle(any(), eq("RELEASE"), any(), any(), anyLong());
+    verify(port, never()).settle(any(), eq("REVERSAL"), any(), any(), anyLong());
   }
 
   @Test

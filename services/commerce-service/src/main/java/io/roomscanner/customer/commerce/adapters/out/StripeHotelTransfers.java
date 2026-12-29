@@ -4,9 +4,12 @@ import com.stripe.StripeClient;
 import com.stripe.exception.InvalidRequestException;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Charge;
+import com.stripe.model.HasId;
 import com.stripe.model.MetadataStore;
 import com.stripe.model.Payout;
+import com.stripe.model.StripeCollection;
 import com.stripe.model.Transfer;
+import com.stripe.model.TransferReversal;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentRetrieveParams;
 import com.stripe.param.PayoutCreateParams;
@@ -15,8 +18,9 @@ import com.stripe.param.TransferCreateParams;
 import com.stripe.param.TransferListParams;
 import com.stripe.param.TransferReversalCreateParams;
 import com.stripe.param.TransferReversalListParams;
+import io.roomscanner.customer.commerce.application.PaymentPort.Moved;
 import io.roomscanner.customer.commerce.application.PaymentPort.Result;
-import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -63,7 +67,7 @@ final class StripeHotelTransfers {
     if (hotel.isEmpty()) return notSent(currency, amount);
     Optional<Charge> charge;
     try {
-      charge = transferableCharge(payment, hotel.get());
+      charge = canReceive(hotel.get()) ? settledCharge(payment) : Optional.empty();
     } catch (StripeException unavailable) {
       return notSent(currency, amount);
     }
@@ -80,17 +84,21 @@ final class StripeHotelTransfers {
     return send(
         currency,
         amount,
-        () -> {
-          var sent = stripe.v1().transfers().create(transfer, idempotent("release-" + action));
-          return result("SUCCESS", sent.getId(), sent.getMetadata());
-        });
+        () ->
+            transferResult(
+                stripe.v1().transfers().create(transfer, newRequest("release", action).build()),
+                action,
+                charge.get(),
+                hotel.get()));
   }
 
   /** Sandboxes may accept a transfer the hotel could not receive live, so check it ourselves. */
-  private Optional<Charge> transferableCharge(String payment, String hotel) throws StripeException {
+  private boolean canReceive(String hotel) throws StripeException {
     var capabilities = stripe.v1().accounts().retrieve(hotel).getCapabilities();
-    if (capabilities == null || !"active".equals(capabilities.getTransfers()))
-      return Optional.empty();
+    return capabilities != null && "active".equals(capabilities.getTransfers());
+  }
+
+  private Optional<Charge> settledCharge(String payment) throws StripeException {
     var charge =
         stripe
             .v1()
@@ -104,37 +112,31 @@ final class StripeHotelTransfers {
     return Optional.ofNullable(charge).filter(paid -> paid.getBalanceTransactionObject() != null);
   }
 
-  /**
-   * Each request has a new key, because Stripe replays a stored low-balance refusal for a reused
-   * one. A repeat cannot take money twice: Stripe never reverses more than was transferred.
-   */
+  /** Stripe never reverses more than was transferred, so a repeat cannot take money twice. */
   private Result reverse(UUID action, String transfer, String currency, long amount) {
-    long transferred;
+    Transfer sent;
     try {
-      transferred = stripe.v1().transfers().retrieve(transfer).getAmount();
+      sent = stripe.v1().transfers().retrieve(transfer);
     } catch (StripeException unavailable) {
       return notSent(currency, amount);
     }
     var reversal =
         TransferReversalCreateParams.builder()
-            .setAmount(transferred)
+            .setAmount(sent.getAmount())
             .putAllMetadata(evidence(action, currency, amount))
             .build();
     return send(
         currency,
         amount,
-        () -> {
-          var sent =
-              stripe
-                  .v1()
-                  .transfers()
-                  .reversals()
-                  .create(
-                      transfer,
-                      reversal,
-                      idempotent("reversal-" + action + "-" + UUID.randomUUID()));
-          return result("SUCCESS", sent.getId(), sent.getMetadata());
-        });
+        () ->
+            reversalResult(
+                stripe
+                    .v1()
+                    .transfers()
+                    .reversals()
+                    .create(transfer, reversal, newRequest("reversal", action).build()),
+                action,
+                sent));
   }
 
   private Result payOut(UUID action, String transfer, String currency, long amount) {
@@ -152,13 +154,11 @@ final class StripeHotelTransfers {
             .setCurrency(sent.getCurrency())
             .putAllMetadata(evidence(action, currency, amount))
             .build();
-    var options =
-        RequestOptions.builder()
-            .setStripeAccount(sent.getDestination())
-            .setIdempotencyKey("payout-" + action)
-            .build();
+    var options = newRequest("payout", action).setStripeAccount(sent.getDestination()).build();
     return send(
-        currency, amount, () -> payoutResult(stripe.v1().payouts().create(payout, options)));
+        currency,
+        amount,
+        () -> payoutResult(stripe.v1().payouts().create(payout, options), action, sent));
   }
 
   private long available(String hotel, String currency) throws StripeException {
@@ -181,15 +181,15 @@ final class StripeHotelTransfers {
     }
   }
 
-  Optional<Result> lookup(UUID action, String operation, String original) {
+  Optional<Result> lookup(UUID action, String operation, String original, String known) {
     try {
       return switch (operation) {
         case "RELEASE" -> findTransfer(action, original);
         case "REVERSAL" -> findReversal(action, original);
-        case "PAYOUT" -> findPayout(action, original);
+        case "PAYOUT" -> findPayout(action, original, known);
         default -> Optional.empty();
       };
-    } catch (StripeException unavailable) {
+    } catch (StripeException | RuntimeException unavailable) {
       throw new IllegalStateException("Stripe hotel transfer lookup unavailable", unavailable);
     }
   }
@@ -198,45 +198,92 @@ final class StripeHotelTransfers {
     // Stripe names this group itself for a transfer made from a payment's charge.
     var query =
         TransferListParams.builder().setTransferGroup("group_" + payment).setLimit(PAGE).build();
-    return only(action, stripe.v1().transfers().list(query).getData())
-        .map(found -> result("SUCCESS", found.getId(), found.getMetadata()));
+    var found = only(action, stripe.v1().transfers().list(query));
+    if (found.isEmpty()) return Optional.empty();
+    return Optional.of(
+        transferResult(
+            found.get(),
+            action,
+            settledCharge(payment).orElseThrow(),
+            hotelAccount.apply(payment).orElseThrow()));
   }
 
   private Optional<Result> findReversal(UUID action, String transfer) throws StripeException {
     var query = TransferReversalListParams.builder().setLimit(PAGE).build();
-    return only(action, stripe.v1().transfers().reversals().list(transfer, query).getData())
-        .map(found -> result("SUCCESS", found.getId(), found.getMetadata()));
+    var found = only(action, stripe.v1().transfers().reversals().list(transfer, query));
+    if (found.isEmpty()) return Optional.empty();
+    return Optional.of(
+        reversalResult(found.get(), action, stripe.v1().transfers().retrieve(transfer)));
   }
 
-  private Optional<Result> findPayout(UUID action, String transfer) throws StripeException {
-    var hotel = stripe.v1().transfers().retrieve(transfer).getDestination();
-    // ponytail: reads the hotel's newest 100 payouts. An older one stays pending for a person;
-    // follow the cursor if a hotel ever has that many in flight.
+  private Optional<Result> findPayout(UUID action, String transfer, String known)
+      throws StripeException {
+    var sent = stripe.v1().transfers().retrieve(transfer);
+    var hotel = as(sent.getDestination());
+    if (known != null)
+      return Optional.of(payoutResult(stripe.v1().payouts().retrieve(known, hotel), action, sent));
     var query = PayoutListParams.builder().setLimit(PAGE).build();
-    return only(action, stripe.v1().payouts().list(query, as(hotel)).getData())
-        .map(this::payoutResult);
+    return only(action, stripe.v1().payouts().list(query, hotel))
+        .map(found -> payoutResult(found, action, sent));
   }
 
-  /** One exact match is evidence. None or several leave the action unresolved. */
-  private static <T extends MetadataStore<?>> Optional<T> only(UUID action, List<T> found) {
-    var matches =
-        found.stream()
-            .filter(
-                item ->
-                    item.getMetadata() != null
-                        && action.toString().equals(item.getMetadata().get(ACTION)))
-            .toList();
-    return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
+  /**
+   * Reads every page. One exact match in the complete history is evidence. None or several leave
+   * the action unresolved, and an unreadable page throws.
+   */
+  private static <T extends HasId & MetadataStore<?>> Optional<T> only(
+      UUID action, StripeCollection<T> history) {
+    T match = null;
+    for (var item : history.autoPagingIterable()) {
+      if (!isFor(action, item.getMetadata())) continue;
+      if (match != null) return Optional.empty();
+      match = item;
+    }
+    return Optional.ofNullable(match);
   }
 
-  private Result payoutResult(Payout payout) {
+  private static boolean isFor(UUID action, Map<String, String> metadata) {
+    return metadata != null && action.toString().equals(metadata.get(ACTION));
+  }
+
+  private Result transferResult(Transfer sent, UUID action, Charge charge, String hotel) {
+    var settled = charge.getBalanceTransactionObject();
+    verify(
+        isFor(action, sent.getMetadata())
+            && settled.getAmount().equals(sent.getAmount())
+            && settled.getCurrency().equals(sent.getCurrency())
+            && hotel.equals(sent.getDestination())
+            && charge.getId().equals(sent.getSourceTransaction()));
+    return result("SUCCESS", sent.getId(), sent.getMetadata(), sent);
+  }
+
+  private Result reversalResult(TransferReversal reversal, UUID action, Transfer sent) {
+    verify(
+        isFor(action, reversal.getMetadata())
+            && sent.getAmount().equals(reversal.getAmount())
+            && sent.getCurrency().equals(reversal.getCurrency())
+            && sent.getId().equals(reversal.getTransfer()));
+    return result("SUCCESS", reversal.getId(), reversal.getMetadata(), sent);
+  }
+
+  private Result payoutResult(Payout payout, UUID action, Transfer sent) {
+    verify(
+        isFor(action, payout.getMetadata())
+            && sent.getAmount().equals(payout.getAmount())
+            && sent.getCurrency().equals(payout.getCurrency()));
     var status =
         switch (payout.getStatus()) {
           case "paid" -> "SUCCESS";
           case "failed", "canceled" -> "FAILED";
           default -> "PENDING";
         };
-    return result(status, payout.getId(), payout.getMetadata());
+    return result(status, payout.getId(), payout.getMetadata(), sent);
+  }
+
+  /** The metadata is only our own note. A mismatch stays unresolved until a person checks it. */
+  private static void verify(boolean isWhatWasAuthorized) {
+    if (!isWhatWasAuthorized)
+      throw new IllegalStateException("Stripe moved something other than what was authorized");
   }
 
   private static Map<String, String> evidence(UUID action, String currency, long amount) {
@@ -248,17 +295,27 @@ final class StripeHotelTransfers {
     return new Result("NOT_SENT", null, account, currency, amount);
   }
 
-  private Result result(String status, String reference, Map<String, String> evidence) {
+  private Result result(
+      String status, String reference, Map<String, String> evidence, Transfer sent) {
     return new Result(
         status,
         reference,
         account,
         evidence.get(ORDER_CURRENCY),
-        Long.parseLong(evidence.get(ORDER_AMOUNT)));
+        Long.parseLong(evidence.get(ORDER_AMOUNT)),
+        null,
+        null,
+        new Moved(
+            sent.getCurrency().toUpperCase(Locale.ROOT), sent.getAmount(), sent.getDestination()));
   }
 
-  private static RequestOptions idempotent(String key) {
-    return RequestOptions.builder().setIdempotencyKey(key).build();
+  /**
+   * Every request has a new key, because Stripe replays a stored low-balance refusal for a reused
+   * one. An action is only sent again after a refusal, never after an unknown outcome.
+   */
+  private static RequestOptions.RequestOptionsBuilder newRequest(String operation, UUID action) {
+    return RequestOptions.builder()
+        .setIdempotencyKey(operation + "-" + action + "-" + UUID.randomUUID());
   }
 
   private static RequestOptions as(String hotel) {

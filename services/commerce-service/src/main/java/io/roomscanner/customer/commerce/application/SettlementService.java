@@ -6,6 +6,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -29,6 +31,9 @@ public class SettlementService {
 
   /** Proposed internal investigation threshold, not a refund completion promise. */
   private static final Duration FOLLOW_UP = Duration.ofHours(24);
+
+  /** A bank payout with a reference is in transit, which normally takes days. */
+  private static final Duration PAYOUT_FOLLOW_UP = Duration.ofDays(7);
 
   /** How long an action that could not be sent yet waits before it is tried again. */
   private static final Duration RETRY_NOT_SENT = Duration.ofMinutes(1);
@@ -103,22 +108,62 @@ public class SettlementService {
         payment);
   }
 
+  /** Money for a hotel waits while a cancellation is being decided. */
+  private static final String SENDABLE =
+      """
+      a.status='READY' and p.processor_account=? and (a.checked_at is null or a.checked_at<=?)
+        and (a.operation not in ('RELEASE','PAYOUT') or b.status='CONFIRMED')
+      """;
+
   private record Action(
       UUID action, String operation, String original, String currency, long amount) {}
 
   @Scheduled(fixedDelay = 5000)
   public void resume() {
+    closeUnsentReleases();
     reservePayouts();
     var work =
         jdbc.queryForList(
             """
-      select payment_id from commerce_settlement
-      where status='READY' and (checked_at is null or checked_at<=?)
-      group by payment_id order by min(checked_at) nulls first limit 25
-      """,
+      select a.payment_id from commerce_settlement a
+      join commerce_payment p on p.id=a.payment_id join commerce_booking b on b.id=p.booking_id
+      where %s
+      group by a.payment_id order by min(a.checked_at) nulls first limit 25
+      """
+                .formatted(SENDABLE),
             UUID.class,
+            processor.account(),
             Timestamp.from(clock.instant().minus(RETRY_NOT_SENT)));
-    work.forEach(this::execute);
+    for (var payment : work) {
+      try {
+        execute(payment);
+      } catch (RuntimeException unresolved) {
+        // One unusable result must not stop the other payments.
+        LOG.warn("Settlement deferred: {}", verificationFailure(unresolved));
+      }
+    }
+  }
+
+  /**
+   * A release that was never sent has nothing left to do once its booking is being refunded. Only
+   * one saved before escrow can reach this state. The provider is told that no money needs to come
+   * back.
+   */
+  private void closeUnsentReleases() {
+    tx.executeWithoutResult(
+        ignored -> {
+          var closed =
+              jdbc.queryForList(
+                  """
+                  update commerce_settlement a set status='FAILED' from commerce_payment p
+                  where p.id=a.payment_id and a.operation='RELEASE' and a.status='READY'
+                    and p.status in ('REFUND_PENDING','REFUNDED','REFUND_FAILED')
+                  returning p.id,p.booking_id
+                  """);
+          for (var row : closed)
+            for (var action : List.of("RELEASE", "REFUND"))
+              publish((UUID) row.get("id"), (UUID) row.get("booking_id"), action);
+        });
   }
 
   /**
@@ -172,7 +217,7 @@ public class SettlementService {
           set checked_at=now.at,pending_since=coalesce(a.pending_since,now.at)
           from due,(select ?::timestamptz as at) now
         where a.action_id=due.action_id and a.operation=due.operation
-        returning a.action_id,a.operation,a.original_reference
+        returning a.action_id,a.operation,a.original_reference,a.result_reference
         """,
             processor.account(),
             Timestamp.from(clock.instant()));
@@ -184,7 +229,8 @@ public class SettlementService {
         var found =
             "REFUND".equals(operation)
                 ? processor.lookupRefund(action, original)
-                : processor.lookupTransfer(action, operation, original);
+                : processor.lookupTransfer(
+                    action, operation, original, (String) command.get("result_reference"));
         found
             .filter(
                 result -> !"PENDING".equals(result.status()) || isAcceptedPayout(operation, result))
@@ -206,8 +252,7 @@ public class SettlementService {
 
   /**
    * Flags each overdue action once, for a person to check. It sends nothing and changes no status,
-   * so later lookups can still complete the original action. A bank payout with a reference is only
-   * in transit, which normally takes days.
+   * so later lookups can still complete the original action.
    */
   private void flagOverdue() {
     var now = clock.instant();
@@ -215,11 +260,13 @@ public class SettlementService {
         jdbc.queryForList(
             """
         update commerce_settlement set flagged_at=?
-        where status in ('PENDING','READY') and flagged_at is null and pending_since<=?
-          and (operation<>'PAYOUT' or result_reference is null)
+        where status in ('PENDING','READY') and flagged_at is null
+          and pending_since<=case when operation='PAYOUT' and result_reference is not null
+            then ?::timestamptz else ?::timestamptz end
         returning action_id,operation
         """,
             Timestamp.from(now),
+            Timestamp.from(now.minus(PAYOUT_FOLLOW_UP)),
             Timestamp.from(now.minus(FOLLOW_UP)));
     for (var row : overdue)
       LOG.error("{} needs a manual check, action {}", row.get("operation"), row.get("action_id"));
@@ -249,15 +296,14 @@ public class SettlementService {
         select a.action_id,a.operation,p.currency,p.amount_minor
         from commerce_settlement a join commerce_payment p on p.id=a.payment_id
         join commerce_booking b on b.id=p.booking_id
-        where p.id=? and a.status='READY' and p.processor_account=?
-          and (a.checked_at is null or a.checked_at<=?)
-          and (a.operation not in ('RELEASE','PAYOUT') or b.status='CONFIRMED')
+        where p.id=? and %s
         order by a.operation limit 1 for update of a skip locked
       )
       update commerce_settlement a set status='PENDING',pending_since=coalesce(a.pending_since,?)
       from next where a.action_id=next.action_id and a.operation=next.operation
       returning a.action_id,a.operation,a.original_reference,next.currency,next.amount_minor
-      """,
+      """
+                        .formatted(SENDABLE),
                     (r, n) ->
                         new Action(
                             r.getObject(1, UUID.class),
@@ -298,9 +344,12 @@ public class SettlementService {
               var actions =
                   jdbc.queryForList(
                       """
-        select p.id,p.booking_id,p.processor_account,p.currency,p.amount_minor,p.status as payment_status,a.status,a.result_reference,b.status as booking_status
+        select p.id,p.booking_id,p.processor_account,p.currency,p.amount_minor,p.status as payment_status,a.status,a.result_reference,b.status as booking_status,
+          t.moved_currency,t.moved_amount_minor,t.moved_account
           from commerce_settlement a join commerce_payment p on a.payment_id=p.id
-          join commerce_booking b on b.id=p.booking_id where a.action_id=? and a.operation=?
+          join commerce_booking b on b.id=p.booking_id
+          left join commerce_settlement t on t.payment_id=p.id and t.operation='RELEASE'
+          where a.action_id=? and a.operation=?
           for update of b,p,a
         """,
                       action,
@@ -314,7 +363,8 @@ public class SettlementService {
                   || !row.get("currency").equals(result.currency())
                   || !row.get("amount_minor").equals(result.amountMinor())
                   || row.get("result_reference") != null
-                      && !row.get("result_reference").equals(result.reference())) throw conflict();
+                      && !row.get("result_reference").equals(result.reference())
+                  || differsFromTransfer(result.moved(), row)) throw conflict();
               String status =
                   switch (result.status()) {
                     case "SUCCESS" -> "SUCCEEDED";
@@ -331,10 +381,14 @@ public class SettlementService {
               jdbc.update(
                   """
                   update commerce_settlement set status=?,result_reference=?,
+                    moved_currency=?,moved_amount_minor=?,moved_account=?,
                     checked_at=coalesce(?,checked_at) where action_id=? and operation=?
                   """,
                   status,
                   result.reference(),
+                  result.moved() == null ? null : result.moved().currency(),
+                  result.moved() == null ? null : result.moved().amountMinor(),
+                  result.moved() == null ? null : result.moved().hotelAccount(),
                   "READY".equals(status) ? Timestamp.from(clock.instant()) : null,
                   action,
                   operation);
@@ -373,6 +427,17 @@ public class SettlementService {
               return id;
             });
     if (payment != null && operation.equals("RELEASE")) execute(payment);
+  }
+
+  /** A take-back or bank payout must move exactly what the release recorded. */
+  private static boolean differsFromTransfer(PaymentPort.Moved moved, Map<String, Object> row) {
+    return moved != null
+        && row.get("moved_account") != null
+        && !moved.equals(
+            new PaymentPort.Moved(
+                (String) row.get("moved_currency"),
+                (Long) row.get("moved_amount_minor"),
+                (String) row.get("moved_account")));
   }
 
   private static boolean sendable(String operation, Object paymentStatus) {

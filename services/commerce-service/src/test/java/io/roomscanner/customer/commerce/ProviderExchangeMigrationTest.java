@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** V14 runs on a database that already holds quotes and paid orders. */
@@ -73,15 +76,18 @@ class ProviderExchangeMigrationTest extends CommerceDatabaseTest {
         .isEqualTo(1L);
   }
 
-  @Test
-  void aReleaseThatWasNeverRequestedBeforeEscrowBecomesSendableOnce() {
-    jdbc.execute("create database before_escrow");
-    var database = POSTGRES.getDatabase("postgres", "before_escrow");
+  /** A refunded booking's release is made ready too: Commerce then closes it without sending. */
+  @ParameterizedTest
+  @ValueSource(strings = {"CAPTURED", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"})
+  void aReleaseThatWasNeverRequestedBeforeEscrowBecomesReadyOnce(String payment) {
+    var name = "before_escrow_" + payment.toLowerCase(Locale.ROOT);
+    jdbc.execute("create database " + name);
+    var database = POSTGRES.getDatabase("postgres", name);
     var old = new JdbcTemplate(database);
     migrate(database, BEFORE_PROVIDER_EXCHANGE);
     UUID booking = Ids.next(), action = Ids.next();
     book(old, quote(old), booking);
-    old.update("update commerce_payment set status='CAPTURED' where booking_id=?", booking);
+    old.update("update commerce_payment set status=? where booking_id=?", payment, booking);
     old.update(
         """
         insert into commerce_settlement(action_id,operation,payment_id,original_reference,status)

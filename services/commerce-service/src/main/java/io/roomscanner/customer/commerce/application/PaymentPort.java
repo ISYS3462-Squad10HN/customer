@@ -5,6 +5,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface PaymentPort {
+  /** What the processor actually moved for a hotel. It can differ from the order's currency. */
+  record Moved(String currency, long amountMinor, String hotelAccount) {}
+
   record Result(
       String status,
       String reference,
@@ -12,7 +15,19 @@ public interface PaymentPort {
       String currency,
       long amountMinor,
       Instant capturedAt,
-      DeclineReason declineReason) {
+      DeclineReason declineReason,
+      Moved moved) {
+    public Result(
+        String status,
+        String reference,
+        String account,
+        String currency,
+        long amountMinor,
+        Instant capturedAt,
+        DeclineReason declineReason) {
+      this(status, reference, account, currency, amountMinor, capturedAt, declineReason, null);
+    }
+
     public Result(
         String status,
         String reference,
@@ -61,8 +76,12 @@ public interface PaymentPort {
    */
   Optional<Result> lookupRefund(UUID actionId, String originalReference);
 
-  /** As {@link #lookupRefund}, for a hotel transfer, its reversal or a payout. */
-  Optional<Result> lookupTransfer(UUID actionId, String operation, String originalReference);
+  /**
+   * As {@link #lookupRefund}, for a hotel transfer, its reversal or a payout. A known reference is
+   * read directly. Without one, the action is searched for in the complete history.
+   */
+  Optional<Result> lookupTransfer(
+      UUID actionId, String operation, String originalReference, String knownReference);
 
   /**
    * Execute one authorized money movement. {@code NOT_SENT} proves nothing was requested, so the
