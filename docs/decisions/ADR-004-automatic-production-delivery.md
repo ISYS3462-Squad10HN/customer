@@ -46,11 +46,11 @@ Proposed: option 2, under these rules. The first draft proposed option 3. The [i
 - Without the signed-in read, the smoke check does not notice a broken feature in a service that still reports healthy. Such a release stays until a person sees the problem and publishes a fix.
 - Database migrations are not rolled back.
 
-These conditions cannot be waived. The code stays switched off until all of them are met:
+These conditions cannot be waived:
 
-- The team accepts this record, with its change to ADR-003.
-- A reviewed smoke script is installed on each server.
-- One real rollback is verified.
+- The code stays switched off until the team accepts this record, with its change to ADR-003.
+- Nothing deploys to a server until a reviewed smoke script is installed there.
+- The timer stays off until one real rollback is verified. A person starts the controller by hand for that rehearsal, for one service only, so the code has to be switched on first.
 
 ## Affected requirements / contract entries
 
