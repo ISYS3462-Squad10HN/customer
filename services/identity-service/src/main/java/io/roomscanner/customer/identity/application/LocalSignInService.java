@@ -28,7 +28,7 @@ import java.util.logging.Logger;
  * <ul>
  *   <li>Routing: the identifier is looked up in the route cache, then in the directory on a miss.
  *       Only the routed shard is queried, and the shard's own identifier must match, so a route
- *       never grants access.
+ *       never grants access. An account that has moved (#97) is found through the directory.
  *   <li>Lockout: five failures within 60 seconds lock the account for 15 minutes, counted per
  *       account across email and phone. A lock blocks even the right password, including one that
  *       starts while the password is being verified. It ends on its own.
@@ -40,6 +40,7 @@ import java.util.logging.Logger;
  */
 public final class LocalSignInService implements LocalSignIn {
   private static final Logger LOG = Logger.getLogger(LocalSignInService.class.getName());
+  private static final int ROUTE_ATTEMPTS = 3;
 
   /** What the customer typed. Exactly one identifier is set. */
   public record SignInRequest(String email, String dialCode, String phoneNumber, String password) {
@@ -150,22 +151,31 @@ public final class LocalSignInService implements LocalSignIn {
 
   /** The account for the identifier, read from its routed shard only. */
   private Optional<Located> locate(Identifier type, String key) {
-    Optional<Route> cached = cachedRoute(type, key);
-    if (cached.isPresent()) {
-      Optional<Located> account = read(cached.get(), type, key);
+    Optional<Route> asked = cachedRoute(type, key);
+    Optional<Located> account = asked.flatMap(route -> read(route, type, key));
+    if (account.isPresent() && !account.get().account().moving()) {
+      return account;
+    }
+    if (asked.isPresent()) {
+      // A stale entry, or an account that is leaving this shard: the directory is authoritative.
+      forgetQuietly(type, key);
+    }
+    // More than once, because an account can leave its shard between the two reads.
+    for (int attempt = 0; attempt < ROUTE_ATTEMPTS; attempt++) {
+      Optional<Route> route = guarded(() -> directory.find(type, key));
+      if (route.isEmpty()) {
+        return Optional.empty();
+      }
+      if (route.equals(asked)) {
+        // This shard was asked already, so its answer stands.
+        return account;
+      }
+      rememberQuietly(type, key, route.get());
+      account = read(route.get(), type, key);
       if (account.isPresent()) {
         return account;
       }
-      // A stale entry: the directory is authoritative.
-      forgetQuietly(type, key);
-    }
-    Optional<Route> route = guarded(() -> directory.find(type, key));
-    if (route.isEmpty()) {
-      return Optional.empty();
-    }
-    if (cached.isEmpty() || !cached.get().equals(route.get())) {
-      rememberQuietly(type, key, route.get());
-      return read(route.get(), type, key);
+      asked = route;
     }
     return Optional.empty();
   }

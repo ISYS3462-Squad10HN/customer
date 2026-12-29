@@ -2,6 +2,7 @@ package io.roomscanner.customer.identity.adapters.out.jdbc;
 
 import static io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory.utc;
 
+import io.roomscanner.customer.identity.application.AccountMoving;
 import io.roomscanner.customer.identity.application.SessionPorts.RefreshSession;
 import io.roomscanner.customer.identity.application.SessionPorts.RefreshSessions;
 import io.roomscanner.customer.identity.application.SessionPorts.Rotation;
@@ -127,29 +128,35 @@ public final class JdbcRefreshSessions implements RefreshSessions {
   }
 
   @Override
-  public void revokeFamily(UUID customerId, UUID familyId, Instant now) {
-    transactions.executeWithoutResult(
-        status -> {
-          lock(customerId);
-          revoke(customerId, familyId, now);
-        });
+  public boolean revokeFamily(UUID customerId, UUID familyId, Instant now) {
+    return Boolean.TRUE.equals(
+        transactions.execute(
+            status -> {
+              boolean here = lock(customerId).isPresent();
+              revoke(customerId, familyId, now);
+              return here;
+            }));
   }
 
   private Optional<LockedAccount> lock(UUID customerId) {
     var account =
         sql.sql(
                 """
-                SELECT email, role, status, auth_method FROM customer_account
+                SELECT email, role, status, auth_method, migration_id FROM customer_account
                 WHERE customer_id = :id FOR UPDATE
                 """)
             .param("id", customerId)
             .query(
-                (row, n) ->
-                    new LockedAccount(
-                        new SessionIdentity(
-                            customerId, row.getString("role"), row.getString("email")),
-                        AccountStatus.valueOf(row.getString("status")),
-                        "LOCAL".equals(row.getString("auth_method"))))
+                (row, n) -> {
+                  if (row.getObject("migration_id") != null) {
+                    throw new AccountMoving();
+                  }
+                  return new LockedAccount(
+                      new SessionIdentity(
+                          customerId, row.getString("role"), row.getString("email")),
+                      AccountStatus.valueOf(row.getString("status")),
+                      "LOCAL".equals(row.getString("auth_method")));
+                })
             .optional();
     // Only an SSO account has a provider identity. A local session never reads sso_identity, so it
     // also works on a shard that does not have V5 yet.

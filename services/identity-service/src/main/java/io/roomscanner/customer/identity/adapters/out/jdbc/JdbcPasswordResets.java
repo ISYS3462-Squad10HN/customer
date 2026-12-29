@@ -33,13 +33,14 @@ public final class JdbcPasswordResets implements PasswordResets {
     return Boolean.TRUE.equals(
         transactions.execute(
             status -> {
-              // The account row is the lock shared with a reset, a refresh and a sign-in.
+              // The account row is the lock shared with a reset, a refresh and a sign-in. A link
+              // for an account that moves would end with the move (#97).
               boolean eligible =
                   sql.sql(
                           """
                           SELECT customer_id FROM customer_account
                           WHERE customer_id = :id AND email = :email AND auth_method = 'LOCAL'
-                              AND status = 'ACTIVE' FOR UPDATE
+                              AND status = 'ACTIVE' AND migration_id IS NULL FOR UPDATE
                           """)
                       .param("id", customerId)
                       .param("email", mail.recipient())
@@ -117,7 +118,8 @@ public final class JdbcPasswordResets implements PasswordResets {
                           SELECT customer_id FROM customer_account WHERE customer_id = (
                               SELECT customer_id FROM one_time_token
                               WHERE token_hash = :hash AND purpose = 'PASSWORD_RESET')
-                              AND auth_method = 'LOCAL' AND status = 'ACTIVE' FOR UPDATE
+                              AND auth_method = 'LOCAL' AND status = 'ACTIVE'
+                              AND migration_id IS NULL FOR UPDATE
                           """)
                       .param("hash", tokenHash)
                       .query(UUID.class)

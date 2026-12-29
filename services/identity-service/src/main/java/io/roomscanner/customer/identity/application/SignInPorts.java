@@ -39,14 +39,20 @@ public final class SignInPorts {
     Optional<Route> find(Identifier type, String key);
   }
 
-  /** What one shard stores for password sign-in. */
+  /**
+   * What one shard stores for password sign-in.
+   *
+   * @param moving the account is moving to the other shard, or already there (#97), so this copy
+   *     may be out of date
+   */
   public record Credentials(
       UUID customerId,
       String email,
       String phoneKey,
       String passwordHash,
       AccountStatus status,
-      String role) {
+      String role,
+      boolean moving) {
 
     @Override
     public String toString() {

@@ -9,6 +9,7 @@ import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.LocalRegistrationServiceTest.MutableClock;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
+import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
 import io.roomscanner.customer.identity.application.SessionServiceTest.MapRevokedIds;
 import io.roomscanner.customer.identity.application.SsoPorts.IdentityProvider;
@@ -36,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -237,6 +239,60 @@ class SsoServiceTest {
     sessions.signOut(refreshed.accessToken().value());
     var claims = tokens.read(refreshed.accessToken().value(), clock.instant()).orElseThrow();
     assertThat(revoked.anyRevoked(List.of(claims.sessionId(), claims.tokenId()))).isTrue();
+  }
+
+  /** The customer has moved to a country that belongs to the other shard (#97). */
+  void moveToKorea(UUID id) {
+    var stored = stores.profiles.get(ShardId.A).find(id).orElseThrow();
+    var edited =
+        new StoredProfile(
+            id,
+            stored.email(),
+            stored.authMethod(),
+            stored.phone(),
+            "KR",
+            stored.birthday(),
+            stored.passportNumberSealed(),
+            stored.version());
+    assertThat(stores.moves(clock).move(ShardId.A, ShardId.B, edited)).isTrue();
+    assertThat(stores.directory.shardOf(id)).contains(ShardId.B);
+  }
+
+  @Test
+  void anAccountInItsNewShardKeepsItsGoogleSignInAndItsSessions() {
+    SignedIn before = registerMinh();
+    UUID id = before.identity().customerId();
+
+    moveToKorea(id);
+
+    var completion = (Authenticated) signInWithGoogle();
+    assertThat(completion.session().identity().customerId()).isEqualTo(id);
+    SignedIn refreshed = sessions.refresh(before.refreshToken().value());
+    assertThat(tokens.open(refreshed.accessToken().value(), clock.instant()).orElseThrow())
+        .containsEntry("amr", "sso")
+        .containsKey("idp");
+  }
+
+  /** Otherwise the customer would be asked to register again. */
+  @Test
+  void aSignInFollowsAnAccountThatLeavesAfterItsRouteWasRead() {
+    UUID id = registerMinh().identity().customerId();
+    var here = new AtomicBoolean(true);
+    sso =
+        service(
+            List.of(google),
+            shard -> {
+              if (here.getAndSet(false)) {
+                moveToKorea(id);
+              }
+              return stores.shards.get(shard);
+            },
+            sessions);
+
+    var completion = signInWithGoogle();
+
+    assertThat(completion).isInstanceOf(Authenticated.class);
+    assertThat(((Authenticated) completion).session().identity().customerId()).isEqualTo(id);
   }
 
   @Test

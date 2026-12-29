@@ -25,6 +25,7 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.AccountSha
 import io.roomscanner.customer.identity.application.SessionPorts.SessionOpener;
 import io.roomscanner.customer.identity.application.SessionService;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteCache;
 import io.roomscanner.customer.identity.application.SsoPorts.IdentityProvider;
 import io.roomscanner.customer.identity.application.SsoService;
 import io.roomscanner.customer.identity.config.IdentityRegistrationProperties.Database;
@@ -203,6 +204,12 @@ class IdentityRegistrationConfiguration {
   @Configuration(proxyBeanMethods = false)
   @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
   static class SignIn {
+    /** Also used by an account move (#97), which has to forget the old routes. */
+    @Bean
+    RouteCache routeCache(IdentityRegistrationProperties properties, StringRedisTemplate redis) {
+      return createRouteCache(properties, redis);
+    }
+
     @Bean
     SessionService sessionService(
         IdentityDatabases databases,
@@ -367,6 +374,12 @@ class IdentityRegistrationConfiguration {
     }
   }
 
+  private static RouteCache createRouteCache(
+      IdentityRegistrationProperties properties, StringRedisTemplate redis) {
+    return new RedisRouteCache(
+        redis, properties.session().routeCacheTtl(), routeCacheSecret(properties));
+  }
+
   static LocalSignInService createSignIn(
       DataSource directory,
       Map<ShardId, DataSource> shardSources,
@@ -382,8 +395,7 @@ class IdentityRegistrationConfiguration {
     var directoryBreaker = breaker("directory", System::nanoTime);
     var shards = credentialStores(shardSources, System::nanoTime);
     return new LocalSignInService(
-        new RedisRouteCache(
-            redis, properties.session().routeCacheTtl(), routeCacheSecret(properties)),
+        createRouteCache(properties, redis),
         (type, key) -> directoryBreaker.call(() -> accounts.find(type, key)),
         shards::get,
         hasher::matches,

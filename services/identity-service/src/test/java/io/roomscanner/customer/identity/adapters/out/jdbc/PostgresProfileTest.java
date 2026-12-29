@@ -1,20 +1,30 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
+import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
+import io.roomscanner.customer.identity.application.AccountMovePorts.Move;
+import io.roomscanner.customer.identity.application.AccountMovePorts.Phase;
+import io.roomscanner.customer.identity.application.AccountMoveService;
 import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.CustomerProfileService;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
+import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
 import io.roomscanner.customer.identity.application.ProfileFailure;
 import io.roomscanner.customer.identity.application.ProfilePorts.OpenChange;
 import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
 import io.roomscanner.customer.identity.application.RegistrationFailure;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
+import io.roomscanner.customer.identity.application.SessionFailure;
+import io.roomscanner.customer.identity.application.SessionPorts.RevokedIds;
+import io.roomscanner.customer.identity.application.SessionService;
 import io.roomscanner.customer.identity.application.SignInPorts.Route;
+import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
@@ -29,13 +39,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,6 +57,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -51,9 +65,10 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Profile edits that meet each other on real PostgreSQL (#102). Whatever wins, the number saved in
- * the shard is the only one the directory keeps for that account. It uses the same disposable
- * database as {@link PostgresRegistrationTest} and is skipped without it. Synthetic data.
+ * Profile edits (#102) and account moves (#97) that meet each other on real PostgreSQL. Whatever
+ * wins, one shard has the account, and the number saved there is the only one the directory keeps
+ * for it. It uses the same disposable database as {@link PostgresRegistrationTest} and is skipped
+ * without it. Synthetic data.
  */
 @EnabledIfEnvironmentVariable(named = "IDENTITY_TEST_JDBC_URL", matches = ".+")
 class PostgresProfileTest {
@@ -95,7 +110,7 @@ class PostgresProfileTest {
 
   @Test
   void directoryV2PreservesExistingRoutesAndReservationsAndSupportsPhoneRecovery() {
-    // The usual fixture has already applied V2. Start a separate directory with V1 alone.
+    // The usual fixture has already applied every migration. Start a directory with V1 alone.
     var source = schema("upgrade_" + UUID.randomUUID().toString().replace("-", ""));
     new ResourceDatabasePopulator(new ClassPathResource("db/directory/V1__account_directory.sql"))
         .execute(source);
@@ -140,7 +155,9 @@ class PostgresProfileTest {
                 .single())
         .isTrue();
 
-    // A V1 reservation still owns its number. Releasing it makes the number available to V2.
+    // A V1 reservation still owns its number. Releasing it makes the number available to V2. Since
+    // #97 a phone change also looks for an open move, so this version needs V3 as well.
+    apply(source, H2Stores.DIRECTORY_MIGRATIONS.subList(2, 3));
     var claims = new JdbcPhoneClaims(sql, transactions);
     UUID change = UUID.randomUUID();
     assertThat(claims.claim(existing, "+84200", change, NOW)).isFalse();
@@ -354,6 +371,343 @@ class PostgresProfileTest {
     assertThat(settle.get(30, TimeUnit.SECONDS)).contains(new Phone("+84", commit ? "501" : "500"));
   }
 
+  @Test
+  void directoryV3AndShardV7KeepExistingAccountsAndLetThemMove() {
+    var directory = schema("up_dir_" + UUID.randomUUID().toString().replace("-", ""));
+    var shard = schema("up_a_" + UUID.randomUUID().toString().replace("-", ""));
+    apply(directory, H2Stores.DIRECTORY_MIGRATIONS.subList(0, 2));
+    apply(shard, H2Stores.SHARD_MIGRATIONS.subList(0, 6));
+    UUID customer = UUID.randomUUID();
+    var routes = JdbcClient.create(directory);
+    routes
+        .sql("INSERT INTO account_route (customer_id, shard_id) VALUES (?, 'A')")
+        .param(customer)
+        .update();
+    var accounts = JdbcClient.create(shard);
+    accounts
+        .sql(
+            """
+            INSERT INTO customer_account (customer_id, email, dial_code, phone_number,
+                country_of_residence, birthday, passport_number_enc, password_hash, auth_method,
+                role, status, created_at, version)
+            VALUES (?, 'old@example.com', '+81', '311111111', 'JP', DATE '1990-01-01', '\\x0102',
+                'test-hash', 'LOCAL', 'CUSTOMER', 'ACTIVE', now(), 3)
+            """)
+        .param(customer)
+        .update();
+    accounts
+        .sql(
+            """
+            INSERT INTO refresh_session (session_id, customer_id, token_hash, family_id, expires_at)
+            VALUES (gen_random_uuid(), ?, repeat('0', 64), gen_random_uuid(), now())
+            """)
+        .param(customer)
+        .update();
+    var account = accounts.sql("SELECT * FROM customer_account").query().singleRow();
+    var session = accounts.sql("SELECT * FROM refresh_session").query().singleRow();
+
+    apply(directory, H2Stores.DIRECTORY_MIGRATIONS.subList(2, 3));
+    apply(shard, H2Stores.SHARD_MIGRATIONS.subList(6, 7));
+
+    var upgraded = accounts.sql("SELECT * FROM customer_account").query().singleRow();
+    assertThat(upgraded).containsKey("migration_id");
+    assertThat(upgraded.remove("migration_id")).isNull();
+    assertThat(upgraded).usingRecursiveComparison().isEqualTo(account);
+    assertThat(routes.sql("SELECT COUNT(*) FROM migration_journal").query(Integer.class).single())
+        .isZero();
+
+    // The account moves as it is, to a shard that was set up with every migration.
+    var transactions = new TransactionTemplate(new DataSourceTransactionManager(directory));
+    var from =
+        new JdbcMovableAccounts(
+            new JdbcTemplate(shard),
+            new TransactionTemplate(new DataSourceTransactionManager(shard)));
+    var target = stores.movable.get(ShardId.B);
+    var locator = new JdbcAccountDirectory(routes, transactions);
+    var moves =
+        new AccountMoveService(
+            new JdbcMoveJournal(routes, transactions),
+            locator,
+            id -> id == ShardId.A ? from : target,
+            (type, key) -> {},
+            UUID::randomUUID,
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            Duration.ofSeconds(30));
+    var stored = new JdbcProfiles(accounts, transactions).find(customer).orElseThrow();
+    assertThat(moves.move(ShardId.A, ShardId.B, stored)).isTrue();
+
+    assertThat(locator.shardOf(customer)).contains(ShardId.B);
+    assertThat(from.has(customer)).isFalse();
+    var moved = stores.shardSql(ShardId.B);
+    var arrived = moved.sql("SELECT * FROM customer_account").query().singleRow();
+    assertThat(arrived.get("version")).isEqualTo(4);
+    assertThat(arrived.remove("migration_id")).isNull();
+    arrived.put("version", 3);
+    assertThat(arrived).usingRecursiveComparison().isEqualTo(account);
+    assertThat(moved.sql("SELECT * FROM refresh_session").query().singleRow()).isEqualTo(session);
+  }
+
+  /** Two clicks on a new country, other edits, and three devices, all in the same moment. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void nothingIsLostWhenAnAccountMovesWhileItIsUsed(boolean recovering) throws Exception {
+    for (int round = 0; round < 10; round++) {
+      UUID customer = activated(2000 + round, "JP");
+      var sessions = sessions();
+      List<SignedIn> devices = new ArrayList<>();
+      for (int i = 0; i < 4; i++) {
+        devices.add(open(sessions, customer));
+      }
+      Edit newPhone = phone(3000 + round);
+      List<Callable<Object>> tasks = new ArrayList<>();
+      tasks.add(() -> profiles.edit(customer, to("KR")));
+      tasks.add(() -> profiles.edit(customer, to("KR")));
+      tasks.add(() -> profiles.edit(customer, newPhone));
+      tasks.add(() -> profiles.edit(customer, new Edit(null, null, "1991-02-03", false, null)));
+      tasks.add(() -> profiles.edit(customer, new Edit(null, null, null, true, "P1234567")));
+      for (SignedIn device : devices.subList(0, 3)) {
+        tasks.add(() -> sessions.refresh(device.refreshToken().value()));
+      }
+      tasks.add(
+          () -> {
+            sessions.signOut(devices.get(3).accessToken().value());
+            return "signed out";
+          });
+      if (recovering) {
+        // To this recovery every open move looks abandoned, even one that is still running.
+        var overtaking = stores.moves(Clock.fixed(NOW.plus(Duration.ofHours(1)), ZoneOffset.UTC));
+        for (int i = 0; i < 4; i++) {
+          tasks.add(() -> overtaking.settleUnfinished(50));
+        }
+      }
+
+      List<Object> results = run(tasks);
+
+      assertThat(results.stream().filter(RuntimeException.class::isInstance)).isEmpty();
+      var saved = profiles.read(customer).details();
+      assertThat(saved.countryOfResidence()).isEqualTo("KR");
+      assertThat(saved.phone()).isEqualTo(newPhone.phone());
+      assertThat(saved.birthday()).isEqualTo(LocalDate.of(1991, 2, 3));
+      assertThat(saved.passportNumber()).isEqualTo("P1234567");
+      settleAll();
+      assertOnlyIn(ShardId.B, customer);
+      assertSettled(customer);
+      for (Object result : results) {
+        if (result instanceof SignedIn refreshed) {
+          sessions.refresh(refreshed.refreshToken().value());
+        }
+      }
+      assertThatThrownBy(() -> sessions.refresh(devices.get(3).refreshToken().value()))
+          .isInstanceOfSatisfying(
+              SessionFailure.class,
+              failure -> assertThat(failure.kind()).isEqualTo(SessionFailure.Kind.UNAUTHENTICATED));
+    }
+  }
+
+  @Test
+  void movesInBothDirectionsEndInOneShard() throws Exception {
+    for (int round = 0; round < 10; round++) {
+      UUID customer = activated(4000 + round, "JP");
+      List<Callable<Object>> tasks = new ArrayList<>();
+      for (int i = 0; i < 6; i++) {
+        Edit edit = to(i % 2 == 0 ? "KR" : "JP");
+        tasks.add(() -> profiles.edit(customer, edit));
+        tasks.add(() -> recovery.settleUnfinished(50));
+      }
+
+      List<Object> results = run(tasks);
+
+      assertThat(results)
+          .allMatch(
+              r ->
+                  r instanceof Profile
+                      || r instanceof Integer
+                      || r instanceof ProfileFailure failure
+                          && failure.kind() == ProfileFailure.Kind.UNAVAILABLE);
+      settleAll();
+      String country = profiles.read(customer).details().countryOfResidence();
+      assertOnlyIn(ShardId.forResidence(country), customer);
+      assertSettled(customer);
+    }
+  }
+
+  /** The new session is stored before the account freezes, or it is stored in the new shard. */
+  @Test
+  void aMoveWaitsForASessionThatIsStillBeingStored() throws Exception {
+    UUID customer = activated(5000, "JP");
+    var move = new Move(UUID.randomUUID(), customer, ShardId.A, ShardId.B);
+
+    var copy =
+        whileOpen(
+            stores.shardSources.get(ShardId.A),
+            true,
+            sql -> {
+              sql.sql("SELECT 1 FROM customer_account FOR UPDATE").query().listOfRows();
+              sql.sql(
+                      """
+                      INSERT INTO refresh_session
+                          (session_id, customer_id, token_hash, family_id, expires_at)
+                      VALUES (gen_random_uuid(), ?, repeat('0', 64), gen_random_uuid(), now())
+                      """)
+                  .param(customer)
+                  .update();
+            },
+            () -> stores.movable.get(ShardId.A).freeze(move, version(ShardId.A, customer)));
+
+    assertThat(copy.orElseThrow().tables().get("refresh_session")).hasSize(1);
+  }
+
+  /** Giving up has to wait for a copy that is being written, or the copy would stay behind. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void givingUpWaitsForACopyThatIsStillBeingWritten(boolean commit) throws Exception {
+    UUID customer = activated(5100, "JP");
+    var stored = stores.profiles.get(ShardId.A).find(customer).orElseThrow();
+    var move = new Move(UUID.randomUUID(), customer, ShardId.A, ShardId.B);
+    var account = stores.movable.get(ShardId.A).freeze(move, stored.version()).orElseThrow();
+    var target = stores.movable.get(ShardId.B);
+
+    whileOpen(
+        stores.shardSources.get(ShardId.B),
+        commit,
+        // Joins the open transaction, so the copy is written but not committed yet.
+        sql -> assertThat(target.copy(move, account, stored, NOW)).isTrue(),
+        () -> {
+          target.discard(move, NOW);
+          return true;
+        });
+
+    assertThat(target.has(customer)).isFalse();
+    assertThat(target.copy(move, account, stored, NOW)).isFalse();
+    assertThat(target.has(customer)).isFalse();
+  }
+
+  /** The route and the decision to give up are in the same database, and only one of them wins. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void givingUpWaitsForASwitchThatIsStillOpen(boolean commit) throws Exception {
+    UUID customer = activated(5200, "JP");
+    var move = new Move(UUID.randomUUID(), customer, ShardId.A, ShardId.B);
+    assertThat(stores.moveJournal.start(move, NOW)).isTrue();
+
+    var decided =
+        whileOpen(
+            stores.directorySource,
+            commit,
+            sql -> assertThat(stores.moveJournal.switchRoute(move, NOW)).isTrue(),
+            () -> stores.moveJournal.decide(move.id()));
+
+    assertThat(decided).contains(commit ? Phase.SWITCHED : Phase.UNDOING);
+    assertThat(stores.moveJournal.switchRoute(move, NOW)).isFalse();
+    assertThat(stores.directory.shardOf(customer)).contains(commit ? ShardId.B : ShardId.A);
+  }
+
+  /** Starts a call while a transaction is open, checks that it waits, and ends the transaction. */
+  private <T> T whileOpen(
+      DataSource source, boolean commit, Consumer<JdbcClient> work, Callable<T> waiting)
+      throws Exception {
+    CountDownLatch done = new CountDownLatch(1);
+    CountDownLatch finish = new CountDownLatch(1);
+    var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+    Future<?> writer =
+        pool.submit(
+            () ->
+                transactions.executeWithoutResult(
+                    status -> {
+                      work.accept(JdbcClient.create(source));
+                      done.countDown();
+                      await(finish);
+                      if (!commit) {
+                        status.setRollbackOnly();
+                      }
+                    }));
+    assertThat(done.await(30, TimeUnit.SECONDS)).isTrue();
+    Future<T> result = pool.submit(waiting);
+    Thread.sleep(300);
+    assertThat(result.isDone()).isFalse();
+    finish.countDown();
+    writer.get(30, TimeUnit.SECONDS);
+    return result.get(30, TimeUnit.SECONDS);
+  }
+
+  /** What the scheduled job does, for moves and changes of any age. */
+  private void settleAll() {
+    stores.moves(Clock.fixed(NOW.plus(Duration.ofHours(1)), ZoneOffset.UTC)).settleUnfinished(50);
+    recovery.settleUnfinished(50);
+  }
+
+  private void assertOnlyIn(ShardId home, UUID customer) {
+    ShardId other = home == ShardId.A ? ShardId.B : ShardId.A;
+    assertThat(stores.directory.shardOf(customer)).contains(home);
+    assertThat(stores.movable.get(home).has(customer)).isTrue();
+    assertThat(stores.movable.get(other).has(customer)).isFalse();
+    assertThat(
+            stores
+                .directorySql()
+                .sql("SELECT COUNT(*) FROM migration_journal WHERE customer_id = :id")
+                .param("id", customer)
+                .query(Integer.class)
+                .single())
+        .isZero();
+  }
+
+  private static void apply(DataSource source, List<String> scripts) {
+    scripts.forEach(
+        script -> new ResourceDatabasePopulator(new ClassPathResource(script)).execute(source));
+  }
+
+  private static Edit to(String country) {
+    return new Edit(null, country, null, false, null);
+  }
+
+  private int version(ShardId shard, UUID customer) {
+    return stores.profiles.get(shard).find(customer).orElseThrow().version();
+  }
+
+  private UUID activated(int number, String country) {
+    UUID customer = register(number, country);
+    stores
+        .shardSql(ShardId.forResidence(country))
+        .sql("UPDATE customer_account SET status = 'ACTIVE' WHERE customer_id = ?")
+        .param(customer)
+        .update();
+    return customer;
+  }
+
+  private SignedIn open(SessionService sessions, UUID customer) {
+    var identity = new SessionIdentity(customer, "CUSTOMER", profiles.read(customer).email());
+    return sessions.open(ShardId.A, identity, "test-hash", NOW);
+  }
+
+  private SessionService sessions() {
+    var random = new SecureRandom();
+    Set<UUID> revoked = ConcurrentHashMap.newKeySet();
+    return new SessionService(
+        stores.directory,
+        shard ->
+            new JdbcRefreshSessions(
+                stores.shardSql(shard),
+                new TransactionTemplate(
+                    new DataSourceTransactionManager(stores.shardSources.get(shard)))),
+        new RevokedIds() {
+          @Override
+          public boolean anyRevoked(List<UUID> ids) {
+            return ids.stream().anyMatch(revoked::contains);
+          }
+
+          @Override
+          public void revoke(List<UUID> ids, Duration lifetime) {
+            revoked.addAll(ids);
+          }
+        },
+        new JweAccessTokens(new byte[32], Duration.ofMinutes(15), random),
+        random,
+        UUID::randomUUID,
+        Clock.fixed(NOW, ZoneOffset.UTC),
+        new SessionService.Settings(
+            Duration.ofMinutes(15), Duration.ofDays(7), Duration.ofSeconds(10)));
+  }
+
   private void assertSettled(UUID customer) {
     assertThat(numbers(customer)).containsExactly(profiles.read(customer).details().phone().key());
     assertThat(
@@ -417,13 +771,15 @@ class PostgresProfileTest {
   }
 
   private CustomerProfileService service(PhoneClaims claims, Instant now) {
+    var clock = Clock.fixed(now, ZoneOffset.UTC);
     return new CustomerProfileService(
         stores.directory,
         claims,
         stores.profiles::get,
+        stores.moves(clock),
         new AesGcmSecretSealer(new byte[32], new SecureRandom()),
         UUID::randomUUID,
-        Clock.fixed(now, ZoneOffset.UTC),
+        clock,
         Duration.ofMinutes(2));
   }
 

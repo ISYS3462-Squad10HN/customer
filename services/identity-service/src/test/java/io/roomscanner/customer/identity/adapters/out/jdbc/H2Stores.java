@@ -1,6 +1,9 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
+import io.roomscanner.customer.identity.application.AccountMoveService;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +12,7 @@ import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -20,7 +24,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 public final class H2Stores {
   public static final List<String> DIRECTORY_MIGRATIONS =
-      List.of("db/directory/V1__account_directory.sql", "db/directory/V2__phone_change.sql");
+      List.of(
+          "db/directory/V1__account_directory.sql",
+          "db/directory/V2__phone_change.sql",
+          "db/directory/V3__migration_journal.sql");
   public static final List<String> SHARD_MIGRATIONS =
       List.of(
           "db/shard/V1__customer_account.sql",
@@ -28,7 +35,8 @@ public final class H2Stores {
           "db/shard/V3__outbox_token.sql",
           "db/shard/V4__refresh_session.sql",
           "db/shard/V5__sso_identity.sql",
-          "db/shard/V6__account_mail_claim.sql");
+          "db/shard/V6__account_mail_claim.sql",
+          "db/shard/V7__account_move.sql");
 
   public final DataSource directorySource;
   public final Map<ShardId, DataSource> shardSources = new EnumMap<>(ShardId.class);
@@ -36,6 +44,8 @@ public final class H2Stores {
   public final Map<ShardId, JdbcAccountShard> shards = new EnumMap<>(ShardId.class);
   public final JdbcPhoneClaims phoneClaims;
   public final Map<ShardId, JdbcProfiles> profiles = new EnumMap<>(ShardId.class);
+  public final JdbcMoveJournal moveJournal;
+  public final Map<ShardId, JdbcMovableAccounts> movable = new EnumMap<>(ShardId.class);
 
   public H2Stores() {
     this(H2Stores::h2);
@@ -50,17 +60,31 @@ public final class H2Stores {
     directory =
         new JdbcAccountDirectory(JdbcClient.create(directorySource), transactions(directorySource));
     phoneClaims = new JdbcPhoneClaims(directorySql(), transactions(directorySource));
+    moveJournal = new JdbcMoveJournal(directorySql(), transactions(directorySource));
     for (ShardId shard : ShardId.values()) {
       DataSource source = migrate(shardSources.get(shard), SHARD_MIGRATIONS);
       this.shardSources.put(shard, source);
       shards.put(shard, new JdbcAccountShard(JdbcClient.create(source), transactions(source)));
       profiles.put(shard, new JdbcProfiles(JdbcClient.create(source), transactions(source)));
+      movable.put(shard, new JdbcMovableAccounts(new JdbcTemplate(source), transactions(source)));
     }
   }
 
   /** Stores on empty databases supplied by the caller, such as PostgreSQL schemas. */
   public static H2Stores using(DataSource directory, Map<ShardId, DataSource> shards) {
     return new H2Stores(directory, shards);
+  }
+
+  /** Moves accounts between these shards. No sign-in route is cached here. */
+  public AccountMoveService moves(Clock clock) {
+    return new AccountMoveService(
+        moveJournal,
+        directory,
+        movable::get,
+        (type, key) -> {},
+        UUID::randomUUID,
+        clock,
+        Duration.ofSeconds(30));
   }
 
   public JdbcClient directorySql() {

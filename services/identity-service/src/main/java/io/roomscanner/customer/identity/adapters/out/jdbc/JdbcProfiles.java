@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
+import io.roomscanner.customer.identity.application.AccountMoving;
 import io.roomscanner.customer.identity.application.ProfilePorts.ProfileStore;
 import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
@@ -45,12 +46,13 @@ public final class JdbcProfiles implements ProfileStore {
 
   @Override
   public boolean update(StoredProfile edited) {
-    return sql.sql(
+    int updated =
+        sql.sql(
                 """
                 UPDATE customer_account SET dial_code = :dialCode, phone_number = :phone,
                     country_of_residence = :country, birthday = :birthday,
                     passport_number_enc = :passport, version = version + 1
-                WHERE customer_id = :id AND version = :version
+                WHERE customer_id = :id AND version = :version AND migration_id IS NULL
                 """)
             .param("dialCode", edited.phone().dialCode())
             .param("phone", edited.phone().number())
@@ -59,7 +61,22 @@ public final class JdbcProfiles implements ProfileStore {
             .param("passport", edited.passportNumberSealed(), Types.BINARY)
             .param("id", edited.customerId())
             .param("version", edited.version())
-            .update()
+            .update();
+    if (updated == 0 && isMoving(edited.customerId())) {
+      throw new AccountMoving();
+    }
+    return updated == 1;
+  }
+
+  private boolean isMoving(UUID customerId) {
+    return sql.sql(
+                """
+                SELECT COUNT(*) FROM customer_account
+                WHERE customer_id = :id AND migration_id IS NOT NULL
+                """)
+            .param("id", customerId)
+            .query(Integer.class)
+            .single()
         == 1;
   }
 
@@ -71,6 +88,9 @@ public final class JdbcProfiles implements ProfileStore {
           sql.sql("UPDATE customer_account SET version = version + 1 WHERE customer_id = :id")
               .param("id", customerId)
               .update();
+          if (isMoving(customerId)) {
+            throw new AccountMoving();
+          }
           return sql.sql(
                   "SELECT dial_code, phone_number FROM customer_account WHERE customer_id = :id")
               .param("id", customerId)

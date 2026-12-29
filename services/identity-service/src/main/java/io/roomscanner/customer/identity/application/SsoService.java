@@ -204,14 +204,23 @@ public final class SsoService implements SsoPorts.SsoFlow {
     ProviderIdentity identity =
         configured(provider).exchange(code, text(cookie, "v"), text(cookie, "n"));
 
-    Optional<Route> route = guarded(() -> directory.find(Identifier.SSO, identity.directoryKey()));
+    Supplier<Optional<Route>> lookup =
+        () -> directory.find(Identifier.SSO, identity.directoryKey());
+    Optional<Route> route = guarded(lookup);
     if (route.isPresent()) {
+      UUID customerId = route.get().customerId();
+      // An account that moves right now (#97) must not look like a missing one.
       Optional<SsoAccount> account =
           guarded(
               () ->
-                  shards
-                      .shard(route.get().shard())
-                      .ssoAccount(route.get().customerId(), identity.issuer(), identity.subject()));
+                  MovingAccounts.follow(
+                      route.get().shard(),
+                      () -> lookup.get().map(Route::shard),
+                      shard ->
+                          shards
+                              .shard(shard)
+                              .ssoAccount(customerId, identity.issuer(), identity.subject()),
+                      Optional::isEmpty));
       if (account.isPresent()) {
         return new Authenticated(open(route.get().shard(), account.get(), identity));
       }
