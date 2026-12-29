@@ -9,7 +9,7 @@ import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useOnline } from '../../shared/headless/useOnline';
 import { LoadingState, OfflineState } from '../../shared/ui/StateView';
 import { followPortalLink } from '../../app/navigation';
-import { signInDestination } from '../../app/routes';
+import { authSwitchHref, signInDestination } from '../../app/routes';
 import { DialCodeField } from '../registration/DialCodeField';
 import { AuthSwitch } from '../registration/RegisterPage';
 import '../registration/registration.css';
@@ -114,12 +114,14 @@ export function SignInForm({
   state,
   onSubmit,
   defaultMethod = 'email',
+  registerHref = '/register',
   destination,
   sso,
 }: {
   state: Exclude<SignInState, { status: 'signed-in' }>;
   onSubmit: (form: HTMLFormElement) => void;
   defaultMethod?: SignInMethod;
+  registerHref?: string;
   /** Title of the page that asked for this sign-in. */
   destination?: string;
   /** Continue with Google, when the build enables it. */
@@ -226,7 +228,7 @@ export function SignInForm({
       {sso}
       <AuthSwitch>
         New to RoomScanner?{' '}
-        <PortalAnchor href="/register">Create an account</PortalAnchor>
+        <PortalAnchor href={registerHref}>Create an account</PortalAnchor>
       </AuthSwitch>
       <p className="auth__switch">
         <PortalAnchor href="/search">Continue browsing stays</PortalAnchor>
@@ -237,10 +239,12 @@ export function SignInForm({
 
 export function SignInView({
   flow,
+  registerHref,
   destination,
   sso,
 }: {
   flow: SignInFlow;
+  registerHref?: string;
   destination?: string;
   sso?: ReactNode;
 }) {
@@ -268,6 +272,7 @@ export function SignInView({
       state={state}
       onSubmit={(form) => void flow.submit(readSignIn(new FormData(form)))}
       destination={destination}
+      registerHref={registerHref}
       sso={sso}
     />
   );
@@ -286,6 +291,7 @@ export function SignInPage({ href = '/sign-in' }: { href?: string }) {
     <SignInView
       flow={flow}
       destination={signInDestination(address)}
+      registerHref={authSwitchHref('/register', address)}
       sso={googleSignInEnabled() ? <GoogleSignIn href={href} /> : undefined}
     />
   );

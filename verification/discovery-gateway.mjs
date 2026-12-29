@@ -35,7 +35,8 @@ assert.ok(
   ),
 );
 await get(rooms + '/' + room, 400);
-await get(rooms + '/' + room + '?cityCode=KR-SEL', 404);
+// Use an available wrong market. Seoul is deliberately unavailable below.
+await get(rooms + '/' + room + '?cityCode=KR-PUS', 404);
 await get(rooms + '/00000000-0000-0000-0000-000000000000?cityCode=JP-TYO', 404);
 
 const first = await get(exact + stay, 200);

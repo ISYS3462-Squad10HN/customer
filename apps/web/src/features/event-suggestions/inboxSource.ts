@@ -121,6 +121,7 @@ export function createInboxSource(request: ApiRequest): SuggestionSource {
             .pipeThrough(new TextDecoderStream())
             .getReader();
           let buffer = '';
+          let keepalives = 0;
           try {
             while (!signal.aborted) {
               const chunk = await reader.read();
@@ -131,6 +132,10 @@ export function createInboxSource(request: ApiRequest): SuggestionSource {
               const frames = buffer.split(/\r?\n\r?\n/);
               buffer = frames.pop() ?? '';
               for (const frame of frames) {
+                // The server sends one immediately, then every 15s until normal rotation.
+                // A connection that drops after the first heartbeat still needs backoff.
+                if (frame.trim() === ':keepalive' && ++keepalives === 2)
+                  delay = 1000;
                 // Close the gap between the first list read and stream registration.
                 if (!reconnect && frame.trim() === ':ready') invalidate();
                 if (!/^data:/m.test(frame)) continue;

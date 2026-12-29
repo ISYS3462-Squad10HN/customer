@@ -78,8 +78,9 @@ function useRead<T>(
 
 export function useBookingRead(
   load: (signal: AbortSignal) => Promise<Booking>,
+  reviewRevision = 0,
 ) {
-  return useRead(load, load, true);
+  return useRead(load, reviewRevision, true);
 }
 
 export function useRecentOrders(service: BookingService) {
