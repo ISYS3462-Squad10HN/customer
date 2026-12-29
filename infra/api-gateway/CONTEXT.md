@@ -27,7 +27,7 @@ Every profile routes the contract's `/auth` operations to Identity: registration
 
 **Identity writes.** The gateway reads the full body of each allowed Identity POST, PATCH and DELETE before forwarding it. The limit is 16,384 bytes, including for chunked requests. Larger bodies get 413 `PAYLOAD_TOO_LARGE`. Omit `Content-Encoding` or use `identity`. Other encodings get 415 `UNSUPPORTED_MEDIA_TYPE`. These refusals never reach Identity. The auth limiter runs first.
 
-**Answers by route.** Compare the [proposed Identity contract at b960e71](https://github.com/ISYS3462-Squad10HN/api-contract/blob/b960e71ad9a8df011b0546ca1a720bec811c8e06/API%20contracts/customer-portal.openapi.yaml) with [API #49](https://github.com/ISYS3462-Squad10HN/api-contract/pull/49) before adopting the merged revision. The responses below use `ApiError`. See [Testing sign-in](../testing-cd/README.md#testing-sign-in) for the separate Identity prerequisites.
+**Answers by route.** The gateway follows the [Identity contract at d318dcf](https://github.com/ISYS3462-Squad10HN/api-contract/blob/d318dcfcbbdbdfadb790b9486d73573965f9d309/API%20contracts/customer-portal.openapi.yaml), merged with [API #49](https://github.com/ISYS3462-Squad10HN/api-contract/pull/49). The responses below use `ApiError`. See [Testing sign-in](../testing-cd/README.md#testing-sign-in) for the separate Identity prerequisites.
 
 | Gateway response | Applicable operations |
 |---|---|
@@ -39,6 +39,7 @@ Every profile routes the contract's `/auth` operations to Identity: registration
 - **429, 413, 415** mean the gateway refused the request before Identity saw it. Respect any retry delay and check that the credential is still valid.
 - **503:** from the gateway, no Identity instance was reached and nothing happened. Identity can also answer 503 itself, and then the operation's own contract text applies.
 - **504, 502 from nginx, or no answer:** unknown. The request may have been carried out, so the web app says that it could not confirm the result and never sends it again by itself.
+- **Google registration** (`POST /auth/sso/registrations`): after a 503, a 504, a 502 without a usable answer or a lost connection, an account may already exist. The web app closes the form and starts a new Google sign-in. It asks for the details again only if that callback returns `REGISTRATION_REQUIRED`.
 
 **One dispatch.** Each handling gateway attempt dispatches to Identity at most once. Nginx retries other requests on a second upstream, but not `/api/auth/`: an emailed link, a Google code and a refresh cookie work once, also when the request is a `GET`. [nginx-auth-replay.test.mjs](../../scripts/ci/nginx-auth-replay.test.mjs) loses the first answer and counts the requests.
 
