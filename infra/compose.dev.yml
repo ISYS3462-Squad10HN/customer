@@ -395,6 +395,10 @@ services:
         ARTIFACT: api-gateway
     environment:
       <<: *discovery-env
+      # The proxies whose word about a customer's address counts (infra/api-gateway/CONTEXT.md).
+      # Empty: none, so all customers share one allowance for /api/auth.
+      GATEWAY_TRUSTED_PEERS: "${GATEWAY_TRUSTED_PEERS:-}"
+      GATEWAY_TRUSTED_PROXIES: "${GATEWAY_TRUSTED_PROXIES:-2}"
     depends_on:
       - service-registry
     ports:

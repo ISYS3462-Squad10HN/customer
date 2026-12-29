@@ -1,4 +1,5 @@
-import { createState, waitMessage } from '../registration/registrationFlow';
+import { waitMessage } from '../../shared/http';
+import { createState } from '../registration/registrationFlow';
 import type { Flow } from '../registration/registrationFlow';
 import { newPasswordErrors } from '../registration/registrationRules';
 import type { FieldErrors } from '../registration/registrationRules';
@@ -68,7 +69,7 @@ export function createResetFlow(
         case 'unchanged':
           edit(
             {},
-            'Your password was not changed. Your link still works, so try again shortly.',
+            'Your password was not changed. Try again shortly. If your link no longer works, request a new one.',
           );
       }
     },
