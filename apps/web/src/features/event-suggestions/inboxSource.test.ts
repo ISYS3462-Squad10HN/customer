@@ -187,7 +187,9 @@ test('CP-EVENT-M03: fragmented keepalives recover from capped retries without re
       expect(send).toHaveBeenCalledTimes(index + 2);
     }
     expect(refresh).toHaveBeenCalledTimes(delays.length + 1);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(send).toHaveBeenCalledTimes(delays.length + 1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(send).toHaveBeenCalledTimes(delays.length + 2);
     for (const [, options] of send.mock.calls.slice(1))
       expect(options.headers['Last-Event-ID']).toBe(id);
