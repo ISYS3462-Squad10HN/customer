@@ -1,6 +1,6 @@
 # Automatic production delivery
 
-**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. That takes a reviewed code change after the team accepts ADR-004. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes this and the team has not accepted it. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the controller once it is enabled.
+**The timer stays off until one real rollback is verified.** The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), so the approval workflow asks for approval of each stable release. Nothing deploys until the controller and the servers are installed as described below.
 
 Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
 
@@ -120,7 +120,7 @@ Each server:
 
 ## Before the timer is enabled
 
-The team accepts ADR-004 first. The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
+The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
 
 1. Send `current` to each server.
 2. Choose a service that runs on one server and has a release waiting. On the controller, write `ONLY=--only=COMPONENT` to `/etc/roomscanner-production-controller/rehearsal`, so that no other service deploys.
