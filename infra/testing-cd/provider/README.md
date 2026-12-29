@@ -62,6 +62,21 @@ With `FIXTURE_EVENTS=true` the provider suggests the two best rated sample hotel
 | `test late answer` | Each reply comes after 70 seconds, when Event has already asked again. |
 | `test repeated answer` | The reply comes twice. |
 
+## Payout account setup
+
+With `FIXTURE_PAYOUTS=true`, open `/partner-fixture/payouts` on the Testing site and act as the owner of one invented hotel in Australia. The page follows [API contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52). It needs Commerce's own payout account setup. Never enter real personal or bank details.
+
+| Action | What happens |
+| --- | --- |
+| Open the page | It shows the account's status now. |
+| Set up payouts, or Continue setup | The browser goes straight to the payment provider's setup page. |
+| Finish or leave setup | The browser comes back, and the page asks for the status again. |
+| Use an expired setup link | The browser gets a new link. |
+| Test cases: Send a late request | The request is 90 seconds old. Commerce refuses it and creates no link. |
+| Test cases: Send the request twice | Both requests are the same. Only the first answer is used. |
+
+When Commerce does not answer within 10 seconds, the page says so and shows no old status. The page asks once more after 5 seconds with the same request. It never logs or keeps a setup link.
+
 ## Partner cities through the PMS
 
 The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for Hanoi, Da Nang and Bangkok. The website offers Hanoi. The API reaches all three.
