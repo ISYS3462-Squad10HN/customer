@@ -345,6 +345,113 @@ class CommerceModeIsolationTest {
     return counts;
   }
 
+  @Test
+  void pendingRefundContinuesWhileCheckoutAdmissionIsClosed() throws Exception {
+    try (var database =
+        EmbeddedPostgres.builder().setServerConfig("listen_addresses", "127.0.0.1").start()) {
+      var db = new JdbcTemplate(database.getPostgresDatabase());
+      var stripe = stripe("acct_test");
+      var customer = UUID.randomUUID();
+      var intent = UUID.randomUUID();
+      var quote = UUID.randomUUID();
+      var booking = UUID.randomUUID();
+      var payment = UUID.randomUUID();
+      var provider = UUID.randomUUID();
+      var room = UUID.randomUUID();
+      var action = UUID.randomUUID();
+      var captured = Instant.now().minusSeconds(90000);
+      try (var app = boot(database, "commerce", false, stripe)) {
+        db.update(
+            "insert into commerce_intent(id,customer_id,current_handle,booking_id) values(?,?,?,?)",
+            intent,
+            customer,
+            quote,
+            booking);
+        db.update(
+            """
+            insert into commerce_quote(id,intent_id,customer_id,provider_id,room_id,city_code,
+              check_in,check_out,room_quantity,adults,children,owner_quote_id,room_name,premium,
+              repriced,currency,amount_minor,discount_amount_minor,expires_at,order_id)
+            values(?,?,?,?,?,'JP-TYO','2027-01-15','2027-01-18',1,2,0,'owner-1','room',
+              false,false,'USD',11475,0,now(),?)
+            """,
+            quote,
+            intent,
+            customer,
+            provider,
+            room,
+            booking);
+        db.update(
+            """
+            insert into commerce_booking(id,customer_id,payment_id,quote_id,provider_id,room_id,city_code,
+              check_in,check_out,room_quantity,adults,children,room_name,currency,amount_minor,
+              discount_amount_minor,status,provider_booking_id)
+            values(?,?,?,?,?,?,'JP-TYO','2027-01-15','2027-01-18',1,2,0,'room','USD',11475,0,
+              'CANCELLED_BY_PROVIDER',?)
+            """,
+            booking,
+            customer,
+            payment,
+            quote,
+            provider,
+            room,
+            UUID.randomUUID());
+        db.update(
+            """
+            insert into commerce_payment(id,customer_id,booking_id,purpose,status,currency,amount_minor,
+              processor_account,provider_reference,captured_at)
+            values(?,?,?,'BOOKING','REFUND_PENDING','USD',11475,'acct_test','pi_drain',?)
+            """,
+            payment,
+            customer,
+            booking,
+            java.sql.Timestamp.from(captured));
+        db.update(
+            """
+            insert into commerce_settlement(action_id,operation,payment_id,original_reference,status,pending_since)
+            values(?,'REFUND',?,'pi_drain','PENDING',?)
+            """,
+            action,
+            payment,
+            java.sql.Timestamp.from(captured));
+        var service =
+            app.getBean(io.roomscanner.customer.commerce.application.SettlementService.class);
+        when(stripe.lookupRefund(action, "pi_drain")).thenReturn(Optional.empty());
+        service.reconcileRefunds();
+        var flagged =
+            db.queryForObject(
+                "select flagged_at from commerce_settlement where action_id=?",
+                java.sql.Timestamp.class,
+                action);
+        assertThat(flagged).isNotNull();
+        send(
+            app,
+            customer,
+            "/memberships/premium/checkout",
+            Map.of("returnPath", "/account/premium"),
+            503);
+        when(stripe.lookupRefund(action, "pi_drain"))
+            .thenReturn(
+                Optional.of(
+                    new PaymentPort.Result("SUCCESS", "re_drain", "acct_test", "USD", 11475L)));
+        service.reconcileRefunds();
+        service.resume();
+        assertThat(
+                db.queryForObject(
+                    "select status from commerce_payment where id=?", String.class, payment))
+            .isEqualTo("REFUNDED");
+        assertThat(
+                db.queryForObject(
+                    "select flagged_at from commerce_settlement where action_id=?",
+                    java.sql.Timestamp.class,
+                    action))
+            .isEqualTo(flagged);
+        verify(stripe, never()).settle(any(), any(), any(), any(), anyLong());
+        verify(stripe, never()).capture(any(), any(), any(), anyLong(), anyInt());
+      }
+    }
+  }
+
   private static StripePaymentAdapter stripe(String account) {
     var stripe = mock(StripePaymentAdapter.class);
     when(stripe.account()).thenReturn(account);

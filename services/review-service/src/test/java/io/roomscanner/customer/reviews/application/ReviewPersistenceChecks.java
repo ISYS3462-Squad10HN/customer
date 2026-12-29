@@ -346,6 +346,11 @@ public final class ReviewPersistenceChecks {
     }
 
     @Override
+    public List<PublicReviewRow> publicReviewRows(String provider, Cursor cursor, int limit) {
+      throw new UnsupportedOperationException("Owned-review test store has no public feed");
+    }
+
+    @Override
     public List<RatingInput.Row> ratingRows(String provider) {
       return active.values().stream()
           .filter(r -> r.providerId().equals(provider))

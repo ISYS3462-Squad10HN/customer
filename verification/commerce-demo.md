@@ -43,7 +43,7 @@ Run from the Customer repository root in PowerShell with Docker Desktop using Li
 
 ## Verify mock partners over Kafka
 
-Keep `COMMERCE_RELAY_ENABLED=true` for this rehearsal. The local broker carries outbox IDs on `roomscanner.cp.commerce.local`. No shared-squad credentials or partner topics are used. The catalogue and local price quote remain fixtures.
+Keep `COMMERCE_RELAY_ENABLED=true` for this rehearsal. Leave the [Provider Portal](commerce-provider-kafka.md) and [PMS](commerce-pms-kafka.md) links off, because they replace these mocks. The local broker carries outbox IDs on `roomscanner.cp.commerce.local`. No shared-squad credentials or partner topics are used. The catalogue and local price quote remain fixtures.
 
 1. Book a Tokyo stay. Wait for provider approval to become pending, then request cancellation. Check Trips after a reload. The Provider Portal mock should acknowledge creation, then cancellation. Only the final decision authorizes a refund.
 2. In Hanoi, accept the quote, select **Simulate a lost booking reply**, and pay the owner. Reload the pending order. Resolve the booking, confirm, cancel and simulate an owner refund. Verify that no CP payment exists for this order.
