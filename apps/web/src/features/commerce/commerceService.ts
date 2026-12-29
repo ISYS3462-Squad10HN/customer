@@ -1,4 +1,5 @@
 import type { RoomSelection } from '../discovery/roomList';
+import { waitMessage } from '../../shared/http';
 import { portalSession } from '../sign-in/session';
 import { portalKeeper, portalRequest } from '../sign-in/sessionKeeper';
 
@@ -49,7 +50,9 @@ export async function api<T>(
         'UNAUTHORIZED',
         result === 'refreshed'
           ? 'Your session was renewed. Check the original attempt before trying again.'
-          : 'We couldn’t check your session. Check your connection and try again.',
+          : typeof result === 'object'
+            ? `We couldn’t check your session. ${waitMessage(result.retryAfter)}`
+            : 'We couldn’t check your session. Check your connection and try again.',
       );
   }
   if (response.status === 401)

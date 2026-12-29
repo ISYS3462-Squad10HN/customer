@@ -9,6 +9,7 @@ import {
   readProfile,
 } from './CompleteSignInPage';
 import { GoogleSignIn, returnToOf, ssoReturnKey } from './GoogleSignIn';
+import { createSsoApi } from './ssoApi';
 import type { SsoApi, SsoCompletion, SsoRegistrationOutcome } from './ssoApi';
 
 (
@@ -55,11 +56,14 @@ async function mount(
   href = '/sign-in/complete?code=c&state=s',
   store = createSessionStore(),
   strict = false,
+  client?: SsoApi,
 ) {
   window.history.replaceState(null, '', href);
-  const complete = vi.fn<SsoApi['complete']>(async () => completion);
+  const complete = vi.fn<SsoApi['complete']>(
+    client?.complete ?? (async () => completion),
+  );
   const register = vi.fn<SsoApi['register']>(
-    async () => registrations.shift() ?? signedIn,
+    client?.register ?? (async () => registrations.shift() ?? signedIn),
   );
   const api = { complete, register };
   const session = { ...store, signIn: vi.fn(store.signIn) };
@@ -176,7 +180,14 @@ test.each([
   ['denied', 'could not confirm'],
   ['unavailable', 'temporarily unavailable'],
 ] as const)('a %s callback explains what to do next', async (kind, title) => {
+  window.sessionStorage.setItem(ssoReturnKey, '/trips');
   const page = await mount({ kind });
+  // Starts over with Google and never sends the used code again.
+  expect(page.host.querySelector('.sso__google')!.getAttribute('href')).toBe(
+    '/api/auth/sso/google/authorization?returnTo=%2Ftrips',
+  );
+  expect(page.host.querySelector('button')).toBeNull();
+  expect(page.api.complete).toHaveBeenCalledTimes(1);
   expect(page.host.querySelector('h1')!.textContent).toContain(title);
   expect(page.host.querySelector('[role="alert"]')).not.toBeNull();
   expect(page.session.signIn).not.toHaveBeenCalled();
@@ -235,6 +246,129 @@ test('a form that was already sent offers the way in instead of a dead end', asy
   expect(page.host.querySelector('form')).toBeNull();
   expect(page.session.signIn).not.toHaveBeenCalled();
 });
+
+test('a code refused by the rate limit is still good, and the customer sends it again', async () => {
+  const page = await mount({ kind: 'limited', retryAfter: 41 });
+  expect(page.host.querySelector('[role="alert"]')!.textContent).toContain(
+    'Try again in 41 seconds',
+  );
+  expect(document.activeElement).toBe(page.host.querySelector('h1'));
+  // Starting over with Google is not needed, so it is not offered.
+  expect(page.host.textContent).not.toContain('Try Google again');
+  expect(page.api.complete).toHaveBeenCalledTimes(1);
+
+  page.api.complete.mockResolvedValueOnce(signedIn);
+  await act(async () => page.host.querySelector('button')!.click());
+  expect(page.api.complete.mock.calls.map(([code, state]) => [code, state]))
+    // The same code twice: Identity never saw the first one.
+    .toEqual([
+      ['c', 's'],
+      ['c', 's'],
+    ]);
+  expect(page.session.signIn).toHaveBeenCalledExactlyOnceWith(signedIn.session);
+});
+
+test('a code whose answer was lost is never sent again', async () => {
+  const page = await mount({ kind: 'unknown' });
+  expect(page.host.querySelector('h1')!.textContent).toBe(
+    'We could not confirm your sign-in',
+  );
+  expect(page.host.textContent).toContain('may or may not have finished');
+  expect(page.host.textContent).toContain('Try Google again');
+  expect(page.host.querySelector('button')).toBeNull();
+  expect(page.api.complete).toHaveBeenCalledTimes(1);
+  expect(page.session.signIn).not.toHaveBeenCalled();
+});
+
+test('a registration refused by the rate limit keeps the form for the customer to send again', async () => {
+  const page = await mount(registration, [{ kind: 'limited', retryAfter: 1 }]);
+  fill(page.field);
+  await page.submit();
+  expect(page.host.textContent).toContain('Try again in 1 second.');
+  expect(page.field('phone.number').value).toBe('912 345 678');
+  expect(page.api.register).toHaveBeenCalledTimes(1);
+  await page.submit();
+  expect(page.api.register).toHaveBeenCalledTimes(2);
+  expect(page.session.signIn).toHaveBeenCalledExactlyOnceWith(signedIn.session);
+});
+
+// Identity creates the account before it opens the session, so the same 503 can come before or after.
+test.each([
+  ['503 after the account was created', 503, true],
+  ['503 before anything was created', 503, false],
+  ['504 after the account was created', 504, true],
+  ['502 before anything was created', 502, false],
+  ['lost answer after the account was created', undefined, true],
+])(
+  'a %s asks Google first and never sends the form again',
+  async (_, status, created) => {
+    const returnTo = '/trips?source=inbox#latest';
+    window.sessionStorage.setItem(ssoReturnKey, returnTo);
+    let accountExists = false;
+    const sent: string[] = [];
+    const client = createSsoApi(async (input, init) => {
+      const path = (input as string).split('?')[0]!;
+      sent.push(`${init!.method} ${path}`);
+      if (path === '/api/auth/sso/registrations') {
+        accountExists = created;
+        if (!status) throw new TypeError('connection lost');
+        return Response.json({}, { status });
+      }
+      return Response.json(
+        accountExists
+          ? {
+              status: 'AUTHENTICATED',
+              accessToken: 'jwe',
+              expiresInSeconds: 900,
+              customer: { customerId: 'c-1', role: 'CUSTOMER' },
+            }
+          : { status: 'REGISTRATION_REQUIRED', registrationToken: 'sealed' },
+      );
+    });
+    const open = (query: string) =>
+      mount(
+        registration,
+        [],
+        '/sign-in/complete' + query,
+        undefined,
+        false,
+        client,
+      );
+    const callback = 'GET /api/auth/sso/google/callback';
+    const post = 'POST /api/auth/sso/registrations';
+
+    const page = await open('?code=c&state=s');
+    fill(page.field);
+    await page.submit();
+    const heading = page.host.querySelector('h1')!;
+    expect(heading.textContent).toBe('Your account may already exist');
+    expect(document.activeElement).toBe(heading);
+    expect(page.host.textContent).not.toContain('could not create');
+    expect(page.host.querySelector('form')).toBeNull();
+    expect(page.host.querySelector('button')).toBeNull();
+    const google = page.host.querySelector<HTMLAnchorElement>('.sso__google')!;
+    expect(google.textContent).toBe('Continue with Google');
+    expect(google.getAttribute('href')).toBe(
+      `/api/auth/sso/google/authorization?${new URLSearchParams({ returnTo })}`,
+    );
+    expect(sent).toEqual([callback, post]);
+    google.addEventListener('click', (event) => event.preventDefault());
+    google.click();
+    await page.leave();
+
+    const next = await open('?code=c2&state=s2');
+    expect(sent).toEqual([callback, post, callback]);
+    if (created) {
+      expect(next.session.signIn).toHaveBeenCalledTimes(1);
+      expect(next.navigate).toHaveBeenCalledWith(returnTo, true);
+    } else {
+      // Only now is the customer asked for the details again.
+      expect(next.form()).not.toBeNull();
+      expect(next.session.signIn).not.toHaveBeenCalled();
+      expect(window.sessionStorage.getItem(ssoReturnKey)).toBe(returnTo);
+    }
+  },
+);
 
 test('registration answers keep the form and never join accounts', async () => {
   const page = await mount(registration, [
