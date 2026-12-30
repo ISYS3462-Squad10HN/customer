@@ -21,6 +21,23 @@ Responsive feature code, tests and production bundle.
 
 Run npm lint, test and build. Exercise desktop, mobile, keyboard and each applicable loading, empty, pending and recoverable error state.
 
+### Provider room detail branch selection (#89)
+
+The browser build omits the detail API `branchId` by default. In a compatible
+build, `VITE_PP_ROOM_DETAIL_BRANCH=true` allows it only on JP/KR room details
+with a branch in the selected link. Legacy links, the room list, party query
+fields, the quote payload and PMS requests do not change. An HTTP 404 is not
+retried without the branch; keep checking the branch on successful detail reads.
+
+[CP #466](https://github.com/ISYS3462-Squad10HN/customer/pull/466) is the
+server-side prerequisite. [API #35](https://github.com/ISYS3462-Squad10HN/api-contract/pull/35)
+merged its contract proposal and does not authorize activation. Keep the
+flag unset in shared builds until compatible readers are adopted and
+[paired CP–PP acceptance](../../docs/api/M2-Partner-Acceptance.md)
+is recorded, including an unchanged market-scoped Provider response and a
+wrong-branch 404 with one owner lookup and no quote. To roll back browser
+sending, rebuild with the flag unset before rolling back compatible handlers.
+
 ### Web version and release history
 
 The footer shows a short version label and a Release history link. The public /releases page
