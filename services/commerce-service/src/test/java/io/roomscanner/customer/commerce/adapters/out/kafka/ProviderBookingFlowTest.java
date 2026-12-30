@@ -282,7 +282,19 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
 
   @ParameterizedTest
   @ValueSource(
-      strings = {"null", "\"2020-01-01\"", "\"soon\"", "20270115", "true", "{}", "[\"x\"]"})
+      strings = {
+        "null",
+        "\"2020-01-01\"",
+        "\"soon\"",
+        "20270115",
+        "true",
+        "{}",
+        "[\"x\"]",
+        "\"+999999999-01-01\"",
+        "\"-999999999-01-01\"",
+        "\"0000-01-01\"",
+        "\"9999-12-31\""
+      })
   void aConfirmationWithoutTheRightReviewDateIsAcceptedButNotReviewable(String reviewDate) {
     createAcceptedWith("\"" + CHECK_IN + "\"");
     confirmedWith(reviewDate);

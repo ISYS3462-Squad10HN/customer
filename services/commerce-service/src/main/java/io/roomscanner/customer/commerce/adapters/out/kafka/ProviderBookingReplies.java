@@ -299,8 +299,10 @@ class ProviderBookingReplies {
   private static ReviewStart reviewStart(UUID orderId, JsonNode body) {
     var date = body.path("reviewEligibleFrom");
     if (date.isMissingNode() || date.isNull()) return new ReviewStart(null);
+    // The agreed form has 10 characters. A longer year parses too, but PostgreSQL cannot store it.
+    boolean agreedForm = date.isString() && date.asString().length() == 10;
     try {
-      return new ReviewStart(LocalDate.parse(date.isString() ? date.asString() : ""));
+      return new ReviewStart(LocalDate.parse(agreedForm ? date.asString() : ""));
     } catch (DateTimeParseException unreadable) {
       LOG.warn("The hotel sent an unreadable first review date, order {}", orderId);
       return new ReviewStart(null);
