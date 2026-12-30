@@ -47,6 +47,7 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
         mock(FixtureOwnerService.class),
         mock(BookingOutcomeService.class),
         partner,
+        false,
         false);
   }
 
@@ -192,13 +193,39 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
             simulated,
             mock(BookingOutcomeService.class),
             mock(PartnerFixtureRelay.class),
-            true);
+            true,
+            false);
 
     adapter.publish();
     adapter.receive(event);
 
     verifyNoInteractions(kafka, simulated);
     assertThat(jdbc.queryForObject("select count(*) from commerce_inbox", Integer.class)).isZero();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "BOOKING_CONFIRMED",
+        "BOOKING_CANCELLED",
+        "REFUND_COMPLETED",
+        "MEMBERSHIP_EXPIRED"
+      })
+  void theNoticeLinkTakesOverCustomerNotices(String kind) throws Exception {
+    var booking = Ids.next();
+    outbox.enqueue(kind, booking, booking.toString(), "{}");
+
+    new CommerceOutboxKafkaAdapter(
+            jdbc,
+            kafka,
+            mock(FixtureOwnerService.class),
+            mock(BookingOutcomeService.class),
+            mock(PartnerFixtureRelay.class),
+            false,
+            true)
+        .publish();
+
+    verifyNoInteractions(kafka);
   }
 
   private String uncertainCreate(UUID booking, CommerceOutboxKafkaAdapter adapter)
@@ -219,7 +246,7 @@ class CommerceOutboxKafkaAdapterTest extends CommerceDatabaseTest {
   private CommerceOutboxKafkaAdapter withOwner(FixtureOwnerService fixture) {
     var partner = new PartnerFixtureRelay(owner, repository, outbox, tx, jdbc, CLOCK, cache);
     return new CommerceOutboxKafkaAdapter(
-        jdbc, kafka, fixture, mock(BookingOutcomeService.class), partner, false);
+        jdbc, kafka, fixture, mock(BookingOutcomeService.class), partner, false, false);
   }
 
   @ParameterizedTest
