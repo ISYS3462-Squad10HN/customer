@@ -337,7 +337,10 @@ export function afterSignIn(href: string, session: PortalSession) {
     requested &&
     route &&
     route.access !== 'public' &&
-    (access === 'allowed' || access === 'membership-check')
+    (access === 'allowed' ||
+      access === 'membership-check' ||
+      (access === 'premium-required' &&
+        (route.id === 'favourites' || route.id === 'event')))
   ) {
     return requested.pathname + requested.search + requested.hash;
   }
