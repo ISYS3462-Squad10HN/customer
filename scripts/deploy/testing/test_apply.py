@@ -278,7 +278,7 @@ class DeploymentTest(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         signal.signal(signal.SIGTERM, deploy.interrupted)
 
-        def use_images(images, _changed):
+        def use_images(images, _changed, _provider):
             if images != self.previous:
                 raise RuntimeError("update unhealthy")
             signal.raise_signal(signal.SIGTERM)
