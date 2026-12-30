@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+import com.zaxxer.hikari.HikariDataSource;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.application.HotelAccounts.SetupLink;
@@ -13,6 +14,7 @@ import io.roomscanner.customer.commerce.application.HotelAccounts.State;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,6 +33,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @ExtendWith(OutputCaptureExtension.class)
 class PayoutAccountServiceTest extends CommerceDatabaseTest {
@@ -286,6 +289,25 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
       other.rollback();
     }
     verify(stripe, never()).create(any(), any(), any(), any());
+  }
+
+  /** An attempt holds one connection for its lock and needs another one for each save. */
+  @Test
+  void moreProvidersThanConnectionsCanSetUpAtOnce() throws Exception {
+    when(stripe.create(any(), any(), any(), any()))
+        .thenAnswer(call -> "acct_" + call.getArgument(1).toString().replace("-", ""));
+    try (var small = new HikariDataSource();
+        var threads = Executors.newFixedThreadPool(12)) {
+      small.setDataSource(jdbc.getDataSource());
+      small.setMaximumPoolSize(3);
+      small.setConnectionTimeout(3000);
+      var service = new PayoutAccountService(new JdbcTemplate(small), stripe);
+      Callable<PayoutAccountService.Setup> setUp = () -> service.setUp(Ids.next(), "AU", EMAIL);
+
+      for (var result : threads.invokeAll(Collections.nCopies(12, setUp))) result.get();
+    }
+    assertThat(rows("commerce_hotel_account")).isEqualTo(12);
+    assertThat(rows("commerce_payout_setup")).isZero();
   }
 
   /** Each result is the saved account, or the name of the failure. */

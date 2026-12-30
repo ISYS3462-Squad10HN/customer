@@ -67,8 +67,11 @@ public class PayoutAccountService {
    * One instance at a time opens a provider's account. Otherwise a refusal here could clear an
    * attempt that another instance is still running, and the next one would create a second account.
    * The lock has its own connection, because the attempt must be saved before Stripe is asked.
+   *
+   * <p>Synchronized, so an instance never holds more than one such connection. Otherwise setups for
+   * several providers could take the whole pool, and each would wait for a second connection.
    */
-  private String openAlone(UUID providerId, String countryCode, String contactEmail) {
+  private synchronized String openAlone(UUID providerId, String countryCode, String contactEmail) {
     return db.execute(
         (ConnectionCallback<String>)
             connection -> {
