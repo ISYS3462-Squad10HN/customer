@@ -62,7 +62,7 @@ Auth: 🔓 = public, 🔑 = `bearerJwe` access token, 🍪 = `refreshCookie`.
 | POST | `/auth/password-resets` | 🔓 | Queue a reset email; the password and any lockout stay unchanged | CP-LOGIN-M02 |
 | POST | `/auth/password-resets/confirm` | 🔓 | Set a new password with the emailed token; clears lockout and ends every session | CP-LOGIN-M02 |
 | GET | `/auth/sso/{provider}/authorization` | 🔓 | Redirect to SSO provider (302) | CP-REG-U01, CP-LOGIN-U01 |
-| GET | `/auth/sso/{provider}/callback` | 🔓 | Finish SSO, return JWE or missing fields | CP-REG-U02, CP-LOGIN-U01, U02 |
+| GET | `/auth/sso/{provider}/callback` | 🔓 | Finish SSO: return JWE or missing fields, or 409 `EMAIL_TAKEN` if the email already has an account | CP-REG-U02, CP-LOGIN-U01, U02 |
 | POST | `/auth/sso/registrations` | 🔓 | Complete an SSO account | CP-REG-U02, U03 |
 | POST | `/auth/tokens/refresh` | 🍪 | Rotate refresh token | CP-LOGIN-U02 |
 | DELETE | `/auth/sessions/current` | 🔑 | Log out and revoke the session | CP-LOGIN-M03, M04 |
