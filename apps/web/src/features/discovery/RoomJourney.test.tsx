@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { StayDates, suggestedNight } from './StayDates';
-import { RoomGallery } from './RoomGallery';
+import { RoomGallery, roomPhotos } from './RoomGallery';
 import { RoomDetailsPage } from './RoomDetailsPage';
 import { ProviderRoomsPage } from './ProviderRoomsPage';
 import type { Room } from './roomList';
@@ -121,14 +121,21 @@ test('the shared room cover keeps its place when that photo fails', async () => 
   vi.stubEnv(
     'VITE_PMS_ROOM_MEDIA_ORIGINS',
     JSON.stringify({
-      'SQUAD-9': 'https://media.squad9.example',
-      'SQUAD-4': 'https://media.squad4.example',
+      'SQUAD-9': {
+        origin: 'https://media.squad9.example',
+        pathPrefix: '/catalogue/',
+      },
+      'SQUAD-4': {
+        origin: 'https://media.squad4.example',
+        pathPrefix: '/catalogue/',
+      },
     }),
   );
   const images = [
     'https://media.squad9.example/catalogue/cover.webp',
     'https://media.squad4.example/catalogue/wrong-owner.webp',
     'https://media.squad9.example/catalogue/detail.webp',
+    'https://media.squad9.example/other/other-room.webp',
   ];
   await act(() =>
     root.render(
@@ -156,7 +163,7 @@ test('the shared room cover keeps its place when that photo fails', async () => 
 test('shared room details require a configured HTTPS origin for that owner', async () => {
   vi.stubEnv(
     'VITE_PMS_ROOM_MEDIA_ORIGINS',
-    '{"SQUAD-9":"http://media.squad9.example"}',
+    '{"SQUAD-9":{"origin":"http://media.squad9.example","pathPrefix":"/catalogue/"}}',
   );
   const images = ['https://media.squad9.example/catalogue/cover.webp'];
   await act(() =>
@@ -165,6 +172,42 @@ test('shared room details require a configured HTTPS origin for that owner', asy
   expect(host.querySelector('img')).toBeNull();
   expect(host.textContent).toContain('Photo unavailable');
 });
+
+test('shared room gallery keeps only the approved owner path in original order', () => {
+  vi.stubEnv(
+    'VITE_PMS_ROOM_MEDIA_ORIGINS',
+    JSON.stringify({
+      'SQUAD-9': {
+        origin: 'https://media.squad9.example',
+        pathPrefix: '/catalogue/',
+      },
+    }),
+  );
+  const cover = 'https://media.squad9.example/catalogue/cover.webp';
+  const second = 'https://media.squad9.example/catalogue/room/detail.webp';
+  const images = [
+    cover,
+    'https://media.squad9.example/other/photo.webp',
+    'https://media.squad9.example/catalogue-public/photo.webp',
+    second,
+  ];
+  expect(roomPhotos({ ...room, images }, 'VN-HAN')).toEqual([cover, second]);
+});
+
+test.each([
+  '',
+  '{}',
+  '{"SQUAD-9":"https://media.squad9.example"}',
+  '{"SQUAD-9":{"origin":"https://media.squad9.example"}}',
+  '{"SQUAD-9":{"origin":"https://media.squad9.example","pathPrefix":"/catalogue"}}',
+])(
+  'shared room media fails closed without an approved scope (%s)',
+  (config) => {
+    vi.stubEnv('VITE_PMS_ROOM_MEDIA_ORIGINS', config);
+    const images = ['https://media.squad9.example/catalogue/cover.webp'];
+    expect(roomPhotos({ ...room, images }, 'VN-HAN')).toEqual([]);
+  },
+);
 
 test('the enlarged viewer shares its selected photo with the room gallery', async () => {
   const images = [

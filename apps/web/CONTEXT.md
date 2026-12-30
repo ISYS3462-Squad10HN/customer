@@ -43,10 +43,15 @@ sending, rebuild with the flag unset before rolling back compatible handlers.
 The room list and detail use the existing ordered `images` array. For a
 registered shared market, set the optional web build argument
 `VITE_PMS_ROOM_MEDIA_ORIGINS` to a JSON object keyed by squad ID. For example,
-`{"SQUAD-9":"https://media.squad9.example"}` shows the format with a placeholder
-origin. Use an owner-confirmed HTTPS origin with no path or credentials.
-Unset or invalid entries leave the room photo fallback in place. The setting
-does not change PMS publication, routing or booking behavior.
+`{"SQUAD-9":{"origin":"https://media.squad9.example","pathPrefix":"/catalogue/"}}`
+shows the format with placeholder values. Record the owner-confirmed HTTPS
+origin and directory path prefix together; the prefix must start and end with
+a slash. An origin-only entry, missing or invalid scope leaves the room photo
+fallback in place. A whole-origin scope (prefix `/`) requires explicit owner
+agreement. The URL check covers the supplied URL, not browser redirects:
+before enabling a scope, verify public accessibility and the final redirect
+destination against the owner-approved scope. Keep unconfirmed scopes unset.
+The setting does not change PMS publication, routing or booking behavior.
 
 ### Web version and release history
 

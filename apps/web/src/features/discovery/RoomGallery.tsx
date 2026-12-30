@@ -10,7 +10,9 @@ const demoPhotos = {
   BUNK_BED: ['bunk'],
 };
 
-function sharedRoomMediaOrigin(owner: string) {
+type RoomMediaScope = { origin: string; pathPrefix: string };
+
+function sharedRoomMediaScope(owner: string): RoomMediaScope | undefined {
   const raw: string | undefined = import.meta.env.VITE_PMS_ROOM_MEDIA_ORIGINS;
   if (!raw) return undefined;
   try {
@@ -21,14 +23,33 @@ function sharedRoomMediaOrigin(owner: string) {
       Array.isArray(configured)
     )
       return undefined;
-    const origin = Object.hasOwn(configured, owner)
+    const scope = Object.hasOwn(configured, owner)
       ? (configured as Record<string, unknown>)[owner]
       : undefined;
-    if (typeof origin !== 'string' || !URL.canParse(origin)) return undefined;
+    if (!scope || typeof scope !== 'object' || Array.isArray(scope))
+      return undefined;
+    const { origin, pathPrefix } = scope as Record<string, unknown>;
+    if (
+      typeof origin !== 'string' ||
+      !URL.canParse(origin) ||
+      typeof pathPrefix !== 'string' ||
+      !pathPrefix.startsWith('/') ||
+      !pathPrefix.endsWith('/')
+    )
+      return undefined;
     const parsed = new URL(origin);
-    return parsed.protocol === 'https:' && origin === parsed.origin
-      ? origin
-      : undefined;
+    if (parsed.protocol !== 'https:' || origin !== parsed.origin)
+      return undefined;
+    const path = new URL(pathPrefix, origin);
+    if (
+      path.origin !== origin ||
+      path.pathname !== pathPrefix ||
+      path.search ||
+      path.hash ||
+      /%2f|%5c/i.test(path.pathname)
+    )
+      return undefined;
+    return { origin, pathPrefix };
   } catch {
     return undefined;
   }
@@ -42,18 +63,20 @@ export function roomPhotos(room: Room, cityCode?: string) {
   }
   const owner =
     cityCode === undefined ? undefined : sharedMarketOwner(cityCode);
-  const origin = owner
-    ? sharedRoomMediaOrigin(owner)
-    : 'https://cdn.roomscanner.local';
+  const scope = owner
+    ? sharedRoomMediaScope(owner)
+    : { origin: 'https://cdn.roomscanner.local', pathPrefix: '/rooms/' };
+  if (!scope) return [];
   return (
     room.images?.filter((url) => {
       if (!URL.canParse(url)) return false;
       const image = new URL(url);
       return (
-        image.origin === origin &&
+        image.protocol === 'https:' &&
+        image.origin === scope.origin &&
         !image.username &&
         !image.password &&
-        (owner !== undefined || image.pathname.startsWith('/rooms/')) &&
+        image.pathname.startsWith(scope.pathPrefix) &&
         !/%2f|%5c/i.test(image.pathname)
       );
     }) ?? []
