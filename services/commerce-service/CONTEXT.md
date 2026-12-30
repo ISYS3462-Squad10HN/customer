@@ -57,7 +57,7 @@ disable the property without discarding any stored categories.
 A booking payment moves in separate steps. Each step has its own action and result:
 
 1. **Hold, then collect.** Commerce asks Stripe to hold the money (`authorizedAt`), then collects it while the quoted price is still valid (`capturedAt`). If the price has expired or has less than 10 seconds left, it cancels the hold and nothing is collected. If a reply is lost, the hold is saved and scheduled reconciliation finishes it. Premium is not escrow and is collected at once.
-2. **Release.** When the owner approves, Commerce transfers the money to the hotel's Stripe connected account (`releasedAt`). `BOOKING_CONFIRMED` is recorded only after this succeeds, so a hotel without an account delays it.
+2. **Release.** When the owner approves, Commerce transfers the money to the hotel's Stripe connected account (`releasedAt`). The customer's `BOOKING_CONFIRMED` notice does not wait for this. It is recorded as soon as the owner's approval of a paid booking is accepted, so a hotel without an account does not delay it.
 3. **Take back.** A refund after release refunds the customer and reverses the hotel transfer as two independent actions. In the sandbox this also worked after the hotel's bank payout: Stripe let the hotel's balance go below zero, and the platform carries that debt until later transfers cover it.
 4. **Bank payout.** After the check-out date (UTC), Commerce asks Stripe to pay the hotel's bank (`paidOutAt`). Only `paid` counts as done. A bank can still return a paid payout some days later. Commerce does not read it again, so check returned payouts in the Stripe Dashboard. Set `COMMERCE_PAYOUT_WAIT_FOR_CHECK_OUT=false` only to demonstrate a payout before the stay ends.
 

@@ -38,7 +38,8 @@ Commerce sends its decided notices from its outbox to `roomscanner.cp.commerce.n
 - `kind` is `BOOKING_CONFIRMED`, `BOOKING_CANCELLED`, `REFUND_COMPLETED` or `MEMBERSHIP_EXPIRED`. The first three need `bookingId`, and an expiry must not have one.
 - The same notice always has the same `intentId`, so a repeat shows once.
 - Commerce drops a confirmation once the booking is cancelled, and holds it while a cancellation is undecided. It drops an expiry when the customer already has a new membership.
-- Commerce still records the confirmation after the hotel's release succeeds. An earlier point needs Team 20's answer in [API Contract #11](https://github.com/ISYS3462-Squad10HN/api-contract/issues/11).
+- Commerce records the confirmation once, when it accepts the hotel's approval of a booking whose payment is captured. It does not wait for the hotel's release or bank payout. Both teams agreed this in API Contract #52 ([Team 19](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52#issuecomment-8194938209), [Team 20](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52#issuecomment-8195303664)).
+- A booking approved while a cancellation is undecided is confirmed only if the hotel refuses the cancellation.
 - Notification sets a malformed, unknown or conflicting message aside in `roomscanner.cp.notification.notice.dlq`. It retries a database outage until it ends.
 - Commerce has no stored preference for expiry email, so an expiry only appears in the Inbox.
 - PMS bookings do not send notices yet.

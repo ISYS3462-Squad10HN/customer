@@ -522,21 +522,6 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void releaseDuringCancellationNotifiesOnlyOnceTheOwnerRefusesCancellation() {
-    UUID release = Ids.next();
-    payments.confirm(payment, success("pi"));
-    when(port.settle(release, "RELEASE", "pi", "USD", 11475))
-        .thenThrow(new IllegalStateException("timeout"));
-    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
-    controller().cancel(customer, booking, key, Map.of());
-    settlement.resolve(release, "RELEASE", success("tr"));
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
-    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
-    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
-    verify(outbox).enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
-  }
-
-  @Test
   void anOlderRevisionArrivingLateCannotUndoTheOwnersNewerDecision() {
     UUID release = Ids.next();
     payments.confirm(payment, success("pi"));
@@ -672,7 +657,6 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     settlement.resolve(release, "RELEASE", success("tr"));
     verify(port).settle(refund, "REVERSAL", "tr", "USD", 11475);
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
   }
 
