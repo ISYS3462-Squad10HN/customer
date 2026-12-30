@@ -25,7 +25,35 @@ Login, SSO, favourites, checkout declines and payment retries use inline status.
 - With a valid session, an unknown cursor and another customer's cursor both return an empty 410 with `Cache-Control: no-store`. Discard that cursor, reload the signed-in customer's Inbox and reconnect without it. Preserve the cursor on a temporary 503. Stop the stream on a final 401.
 - The recovery tests use [`streamMyNotifications` at e619b25](https://github.com/ISYS3462-Squad10HN/api-contract/blob/e619b2549b1a9732d6fc9422a1bfa3186403303b/API%20contracts/customer-portal.openapi.yaml), merged in [API #47](https://github.com/ISYS3462-Squad10HN/api-contract/pull/47). This pin covers only the browser stream. The CP–PP message baseline stays unchanged.
 - The gateway test uses a synthetic upstream. Before activation, verify the real gateway under [#281](https://github.com/ISYS3462-Squad10HN/customer/issues/281). On desktop and phone, disconnect after a hint, revoke the session and reconnect with the old cursor. Expect 401 and no further retries. Sign in as a second customer and verify the first request omits `Last-Event-ID` and the snapshot contains only that customer's items.
-- Wire verified Sessions, current Eligibility and the private Relay before enabling notification.delivery.enabled, notification.inbox.enabled or notification.mail.enabled. Disable the corresponding switches to roll back. Retain rows for replay and stop the previous sender before cutover.
+- Wire verified Sessions before enabling notification.inbox.enabled, and the private Relay before notification.mail.enabled. notification.delivery.enabled can start without current Eligibility. Event suggestions then stay unavailable, and other notices work. Disable the corresponding switches to roll back. Retain rows for replay and stop the previous sender before cutover.
+
+## Commerce notices
+
+Commerce sends its decided notices from its outbox to `roomscanner.cp.commerce.notice`, keyed by customer:
+
+```json
+{"version":1,"intentId":"<uuid>","recipient":"<customer uuid>","kind":"BOOKING_CONFIRMED","bookingId":"<booking uuid>"}
+```
+
+- `kind` is `BOOKING_CONFIRMED`, `BOOKING_CANCELLED`, `REFUND_COMPLETED` or `MEMBERSHIP_EXPIRED`. The first three need `bookingId`, and an expiry must not have one.
+- The same notice always has the same `intentId`, so a repeat shows once.
+- Commerce drops a confirmation once the booking is cancelled, and holds it while a cancellation is undecided. It drops an expiry when the customer already has a new membership.
+- Commerce records the confirmation once, when it accepts the hotel's approval of a booking whose payment is captured. It does not wait for the hotel's release or bank payout. Both teams agreed this in API Contract #52 ([Team 19](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52#issuecomment-8194938209), [Team 20](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52#issuecomment-8195303664)).
+- A booking approved while a cancellation is undecided is confirmed only if the hotel refuses the cancellation.
+- A cancellation also stops a confirmation email that is still queued or waiting for a retry. The Inbox keeps both entries. An email already handed to the mail service cannot be called back.
+- Notification sets a malformed, unknown or conflicting message aside in `roomscanner.cp.notification.notice.dlq`. It retries a database outage until it ends.
+- Commerce has no stored preference for expiry email, so an expiry only appears in the Inbox.
+- PMS bookings do not send notices yet.
+
+**Turn it on** in this order: run `infra/data/kafka.sh`, apply V1 and V2, set `NOTIFICATION_DELIVERY_ENABLED=true` and `NOTIFICATION_NOTICES_ENABLED=true`, then `COMMERCE_NOTICES_ENABLED=true`. Commerce sends every notice still waiting in its outbox, so check the old ones first. Notification also queues a confirmation email for each confirmation. It sends them once `notification.mail.enabled` is on, so review that queue before turning mail on.
+
+**Turn it off** by setting both notice switches to `false`. Unsent notices stay in Commerce's outbox. With the fixture profile, the local relay takes notices while the switch is off, so set `COMMERCE_RELAY_ENABLED=false` first to keep them.
+
+The topic keeps a message for 7 days. If Notification is down for longer, older notices are lost.
+
+Production does not pass these switches to the containers yet. Add them with the other Commerce settings before you turn the link on there.
+
+`NoticeKafkaBrokerTest` checks the topic, permissions, Inbox and refused messages on a real broker. It runs only with `RUN_NOTICE_KAFKA=true`, `KAFKA_BOOTSTRAP`, `KAFKA_CA`, `COMMERCE_PASSWORD` and `NOTIFICATION_PASSWORD`.
 
 ## Concurrent delivery
 
