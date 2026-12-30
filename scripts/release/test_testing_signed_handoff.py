@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from testing_poll import poll, sign_manifest
 from testing_transport import receive
@@ -63,8 +63,10 @@ class HandoffCase(unittest.TestCase):
             "org.opencontainers.image.source": guest.REPOSITORY}}}])
         with (patch.object(guest, "run", side_effect=["loaded", fake_inspect]),
               patch.object(guest, "verify_testing_fixture") as fixture_gate):
+            recovering = self.journal.exists()
             guest.transact(self.stack, self.checkpoint, self.journal, rev, base, entries, {})
-            fixture_gate.assert_called_once()
+            # A retained journal requires a successful recovery probe before the candidate probe.
+            self.assertEqual(fixture_gate.call_args_list, [call(False)] * (2 if recovering else 1))
 
 
 class SignedHandoff(HandoffCase):
@@ -75,13 +77,13 @@ class SignedHandoff(HandoffCase):
         self.assertEqual(actual["revision"], C)
         self.assertEqual(actual["source_revisions"], {"web": B})
         self.assertEqual(self.api.requests, [("web", B)])
-        self.stack.use_images.assert_called_once_with(actual["images"], ["web"])
+        self.stack.use_images.assert_called_once_with(actual["images"], ["web"], False)
 
     def test_signed_unhealthy_candidate_rolls_back(self):
         self.stack.verify.side_effect = [None, RuntimeError("bad testing health"), None]
         with self.assertRaisesRegex(RuntimeError, "bad testing health"):
             poll(self.api, ID, self.transport, self.root, self.key, sign_manifest)
-        self.stack.use_images.assert_called_with(self.previous, ["web"])
+        self.stack.use_images.assert_called_with(self.previous, ["web"], False)
         self.assertEqual(json.loads(self.checkpoint.read_text())["revision"], A)
         self.assertFalse(self.journal.exists())
 
@@ -94,7 +96,8 @@ class RetainedBundleReplay(HandoffCase):
         self.running = dict(self.previous)
         self.healthy = self.rollback_works = False
 
-        def use_images(images, changed):
+        def use_images(images, changed, provider):
+            self.assertFalse(provider)
             if images == self.previous and not self.rollback_works:
                 raise RuntimeError("rollback failed")
             self.running.update({unit: images[unit] for unit in changed})

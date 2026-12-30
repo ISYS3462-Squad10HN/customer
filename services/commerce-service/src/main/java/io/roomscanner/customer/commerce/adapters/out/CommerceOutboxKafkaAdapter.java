@@ -32,6 +32,7 @@ public class CommerceOutboxKafkaAdapter {
   private final BookingOutcomeService outcomes;
   private final PartnerFixtureRelay partner;
   private final boolean providerOnKafka;
+  private final boolean noticesOnKafka;
 
   public CommerceOutboxKafkaAdapter(
       JdbcTemplate jdbc,
@@ -39,13 +40,15 @@ public class CommerceOutboxKafkaAdapter {
       FixtureOwnerService owner,
       BookingOutcomeService outcomes,
       PartnerFixtureRelay partner,
-      @Value("${commerce.provider.kafka.enabled:false}") boolean providerOnKafka) {
+      @Value("${commerce.provider.kafka.enabled:false}") boolean providerOnKafka,
+      @Value("${commerce.notices.enabled:false}") boolean noticesOnKafka) {
     this.jdbc = jdbc;
     this.kafka = kafka;
     this.owner = owner;
     this.outcomes = outcomes;
     this.partner = partner;
     this.providerOnKafka = providerOnKafka;
+    this.noticesOnKafka = noticesOnKafka;
   }
 
   @Scheduled(fixedDelay = 400)
@@ -60,8 +63,10 @@ public class CommerceOutboxKafkaAdapter {
          or greatest(published_at,dispatch_started_at) < now()-interval '30 seconds')
          and not exists (select 1 from commerce_inbox i where source='local' and i.event_id=o.id::text)
          and not (? and kind in ('BOOKING_CREATE','BOOKING_CANCEL','PAYMENT_SETTLEMENT'))
+         and not (? and kind in ('BOOKING_CONFIRMED','BOOKING_CANCELLED','REFUND_COMPLETED','MEMBERSHIP_EXPIRED'))
        order by id limit 32""",
-            providerOnKafka)) {
+            providerOnKafka,
+            noticesOnKafka)) {
       String id = row.get("id").toString();
       // Claim before sending. An acknowledgement can be lost even if the owner got the command.
       if ("BOOKING_CREATE".equals(row.get("kind"))

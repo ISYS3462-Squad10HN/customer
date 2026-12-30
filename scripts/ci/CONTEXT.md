@@ -63,6 +63,10 @@ To revert, restore the previous digest from the Git history of this table in a n
 
 A pinned base does not make the whole image reproducible. The web images still run `apk upgrade` during the build. A local Docker cache can keep an old result of that step for as long as the digest stays the same, so build the web image with `--no-cache` before a local scan. Hosted runners start without that cache.
 
+## Testing fixtures
+
+Main validation passes `testing_discovery_fixture: true`, so the Discovery job builds the Testing image with the synthetic partners. It refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every other service image and the web image before upload. It fails on the label `io.roomscanner.fixture`, fixture classes or fixture data. Releases use the same jobs without the flag, so their Discovery image is checked too.
+
 ## Instruction and project checks
 
 [Documentation CI](../../.github/workflows/documentation.yml) checks the nested context links, contributor workflow and offline Project fixtures. The live [Project check](../../docs/Repository-Standards.md#verify-the-tracking-records) requires a person with read access. It has no deployment or write access requirement. The tests check the presence of review prompts. Humans check the actual evidence and the current head.
