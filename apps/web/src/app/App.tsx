@@ -539,8 +539,8 @@ export function App({
         ? requestedFocus.current
         : main.current
       )?.focus();
-      // A tall page can already intersect the viewport when opened from the footer.
-      if (route?.id === 'releases')
+      // A tall page can already intersect the viewport when opened from the footer or a long form.
+      if (route?.id === 'releases' || route?.id === 'profile')
         main.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
       previousPath.current = pathname;
     }
