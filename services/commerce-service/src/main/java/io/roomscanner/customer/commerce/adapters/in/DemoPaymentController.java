@@ -120,6 +120,10 @@ public class DemoPaymentController {
             (String) row.get("currency"),
             (Long) row.get("amount_minor"),
             startPremium);
+    if ("AUTHORIZED".equals(result.status())) {
+      payments.confirm(id, result);
+      return;
+    }
     if (!"SUCCESS".equals(result.status()))
       throw new CommerceError(
           409, "CAPTURE_UNVERIFIED", "Check the current payment before confirming.");
