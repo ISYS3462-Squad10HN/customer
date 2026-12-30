@@ -65,6 +65,13 @@ test('the installed files turn on payments and partner links but not payout setu
   assert.equal(gateway.environment.STRIPE_SECRET_KEY, undefined);
 });
 
+test('Identity gets the same memory on Testing as in production', () => {
+  const stack = services(empty, { REGISTRY_PASSWORD: 'registry', TESTING_COMMERCE_PROFILES: '' });
+
+  assert.equal(Number(stack['identity-service'].mem_limit), 512 * 1024 * 1024);
+  assert.equal(Number(stack['review-service'].mem_limit), 288 * 1024 * 1024);
+});
+
 test('only Commerce is pointed at the Stripe relay', () => {
   const stripeHosts = values => Object.entries(services(installed, values))
     .filter(([, service]) => service.extra_hosts)

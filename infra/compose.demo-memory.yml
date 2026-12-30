@@ -24,7 +24,10 @@ x-demo-cache: &demo-cache
   mem_limit: 48m
 
 services:
-  identity-service: *demo-data-jvm
+  identity-service:
+    <<: *demo-data-jvm
+    # Production's limit. It peaked at 274 MiB of 288 before sign-in was on.
+    mem_limit: 512m
   discovery-service: *demo-data-jvm
   commerce-service: *demo-data-jvm
   event-service: *demo-data-jvm
