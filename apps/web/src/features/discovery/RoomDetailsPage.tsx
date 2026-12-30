@@ -92,6 +92,12 @@ export function RoomDetailFeedback({
       const canContinue =
         room.stockBasis === 'STAY_AVAILABILITY' &&
         room.availableQuantity >= requested;
+      const policy =
+        canContinue &&
+        (selection.criteria.country === 'JP' ||
+          selection.criteria.country === 'KR')
+          ? room.discountPolicy
+          : null;
       return (
         <div className="room-detail">
           <RoomGallery room={room} />
@@ -126,7 +132,22 @@ export function RoomDetailFeedback({
                 />
               )}
             <Availability room={room} requested={requested} />
-            <p>Final price and availability are confirmed at checkout.</p>
+            <p>
+              {policy ? (
+                <>
+                  <strong>
+                    Premium offer: {policy.discountPercentage}% off for eligible
+                    members
+                  </strong>
+                  {policy.packageName.trim()
+                    ? ` (${policy.packageName.trim()})`
+                    : ''}
+                  . The quote confirms eligibility and the final price.
+                </>
+              ) : (
+                'Final price and availability are confirmed at checkout.'
+              )}
+            </p>
             <StayDates
               stay={selection.criteria}
               providerId={selection.providerId}
