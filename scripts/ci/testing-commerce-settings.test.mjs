@@ -65,11 +65,18 @@ test('the installed files turn on payments and partner links but not payout setu
   assert.equal(gateway.environment.STRIPE_SECRET_KEY, undefined);
 });
 
-test('Identity gets the same memory on Testing as in production', () => {
+test('every service on Testing has room above its measured peak', () => {
   const stack = services(empty, { REGISTRY_PASSWORD: 'registry', TESTING_COMMERCE_PROFILES: '' });
+  const limit = name => Number(stack[name].mem_limit) / 1024 / 1024;
+  const heap = name => Number(/-Xmx(\d+)m/.exec(stack[name].environment.JAVA_TOOL_OPTIONS)?.[1]);
 
-  assert.equal(Number(stack['identity-service'].mem_limit), 512 * 1024 * 1024);
-  assert.equal(Number(stack['review-service'].mem_limit), 288 * 1024 * 1024);
+  assert.deepEqual([limit('identity-service'), heap('identity-service')], [512, 256]);
+  for (const name of ['discovery-service', 'commerce-service', 'event-service', 'notification-service',
+    'review-service', 'api-gateway', 'service-registry']) {
+    assert.deepEqual([limit(name), heap(name)], [384, 128], name);
+  }
+  assert.equal(limit('kafka'), 576);
+  assert.equal(limit('postgres'), 320);
 });
 
 test('only Commerce is pointed at the Stripe relay', () => {
