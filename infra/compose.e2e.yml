@@ -8,3 +8,22 @@ services:
     environment:
       # Disposable smoke only: expose contributor statuses without details.
       MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS: always
+  # Temporary, for the failed run of 388 only.
+  old-address:
+    extends: {file: compose.dev.yml, service: api-gateway}
+    ports: !reset []
+    environment:
+      EUREKA_AUTH_PASSWORD: !reset null
+      EUREKA_DEFAULT_ZONE: "${OLD_ADDRESS}"
+      LOGGING_LEVEL_COM_NETFLIX_DISCOVERY: DEBUG
+      LOGGING_PATTERN_CONSOLE: "%m%n%wEx"
+  two-passwords:
+    extends: {file: compose.dev.yml, service: api-gateway}
+    ports: !reset []
+    environment:
+      EUREKA_AUTH_PASSWORD: "another-made-up-388"
+      EUREKA_DEFAULT_ZONE: "${OLD_ADDRESS}"
+  leak:
+    image: busybox:1.37
+    environment: {P: "${REGISTRY_PASSWORD}", A: "${OLD_ADDRESS}"}
+    command: ["sh", "-c", "echo raw $$P; echo address $$A; echo Authorization: Basic $$(printf 'registry:%s' \"$$P\" | base64)"]
