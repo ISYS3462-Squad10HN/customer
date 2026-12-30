@@ -68,6 +68,8 @@ public final class NotificationStore {
             intent.recipient(),
             intent.intentId());
     if (!existing.isEmpty()) return Optional.of(existing.getFirst());
+    // A cancelled booking never becomes confirmed again, so this confirmation arrived too late.
+    if (intent.kind() == Kind.BOOKING_CONFIRMED && isCancelled(intent)) return Optional.empty();
     UUID id = UUID.randomUUID();
     var now = Timestamp.from(clock.instant());
     db.update(
@@ -84,6 +86,18 @@ public final class NotificationStore {
         intent.needsMail() ? "PENDING" : "NONE",
         intent.needsMail() ? now : null);
     return Optional.of(id);
+  }
+
+  private boolean isCancelled(Intent confirmation) {
+    return db
+        .queryForList(
+            "SELECT payload FROM notification_delivery WHERE recipient=? AND kind=?",
+            String.class,
+            confirmation.recipient(),
+            Kind.BOOKING_CANCELLED.name())
+        .stream()
+        .map(payload -> mapper.readValue(payload, Intent.class).bookingId())
+        .anyMatch(confirmation.bookingId()::equals);
   }
 
   public Page inbox(UUID recipient, UUID cursor, int limit) {

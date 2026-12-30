@@ -25,13 +25,12 @@ class CustomerNoticeDispatcher {
 
   /**
    * The oldest notice, and whether it is still true. A confirmation waits while a cancellation is
-   * undecided.
+   * undecided, and {@link #STILL_CONFIRMED} checks it again.
    */
   private static final String NEXT =
       """
       select o.id,o.kind,o.dedup_key,b.id as booking_id,coalesce(b.customer_id,o.aggregate_id) as recipient,
         case o.kind
-          when 'BOOKING_CONFIRMED' then b.status='CONFIRMED'
           when 'MEMBERSHIP_EXPIRED' then not exists (select 1 from commerce_payment p
             where p.customer_id=o.aggregate_id and p.purpose='PREMIUM' and p.status='CAPTURED'
               and p.expired_at is null and p.valid_until>now())
@@ -46,10 +45,13 @@ class CustomerNoticeDispatcher {
       """;
 
   /**
-   * One instance sends at a time, which keeps the order. This runs as its own statement, so the
-   * booking is read after an earlier sender finished. Locking the row itself would keep the old
-   * booking status and could confirm a cancelled booking.
+   * Holds the booking until the broker has the confirmation, so a cancellation is accepted either
+   * before this check or after the send. The send limit keeps that wait to about two seconds.
    */
+  private static final String STILL_CONFIRMED =
+      "select status from commerce_booking where id=? for share";
+
+  /** One instance sends at a time, which keeps the order. */
   private static final String TURN =
       "select pg_try_advisory_xact_lock(hashtextextended('customer-notices',0))";
 
@@ -95,7 +97,13 @@ class CustomerNoticeDispatcher {
                     row.getBoolean("current")));
     if (due.isEmpty()) return false;
     var notice = due.getFirst();
-    if (notice.current() && !send(notice)) return false;
+    boolean current = notice.current();
+    if (notice.kind().equals("BOOKING_CONFIRMED")) {
+      var status = jdbc.queryForObject(STILL_CONFIRMED, String.class, notice.booking());
+      if (status.equals("CANCELLATION_REQUESTED")) return true; // Stays queued until decided.
+      current = status.equals("CONFIRMED");
+    }
+    if (current && !send(notice)) return false;
     jdbc.update("update commerce_outbox set published_at=now() where id=?", notice.id());
     return true;
   }

@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -211,18 +213,81 @@ class CustomerNoticeDispatcherTest extends CommerceDatabaseTest {
     record("BOOKING_CONFIRMED");
     KafkaTemplate<String, byte[]> failing = mock(KafkaTemplate.class);
     var second = new CompletableFuture<Void>();
+    var cancelled = new AtomicReference<CompletableFuture<Void>>();
     when(failing.send(any(ProducerRecord.class)))
         .thenAnswer(
             call -> {
               CompletableFuture.runAsync(notices::publish)
                   .whenComplete((done, error) -> second.complete(done));
-              Thread.sleep(300);
-              CompletableFuture.runAsync(() -> bookingIs("CANCELLED_BY_CUSTOMER")).get();
+              second.get(10, TimeUnit.SECONDS);
+              cancelled.set(CompletableFuture.runAsync(() -> bookingIs("CANCELLED_BY_CUSTOMER")));
               return CompletableFuture.failedFuture(new IllegalStateException("no answer"));
             });
 
     new CustomerNoticeDispatcher(jdbc, tx, failing).publish();
-    second.get(10, TimeUnit.SECONDS);
+    cancelled.get().get(10, TimeUnit.SECONDS);
+    record("BOOKING_CANCELLED");
+    notices.publish();
+
+    assertThat(sentKinds()).containsExactly("BOOKING_CANCELLED");
+  }
+
+  /** True once a statement is waiting for a lock, or false when the task finished without one. */
+  private boolean waitsForALock(CompletableFuture<?> task) throws InterruptedException {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (!task.isDone() && System.nanoTime() < end) {
+      if (jdbc.queryForObject("select count(*) from pg_locks where not granted", Long.class) > 0)
+        return true;
+      Thread.sleep(10);
+    }
+    return false;
+  }
+
+  @Test
+  void aCancellationIsAcceptedOnlyAfterAConfirmationThatIsAlreadyOnItsWay() throws Exception {
+    record("BOOKING_CONFIRMED");
+    var cancellation = new AtomicReference<CompletableFuture<Void>>();
+    var waited = new AtomicBoolean();
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            call -> {
+              cancellation.set(
+                  CompletableFuture.runAsync(() -> bookingIs("CANCELLATION_REQUESTED")));
+              waited.set(waitsForALock(cancellation.get()));
+              sent.add(call.getArgument(0));
+              return CompletableFuture.completedFuture(null);
+            });
+
+    notices.publish();
+    cancellation.get().get(10, TimeUnit.SECONDS);
+    brokerAccepts();
+    bookingIs("CANCELLED_BY_CUSTOMER");
+    record("BOOKING_CANCELLED");
+    notices.publish();
+    notices.publish();
+
+    assertThat(waited).isTrue();
+    assertThat(sentKinds()).containsExactly("BOOKING_CONFIRMED", "BOOKING_CANCELLED");
+  }
+
+  @Test
+  void aConfirmationIsNotSentWhenACancellationIsAcceptedJustBeforeIt() throws Exception {
+    record("BOOKING_CONFIRMED");
+    var publishing = new AtomicReference<CompletableFuture<Void>>();
+    tx.executeWithoutResult(
+        accepting -> {
+          bookingIs("CANCELLATION_REQUESTED");
+          publishing.set(CompletableFuture.runAsync(notices::publish));
+          try {
+            waitsForALock(publishing.get());
+          } catch (InterruptedException stopped) {
+            throw new IllegalStateException(stopped);
+          }
+        });
+    publishing.get().get(10, TimeUnit.SECONDS);
+    assertThat(sent).isEmpty();
+
+    bookingIs("CANCELLED_BY_CUSTOMER");
     record("BOOKING_CANCELLED");
     notices.publish();
 

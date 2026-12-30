@@ -91,6 +91,24 @@ class NotificationDeliveryTest {
   }
 
   @Test
+  void aConfirmationThatArrivesAfterTheCancellationIsNotShownOrMailed() {
+    var early = booking(Kind.BOOKING_CONFIRMED);
+    var shown = store.accept(early).orElseThrow();
+    store.accept(booking(Kind.BOOKING_CANCELLED));
+
+    assertThat(store.accept(booking(Kind.BOOKING_CONFIRMED))).isEmpty();
+
+    assertThat(store.accept(early)).contains(shown);
+    assertThat(store.inbox(alice, null, 10).items())
+        .extracting(Item::type)
+        .containsExactly(Kind.BOOKING_CANCELLED, Kind.BOOKING_CONFIRMED);
+    var otherStay =
+        new Intent(
+            alice, UUID.randomUUID(), Kind.BOOKING_CONFIRMED, UUID.randomUUID(), null, List.of());
+    assertThat(store.accept(otherStay)).isPresent();
+  }
+
+  @Test
   void resumeOnlyOwnedRowsAndKeepOrdering() {
     var first = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
     var second = store.accept(booking(Kind.REFUND_COMPLETED)).orElseThrow();
