@@ -22,7 +22,7 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
 7. The new version must be healthy, registered with the other services (the web app must reach the gateway), running from the attested digest and passing the smoke test. If not, the server starts the previous digest again, checks it the same way and remembers the failed version.
 8. If that rollback cannot be verified, the server stops. The controller then deploys nothing to any server until a person clears it.
 
-The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and must not write data. Until sign-in works on Production, ADR-004 allows a check without an account. After that, it has to use the service through its real route, signed in. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
+The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and signs in with a test account each time, as ADR-004 requires. It writes nothing except that account's session, which it ends. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
 
 A release that needs a changed setting, Compose file or login on the server is never rolling-compatible, because only the image is replaced. [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) is an example: its images and settings have to change together, in a reviewed order, with a rollback for both. Do not give such a release the compatibility line, and do not approve it.
 
@@ -71,7 +71,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 - **Compose files and `.env.vm` are not updated.** A release that needs a new variable, port or mount runs with the old settings. Update them on the server before you publish it.
 - **An approval counts for one day.** After that, start the approval workflow by hand on `main` with the ID of the release run, and have it approved again. GitHub does not let the person who starts it approve it, so the publisher starts it and someone else approves. Do not re-run the old one. A release that waits longer than a day, for example for Testing, needs this too, and no alert says so.
 - **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Start the approval workflow by hand for them.
-- **The smoke test proves only what its script does.** The script proposed in [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) does not notice a broken feature in a service that still reports healthy. Nothing deploys without a reviewed script.
+- **The smoke test proves only what its script does.** The script from [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) signs in and reads a profile. It does not notice a broken feature in another service that still reports healthy. Nothing deploys without a reviewed script.
+- **Without sign-in, nothing deploys.** The running version has to pass the same check, so the first version with sign-in has to be rolled out by hand.
 - **The compatibility line is a promise.** Nothing checks that it is true.
 - **An alert needs a working controller.** If the controller itself is down, nobody is told.
 - **The stop only binds automatic deployments.** `deploy.sh` still works by hand, so that a person can repair a server. The two cannot replace the same service at the same time, because they share its lock.
@@ -100,7 +101,7 @@ Each server:
 3. Check that `production-trust/roots.jsonl` and `production-evidence/` exist in the deployment root, as described in [the release guide](../../scripts/release/CONTEXT.md). They, `.env.vm` and `vm-role` must be owned by root, because the scripts only accept files owned by the user who runs them. Run `deploy.sh` as root on this server too. Docker must use the containerd image store, on the same disk as `/var/lib`, because the free space check looks there.
 4. Create the user `roomscanner-production-ingest` with the shell `/bin/sh` and no password. A `nologin` shell would also block the forced command. Allow it one command in sudoers: `roomscanner-production-ingest ALL=(root) NOPASSWD: /usr/local/sbin/roomscanner-apply-production ""`.
 5. In a root-owned `authorized_keys`, add the controller's transport key with `restrict,command="/usr/bin/sudo -n /usr/local/sbin/roomscanner-apply-production"`.
-6. Put the public signing key at `/etc/roomscanner-production/handoff.pub`. Install the reviewed smoke script as [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) describes, owned by root. Then create `/etc/roomscanner-production/target.json`:
+6. Put the public signing key at `/etc/roomscanner-production/handoff.pub`. Install the reviewed smoke script and its test account as [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) describes, owned by root. Then create `/etc/roomscanner-production/target.json`:
 
    ```json
    {

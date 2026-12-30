@@ -1,6 +1,6 @@
 # ADR-004: Deploy a release to Production after one approval in GitHub
 
-- **Status:** accepted on 29 December 2026. The timer stays off until one real rollback is verified. The [bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) stays the rule for a manual rollout.
+- **Status:** accepted on 29 December 2026. Automatic delivery starts only after sign-in works on Production, and its timer stays off until one real rollback is verified. The [bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) stays the rule for a manual rollout.
 - **Date:** 2026-12-24
 - **Deciders:** @Vinhle1710 proposed it. [@ncpz](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8101670957), [@mpe1903](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8187622725) and [@s4045608](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8189751359) agreed.
 - **Tracking issue:** https://github.com/ISYS3462-Squad10HN/customer/issues/207
@@ -27,7 +27,7 @@ Option 2, under these rules. The first draft proposed option 3. The [independent
 | What is approved | One service, one version, one commit, one registry digest, its compatibility line and the exact attempt of its build. `production-approval.yml` on `main` shows all of it before anyone approves, signs it after the approval, and refuses if any of it changed in between. Each server checks that signature. An approval counts for one day, only in the first attempt of the run that asked for it, and never for another version. |
 | Which image | `release.yml` builds a new image from the tagged commit, which must be on `main`, after that service's CI and image scan pass. The owner chose this on 26 December 2026 instead of releasing the exact image that Testing ran. |
 | Releases that depend on each other | The release notes must contain `Compatibility: rolling-compatible`, which states that the version works with the running versions of the other services. Without that line, or with `coordinated`, people roll it out by hand in a reviewed order. A newer release cannot skip over it. |
-| Working service | The reviewed smoke script of that server must pass before the replacement, after it and after a rollback. Until sign-in works on Production, the script checks without an account that the approved image keeps running, that the service and its data stores are healthy, and that web reaches the gateway. A signed-in read is added once sign-in works. [@mpe1903](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8187622725) and [@s4045608](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8189751359) agreed to this simpler check. @ncpz asked for a signed-in check and has not answered yet. |
+| Working service | The reviewed smoke script of that server must pass before the replacement, after it and after a rollback. Each time, a test account signs in, reads its own profile and signs out. The script also checks without an account that the approved image keeps running, that the service and its data stores are healthy, and that web reaches the gateway. That part is supplementary and never enough on its own. [@ncpz](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8208803532) decided this on 30 December 2026, and [@s4045608](https://github.com/ISYS3462-Squad10HN/customer/pull/448#pullrequestreview-6555469073) added the check after a rollback. It replaces the temporary check without an account that [@mpe1903](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8187622725) and [@s4045608](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8189751359) had agreed to on 29 December. |
 | Failure | The server restores the previous digest. If it cannot verify that, nothing deploys anywhere. While the two servers of a service run different versions, no other service deploys. |
 | Audit | GitHub records who published and who approved, and when. The signed approval names the approver, the publishers and both runs. The controller's journal records each attempt and its result. Each server keeps the deployed record and the attestation. |
 | Emergency stop | Stop the timer and the service on the controller. To block a server itself, write the reason to `/var/lib/roomscanner-production/halted` there. It then refuses every release, also an approved one. A server still finishes, or rolls back, the one service that it is replacing. The others are not affected. |
@@ -43,13 +43,16 @@ Option 2, under these rules. The first draft proposed option 3. The [independent
 - The compatibility line is a promise by the publisher. It must not override a required paired image/configuration migration, as demonstrated by [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389). The smoke check may show that it is wrong, but does not prove that it is right.
 - The controller holds a GitHub read token and the keys to the servers. Each server still checks the attestation and the approval itself, so the controller alone cannot deploy another image.
 - The released image is not guaranteed to be identical to the one on Testing. It is a new build, so a base image or a download may have changed in between. Nothing checks that Testing ran the commit either, so the approver has to look at that. The smoke check on the server and the rollback limit the damage, but they do not replace that test.
-- Without the signed-in read, the smoke check does not notice a broken feature in a service that still reports healthy. Such a release stays until a person sees the problem and publishes a fix.
+- The signed-in read uses Identity, the gateway and web. The smoke check does not notice a broken feature in another service that still reports healthy. Such a release stays until a person sees the problem and publishes a fix.
+- Every deployment now depends on sign-in. While customers cannot sign in, every release is refused. If sign-in breaks during a deployment, for whatever reason, the rollback cannot be verified either, and everything stops until a person clears it.
+- Automatic delivery cannot install the first version with sign-in, because the running version has to pass the same check. A person rolls that version out by hand, with its own authorization. That rollout does not count as acceptance of automatic delivery.
 - Database migrations are not rolled back.
 
 These conditions cannot be waived:
 
 - The code stays switched off until the team accepts this record, with its change to ADR-003.
-- Nothing deploys to a server until a reviewed smoke script is installed there.
+- Nothing deploys automatically until sign-in works on Production.
+- Nothing deploys to a server until a reviewed smoke script and its test account are installed there.
 - The timer stays off until one real rollback is verified. A person starts the controller by hand for that rehearsal, for one service only, so the code has to be switched on first.
 
 ## Affected requirements / contract entries
