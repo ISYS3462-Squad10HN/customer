@@ -1,5 +1,8 @@
 package io.roomscanner.customer.commerce.adapters.out.kafka;
 
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.client;
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.env;
+import static io.roomscanner.customer.commerce.adapters.out.kafka.SecuredBroker.with;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -7,19 +10,32 @@ import static org.mockito.Mockito.when;
 
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.Ids;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -38,6 +54,10 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
   @BeforeEach
   void aBookingTheHotelHasNotAnswered() {
     brokerAccepts();
+    addBooking(booking);
+  }
+
+  private void addBooking(UUID booking) {
     UUID intent = Ids.next(), quote = Ids.next(), room = Ids.next();
     jdbc.update(
         "insert into commerce_intent(id,customer_id,current_handle) values(?,?,?)",
@@ -79,6 +99,10 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
   }
 
   private void hotelAnswered(long revision, String status, String beforeCancel) {
+    hotelAnswered(booking, revision, status, beforeCancel);
+  }
+
+  private void hotelAnswered(UUID booking, long revision, String status, String beforeCancel) {
     jdbc.update(
         "update commerce_booking set revision=?,status=?,before_cancel=? where id=?",
         revision,
@@ -88,14 +112,14 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
   }
 
   private List<String> sentStates() {
-    return sent.stream()
-        .map(message -> new JsonMapper().readTree(message.value()))
-        .map(
-            body ->
-                body.get("appliedRevision").longValue()
-                    + " "
-                    + body.get("reservationStatus").stringValue())
-        .toList();
+    return sent.stream().map(message -> state(message.value())).toList();
+  }
+
+  private static String state(byte[] message) {
+    var body = new JsonMapper().readTree(message);
+    return body.get("appliedRevision").longValue()
+        + " "
+        + body.get("reservationStatus").stringValue();
   }
 
   @Test
@@ -155,6 +179,107 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
     evidence.publish();
 
     assertThat(sentStates()).containsExactly("3 CANCELLED_BY_PROVIDER");
+  }
+
+  /** What a new consumer knows once compaction has kept only the last message of each booking. */
+  private static Map<String, String> rebuiltFrom(List<ProducerRecord<String, byte[]>> topic) {
+    var known = new HashMap<String, String>();
+    topic.forEach(message -> known.put(message.key(), state(message.value())));
+    return known;
+  }
+
+  private void resendEverything() {
+    new ResourceDatabasePopulator(new ClassPathResource("db/operations/resend-review-evidence.sql"))
+        .execute(jdbc.getDataSource());
+  }
+
+  @Test
+  void aNewConsumerGetsEveryCurrentStateAfterAResendEvenIfAnInterruptedSendLandedLate() {
+    UUID confirmed = Ids.next(), undecided = Ids.next();
+    addBooking(confirmed);
+    addBooking(undecided);
+    hotelAnswered(2, "CONFIRMED", null);
+    hotelAnswered(confirmed, 1, "PENDING_APPROVAL", null);
+    hotelAnswered(undecided, 1, "CONFIRMED", null);
+    evidence.publish();
+    var interrupted = List.copyOf(sent);
+    hotelAnswered(3, "CANCELLED_BY_CUSTOMER", null);
+    hotelAnswered(confirmed, 2, "CONFIRMED", null);
+    hotelAnswered(undecided, 1, "CANCELLATION_REQUESTED", "CONFIRMED");
+    evidence.publish();
+    sent.addAll(interrupted);
+    evidence.publish();
+    assertThat(rebuiltFrom(sent))
+        .containsEntry(booking.toString(), "2 CONFIRMED")
+        .containsEntry(confirmed.toString(), "1 PENDING_APPROVAL");
+
+    resendEverything();
+    evidence.publish();
+
+    assertThat(rebuiltFrom(sent))
+        .isEqualTo(
+            Map.of(
+                booking.toString(), "3 CANCELLED_BY_CUSTOMER",
+                confirmed.toString(), "2 CONFIRMED",
+                undecided.toString(), "1 CONFIRMED"));
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "RUN_EVIDENCE_KAFKA", matches = "true")
+  void aNewConsumerIsRebuiltCorrectlyFromARealBroker() throws Exception {
+    var producer =
+        new DefaultKafkaProducerFactory<>(
+            client("SCRAM-SHA-512", "commerce", env("COMMERCE_PASSWORD")),
+            new StringSerializer(),
+            new ByteArraySerializer());
+    try {
+      var broker = new KafkaTemplate<>(producer);
+      var live = new ReviewEvidenceDispatcher(jdbc, tx, broker);
+      hotelAnswered(2, "CONFIRMED", null);
+      evidence.publish();
+      var first = sent.getFirst();
+      broker.send(first).get(10, TimeUnit.SECONDS);
+      hotelAnswered(3, "CANCELLED_BY_CUSTOMER", null);
+      live.publish();
+      assertThat(newConsumerKnows()).isEqualTo("3 CANCELLED_BY_CUSTOMER");
+      // The first message again, as if a crashed instance's send arrived only now.
+      broker.send(first).get(10, TimeUnit.SECONDS);
+      assertThat(newConsumerKnows()).isEqualTo("2 CONFIRMED");
+
+      resendEverything();
+      live.publish();
+
+      assertThat(newConsumerKnows()).isEqualTo("3 CANCELLED_BY_CUSTOMER");
+      broker
+          .send(new ProducerRecord<>(ReviewEvidenceDispatcher.TOPIC, booking.toString(), null))
+          .get(10, TimeUnit.SECONDS);
+    } finally {
+      producer.destroy();
+    }
+  }
+
+  /** Reads the whole topic with Reviews' login and a consumer group that never existed before. */
+  private String newConsumerKnows() {
+    var settings =
+        with(
+            client("SCRAM-SHA-512", "review", env("REVIEW_PASSWORD")),
+            Map.of("group.id", "roomscanner.cp.review.rebuild." + UUID.randomUUID()));
+    try (var reader =
+        new KafkaConsumer<>(settings, new StringDeserializer(), new ByteArrayDeserializer())) {
+      var partitions =
+          reader.partitionsFor(ReviewEvidenceDispatcher.TOPIC).stream()
+              .map(part -> new TopicPartition(part.topic(), part.partition()))
+              .toList();
+      reader.assign(partitions);
+      reader.seekToBeginning(partitions);
+      var ends = reader.endOffsets(partitions);
+      String known = null;
+      while (ends.entrySet().stream()
+          .anyMatch(end -> reader.position(end.getKey()) < end.getValue()))
+        for (var message : reader.poll(Duration.ofMillis(200)))
+          if (booking.toString().equals(message.key())) known = state(message.value());
+      return known;
+    }
   }
 
   @Test

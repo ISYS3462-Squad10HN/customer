@@ -37,7 +37,7 @@ The separate recent-average path supports 1–100 active reviews per provider us
 
 ### Booking topic
 
-Commerce writes the newest hotel revision of each booking to `roomscanner.cp.commerce.booking` at least once, after it commits that revision. The key is the CP order ID. The topic is compacted, so a new consumer that starts from the beginning gets the newest state of every booking.
+Commerce writes the newest hotel revision of each booking to `roomscanner.cp.commerce.booking` at least once, after it commits that revision. The key is the CP order ID. The topic is compacted and keeps the last message of every booking. Commerce's database is the authority, so [resend first](#rebuild-reviews-from-commerce) before a rebuild.
 
 ```json
 {"version":1,"orderId":"<uuid>","customerId":"<uuid>","providerId":"<uuid>","appliedRevision":2,"reservationStatus":"CONFIRMED","eligibleFrom":"2027-01-12","propertyTimeZone":"Asia/Tokyo"}
@@ -47,8 +47,25 @@ Commerce writes the newest hotel revision of each booking to `roomscanner.cp.com
 - A cancellation request changes nothing until the hotel decides. Until then the message carries the state from before the request.
 - `eligibleFrom` is the check-in date of the order, the same date Trips shows. It does not come from the hotel's `reviewEligibleFrom` field yet.
 - `propertyTimeZone` comes from the rule that Commerce uses to check booking dates: Japan and South Korea each have one zone. The hotel does not send a zone. For any other market the field is missing, and the stay is unavailable for review.
-- Expect repeats and skipped revisions, and ignore a lower revision. If Commerce crashes in the middle of a send, an older revision can land after a newer one. Compaction then keeps the older one, so a rebuild from the topic can miss that change. A booking that failed before the hotel answered is never sent.
+- Expect repeats and skipped revisions, and ignore a lower revision. If Commerce crashes in the middle of a send, an older revision can land after a newer one. A running consumer ignores it, but compaction then keeps only the older one. A booking that failed before the hotel answered is never sent.
 - PMS stays are not sent yet.
+
+#### Rebuild Reviews from Commerce
+
+Do this before any new or emptied Reviews projection reads the topic, because the topic alone can hold an older state.
+
+1. Run [`resend-review-evidence.sql`](../commerce-service/src/main/resources/db/operations/resend-review-evidence.sql) on the Commerce database. Commerce then sends the current state of every booking again. A running consumer sees repeats and changes nothing.
+2. Wait until this returns 0 on the Commerce database:
+
+   ```sql
+   SELECT count(*) FROM commerce_booking WHERE revision > evidence_revision
+     AND CASE status WHEN 'CANCELLATION_REQUESTED' THEN before_cancel ELSE status END
+       IN ('PENDING_APPROVAL','CONFIRMED','REJECTED','CANCELLED_BY_CUSTOMER','CANCELLED_BY_PROVIDER');
+   ```
+
+3. Start the new consumer from the beginning of the topic. If Commerce crashed during step 2, start again at step 1.
+
+`ReviewEvidenceDispatcherTest` runs that file after a late, older message and checks that a new consumer ends with the current confirmed and cancelled states.
 
 Commerce sends with `COMMERCE_REVIEW_EVIDENCE_ENABLED=true`, after `infra/data/kafka.sh` and the migration `V20__review_evidence.sql`. The first run also sends every earlier booking that a hotel answered. It is off by default, and production does not pass it yet.
 

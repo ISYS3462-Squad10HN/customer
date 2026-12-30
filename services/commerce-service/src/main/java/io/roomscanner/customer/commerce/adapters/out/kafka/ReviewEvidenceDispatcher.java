@@ -26,7 +26,8 @@ class ReviewEvidenceDispatcher {
   /**
    * An undecided cancellation keeps the state it had before. The row stays locked while it is sent,
    * so two instances cannot send one booking out of order. A crash in the middle of a send can
-   * still leave an older state behind a newer one.
+   * still leave an older state behind a newer one, so run db/operations/resend-review-evidence.sql
+   * before Reviews is rebuilt from the topic.
    */
   private static final String NEXT =
       """
