@@ -31,6 +31,7 @@ FULL = (1 << len(UNITS)) - 1
 MAX_BYTES = 1_800_000_000
 MAX_HISTORY = 30
 ADAPTER = "/usr/local/libexec/roomscanner-testing-transport"
+TRANSPORT_LIMIT = 60 * 60  # includes the upload
 
 
 class Refused(RuntimeError):
@@ -347,7 +348,7 @@ def sign_manifest(key, data, signature):
 
 
 def transport_cmd(*args):
-    return subprocess.check_output([ADAPTER, *args], timeout=900, text=True,
+    return subprocess.check_output([ADAPTER, *args], timeout=TRANSPORT_LIMIT, text=True,
                                    env={"PATH": "/usr/bin:/bin"})
 
 

@@ -544,6 +544,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
                                           if k not in ("previous", "unchanged")}
         atomic_json(state_file, checkpoint)
     except BaseException:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a rollback that has started must finish
         committed = (state_file.exists() and
                      json.loads(state_file.read_text())["revision"] == revision)
         if not committed:
