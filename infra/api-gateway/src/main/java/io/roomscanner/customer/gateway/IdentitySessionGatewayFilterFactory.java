@@ -112,7 +112,7 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
     return "identity:revoked:" + id;
   }
 
-  private static Optional<String> bearer(ServerHttpRequest request) {
+  static Optional<String> bearer(ServerHttpRequest request) {
     List<String> values = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
     if (values == null || values.size() != 1) {
       return Optional.empty();

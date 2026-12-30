@@ -128,6 +128,19 @@ class IdentityRoutesTest {
   }
 
   @Test
+  void theGeneralLimitGuardsRoutesOutsideAuth() throws Exception {
+    for (int i = 0; i < 60; i++) {
+      assertThat(profile("GET", "me", "").statusCode()).isEqualTo(200);
+    }
+    var refused = profile("GET", "me", "");
+    assertThat(refused.statusCode()).isEqualTo(429);
+    assertThat(refused.headers().firstValue("Retry-After")).isPresent();
+    assertThat(refused.body()).contains("RATE_LIMITED");
+    // The two allowances are separate.
+    assertThat(send(customer, "POST", "sessions", "{}").statusCode()).isEqualTo(200);
+  }
+
+  @Test
   void forwardsTheProfileOutsideTheAuthLimit() throws Exception {
     for (int i = 0; i < 11; i++) {
       var read = new JsonMapper().readTree(profile("GET", "me", "").body());

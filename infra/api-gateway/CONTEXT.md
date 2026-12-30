@@ -25,13 +25,15 @@ Run the module with the root Maven reactor, then verify the feature and abnormal
 
 Every profile routes the contract's `/auth` operations to Identity: registration, activation, sign-in, refresh, sign-out, password reset and SSO. Identity answers 404 for an operation it has not enabled. One source address gets 10 requests to `/api/auth` in any 60 seconds (BE-U04). Beyond that the answer is 429 `RATE_LIMITED` with `Retry-After`. If no Identity instance can be reached, the answer is 503 at once. If a request was sent but not answered within 12 seconds, it is 504, because it may still have gone through. `GET` and `PATCH /api/customers/me` go to Identity in the same way, outside that limit, and Identity checks the access token itself.
 
+**General limits (BE-U04).** Every route except `/api/auth` and `/api/webhooks` accepts 120 requests in any 60 seconds from one signed-in customer, whatever their address or token, and 60 from one source address without a valid access token. Beyond that the answer is the same 429 with `Retry-After`, before any session lookup. `GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE` and `GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE` change them. Set `GATEWAY_TRUSTED_PEERS` first: while it is empty, all visitors behind one proxy share the 60.
+
 **Identity writes.** The gateway reads the full body of each allowed Identity POST, PATCH and DELETE before forwarding it. The limit is 16,384 bytes, including for chunked requests. Larger bodies get 413 `PAYLOAD_TOO_LARGE`. Omit `Content-Encoding` or use `identity`. Other encodings get 415 `UNSUPPORTED_MEDIA_TYPE`. These refusals never reach Identity. The auth limiter runs first.
 
 **Answers by route.** The gateway follows the [Identity contract at d318dcf](https://github.com/ISYS3462-Squad10HN/api-contract/blob/d318dcfcbbdbdfadb790b9486d73573965f9d309/API%20contracts/customer-portal.openapi.yaml), merged with [API #49](https://github.com/ISYS3462-Squad10HN/api-contract/pull/49). The responses below use `ApiError`. See [Testing sign-in](../testing-cd/README.md#testing-sign-in) for the separate Identity prerequisites.
 
 | Gateway response | Applicable operations |
 |---|---|
-| 429 with `Retry-After` | All `/auth` operations. This limiter excludes `/customers/me`. |
+| 429 with `Retry-After` | All `/auth` operations, with their own limit. `/customers/me` has the general limits. |
 | 413 | All 13 operations. GET checks only the declared length. Writes check the complete body. |
 | 415 | POST, PATCH and DELETE only. |
 | 503 and 504 | All `/auth` operations and GET/PATCH `/customers/me`. |

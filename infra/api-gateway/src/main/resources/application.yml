@@ -57,6 +57,11 @@ roomscanner:
     # The addresses of those proxies, or networks that hold nothing else. What any other address says
     # about its client is ignored, and so is everything while this is empty.
     trusted-peers: "${GATEWAY_TRUSTED_PEERS:}"
+    # BE-U04: requests in any 60 seconds to everything except /api/auth and /api/webhooks. The first is
+    # for one signed-in customer, the second for one address without a valid access token.
+    limits:
+      signed-in-per-minute: ${GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE:120}
+      anonymous-per-minute: ${GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE:60}
     auth:
       # BE-U04: requests to /api/auth from one address in any 60 seconds.
       requests-per-minute: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:10}
