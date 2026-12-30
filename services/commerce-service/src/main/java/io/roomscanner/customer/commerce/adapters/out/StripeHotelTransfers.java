@@ -18,6 +18,7 @@ import com.stripe.param.TransferCreateParams;
 import com.stripe.param.TransferListParams;
 import com.stripe.param.TransferReversalCreateParams;
 import com.stripe.param.TransferReversalListParams;
+import io.roomscanner.customer.commerce.application.HotelAccounts.State;
 import io.roomscanner.customer.commerce.application.PaymentPort.Moved;
 import io.roomscanner.customer.commerce.application.PaymentPort.Result;
 import java.util.Locale;
@@ -68,7 +69,7 @@ final class StripeHotelTransfers {
     Optional<Charge> charge;
     try {
       charge = canReceive(hotel.get()) ? settledCharge(payment) : Optional.empty();
-    } catch (StripeException unavailable) {
+    } catch (StripeException | IllegalStateException unavailable) {
       return notSent(currency, amount);
     }
     if (charge.isEmpty()) return notSent(currency, amount);
@@ -94,8 +95,7 @@ final class StripeHotelTransfers {
 
   /** A recovered account may be active even if setting its manual payout schedule failed. */
   private boolean canReceive(String hotel) throws StripeException {
-    var capabilities = stripe.v1().accounts().retrieve(hotel).getCapabilities();
-    if (capabilities == null || !"active".equals(capabilities.getTransfers())) return false;
+    if (StripeHotelAccounts.readState(stripe, hotel) != State.READY) return false;
 
     var options = RequestOptions.builder().setStripeAccount(hotel).build();
     var payments = stripe.v1().balanceSettings().retrieve(options).getPayments();

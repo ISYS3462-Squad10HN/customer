@@ -59,9 +59,11 @@ class StripeHotelAccountsTest {
                     exchange.getRequestHeaders().getFirst("Stripe-Account")));
             boolean isLaterPage =
                 request.getQuery() != null && request.getQuery().contains("page=next");
-            var reply =
-                replies.getOrDefault(
-                    isLaterPage ? route + "?next" : route, new String[] {"500", "{}"});
+            boolean closed =
+                request.getQuery() != null && request.getQuery().contains("closed=true");
+            if (closed) route += "?closed";
+            if (isLaterPage) route += "?next";
+            var reply = replies.getOrDefault(route, new String[] {"500", "{}"});
             var bytes = reply[1].getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(Integer.parseInt(reply[0]), bytes.length);
@@ -69,6 +71,7 @@ class StripeHotelAccountsTest {
           }
         });
     server.start();
+    reply("GET /v2/core/accounts?closed", 200, page("null"));
     accounts =
         new StripeHotelAccounts(
             StripeClient.builder()
@@ -148,6 +151,20 @@ class StripeHotelAccountsTest {
     assertThatThrownBy(() -> accounts.find(provider)).isInstanceOf(IllegalStateException.class);
 
     reply("GET /v2/core/accounts?next", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThatThrownBy(() -> accounts.find(provider)).isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void aClosedAccountIsStillAMatchAndAnUnreadableClosedListIsNotAMiss() {
+    reply("GET /v2/core/accounts", 200, page("null"));
+    reply("GET /v2/core/accounts?closed", 200, page("null", account("acct_1", provider)));
+    assertThat(accounts.find(provider)).contains("acct_1");
+
+    reply("GET /v2/core/accounts", 200, page("null", account("acct_2", provider)));
+    assertThatThrownBy(() -> accounts.find(provider)).isInstanceOf(IllegalStateException.class);
+
+    reply("GET /v2/core/accounts", 200, page("null"));
+    reply("GET /v2/core/accounts?closed", 500, "{}");
     assertThatThrownBy(() -> accounts.find(provider)).isInstanceOf(IllegalStateException.class);
   }
 

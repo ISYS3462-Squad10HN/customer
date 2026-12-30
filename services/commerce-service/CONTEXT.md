@@ -69,7 +69,7 @@ A lookup reads the hotel's complete Stripe history, page by page. Exactly one ma
 
 Each hotel needs a **test-mode** connected account with the `transfers` capability active, in the currency the platform's charges settle in, and with a **manual payout schedule**. With an automatic schedule Stripe empties the balance first. An Australian Stripe account settles US dollar charges in Australian dollars, so Stripe transfers, reverses and pays out the converted amount. Each Stripe object keeps the order's own amount and currency as metadata. The customer's refund stays in the order's currency, so an exchange rate change between payment and refund falls on the platform.
 
-A provider normally gets this account by itself, through [payout setup in the Provider Portal](../../verification/commerce-provider-kafka.md#payout-accounts). An operator can also add an account by hand, after Commerce has started once on a new database:
+Commerce checks both transfer and bank payout capabilities and the manual schedule before each release. A provider normally gets its account through [payout setup in the Provider Portal](../../verification/commerce-provider-kafka.md#payout-accounts). Only an operator may replace a closed or restricted account after the review under [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474). An operator can link an account by hand after Commerce has started once on a new database:
 
 ```sql
 insert into commerce_hotel_account (provider_id, connected_account)

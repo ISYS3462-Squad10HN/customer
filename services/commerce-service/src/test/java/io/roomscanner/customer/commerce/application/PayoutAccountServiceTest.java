@@ -91,6 +91,7 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
     assertThatThrownBy(() -> accounts.setUp(provider, "KR", EMAIL))
         .isInstanceOf(PayoutAccountService.UnsupportedCountry.class);
 
+    verify(stripe).find(provider);
     verify(stripe, never()).create(any(), any(), any(), any());
     assertThat(rows("commerce_payout_setup")).isZero();
   }
@@ -233,8 +234,27 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
   void aFirstRequestReusesAnAccountThatOnlyStripeRemembers() {
     when(stripe.find(provider)).thenReturn(Optional.of("acct_1"));
 
-    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+    assertThat(accounts.setUp(provider, "KR", EMAIL).link()).isEqualTo(link);
+    assertThat(accounts.setUp(provider, "JP", EMAIL).link()).isEqualTo(link);
+    assertThat(rows("commerce_hotel_account")).isOne();
+    verify(stripe).find(provider);
+    verify(stripe, never()).canPay(any());
+    verify(stripe, never()).create(any(), any(), any(), any());
+  }
 
+  @Test
+  void aRecoveredRestrictedAccountStaysLinkedUntilAnOperatorReviewsIt() {
+    when(stripe.find(provider)).thenReturn(Optional.of("acct_1"));
+    when(stripe.state("acct_1")).thenReturn(State.RESTRICTED);
+
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(accounts.state(provider)).isEqualTo(State.RESTRICTED);
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(rows("commerce_hotel_account")).isOne();
+    verify(stripe).find(provider);
+    verify(stripe, never()).setupLink(any());
     verify(stripe, never()).create(any(), any(), any(), any());
   }
 

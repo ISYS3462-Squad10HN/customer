@@ -75,9 +75,9 @@ sequenceDiagram
 ```
 
 - CP owns the account, its fees and any loss on it. PP stores no Stripe ID and holds no Stripe key.
-- The account uses a manual payout schedule, because CP pays the bank only after check-out.
+- Before each transfer, CP checks that Stripe reports active transfers, active bank payouts and a manual schedule. An automatic schedule could empty the balance before check-out.
 - A provider has one main country: where the business that receives the money is legally based. It is not the country of a hotel. PP sends it, and CP checks only this country. One Japanese account can therefore receive the money for a provider's hotels in Japan and South Korea.
-- If CP cannot pay the main country, it creates no account, even when some hotels are in a supported country. Customers can still book, but the hotel's share is not released.
+- CP checks country eligibility only when creating an account. If a restored database lacks the mapping, CP first looks for the provider in Stripe's open and closed accounts. A closed or restricted match stays linked for operator review. If there is no match and CP cannot pay the main country, it creates no account. Customers can still book, but the hotel's share is not released.
 - The account's country cannot be changed later. CP ignores a different country in a later request. If the business really moves, people review it. Commerce cannot pause one provider's payouts yet, which is tracked in [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474).
 
 **Which countries can be paid.** Stripe allows separate charges and transfers only between certain countries, and the country of CP's own Stripe account decides which. CP reads this list from Stripe, so no code changes if CP moves to another account. We checked [Stripe's country specifications](https://docs.stripe.com/api/country_specs) in the sandbox on 29 December 2026:

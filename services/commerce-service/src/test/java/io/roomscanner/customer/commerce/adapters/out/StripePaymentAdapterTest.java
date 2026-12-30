@@ -668,17 +668,23 @@ class StripePaymentAdapterTest {
   private final UUID action = UUID.randomUUID();
 
   private void hotelCanReceive() {
-    reply(
-        "GET /v1/accounts/acct_hotel",
-        200,
-        """
-        {"id":"acct_hotel","object":"account","capabilities":{"transfers":"active"}}""");
+    hotelCapabilities("active", "active");
     reply(
         "GET /v1/balance_settings",
         200,
         """
         {"object":"balance_settings","payments":{"payouts":{"schedule":{"interval":"manual"}}}}""");
     reply("GET /v1/payment_intents/pi_ok", 200, paidIn("usd", 25950));
+  }
+
+  private void hotelCapabilities(String transfers, String payouts) {
+    reply(
+        "GET /v2/core/accounts/acct_hotel",
+        200,
+        """
+        {"id":"acct_hotel","object":"v2.core.account","configuration":{"recipient":{"capabilities":
+          {"stripe_balance":{"stripe_transfers":{"status":"%s"},"payouts":{"status":"%s"}}}}}}"""
+            .formatted(transfers, payouts));
   }
 
   private String paidIn(String settlementCurrency, long settledAmount) {
@@ -778,11 +784,14 @@ class StripePaymentAdapterTest {
     assertThat(adapter.settle(action, "RELEASE", "pi_no_hotel", "USD", 25950).status())
         .isEqualTo("NOT_SENT");
 
-    reply(
-        "GET /v1/accounts/acct_hotel",
-        200,
-        """
-        {"id":"acct_hotel","object":"account","capabilities":{"transfers":"pending"}}""");
+    hotelCapabilities("pending", "active");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+
+    reply("GET /v2/core/accounts/acct_hotel", 200, "{\"closed\":true}");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    reply("GET /v2/core/accounts/acct_hotel", 500, "{\"error\":{\"type\":\"api_error\"}}");
     assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
         .isEqualTo("NOT_SENT");
 
@@ -791,6 +800,21 @@ class StripePaymentAdapterTest {
     assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
         .isEqualTo("NOT_SENT");
     assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void activeTransfersAndManualSchedulingAreInsufficientUntilBankPayoutsAreActive() {
+    hotelCanReceive();
+    reply("POST /v1/transfers", 200, transfer("tr_1", action));
+    hotelCapabilities("active", "inactive");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+    assertThat(calls).noneMatch(call -> call.path().equals("/v1/transfers"));
+
+    hotelCapabilities("active", "active");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("SUCCESS");
+    assertThat(calls).filteredOn(call -> call.path().equals("/v1/transfers")).hasSize(1);
   }
 
   @Test

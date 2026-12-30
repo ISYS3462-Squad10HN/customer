@@ -30,7 +30,9 @@ A provider sets up its payouts in PP. PP asks Commerce for a setup link or the c
 | `rs.pp.cp.payout-account.request` | `rs.cp.pp.payout-account.reply` |
 
 - One provider has one Stripe account, and all its properties share it. Commerce saves it in `commerce_hotel_account`, where releases already look.
-- Before it creates an account, Commerce looks for the provider ID in Stripe's complete account list and reuses a unique match. It saves the attempt in `commerce_payout_setup` before it asks Stripe.
+- If the local mapping is missing, Commerce searches all pages of both the open and closed Stripe account lists. It restores a unique match before checking the country. Only a confirmed miss starts the country check and, if supported, a new attempt in `commerce_payout_setup`. An unreadable list stops setup.
+- A closed or restricted account stays linked. Status reports `RESTRICTED` and setup returns `ERR_PAYOUT_PROVIDER_UNAVAILABLE` without issuing a link or creating a replacement. Only an operator may change the mapping after the review under [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474). Keep the original account for past transfers and reversals.
+- Before each release, Commerce reads the destination's current capabilities and payout schedule. Both transfers and bank payouts must be active and the schedule must be manual. A failed read or a missing capability or schedule leaves the transfer unsent. A retry checks again.
 - If the answer is lost, the next request looks again and then repeats the same attempt. After 7 days Commerce creates nothing more. It logs `Payout account creation needs a manual check` with the provider ID, and every answer is `ERR_PAYOUT_PROVIDER_UNAVAILABLE`. A person then [resolves it](#resolve-an-unknown-creation).
 - Several Stripe accounts for one provider are never chosen between. Setup answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE` until a person adds the right one to `commerce_hotel_account`.
 - The provider ID is the public UUID that PP sends in search, because bookings store that one. An account under a prefixed key would never be paid, so any other ID is dropped without an answer.

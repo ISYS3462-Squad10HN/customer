@@ -41,7 +41,10 @@ public class PayoutAccountService {
   public Setup setUp(UUID providerId, String countryCode, String contactEmail) {
     var account =
         saved(providerId).orElseGet(() -> openAlone(providerId, countryCode, contactEmail));
-    return new Setup(accounts.state(account), accounts.setupLink(account));
+    var state = accounts.state(account);
+    if (state == State.RESTRICTED)
+      throw new IllegalStateException("A restricted payout account needs operator review");
+    return new Setup(state, accounts.setupLink(account));
   }
 
   private static IllegalStateException unknown() {
@@ -99,7 +102,6 @@ public class PayoutAccountService {
 
   /** Looks in Stripe first, because a restored database can miss an account that exists there. */
   private String open(UUID providerId, String countryCode, String contactEmail) {
-    if (!accounts.canPay(countryCode)) throw new UnsupportedCountry();
     var account =
         accounts.find(providerId).orElseGet(() -> create(providerId, countryCode, contactEmail));
     db.update(
@@ -112,6 +114,7 @@ public class PayoutAccountService {
 
   /** The attempt is saved first, so a lost reply continues it instead of starting a second one. */
   private String create(UUID providerId, String countryCode, String contactEmail) {
+    if (!accounts.canPay(countryCode)) throw new UnsupportedCountry();
     boolean isFirstTry =
         db.update(
                 "insert into commerce_payout_setup(provider_id,attempt) values(?,?) on conflict do nothing",

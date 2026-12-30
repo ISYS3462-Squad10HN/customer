@@ -110,16 +110,16 @@ public class StripeHotelAccounts implements HotelAccounts {
 
   @Override
   public Optional<String> find(UUID providerId) {
-    var query =
-        AccountListParams.builder()
-            .addAppliedConfiguration(AccountListParams.AppliedConfiguration.RECIPIENT)
-            .build();
     var matches = new ArrayList<String>();
     try {
-      for (var account : stripe.v2().core().accounts().list(query).autoPagingIterable())
-        if (account.getMetadata() != null
-            && providerId.toString().equals(account.getMetadata().get(PROVIDER)))
-          matches.add(account.getId());
+      // Stripe omits closed accounts by default. A closed match still owns this provider ID.
+      for (boolean closed : List.of(false, true)) {
+        var query = AccountListParams.builder().setClosed(closed).build();
+        for (var account : stripe.v2().core().accounts().list(query).autoPagingIterable())
+          if (account.getMetadata() != null
+              && providerId.toString().equals(account.getMetadata().get(PROVIDER)))
+            matches.add(account.getId());
+      }
     } catch (StripeException | RuntimeException unreadable) {
       throw new IllegalStateException("Stripe account list unavailable");
     }
@@ -173,12 +173,16 @@ public class StripeHotelAccounts implements HotelAccounts {
 
   @Override
   public State state(String account) {
+    return ask(() -> readState(stripe, account));
+  }
+
+  static State readState(StripeClient stripe, String account) throws StripeException {
     var query =
         AccountRetrieveParams.builder()
             .addInclude(AccountRetrieveParams.Include.CONFIGURATION__RECIPIENT)
             .addInclude(AccountRetrieveParams.Include.REQUIREMENTS)
             .build();
-    return state(ask(() -> stripe.v2().core().accounts().retrieve(account, query)));
+    return state(stripe.v2().core().accounts().retrieve(account, query));
   }
 
   private record Capability(String status, List<String> resolutions) {}
