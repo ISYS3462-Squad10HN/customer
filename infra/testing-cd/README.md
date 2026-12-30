@@ -1,5 +1,67 @@
 # Automatic RoomScanner testing delivery
 
+## Standalone provider on Testing
+
+The existing signed Discovery **Testing** image supplies two separate processes. The
+Discovery JVM uses only application classes and libraries. The provider JVM loads
+the synthetic catalogue and booking listeners on the private data network, with
+its own Kafka principal and no published port. Production and local demo builds
+do not compile the standalone provider. The source stays in `infra/testing-cd/provider`.
+
+### One-time setup after independent review and merge
+
+1. Use the reviewed main revision on the isolated Testing guest. Check the guest
+   identity and confirm no pending rollout. Keep the controller idle during setup.
+   Retain the previous root-owned adapter and private environment file for recovery.
+2. Add a unique, locally generated `FIXTURE_PROVIDER_KAFKA_PASSWORD` to the existing
+   protected stack environment file. Use at least 32 random alphanumeric characters.
+   Keep the same value across deployments and never put it in the bundle.
+3. Install the reviewed `infra/testing-cd/provider-fixture.sh` as a root-owned,
+   read-only file in the stack's data directory. With Kafka running, use the
+   existing Testing Compose project, its environment file and all four Compose files, including `compose.testing-ingress.yml`. Verify the separate nginx ingress before activation.
+   Run `docker compose ... run --rm --no-deps -e FIXTURE_PROVIDER_KAFKA_PASSWORD --entrypoint bash kafka-init /bootstrap/provider-fixture.sh`
+   with the fixture credential supplied in the private process environment.
+   The script adds missing topics and ACLs and sets only the fixture login.
+   Never use the production broker. Do not recreate the data services.
+4. Install the reviewed `scripts/deploy/testing/apply.py` at the existing root-owned
+   adapter path and resume the normal signed handoff. No VM-side image build or
+   manual application start is needed. If the previous adapter already accepted
+   the marked image, the next signed runtime update can activate it.
+
+The adapter binds both processes to the same verified image ID, adds only GET
+room routes via `ROOMSCANNER_TESTING_ROOMS=true` without replacing the active
+gateway profile's routes. It checks Tokyo Bay search and rooms through the web
+endpoint. It recreates a missing provider on partial updates and signed replays.
+Documentation-only pushes leave the running stack alone. A failed first activation
+removes the extra container and restores the previous Discovery and gateway
+settings. Later failures restore the previous provider image. A rollback does
+not rewind Kafka history. Booking state can only be rebuilt within topic retention.
+
+Booking replies default to off. Set `FIXTURE_BOOKINGS=true` in the protected
+Testing environment only for the separate booking rehearsal. The fixture login
+needs read and write access to its compacted closure topic before activation.
+Keep this topic across restarts. It preserves paid cancellations even when
+the original requests expire. Use a single provider instance.
+
+Event suggestions also default to off. Set `FIXTURE_EVENTS=true` in the same
+protected file together with Event's own Kafka exchange, after the setup script
+has created the two event topics.
+
+The same container carries a synthetic PMS with its own login. It is off by
+default and adds no second container. To add it, set a separate
+`FIXTURE_PMS_KAFKA_PASSWORD` in the protected file, pass it to the setup script
+with a second `-e FIXTURE_PMS_KAFKA_PASSWORD`, and set `DISCOVERY_CATALOGUE_PMS=true`.
+Set `FIXTURE_PMS_BOOKINGS=true` together with Commerce's own PMS link.
+
+Testers choose late, lost, repeated and refused replies by hotel, search phrase
+or event name. The [tester guide](provider/README.md) lists every case.
+
+Verify the booking listener reports ready when enabled and correlate synthetic requests with
+their replies. The fixture cannot enable customer login, payment credentials or
+the Commerce provider flag. Those require separate application acceptance.
+Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
+`testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
+
 ## Testing sign-in
 
 The normal gateway needs the Identity routes from #395. Identity itself also needs
@@ -19,10 +81,13 @@ profile are unchanged.
    do not exist. Create both databases owned by the existing `identity` role
    and revoke PUBLIC connect on both. As that role apply the reviewed
    `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`
-   to `identity`, then shard V1 through V6 in order to **each** new shard
+   and then `V2__phone_change.sql` to `identity`, then shard V1 through V6 in order to **each** new shard
    with psql error-stop and a transaction per database. Stop on a partial or
    existing layout and reconcile migration history with the Identity owner.
    Never reinitialize existing data or run the demo account helper on Testing.
+   Sign-in needs more connections than the earlier limit of 24. Install the reviewed
+   `compose.demo-memory.yml` and recreate `postgres` before Identity. The data
+   volume stays. Every service loses its database for a moment.
 3. In the protected project environment retain `IDENTITY_PASSWORD` and set
    `ROOMSCANNER_IDENTITY_SEALING_KEY` and `ROOMSCANNER_IDENTITY_ACCESS_KEY` to
    independent base64 values of 32 random bytes each. Preserve them on updates.
