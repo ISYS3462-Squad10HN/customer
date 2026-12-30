@@ -1117,6 +1117,7 @@ test.each([
   'CP-PROFILE-S01, U01: %s can read and edit the profile',
   async (_name, membership, label) => {
     let stored = {
+      customerId: 'a',
       email: 'synthetic@example.test',
       phone: { dialCode: '+1', number: '4165550123' },
       countryOfResidence: 'CA',
@@ -1147,3 +1148,101 @@ test.each([
     expect(passport().value).toBe('B1234567');
   },
 );
+
+/** Identity with two customers: the bearer token decides whose profile it reads or changes. */
+function twoCustomers() {
+  const person = (customerId: string, number: string) => ({
+    customerId,
+    email: customerId + '@example.test',
+    phone: { dialCode: '+1', number },
+    countryOfResidence: 'CA',
+    birthday: '1999-04-02',
+    passportNumber: null as string | null,
+    authMethod: 'LOCAL',
+  });
+  const stored: Record<string, ReturnType<typeof person>> = {
+    a: person('a', '4165550123'),
+    b: person('b', '4165550199'),
+  };
+  const expiredTokens = new Set<string>();
+  const patches: string[] = [];
+  let hold: Promise<void> | undefined;
+  send.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/memberships/me') return Response.json(standard);
+    // The tabs share one refresh cookie, and another tab has signed in as b.
+    if (path === '/api/auth/tokens/refresh')
+      return Response.json({
+        accessToken: 'synthetic-b',
+        tokenType: 'Bearer',
+        expiresInSeconds: 900,
+        customer: { customerId: 'b', role: 'CUSTOMER', email: null },
+      });
+    const token = new Headers(init?.headers)
+      .get('Authorization')!
+      .replace('Bearer synthetic-', '');
+    if (init?.method === 'PATCH') patches.push(token);
+    if (expiredTokens.has(token)) return new Response(null, { status: 401 });
+    if (init?.method === 'PATCH') {
+      stored[token] = {
+        ...stored[token]!,
+        ...JSON.parse(init.body as string),
+      };
+      await hold;
+    }
+    return Response.json(stored[token]);
+  });
+  return {
+    stored,
+    patches,
+    expire: (id: string) => expiredTokens.add(id),
+    holdSaves() {
+      let release!: () => void;
+      hold = new Promise((resolve) => (release = resolve));
+      return release;
+    },
+  };
+}
+async function editPassportAsA() {
+  history.replaceState(null, '', '/account/profile');
+  portalSession.signIn(customer('a'));
+  await act(async () => root.render(<PortalRoot />));
+  expect(host.textContent).toContain('a@example.test');
+  profileField('passportNumber').value = 'A-ONLY-1';
+}
+const profileField = (name: string) =>
+  host
+    .querySelector('.profile form')!
+    .querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+function expectUntouchedB() {
+  expect(host.textContent).toContain('b@example.test');
+  expect(host.textContent).not.toContain('a@example.test');
+  expect(host.textContent).not.toContain('Your changes are saved');
+  expect(profileField('phone.number').value).toBe('4165550199');
+  expect(profileField('passportNumber').value).toBe('');
+}
+
+test('CP-PROFILE-U01: an edit is never repeated for the customer who signed in from another tab', async () => {
+  const identity = twoCustomers();
+  await editPassportAsA();
+  identity.expire('a');
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  expect(identity.patches).toEqual(['a']);
+  expect(identity.stored.a!.passportNumber).toBeNull();
+  expect(identity.stored.b!.passportNumber).toBeNull();
+  expectUntouchedB();
+});
+
+test('CP-PROFILE-S01: a late answer to the former customer changes nothing on the next profile', async () => {
+  const identity = twoCustomers();
+  await editPassportAsA();
+  const release = identity.holdSaves();
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  await act(async () => portalSession.signIn(customer('b')));
+  expectUntouchedB();
+  await act(async () => release());
+  expect(identity.patches).toEqual(['a']);
+  expect(identity.stored.a!.passportNumber).toBe('A-ONLY-1');
+  expect(identity.stored.b!.passportNumber).toBeNull();
+  expectUntouchedB();
+});

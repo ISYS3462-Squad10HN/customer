@@ -8,6 +8,7 @@ import { ProfilePage } from './ProfilePage';
 import type { MembershipLabel } from './ProfilePage';
 
 const saved = {
+  customerId: 'c-1',
   email: 'synthetic@example.test',
   phone: { dialCode: '+1', number: '4165550123' },
   countryOfResidence: 'CA',
@@ -15,6 +16,7 @@ const saved = {
   passportNumber: 'B1234567',
   authMethod: 'LOCAL',
 };
+const owner = { customerId: 'c-1', isCurrent: () => true };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -51,7 +53,9 @@ async function open(
     return Response.json(stored);
   });
   await act(async () =>
-    root.render(<ProfilePage request={request} membership={membership} />),
+    root.render(
+      <ProfilePage request={request} owner={owner} membership={membership} />,
+    ),
   );
   return {
     refusals,
@@ -214,7 +218,7 @@ test('shows a loading state, then an error with a way to try again', async () =>
   await act(async () =>
     root.render(
       <StrictMode>
-        <ProfilePage request={request} membership="standard" />
+        <ProfilePage request={request} owner={owner} membership="standard" />
       </StrictMode>,
     ),
   );
@@ -237,7 +241,9 @@ test('shows a loading state, then an error with a way to try again', async () =>
 test('says that the page is unavailable while Identity has it switched off', async () => {
   const request = async () => new Response(null, { status: 404 });
   await act(async () =>
-    root.render(<ProfilePage request={request} membership="standard" />),
+    root.render(
+      <ProfilePage request={request} owner={owner} membership="standard" />,
+    ),
   );
   expect(text()).toContain('This page is currently unavailable.');
   expect(host.querySelector('a')?.getAttribute('href')).toBe('/account');

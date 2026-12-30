@@ -70,6 +70,8 @@ export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
   request?: ApiRequest;
   customerId?: string;
+  /** False once another session has replaced this one. */
+  isCurrent?: () => boolean;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
@@ -206,11 +208,13 @@ function MembershipPage() {
 
 function Profile() {
   const login = useContext(LoginContext);
-  if (!login?.request)
+  if (!login?.request || !login.customerId || !login.isCurrent)
     return <p role="status">Your profile is currently unavailable.</p>;
   return (
     <ProfilePage
+      key={login.sessionKey}
       request={login.request}
+      owner={{ customerId: login.customerId, isCurrent: login.isCurrent }}
       membership={
         login.membershipCheck ?? (login.premium ? 'premium' : 'standard')
       }

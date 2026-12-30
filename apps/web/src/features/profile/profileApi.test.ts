@@ -20,6 +20,12 @@ const profile = {
   authMethod: 'LOCAL',
 };
 const signal = new AbortController().signal;
+const owner = { customerId: saved.customerId, isCurrent: () => true };
+const someoneElse = {
+  ...saved,
+  customerId: '0193c1f0-0000-7000-8000-000000000002',
+  email: 'other@example.test',
+};
 
 function answers(...responses: (Response | Error)[]) {
   const request = vi.fn(async () => {
@@ -27,7 +33,7 @@ function answers(...responses: (Response | Error)[]) {
     if (!next || next instanceof Error) throw next ?? new Error('No answer');
     return next;
   });
-  return { request, api: createProfileApi(request) };
+  return { request, api: createProfileApi(request, owner) };
 }
 
 test('CP-PROFILE-S01: reads the customer’s own profile', async () => {
@@ -144,7 +150,7 @@ function expired(refreshed: 'refreshed' | 'unavailable') {
       return refreshed;
     },
   );
-  return { api: createProfileApi(request), sent };
+  return { api: createProfileApi(request, owner), sent };
 }
 
 test('a save after the access token expired is sent again with a new token', async () => {
@@ -167,4 +173,50 @@ test('a save is not repeated when no new token arrives', async () => {
     kind: 'unknown',
   });
   expect(sent).toEqual(['PATCH Bearer old', 'GET Bearer old']);
+});
+
+test.each([
+  ['another customer', someoneElse],
+  ['nobody', { ...saved, customerId: undefined }],
+])(
+  'CP-PROFILE-S01: a profile that names %s is never shown',
+  async (_name, body) => {
+    const { api } = answers(Response.json(body), Response.json(body));
+    expect(await api.read(signal)).toEqual({ kind: 'unavailable' });
+    expect(await api.save({ birthday: '1999-04-02' })).toEqual({
+      kind: 'unknown',
+    });
+  },
+);
+
+test('CP-PROFILE-U01: a refused save is not sent again when the renewed session reads another customer', async () => {
+  const { request, api } = answers(
+    new Response(null, { status: 401 }),
+    Response.json(someoneElse),
+    Response.json(saved),
+  );
+  expect(await api.save({ birthday: '1999-04-02' })).toEqual({
+    kind: 'unknown',
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('CP-PROFILE-U01: a refused save is not sent again after another session has replaced this one', async () => {
+  let current = true;
+  const read = Response.json(saved);
+  // The other tab's account arrives while the answer is being read.
+  vi.spyOn(read, 'json').mockImplementation(async () => {
+    current = false;
+    return saved;
+  });
+  const responses = [new Response(null, { status: 401 }), read];
+  const request = vi.fn(async () => responses.shift() ?? Response.json(saved));
+  const api = createProfileApi(request, {
+    ...owner,
+    isCurrent: () => current,
+  });
+  expect(await api.save({ birthday: '1999-04-02' })).toEqual({
+    kind: 'unknown',
+  });
+  expect(request).toHaveBeenCalledTimes(2);
 });

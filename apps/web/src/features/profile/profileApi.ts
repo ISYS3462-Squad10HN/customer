@@ -34,13 +34,22 @@ export type ProfileApi = {
   save: (patch: ProfilePatch) => Promise<SaveOutcome>;
 };
 
+/** The signed-in customer that a page was opened for. */
+export type ProfileOwner = {
+  customerId: string;
+  /** False once another session has replaced the one that opened the page. */
+  isCurrent: () => boolean;
+};
+
 const path = '/api/customers/me';
 
-function parse(body: Json): Profile | undefined {
+/** Undefined as well when the answer does not name this customer. */
+function parse(body: Json, customerId: string): Profile | undefined {
   const { email, phone, countryOfResidence, birthday, authMethod } = body;
   const passportNumber = body.passportNumber ?? null;
   const { dialCode, number } = (phone ?? {}) as Json;
-  return typeof email === 'string' &&
+  return body.customerId === customerId &&
+    typeof email === 'string' &&
     typeof dialCode === 'string' &&
     typeof number === 'string' &&
     typeof countryOfResidence === 'string' &&
@@ -59,15 +68,21 @@ function parse(body: Json): Profile | undefined {
 }
 
 /** The signed-in customer's own profile (CP-PROFILE-S01, U01). */
-export function createProfileApi(request: ApiRequest): ProfileApi {
+export function createProfileApi(
+  request: ApiRequest,
+  { customerId, isCurrent }: ProfileOwner,
+): ProfileApi {
+  const profileIn = async (response: Response) =>
+    response.status === 200
+      ? parse(await readJson(response), customerId)
+      : undefined;
   return {
     async read(signal) {
       try {
         const response = await request(path, { signal });
         // Identity has not enabled the profile here.
         if (response.status === 404) return { kind: 'disabled' };
-        const profile =
-          response.status === 200 ? parse(await readJson(response)) : undefined;
+        const profile = await profileIn(response);
         return profile ? { kind: 'profile', profile } : { kind: 'unavailable' };
       } catch {
         return { kind: 'unavailable' };
@@ -85,12 +100,15 @@ export function createProfileApi(request: ApiRequest): ProfileApi {
         let response = await send();
         if (response.status === 401) {
           // The shared client replaces an expired token for reads only. A refused edit changed
-          // nothing, so it is safe to send once more.
-          const read = await request(path, {});
-          if (read.status === 200) response = await send();
+          // nothing, so it is safe to send once more. Tabs share the refresh cookie, so the new
+          // token may belong to somebody else: the edit goes only to the customer who made it.
+          const own = await profileIn(await request(path, {}));
+          if (!own || !isCurrent()) return { kind: 'unknown' };
+          response = await send();
         }
         const body = await readJson(response);
-        const profile = response.status === 200 ? parse(body) : undefined;
+        const profile =
+          response.status === 200 ? parse(body, customerId) : undefined;
         if (profile) return { kind: 'profile', profile };
         if (response.status === 400) {
           return { kind: 'invalid', errors: fieldErrors(body.details) };

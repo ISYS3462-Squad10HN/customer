@@ -12,6 +12,7 @@ import { ProfileFields, focusFirstError } from '../registration/RegisterPage';
 import { readProfile } from '../registration/registrationRules';
 import '../registration/registration.css';
 import { createProfileApi } from './profileApi';
+import type { ProfileOwner } from './profileApi';
 import { createProfileFlow } from './profileFlow';
 import type { ProfileFlow, ProfileState } from './profileFlow';
 import './profile.css';
@@ -175,11 +176,16 @@ export function ProfileView({
 /** The signed-in customer's details (CP-PROFILE-S01, U01; #102). */
 export function ProfilePage({
   request,
+  owner,
   membership,
 }: {
   request: ApiRequest;
+  /** Give the page a new key when this changes. */
+  owner: ProfileOwner;
   membership: MembershipLabel;
 }) {
-  const [flow] = useState(() => createProfileFlow(createProfileApi(request)));
+  const [flow] = useState(() =>
+    createProfileFlow(createProfileApi(request, owner)),
+  );
   return <ProfileView flow={flow} membership={membership} />;
 }
