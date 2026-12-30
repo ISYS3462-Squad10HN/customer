@@ -12,8 +12,18 @@ const other = 'other';
  * show the same list as text. "Other" opens a text field, so a code outside the list, such as +247,
  * can still be entered.
  */
-export function DialCodeField({ errors }: { errors: FieldErrors }) {
+export function DialCodeField({
+  errors,
+  initial = '',
+}: {
+  errors: Pick<FieldErrors, 'phone.dialCode'>;
+  /** An earlier entry: an option's value, or a code typed by hand. */
+  initial?: string;
+}) {
   const id = useId();
+  const isTyped =
+    initial !== '' &&
+    !dialCountries.some(({ optionValue }) => optionValue === initial);
   // Countries can share a code, such as +1, so the flag follows the option and not the value.
   const [country, setCountry] = useState<string>();
   const [manual, setManual] = useState(false);
@@ -37,7 +47,7 @@ export function DialCodeField({ errors }: { errors: FieldErrors }) {
           // Only one of the two controls submits the code and receives focus on an error.
           name={manual ? undefined : 'phone.dialCode'}
           autoComplete="tel-country-code"
-          defaultValue=""
+          defaultValue={isTyped ? other : initial}
           required
           aria-invalid={listError ? true : undefined}
           aria-describedby={describedBy(id, undefined, listError)}
@@ -60,12 +70,20 @@ export function DialCodeField({ errors }: { errors: FieldErrors }) {
   return (
     <>
       {list}
-      {manual && <ManualDialCode error={error} />}
+      {manual && (
+        <ManualDialCode error={error} initial={isTyped ? initial : ''} />
+      )}
     </>
   );
 }
 
-function ManualDialCode({ error }: { error?: string }) {
+function ManualDialCode({
+  error,
+  initial,
+}: {
+  error?: string;
+  initial: string;
+}) {
   const id = useId();
   const hint = 'Start with +, for example +247.';
   return (
@@ -76,6 +94,7 @@ function ManualDialCode({ error }: { error?: string }) {
         name="phone.dialCode"
         type="tel"
         autoComplete="tel-country-code"
+        defaultValue={initial}
         required
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, hint, error)}
