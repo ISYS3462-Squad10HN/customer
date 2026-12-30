@@ -88,6 +88,25 @@ class ProviderKafkaConfigurationTest {
   }
 
   @Test
+  void theLocalRelayListenerLeavesTheQuoteAssignmentAlone() {
+    enabled()
+        .run(
+            context -> {
+              assertThat(rebalanceListener(context.getBean("providerQuoteReplies")))
+                  .isInstanceOf(ProviderQuoteAssignment.class);
+              // Shared, the relay's own assignment would clear it and every quote would fail.
+              assertThat(rebalanceListener(context.getBean("kafkaListenerContainerFactory")))
+                  .isNull();
+            });
+  }
+
+  private static Object rebalanceListener(Object factory) {
+    return ((ConcurrentKafkaListenerContainerFactory<?, ?>) factory)
+        .getContainerProperties()
+        .getConsumerRebalanceListener();
+  }
+
+  @Test
   void aStalledProviderDispatchDoesNotStarveLocalPaymentRecovery() {
     enabled()
         .run(
