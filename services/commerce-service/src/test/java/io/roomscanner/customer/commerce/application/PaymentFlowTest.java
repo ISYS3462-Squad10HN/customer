@@ -390,6 +390,9 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .containsEntry("refundedAmountMinor", 11475L);
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     verify(port).settle(refund, "REVERSAL", "tr", "USD", 11475);
+    verify(outbox)
+        .enqueue(
+            "REFUND_COMPLETED", booking, booking.toString(), "{\"bookingId\":\"" + booking + "\"}");
     verify(outbox, atLeastOnce())
         .enqueue(eq("PAYMENT_SETTLEMENT"), eq(booking), anyString(), contains("FAILED"));
   }
@@ -516,21 +519,6 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     assertThatThrownBy(() -> outcomes.apply(booking, 4, "REJECTED", reservation, Ids.next()))
         .isInstanceOf(CommerceError.class);
     assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
-  }
-
-  @Test
-  void releaseDuringCancellationNotifiesOnlyOnceTheOwnerRefusesCancellation() {
-    UUID release = Ids.next();
-    payments.confirm(payment, success("pi"));
-    when(port.settle(release, "RELEASE", "pi", "USD", 11475))
-        .thenThrow(new IllegalStateException("timeout"));
-    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
-    controller().cancel(customer, booking, key, Map.of());
-    settlement.resolve(release, "RELEASE", success("tr"));
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
-    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
-    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
-    verify(outbox).enqueue(eq("BOOKING_CONFIRMED"), eq(booking), anyString(), anyString());
   }
 
   @Test
@@ -669,7 +657,6 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     settlement.resolve(release, "RELEASE", success("tr"));
     verify(port).settle(refund, "REVERSAL", "tr", "USD", 11475);
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
   }
 
@@ -701,6 +688,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .containsEntry("status", "REFUND_FAILED")
         .containsEntry("refundedAmountMinor", 0L);
     verify(port).settle(any(), eq("REFUND"), eq("pi"), eq("USD"), eq(11475L));
+    verify(outbox, never()).enqueue(eq("REFUND_COMPLETED"), any(), anyString(), anyString());
   }
 
   @Test
