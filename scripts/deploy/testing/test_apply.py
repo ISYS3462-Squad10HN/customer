@@ -139,6 +139,11 @@ class DeploymentTest(unittest.TestCase):
             fixture = services[deploy.PROVIDER]
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
+            for unit in (deploy.PROVIDER, deploy.DISCOVERY):
+                self.assertEqual(services[unit]["environment"]["DISCOVERY_CATALOGUE_PMS"],
+                                 "${DISCOVERY_CATALOGUE_PMS:-false}")
+            self.assertNotIn("FIXTURE_PMS_KAFKA_PASSWORD", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["image"], services[deploy.DISCOVERY]["image"])
             self.assertEqual(fixture["networks"], ["data"])
             self.assertNotIn("fixtures", services[deploy.DISCOVERY]["entrypoint"][2])
@@ -475,6 +480,22 @@ class DeploymentTest(unittest.TestCase):
                 containers = self.running_ingress()
                 containers[service][part].update(change)
                 self.assert_runtime(containers, "ingress")
+
+    def test_gateway_may_also_reach_the_session_cache_and_nothing_else(self):
+        """The commerce routes check signed-out sessions in redis-identity."""
+        for extra, allowed in (("cache-identity", True), ("data", False), ("cache-commerce", False)):
+            with self.subTest(extra=extra):
+                config = self.ingress_config()
+                config["services"]["api-gateway"]["networks"][extra] = None
+                containers = self.running_ingress()
+                containers["api-gateway"]["NetworkSettings"]["Networks"][f"{deploy.PROJECT}_{extra}"] = {}
+                if allowed:
+                    deploy.guard_ingress(config, self.root.resolve())
+                    self.assert_runtime(containers)
+                    continue
+                with self.assertRaisesRegex(RuntimeError, "gateway"):
+                    deploy.guard_ingress(config, self.root.resolve())
+                self.assert_runtime(containers, "gateway")
 
     def test_running_gateway_must_be_private_even_with_updated_files(self):
         binding = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8080"}]}

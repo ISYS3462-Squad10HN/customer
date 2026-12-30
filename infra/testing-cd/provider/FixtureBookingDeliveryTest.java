@@ -155,6 +155,8 @@ class FixtureBookingDeliveryTest extends FixtureBookingScenario {
   }
 
   private List<Duration> delays(String exchange, String body) {
-    return bookings.sendAfter(bookings.answer(request(exchange, body)));
+    var request = request(exchange, body);
+    bookings.answer(request);
+    return bookings.sendAfter(request);
   }
 }
