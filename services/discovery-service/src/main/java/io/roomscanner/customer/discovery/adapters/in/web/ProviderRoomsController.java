@@ -48,10 +48,13 @@ class ProviderRoomsController {
       @RequestParam MultiValueMap<String, String> params) {
     Selection query;
     UUID id;
+    final UUID branch;
     try {
       if (params.keySet().stream()
               .anyMatch(
-                  key -> !FIELDS.contains(key) && (roomId != null || !key.equals("roomQuantity")))
+                  key ->
+                      !FIELDS.contains(key)
+                          && !key.equals(roomId == null ? "roomQuantity" : "branchId"))
           || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
       var city = params.getFirst("cityCode");
       if (city == null || (!MARKETS.contains(city) && SharedCatalogue.owner(city) == null))
@@ -64,6 +67,8 @@ class ProviderRoomsController {
       int count = raw == null ? 1 : Integer.parseInt(raw);
       if (count < 1) return invalid();
       id = roomId == null ? null : uuid(roomId);
+      var selected = params.getFirst("branchId");
+      branch = selected == null ? null : uuid(selected);
       query = new Selection(city, uuid(providerId), arrival, departure, count);
     } catch (IllegalArgumentException | DateTimeException ex) {
       return invalid();
@@ -80,6 +85,8 @@ class ProviderRoomsController {
       if (id != null)
         return lookup
             .detail(query, id)
+            // The owner is not told the branch. A reply without one is no proof of a match.
+            .filter(found -> branch == null || branch.equals(found.branchId()))
             .map(room -> ok(RoomView.from(room)))
             .orElseGet(ProviderRoomsController::missing);
       return lookup

@@ -10,10 +10,6 @@ profile are unchanged.
 
 ### First activation after review and merge
 
-From #97 on, step 2 needs every file in `services/identity-service/src/main/resources/db`:
-directory V1 through V3 and shard V1 through V7. Identity does not start without them.
-The avatar (#102) adds shard V8 in the same way.
-
 1. Coordinate a maintenance window with the Testing operator. Check the signed
    revision, wait for an idle controller and take the existing deployment lock.
    Save the installed Compose files and protected environment for rollback.
@@ -22,11 +18,15 @@ The avatar (#102) adds shard V8 in the same way.
    database has no application tables and that `identity_a` and `identity_b`
    do not exist. Create both databases owned by the existing `identity` role
    and revoke PUBLIC connect on both. As that role apply the reviewed
-   `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`
-   to `identity`, then shard V1 through V6 in order to **each** new shard
-   with psql error-stop and a transaction per database. Stop on a partial or
+   `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`,
+   then `V2__phone_change.sql` and `V3__migration_journal.sql` to `identity`, then shard V1 through V8
+   in order to **each** new shard with psql error-stop and a transaction per database. From #97 on,
+   Identity does not start without directory V3 and shard V8. Stop on a partial or
    existing layout and reconcile migration history with the Identity owner.
    Never reinitialize existing data or run the demo account helper on Testing.
+   Sign-in needs more connections than the earlier limit of 24. Install the reviewed
+   `compose.demo-memory.yml` and recreate `postgres` before Identity. The data
+   volume stays. Every service loses its database for a moment.
 3. In the protected project environment retain `IDENTITY_PASSWORD` and set
    `ROOMSCANNER_IDENTITY_SEALING_KEY` and `ROOMSCANNER_IDENTITY_ACCESS_KEY` to
    independent base64 values of 32 random bytes each. Preserve them on updates.
