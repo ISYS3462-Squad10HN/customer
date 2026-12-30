@@ -64,8 +64,9 @@ Do this before any new or emptied Reviews projection reads the topic, because th
    ```
 
 3. Start the new consumer from the beginning of the topic. If Commerce crashed during step 2, start again at step 1.
+4. When it starts, note the end offset of every partition. Treat every stay as unavailable for review until the consumer has stored everything up to those offsets. Finish within a day of step 1. The topic keeps every message for that long, so an older message that lands last cannot remove the newer one first.
 
-`ReviewEvidenceDispatcherTest` runs that file after a late, older message and checks that a new consumer ends with the current confirmed and cancelled states.
+`ReviewEvidenceDispatcherTest` runs that file after a late, older message and checks that a new consumer ends with the current confirmed and cancelled states. `PostgresReviewPersistenceTest` checks that the stored projection keeps those states when the older message arrives once more after them. The consumer itself, and step 4, are not built yet (#100).
 
 Commerce sends with `COMMERCE_REVIEW_EVIDENCE_ENABLED=true`, after `infra/data/kafka.sh` and the migration `V20__review_evidence.sql`. The first run also sends every earlier booking that a hotel answered. It is off by default, and production does not pass it yet.
 
