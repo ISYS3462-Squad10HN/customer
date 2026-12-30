@@ -27,6 +27,8 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 Runnable JAR, code for the issue, and acceptance evidence. The local port is 8083.
 
+`commerce.entitlements.enabled=true` answers the Event Service's Premium questions over Kafka. Topics, messages and the order for turning it on are in [Premium from Commerce](../event-service/CONTEXT.md#premium-from-commerce-90-105).
+
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
