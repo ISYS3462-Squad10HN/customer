@@ -117,7 +117,6 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
     assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
     verify(port, times(1)).settle(release, "RELEASE", "pi", "USD", 11475L);
     verify(port, never()).capture(any(), any(), any(), anyLong());
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
     assertThat(lastSettlementJson())
         .contains("\"paymentActionId\"")
         .contains(release.toString())
@@ -126,7 +125,7 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void aLaterVerifiedReleaseConfirmsOnceAndReplayChangesNothing() {
+  void aLaterVerifiedReleaseSettlesOnceAndReplayChangesNothing() {
     confirmedWithAnUnansweredRelease();
 
     settlement.resolve(release, "RELEASE", success("tr"));
@@ -148,9 +147,108 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
     settlement.resolve(release, "RELEASE", success("tr"));
 
     assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
     verify(port, times(1)).settle(release, "RELEASE", "pi", "USD", 11475L);
     assertThat(lastSettlementJson()).contains("FAILED");
+  }
+
+  /**
+   * The real outbox, because its unique key is what keeps a repeat from becoming a second notice.
+   */
+  private void useRealOutbox() {
+    var real = new CommerceOutbox(jdbc);
+    payments = new BookingPaymentService(jdbc, tx, port, real, clock);
+    settlement = new SettlementService(jdbc, tx, port, real, clock);
+    outcomes = new BookingOutcomeService(jdbc, tx, settlement, real);
+  }
+
+  private int confirmationNotices() {
+    return jdbc.queryForObject(
+        "select count(*) from commerce_outbox where kind='BOOKING_CONFIRMED' and aggregate_id=?",
+        Integer.class,
+        booking);
+  }
+
+  private void cancellationRequested() {
+    jdbc.update(
+        "update commerce_booking set before_cancel=status,status='CANCELLATION_REQUESTED' where id=?",
+        booking);
+  }
+
+  @Test
+  void aConfirmedStayIsAnnouncedOnceWithoutWaitingForTheHotelsRelease() {
+    useRealOutbox();
+    confirmedWithAnUnansweredRelease();
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+    assertThat(confirmationNotices()).isOne();
+
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    outcomes.apply(booking, 2, "CONFIRMED", reservation, release);
+    settlement.resolve(release, "RELEASE", success("tr"));
+
+    assertThat(payments.read(customer, payment)).containsEntry("status", "RELEASED");
+    assertThat(confirmationNotices()).isOne();
+  }
+
+  @Test
+  void aRefusedReleaseDoesNotHoldBackTheConfirmation() {
+    useRealOutbox();
+    payments.confirm(payment, success("pi"));
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475)).thenReturn(result("FAILED", null));
+
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+
+    assertThat(confirmationNotices()).isOne();
+  }
+
+  @Test
+  void aStayConfirmedDuringACancellationIsAnnouncedWhenTheHotelRefusesToCancel() {
+    useRealOutbox();
+    payments.confirm(payment, success("pi"));
+    cancellationRequested();
+    when(port.settle(release, "RELEASE", "pi", "USD", 11475))
+        .thenThrow(new IllegalStateException("timeout"));
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    assertThat(confirmationNotices()).isZero();
+
+    outcomes.apply(booking, 2, "CANCEL_REFUSED", reservation, null);
+    assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
+    assertThat(confirmationNotices()).isOne();
+
+    settlement.resolve(release, "RELEASE", success("tr"));
+    assertThat(confirmationNotices()).isOne();
+  }
+
+  @Test
+  void aLocallyRefusedCancellationAnnouncesTheStayBeforeTheRelease() {
+    useRealOutbox();
+    payments.confirm(payment, success("pi"));
+    cancellationRequested();
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    var command =
+        jdbc.queryForObject(
+            """
+            insert into commerce_outbox(kind,aggregate_id,dedup_key,payload)
+            values('BOOKING_CANCEL',?,'cancel','{}') returning id""",
+            Long.class,
+            booking);
+
+    outcomes.cancelRefused(booking, command);
+    outcomes.cancelRefused(booking, command);
+
+    assertThat(confirmationNotices()).isOne();
+  }
+
+  @Test
+  void aStayCancelledBeforeTheHotelDecidedIsNeverAnnouncedAsConfirmed() {
+    useRealOutbox();
+    payments.confirm(payment, success("pi"));
+    cancellationRequested();
+    outcomes.apply(booking, 1, "CONFIRMED", reservation, release);
+    UUID refund = Ids.next();
+    when(port.settle(refund, "REFUND", "pi", "USD", 11475)).thenReturn(success("re"));
+    outcomes.apply(booking, 2, "CANCELLED_BY_CUSTOMER", reservation, refund);
+
+    assertThat(confirmationNotices()).isZero();
   }
 
   @Test
@@ -168,7 +266,6 @@ class EscrowSettlementTest extends CommerceDatabaseTest {
           .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
     }
     assertThat(payments.read(customer, payment)).containsEntry("status", "CAPTURED");
-    verify(outbox, never()).enqueue(eq("BOOKING_CONFIRMED"), any(), anyString(), anyString());
   }
 
   private PaymentPort.Result result(String status, String reference) {
