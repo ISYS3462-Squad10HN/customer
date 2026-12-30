@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
@@ -16,7 +17,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -178,6 +182,56 @@ class IdentitySessionGatewayFilterFactoryTest {
   }
 
   @Test
+  void aBlockedFirstConnectionLeavesTheRequestThreadFreeAndFailsClosed() throws Exception {
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var exchange = bearer(token(claims()));
+    when(redis.countExistingKeys(anyCollection()))
+        .thenAnswer(
+            invocation -> {
+              started.countDown();
+              if (!release.await(8, TimeUnit.SECONDS)) throw new AssertionError("stalled caller");
+              return Mono.just(0L);
+            });
+    try {
+      var response =
+          factory
+              .verifiedBearer(false)
+              .filter(
+                  exchange,
+                  next -> {
+                    forwarded.set(next.getRequest());
+                    return Mono.empty();
+                  })
+              .toFuture();
+      assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+      response.get(4, TimeUnit.SECONDS);
+      assertRejected(exchange, HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE");
+      assertThat(forwarded.get()).isNull();
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void aSilentRevocationPublisherTimesOutAndTheNextRequestCanRecover() {
+    when(redis.countExistingKeys(anyCollection()))
+        .thenReturn(Mono.never())
+        .thenReturn(Mono.just(0L));
+    var exchange = bearer(token(claims()));
+    run(exchange);
+    assertRejected(exchange, HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE");
+    assertThat(forwarded.get()).isNull();
+    run(bearer(token(claims())));
+    assertThat(forwarded.get()).isNotNull();
+  }
+
+  @AfterEach
+  void closeLookups() {
+    factory.closeLookups();
+  }
+
+  @Test
   void refusesMalformedAuthorizationHeaders() {
     for (String value :
         List.of("Basic abc", "Bearer ", "Bearer a.b.c", "Bearer " + "x".repeat(20))) {
@@ -213,7 +267,7 @@ class IdentitySessionGatewayFilterFactoryTest {
               forwarded.set(next.getRequest());
               return Mono.empty();
             })
-        .block();
+        .block(Duration.ofSeconds(5));
   }
 
   private static void assertRejected(

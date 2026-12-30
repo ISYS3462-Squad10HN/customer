@@ -1,7 +1,9 @@
 package io.roomscanner.customer.gateway;
 
+import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +24,8 @@ import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Route filter {@code IdentitySession}: admits a request only with a valid Identity access token
@@ -41,6 +45,7 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
   private final IdentityAccessTokens tokens;
   private final ReactiveStringRedisTemplate revocations;
   private final Clock clock;
+  private final Scheduler redisLookups;
 
   @Autowired
   public IdentitySessionGatewayFilterFactory(
@@ -59,6 +64,12 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
             : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
     this.revocations = revocations;
     this.clock = clock;
+    this.redisLookups = Schedulers.newBoundedElastic(4, 16, "session-redis", 60, true);
+  }
+
+  @PreDestroy
+  void closeLookups() {
+    redisLookups.dispose();
   }
 
   @Override
@@ -127,8 +138,12 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
 
   /** Present when the store answered; empty when it could not be read. */
   private Mono<Optional<Boolean>> isRevoked(IdentityAccessTokens.Claims session) {
-    return revocations
-        .countExistingKeys(List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId())))
+    // Lettuce may wait for the initial connection during subscription. Keep both connection
+    // acquisition and subscription off the gateway event loop, and include queue time in the limit.
+    var keys = List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId()));
+    return Mono.defer(() -> revocations.countExistingKeys(keys))
+        .subscribeOn(redisLookups)
+        .timeout(Duration.ofSeconds(2))
         .map(found -> Optional.of(found > 0))
         .defaultIfEmpty(Optional.empty())
         .onErrorResume(
