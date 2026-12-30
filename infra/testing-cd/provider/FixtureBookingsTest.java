@@ -55,6 +55,16 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   }
 
   @Test
+  void premiumPaysTheFullPriceForARoomWithoutAnOffer() {
+    var bunk = room("JP-TYO", "Nami Hostel");
+    var tier = "\"PREMIUM\",\"membershipValidUntil\":\"2027-06-01T00:00:00Z\"";
+    var quote = ask("booking-quote", "{" + stay(bunk, tier) + "}");
+    assertThat(quote.path("amountMinor").asLong()).isEqualTo(bunk.price() * 100L * 2);
+    assertThat(quote.path("discountAmountMinor").asLong()).isZero();
+    assertThat(quote.get("appliedDiscountId").isNull()).isTrue();
+  }
+
+  @Test
   void anUnusableQuoteRequestIsRejectedWithAReason() {
     var valid = "{" + stay(BAY) + "}";
     var other = room("KR-SEL", "Haneul Suites");
@@ -364,6 +374,20 @@ class FixtureBookingsTest extends FixtureBookingScenario {
     ignored.headers().remove(header);
     assertThat(bookings.answer(ignored)).isNull();
 
+    assertStillIgnoredAfterARestart();
+  }
+
+  @Test
+  void aBookingForAnotherReplyTopicStaysUnknownAfterARestart() {
+    var quote = ask("booking-quote", "{" + stay(BAY) + "}");
+    var ignored = request("booking-create", create(BAY, quote, payment(quote)));
+    ignored.headers().remove("replyTo").add("replyTo", "rs.pp.cp.other.reply".getBytes(UTF_8));
+    assertThat(bookings.answer(ignored)).isNull();
+
+    assertStillIgnoredAfterARestart();
+  }
+
+  private void assertStillIgnoredAfterARestart() {
     restart(List.copyOf(history));
     assertThat(status().path("result").asString()).isEqualTo("UNKNOWN");
     later(LONG_AFTER);

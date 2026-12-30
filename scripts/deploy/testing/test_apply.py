@@ -138,6 +138,7 @@ class DeploymentTest(unittest.TestCase):
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["image"], services[deploy.DISCOVERY]["image"])
             self.assertEqual(fixture["networks"], ["data"])
             self.assertNotIn("fixtures", services[deploy.DISCOVERY]["entrypoint"][2])
