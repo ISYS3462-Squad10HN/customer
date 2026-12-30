@@ -6,6 +6,7 @@ import io
 import hashlib
 import json
 import os
+import signal
 import tarfile
 import subprocess
 import tempfile
@@ -292,6 +293,21 @@ class DeploymentTest(unittest.TestCase):
                 self.go()
         self.assertTrue(self.journal.exists())
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
+
+    def test_stop_during_a_rollback_lets_it_finish(self):
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, deploy.interrupted)
+
+        def use_images(images, _changed):
+            if images != self.previous:
+                raise RuntimeError("update unhealthy")
+            signal.raise_signal(signal.SIGTERM)
+
+        self.stack.use_images.side_effect = use_images
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
+            with self.assertRaisesRegex(RuntimeError, "update unhealthy"):
+                self.go()
+        self.assertFalse(self.journal.exists())
 
     def test_recovers_uncommitted_prior_attempt_before_next_deploy(self):
         deploy.atomic_json(self.journal, {"previous": self.previous, "changed": ["web"],
