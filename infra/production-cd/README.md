@@ -22,7 +22,7 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
 7. The new version must be healthy, registered with the other services (the web app must reach the gateway), running from the attested digest and passing the smoke test. If not, the server starts the previous digest again, checks it the same way and remembers the failed version.
 8. If that rollback cannot be verified, the server stops. The controller then deploys nothing to any server until a person clears it.
 
-The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and must not write data. Until sign-in works on Production, ADR-004 proposes a check without an account. After that, it has to use the service through its real route, signed in. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
+The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and must not write data. Until sign-in works on Production, ADR-004 allows a check without an account. After that, it has to use the service through its real route, signed in. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
 
 A release that needs a changed setting, Compose file or login on the server is never rolling-compatible, because only the image is replaced. [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) is an example: its images and settings have to change together, in a reviewed order, with a rollback for both. Do not give such a release the compatibility line, and do not approve it.
 
@@ -136,7 +136,7 @@ Run `systemctl disable --now roomscanner-production-poll.timer` and `systemctl s
 
 ## Look into a failure
 
-The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 proposes who that is.
+The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person.
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 

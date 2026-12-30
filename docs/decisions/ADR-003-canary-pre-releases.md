@@ -45,14 +45,14 @@ Look at this again when the stable rollout and its rollback have run on the targ
 
 | Scenario | Today | Required if canaries are approved |
 |---|---|---|
-| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. [ADR-004](ADR-004-automatic-production-delivery.md) proposes instead that stable releases keep building a new image. The team has not accepted that yet. |
+| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. [ADR-004](ADR-004-automatic-production-delivery.md) decides instead that stable releases keep building a new image. |
 | Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
 | Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
 | Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
 | Promotion with the digest Testing accepted | Not available. A stable release builds a new image. | The stable tag points to that digest, with its signed Testing acceptance recorded |
 | Promotion with a different digest from the same commit, or without signed Testing acceptance | Not checked. The release path does not read Testing acceptance. | Refused. The other digest is a new candidate for Testing |
 
-These negative cases must stay refused in any later change. [ADR-004](ADR-004-automatic-production-delivery.md) proposes that the two digest cases at the end apply only to promoting a canary, because a stable release builds a new image. The team has not accepted that yet. The refusal of images with test data applies to every production candidate, stable or canary.
+These negative cases must stay refused in any later change. [ADR-004](ADR-004-automatic-production-delivery.md) applies the two digest cases at the end only to promoting a canary, because a stable release builds a new image. The refusal of images with test data applies to every production candidate, stable or canary.
 
 - A pre-release run ID passed to the production verifier.
 - A stable-looking tag whose release has the pre-release flag. The verifier refuses it and [`test_prerelease_is_not_stable`](../../scripts/release/test-verify-bootstrap-set.py) covers that. The guest script does not read the flag. It relies on the approved commit, tag and attestation.
