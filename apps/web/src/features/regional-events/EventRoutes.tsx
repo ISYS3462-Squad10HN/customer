@@ -152,48 +152,63 @@ export function EventRoute({ request, path, admin, premium }: Props) {
     return () => controller.abort();
   }, [checking, id, request]);
 
-  const managementRead = listing ? list : detail;
-  if (manage && !create && managementRead.status !== 'ready') {
+  const management = useRef<HTMLElement>(null);
+  if (manage && !create) {
+    const title = listing ? 'Manage regional events' : 'Edit regional event';
+    const managementRead = listing ? list : detail;
+    function retryRead() {
+      // Retry unmounts immediately. Keep focus outside the changing content.
+      management.current?.focus();
+      again();
+    }
     return (
-      <section className="rs-stay rs-stay-content event-admin-feedback">
-        <h1>{listing ? 'Manage regional events' : 'Edit regional event'}</h1>
-        {managementRead.status === 'signed-out' ? (
-          <p role="alert">
-            Your session has ended. <a href={signInHref(path)}>Sign in</a> to
-            continue.
-          </p>
-        ) : managementRead.status === 'missing' ? (
-          <p role="alert">This event is no longer available.</p>
-        ) : (
+      <section ref={management} tabIndex={-1} aria-label={title}>
+        {managementRead.status !== 'ready' ? (
+          <div className="rs-stay rs-stay-content event-admin-feedback">
+            <h1>{title}</h1>
+            {managementRead.status === 'signed-out' ? (
+              <p role="alert">
+                Your session has ended. <a href={signInHref(path)}>Sign in</a>{' '}
+                to continue.
+              </p>
+            ) : managementRead.status === 'missing' ? (
+              <p role="alert">This event is no longer available.</p>
+            ) : (
+              <EventAdminList
+                state={{
+                  status:
+                    managementRead.status === 'locked'
+                      ? 'forbidden'
+                      : managementRead.status,
+                }}
+                retry={retryRead}
+              />
+            )}
+            {!listing && (
+              <a
+                className="rs-button"
+                href="/admin/events"
+                onClick={(e) => followPortalLink(e, '/admin/events')}
+              >
+                Manage regional events
+              </a>
+            )}
+          </div>
+        ) : Array.isArray(managementRead.value) ? (
           <EventAdminList
-            state={{
-              status:
-                managementRead.status === 'locked'
-                  ? 'forbidden'
-                  : managementRead.status,
-            }}
-            retry={again}
+            state={{ status: 'ready', items: managementRead.value }}
+            retry={retryRead}
           />
-        )}
-        {!listing && (
-          <a
-            className="rs-button"
-            href="/admin/events"
-            onClick={(e) => followPortalLink(e, '/admin/events')}
-          >
-            Manage regional events
-          </a>
+        ) : (
+          <Editor
+            request={request}
+            previous={managementRead.value.event}
+            reload={again}
+          />
         )}
       </section>
     );
   }
-  if (manage && listing && list.status === 'ready')
-    return (
-      <EventAdminList
-        state={{ status: 'ready', items: list.value }}
-        retry={again}
-      />
-    );
   if (listing)
     return (
       <EventListView
@@ -204,10 +219,6 @@ export function EventRoute({ request, path, admin, premium }: Props) {
       />
     );
   if (create) return <Editor request={request} />;
-  if (manage && detail.status === 'ready')
-    return (
-      <Editor request={request} previous={detail.value.event} reload={again} />
-    );
   const write = writes.get(eventKey(id)) ?? 'idle';
   return (
     <EventDetailView

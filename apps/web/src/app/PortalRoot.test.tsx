@@ -1187,6 +1187,46 @@ test.each([403, 404, 503])(
   },
 );
 
+test.each([
+  ['/admin/events', 'Manage regional events'],
+  ['/admin/events/' + eventId + '/edit', 'Edit regional event'],
+])(
+  'keyboard retry keeps focus through another 503 and recovery on %s',
+  async (path, title) => {
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await openEvents(path, true);
+    const main = host.querySelector('main')!;
+    let finish!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    async function activateRetry() {
+      const button = main.querySelector('button')!;
+      expect(button.textContent).toBe('Retry');
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      // jsdom does not synthesize the native click from Enter.
+      await act(async () => button.click());
+    }
+
+    await activateRetry();
+    expect(main.textContent).toContain('Loading events');
+    const target = document.activeElement!;
+    expect(main.contains(target)).toBe(true);
+    expect(target.getAttribute('aria-label')).toBe(title);
+    await act(async () => finish(new Response(null, { status: 503 })));
+    expect(main.textContent).toContain('Could not load');
+    expect(document.activeElement).toBe(target);
+    await activateRetry();
+    expect(main.querySelector('h1')?.textContent).toBe(title);
+    expect(main.querySelector('form, ul')).not.toBeNull();
+    expect(document.activeElement).toBe(target);
+  },
+);
+
 async function draftEvent() {
   await openEvents('/admin/events/new', true);
   const form = host.querySelector<HTMLFormElement>('main form')!;
