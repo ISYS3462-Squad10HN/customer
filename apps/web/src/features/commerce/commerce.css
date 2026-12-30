@@ -207,6 +207,7 @@ body:has(.commerce-demo) {
   border-top: 1px solid var(--rs-line);
 }
 .purchase-page .rs-button[aria-disabled='true'] {
+  opacity: 1;
   background: #e6ede9;
   border-color: var(--rs-line);
   color: #435d57;
@@ -257,5 +258,59 @@ body:has(.commerce-demo) {
   }
   .stay-overview img {
     max-height: 13rem;
+  }
+}
+.partner-quote {
+  grid-template-columns: minmax(18rem, 5fr) minmax(0, 8fr);
+}
+.partner-group {
+  display: grid;
+  gap: var(--rs-space-4);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.partner-group legend {
+  padding: 0;
+  margin-block-end: var(--rs-space-3);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.purchase-page .registration__error {
+  color: var(--rs-color-error);
+}
+.partner-group label,
+.partner-cancel label {
+  font-weight: 600;
+}
+.partner-status,
+.partner-notice,
+.partner-cancel {
+  display: grid;
+  gap: var(--rs-space-3);
+  min-inline-size: 0;
+}
+.partner-cancel {
+  border-block-start: 1px solid var(--rs-line);
+  padding-block-start: var(--rs-space-4);
+}
+.partner-cancel h3 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.partner-cancel textarea {
+  resize: vertical;
+}
+.partner-link {
+  display: inline-flex;
+  align-items: center;
+  inline-size: fit-content;
+  min-block-size: 44px;
+  text-underline-offset: 3px;
+}
+@media (max-width: 48rem) {
+  .partner-quote {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
