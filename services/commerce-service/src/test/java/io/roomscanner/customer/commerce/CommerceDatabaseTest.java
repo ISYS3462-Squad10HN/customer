@@ -64,7 +64,7 @@ public abstract class CommerceDatabaseTest {
       var pg = EmbeddedPostgres.builder().setServerConfig("listen_addresses", "127.0.0.1").start();
       migrate(pg.getPostgresDatabase(), BEFORE_PROVIDER_EXCHANGE);
       migrate(pg.getPostgresDatabase(), PROVIDER_EXCHANGE, "V15__pms_orders.sql");
-      migrate(pg.getPostgresDatabase(), "V16__refund_follow_up.sql");
+      migrate(pg.getPostgresDatabase(), "V16__refund_follow_up.sql", "V18__escrow.sql");
       migrate(pg.getPostgresDatabase(), "V20__review_evidence.sql");
       return pg;
     } catch (IOException e) {
