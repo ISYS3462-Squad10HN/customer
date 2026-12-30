@@ -93,7 +93,9 @@ class FixtureBookingLinkTest {
 
   private void start() {
     var next = consumers.iterator();
-    link = new FixtureBookingLink(next::next, producer, clock, Duration.ofMillis(10));
+    link =
+        new FixtureBookingLink(
+            FixtureBookings::new, next::next, producer, clock, Duration.ofMillis(10));
     link.start();
   }
 
@@ -290,6 +292,28 @@ class FixtureBookingLinkTest {
     consumer.addRecord(statusRequest(0, "another"));
     await(() -> !decisions().isEmpty());
     assertThat(decisions()).containsExactly("CANCELLED_BY_CUSTOMER");
+  }
+
+  @Test
+  void aLateReplyWaitsWithoutHoldingUpOtherRequests() throws Exception {
+    var customer = new FixtureBookingScenario();
+    var consumer = consumer(0);
+    consumers.add(consumer);
+    var manual = new ManualClock(FixtureBookingScenario.START);
+    clock = manual;
+    start();
+    var quotes = new TopicPartition("rs.cp.pp.booking-quote.request", 0);
+    await(() -> consumer.assignment().contains(quotes) && consumer.position(quotes) == 0);
+    var late = FixtureBookingScenario.room("JP-TYO", "Kiri Guesthouse");
+    consumer.addRecord(customer.request("booking-quote", "{" + customer.stay(late) + "}"));
+    await(() -> consumer.position(quotes) == 1);
+    consumer.addRecord(statusRequest(0, "another"));
+    await(() -> answered().contains("another"));
+    assertThat(answered()).containsExactly("another");
+
+    manual.now = FixtureBookingScenario.START.plusSeconds(11);
+    await(() -> answered().size() == 2);
+    assertThat(answered()).containsExactly("another", customer.order);
   }
 
   @Test
