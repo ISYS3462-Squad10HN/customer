@@ -19,7 +19,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
@@ -172,17 +171,14 @@ class AvatarServiceTest {
   }
 
   @Test
-  void onlyTwoUploadsAreHeldInMemoryAtOnce() throws Exception {
+  void onlyOneUploadIsHeldInMemoryAtOnce() throws Exception {
     var running = new AtomicInteger();
     var most = new AtomicInteger();
-    var bothRunning = new CountDownLatch(2);
     avatars =
         service(
             upload -> {
               most.accumulateAndGet(running.incrementAndGet(), Math::max);
-              bothRunning.countDown();
               try {
-                bothRunning.await();
                 Thread.sleep(20);
               } catch (InterruptedException ex) {
                 throw new IllegalStateException(ex);
@@ -200,7 +196,7 @@ class AvatarServiceTest {
         answer.get();
       }
     }
-    assertThat(most).hasValue(2);
+    assertThat(most).hasValue(1);
   }
 
   @Test

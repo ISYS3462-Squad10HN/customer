@@ -4,7 +4,7 @@ import { avatarMaxBytes, avatarTypes } from './profileApi';
 import type { ProfileApi, UploadOutcome } from './profileApi';
 
 const tooLarge = 'This picture is larger than 5 MB. Choose a smaller one.';
-const unreadable = 'This file can’t be used. Choose a JPEG or PNG picture.';
+const unreadable = 'This file can’t be used. Choose another JPEG or PNG picture.';
 
 function problemOf(outcome: Exclude<UploadOutcome, { kind: 'uploaded' }>) {
   switch (outcome.kind) {

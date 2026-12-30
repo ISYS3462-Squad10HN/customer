@@ -32,6 +32,9 @@ public final class WebpAvatarConverter implements AvatarConverter {
   /** A 48-megapixel phone photo passes. */
   static final long MAX_PIXELS = 50_000_000;
 
+  /** The limit for a JPEG that the decoder has to keep in memory: up to 6 bytes for each pixel. */
+  static final long MAX_PIXELS_IN_MEMORY = 12_000_000;
+
   private static final int SIZE = AvatarPorts.SIZE;
 
   @Override
@@ -40,14 +43,15 @@ public final class WebpAvatarConverter implements AvatarConverter {
     if (format == null) {
       throw refused(null);
     }
+    var header = format.equals("jpeg") ? JpegHeader.of(upload) : new JpegHeader(1, true);
     BufferedImage square;
     try {
-      square = middleSquare(format, upload);
+      square = middleSquare(format, upload, header.inOnePass() ? MAX_PIXELS : MAX_PIXELS_IN_MEMORY);
     } catch (IOException | RuntimeException ex) {
       // The JDK readers answer broken files with many kinds of exceptions.
       throw ex instanceof AvatarRefused refused ? refused : refused(ex);
     }
-    return webp(upright(shrink(square), format.equals("jpeg") ? Exif.orientation(upload) : 1));
+    return webp(upright(shrink(square), header.orientation()));
   }
 
   /** The file's own first bytes, because a name or a header can say anything. */
@@ -64,13 +68,14 @@ public final class WebpAvatarConverter implements AvatarConverter {
     return png ? "png" : null;
   }
 
-  private static BufferedImage middleSquare(String format, byte[] upload) throws IOException {
+  private static BufferedImage middleSquare(String format, byte[] upload, long maxPixels)
+      throws IOException {
     ImageReader reader = ImageIO.getImageReadersByFormatName(format).next();
     try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(upload))) {
       reader.setInput(input, true, true);
       int width = reader.getWidth(0);
       int height = reader.getHeight(0);
-      if ((long) width * height > MAX_PIXELS) {
+      if ((long) width * height > maxPixels) {
         throw refused(null);
       }
       int side = Math.min(width, height);

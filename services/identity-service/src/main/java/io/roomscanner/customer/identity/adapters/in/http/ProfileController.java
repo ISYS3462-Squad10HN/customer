@@ -220,7 +220,7 @@ public final class ProfileController {
               HttpStatus.BAD_REQUEST,
               "VALIDATION_FAILED",
               "Some fields are invalid",
-              List.of(new FieldIssue("avatar", "Choose a JPEG or PNG image")));
+              List.of(new FieldIssue("avatar", "Choose another JPEG or PNG image")));
     };
   }
 

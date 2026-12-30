@@ -16,8 +16,11 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
 import javax.imageio.stream.MemoryCacheImageInputStream;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 import org.junit.jupiter.api.Test;
 
 /** Real pictures through the real encoder, read back as a browser would. */
@@ -78,8 +81,47 @@ class WebpAvatarConverterTest {
       Arrays.fill(broken, cut, 36, (byte) 0xFF);
       assertThat(converter.convert(broken)).isNotEmpty();
     }
-    assertThat(Exif.orientation(new byte[] {(byte) 0xFF, (byte) 0xD8})).isEqualTo(1);
-    assertThat(Exif.orientation(withOrientation(photo, 9, true))).isEqualTo(1);
+    assertThat(JpegHeader.of(new byte[] {(byte) 0xFF, (byte) 0xD8}))
+        .isEqualTo(new JpegHeader(1, false));
+    assertThat(JpegHeader.of(withOrientation(photo, 9, true))).isEqualTo(new JpegHeader(1, true));
+  }
+
+  /** The decoder keeps all of such a JPEG in memory, and Identity has little of it. */
+  @Test
+  void aJpegThatIsNotDecodedLineByLineHasASmallerLimit() throws Exception {
+    byte[] small = progressive(corners(900, 700));
+    assertThat(JpegHeader.of(small).inOnePass()).isFalse();
+    assertCorners(read(converter.convert(small)), TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT);
+
+    var large = new BufferedImage(4001, 3000, BufferedImage.TYPE_BYTE_GRAY);
+    assertThat(converter.convert(file(large, "jpeg"))).isNotEmpty();
+    byte[] refused = progressive(large);
+    assertThatThrownBy(() -> converter.convert(refused)).isInstanceOf(AvatarRefused.class);
+
+    // An ordinary JPEG whose colours come one after the other needs the memory too.
+    byte[] colours = file(corners(300, 300), "jpeg");
+    assertThat(JpegHeader.of(colours).inOnePass()).isTrue();
+    for (int i = 0; i < colours.length - 4; i++) {
+      if (colours[i] == (byte) 0xFF && colours[i + 1] == (byte) 0xDA) {
+        colours[i + 4] = 1;
+        break;
+      }
+    }
+    assertThat(JpegHeader.of(colours).inOnePass()).isFalse();
+  }
+
+  private static byte[] progressive(BufferedImage image) throws IOException {
+    var writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+    var param = writer.getDefaultWriteParam();
+    param.setProgressiveMode(ImageWriteParam.MODE_DEFAULT);
+    var bytes = new ByteArrayOutputStream();
+    try (var output = new MemoryCacheImageOutputStream(bytes)) {
+      writer.setOutput(output);
+      writer.write(null, new IIOImage(image, null, null), param);
+    } finally {
+      writer.dispose();
+    }
+    return bytes.toByteArray();
   }
 
   @Test

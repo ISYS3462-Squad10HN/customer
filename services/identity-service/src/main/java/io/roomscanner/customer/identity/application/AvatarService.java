@@ -34,8 +34,9 @@ public final class AvatarService implements Avatars {
   private static final String PURPOSE = "avatar";
   private static final String PATH = "/api/customers/avatars/";
   private static final int TOKEN_MAX = 512;
-  // An upload and its pixels take memory, so only a few customers at once upload one.
-  private static final int UPLOADS = 2;
+  // An upload and its pixels take memory, so they are read and converted one after the other. Nginx
+  // sends an upload on once it has all of it, so a slow connection does not hold the turn.
+  private static final int UPLOADS = 1;
   private static final Duration UPLOAD_WAIT = Duration.ofSeconds(5);
 
   private final AccountLocator directory;
