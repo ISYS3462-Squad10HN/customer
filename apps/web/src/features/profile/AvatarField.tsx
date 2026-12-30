@@ -107,7 +107,7 @@ export function AvatarField({
               : 'Add a picture'}
         </label>
         <p className="registration__hint" id={id + '-hint'}>
-          JPEG or PNG, up to 5 MB. The middle of the picture is shown.
+          JPEG or PNG, up to 5 MB.
         </p>
         <div role="status">
           {state.uploading ? (
