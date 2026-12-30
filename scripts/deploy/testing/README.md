@@ -64,6 +64,15 @@ Install the matching guest `apply.py` and `testing_transport.py` together. Insta
 
 The guest checks target identity, visibility, exact base revision, bundle signature and image provenance, then applies changed app units in place with no dependencies, build, pulls, pruning or deletion. Existing volumes remain intact. Last-known-good IDs are tagged locally to remain addressable. A failed update restores the original image IDs, and a failed rollback leaves a recovery journal rather than declaring success. On interrupted execution the next valid invocation reconciles the journal before starting a replacement. Image rollback is not data rollback: do not sign an automatic release with backwards-incompatible schema/data/config changes until a separate migration and backup/restore procedure is tested. Never run an unrelated Compose command that omits the release overlay while testing CI deployments; it can recreate containers on the pre-CD refs and trigger fail-closed drift detection.
 
+## Time limits
+
+An update that replaces all nine services takes about 15 minutes on the 2 GB guest. The handoff allows 15 minutes for the upload, which changes nothing on VM6 if it is late. It then allows 25 minutes for the update. After that it asks `apply.py` to roll back and allows 12 more. A rollback that has already started ignores that request and finishes. Each step outside waits longer than these three together. After a change to these limits, install the matching files together, with both timers stopped and no update running:
+
+- On VM6: `apply.py`, `testing_transport.py`, `testing_ingress.py` and `roomscanner-testing-ingress@.service`.
+- On the controller: `testing_transport.py`, `testing_poll.py` and `roomscanner-testing-poll.service`.
+
+Run `systemctl daemon-reload` on both. If an upload or an update passes its limit, the journal of the ingress service on VM6 says so.
+
 ## Replay a failed update
 
 Use this when the poller reports a refused update for a commit whose bundle is already in the inbox. While the original signed bundle is in the inbox, only that bundle can finish the update. The poller cannot do it: a pending journal blocks its checkpoint read, and a CI re-run changes the manifest, which the guest refuses to swap in. A VM6 administrator approves and runs the replay.
