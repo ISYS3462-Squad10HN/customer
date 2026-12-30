@@ -10,10 +10,10 @@ services:
     depends_on:
       - web
     environment:
-      NGINX_ENVSUBST_FILTER: '^ROOMSCANNER_(SERVER_NAME|TUNNEL_NETWORK)$'
+      NGINX_ENVSUBST_FILTER: '^ROOMSCANNER_(SERVER_NAME|TUNNEL_ADDRESS)$'
       ROOMSCANNER_SERVER_NAME: ${ROOMSCANNER_SERVER_NAME:-localhost}
       # Empty: this container only, so nobody else is believed about a visitor's address.
-      ROOMSCANNER_TUNNEL_NETWORK: ${ROOMSCANNER_TUNNEL_NETWORK:-127.0.0.1}
+      ROOMSCANNER_TUNNEL_ADDRESS: ${ROOMSCANNER_TUNNEL_ADDRESS:-127.0.0.1}
     ports:
       - "${ROOMSCANNER_HTTPS_BIND_IP:-127.0.0.1}:${ROOMSCANNER_HTTPS_PORT:-3443}:8443"
     volumes:

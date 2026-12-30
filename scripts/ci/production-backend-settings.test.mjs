@@ -95,9 +95,9 @@ test('the gateway and the ingress learn which proxies to believe', () => {
 
   const nginx = settings => environment('nginx', { ROOMSCANNER_TLS_DIR: '/tls', ...settings }, ['ingress']);
   // The container itself: nobody else is believed until the tunnel network is named.
-  assertIncludes(nginx({}), { ROOMSCANNER_TUNNEL_NETWORK: '127.0.0.1' });
-  assertIncludes(nginx({ ROOMSCANNER_TUNNEL_NETWORK: '198.51.100.0/24' }), {
-    NGINX_ENVSUBST_FILTER: '^ROOMSCANNER_(SERVER_NAME|TUNNEL_NETWORK)$$', // Compose prints $ as $$.
-    ROOMSCANNER_TUNNEL_NETWORK: '198.51.100.0/24',
+  assertIncludes(nginx({}), { ROOMSCANNER_TUNNEL_ADDRESS: '127.0.0.1' });
+  assertIncludes(nginx({ ROOMSCANNER_TUNNEL_ADDRESS: '198.51.100.7' }), {
+    NGINX_ENVSUBST_FILTER: '^ROOMSCANNER_(SERVER_NAME|TUNNEL_ADDRESS)$$', // Compose prints $ as $$.
+    ROOMSCANNER_TUNNEL_ADDRESS: '198.51.100.7',
   });
 });
