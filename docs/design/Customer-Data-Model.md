@@ -331,7 +331,7 @@ erDiagram
   }
 ```
 
-`ENTITLEMENT` is a local copy built from Commerce membership events, so the Premium check does not need a call to Commerce.
+`ENTITLEMENT` is the M1 design: a local copy built from Commerce membership events. In M2, Event keeps no copy, because a copy cannot prove that it is current. It asks Commerce over Kafka for each check ([Premium from Commerce](../../services/event-service/CONTEXT.md#premium-from-commerce-90-105)).
 
 The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the event's market, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
 
