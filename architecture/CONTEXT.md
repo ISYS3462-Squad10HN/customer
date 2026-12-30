@@ -37,7 +37,7 @@ The agreed design is in [PR #42](https://github.com/ISYS3462-Squad10HN/customer/
 
 - Gateway rate limits for signed-in customers and for anonymous requests outside `/auth`: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19). The `/auth` limit and the revocation check are in the [gateway](../infra/api-gateway/CONTEXT.md).
 - Identity's separate route Redis for email-to-shard lookups: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
-- MinIO avatar storage with short-lived signed links: [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21).
+- MinIO avatar storage: [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21). Until the team decides, Identity stores the converted pictures [in the account shards](../services/identity-service/README.md#avatar-cp-profile-m01).
 
 ## Process
 

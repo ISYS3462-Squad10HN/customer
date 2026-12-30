@@ -12,6 +12,7 @@ profile are unchanged.
 
 From #97 on, step 2 needs every file in `services/identity-service/src/main/resources/db`:
 directory V1 through V3 and shard V1 through V7. Identity does not start without them.
+The avatar (#102) adds shard V8 in the same way.
 
 1. Coordinate a maintenance window with the Testing operator. Check the signed
    revision, wait for an idle controller and take the existing deployment lock.
@@ -79,7 +80,8 @@ This only limits the damage. The version before #97 has no such check, and a
 database that does not answer at the start is not checked.
 
 The account moves of #97 need directory V3 and shard V7 on both shards. The
-version before #97 works with these files.
+avatar of #102 needs shard V8 on both shards. The versions before them work with
+these files.
 
 ## Testing payments and partner links
 

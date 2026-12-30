@@ -2,6 +2,9 @@ package io.roomscanner.customer.identity.adapters.in.http;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import io.roomscanner.customer.identity.adapters.in.http.RegistrationController.ApiError;
+import io.roomscanner.customer.identity.application.AvatarPorts;
+import io.roomscanner.customer.identity.application.AvatarPorts.Avatars;
+import io.roomscanner.customer.identity.application.AvatarRefused;
 import io.roomscanner.customer.identity.application.ProfileFailure;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profiles;
@@ -11,6 +14,8 @@ import io.roomscanner.customer.identity.domain.FieldIssue;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -28,6 +33,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -47,10 +53,12 @@ public final class ProfileController {
 
   private final CustomerAuthenticator sessions;
   private final Profiles profiles;
+  private final Avatars avatars;
 
-  public ProfileController(CustomerAuthenticator sessions, Profiles profiles) {
+  public ProfileController(CustomerAuthenticator sessions, Profiles profiles, Avatars avatars) {
     this.sessions = sessions;
     this.profiles = profiles;
+    this.avatars = avatars;
   }
 
   @GetMapping
@@ -67,11 +75,26 @@ public final class ProfileController {
     return result(profiles.edit(customerId, edit(patch.fields())));
   }
 
+  /** The file's own bytes say what it is, so the content type is not trusted or required. */
+  @PutMapping("/avatar")
+  public ResponseEntity<AvatarResult> upload(
+      @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+      HttpServletRequest request)
+      throws IOException {
+    // Nothing of the upload is read before the session is known.
+    var saved = avatars.save(customer(authorization), request.getInputStream());
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(
+            new AvatarResult(
+                saved.url(), AvatarPorts.SIZE, AvatarPorts.SIZE, "image/webp", saved.bytes()));
+  }
+
   private UUID customer(String authorization) {
     return sessions.authenticate(SessionController.bearerToken(authorization));
   }
 
-  private static ResponseEntity<ProfileResult> result(Profile profile) {
+  private ResponseEntity<ProfileResult> result(Profile profile) {
     var details = profile.details();
     var phone = details.phone();
     return ResponseEntity.ok()
@@ -84,7 +107,8 @@ public final class ProfileController {
                 details.countryOfResidence(),
                 details.birthday().toString(),
                 details.passportNumber(),
-                profile.authMethod()));
+                profile.authMethod(),
+                avatars.link(profile.customerId()).orElse(null)));
   }
 
   /**
@@ -182,6 +206,24 @@ public final class ProfileController {
     };
   }
 
+  @ExceptionHandler(AvatarRefused.class)
+  ResponseEntity<ApiError> refused(AvatarRefused ex) {
+    return switch (ex.kind()) {
+      case TOO_LARGE ->
+          RegistrationController.error(
+              HttpStatus.CONTENT_TOO_LARGE,
+              "PAYLOAD_TOO_LARGE",
+              "Images must be 5 MB or smaller",
+              null);
+      case UNREADABLE ->
+          RegistrationController.error(
+              HttpStatus.BAD_REQUEST,
+              "VALIDATION_FAILED",
+              "Some fields are invalid",
+              List.of(new FieldIssue("avatar", "Choose a JPEG or PNG image")));
+    };
+  }
+
   private static ResponseEntity<ApiError> unavailable(RuntimeException ex) {
     ResponseEntity<ApiError> answer =
         RegistrationController.error(
@@ -204,7 +246,7 @@ public final class ProfileController {
 
   /**
    * The body as it was sent. At DEBUG and TRACE, Spring logs the argument and the answer of a
-   * request with {@code toString}, so none of these three records shows its values there.
+   * request with {@code toString}, so none of these records shows its values there.
    */
   public record ProfilePatch(JsonNode fields) {
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -230,10 +272,19 @@ public final class ProfileController {
       String countryOfResidence,
       String birthday,
       String passportNumber,
-      String authMethod) {
+      String authMethod,
+      String avatarUrl) {
     @Override
     public String toString() {
       return "ProfileResult[hidden]";
+    }
+  }
+
+  public record AvatarResult(
+      String avatarUrl, int width, int height, String contentType, int sizeBytes) {
+    @Override
+    public String toString() {
+      return "AvatarResult[hidden]";
     }
   }
 }

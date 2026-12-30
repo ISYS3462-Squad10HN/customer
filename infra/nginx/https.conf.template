@@ -40,5 +40,11 @@ server {
             proxy_pass http://portal_web;
             proxy_next_upstream off;
         }
+
+        # CP-PROFILE-M01: a photo may have 5 MB. Every other request keeps the default of 1 MB.
+        location = /api/customers/me/avatar {
+            proxy_pass http://portal_web;
+            client_max_body_size 5m;
+        }
     }
 }

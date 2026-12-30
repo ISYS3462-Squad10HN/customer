@@ -149,7 +149,11 @@ class ProfileContractTest {
             UUID::randomUUID,
             Clock.systemUTC(),
             Duration.ofMinutes(2));
-    mvc = MockMvcBuilders.standaloneSetup(new ProfileController(sessions, profiles)).build();
+    var avatars = stores.avatarService(sealer, Clock.systemUTC());
+    mvc =
+        MockMvcBuilders.standaloneSetup(
+                new ProfileController(sessions, profiles, avatars), new AvatarController(avatars))
+            .build();
 
     customer = register("a@example.com", "312340001");
     token =
@@ -180,6 +184,73 @@ class ProfileContractTest {
     assertThat(saved.get("passportNumber").stringValue()).isEqualTo("P1234567");
     assertThat(read(200)).isEqualTo(saved);
     assertThat(edit(200, "{\"passportNumber\":null}").get("passportNumber").isNull()).isTrue();
+  }
+
+  /**
+   * CP-PROFILE-M01: the upload becomes the contract's 256x256 WebP, and the profile links to it.
+   */
+  @Test
+  void anUploadedPictureIsConvertedAndShownInTheProfile() throws Exception {
+    assertThat(read(200).get("avatarUrl").isNull()).isTrue();
+    var photo = new java.io.ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(
+        new java.awt.image.BufferedImage(1200, 800, java.awt.image.BufferedImage.TYPE_INT_RGB),
+        "jpeg",
+        photo);
+
+    var response = upload(photo.toByteArray(), 200);
+    assertThat(response.get("width").intValue()).isEqualTo(256);
+    assertThat(response.get("height").intValue()).isEqualTo(256);
+    assertThat(response.get("contentType").stringValue()).isEqualTo("image/webp");
+    int size = response.get("sizeBytes").intValue();
+    assertThat(size).isBetween(1, 51_200);
+
+    // The profile's schema also checks that the link is a URI. The link needs no access token.
+    for (String link :
+        List.of(
+            response.get("avatarUrl").stringValue(), read(200).get("avatarUrl").stringValue())) {
+      assertThat(link).startsWith("https://portal.example/api/");
+      var image =
+          mvc.perform(get(link.substring("https://portal.example/api".length())))
+              .andReturn()
+              .getResponse();
+      assertThat(image.getStatus()).isEqualTo(200);
+      assertThat(image.getContentType()).isEqualTo("image/webp");
+      assertThat(image.getHeader("Cache-Control")).isEqualTo("no-store");
+      assertThat(image.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+      assertThat(image.getContentAsByteArray()).hasSize(size);
+    }
+    // The edit answers with the picture too.
+    assertThat(edit(200, "{\"birthday\":\"1991-02-03\"}").get("avatarUrl").isNull()).isFalse();
+
+    assertThat(upload("no picture".getBytes(UTF_8), 400).at("/details/0/field").stringValue())
+        .isEqualTo("avatar");
+    assertThat(upload(new byte[5 * 1024 * 1024 + 1], 413).get("code").stringValue())
+        .isEqualTo("PAYLOAD_TOO_LARGE");
+    assertThat(read(200).get("avatarUrl").isNull()).isFalse();
+    assertThat(mvc.perform(get("/customers/avatars/forged")).andReturn().getResponse().getStatus())
+        .isEqualTo(404);
+
+    sessions.signOut(token);
+    assertThat(upload(photo.toByteArray(), 401).get("code").stringValue())
+        .isEqualTo("UNAUTHENTICATED");
+  }
+
+  private JsonNode upload(byte[] file, int status) throws Exception {
+    var response =
+        mvc.perform(
+                org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/customers/me/avatar")
+                    .contentType("image/jpeg")
+                    .content(file)
+                    .header("Authorization", "Bearer " + token))
+            .andReturn()
+            .getResponse();
+    assertThat(response.getStatus()).isEqualTo(status);
+    if (status == 200) {
+      assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+    }
+    return json.readTree(response.getContentAsString(UTF_8));
   }
 
   /** The same access token goes on, because it does not name a shard. */

@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
+import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.application.ProfileFailure;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profiles;
@@ -19,6 +21,8 @@ import io.roomscanner.customer.identity.domain.ProfilePolicy.Details;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
+import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -85,7 +89,11 @@ class ProfileControllerTest {
                       }
                       return ID;
                     },
-                    profiles))
+                    profiles,
+                    new H2Stores()
+                        .avatarService(
+                            new AesGcmSecretSealer(new byte[32], new SecureRandom()),
+                            Clock.systemUTC())))
             .build();
   }
 
@@ -117,7 +125,8 @@ class ProfileControllerTest {
                       "countryOfResidence": "VN",
                       "birthday": "1998-04-12",
                       "passportNumber": null,
-                      "authMethod": "LOCAL"
+                      "authMethod": "LOCAL",
+                      "avatarUrl": null
                     }
                     """,
                     org.springframework.test.json.JsonCompareMode.STRICT));

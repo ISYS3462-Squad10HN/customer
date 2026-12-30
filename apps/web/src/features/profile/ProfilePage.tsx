@@ -11,7 +11,9 @@ import { ErrorState, LoadingState } from '../../shared/ui/StateView';
 import { ProfileFields, focusFirstError } from '../registration/RegisterPage';
 import { readProfile } from '../registration/registrationRules';
 import '../registration/registration.css';
+import { AvatarField } from './AvatarField';
 import { createProfileApi } from './profileApi';
+import type { ProfileApi } from './profileApi';
 import { createProfileFlow } from './profileFlow';
 import type { ProfileFlow, ProfileState } from './profileFlow';
 import './profile.css';
@@ -38,10 +40,12 @@ function PageLink({ href, children }: { href: string; children: string }) {
 function ProfileForm({
   state,
   flow,
+  upload,
   membership,
 }: {
   state: Extract<ProfileState, { status: 'ready' }>;
   flow: ProfileFlow;
+  upload: ProfileApi['upload'];
   membership: MembershipLabel;
 }) {
   const form = useRef<HTMLFormElement>(null);
@@ -57,6 +61,11 @@ function ProfileForm({
 
   return (
     <>
+      <AvatarField
+        email={profile.email}
+        avatarUrl={profile.avatarUrl}
+        upload={upload}
+      />
       <dl className="profile__account">
         <div>
           <dt>Email</dt>
@@ -120,9 +129,11 @@ function ProfileForm({
 
 export function ProfileView({
   flow,
+  upload,
   membership,
 }: {
   flow: ProfileFlow;
+  upload: ProfileApi['upload'];
   membership: MembershipLabel;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -166,7 +177,12 @@ export function ProfileView({
         />
       )}
       {state.status === 'ready' && (
-        <ProfileForm state={state} flow={flow} membership={membership} />
+        <ProfileForm
+          state={state}
+          flow={flow}
+          upload={upload}
+          membership={membership}
+        />
       )}
     </section>
   );
@@ -180,6 +196,9 @@ export function ProfilePage({
   request: ApiRequest;
   membership: MembershipLabel;
 }) {
-  const [flow] = useState(() => createProfileFlow(createProfileApi(request)));
-  return <ProfileView flow={flow} membership={membership} />;
+  const [api] = useState(() => createProfileApi(request));
+  const [flow] = useState(() => createProfileFlow(api));
+  return (
+    <ProfileView flow={flow} upload={api.upload} membership={membership} />
+  );
 }

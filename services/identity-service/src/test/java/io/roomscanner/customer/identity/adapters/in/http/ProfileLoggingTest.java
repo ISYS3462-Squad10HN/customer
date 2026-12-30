@@ -95,7 +95,11 @@ class ProfileLoggingTest {
             UUID::randomUUID,
             Clock.systemUTC(),
             Duration.ofMinutes(2));
-    mvc = MockMvcBuilders.standaloneSetup(new ProfileController(t -> customer, profiles)).build();
+    mvc =
+        MockMvcBuilders.standaloneSetup(
+                new ProfileController(
+                    t -> customer, profiles, stores.avatarService(sealer, Clock.systemUTC())))
+            .build();
 
     context.getLoggerList().forEach(logger -> before.put(logger, logger.getLevel()));
     context.getLoggerList().stream().filter(l -> l != root).forEach(l -> l.setLevel(null));

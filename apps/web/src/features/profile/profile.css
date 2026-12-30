@@ -1,3 +1,29 @@
+.profile__avatar {
+  display: flex;
+  gap: var(--rs-space-4);
+  align-items: center;
+  margin-block-end: var(--rs-space-6);
+}
+
+.profile__picture {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 96px;
+  block-size: 96px;
+  border: 1px solid var(--rs-line);
+  border-radius: 50%;
+  object-fit: cover;
+  color: var(--rs-color-muted);
+  font-size: 2.25rem;
+}
+
+/* The file input is hidden, so its label shows the keyboard focus. */
+.profile__avatar input:focus-visible + label {
+  outline: var(--rs-focus-ring);
+  outline-offset: 4px;
+}
+
 /* What the account is, above the form that changes it. */
 .profile__account {
   display: grid;

@@ -128,6 +128,47 @@ class IdentityRoutesTest {
   }
 
   @Test
+  void forwardsAPictureOfFiveMegabytesAndItsLinks() throws Exception {
+    var put =
+        client.send(
+            picture(5 * 1024 * 1024).build(),
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    assertThat(put.statusCode()).isEqualTo(200);
+    var seen = new JsonMapper().readTree(put.body());
+    assertThat(seen.path("request").asString()).isEqualTo("PUT /customers/me/avatar");
+    assertThat(seen.path("authorization").asString()).isEqualTo("Bearer fixture");
+    assertThat(seen.path("customer").asString()).isEqualTo("none");
+    assertThat(seen.path("body").asString()).hasSize(5 * 1024 * 1024);
+
+    int before = SEEN.get();
+    var refused =
+        client.send(
+            picture(5 * 1024 * 1024 + 1).build(),
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    assertThat(refused.statusCode()).isEqualTo(413);
+    assertThat(refused.body()).contains("PAYLOAD_TOO_LARGE", "5 MB");
+    assertThat(SEEN).hasValue(before);
+
+    var image =
+        client.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + port + "/api/customers/avatars/a-link_1"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    assertThat(new JsonMapper().readTree(image.body()).path("request").asString())
+        .isEqualTo("GET /customers/avatars/a-link_1");
+  }
+
+  private HttpRequest.Builder picture(int bytes) {
+    return HttpRequest.newBuilder(
+            URI.create("http://127.0.0.1:" + port + "/api/customers/me/avatar"))
+        .timeout(Duration.ofSeconds(10))
+        .header("Authorization", "Bearer fixture")
+        .header(IdentitySessionGatewayFilterFactory.CUSTOMER_HEADER, "forged")
+        .PUT(HttpRequest.BodyPublishers.ofString("p".repeat(bytes)));
+  }
+
+  @Test
   void forwardsTheProfileOutsideTheAuthLimit() throws Exception {
     for (int i = 0; i < 11; i++) {
       var read = new JsonMapper().readTree(profile("GET", "me", "").body());
