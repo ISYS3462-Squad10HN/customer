@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { navigate } from '../../app/navigation';
+import { PortalRoot } from '../../app/PortalRoot';
 import { CommercePortal } from './CommercePortal';
 import { portalSession } from '../sign-in/session';
 import { bankCheck, mountCard, type Card } from './stripeCard';
@@ -81,11 +82,15 @@ const click = (text: string) =>
     button(text).click();
   });
 const settle = () => act(async () => {});
-const mount = async (path: string) => {
+const mount = async (path: string, signed = false) => {
   history.replaceState(null, '', path);
   await act(async () =>
     root.render(
-      <CommercePortal pages={{ favourites: () => <h1>Saved</h1> }} />,
+      signed ? (
+        <PortalRoot />
+      ) : (
+        <CommercePortal pages={{ favourites: () => <h1>Saved</h1> }} />
+      ),
     ),
   );
 };
@@ -153,12 +158,127 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function acceptQuote() {
-  await mount(checkout);
+async function acceptQuote(signed = false) {
+  await mount(checkout, signed);
   await act(async () => {
     host.querySelector<HTMLInputElement>('[type=checkbox]')!.click();
   });
 }
+
+const recovery = '/api/bookings/recovery?quoteId=' + quoteId;
+const order = '/trips/' + bookingId;
+
+test('signed checkout recovers a lost reply after reload without submitting again', async () => {
+  await acceptQuote(true);
+  expect(host.textContent).not.toContain('Demo options');
+  routes['/api/bookings'] = () => {
+    throw new Error('lost response');
+  };
+  await click('Pay');
+  expect(host.textContent).toContain('Recover original order');
+  expect(JSON.stringify(sessionStorage)).not.toContain('ctoken_card1');
+  routes[recovery] = () => json({ bookingId, paymentStatus: 'PROCESSING' });
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await mount(checkout, true);
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  expect(calls('bookings')).toHaveLength(1);
+  expect(calls('booking-quotes')).toHaveLength(1);
+  expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(1);
+  expect(request.mock.calls.some(([url]) => url.startsWith('/api/demo/'))).toBe(
+    false,
+  );
+});
+
+test('signed decline retains the original order until the customer requests and accepts new terms', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () =>
+    json({ code: 'PAYMENT_DECLINED', message: 'Card declined' }, 402);
+  routes[recovery] = () => json({ bookingId, paymentStatus: 'FAILED' });
+  await click('Pay');
+  expect(host.textContent).toContain('Card declined');
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await mount(checkout, true);
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  routes['/api/booking-quotes'] = () =>
+    json({ ...quote, quoteId: crypto.randomUUID(), amountMinor: 27000 });
+  await click('Review a new quote');
+  expect(sent('booking-quotes')[1].refreshOf).toBe(quoteId);
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+  expect(calls('bookings')).toHaveLength(1);
+});
+
+test.each([
+  json({}, 404),
+  json({ bookingId, paymentStatus: 'unknown' }),
+  json({}, 503),
+])(
+  'signed recovery stays locked when the original order cannot be verified',
+  async (response) => {
+    await acceptQuote(true);
+    routes['/api/bookings'] = () => {
+      throw new Error('lost response');
+    };
+    await click('Pay');
+    routes[recovery] = () => response;
+    await click('Recover original order');
+    expect(host.textContent).toContain('Recover original order');
+    expect(calls('booking-quotes')).toHaveLength(1);
+    expect(calls('bookings')).toHaveLength(1);
+  },
+);
+
+test('signed recovery treats a verified unclaimed quote as a refresh of the same intent', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () => {
+    throw new Error('lost response');
+  };
+  await click('Pay');
+  routes[recovery] = () => json({ code: 'NOT_FOUND' }, 404);
+  routes['/api/booking-quotes'] = () =>
+    json({ ...quote, quoteId: crypto.randomUUID() });
+  await click('Recover original order');
+  expect(sent('booking-quotes')[1].refreshOf).toBe(quoteId);
+  expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+  expect(calls('bookings')).toHaveLength(1);
+});
+
+test('signed checkout refuses missing card configuration and demo-only partner routes', async () => {
+  routes['/api/payments/config'] = () => json({ publishableKey: null });
+  await acceptQuote(true);
+  expect(host.textContent).not.toContain('Simulated payment');
+  expect(host.textContent).toContain('Retry payment options');
+  await click('Pay');
+  expect(calls('bookings')).toHaveLength(0);
+  await act(async () => navigate('/checkout?partner=hanoi'));
+  expect(host.textContent).toContain('Choose a stay');
+  expect(request.mock.calls.some(([url]) => url.startsWith('/api/demo/'))).toBe(
+    false,
+  );
+});
+
+test('signed checkout separates recovery handles by customer', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () => {
+    throw new Error('lost response');
+  };
+  await click('Pay');
+  await act(() => root.unmount());
+  portalSession.signOut();
+  portalSession.signIn({
+    accessToken: 'token-guest-b',
+    expiresInSeconds: 3600,
+    customerId: 'guest-b',
+    role: 'CUSTOMER',
+  });
+  root = createRoot(host);
+  await mount(checkout, true);
+  expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(0);
+  expect(host.querySelector('a[href="' + order + '"]')).toBeNull();
+  expect(calls('bookings')).toHaveLength(1);
+});
 
 test('checkout shows Stripe card fields instead of the simulator when a test key is set', async () => {
   await acceptQuote();
@@ -443,6 +563,22 @@ const awaitBankCheck = () => {
       amountMinor: 25950,
     });
 };
+
+test('signed Trips resumes the bank check for the owned order without a new payment', async () => {
+  awaitBankCheck();
+  routes['/api/payments/' + paymentId + '/next-action'] = () =>
+    json({ clientSecret: 'pi_3ds_secret_z' });
+  await mount(order, true);
+  const link = host.querySelector<HTMLAnchorElement>(
+    'a[href="/checkout?reconcile=' + bookingId + '"]',
+  )!;
+  await act(async () => link.click());
+  await click('Finish bank check');
+  expect(bankCheck).toHaveBeenCalledWith('pk_test_room', 'pi_3ds_secret_z');
+  expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(0);
+  expect(location.pathname).toBe(order);
+});
 
 test("recovering a card payment resumes Stripe's bank check, never the demo confirmation", async () => {
   awaitBankCheck();

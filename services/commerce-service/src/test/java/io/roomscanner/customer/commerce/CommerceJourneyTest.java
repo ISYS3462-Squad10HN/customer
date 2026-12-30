@@ -344,6 +344,10 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     String payment = order.get("paymentId").asString();
     assertThat(call("/bookings", request, 202, "Idempotency-Key", key)).isEqualTo(order);
     assertThat(call("/demo/recover?quoteId=" + handle, null, 200)).isEqualTo(order);
+    var recovery = call("/bookings/recovery?quoteId=" + handle, null, 200);
+    assertThat(recovery.size()).isEqualTo(2);
+    assertThat(recovery.get("bookingId").asString()).isEqualTo(id);
+    assertThat(recovery.get("paymentStatus").asString()).isEqualTo("CAPTURED");
     assertThat(call("/bookings/" + id, null, 200).get("status").asString())
         .isEqualTo("RECONCILING_DISPATCH");
     deliver();
@@ -374,6 +378,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 404);
     post(endpoint, Map.of("outcome", "CONFIRMED"), 404);
     call("/demo/recover?quoteId=" + handle, null, 404);
+    call("/bookings/recovery?quoteId=" + handle, null, 404);
   }
 
   @Test
@@ -391,6 +396,9 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     var failedKey = UUID.randomUUID().toString();
     call("/bookings", request, 402, "Idempotency-Key", failedKey);
     call("/bookings", request, 402, "Idempotency-Key", failedKey);
+    var declined = call("/bookings/recovery?quoteId=" + handle, null, 200);
+    assertThat(declined.get("paymentStatus").asString()).isEqualTo("FAILED");
+    assertThat(declined.get("bookingId").asString()).isEqualTo(ownerOrder.toString());
     assertThat(call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items").size()).isZero();
     var first =
         jdbc.queryForMap(

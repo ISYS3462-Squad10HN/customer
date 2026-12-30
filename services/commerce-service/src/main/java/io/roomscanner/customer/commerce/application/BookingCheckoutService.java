@@ -294,8 +294,19 @@ public class BookingCheckoutService {
   }
 
   public Result recover(UUID customer, UUID handle) {
-    UUID bookingId = tx.execute(transaction -> repository.lockQuote(customer, handle).bookingId());
-    return result(repository.find(customer, bookingId));
+    return result(recoverBooking(customer, handle));
+  }
+
+  /** Read the intent's current booking, including a failed payment, without replaying checkout. */
+  public Booking recoverBooking(UUID customer, UUID handle) {
+    return tx.execute(
+        transaction -> {
+          UUID bookingId = repository.lockQuote(customer, handle).bookingId();
+          if (bookingId == null)
+            throw new CommerceError(
+                404, "NOT_FOUND", "No booking has been submitted for this quote.");
+          return repository.find(customer, bookingId);
+        });
   }
 
   public Booking detail(UUID customer, UUID bookingId) {

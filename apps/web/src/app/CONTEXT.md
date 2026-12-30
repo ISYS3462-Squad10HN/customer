@@ -36,14 +36,16 @@ For a local integration check, run `npm run dev -- --config examples/portal/vite
 
 The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/customer/pull/175) describe the screen owners and handoffs. `routes.ts` contains the browser path, selected navigation group and access rule for each page.
 
-| Browser access | Destinations |
-| --- | --- |
-| Public | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
-| Signed in | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews |
-| Active Premium | Favourites; event detail also permits an authorized admin |
-| Admin | Admin event list and create/edit routes |
+| Browser access | Destinations                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public         | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
+| Signed in      | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews                                                              |
+| Active Premium | Favourites; event detail also permits an authorized admin                                                                                                               |
+| Admin          | Admin event list and create/edit routes                                                                                                                                 |
 
 The signed-in shell reads `GET /api/memberships/me` through the same-origin authenticated transport. Pending or failed checks keep Premium routes locked and preserve the requested URL for retry. A changed session discards outstanding membership reads. The account screen displays the verified period and supports a manual refresh.
+
+The ordinary portal registers local stay checkout and the owned order's bank check. Only the demo can select simulated payment or partner pages. See [customer recovery](../../../../docs/api/M2-Feature-Audit.md#customer-checkout-recovery) for the signed read and rollout order. A missing card configuration keeps Pay unavailable. A failed attempt stays linked to its order until the customer chooses to review fresh terms.
 
 Premium checkout is disabled by default. For a sandbox build, set `VITE_PREMIUM_SANDBOX_ORIGIN` to the reviewed HTTPS checkout origin with no trailing slash. Web Locks coordinate attempts across tabs. The browser keeps the attempt key per customer and reuses it after an unknown outcome. Returning from checkout never grants Premium. Verify purchase, decline, retry and expiry with Commerce (#90) before closing #94 or #173.
 

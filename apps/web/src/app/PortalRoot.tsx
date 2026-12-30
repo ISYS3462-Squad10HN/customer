@@ -4,6 +4,7 @@ import { useMembershipTime } from '../features/premium/useMembershipTime';
 import { membershipView } from '../features/premium/membership';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -18,6 +19,9 @@ import {
   portalRequest as request,
 } from '../features/sign-in/sessionKeeper';
 import { createBookingService } from '../features/trips/services/bookingService';
+import { CheckoutRoute } from '../features/commerce/CheckoutRoute';
+import { PaymentAction } from '../features/commerce/PaymentAction';
+import { TripActions } from '../features/trips/components/TripDetails';
 import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 import type { PortalPages } from './App';
@@ -30,6 +34,7 @@ const restore = () => void portalKeeper.restore();
 
 /** Connects the in-memory session to the portal shell and restores it after a page load. */
 export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
+  const actions = useContext(TripActions) ?? PaymentAction;
   const session = useSyncExternalStore(
     portalSession.subscribe,
     portalSession.getSession,
@@ -102,11 +107,13 @@ export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
   }, [session, href]);
 
   return (
-    <CustomerPortal
-      pages={pages}
-      session={login}
-      retrySession={restore}
-      signOut={signOut}
-    />
+    <TripActions.Provider value={actions}>
+      <CustomerPortal
+        pages={{ checkout: CheckoutRoute, ...pages }}
+        session={login}
+        retrySession={restore}
+        signOut={signOut}
+      />
+    </TripActions.Provider>
   );
 }

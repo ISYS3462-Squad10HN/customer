@@ -14,8 +14,13 @@ class CommerceWithoutDemoRouteTest extends CommercePaymentRouteTest {
   @Test
   void customerRoutesNeedASession() throws Exception {
     for (var path :
-        new String[] {"../booking-quotes", "../bookings", "../bookings/a", "../memberships/me"})
-      assertThat(send("GET", path, null).statusCode()).as(path).isEqualTo(401);
+        new String[] {
+          "../booking-quotes",
+          "../bookings",
+          "../bookings/a",
+          "../bookings/recovery",
+          "../memberships/me"
+        }) assertThat(send("GET", path, null).statusCode()).as(path).isEqualTo(401);
   }
 
   @Test
@@ -48,6 +53,12 @@ class CommerceWithoutDemoRouteTest extends CommercePaymentRouteTest {
               assertThat(response.statusCode()).isEqualTo(200);
               assertThat(response.headers().firstValue("X-Forwarded-Path"))
                   .contains("/booking-quotes");
+              var recovery = send("GET", "../bookings/recovery?quoteId=" + CUSTOMER, token);
+              assertThat(recovery.statusCode()).isEqualTo(200);
+              assertThat(recovery.headers().firstValue("X-Forwarded-Path"))
+                  .contains("/bookings/recovery");
+              assertThat(recovery.headers().firstValue("X-Seen-Customer"))
+                  .contains(CUSTOMER.toString());
               assertThat(response.headers().firstValue("X-Seen-Customer"))
                   .contains(CUSTOMER.toString());
             });
