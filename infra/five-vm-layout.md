@@ -29,6 +29,15 @@ The local app network supplies each instance's own address to Eureka. Each conta
 3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4. The web proxy re-resolves the name and retries eligible requests, but never `/api/auth/`, where a link, code or cookie works once. Nginx on VM 3 balances its local web containers. On VM 4, set `GATEWAY_TRUSTED_PEERS` to VM 3's private address and the subnet of its `edge` network, so that each customer gets a separate [sign-in limit](api-gateway/CONTEXT.md). Without it, all customers share one.
 4. Use a dedicated guest network with default-deny access to NAS management, shares and the home LAN. Use an encrypted private transport for cross-VM endpoints that carry credentials or customer data without application-layer TLS. Allow the gateway to reach the application ports and allow discovery clients to reach private Eureka on 8761. Limit data traffic to the relevant database, cache and broker endpoints. Apply the allowlist at the network boundary and verify the published Docker ports from allowed and denied clients. Start with private HTTPS ingress.
 
+Commerce and Reviews run in a safe mode for now, set in [compose.vm.yml](compose.vm.yml). Neither service creates or changes tables at startup, and Reviews does not read partner ratings. Commerce also has its demo, Kafka listeners and event relay off, and every database session it opens is read-only. To take one of them live, change these settings in the same reviewed pull request that sets up its database.
+
+Before you replace the saved Compose files on a backend VM, copy the ones that the running containers were verified with. `deploy.sh` can restore an earlier image, but not an earlier Compose file. If a service does not become ready with the new files:
+
+1. Put the copied files back, and check that the rendered `docker compose config` still has the settings above.
+2. Deploy the last verified image of that service again with `deploy.sh`, on this VM only.
+3. Check that `/actuator/health/readiness` reports `UP` and that Eureka lists the instance. For Commerce, also check on a new connection of the service that PostgreSQL refuses a write.
+4. Update the second Reviews instance only after the first one passes these checks. Until then, leave the second one running as it is.
+
 Initialize stateful dependencies through the deployment script. It rejects missing and development-default credentials before it contacts Docker. Generate a separate data administrator password for each store VM. On VM 4, configure every service's broker principal. Use matching credentials on the applicable application, PostgreSQL and Redis guests. For unused PostgreSQL roles on VMs 1 and 2, use distinct local values. The web guest's Compose file needs a unique local registry placeholder because Compose interpolates the full service model. Keep the real registry credential on the registry and its clients.
 
 ```bash
