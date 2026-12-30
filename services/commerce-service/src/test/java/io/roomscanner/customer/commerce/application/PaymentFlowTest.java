@@ -417,10 +417,10 @@ class PaymentFlowTest extends CommerceDatabaseTest {
       actions.add(action);
     }
 
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     verify(port, times(50)).lookupRefund(any(), any());
 
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     for (int i = 0; i < actions.size(); i++)
       verify(port, atLeastOnce()).lookupRefund(actions.get(i), "pi_" + i);
   }
@@ -442,12 +442,12 @@ class PaymentFlowTest extends CommerceDatabaseTest {
         .thenThrow(new IllegalStateException("unavailable"))
         .thenReturn(Optional.empty())
         .thenReturn(Optional.of(success("re")));
-    settlement.reconcileRefunds();
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
+    settlement.reconcilePending();
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     verify(port, times(3)).lookupRefund(refund, "pi");
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     settlement.resolve(refund, "REFUND", success("re"));
@@ -775,8 +775,8 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   void aVerifiedLookupCompletesAPendingRefundWithoutSendingAnother() {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
-    settlement.reconcileRefunds();
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
+    settlement.reconcilePending();
     assertThat(payments.read(customer, payment))
         .containsEntry("status", "REFUNDED")
         .containsEntry("refundedAmountMinor", 11475L);
@@ -788,7 +788,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi"))
         .thenReturn(Optional.of(new PaymentPort.Result("FAILED", null, "platform", "USD", 11475)));
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     settlement.resume();
     assertThat(payments.read(customer, payment))
         .containsEntry("status", "REFUND_FAILED")
@@ -801,20 +801,20 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     var refund = pendingRefundAfterATimeout();
     var day = now.plus(Duration.ofHours(24));
 
-    settlementAt(day.minusSeconds(1)).reconcileRefunds();
+    settlementAt(day.minusSeconds(1)).reconcilePending();
     assertThat(flaggedAt(refund)).isNull();
-    settlementAt(day).reconcileRefunds();
+    settlementAt(day).reconcilePending();
     assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
 
     // A new instance stands in for a restart: the first flag stays and nothing is sent again.
     var restarted = settlementAt(day.plusSeconds(60));
     restarted.resume();
-    restarted.reconcileRefunds();
+    restarted.reconcilePending();
     assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
 
     when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
-    restarted.reconcileRefunds();
+    restarted.reconcilePending();
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
     assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
     verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
@@ -824,7 +824,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   void aRefundFoundOnTheDeadlineIsNotFlagged() {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi")).thenReturn(Optional.of(success("re")));
-    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    settlementAt(now.plus(Duration.ofHours(24))).reconcilePending();
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUNDED");
     assertThat(flaggedAt(refund)).isNull();
   }
@@ -833,8 +833,8 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   void aRefundLeftByAnOlderVersionIsAgedFromItsNextCheck() {
     var refund = pendingRefundAfterATimeout();
     jdbc.update("update commerce_settlement set pending_since=null where action_id=?", refund);
-    settlement.reconcileRefunds();
-    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    settlement.reconcilePending();
+    settlementAt(now.plus(Duration.ofHours(24))).reconcilePending();
     assertThat(flaggedAt(refund)).isNotNull();
   }
 
@@ -847,10 +847,10 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     var start = jdbc.queryForObject(query, Timestamp.class, refund);
     assertThat(start).isNotNull();
     var threshold = start.toInstant().plus(Duration.ofHours(24));
-    settlementAt(threshold.minusSeconds(1)).reconcileRefunds();
+    settlementAt(threshold.minusSeconds(1)).reconcilePending();
     assertThat(flaggedAt(refund)).isNull();
     migrate(jdbc.getDataSource(), "V16__refund_follow_up.sql");
-    settlementAt(threshold).reconcileRefunds();
+    settlementAt(threshold).reconcilePending();
     assertThat(jdbc.queryForObject(query, Timestamp.class, refund)).isEqualTo(start);
     assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(threshold));
     verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
@@ -860,7 +860,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   void anUnexpectedLookupErrorDoesNotStopTheFlag() {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi")).thenThrow(new UnsupportedOperationException("broken"));
-    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    settlementAt(now.plus(Duration.ofHours(24))).reconcilePending();
     assertThat(flaggedAt(refund)).isNotNull();
     assertThat(payments.read(customer, payment)).containsEntry("status", "REFUND_PENDING");
   }
@@ -880,14 +880,14 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     logger.addAppender(capture);
     try {
       var day = now.plus(Duration.ofHours(24));
-      settlementAt(day).reconcileRefunds();
-      settlementAt(day.plusSeconds(60)).reconcileRefunds();
+      settlementAt(day).reconcilePending();
+      settlementAt(day.plusSeconds(60)).reconcilePending();
       assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
       assertThat(capture.list)
-          .filteredOn(event -> event.getFormattedMessage().contains("Refund needs a manual check"))
+          .filteredOn(event -> event.getFormattedMessage().contains("REFUND needs a manual check"))
           .hasSize(1);
       assertThat(capture.list)
-          .filteredOn(event -> event.getFormattedMessage().contains("Refund verification pending"))
+          .filteredOn(event -> event.getFormattedMessage().contains("REFUND verification pending"))
           .hasSize(2)
           .allSatisfy(
               event -> {
@@ -918,13 +918,13 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     capture.start();
     logger.addAppender(capture);
     try {
-      new SettlementService(unavailable, tx, port, outbox, clock).reconcileRefunds();
+      new SettlementService(unavailable, tx, port, outbox, clock).reconcilePending();
       assertThat(capture.list)
           .singleElement()
           .satisfies(
               event -> {
                 assertThat(event.getFormattedMessage())
-                    .isEqualTo("Refund reconciliation deferred: DATA_ACCESS_UNAVAILABLE");
+                    .isEqualTo("Settlement reconciliation deferred: DATA_ACCESS_UNAVAILABLE");
                 assertThat(event.getThrowableProxy()).isNull();
               });
     } finally {
@@ -938,7 +938,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   void manualQueueReadRacingVerifiedReconciliationDoesNotPermitAnotherRefund() throws Exception {
     var refund = pendingRefundAfterATimeout();
     var day = now.plus(Duration.ofHours(24));
-    settlementAt(day).reconcileRefunds();
+    settlementAt(day).reconcilePending();
     assertThat(flaggedAt(refund)).isEqualTo(Timestamp.from(day));
     var lookupStarted = new CountDownLatch(1);
     var finishLookup = new CountDownLatch(1);
@@ -957,7 +957,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
             .start(
                 () -> {
                   try {
-                    reader.reconcileRefunds();
+                    reader.reconcilePending();
                   } catch (Throwable error) {
                     failure.set(error);
                   }
@@ -1001,7 +1001,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   void unresolvedLookupFromAnotherProcessorAccountNeverCompletesOrResends() {
     var refund = pendingRefundAfterATimeout();
     when(port.account()).thenReturn("another-platform");
-    settlementAt(now.plus(Duration.ofHours(24))).reconcileRefunds();
+    settlementAt(now.plus(Duration.ofHours(24))).reconcilePending();
     settlement.resume();
     verify(port, never()).lookupRefund(refund, "pi");
     verify(port, times(1)).settle(any(), eq("REFUND"), any(), any(), anyLong());
@@ -1024,7 +1024,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi"))
         .thenReturn(Optional.of(new PaymentPort.Result("SUCCESS", "re", "platform", "USD", 999)));
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     verify(port).lookupRefund(refund, "pi");
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     assertThat(payments.read(customer, payment))
@@ -1037,7 +1037,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
     var refund = pendingRefundAfterATimeout();
     when(port.lookupRefund(refund, "pi"))
         .thenReturn(Optional.of(new PaymentPort.Result("PENDING", null, "platform", "USD", 11475)));
-    settlement.reconcileRefunds();
+    settlement.reconcilePending();
     verify(port).lookupRefund(refund, "pi");
     verify(port).settle(refund, "REFUND", "pi", "USD", 11475);
     assertThat(payments.read(customer, payment))

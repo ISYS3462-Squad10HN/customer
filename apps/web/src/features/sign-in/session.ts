@@ -1,5 +1,6 @@
 import { authenticatedApi } from '../../shared/http';
 export { isApiPath } from '../../shared/http';
+import type { RefreshOutcome } from '../../shared/http';
 import type { PortalSession } from '../../app/routes';
 import type { SignedInSession } from './signInApi';
 
@@ -20,7 +21,7 @@ export type SessionStore = {
   /** Ends a session that Identity refused. A pending sign-in stays valid. */
   end: () => void;
   /** Shows the progress of a session check while nobody is signed in. */
-  setStatus: (status: 'checking' | 'unavailable') => void;
+  setStatus: (status: 'checking' | 'unavailable', retryAfter?: number) => void;
 };
 
 /**
@@ -139,8 +140,8 @@ export function createSessionStore(
       close();
     },
     end: close,
-    setStatus(status) {
-      if (!current) set({ status });
+    setStatus(status, retryAfter) {
+      if (!current) set({ status, ...(retryAfter ? { retryAfter } : {}) });
     },
   };
 }
@@ -152,13 +153,13 @@ export const portalSession = createSessionStore(undefined, sessionHint);
  * - only same-origin `/api/` paths receive the bearer token, so it can never reach another host;
  * - a redirect fails instead of being followed, and responses are never cached;
  * - the request ends at the caller's cancel or after `timeoutMs`, whichever comes first;
- * - an expired or refused token is refreshed once. 401 means the session is over, and 503 that it
- *   could not be refreshed now. No request leaves without a token;
+ * - an expired or refused token is refreshed once. 401 means the session is over, 503 that it could
+ *   not be refreshed now, and 429 when to try again. No request leaves without a token;
  * - an answer that arrives after a sign-out or account change is discarded with an AbortError.
  */
 export function createAuthenticatedGet(
   store: Pick<SessionStore, 'getAccessToken' | 'getSessionKey'>,
-  refresh: () => Promise<'refreshed' | 'ended' | 'unavailable'>,
+  refresh: () => Promise<RefreshOutcome>,
   send: typeof fetch = (input, init) => fetch(input, init),
   timeoutMs = 10_000,
 ) {

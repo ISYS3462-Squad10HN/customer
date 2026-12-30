@@ -104,12 +104,18 @@ class EventInboxTest {
 
   private enum Original {
     COMPLETED,
+    RETRIED,
     UNANSWERED
   }
 
   @Test
   void replayAndRevoke() throws Exception {
     exercise(Original.COMPLETED);
+  }
+
+  @Test
+  void delayedReplyAfterRetry() throws Exception {
+    exercise(Original.RETRIED);
   }
 
   @Test
@@ -182,7 +188,7 @@ class EventInboxTest {
       new JdbcEventFavouriteStore(sql, tx).save(user, event, fav, Instant.now()).orElseThrow();
       new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now());
       consumer.subscribe(List.of(REQUEST_TOPIC));
-      var req = consumer.poll(Duration.ofSeconds(20)).iterator().next();
+      var req = awaitRequest(consumer, "initial favourite", Duration.ofSeconds(20));
       if (!req.key().equals(fav.toString())) throw new AssertionError();
       var body =
           """
@@ -200,7 +206,25 @@ class EventInboxTest {
       final byte[] bytes;
       var oldId = correlation(req);
       awaitSent(sql, fav, oldId);
-      if (original == Original.COMPLETED) {
+      if (original == Original.RETRIED) {
+        // Advance only the disposable job's deadline. The normal dispatcher must send the retry.
+        assertThat(
+                sql.sql(
+                        "UPDATE regional_event_exchange SET retry_at=CURRENT_TIMESTAMP"
+                            + " WHERE correlation_id=? AND received_body IS NULL"
+                            + " AND completed_at IS NULL")
+                    .param(oldId)
+                    .update())
+            .isOne();
+        var retry = awaitRequest(consumer, "delayed reply retry", Duration.ofSeconds(15));
+        assertThat(retry.offset()).isGreaterThan(req.offset());
+        assertThat(retry.key()).isEqualTo(req.key());
+        assertThat(correlation(retry)).isEqualTo(oldId);
+        assertThat(retry.value()).isEqualTo(req.value());
+        assertThat(delivered.get()).isNull();
+        assertInvisible(restarted, user);
+      }
+      if (original != Original.UNANSWERED) {
         replay(template, req, body);
 
         org.awaitility.Awaitility.await()
@@ -238,6 +262,16 @@ class EventInboxTest {
         assertThat(items.getFirst().event().cityCode()).isEqualTo("KR-SEL");
         assertThat(items.getFirst().topProviders().getFirst().name()).isEqualTo("Riverside");
         previous = items.getFirst().notificationId();
+        if (original == Original.RETRIED) {
+          var hints = new ArrayList<Hint>();
+          long cursor = restarted.push(user, 0, hints::add);
+          restarted.push(user, cursor, hints::add);
+          assertThat(hints).containsExactly(new Hint(previous, items.getFirst().type()));
+          assertInvisible(restarted, other);
+          assertThat(pg.queryForList("SELECT mail_state FROM notification_delivery", String.class))
+              .containsExactly("NONE");
+          return;
+        }
         verifyExpiryDuringLookup(favourites, bytes);
       } else {
         bytes = null;
@@ -253,7 +287,7 @@ class EventInboxTest {
       favourites.remove(user, event);
       favourites.save(user, event, UUID.randomUUID(), Instant.now());
       new JdbcSuggestionPlanner(sql, tx).planNext(Instant.now());
-      var next = consumer.poll(Duration.ofSeconds(15)).iterator().next();
+      var next = awaitRequest(consumer, "replacement favourite", Duration.ofSeconds(15));
       assertThat(next.key()).isEqualTo(req.key());
       assertThat(correlation(next)).isNotEqualTo(oldId);
       awaitSent(sql, fav, correlation(next));
@@ -324,6 +358,26 @@ class EventInboxTest {
           .hasSize(original == Original.COMPLETED ? 2 : 1)
           .containsOnly("NONE");
     }
+  }
+
+  private static ConsumerRecord<String, byte[]> awaitRequest(
+      Consumer<String, byte[]> consumer, String phase, Duration timeout) {
+    long start = System.nanoTime();
+    long remaining = timeout.toNanos();
+    int emptyPolls = 0;
+    while (remaining > 0) {
+      var records =
+          consumer.poll(Duration.ofNanos(Math.min(remaining, TimeUnit.SECONDS.toNanos(1))));
+      if (!records.isEmpty()) {
+        assertThat(records.count()).as("request count for %s", phase).isOne();
+        return records.iterator().next();
+      }
+      emptyPolls++;
+      remaining = timeout.toNanos() - (System.nanoTime() - start);
+    }
+    throw new AssertionError(
+        "No Kafka request for %s on %s within %s (%d empty polls, assignment %s)"
+            .formatted(phase, REQUEST_TOPIC, timeout, emptyPolls, consumer.assignment()));
   }
 
   private static UUID correlation(ConsumerRecord<String, byte[]> record) {
