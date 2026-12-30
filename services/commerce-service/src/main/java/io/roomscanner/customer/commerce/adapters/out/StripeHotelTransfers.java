@@ -92,10 +92,16 @@ final class StripeHotelTransfers {
                 hotel.get()));
   }
 
-  /** Sandboxes may accept a transfer the hotel could not receive live, so check it ourselves. */
+  /** A recovered account may be active even if setting its manual payout schedule failed. */
   private boolean canReceive(String hotel) throws StripeException {
     var capabilities = stripe.v1().accounts().retrieve(hotel).getCapabilities();
-    return capabilities != null && "active".equals(capabilities.getTransfers());
+    if (capabilities == null || !"active".equals(capabilities.getTransfers())) return false;
+
+    var options = RequestOptions.builder().setStripeAccount(hotel).build();
+    var payments = stripe.v1().balanceSettings().retrieve(options).getPayments();
+    if (payments == null || payments.getPayouts() == null) return false;
+    var schedule = payments.getPayouts().getSchedule();
+    return schedule != null && "manual".equals(schedule.getInterval());
   }
 
   private Optional<Charge> settledCharge(String payment) throws StripeException {

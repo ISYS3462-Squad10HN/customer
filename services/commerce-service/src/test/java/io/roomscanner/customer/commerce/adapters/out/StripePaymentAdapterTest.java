@@ -673,6 +673,11 @@ class StripePaymentAdapterTest {
         200,
         """
         {"id":"acct_hotel","object":"account","capabilities":{"transfers":"active"}}""");
+    reply(
+        "GET /v1/balance_settings",
+        200,
+        """
+        {"object":"balance_settings","payments":{"payouts":{"schedule":{"interval":"manual"}}}}""");
     reply("GET /v1/payment_intents/pi_ok", 200, paidIn("usd", 25950));
   }
 
@@ -786,6 +791,32 @@ class StripePaymentAdapterTest {
     assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
         .isEqualTo("NOT_SENT");
     assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+  }
+
+  @Test
+  void aRecoveredAccountNeedsAConfirmedManualScheduleBeforeAnyTransfer() {
+    hotelCanReceive();
+    reply("POST /v1/transfers", 200, transfer("tr_1", action));
+    reply("GET /v1/balance_settings", 500, "{\"error\":{\"type\":\"api_error\"}}");
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("NOT_SENT");
+
+    for (var settings :
+        List.of(
+            "{\"object\":\"balance_settings\"}",
+            "{\"payments\":{\"payouts\":{}}}",
+            "{\"payments\":{\"payouts\":{\"schedule\":{\"interval\":\"daily\"}}}}")) {
+      reply("GET /v1/balance_settings", 200, settings);
+      assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+          .isEqualTo("NOT_SENT");
+    }
+    assertThat(calls).noneMatch(call -> call.method().equals("POST"));
+
+    hotelCanReceive();
+    assertThat(adapter.settle(action, "RELEASE", "pi_ok", "USD", 25950).status())
+        .isEqualTo("SUCCESS");
+    assertThat(last("GET", "/v1/balance_settings").connectedAccount()).isEqualTo("acct_hotel");
+    assertThat(calls).filteredOn(call -> call.path().equals("/v1/transfers")).hasSize(1);
   }
 
   @Test
