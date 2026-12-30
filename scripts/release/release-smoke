@@ -7,12 +7,14 @@ and changes nothing else. It does not prove that a customer can search or book.
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service": 8083, "event-service": 8084,
          "review-service": 8085, "notification-service": 8086, "service-registry": 8761, "api-gateway": 8080,
@@ -61,7 +63,16 @@ def read_account():
     file = ACCOUNT.lstat()
     need(stat.S_ISREG(file.st_mode) and file.st_uid == os.geteuid() and not file.st_mode & 0o077,
          "the account file is not a private file of this user")
-    return json.loads(ACCOUNT.read_text())
+    account = json.loads(ACCOUNT.read_text())
+    try:
+        uuid.UUID(account["customerId"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise RuntimeError("the account file has no valid customer ID") from None
+    return account
+
+
+def customer_id(body):
+    return body.get("customerId") if isinstance(body, dict) else None
 
 
 def sign_in(component, base):
@@ -74,10 +85,12 @@ def sign_in(component, base):
                          {"email": account["email"], "password": account["password"]})
     need(status == 200, f"sign-in answered {status}")
     session = json.loads(body)
-    token, customer = session["accessToken"], session["customer"]["customerId"]
+    token = session.get("accessToken")
+    need(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", token), "sign-in gave no usable access token")
     try:
+        need(customer_id(session.get("customer")) == account["customerId"], "sign-in answered for another customer")
         status, body = fetch(entry + "/customers/me", token=token)
-        need(status == 200 and json.loads(body).get("customerId") == customer,
+        need(status == 200 and customer_id(json.loads(body)) == account["customerId"],
              f"the profile is not the test account's, it answered {status}")
     finally:
         ended, _ = fetch(entry + "/auth/sessions/current", "DELETE", token=token)

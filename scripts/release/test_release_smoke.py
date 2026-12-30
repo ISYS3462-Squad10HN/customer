@@ -64,7 +64,7 @@ class ReleaseSmoke(unittest.TestCase):
         self.write_account(url=f"http://127.0.0.1:{self.server.server_port}")
 
     def write_account(self, mode=0o600, **changes):
-        account = {"email": "smoke@example.test", "password": PASSWORD, **changes}
+        account = {"email": "smoke@example.test", "password": PASSWORD, "customerId": CUSTOMER, **changes}
         self.account.unlink(missing_ok=True)
         self.account.write_text(json.dumps(account))
         self.account.chmod(mode)
@@ -150,9 +150,37 @@ class ReleaseSmoke(unittest.TestCase):
             with self.subTest(answer=answer), patch.dict(self.answers, {"POST /api/auth/sessions": answer}):
                 self.assert_fails("web failed", component="web")
 
+    def test_sign_in_without_a_usable_token_fails(self):
+        # Without a token and a customer, an empty profile must not look like a match.
+        self.answers["/customers/me"] = (200, b"{}")
+        for token in (None, "", 1, "two words", "line\r\nX-Other: 1"):
+            for customer in (None, CUSTOMER):
+                answer = 200, json.dumps({"accessToken": token, "customer": {"customerId": customer}}).encode()
+                with self.subTest(answer=answer), patch.dict(self.answers, {"POST /auth/sessions": answer}):
+                    self.account_requests.clear()
+                    self.assert_fails("no usable access token")
+                    self.assertEqual(1, len(self.account_requests))
+
+    def test_another_customer_fails_and_still_ends_the_session(self):
+        for customer in ({}, {"customerId": None}, {"customerId": "another"}, None, []):
+            answer = 200, json.dumps({"accessToken": "token-1", "customer": customer}).encode()
+            profile = 200, json.dumps(customer).encode()
+            with self.subTest(customer=customer), \
+                 patch.dict(self.answers, {"POST /auth/sessions": answer, "/customers/me": profile}):
+                self.account_requests.clear()
+                self.assert_fails("another customer")
+                self.assertEqual("DELETE", self.account_requests[-1][0])
+
+    def test_account_file_without_the_expected_customer_fails_before_signing_in(self):
+        for customer in (None, "", "another"):
+            with self.subTest(customer=customer):
+                self.write_account(url="http://127.0.0.1:1", customerId=customer)
+                self.assert_fails("the account file has no valid customer ID")
+        self.assertEqual([], self.account_requests)
+
     def test_wrong_profile_fails_and_still_ends_the_session(self):
         other = json.dumps({"customerId": "another", "passportNumber": "X1234567"}).encode()
-        for answer in ((401, b"{}"), (404, b"{}"), (302, b""), (200, other)):
+        for answer in ((401, b"{}"), (404, b"{}"), (302, b""), (200, b"{}"), (200, b"[]"), (200, other)):
             with self.subTest(answer=answer), patch.dict(self.answers, {"/customers/me": answer}):
                 self.account_requests.clear()
                 self.assert_fails("the profile")

@@ -18,10 +18,11 @@ The hook ends its session and changes nothing else. It does not prove that a cus
 Install the test account as `release-smoke-account.json` next to the hook, with mode 0600 and the same owner. The hook refuses a link, another owner, or a file that others can read. Never commit this file or copy its content into an approval, a log or an issue.
 
 ```json
-{"url": "http://PRIVATE_ADDRESS:PORT", "email": "TEST_ACCOUNT_EMAIL", "password": "TEST_ACCOUNT_PASSWORD"}
+{"url": "http://PRIVATE_ADDRESS:PORT", "email": "TEST_ACCOUNT_EMAIL", "password": "TEST_ACCOUNT_PASSWORD", "customerId": "TEST_ACCOUNT_CUSTOMER_ID"}
 ```
 
 - `url` is where the other services' check signs in. The backend VMs cannot reach the gateway, so they use the Identity on the same VM, `http://PRIVATE_ADDRESS:8081`. The infrastructure VM uses its gateway, `http://PRIVATE_ADDRESS:8080/api`.
+- `customerId` is the account's ID from its own sign-in answer. The hook fails if the sign-in gives no usable access token, or if the sign-in or the profile belongs to another customer.
 - Use an activated customer account that holds no personal data and has no other use. Identity needs registration, sign-in and the profile enabled.
 - One run sends two requests to `/api/auth` through the gateway, which allows ten a minute from one address. Set `GATEWAY_TRUSTED_PEERS` first. Otherwise all customers share that limit with the check, and a busy minute can fail a good release.
 
