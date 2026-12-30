@@ -31,7 +31,8 @@ class ReviewEvidenceDispatcher {
    */
   private static final String NEXT =
       """
-      select id,customer_id,provider_id,revision,check_in,city_code,
+      select id,customer_id,provider_id,revision,city_code,
+        case when review_eligible_from=check_in then check_in end as eligible_from,
         case status when 'CANCELLATION_REQUESTED' then before_cancel else status end as state
       from commerce_booking
       where revision>evidence_revision
@@ -58,7 +59,7 @@ class ReviewEvidenceDispatcher {
       UUID provider,
       long revision,
       String state,
-      LocalDate checkIn,
+      LocalDate eligibleFrom,
       String cityCode) {}
 
   @Scheduled(fixedDelay = 1000, scheduler = "evidenceScheduler")
@@ -79,7 +80,7 @@ class ReviewEvidenceDispatcher {
                     row.getObject("provider_id", UUID.class),
                     row.getLong("revision"),
                     row.getString("state"),
-                    row.getObject("check_in", LocalDate.class),
+                    row.getObject("eligible_from", LocalDate.class),
                     row.getString("city_code")));
     if (due.isEmpty() || !send(due.getFirst())) return false;
     jdbc.update(
@@ -97,8 +98,9 @@ class ReviewEvidenceDispatcher {
     body.put("providerId", evidence.provider());
     body.put("appliedRevision", evidence.revision());
     body.put("reservationStatus", evidence.state());
-    body.put("eligibleFrom", evidence.checkIn().toString());
-    // Without a zone Reviews treats the stay as unavailable instead of guessing its first day.
+    // Without a date or a zone Reviews treats the stay as unavailable. Nothing here is a guess.
+    if (evidence.eligibleFrom() != null)
+      body.put("eligibleFrom", evidence.eligibleFrom().toString());
     BookingCheckoutService.marketZone(evidence.cityCode())
         .ifPresent(zone -> body.put("propertyTimeZone", zone.getId()));
     try {

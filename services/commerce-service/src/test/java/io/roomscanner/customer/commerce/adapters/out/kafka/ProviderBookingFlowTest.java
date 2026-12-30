@@ -19,6 +19,7 @@ import io.roomscanner.customer.commerce.application.*;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +49,8 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   private static final String ERROR =
       "\"error\":{\"errorCode\":\"ERR_QUOTE_EXPIRED\",\"message\":\"Quote expired\"}";
 
+  private static final LocalDate CHECK_IN = LocalDate.of(2027, 1, 15);
+
   private final UUID customer = Ids.next();
   private final UUID booking = Ids.next();
   private final UUID payment = Ids.next();
@@ -65,6 +68,7 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   private BookingCancellationService cancellations;
   private ProviderBookingDispatcher dispatcher;
   private ProviderBookingReplies replies;
+  private BookingOutcomeService outcomes;
 
   @BeforeEach
   void paidOrder() {
@@ -74,7 +78,7 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
     when(processor.settle(any(), anyString(), anyString(), anyString(), eq(11475L)))
         .thenReturn(captured("settled"));
     var settlement = new SettlementService(jdbc, tx, processor, outbox, clock);
-    var outcomes = new BookingOutcomeService(jdbc, tx, settlement, outbox);
+    outcomes = new BookingOutcomeService(jdbc, tx, settlement, outbox);
     cancellations = new BookingCancellationService(jdbc, tx, repository, outbox);
     dispatcher = new ProviderBookingDispatcher(jdbc, tx, new ProviderMessages(kafka));
     replies = new ProviderBookingReplies(jdbc, new OwnerDecisionService(jdbc, outcomes));
@@ -242,6 +246,77 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
     assertThat(body.get("releaseResult").get("status").asString()).isEqualTo("SUCCEEDED");
     assertThat(UUID.fromString(header(sent.getLast(), "eventId"))).isNotNull();
     assertThat(dispatchNext()).isEmpty();
+  }
+
+  private void createAcceptedWith(String reviewDate) {
+    dispatcher.dispatch();
+    reply(
+        ProviderMessages.CREATE_REPLY,
+        "\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"PENDING_APPROVAL\",\"revision\":1,\"reviewEligibleFrom\":"
+            + reviewDate);
+  }
+
+  private void confirmedWith(String reviewDate) {
+    outcome(
+        "\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"CONFIRMED\",\"revision\":2,\"reviewEligibleFrom\":"
+            + reviewDate
+            + ","
+            + RELEASE);
+  }
+
+  private LocalDate firstReviewDate() {
+    return repository.find(customer, booking).reviewEligibleFrom();
+  }
+
+  @Test
+  void theFirstReviewDateComesFromTheHotel() {
+    createAccepted();
+    confirmedWith("\"" + CHECK_IN + "\"");
+
+    assertThat(firstReviewDate()).isEqualTo(CHECK_IN);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"null", "\"2020-01-01\"", "\"soon\""})
+  void aConfirmationWithoutTheRightReviewDateIsAcceptedButNotReviewable(String reviewDate) {
+    createAcceptedWith("\"" + CHECK_IN + "\"");
+    confirmedWith(reviewDate);
+
+    assertThat(status()).isEqualTo("CONFIRMED");
+    assertThat(firstReviewDate()).isNull();
+  }
+
+  @Test
+  void aConfirmationThatLeavesTheReviewDateOutIsNotReviewable() {
+    createAcceptedWith("\"" + CHECK_IN + "\"");
+    outcome(
+        "\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"CONFIRMED\",\"revision\":2,"
+            + RELEASE);
+
+    assertThat(status()).isEqualTo("CONFIRMED");
+    assertThat(firstReviewDate()).isNull();
+  }
+
+  @Test
+  void aStatusReplyKeepsTheReviewDateTheHotelAlreadySent() {
+    createAcceptedWith("\"" + CHECK_IN + "\"");
+    new OwnerDecisionService(jdbc, outcomes)
+        .apply(
+            order,
+            new OwnerDecisionService.Decision(
+                2,
+                "CONFIRMED",
+                BOOKING_ID,
+                new OwnerDecisionService.PaymentAction("act-1", 11475, "USD"),
+                null));
+
+    assertThat(firstReviewDate()).isEqualTo(CHECK_IN);
   }
 
   @Test

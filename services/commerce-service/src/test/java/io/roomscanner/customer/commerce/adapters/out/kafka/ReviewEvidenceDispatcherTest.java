@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.Ids;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +30,9 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -78,8 +82,8 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
     jdbc.update(
         """
         insert into commerce_booking(id,customer_id,payment_id,quote_id,provider_id,room_id,city_code,check_in,check_out,
-           room_quantity,adults,children,room_name,currency,amount_minor,discount_amount_minor,status)
-        values(?,?,?,?,?,?,'JP-TYO','2027-01-12','2027-01-14',1,2,0,'room','USD',11475,0,'RECONCILING_DISPATCH')
+           room_quantity,adults,children,room_name,currency,amount_minor,discount_amount_minor,status,review_eligible_from)
+        values(?,?,?,?,?,?,'JP-TYO','2027-01-12','2027-01-14',1,2,0,'room','USD',11475,0,'RECONCILING_DISPATCH','2027-01-12')
         """,
         booking,
         customer,
@@ -141,6 +145,20 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
                      "reservationStatus":"CONFIRMED","eligibleFrom":"2027-01-12","propertyTimeZone":"Asia/Tokyo"}
                     """
                         .formatted(booking, customer, provider)));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"2027-01-11", "2027-01-13"})
+  void aStayWithoutTheHotelsOwnFirstDayIsSentWithoutADate(LocalDate fromHotel) {
+    jdbc.update(
+        "update commerce_booking set review_eligible_from=? where id=?", fromHotel, booking);
+    hotelAnswered(2, "CONFIRMED", null);
+
+    evidence.publish();
+
+    assertThat(sentStates()).containsExactly("2 CONFIRMED");
+    assertThat(new JsonMapper().readTree(sent.getFirst().value()).has("eligibleFrom")).isFalse();
   }
 
   @Test

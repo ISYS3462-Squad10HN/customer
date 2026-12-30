@@ -1,6 +1,7 @@
 package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
+import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -19,6 +20,9 @@ public class BookingOutcomeService {
   private final SettlementService settlement;
   private final CommerceOutbox outbox;
 
+  /** The first review date in a hotel's message, or no date when the hotel left it out. */
+  public record ReviewStart(LocalDate date) {}
+
   public BookingOutcomeService(
       JdbcTemplate jdbc,
       TransactionTemplate tx,
@@ -32,7 +36,18 @@ public class BookingOutcomeService {
 
   public void apply(
       UUID bookingId, long revision, String outcome, UUID namedBookingId, UUID action) {
-    apply(bookingId, revision, outcome, namedBookingId, action, null);
+    apply(bookingId, revision, outcome, namedBookingId, action, null, null);
+  }
+
+  /** A null review start means that this kind of message never carries one. */
+  public void apply(
+      UUID bookingId,
+      long revision,
+      String outcome,
+      UUID namedBookingId,
+      UUID action,
+      ReviewStart reviewStart) {
+    apply(bookingId, revision, outcome, namedBookingId, action, reviewStart, null);
   }
 
   void apply(
@@ -41,6 +56,7 @@ public class BookingOutcomeService {
       String outcome,
       UUID namedBookingId,
       UUID action,
+      ReviewStart reviewStart,
       UUID eventId) {
     if ("OUTCOME_UNKNOWN".equals(outcome) || "BOOKING_NOT_FOUND".equals(outcome)) return;
     UUID payment =
@@ -119,12 +135,15 @@ public class BookingOutcomeService {
               }
               jdbc.update(
                   """
-        update commerce_booking set revision=?,status=?,provider_booking_id=?,before_cancel=? where id=?
+        update commerce_booking set revision=?,status=?,provider_booking_id=?,before_cancel=?,
+          review_eligible_from=case when ? then ?::date else review_eligible_from end where id=?
         """,
                   revision,
                   next,
                   providerBookingId,
                   "CANCELLATION_REQUESTED".equals(next) ? restore : null,
+                  reviewStart != null,
+                  reviewStart == null ? null : reviewStart.date(),
                   bookingId);
               return paymentId;
             });

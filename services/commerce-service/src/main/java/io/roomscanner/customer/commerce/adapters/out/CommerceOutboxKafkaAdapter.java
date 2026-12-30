@@ -1,8 +1,10 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
+import io.roomscanner.customer.commerce.application.BookingOutcomeService.ReviewStart;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
 import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
+import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -111,7 +113,8 @@ public class CommerceOutboxKafkaAdapter {
         jdbc.queryForList(
             """
       select kind,aggregate_id,dedup_key,payload::text as body,payload->>'revision' as revision,payload->>'status' as status,
-             (payload->>'reservation')::uuid as reservation,(payload->>'actionId')::uuid as action_id
+             (payload->>'reservation')::uuid as reservation,(payload->>'actionId')::uuid as action_id,
+             payload->>'reviewEligibleFrom' as review_from
         from commerce_outbox where id=?
         and not exists(select 1 from commerce_inbox where source='local' and event_id=?)""",
             Long.valueOf(event),
@@ -138,7 +141,8 @@ public class CommerceOutboxKafkaAdapter {
               Long.parseLong((String) row.get("revision")),
               (String) row.get("status"),
               (UUID) row.get("reservation"),
-              (UUID) row.get("action_id"));
+              (UUID) row.get("action_id"),
+              reviewStart((String) row.get("review_from")));
       default -> {
         /* Notifications and settlement reports stay in the local evidence log. */
       }
@@ -147,5 +151,9 @@ public class CommerceOutboxKafkaAdapter {
     jdbc.update(
         "insert into commerce_inbox(source,event_id) values ('local',?) on conflict do nothing",
         event);
+  }
+
+  private static ReviewStart reviewStart(String date) {
+    return new ReviewStart(date == null ? null : LocalDate.parse(date));
   }
 }

@@ -45,8 +45,9 @@ Commerce writes the newest hotel revision of each booking to `roomscanner.cp.com
 
 - The fields match `BookingEligibilityEvidence`. `reservationStatus` is one of its values except `UNKNOWN`.
 - A cancellation request changes nothing until the hotel decides. Until then the message carries the state from before the request.
-- `eligibleFrom` is the check-in date of the order, the same date Trips shows. It does not come from the hotel's `reviewEligibleFrom` field yet.
-- `propertyTimeZone` comes from the rule that Commerce uses to check booking dates: Japan and South Korea each have one zone. The hotel does not send a zone. For any other market the field is missing, and the stay is unavailable for review.
+- `eligibleFrom` is the `reviewEligibleFrom` date the hotel sent for the booking, and Trips shows the same date. The contract defines it as the first day of the stay. If the hotel's confirmation has no date, an unreadable one, or one that differs from the check-in date, the field is missing and the stay is unavailable for review. Commerce never fills it in from the check-in date.
+- A hotel's status reply has no date in the contract, so it keeps the one from an earlier message. If the hotel's own answers were lost and only the status reply arrived, the field stays missing.
+- `propertyTimeZone` comes from the rule that Commerce uses to check booking dates: Japan (`Asia/Tokyo`) and South Korea (`Asia/Seoul`) each have one zone. The hotel does not send a zone. [Hùng supports this limited rule](https://github.com/ISYS3462-Squad10HN/customer/pull/461#pullrequestreview-6555383929) once it is agreed on #100. For any other market the field is missing, and the stay is unavailable for review.
 - Expect repeats and skipped revisions, and ignore a lower revision. If Commerce crashes in the middle of a send, an older revision can land after a newer one. A running consumer ignores it, but compaction then keeps only the older one. A booking that failed before the hotel answered is never sent.
 - PMS stays are not sent yet.
 
@@ -68,7 +69,7 @@ Do this before any new or emptied Reviews projection reads the topic, because th
 
 `ReviewEvidenceDispatcherTest` runs that file after a late, older message and checks that a new consumer ends with the current confirmed and cancelled states. `PostgresReviewPersistenceTest` checks that the stored projection keeps those states when the older message arrives once more after them. The consumer itself, and step 4, are not built yet (#100).
 
-Commerce sends with `COMMERCE_REVIEW_EVIDENCE_ENABLED=true`, after `infra/data/kafka.sh` and the migration `V20__review_evidence.sql`. The first run also sends every earlier booking that a hotel answered. It is off by default, and production does not pass it yet.
+Commerce sends with `COMMERCE_REVIEW_EVIDENCE_ENABLED=true`, after `infra/data/kafka.sh` and the migration `V20__review_evidence.sql`. The first run also sends every earlier booking that a hotel answered. Commerce did not store the hotel's date before `V20`, so those stays stay unavailable for review until the hotel sends a newer decision with a date. It is off by default, and production does not pass it yet.
 
 Shared synthetic fixture (eligible date 2027-01-12, Asia/Tokyo): confirmation revision 2, 2027-01-11T14:59:59.999999999Z is too early and 15:00:00Z is eligible; duplicate revision 2 is a no-op; cancellation revision 3 revokes eligibility; replaying confirmation revision 2 leaves revision 3 revoked. See `ReviewEligibilityFoundationTest`. This fixture can be reused by Commerce without importing Reviews source.
 
