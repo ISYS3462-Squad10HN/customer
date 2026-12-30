@@ -18,6 +18,16 @@
   font-size: 2.25rem;
 }
 
+/* A label is inline, so its padding would cover the hint below it. */
+.profile__avatar label {
+  display: inline-block;
+  cursor: pointer;
+}
+
+.profile__avatar .registration__hint {
+  margin-block: var(--rs-space-2);
+}
+
 /* The file input is hidden, so its label shows the keyboard focus. */
 .profile__avatar input:focus-visible + label {
   outline: var(--rs-focus-ring);
