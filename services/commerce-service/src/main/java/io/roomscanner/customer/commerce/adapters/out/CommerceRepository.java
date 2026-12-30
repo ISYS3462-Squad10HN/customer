@@ -224,7 +224,8 @@ public class CommerceRepository implements CommerceStore {
 
   private static final String BOOKINGS =
       """
-    select b.*,p.status as payment_status,q.provider_name,
+    select b.*,case when p.status='RELEASED' and p.paid_out_at is not null then 'PAID_OUT'
+        else p.status end as payment_status,q.provider_name,
       exists(select 1 from commerce_owner_reference r where r.id=b.provider_booking_id) as local_reference
     from commerce_booking b
     join commerce_quote q on q.id=b.quote_id and q.customer_id=b.customer_id

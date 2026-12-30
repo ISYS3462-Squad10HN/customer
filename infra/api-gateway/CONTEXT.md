@@ -23,4 +23,34 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Start with health only. The disposable E2E overlay routes Commerce readiness through Eureka and Spring Cloud LoadBalancer. Its failover check stops one of two Commerce replicas. The public `GET /api/reviews/feedback-options` route resolves Reviews through the same readiness-aware load balancer and strips browser credentials.
 
-The `commerce` and `commerce-demo` profiles are off by default. `commerce` routes Identity sessions, Stripe webhooks and the signed-in Commerce paths. `commerce-demo` replaces it with the same routes plus the fixture catalogue and `/api/demo/**`, so change both files together. Both strip browser-supplied customer and gateway headers. The `IdentitySession` filter checks the Identity token and revocation through a read-only `redis-identity` ACL user. An unavailable revocation store returns 503. Protected Commerce routes forward the verified `X-Customer-Id` with a private `X-Commerce-Gateway` credential. Keep demo routes on loopback and add authentication rate limits before any deployment.
+Every profile routes the contract's `/auth` operations to Identity: registration, activation, sign-in, refresh, sign-out, password reset and SSO. Identity answers 404 for an operation it has not enabled. One source address gets 10 requests to `/api/auth` in any 60 seconds (BE-U04). Beyond that the answer is 429 `RATE_LIMITED` with `Retry-After`. If no Identity instance can be reached, the answer is 503 at once. If a request was sent but not answered within 12 seconds, it is 504, because it may still have gone through. `GET` and `PATCH /api/customers/me` go to Identity in the same way, outside that limit, and Identity checks the access token itself.
+
+**Identity writes.** The gateway reads the full body of each allowed Identity POST, PATCH and DELETE before forwarding it. The limit is 16,384 bytes, including for chunked requests. Larger bodies get 413 `PAYLOAD_TOO_LARGE`. Omit `Content-Encoding` or use `identity`. Other encodings get 415 `UNSUPPORTED_MEDIA_TYPE`. These refusals never reach Identity. The auth limiter runs first.
+
+**Answers by route.** The gateway follows the [Identity contract at d318dcf](https://github.com/ISYS3462-Squad10HN/api-contract/blob/d318dcfcbbdbdfadb790b9486d73573965f9d309/API%20contracts/customer-portal.openapi.yaml), merged with [API #49](https://github.com/ISYS3462-Squad10HN/api-contract/pull/49). The responses below use `ApiError`. See [Testing sign-in](../testing-cd/README.md#testing-sign-in) for the separate Identity prerequisites.
+
+| Gateway response | Applicable operations |
+|---|---|
+| 429 with `Retry-After` | All `/auth` operations. This limiter excludes `/customers/me`. |
+| 413 | All 13 operations. GET checks only the declared length. Writes check the complete body. |
+| 415 | POST, PATCH and DELETE only. |
+| 503 and 504 | All `/auth` operations and GET/PATCH `/customers/me`. |
+
+- **429, 413, 415** mean the gateway refused the request before Identity saw it. Respect any retry delay and check that the credential is still valid.
+- **503:** from the gateway, no Identity instance was reached and nothing happened. Identity can also answer 503 itself, and then the operation's own contract text applies.
+- **504, 502 from nginx, or no answer:** unknown. The request may have been carried out, so the web app says that it could not confirm the result and never sends it again by itself.
+- **Google registration** (`POST /auth/sso/registrations`): after a 503, a 504, a 502 without a usable answer or a lost connection, an account may already exist. The web app closes the form and starts a new Google sign-in. It asks for the details again only if that callback returns `REGISTRATION_REQUIRED`.
+
+**One dispatch.** Each handling gateway attempt dispatches to Identity at most once. Nginx retries other requests on a second upstream, but not `/api/auth/`: an emailed link, a Google code and a refresh cookie work once, also when the request is a `GET`. [nginx-auth-replay.test.mjs](../../scripts/ci/nginx-auth-replay.test.mjs) loses the first answer and counts the requests.
+
+**Source.** The limiter starts at the connection and goes left through `X-Forwarded-For`, but only past an address in `GATEWAY_TRUSTED_PEERS` and at most `GATEWAY_TRUSTED_PROXIES` times (default 2: the ingress, then the web container). It stops at the first address that is not listed. Anything further left was written by the client and is ignored. A short chain, or an entry that is no address, is counted for the proxy that sent it. An IPv6 customer counts as one /64.
+
+List the proxies' own addresses, or a network that holds nothing else, separated by commas. Host names are refused, and so is a network that covers everyone. The list is empty by default. The header is then ignored, so all customers behind one proxy share one allowance, and the gateway logs a warning at startup. Do not list a network whose bridge address other callers can use: when Docker publishes the web container's port, every caller arrives from the bridge.
+
+On Testing, cloudflared connects to nginx, and [testing.conf](../nginx/testing.conf) takes the visitor from `CF-Connecting-IP`. [https.conf.template](../nginx/https.conf.template) ignores that header, because customers connect to it directly. Both replace any `X-Forwarded-For` that the visitor sent.
+
+**Capacity.** `GATEWAY_AUTH_REQUESTS_PER_MINUTE` changes the allowance. Each process tracks up to 10,000 sources. When every slot has accepted a request in the last 60 seconds, new sources get 429 with `Retry-After` rounded up to the next available slot. Tracked sources keep their remaining allowance. Refusals never extend a window.
+
+**Restarts and replicas.** Use one gateway for this process-local limit. A restart clears all counters. To preserve the window during a planned restart, pause auth traffic at ingress until 60 seconds after the last acceptance. Each additional replica has a separate allowance. Continuous enforcement across unplanned restarts or multiple replicas requires shared limits before rollout.
+
+The `commerce` and `commerce-demo` profiles are off by default. `commerce` routes Stripe webhooks and the signed-in Commerce paths. `commerce-demo` replaces it with the same routes plus the fixture catalogue and `/api/demo/**`, so change both files together. Both strip browser-supplied customer and gateway headers. The `IdentitySession` filter checks the Identity token and revocation through a read-only `redis-identity` ACL user. An unavailable revocation store returns 503. Protected Commerce routes forward the verified `X-Customer-Id` with a private `X-Commerce-Gateway` credential. Keep demo routes on loopback. The limits for signed-in customers (120 a minute) and other anonymous requests (60 a minute) are still open in [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
