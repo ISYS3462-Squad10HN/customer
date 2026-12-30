@@ -75,7 +75,7 @@ With `FIXTURE_PAYOUTS=true`, open `/partner-fixture/payouts` on the Testing site
 | Test cases: Send a late request | The request is 90 seconds old. Commerce refuses it and creates no link. |
 | Test cases: Send the request twice | Both requests are the same. Only the first answer is used. |
 
-When Commerce does not answer within 10 seconds, the page says so and shows no old status. The page asks once more after 5 seconds with the same request. It never logs or keeps a setup link.
+When Commerce does not answer within 10 seconds, the page says so and shows no old status. The page asks once more after 5 seconds with the same request. It never logs or keeps a setup link. It ignores an answer with an expired link, a missing or invalid time, or any field that is not in the contract.
 
 ## Partner cities through the PMS
 

@@ -2,6 +2,7 @@ package io.roomscanner.customer.discovery.fixtures;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.net.URI;
 import java.time.Clock;
@@ -10,11 +11,14 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiConsumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -163,6 +167,99 @@ class FixturePayoutAccountsTest {
           .as(body)
           .isEqualTo(FixturePayoutAccounts.NO_ANSWER);
     }
+  }
+
+  /** Both payloads of the contract are closed, and every date must be real. */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      quoteCharacter = '`',
+      value = {
+        "CREATE_SETUP_LINK|2027-01-05T09:05:01Z|2027-01-05T08:59:59Z",
+        "CREATE_SETUP_LINK|2027-01-05T09:05:01Z|2027-01-05T09:00:00Z",
+        "CREATE_SETUP_LINK|2027-01-05T09:05:01Z|soon",
+        "CREATE_SETUP_LINK|,\"expiresAt\":\"2027-01-05T09:05:01Z\"|``",
+        "CREATE_SETUP_LINK|\"expiresAt\"|\"note\":1,\"expiresAt\"",
+        "GET_STATUS|2027-01-05T09:00:01Z|yesterday",
+        "GET_STATUS|,\"checkedAt\":\"2027-01-05T09:00:01Z\"|``",
+        "GET_STATUS|\"checkedAt\"|\"id\":\"acct_example\",\"checkedAt\"",
+        "GET_STATUS|\"error\":null|\"error\":{}",
+        "GET_STATUS|\"error\":null|\"other\":null",
+        "GET_STATUS|\"error\":null|\"error\":null,\"contactEmail\":\"a@example.com\""
+      })
+  void aSuccessOutsideTheContractIsDropped(String action, String valid, String wrong) {
+    var good = success(action, "ACTION_REQUIRED", action.equals("CREATE_SETUP_LINK") ? LINK : null);
+    assertThat(answerTo(action, good).state()).isEqualTo("ACTION_REQUIRED");
+    assertThat(good).contains(valid);
+    assertThat(answerTo(action, good.replace(valid, wrong)))
+        .isEqualTo(FixturePayoutAccounts.NO_ANSWER);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      quoteCharacter = '`',
+      value = {
+        "ERR_REQUEST_EXPIRED|ERR_OTHER",
+        "\"payoutAccount\":null|\"payoutAccount\":{}",
+        "\"payoutAccount\":null,|``",
+        ",\"message\":\"Try again later.\"|``",
+        "\"message\"|\"detail\":\"raw\",\"message\""
+      })
+  void aFailureOutsideTheContractIsDropped(String valid, String wrong) {
+    var good = failure("GET_STATUS", "ERR_REQUEST_EXPIRED");
+    assertThat(answerTo("GET_STATUS", good).error()).isEqualTo("ERR_REQUEST_EXPIRED");
+    assertThat(good).contains(valid);
+    assertThat(answerTo("GET_STATUS", good.replace(valid, wrong)))
+        .isEqualTo(FixturePayoutAccounts.NO_ANSWER);
+  }
+
+  private FixturePayoutAccounts.Answer answerTo(String action, String body) {
+    cp = (pp, request) -> pp.receive(reply(request, body));
+    return action.equals("GET_STATUS")
+        ? accounts.status()
+        : accounts.setUp(FixturePayoutAccounts.Case.NORMAL);
+  }
+
+  @Test
+  void aBrokerFailureIsNoAnswer() {
+    cp =
+        (pp, request) -> {
+          throw new IllegalStateException("no broker");
+        };
+    assertThat(accounts.status()).isEqualTo(FixturePayoutAccounts.NO_ANSWER);
+  }
+
+  @Test
+  void aBlockedSendEndsAtTheLimit() {
+    var never = new CountDownLatch(1);
+    cp =
+        (pp, request) -> {
+          try {
+            never.await();
+          } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> assertThat(accounts.status()).isEqualTo(FixturePayoutAccounts.NO_ANSWER));
+  }
+
+  @Test
+  void slowSendsShareTheOneLimit() {
+    var limit = Duration.ofSeconds(1);
+    var slow =
+        new FixturePayoutAccounts(
+            request -> LockSupport.parkNanos(Duration.ofMillis(900).toNanos()),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            limit);
+    var start = System.nanoTime();
+    assertThat(slow.setUp(FixturePayoutAccounts.Case.REPEATED))
+        .isEqualTo(FixturePayoutAccounts.NO_ANSWER);
+    // Two sends alone would take 1.8 seconds.
+    assertThat(Duration.ofNanos(System.nanoTime() - start))
+        .isBetween(limit, Duration.ofMillis(1600));
   }
 
   @Test

@@ -4,8 +4,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.net.URI;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +40,16 @@ final class FixturePayoutAccounts {
   private static final String STATUS = "GET_STATUS";
   private static final Set<String> STATES =
       Set.of("NOT_STARTED", "ACTION_REQUIRED", "IN_REVIEW", "READY", "RESTRICTED");
+
+  private static final Set<String> ERRORS =
+      Set.of(
+          "ERR_REQUEST_EXPIRED",
+          "ERR_PAYOUT_COUNTRY_UNSUPPORTED",
+          "ERR_PAYOUT_PROVIDER_UNAVAILABLE");
+  private static final Set<String> FIELDS =
+      Set.of("status", "action", "providerId", "payoutAccount", "error");
+  private static final Set<String> FIELDS_WITH_LINK =
+      Set.of("status", "action", "providerId", "payoutAccount", "error", "setupLink");
 
   /** CP refuses a link request older than 60 seconds. */
   private static final Duration TOO_OLD = Duration.ofSeconds(90);
@@ -87,6 +99,8 @@ final class FixturePayoutAccounts {
   }
 
   private Answer ask(String action, Case test) {
+    // One limit for the sends and the answer together.
+    var end = System.nanoTime() + limit.toNanos();
     var correlation = UUID.randomUUID().toString();
     var request =
         request(
@@ -96,15 +110,14 @@ final class FixturePayoutAccounts {
     var answer = new CompletableFuture<Answer>();
     waiting.put(correlation, new Waiting(action, answer));
     try {
-      send.accept(request);
-      if (test == Case.REPEATED) send.accept(request);
-      var half = limit.dividedBy(2).toMillis();
+      send(request, end);
+      if (test == Case.REPEATED) send(request, end);
       try {
-        return answer.get(half, TimeUnit.MILLISECONDS);
+        return answer.get(end - limit.toNanos() / 2 - System.nanoTime(), TimeUnit.NANOSECONDS);
       } catch (TimeoutException lost) {
         // A retry is the same request: same correlation, idempotency key and time.
-        send.accept(request);
-        return answer.get(half, TimeUnit.MILLISECONDS);
+        send(request, end);
+        return answer.get(end - System.nanoTime(), TimeUnit.NANOSECONDS);
       }
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
@@ -114,6 +127,13 @@ final class FixturePayoutAccounts {
     } finally {
       waiting.remove(correlation);
     }
+  }
+
+  /** Kafka can block a send for a minute, so another thread does it. */
+  private void send(ProducerRecord<String, byte[]> request, long end)
+      throws InterruptedException, ExecutionException, TimeoutException {
+    CompletableFuture.runAsync(() -> send.accept(request), Thread::startVirtualThread)
+        .get(end - System.nanoTime(), TimeUnit.NANOSECONDS);
   }
 
   private static ProducerRecord<String, byte[]> request(
@@ -149,29 +169,49 @@ final class FixturePayoutAccounts {
     if (answer != null) request.answer().complete(answer);
   }
 
-  /** The agreed answer to this request, or null. */
-  private static Answer read(byte[] value, String action) {
+  /** The agreed answer to this request, or null. The contract allows no other field. */
+  private Answer read(byte[] value, String action) {
     try {
       var body = JSON.readTree(value);
+      var account = body.path("payoutAccount");
+      var error = body.path("error");
       if (!action.equals(text(body, "action"))
           || !PROVIDER.toString().equals(text(body, "providerId"))) return null;
       var link = body.path("setupLink");
       if ("FAILURE".equals(text(body, "status"))) {
-        var error = text(body.path("error"), "errorCode");
-        return error.isEmpty() || !link.isMissingNode() ? null : new Answer(null, null, error);
+        var code = text(error, "errorCode");
+        boolean isAgreed =
+            hasOnly(body, FIELDS)
+                && account.isNull()
+                && hasOnly(error, Set.of("errorCode", "message"))
+                && error.path("message").isString()
+                && ERRORS.contains(code);
+        return isAgreed ? new Answer(null, null, code) : null;
       }
-      var state = text(body.path("payoutAccount"), "state");
+      var state = text(account, "state");
       if (!"SUCCESS".equals(text(body, "status"))
-          || !STATES.contains(state)
-          || SET_UP.equals(action) == link.isMissingNode()) return null;
-      if (link.isMissingNode()) return new Answer(state, null, null);
+          || !error.isNull()
+          || !hasOnly(account, Set.of("state", "checkedAt"))
+          || !STATES.contains(state)) return null;
+      OffsetDateTime.parse(text(account, "checkedAt"));
+      if (!SET_UP.equals(action))
+        return hasOnly(body, FIELDS) ? new Answer(state, null, null) : null;
+      if (!hasOnly(body, FIELDS_WITH_LINK) || !hasOnly(link, Set.of("url", "expiresAt")))
+        return null;
       var url = URI.create(text(link, "url"));
-      return "https".equals(url.getScheme()) && url.getHost() != null
+      var expiresAt = OffsetDateTime.parse(text(link, "expiresAt")).toInstant();
+      return "https".equals(url.getScheme())
+              && url.getHost() != null
+              && expiresAt.isAfter(clock.instant())
           ? new Answer(state, url, null)
           : null;
-    } catch (JacksonException | IllegalArgumentException unusable) {
+    } catch (JacksonException | IllegalArgumentException | DateTimeException unusable) {
       return null;
     }
+  }
+
+  private static boolean hasOnly(JsonNode node, Set<String> fields) {
+    return node.isObject() && Set.copyOf(node.propertyNames()).equals(fields);
   }
 
   private static String text(JsonNode body, String field) {

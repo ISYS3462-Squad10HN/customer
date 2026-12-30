@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -36,7 +37,7 @@ class FixturePayoutPageTest {
               sent.add(request);
               if (answer != null) accounts.receive(reply(request, answer));
             },
-            Clock.systemUTC(),
+            Clock.fixed(FixturePayoutAccountsTest.NOW, ZoneOffset.UTC),
             Duration.ofMillis(100));
     page = new FixturePayoutPage(accounts, 0);
     page.start();
