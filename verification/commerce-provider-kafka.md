@@ -99,7 +99,7 @@ Connect it again after the Kafka container is recreated. Opening Kafka to anothe
 
 PP starts with new messages, not with the ones from before it joined.
 
-To remove access, run the same command with `remove` at the end. It also stops a client that is connected. Run the script again to change the password. An open connection survives a password change, so restart Kafka too if the old password leaked.
+To remove access, run the same command with `remove` at the end. It also stops a client that is connected. Access is gone only when it ends with `The Provider Portal login is removed.` If Kafka cannot be reached or refuses the admin login, the script fails and says that access may remain. Run the script again to change the password. An open connection survives a password change, so restart Kafka too if the old password leaked.
 
 ## Check it
 

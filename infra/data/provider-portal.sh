@@ -17,7 +17,14 @@ elif [[ "$action" != remove ]]; then
 fi
 
 config=$(mktemp)
-trap 'rm -f "$config"' EXIT
+finish() {
+  local status=$?
+  rm -f "$config"
+  if ((status)) && [[ "$action" == remove ]]; then
+    echo 'The removal did not finish, so the Provider Portal may still have access. Run it again.' >&2
+  fi
+}
+trap finish EXIT
 login() {
   cat > "$config" <<EOF
 security.protocol=SASL_SSL
@@ -42,21 +49,31 @@ allow() {
 
 login PLAIN org.apache.kafka.common.security.plain.PlainLoginModule admin "$DATA_ADMIN_PASSWORD"
 if [[ "$action" == remove ]]; then
+  # Each answer is stored first, because a failed question must stop the script and not look empty.
   # The broker checks permissions on every request, so this also stops a client that is connected.
+  permissions=$(kafka acls --list --principal User:provider-portal)
   while read -r type name pattern; do
+    if [[ -z "$type" ]]; then continue; fi
     operations=(--operation Read --operation Describe)
     if [[ "$type" == TOPIC ]]; then operations+=(--operation Write); fi
     kafka acls --remove --force --allow-principal User:provider-portal "${operations[@]}" \
       "--${type,,}" "$name" --resource-pattern-type "${pattern,,}" >/dev/null </dev/null
-  done < <(kafka acls --list --principal User:provider-portal |
-    sed -n 's/.*resourceType=\([A-Z]*\), name=\([^,]*\), patternType=\([A-Z]*\).*/\1 \2 \3/p')
-  if kafka acls --list --principal User:provider-portal | grep -Fq "(principal=User:provider-portal,"; then
+  done <<< "$(sed -n 's/.*resourceType=\([A-Z]*\), name=\([^,]*\), patternType=\([A-Z]*\).*/\1 \2 \3/p' \
+    <<< "$permissions")"
+  permissions=$(kafka acls --list --principal User:provider-portal)
+  if [[ "$permissions" == *"(principal=User:provider-portal,"* ]]; then
     echo 'The Provider Portal still has permissions' >&2
     exit 1
   fi
-  if kafka configs --describe --entity-type users --entity-name provider-portal | grep -q SCRAM; then
+  credentials=$(kafka configs --describe --entity-type users --entity-name provider-portal)
+  if [[ "$credentials" == *SCRAM* ]]; then
     kafka configs --alter --entity-type users --entity-name provider-portal \
       --delete-config SCRAM-SHA-512 >/dev/null
+    credentials=$(kafka configs --describe --entity-type users --entity-name provider-portal)
+  fi
+  if [[ "$credentials" == *SCRAM* ]]; then
+    echo 'The Provider Portal still has its login' >&2
+    exit 1
   fi
   echo 'The Provider Portal login is removed.'
   exit 0
