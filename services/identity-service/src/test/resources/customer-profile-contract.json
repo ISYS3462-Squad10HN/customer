@@ -1,0 +1,430 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RoomScanner Customer Portal API",
+    "version": "2.0.0-draft.1"
+  },
+  "paths": {
+    "/customers/me": {
+      "get": {
+        "tags": [
+          "Customer profile"
+        ],
+        "operationId": "getMyProfile",
+        "summary": "Read the signed-in customer's profile (CP-PROFILE-S01, U01)",
+        "security": [
+          {
+            "bearerJwe": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerProfile"
+                },
+                "examples": {
+                  "profile": {
+                    "value": {
+                      "customerId": "0194e07e-8a21-7bd0-8c15-1e33cb4d0021",
+                      "email": "minh_nguyen@example.com",
+                      "phone": {
+                        "dialCode": "+84",
+                        "number": "912345678"
+                      },
+                      "countryOfResidence": "VN",
+                      "birthday": "1998-04-12",
+                      "passportNumber": null,
+                      "authMethod": "LOCAL",
+                      "avatarUrl": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "413": {
+            "$ref": "#/components/responses/IdentityBodyTooLarge"
+          },
+          "503": {
+            "$ref": "#/components/responses/UnavailableError"
+          },
+          "504": {
+            "$ref": "#/components/responses/IdentityOutcomeUnknown"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Customer profile"
+        ],
+        "operationId": "updateMyProfile",
+        "summary": "Edit permitted profile fields (CP-PROFILE-S01, U01, U02)",
+        "description": "If a new countryOfResidence maps to a different shard, the whole account moves to that shard before the response returns. Login by email and phone keeps working afterwards.",
+        "security": [
+          {
+            "bearerJwe": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerProfilePatch"
+              },
+              "examples": {
+                "moveToTaiwan": {
+                  "value": {
+                    "countryOfResidence": "TW"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerProfile"
+                },
+                "examples": {
+                  "saved": {
+                    "value": {
+                      "customerId": "0194e07e-8a21-7bd0-8c15-1e33cb4d0021",
+                      "email": "minh_nguyen@example.com",
+                      "phone": {
+                        "dialCode": "+84",
+                        "number": "912345678"
+                      },
+                      "countryOfResidence": "TW",
+                      "birthday": "1998-04-12",
+                      "passportNumber": null,
+                      "authMethod": "LOCAL",
+                      "avatarUrl": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "413": {
+            "$ref": "#/components/responses/IdentityBodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/IdentityEncodingUnsupported"
+          },
+          "503": {
+            "$ref": "#/components/responses/UnavailableError"
+          },
+          "504": {
+            "$ref": "#/components/responses/IdentityOutcomeUnknown"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "ConflictError": {
+        "description": "Conflicts with the current state, such as a duplicate email or a changed price",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "duplicateEmail": {
+                "value": {
+                  "code": "EMAIL_TAKEN",
+                  "message": "This email is already registered",
+                  "traceId": "4bf92f3577b34dab"
+                }
+              },
+              "priceChanged": {
+                "value": {
+                  "code": "PRICE_CHANGED",
+                  "message": "The total is now 150.00 USD. Please review before paying.",
+                  "traceId": "4bf92f3577b34dac"
+                }
+              }
+            }
+          }
+        }
+      },
+      "IdentityBodyTooLarge": {
+        "description": "The gateway rejected the request before forwarding it to Identity. For GET the declared Content-Length exceeds 16384 bytes. For writes the complete body exceeds 16384 bytes.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "tooLarge": {
+                "value": {
+                  "code": "PAYLOAD_TOO_LARGE",
+                  "message": "The request body exceeds 16 KiB.",
+                  "traceId": "4bf92f3577b34db8"
+                }
+              }
+            }
+          }
+        }
+      },
+      "IdentityEncodingUnsupported": {
+        "description": "The request uses a Content-Encoding other than identity. The gateway refused it before Identity saw it, so nothing changed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "compressed": {
+                "value": {
+                  "code": "UNSUPPORTED_MEDIA_TYPE",
+                  "message": "Send the request body without compression.",
+                  "traceId": "4bf92f3577b34db7"
+                }
+              }
+            }
+          }
+        }
+      },
+      "IdentityOutcomeUnknown": {
+        "description": "This gateway attempt got no usable answer from Identity. It timed out, or the connection to\nIdentity dropped. The request may have reached Identity, so its outcome is unknown. The gateway\nsent this attempt to Identity no more than once. Do not report success or failure, and do not\nsend the request again without the customer asking. A link, code or refresh cookie may already\nbe used. Treat a 502 and a lost connection to the gateway the same way.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "unknown": {
+                "value": {
+                  "code": "GATEWAY_TIMEOUT",
+                  "message": "Accounts did not answer in time. The request may still have gone through.",
+                  "traceId": "4bf92f3577b34db9"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UnauthorizedError": {
+        "description": "Missing, wrong, expired or revoked credentials",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "unauthorized": {
+                "value": {
+                  "code": "UNAUTHENTICATED",
+                  "message": "Email, phone or password is incorrect",
+                  "traceId": "4bf92f3577b34da7"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UnavailableError": {
+        "description": "A required service or PP did not answer in time, or the gateway could not check the token against the session store and refused the request (it fails closed). Nothing was authenticated or booked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "unavailable": {
+                "value": {
+                  "code": "SERVICE_UNAVAILABLE",
+                  "message": "The service is temporarily unavailable",
+                  "traceId": "4bf92f3577b34db0"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Invalid request fields",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "invalid": {
+                "value": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "Some fields are invalid",
+                  "traceId": "4bf92f3577b34da6",
+                  "details": [
+                    {
+                      "field": "password",
+                      "issue": "Must contain an uppercase letter, a number and a special character"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "issue": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Country": {
+        "type": "string",
+        "pattern": "^[A-Z]{2}$",
+        "description": "ISO 3166-1 alpha-2 code."
+      },
+      "CustomerProfile": {
+        "type": "object",
+        "description": "Account details owned by Identity. Read the membership from GET /memberships/me, which Commerce owns.",
+        "required": [
+          "customerId",
+          "email",
+          "phone",
+          "countryOfResidence",
+          "birthday",
+          "authMethod"
+        ],
+        "properties": {
+          "customerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "$ref": "#/components/schemas/Phone"
+          },
+          "countryOfResidence": {
+            "$ref": "#/components/schemas/Country"
+          },
+          "birthday": {
+            "type": "string",
+            "format": "date"
+          },
+          "passportNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authMethod": {
+            "type": "string",
+            "enum": [
+              "LOCAL",
+              "GOOGLE"
+            ]
+          },
+          "avatarUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Short-lived signed link to the customer's own image in private storage. Read the profile again for a fresh link."
+          }
+        }
+      },
+      "CustomerProfilePatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "description": "Email and password cannot be changed here. SSO accounts can never set a password.",
+        "properties": {
+          "phone": {
+            "$ref": "#/components/schemas/Phone"
+          },
+          "countryOfResidence": {
+            "$ref": "#/components/schemas/Country"
+          },
+          "birthday": {
+            "type": "string",
+            "format": "date"
+          },
+          "passportNumber": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          }
+        }
+      },
+      "Phone": {
+        "type": "object",
+        "required": [
+          "dialCode",
+          "number"
+        ],
+        "additionalProperties": false,
+        "description": "International dialing code followed by fewer than 13 digits (CP-REG-M03). Login uses the same shape.",
+        "properties": {
+          "dialCode": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{0,3}$"
+          },
+          "number": {
+            "type": "string",
+            "pattern": "^[0-9]{1,12}$"
+          }
+        }
+      }
+    }
+  }
+}

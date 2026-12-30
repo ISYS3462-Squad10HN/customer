@@ -93,7 +93,11 @@ class ReviewBodyLimitTest {
   @Test
   void rejectsEncodedWritesAndLeavesOtherPathsAlone() throws Exception {
     int before = writes.get();
-    assertThat(send("/api/reviews", "POST", 100, false, "gzip").statusCode()).isEqualTo(415);
+    var refused = send("/api/reviews", "POST", 100, false, "gzip");
+    assertThat(refused.statusCode()).isEqualTo(415);
+    assertThat(refused.headers().firstValue("content-type")).contains("application/json");
+    assertThat(new String(refused.body(), StandardCharsets.UTF_8))
+        .contains("UNSUPPORTED_MEDIA_TYPE", "message", "traceId");
     assertThat(writes.get()).isEqualTo(before);
     assertThat(send("/api/avatar", "POST", 262145, true, "identity").statusCode()).isEqualTo(200);
     assertThat(send("/api/reviews", "GET", 30, false, "identity").statusCode()).isEqualTo(200);

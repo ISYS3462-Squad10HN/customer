@@ -208,11 +208,11 @@ def check_archive(path, unit, tag, revision, expected):
     return (expected, oci_id)
 
 
-def verify_testing_fixture_once():
+def verify_testing_fixture_once(timeout=8):
     """Exercise the browser route, not a container health endpoint or Vite mock."""
     url = ("http://127.0.0.1:3000/api/providers/search?"
            "city=Tokyo&country=JP&cityCode=JP-TYO&providerName=Bay")
-    with OPEN.open(url, timeout=8) as response:
+    with OPEN.open(url, timeout=timeout) as response:
         result = json.loads(response.read(256 * 1024))
         need(response.status == 200 and isinstance(result, dict) and
              any(isinstance(item, dict) and item.get("providerName") == "Tokyo Bay Hotel"
@@ -221,16 +221,36 @@ def verify_testing_fixture_once():
              "Testing browser route did not return the expected Tokyo Bay fixture")
 
 
+FIXTURE_CHECK_SECONDS = 90
+
+
 def verify_testing_fixture():
-    # Registry/load-balancer caches may still point at the previous container.
-    for attempt in range(6):
+    # A single success can precede a stale registry refresh. Require a second
+    # successful browser response after the observed 13-second recovery gap.
+    deadline = time.monotonic() + FIXTURE_CHECK_SECONDS
+    previous_success = False
+    while (remaining := deadline - time.monotonic()) > 0:
         try:
-            verify_testing_fixture_once()
-            return
+            def expired(signum, frame):
+                raise TimeoutError("Testing fixture deadline exceeded")
+
+            previous_handler = signal.signal(signal.SIGALRM, expired)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, remaining)
+                verify_testing_fixture_once(timeout=min(8, remaining))
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous_handler)
         except (OSError, ValueError, RuntimeError):
-            if attempt == 5:
-                raise
-            time.sleep(2)
+            previous_success = False
+            delay = 2
+        else:
+            if previous_success and time.monotonic() <= deadline:
+                return
+            previous_success = True
+            delay = 15
+        time.sleep(min(delay, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"Testing browser route did not stabilize within {FIXTURE_CHECK_SECONDS} seconds")
 
 
 def accepted_image(actual, expected):
