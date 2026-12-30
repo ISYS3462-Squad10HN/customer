@@ -6,9 +6,9 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Import;
 
-/** Testing-only launcher for the provider listener from PR #375. No HTTP or Discovery server. */
+/** Testing-only launcher for the synthetic Provider Portal and PMS. No HTTP or Discovery server. */
 @EnableConfigurationProperties(KafkaProperties.class)
-@Import(FixtureProviderPortalConfiguration.class)
+@Import({FixtureProviderPortalConfiguration.class, FixturePmsConfiguration.class})
 public class TestingProvider {
   public static void main(String[] args) {
     new SpringApplicationBuilder(TestingProvider.class)

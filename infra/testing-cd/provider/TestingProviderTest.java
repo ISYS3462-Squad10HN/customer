@@ -7,6 +7,7 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -54,6 +55,37 @@ class TestingProviderTest {
   }
 
   @Test
+  void thePmsHasItsOwnSwitchesAndLogin() {
+    runner.run(context -> assertThat(context).doesNotHaveBean(FixturePms.class));
+    var pms =
+        runner.withPropertyValues(
+            "discovery.catalogue.pms=true", "fixture.pms-kafka-password=" + PASSWORD);
+    pms.run(
+        context -> {
+          assertThat(context).doesNotHaveBean(FixtureBookingLink.class);
+          var container =
+              context.getBean("fixturePmsListener", ConcurrentMessageListenerContainer.class);
+          assertThat(container.getContainerProperties().getTopics())
+              .containsExactlyInAnyOrder(
+                  "pms.search.cities.request",
+                  "pms.search.providers.request",
+                  "pms.search.rooms.request");
+          assertThat(container.getGroupId()).isEqualTo("roomscanner.pms.fixture");
+          assertLogin(container, "pms-fixture");
+        });
+    pms.withPropertyValues("fixture.bookings=true", "fixture.pms-bookings=true")
+        .run(context -> assertThat(context).getBeans(FixtureBookingLink.class).hasSize(2));
+    runner
+        .withPropertyValues("discovery.catalogue.pms=true")
+        .run(
+            context ->
+                assertThat(context)
+                    .getFailure()
+                    .rootCause()
+                    .hasMessageContaining("pms-fixture needs its own Kafka password"));
+  }
+
+  @Test
   void refusesToStartWithoutItsOwnPassword() {
     runner
         .withPropertyValues("fixture.provider-kafka-password=")
@@ -80,6 +112,8 @@ class TestingProviderTest {
       return new BeanPostProcessor() {
         @Override
         public Object postProcessBeforeInitialization(Object bean, String name) {
+          if (bean instanceof ConcurrentKafkaListenerContainerFactory<?, ?> factory)
+            factory.setAutoStartup(false);
           if (bean instanceof ConcurrentMessageListenerContainer<?, ?> container)
             container.setAutoStartup(false);
           return bean;
