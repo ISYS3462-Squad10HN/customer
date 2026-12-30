@@ -9,12 +9,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.requestreply.ReplyingKafkaTemplate;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -34,33 +33,48 @@ final class KafkaPremiumEntitlements implements PremiumEntitlements {
 
   private record Answer(int version, UUID customerId, Instant startsAt, Instant validUntil) {}
 
+  /**
+   * The customer waits at most {@link #PATIENCE} for everything together. Kafka's own calls can
+   * block for longer than they are told to, so they run on another thread.
+   */
   @Override
   public Optional<PremiumPeriod> find(UUID customerId) {
     long deadline = System.nanoTime() + PATIENCE.toNanos();
+    var question = new FutureTask<>(() -> ask(customerId, deadline));
+    Thread.ofVirtual().name("premium-question").start(question);
     try {
-      // An answer sent before this instance listens would be missed.
-      if (!kafka.waitForAssignment(PATIENCE)) throw new EntitlementUnavailable();
-      // A random key keeps the customer ID out of the Kafka client's failure logs.
-      var question =
-          new ProducerRecord<>(
-              REQUEST,
-              UUID.randomUUID().toString(),
-              json.writeValueAsBytes(Map.of("version", 1, "customerId", customerId)));
-      var reply = kafka.sendAndReceive(question, PATIENCE);
-      // Joining and sending already used part of the customer's 3 seconds.
-      var answer = reply.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
-      return period(customerId, json.readValue(answer.value(), Answer.class));
+      var period = question.get(PATIENCE.toNanos(), TimeUnit.NANOSECONDS);
+      // A finished answer is returned even when this thread wakes up too late.
+      left(deadline);
+      return period;
     } catch (InterruptedException stopping) {
       Thread.currentThread().interrupt();
       throw new EntitlementUnavailable();
-    } catch (ExecutionException
-        | TimeoutException
-        | KafkaException
-        | JacksonException
-        | IllegalArgumentException
-        | IllegalStateException uncertain) {
+    } catch (ExecutionException | TimeoutException uncertain) {
       throw new EntitlementUnavailable();
+    } finally {
+      question.cancel(true);
     }
+  }
+
+  private Optional<PremiumPeriod> ask(UUID customerId, long deadline) throws Exception {
+    // An answer sent before this instance listens would be missed.
+    if (!kafka.waitForAssignment(left(deadline))) throw new EntitlementUnavailable();
+    // A random key keeps the customer ID out of the Kafka client's failure logs.
+    var question =
+        new ProducerRecord<>(
+            REQUEST,
+            UUID.randomUUID().toString(),
+            json.writeValueAsBytes(Map.of("version", 1, "customerId", customerId)));
+    var reply = kafka.sendAndReceive(question, left(deadline));
+    var answer = reply.get(left(deadline).toNanos(), TimeUnit.NANOSECONDS);
+    return period(customerId, json.readValue(answer.value(), Answer.class));
+  }
+
+  private static Duration left(long deadline) {
+    long nanos = deadline - System.nanoTime();
+    if (nanos <= 0) throw new EntitlementUnavailable();
+    return Duration.ofNanos(nanos);
   }
 
   private static Optional<PremiumPeriod> period(UUID customerId, Answer answer) {

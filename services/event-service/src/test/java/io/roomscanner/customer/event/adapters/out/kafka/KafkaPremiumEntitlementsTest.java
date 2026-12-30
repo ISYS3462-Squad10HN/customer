@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -140,26 +141,88 @@ class KafkaPremiumEntitlementsTest {
     isUnavailable();
   }
 
-  @Test
-  void joiningAndWaitingShareOneLimit() throws Exception {
+  /** Joining takes this long, and handing the question to Kafka takes that long. */
+  private void slowKafka(Duration joining, Duration sending) throws InterruptedException {
     when(kafka.waitForAssignment(any()))
         .thenAnswer(
             call -> {
-              Thread.sleep(1500);
+              Thread.sleep(joining);
               return true;
             });
     when(kafka.sendAndReceive(any(ProducerRecord.class), any(Duration.class)))
-        .thenReturn(new RequestReplyFuture<>());
+        .thenAnswer(
+            call -> {
+              Thread.sleep(sending);
+              var future = new RequestReplyFuture<String, byte[], byte[]>();
+              future.complete(
+                  new ConsumerRecord<>(
+                      KafkaPremiumEntitlements.REPLY,
+                      0,
+                      0,
+                      "key",
+                      answer(
+                              ",\"startsAt\":\"2026-07-01T00:00:00Z\",\"validUntil\":\"2027-07-01T00:00:00Z\"")
+                          .getBytes(UTF_8)));
+              return future;
+            });
+  }
 
+  private Duration timeUntilUnavailable() {
     long start = System.nanoTime();
     isUnavailable();
-
-    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(3900));
+    return Duration.ofNanos(System.nanoTime() - start);
   }
 
   @Test
-  void anInterruptedRequestStaysInterrupted() throws Exception {
-    when(kafka.waitForAssignment(any())).thenThrow(new InterruptedException());
+  void aSlowButTimelyAnswerIsAccepted() throws Exception {
+    slowKafka(Duration.ofMillis(500), Duration.ofMillis(300));
+
+    assertThat(entitlements.find(customer)).isPresent();
+  }
+
+  @Test
+  void joiningAndSendingShareOneLimitAndALateAnswerIsRefused() throws Exception {
+    slowKafka(Duration.ofMillis(2650), Duration.ofMillis(650));
+
+    assertThat(timeUntilUnavailable()).isLessThan(Duration.ofMillis(3250));
+  }
+
+  @Test
+  void aSendThatHangsDoesNotHoldTheCustomer() throws Exception {
+    slowKafka(Duration.ZERO, Duration.ofSeconds(30));
+
+    assertThat(timeUntilUnavailable()).isLessThan(Duration.ofMillis(3250));
+  }
+
+  @Test
+  void nothingIsAskedOnceTheTimeIsUsedUp() throws Exception {
+    // This join ignores being stopped, as a client that is stuck would.
+    when(kafka.waitForAssignment(any()))
+        .thenAnswer(
+            call -> {
+              long end = System.nanoTime() + Duration.ofMillis(3100).toNanos();
+              while (System.nanoTime() < end) Thread.onSpinWait();
+              return true;
+            });
+
+    isUnavailable();
+
+    verify(kafka, after(500).never()).sendAndReceive(any(ProducerRecord.class), any());
+  }
+
+  @Test
+  void aMissingAnswerEndsWithinTheLimit() {
+    when(kafka.sendAndReceive(any(ProducerRecord.class), any(Duration.class)))
+        .thenReturn(new RequestReplyFuture<>());
+
+    assertThat(timeUntilUnavailable()).isLessThan(Duration.ofMillis(3250));
+  }
+
+  @Test
+  void anInterruptedRequestStaysInterrupted() {
+    when(kafka.sendAndReceive(any(ProducerRecord.class), any(Duration.class)))
+        .thenReturn(new RequestReplyFuture<>());
+    Thread.currentThread().interrupt();
 
     isUnavailable();
 
