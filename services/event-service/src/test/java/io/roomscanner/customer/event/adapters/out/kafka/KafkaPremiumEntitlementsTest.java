@@ -167,6 +167,12 @@ class KafkaPremiumEntitlementsTest {
             });
   }
 
+  /** Written out, so a longer limit in the code fails here. */
+  private static final Duration AGREED_LIMIT = Duration.ofSeconds(3);
+
+  /** The timer ends at three seconds. This is only for the waiting thread to run again. */
+  private static final Duration WAKE_UP = Duration.ofMillis(100);
+
   private Duration timeUntilUnavailable() {
     long start = System.nanoTime();
     isUnavailable();
@@ -184,14 +190,14 @@ class KafkaPremiumEntitlementsTest {
   void joiningAndSendingShareOneLimitAndALateAnswerIsRefused() throws Exception {
     slowKafka(Duration.ofMillis(2650), Duration.ofMillis(650));
 
-    assertThat(timeUntilUnavailable()).isLessThan(Duration.ofMillis(3250));
+    assertThat(timeUntilUnavailable()).isBetween(AGREED_LIMIT, AGREED_LIMIT.plus(WAKE_UP));
   }
 
   @Test
   void aSendThatHangsDoesNotHoldTheCustomer() throws Exception {
     slowKafka(Duration.ZERO, Duration.ofSeconds(30));
 
-    assertThat(timeUntilUnavailable()).isLessThan(Duration.ofMillis(3250));
+    assertThat(timeUntilUnavailable()).isBetween(AGREED_LIMIT, AGREED_LIMIT.plus(WAKE_UP));
   }
 
   @Test
@@ -215,7 +221,7 @@ class KafkaPremiumEntitlementsTest {
     when(kafka.sendAndReceive(any(ProducerRecord.class), any(Duration.class)))
         .thenReturn(new RequestReplyFuture<>());
 
-    assertThat(timeUntilUnavailable()).isLessThan(Duration.ofMillis(3250));
+    assertThat(timeUntilUnavailable()).isBetween(AGREED_LIMIT, AGREED_LIMIT.plus(WAKE_UP));
   }
 
   @Test

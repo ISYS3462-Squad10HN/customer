@@ -43,7 +43,7 @@ final class KafkaPremiumEntitlements implements PremiumEntitlements {
     var question = new FutureTask<>(() -> ask(customerId, deadline));
     Thread.ofVirtual().name("premium-question").start(question);
     try {
-      var period = question.get(PATIENCE.toNanos(), TimeUnit.NANOSECONDS);
+      var period = question.get(left(deadline).toNanos(), TimeUnit.NANOSECONDS);
       // A finished answer is returned even when this thread wakes up too late.
       left(deadline);
       return period;
