@@ -24,7 +24,9 @@ env:
 jobs:
   describe:
     name: Show exactly what is up for approval
+    # Remove "false" in the reviewed change that switches ADR-004 on, after its signed-in checks pass on Production.
     if: >-
+      false &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.event == 'release' &&

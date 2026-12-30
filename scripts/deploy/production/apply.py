@@ -673,9 +673,16 @@ def locked(paths):
         yield
 
 
+def require_switched_on():
+    # No file, variable or option can switch this on. Remove it in a reviewed change once the signed-in checks of
+    # ADR-004 pass on Production.
+    raise RuntimeError("automatic deployment is switched off; use the reviewed manual production path")
+
+
 def main():
     os.umask(0o077)
     try:
+        require_switched_on()
         server = configured_server()
         # deploy.sh takes the same lock for the component that it replaces.
         with locked([STATE / "lock", *(server.records / f"{name}.lock" for name in server.components)]):

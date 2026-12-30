@@ -1,6 +1,6 @@
 # First Production bootstrap and verified release gate
 
-This is the rule for every manual Production rollout. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) replaces the approval file with one approval in GitHub per release for the [automatic production controller](../../infra/production-cd/README.md). The controller runs the same smoke script under the contract below, with one more phase, `baseline`, for the running build before it is replaced.
+This is the rule for every Production rollout for now. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) will replace the approval file with one approval in GitHub per release for the [automatic production controller](../../infra/production-cd/README.md). That controller is still switched off in code. It runs the same smoke script under the contract below, with one more phase, `baseline`, for the running build before it is replaced.
 
 This supersedes the first-bootstrap patch without smoke. It builds on the existing runbook in production-first-bootstrap.md, including exact reviewed coherent revision, one canary, no automatic timer, and no fabricated prior release.
 

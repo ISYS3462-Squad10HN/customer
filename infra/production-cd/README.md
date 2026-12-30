@@ -1,6 +1,6 @@
 # Automatic production delivery
 
-**The timer stays off until one real rollback is verified.** The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), so the approval workflow asks for approval of each stable release. Nothing deploys until the controller and the servers are installed as described below.
+**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), but switching this on takes another reviewed code change, after both signed-in checks have passed on Production. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the controller once it is enabled.
 
 Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
 
@@ -72,6 +72,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 - **An approval counts for one day.** After that, start the approval workflow by hand on `main` with the ID of the release run, and have it approved again. GitHub does not let the person who starts it approve it, so the publisher starts it and someone else approves. Do not re-run the old one. A release that waits longer than a day, for example for Testing, needs this too, and no alert says so.
 - **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Start the approval workflow by hand for them.
 - **The smoke test proves only what its script does.** The script from [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) signs in and reads a profile. It does not notice a broken feature in another service that still reports healthy. Nothing deploys without a reviewed script.
+- **The customer-facing check is not written yet.** ADR-004 also requires the signed-in journey through the portal's public address.
 - **Without sign-in, nothing deploys.** The running version has to pass the same check, so the first version with sign-in has to be rolled out by hand.
 - **The compatibility line is a promise.** Nothing checks that it is true.
 - **An alert needs a working controller.** If the controller itself is down, nobody is told.
@@ -121,7 +122,7 @@ Each server:
 
 ## Before the timer is enabled
 
-The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
+A reviewed change switches the code on first. The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
 
 1. Send `current` to each server.
 2. Choose a service that runs on one server and has a release waiting. On the controller, write `ONLY=--only=COMPONENT` to `/etc/roomscanner-production-controller/rehearsal`, so that no other service deploys.
