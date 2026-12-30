@@ -25,6 +25,7 @@ import {
   countryName,
   destinationLabel,
   marketFor,
+  sharedSearchRegions,
 } from './destinations';
 
 import { DateRange, localToday } from './DateRange';
@@ -228,17 +229,26 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
       <div className="discovery-hero">
         <div className="discovery-hero__content">
           <h1>
-            Find a stay in{' '}
+            {sharedSearchRegions ? 'Find a stay' : 'Find a stay in'}{' '}
             <em>
-              {['Japan', 'or', 'South', 'Korea'].map((word, i) => (
-                <span key={word} className="hero-word">
-                  {i ? ' ' : ''}
-                  <span>{word}</span>
-                </span>
-              ))}
+              {(sharedSearchRegions
+                ? 'for your next trip'
+                : 'Japan or South Korea'
+              )
+                .split(' ')
+                .map((word, i) => (
+                  <span key={word} className="hero-word">
+                    {i ? ' ' : ''}
+                    <span>{word}</span>
+                  </span>
+                ))}
             </em>
           </h1>
-          <p>Browse stays now and choose your dates later.</p>
+          <p>
+            {sharedSearchRegions
+              ? `Browse Japan and South Korea, or look up shared listings in ${sharedSearchRegions}. Choose your dates now or later.`
+              : 'Browse stays now and choose your dates later.'}
+          </p>
           <StayForm
             cityRef={citySelect}
             onCityChange={setSelected}
