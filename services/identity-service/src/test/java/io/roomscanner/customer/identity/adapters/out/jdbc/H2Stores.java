@@ -20,19 +20,22 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 public final class H2Stores {
   public static final List<String> DIRECTORY_MIGRATIONS =
-      List.of("db/directory/V1__account_directory.sql");
+      List.of("db/directory/V1__account_directory.sql", "db/directory/V2__phone_change.sql");
   public static final List<String> SHARD_MIGRATIONS =
       List.of(
           "db/shard/V1__customer_account.sql",
           "db/shard/V2__registration_fence.sql",
           "db/shard/V3__outbox_token.sql",
           "db/shard/V4__refresh_session.sql",
+          "db/shard/V5__sso_identity.sql",
           "db/shard/V6__account_mail_claim.sql");
 
   public final DataSource directorySource;
   public final Map<ShardId, DataSource> shardSources = new EnumMap<>(ShardId.class);
   public final JdbcAccountDirectory directory;
   public final Map<ShardId, JdbcAccountShard> shards = new EnumMap<>(ShardId.class);
+  public final JdbcPhoneClaims phoneClaims;
+  public final Map<ShardId, JdbcProfiles> profiles = new EnumMap<>(ShardId.class);
 
   public H2Stores() {
     this(H2Stores::h2);
@@ -46,10 +49,12 @@ public final class H2Stores {
     this.directorySource = migrate(directorySource, DIRECTORY_MIGRATIONS);
     directory =
         new JdbcAccountDirectory(JdbcClient.create(directorySource), transactions(directorySource));
+    phoneClaims = new JdbcPhoneClaims(directorySql(), transactions(directorySource));
     for (ShardId shard : ShardId.values()) {
       DataSource source = migrate(shardSources.get(shard), SHARD_MIGRATIONS);
       this.shardSources.put(shard, source);
       shards.put(shard, new JdbcAccountShard(JdbcClient.create(source), transactions(source)));
+      profiles.put(shard, new JdbcProfiles(JdbcClient.create(source), transactions(source)));
     }
   }
 

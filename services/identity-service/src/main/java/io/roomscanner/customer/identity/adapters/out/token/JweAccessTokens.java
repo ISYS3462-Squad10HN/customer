@@ -67,7 +67,17 @@ public final class JweAccessTokens implements AccessTokens {
     claims.put("sub", identity.customerId().toString());
     claims.put("role", identity.role());
     claims.put("email", identity.email());
-    claims.put("amr", "pwd");
+    var provider = identity.provider();
+    // Provider-derived identity for an SSO session (#20); the claims stay encrypted.
+    claims.put("amr", provider == null ? "pwd" : "sso");
+    if (provider != null) {
+      Map<String, Object> idp = new LinkedHashMap<>();
+      idp.put("iss", provider.issuer());
+      idp.put("sub", provider.subject());
+      idp.put("email", provider.email());
+      idp.put("name", provider.name());
+      claims.put("idp", idp);
+    }
     claims.put("iat", issuedAt);
     claims.put("exp", expiresAt);
     claims.put("jti", UUID.randomUUID().toString());

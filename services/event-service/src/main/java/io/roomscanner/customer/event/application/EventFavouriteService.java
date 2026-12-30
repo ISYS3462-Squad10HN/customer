@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 public final class EventFavouriteService {
@@ -132,8 +133,11 @@ public final class EventFavouriteService {
     if (limit < 1 || limit > 50) {
       throw new IllegalArgumentException("Page size must be between 1 and 50");
     }
-    requirePremium(customerId);
-    return store.list(customerId, cursor, limit);
+    var access = premiumReadAccess(customerId);
+    if (!access.getAsBoolean()) throw new Rejected(Failure.PREMIUM_REQUIRED);
+    Page page = store.list(customerId, cursor, limit);
+    if (!access.getAsBoolean()) throw new Rejected(Failure.PREMIUM_REQUIRED);
+    return page;
   }
 
   public void remove(UUID customerId, UUID eventId) {
@@ -180,6 +184,13 @@ public final class EventFavouriteService {
   public boolean activePremium(UUID customerId) {
     requireCustomer(customerId);
     return premiumDecision(customerId).isPresent();
+  }
+
+  // One Commerce lookup per request. Recheck the same period against the clock after storage I/O.
+  BooleanSupplier premiumReadAccess(UUID customerId) {
+    requireCustomer(customerId);
+    var period = entitlements.find(customerId);
+    return () -> period.isPresent() && period.get().includes(clock.instant());
   }
 
   private Optional<Instant> premiumDecision(UUID customerId) {

@@ -7,6 +7,7 @@ import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.Refund;
 import com.stripe.net.RequestOptions;
+import com.stripe.param.PaymentIntentCaptureParams;
 import com.stripe.param.PaymentIntentConfirmParams;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.PaymentIntentCreateParams.AutomaticPaymentMethods;
@@ -20,11 +21,13 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
@@ -38,24 +41,42 @@ import org.springframework.stereotype.Component;
 @ConditionalOnExpression(
     "!'${commerce.stripe.secret-key:}'.isBlank() or !environment.matchesProfiles('commerce-demo')")
 public class StripePaymentAdapter implements DemoPaymentProcessor {
-  private static final String LATEST_CHARGE = "latest_charge.balance_transaction";
+  static final String LATEST_CHARGE = "latest_charge.balance_transaction";
+  private static final String HELD = "requires_capture";
   private static final String ENTRY = "entry";
   private static final String CUSTOMER_CARD = "card";
   private final StripeClient stripe;
   private final String account;
+  private final StripeHotelTransfers hotels;
 
   @Autowired
-  public StripePaymentAdapter(@Value("${commerce.stripe.secret-key}") String key) {
-    this(testModeClient(key));
+  public StripePaymentAdapter(@Value("${commerce.stripe.secret-key}") String key, JdbcTemplate db) {
+    this(testModeClient(key), payment -> hotelAccount(db, payment));
   }
 
-  StripePaymentAdapter(StripeClient stripe) {
+  StripePaymentAdapter(StripeClient stripe, Function<String, Optional<String>> hotelAccount) {
     this.stripe = stripe;
     try {
       this.account = stripe.v1().accounts().retrieveCurrent().getId();
     } catch (StripeException unavailable) {
       throw new IllegalStateException("Stripe account unavailable", unavailable);
     }
+    this.hotels = new StripeHotelTransfers(stripe, account, hotelAccount);
+  }
+
+  private static Optional<String> hotelAccount(JdbcTemplate db, String payment) {
+    return db
+        .queryForList(
+            """
+            select h.connected_account from commerce_payment p
+            join commerce_booking b on b.id=p.booking_id
+            join commerce_hotel_account h on h.provider_id=b.provider_id
+            where p.provider_reference=?
+            """,
+            String.class,
+            payment)
+        .stream()
+        .findFirst();
   }
 
   private static StripeClient testModeClient(String key) {
@@ -84,17 +105,28 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
 
   @Override
   public Result capture(UUID id, String token, String currency, long amount) {
-    return capture(id, token, currency, amount, 1);
+    return charge(id, token, currency, amount, 1, PaymentIntentCreateParams.CaptureMethod.MANUAL);
   }
 
   @Override
   public Result capture(UUID id, String token, String currency, long amount, int attempt) {
+    return charge(
+        id, token, currency, amount, attempt, PaymentIntentCreateParams.CaptureMethod.AUTOMATIC);
+  }
+
+  private Result charge(
+      UUID id,
+      String token,
+      String currency,
+      long amount,
+      int attempt,
+      PaymentIntentCreateParams.CaptureMethod captureMethod) {
     var params =
         PaymentIntentCreateParams.builder()
             .setAmount(amount)
             .setCurrency(currency.toLowerCase(Locale.ROOT))
             .setConfirm(true)
-            .setCaptureMethod(PaymentIntentCreateParams.CaptureMethod.AUTOMATIC)
+            .setCaptureMethod(captureMethod)
             .putMetadata("attemptId", id.toString())
             .addExpand(LATEST_CHARGE);
     // A card-form token carries the customer's card; the demo choices map to Stripe test cards.
@@ -137,6 +169,36 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     // Reproduce a lost reply: Stripe has the charge, the caller has no evidence of it.
     if ("demo_lost".equals(token)) return new Result("PENDING", null, account, currency, amount);
     return result(intent);
+  }
+
+  @Override
+  public Result collect(UUID id, String reference) {
+    var intent = owned(id, reference);
+    if (!HELD.equals(intent.getStatus())) return result(intent);
+    try {
+      return result(
+          stripe
+              .v1()
+              .paymentIntents()
+              .capture(
+                  reference,
+                  PaymentIntentCaptureParams.builder().addExpand(LATEST_CHARGE).build(),
+                  idempotent("collect-" + id)));
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe collection unresolved", unavailable);
+    }
+  }
+
+  @Override
+  public Result cancelHold(UUID id, String reference) {
+    var intent = owned(id, reference);
+    if (!HELD.equals(intent.getStatus())) return result(intent);
+    try {
+      return result(
+          stripe.v1().paymentIntents().cancel(reference, idempotent("cancel-hold-" + id)));
+    } catch (StripeException unavailable) {
+      throw new IllegalStateException("Stripe hold cancellation unresolved", unavailable);
+    }
   }
 
   /**
@@ -205,9 +267,8 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
 
   @Override
   public Result settle(UUID id, String operation, String original, String currency, long amount) {
-    // ponytail: no connected hotel accounts yet, so provider release and reversal stay pending
-    // instead of being faked. Add Stripe Connect transfers when hotels onboard.
-    if (!"REFUND".equals(operation)) return new Result("PENDING", null, account, currency, amount);
+    if (!"REFUND".equals(operation))
+      return hotels.settle(id, operation, original, currency, amount);
     try {
       var refund =
           stripe
@@ -231,18 +292,24 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     try {
       var query = RefundListParams.builder().setPaymentIntent(original).setLimit(100L);
       Refund match = null;
+      boolean ambiguous = false;
       var cursors = new java.util.HashSet<String>();
       while (true) {
         var page = stripe.v1().refunds().list(query.build());
         for (var refund : page.getData()) {
           if (!original.equals(refund.getPaymentIntent())
               || refund.getMetadata() == null
-              || !actionId.toString().equals(refund.getMetadata().get("actionId"))) continue;
-          if (match != null) return Optional.empty();
+              || !actionId.toString().equals(refund.getMetadata().get("actionId"))) {
+            // This is a full-refund-only flow. A foreign or unmatched record is not safe
+            // evidence to relabel or recreate an action, even beside an apparent match.
+            ambiguous = true;
+            continue;
+          }
+          if (match != null) ambiguous = true;
           match = refund;
         }
         if (Boolean.FALSE.equals(page.getHasMore())) {
-          return Optional.ofNullable(match).map(this::refundResult);
+          return ambiguous ? Optional.empty() : Optional.ofNullable(match).map(this::refundResult);
         }
         if (page.getHasMore() == null || page.getData().isEmpty()) return Optional.empty();
         String cursor = page.getData().getLast().getId();
@@ -252,6 +319,12 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     } catch (StripeException | RuntimeException unavailable) {
       throw new IllegalStateException("Stripe refund lookup unavailable", unavailable);
     }
+  }
+
+  @Override
+  public Optional<Result> lookupTransfer(
+      UUID actionId, String operation, String original, String known) {
+    return hotels.lookup(actionId, operation, original, known);
   }
 
   private Result refundResult(Refund refund) {
@@ -272,7 +345,7 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
   @Override
   public Result complete(
       UUID id, String reference, String currency, long amount, boolean startPremium) {
-    if (startPremium) return capture(id, "demo_success", currency, amount);
+    if (startPremium) return capture(id, "demo_success", currency, amount, 1);
     if (reference == null) return new Result("PENDING", null, account, currency, amount);
     var intent = owned(id, reference);
     // Only the customer's own bank check can finish a card-form payment; never swap in a test card.
@@ -328,6 +401,7 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
     var status =
         switch (intent.getStatus()) {
           case "succeeded" -> "SUCCESS";
+          case HELD -> "AUTHORIZED";
           case "requires_payment_method", "canceled" -> "DECLINED";
           default -> "PENDING";
         };

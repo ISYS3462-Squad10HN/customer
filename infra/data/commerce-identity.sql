@@ -9,9 +9,13 @@ REVOKE CONNECT ON DATABASE identity_a, identity_b FROM PUBLIC;
 \connect identity
 SET ROLE identity;
 BEGIN;
-SELECT to_regclass('account_route') IS NULL AS fresh \gset
+SELECT to_regclass('account_route') IS NULL AS fresh,
+       to_regclass('phone_change') IS NULL AS needs_phone_changes \gset
 \if :fresh
     \i /identity/directory/V1__account_directory.sql
+\endif
+\if :needs_phone_changes
+    \i /identity/directory/V2__phone_change.sql
 \endif
 COMMIT;
 

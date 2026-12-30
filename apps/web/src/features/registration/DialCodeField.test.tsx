@@ -6,7 +6,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DialCodeField } from './DialCodeField';
 import { focusFirstError } from './RegisterPage';
-import { countries, dialCountries } from './countries';
+import { countries, dialCountries, dialOption } from './countries';
 import { readRegistration } from './registrationRules';
 
 let host: HTMLFormElement;
@@ -130,7 +130,7 @@ test.each([
   const [saved, residence, option] = row;
   await act(async () =>
     root.render(
-      <DialCodeField errors={{}} saved={saved} residence={residence} />,
+      <DialCodeField errors={{}} initial={dialOption(saved, residence)} />,
     ),
   );
   expect(select().selectedOptions[0]?.text).toBe(option);
@@ -141,7 +141,9 @@ test.each([
 
 test('opens with a saved code that is not in the list', async () => {
   await act(async () =>
-    root.render(<DialCodeField errors={{}} saved="+247" residence="VN" />),
+    root.render(
+      <DialCodeField errors={{}} initial={dialOption('+247', 'VN')} />,
+    ),
   );
   expect(select().value).toBe('other');
   expect(flag()).toBeNull();

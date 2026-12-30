@@ -13,7 +13,35 @@ mvn -f verification/event-inbox/pom.xml test
 
 The standalone test compiles both service sources without adding a runtime service dependency. It creates random schemas, applies Event V001–V004 and Notification V1–V2 and drops the fixture schemas on exit. The broker starts with both topics provisioned and automatic topic creation disabled.
 
-Expect two passing tests. The first checks disabled defaults. The second saves a Seoul favourite, consumes the actual request and publishes the same reply twice. Expect the reply group's next offset to reach 2, one durable Inbox row, no mail, and no access for an untrusted source or another account. The exact Event bytes pass to the Notification receiver. Replaying them after rebuilding the store deduplicates. A description edit preserves access. Removing and saving again creates a new correlation and denies the old bytes at acceptance, history and SSE.
+Expect four passing tests. One checks disabled defaults. Each exchange case uses a separate broker and fresh schemas.
+
+### Delayed reply after a retry
+
+Run `mvn -f verification/event-inbox/pom.xml "-Dtest=EventInboxTest#delayedReplyAfterRetry" test`. After Kafka acknowledges the original request, the fixture makes only that request due for retry in its disposable schema. It does not wait 60 seconds or change the production retry policy.
+
+The second publication must arrive at a later offset with the same key, correlation and body. Before replying, check that nothing has reached Notification. Deliver the delayed original success twice. Expect one accepted exchange, one Seoul Inbox row, one push hint across cursor reads, no mail and no other recipient access. This covers the delayed-answer scenario discussed in [#411](https://github.com/ISYS3462-Squad10HN/customer/pull/411) using a simulated Provider. It does not run the draft stand-in or the live partner.
+
+### Completed request
+
+`replayAndRevoke` saves a Seoul favourite, consumes the actual request and publishes the same reply twice. Expect the reply group's next offset to reach 2, one durable Inbox row, no mail, and no access for an untrusted source or another account. The exact Event bytes pass to the Notification receiver. Replaying them after rebuilding the store deduplicates. A description edit preserves access. Removing and saving again creates a new correlation and denies the old bytes at acceptance, history and SSE.
+
+The fixture then replays the old reply twice and sends two matching `NO_AVAILABLE_PROVIDERS` replies for the new favourite. At offset 6, only the new Seoul event should be visible. Its date and city code remain available for Search, with no provider cards. Reading from the last push cursor must not repeat the hint. Neither notification queues email.
+
+### Unanswered request
+
+Run `mvn -f verification/event-inbox/pom.xml "-Dtest=EventInboxTest#firstReplyAfterReplacement" test` to isolate this case. Wait for the original publication acknowledgement without sending a reply. Remove and save the favourite again. Both acknowledged requests must use the same persisted favourite ID and Kafka key, with different correlation IDs.
+
+Send the original success twice. At committed offset 2, the listener has buffered the old reply. Check that Event created no delivery intent and made no handoff to Notification. Neither account should have an item or a push hint. Only then send two empty replies for the replacement. At offset 4 the recipient should have one Seoul item with its date and city code, no hotels and one hint across cursor reads. The other account still receives nothing. No mail is queued.
+
+## Testing route check
+
+On the authorised Testing guest, run `bash verification/event-inbox/testing-readiness.sh` from a checkout or pipe the script to `bash -s` over an approved SSH session. It only sends anonymous GET requests to the [Testing nginx listener](../../infra/compose.testing-ingress.yml). It discards bodies and does not follow redirects. No credentials, broker access or feature changes are needed.
+
+Expect HTTP 200 for health and 401 for each protected operation per the [Customer API](https://github.com/ISYS3462-Squad10HN/api-contract/blob/ed4c995/API%20contracts/customer-portal.openapi.yaml). A redirect, timeout, 404 or unexpected success fails the check.
+
+If health passes but a protected path returns 404, the active gateway profile likely has no route for that path. Check the route and profile first. Redeploying the same configuration will not add a missing route. A 401 alone cannot prove the service behind the gateway is running. Record the signed deployment receipt separately before attributing a result to a revision.
+
+For [#105](https://github.com/ISYS3462-Squad10HN/customer/issues/105), use approved test accounts to verify the locked catalogue (200), denied details and favourites (403) after expiry, and active Premium access. For [#281](https://github.com/ISYS3462-Squad10HN/customer/issues/281), verify recipient isolation, expired sessions, stale cursors and reconnects on desktop and phone using the [delivery checklist](../../services/notification-service/Delivery-flows.md). Keep partner replay and mailbox receipts separate.
 
 ## Access before activation
 

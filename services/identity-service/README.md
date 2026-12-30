@@ -16,18 +16,18 @@ Customer identity and accounts bounded context: registration, authentication, se
 - `roomscanner.identity.shards.a.*` and `roomscanner.identity.shards.b.*`, with the same three keys
 - `roomscanner.identity.sealing-key`: base64 of 32 random bytes (passport numbers and pending activation tokens)
 
-Apply `db/directory` to the directory database and `db/shard` to both shards, in version order (`V1`, `V2`, then `V3`), before enabling it. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
+Apply `db/directory` (V1–V2) to the directory database and `db/shard` (V1–V6) to both shards in version order before enabling registration. Phone recovery needs directory V2 even when the public profile is off. The entities follow the M1 report's Identity and Profile model. Two supporting tables are added because the directory and shards are separate databases:
 
 - `registration_reservation` (directory) marks a route whose account is not confirmed yet.
 - `registration_fence` (each shard) records whether a registration was `CREATED` or `ABANDONED`. The writer claims `CREATED` in the account's own transaction and recovery claims `ABANDONED`. The primary key lets only one win, and recovery waits for an open writer. A reservation is released only after `ABANDONED` wins. If the outcome cannot be read, the reservation stays until a later registration of the same identifier settles it.
 
 `PostgresRegistrationTest` checks these guarantees on PostgreSQL. It runs when `IDENTITY_TEST_JDBC_URL`, `_USER` and `_PASSWORD` point at a disposable database, which CI provides, and is skipped otherwise.
 
-A resend replaces the link of a pending account and queues one message in the same transaction. The previous link then returns 410. While a message with a usable link is queued, further requests do nothing. Delivery skips links that expired, were used or were replaced. The answer is 202 for every valid email; a shard outage is only logged, because reporting it would reveal that the account exists. Keep the feature off until the gateway rate limit for these routes and a delivery adapter are in place.
+A resend replaces the link of a pending account and queues one message in the same transaction. The previous link then returns 410. While a message with a usable link is queued, further requests do nothing. Delivery skips links that expired, were used or were replaced. The answer is 202 for every valid email; a shard outage is only logged, because reporting it would reveal that the account exists. The [gateway](../../infra/api-gateway/CONTEXT.md) limits these routes to 10 requests a minute per address. Keep the feature off for real customers until mail delivery is configured.
 
 Identity sends activation and password reset links privately from the shard outbox. Keep both out of the shared Inbox and never run a second sender for the same flow. See [delivery ownership](../notification-service/Delivery-flows.md).
 
-Apply `db/shard/V6__account_mail_claim.sql` to both account shards before starting the updated workers. V5 is reserved for Google SSO (#325). For a combined rollout, apply the SSO migration before V6. Immediate sends and scheduled retries acquire the same 120-second lease in a single conditional update. SMTP runs outside the transaction. Only the current claim may clear the sealed token on acceptance or release the message for retry on failure. A replacement worker can take over an expired lease after a crash.
+Apply `db/shard/V6__account_mail_claim.sql` to both account shards before starting the updated workers. `V5` (Google SSO) and `V6` change different tables, so a shard that already has `V6` can still take `V5`. Immediate sends and scheduled retries acquire the same 120-second lease in a single conditional update. SMTP runs outside the transaction. Only the current claim may clear the sealed token on acceptance or release the message for retry on failure. A replacement worker can take over an expired lease after a crash.
 
 Delivery attempts are **at least once** while a link is valid. A lost acknowledgement or a send that outlasts the lease may repeat the same one-time link. SMTP acceptance does not prove mailbox receipt.
 
@@ -50,6 +50,22 @@ Behaviour:
 - **Token (CP-LOGIN-M01).** The access token is a compact JWE (`alg: dir`, `enc: A256GCM`) that lasts 15 minutes. It carries the customer ID, role, email and a `jti`.
 - **Circuit breaker (CP-LOGIN-U06, BE-U07).** The directory and each account shard have their own breaker. After three consecutive failures it opens for 10 seconds: sign-in for that shard answers 503 at once without calling it, and the other shard is not affected. One call then probes the destination, and its success resumes traffic. An unknown account or wrong password never counts as a failure. A connection attempt gives up after 3 seconds. PostgreSQL cancels a statement after 3 seconds, and a database that accepts the connection and then stops answering is cut off after 4, so a stalled query ends in 503 and cannot hold the probe. These limits cover every query of the service; a write cut off this way has an unknown outcome. Each Identity instance keeps its own state. Routing around an unhealthy Identity instance is the gateway's part and is still open (#95).
 
+## SSO with Google (#20)
+
+`GET /auth/sso/{provider}/authorization`, `GET /auth/sso/{provider}/callback` and `POST /auth/sso/registrations` follow the pinned browser contract. The contract lists only `google`; Facebook waits for [api-contract #45](https://github.com/ISYS3462-Squad10HN/api-contract/issues/45). They are off unless `roomscanner.identity.sso.enabled=true`, which also needs sign-in enabled. Without a client ID every SSO operation answers 503. Supply from the deployment environment:
+
+- `roomscanner.identity.sso.google.client-id` and `client-secret`: a Google OAuth web client
+- `roomscanner.identity.sso.google.redirect-uri`: the web page `https://<portal>/sign-in/complete`, registered with Google
+
+- **Flow.** Start redirects to Google with a random state, nonce and PKCE S256 challenge, and seals them (AES-256-GCM, the sealing key) into the `rs_sso` cookie (`Secure`, `HttpOnly`, `SameSite=Lax`, path `/api/auth/sso`, 10 minutes). Google returns the browser to the web callback page, which calls the callback operation with the same code and state. The state must match the cookie, so another browser cannot finish the attempt. A request marked cross-site is refused.
+- **One use.** Before the code is redeemed, the callback claims its state in the Identity Redis (`identity:sso:used:<state>`, `SET NX`, 11 minutes). Only the first callback on any instance continues. A repeat gets 400, even with a copy of the cookie, and so does any callback after a failed one. If Redis cannot store the claim, the answer is 503 and Google is not called. Every answer also clears the cookie.
+- **Identity checks.** The ID token comes straight from Google's token endpoint over TLS, so TLS stands in for the signature check (OpenID Connect Core 3.1.3.7, step 6). For that reason Google's addresses are fixed in the code and no setting can change them. Issuer, audience, authorized party, expiry, issue time and nonce are checked, and Google must report the email as verified. No other audience is trusted: a token that also names another client is refused, even when `azp` is this client. A failed check is 401.
+- **New and returning customers.** A known issuer and subject get a session at once. A new one gets `REGISTRATION_REQUIRED`, the three fields Google does not supply, and a sealed registration token valid for 10 minutes. Registration uses the local reserve, fence and commit workflow with the provider identity as a third login identifier (`SSO`, `issuer|subject`) and adds a `sso_identity` row (`V5`). The account is active at once, has no password and gets no email (CP-REG-U03).
+- **No implicit linking.** An email or phone that already has an account is 409 `EMAIL_TAKEN` or `PHONE_TAKEN`; the customer signs in with the existing method instead. A provider identity that already has an account is 409 `ACCOUNT_EXISTS`.
+- **No password access.** Local sign-in, activation resend and password reset read only `LOCAL` accounts, and a session for a passwordless account opens only through SSO. `V5` adds a check that a non-local account has no password hash.
+- **Session.** SSO sessions use the same refresh, sign-out and revocation as local ones. The access token adds `amr: sso` and an `idp` claim with Google's issuer, subject, email and name; refresh keeps it.
+- **Rollout.** Apply `V5` to both shards before you turn SSO on. Only SSO accounts read `sso_identity`, so local sign-in and refresh work on a shard with or without `V5`. You can also return to the previous image after `V5`, as long as no SSO account exists.
+
 ## Sessions (#82)
 
 `POST /auth/tokens/refresh` (`refreshSession`) and `DELETE /auth/sessions/current` (`revokeCurrentSession`) are enabled together with sign-in and need no extra settings.
@@ -63,6 +79,25 @@ Behaviour:
 
 **For the gateway (#19).** A protected route must decrypt the access token, check `exp`, then refuse it if either revocation key exists, and answer 503 if Redis cannot be reached. Until the gateway does this, a signed-out access token is refused only by sign-out itself and works elsewhere until it expires.
 
-Not done yet: SSO sessions (#20), which will open a session through the same `SessionOpener`.
-
 `RedisSignInStoresTest` checks routing, lockout and revocation on Redis. It runs when `IDENTITY_TEST_REDIS_HOST` and `_PORT` (and optionally `_PASSWORD`) point at a disposable instance, which CI provides, and is skipped otherwise.
+
+## Profile (#102)
+
+`GET /customers/me` and `PATCH /customers/me` (`getMyProfile`, `updateMyProfile`) are off unless `roomscanner.identity.profile.enabled=true`. They also need registration and sign-in enabled, and `db/directory/V2__phone_change.sql` applied to the directory. Every request needs the access token. An ended session gets 401, and 503 means that Redis could not confirm the session.
+
+**Contract.** Both operations follow the [merged contract at `d318dcf`](https://github.com/ISYS3462-Squad10HN/api-contract/blob/d318dcfcbbdbdfadb790b9486d73573965f9d309/API%20contracts/customer-portal.openapi.yaml). The profile has no `membership`: Commerce owns it, and the portal reads it from `GET /memberships/me`. `ProfileContractTest` signs in and checks the real answers against the schemas of that revision, for local and Google accounts: 200 with and without a passport number, and 400, 401, 409 and 503. Its copy of the schemas is `src/test/resources/customer-profile-contract.json`. The gateway answers 413, a 415 for a compressed body and 504 itself. These tests cover the code, not a deployment.
+
+Keep the profile off until the gateway limits signed-in customers and #102 passes on Testing. A 409 tells whether a phone number is registered, so without that limit an account could be used to look up many numbers.
+
+- **Fields (CP-PROFILE-S01, U01).** A merge patch changes only the fields it names, with the registration rules. `passportNumber: null` clears the passport number; `null` is invalid for any other field. Email, password and unknown fields get 400, for local and SSO accounts alike. One invalid field refuses the whole edit.
+- **Saving.** An edit is saved in the account's shard before the answer, and only if the account did not change after it was read. Otherwise it is applied again to the newer account, so edits of different fields at the same moment are all kept.
+- **New phone number.** The directory and the shards are separate databases, so the number is claimed in the directory first (409 `PHONE_TAKEN` if another account has it), then saved in the shard, and then the old number is released. Sign-in compares the number with the shard, so only the saved number signs in at any point. `phone_change` in the directory marks a change that is not finished. Every minute a job settles the ones older than 2 minutes, with the shard's number as the truth. It takes up to 50 in each shard, oldest first, and the next run goes on behind the last one it tried. So a change that cannot be settled, for example because another transaction holds its row, does not stop the ones behind it. That place is kept in memory, and after a restart the job begins with the oldest again. After 20 seconds in one shard the job starts no further change there, so the other shard gets its turn. A change that has started still finishes, so 20 seconds is not the longest a run can take. Mail is retried on a thread of its own and does not wait for this job.
+- **Country of residence.** A country on the other shard gets 400 until accounts can move (#97).
+- **Logs.** The profile, the edit and the stored account print as `[hidden]`. `application.yml` holds back the Spring and PostgreSQL loggers that print arguments, SQL parameters or parts of a broken body, also when `root` or `org.springframework` is set to `TRACE`. Do not turn those up where real customers are.
+- **Avatar (CP-PROFILE-M01).** Not built yet.
+
+**Upgrade.** Apply `db/directory/V2__phone_change.sql` before this version starts with registration enabled, even while the profile is off. The recovery job reads that table. Without it the job logs a warning every minute; registration and sign-in do not use it.
+
+**Rollback.** Set `roomscanner.identity.profile.enabled=false` and restart Identity with registration enabled and directory V2 in place. This closes both profile endpoints. The recovery job still runs and retries after a database outage. Check `SELECT COUNT(*) FROM phone_change` in the directory after in-flight edits finish and the recovery window passes. Keep a recovery-capable instance running until the count reaches zero before reverting to an older image. If the count stays above zero, read the job's warnings. `Phone change recovery failed` names the error types and is tried again every minute. `Phone changes left open` means the shard in `account_route` has no such account. The job releases nothing then, because it cannot tell which number is right. Find the account in both shards first. Do not release phone claims by hand.
+
+`PostgresProfileTest` checks simultaneous edits and locked rows on PostgreSQL, under the same conditions as `PostgresRegistrationTest`.

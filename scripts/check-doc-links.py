@@ -23,7 +23,7 @@ def main():
     documents = sorted(
         file for file in tracked
         if file in {"README.md", "CONTRIBUTING.md"}
-        or (file.startswith("docs/") and file.endswith(".md"))
+        or (file.startswith(("docs/", "verification/")) and file.endswith(".md"))
     )
     errors = []
     checked = 0

@@ -26,9 +26,9 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * The route cache, lockout script and revocations on real Redis (#77, #82). CI supplies a
- * disposable instance through IDENTITY_TEST_REDIS_HOST, _PORT and _PASSWORD; without it these tests
- * are skipped. Synthetic data.
+ * The route cache, lockout script, revocations and SSO claims on real Redis (#77, #82, #20). CI
+ * supplies a disposable instance through IDENTITY_TEST_REDIS_HOST, _PORT and _PASSWORD; without it
+ * these tests are skipped. Synthetic data.
  */
 @EnabledIfEnvironmentVariable(named = "IDENTITY_TEST_REDIS_HOST", matches = ".+")
 class RedisSignInStoresTest {
@@ -117,6 +117,34 @@ class RedisSignInStoresTest {
     assertThat(revoked.anyRevoked(List.of(other))).isFalse();
     assertThat(redis.getExpire(RedisRevokedIds.key(session), TimeUnit.SECONDS))
         .isBetween(900L, 960L);
+  }
+
+  @Test
+  void onlyOneOfManyConcurrentCallbacksClaimsAnSsoAttempt() throws Exception {
+    var used = new RedisUsedAttempts(redis);
+    String state = UUID.randomUUID().toString();
+    CountDownLatch start = new CountDownLatch(1);
+    List<Future<Boolean>> results = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      Callable<Boolean> callback =
+          () -> {
+            start.await();
+            return used.claim(state, Duration.ofMinutes(11));
+          };
+      results.add(pool.submit(callback));
+    }
+    start.countDown();
+    int claimed = 0;
+    for (var result : results) {
+      if (result.get(30, TimeUnit.SECONDS)) {
+        claimed++;
+      }
+    }
+
+    assertThat(claimed).isEqualTo(1);
+    assertThat(redis.getExpire(RedisUsedAttempts.key(state), TimeUnit.SECONDS))
+        .isBetween(600L, 660L);
+    assertThat(used.claim(UUID.randomUUID().toString(), Duration.ofMinutes(11))).isTrue();
   }
 
   @Test

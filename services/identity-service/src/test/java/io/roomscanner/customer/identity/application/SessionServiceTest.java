@@ -136,6 +136,18 @@ class SessionServiceTest {
   }
 
   @Test
+  void localSessionsWorkOnAShardWithoutTheSsoTable() {
+    stores.shardSql(ShardId.A).sql("DROP TABLE sso_identity").update();
+
+    var refreshed = sessions.refresh(open().refreshToken().value());
+
+    assertThat(accepted(refreshed)).isTrue();
+    sessions.signOut(refreshed.accessToken().value());
+    assertThat(accepted(refreshed)).isFalse();
+    assertThat(live()).isZero();
+  }
+
+  @Test
   void aRefreshReplacesTheTokenKeepsTheSessionAndItsEnd() {
     var first = open();
     assertThat(first.refreshToken().lifetime()).isEqualTo(REFRESH);
@@ -360,6 +372,26 @@ class SessionServiceTest {
 
     sessions.signOut(access);
     assertThat(accepted(session)).isFalse();
+  }
+
+  @Test
+  void anAccessTokenNamesItsCustomerUntilItEnds() {
+    var session = open();
+    String access = session.accessToken().value();
+    assertThat(sessions.authenticate(access)).isEqualTo(identity.customerId());
+
+    revoked.down = true;
+    assertFailure(() -> sessions.authenticate(access), Kind.UNAVAILABLE);
+    revoked.down = false;
+    assertFailure(() -> sessions.authenticate(null), Kind.UNAUTHENTICATED);
+    assertFailure(
+        () -> sessions.authenticate(session.refreshToken().value()), Kind.UNAUTHENTICATED);
+
+    String expired = open().accessToken().value();
+    sessions.signOut(access);
+    assertFailure(() -> sessions.authenticate(access), Kind.UNAUTHENTICATED);
+    clock.advance(ACCESS);
+    assertFailure(() -> sessions.authenticate(expired), Kind.UNAUTHENTICATED);
   }
 
   @Test

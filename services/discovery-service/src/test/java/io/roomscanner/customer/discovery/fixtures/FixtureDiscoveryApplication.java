@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -114,16 +115,24 @@ public class FixtureDiscoveryApplication {
   }
 
   @Bean
+  @ConditionalOnProperty(name = "fixture.full-text", havingValue = "true")
+  RankedSearchFixture fixtureRankedSearch() {
+    return new RankedSearchFixture();
+  }
+
+  @Bean
   RouterFunction<ServerResponse> fixtureProviderRooms(
       @Value("${fixture.retry-market:}") String retryMarket,
-      @Value("${fixture.outage-market:}") String outageMarket) {
+      @Value("${fixture.outage-market:}") String outageMarket,
+      @Value("${fixture.full-text:false}") boolean ranked) {
     var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return RouterFunctions.route()
         .GET(
-            "/providers/{providerId}/rooms", request -> FixtureRoomList.list(request, outageMarket))
+            "/providers/{providerId}/rooms",
+            request -> FixtureRoomList.list(request, outageMarket, ranked))
         .GET(
             "/providers/{providerId}/rooms/{roomId}",
-            request -> FixtureRoomList.detail(request, outageMarket))
+            request -> FixtureRoomList.detail(request, outageMarket, ranked))
         .filter(
             (request, next) ->
                 !retryMarket.isBlank()

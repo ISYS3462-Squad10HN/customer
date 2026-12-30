@@ -7,11 +7,14 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier
 import io.roomscanner.customer.identity.application.SessionPorts.AccountLocator;
 import io.roomscanner.customer.identity.application.SignInPorts.Route;
 import io.roomscanner.customer.identity.application.SignInPorts.RouteDirectory;
+import io.roomscanner.customer.identity.application.SsoPorts.SsoDirectory;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
@@ -20,7 +23,7 @@ import org.springframework.transaction.support.TransactionOperations;
 
 /** The account directory database: routes and login identifiers only, no personal data. */
 public final class JdbcAccountDirectory
-    implements AccountDirectory, RouteDirectory, AccountLocator {
+    implements AccountDirectory, RouteDirectory, AccountLocator, SsoDirectory {
   // A conflicting owner can disappear between our failed insert and the lookup; retry then.
   private static final int ATTEMPTS = 3;
   private final JdbcClient sql;
@@ -34,12 +37,25 @@ public final class JdbcAccountDirectory
   @Override
   public Optional<Conflict> reserve(
       UUID customerId, ShardId shard, String emailKey, String phoneKey, Instant now) {
+    Map<Identifier, String> keys = new EnumMap<>(Identifier.class);
+    keys.put(Identifier.EMAIL, emailKey);
+    keys.put(Identifier.PHONE, phoneKey);
+    return reserve(customerId, shard, keys, now);
+  }
+
+  /**
+   * Reserves every given identifier for one new route, or none of them. Local registration gives
+   * email and phone; SSO registration adds its provider identity (#20).
+   */
+  @Override
+  public Optional<Conflict> reserve(
+      UUID customerId, ShardId shard, Map<Identifier, String> keys, Instant now) {
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-      Identifier clash = tryReserve(customerId, shard, emailKey, phoneKey, now);
+      Identifier clash = tryReserve(customerId, shard, keys, now);
       if (clash == null) {
         return Optional.empty();
       }
-      Optional<Conflict> owner = owner(clash, clash == Identifier.EMAIL ? emailKey : phoneKey);
+      Optional<Conflict> owner = owner(clash, keys.get(clash));
       if (owner.isPresent()) {
         return owner;
       }
@@ -49,7 +65,7 @@ public final class JdbcAccountDirectory
 
   /** Returns null when reserved, or the identifier that is already claimed. */
   private Identifier tryReserve(
-      UUID customerId, ShardId shard, String emailKey, String phoneKey, Instant now) {
+      UUID customerId, ShardId shard, Map<Identifier, String> keys, Instant now) {
     return transactions.execute(
         status -> {
           sql.sql(
@@ -67,7 +83,8 @@ public final class JdbcAccountDirectory
               .param("id", customerId)
               .param("now", utc(now), Types.TIMESTAMP_WITH_TIMEZONE)
               .update();
-          for (Identifier type : Identifier.values()) {
+          for (var key : keys.entrySet()) {
+            Identifier type = key.getKey();
             try {
               sql.sql(
                       """
@@ -75,7 +92,7 @@ public final class JdbcAccountDirectory
                       VALUES (:type, :value, :id)
                       """)
                   .param("type", type.name())
-                  .param("value", type == Identifier.EMAIL ? emailKey : phoneKey)
+                  .param("value", key.getValue())
                   .param("id", customerId)
                   .update();
             } catch (DuplicateKeyException ex) {

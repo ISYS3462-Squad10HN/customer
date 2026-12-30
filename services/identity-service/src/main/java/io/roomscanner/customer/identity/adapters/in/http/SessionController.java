@@ -80,16 +80,15 @@ public final class SessionController {
   @DeleteMapping(path = "/sessions/current")
   public ResponseEntity<Void> revoke(
       @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-    boolean bearer =
-        authorization != null && authorization.regionMatches(true, 0, BEARER, 0, BEARER.length());
-    sessions.signOut(bearer ? authorization.substring(BEARER.length()).strip() : null);
+    sessions.signOut(bearerToken(authorization));
     return ResponseEntity.noContent()
         .cacheControl(CacheControl.noStore())
         .header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO))
         .build();
   }
 
-  private static String refreshCookie(String value, Duration lifetime) {
+  /** Shared with the SSO controller, so both set the same refresh cookie. */
+  static String refreshCookie(String value, Duration lifetime) {
     return ResponseCookie.from(REFRESH_COOKIE, value)
         .secure(true)
         .httpOnly(true)
@@ -112,6 +111,13 @@ public final class SessionController {
                 "Bearer",
                 signedIn.accessToken().lifetime().toSeconds(),
                 new CustomerIdentity(identity.customerId(), identity.role(), identity.email())));
+  }
+
+  /** The token of an Authorization header, or null when it carries none. */
+  static String bearerToken(String authorization) {
+    boolean bearer =
+        authorization != null && authorization.regionMatches(true, 0, BEARER, 0, BEARER.length());
+    return bearer ? authorization.substring(BEARER.length()).strip() : null;
   }
 
   /** LocalLogin: exactly one of email or phone, plus the password. */

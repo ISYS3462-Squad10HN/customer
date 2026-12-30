@@ -56,7 +56,12 @@ import {
   TripsOrderRoute,
 } from '../features/trips/pages/TripsRoutes';
 import type { BookingService } from '../features/trips/services/bookingService';
-import { App, type PortalPageProps, type PortalPages } from './App';
+import {
+  App,
+  type PortalPageProps,
+  type PortalPages,
+  type SignOutRequest,
+} from './App';
 import { followPortalLink } from './navigation';
 import type { PortalSession } from './routes';
 
@@ -101,8 +106,7 @@ function Order(props: PortalPageProps) {
   return (
     login && (
       <TripsOrderRoute
-        key={login.reviewRevision}
-        focusOnMount={login.reviewRevision === 0}
+        reviewRevision={login.reviewRevision}
         {...props}
         service={login.bookings}
         sessionKey={login.sessionKey}
@@ -140,6 +144,39 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
 function MembershipPage() {
   const login = useContext(LoginContext);
   const membership = login?.membership;
+  const refresh = membership?.refresh;
+  useEffect(() => {
+    if (!refresh) return;
+    // A checkout on another device produces no local storage event. Re-read
+    // Commerce on return without submitting or recovering a payment.
+    let hidden = document.visibilityState === 'hidden';
+    let cached = false;
+    function leaving(event: PageTransitionEvent) {
+      cached = event.persisted;
+    }
+    function visibilityChanged() {
+      if (document.visibilityState === 'hidden') {
+        hidden = true;
+      } else if (hidden && !cached) {
+        hidden = false;
+        refresh?.();
+      }
+    }
+    function restored(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      cached = false;
+      hidden = true;
+      visibilityChanged();
+    }
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('pagehide', leaving);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      window.removeEventListener('pagehide', leaving);
+      window.removeEventListener('pageshow', restored);
+    };
+  }, [refresh]);
   if (!membership) return <p role="status">Membership is unavailable.</p>;
   const origin = import.meta.env.VITE_PREMIUM_SANDBOX_ORIGIN;
   if (
@@ -305,7 +342,7 @@ export function CustomerPortal({
 }: {
   session?: Session;
   retrySession?: () => void;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
   onUnauthorized?: () => void;
   pages?: PortalPages;
 }) {
@@ -338,7 +375,7 @@ function SignedInPortal({
 }: {
   login: Login;
   retrySession?: () => void;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
   onUnauthorized?: () => void;
   extensions?: PortalPages;
 }) {
@@ -431,7 +468,7 @@ function ReviewPortal({
   bookings: BookingService;
   refuse: () => void;
   retrySession?: () => void;
-  signOut?: () => Promise<boolean>;
+  signOut?: SignOutRequest;
   extensions?: PortalPages;
 }) {
   const end = Date.parse(login.premiumUntil ?? '');

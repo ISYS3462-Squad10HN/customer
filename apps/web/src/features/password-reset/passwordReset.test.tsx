@@ -47,6 +47,10 @@ test.each<[Response | Error, ResetOutcome]>([
   [reply(410), { kind: 'gone' }],
   [reply(429, {}, { 'Retry-After': '9' }), { kind: 'limited', retryAfter: 9 }],
   [reply(503, { code: 'PASSWORD_NOT_CHANGED' }), { kind: 'unchanged' }],
+  // Refused by the gateway before Identity saw them, also when a proxy sends no JSON.
+  [reply(413, { code: 'PAYLOAD_TOO_LARGE' }), { kind: 'unchanged' }],
+  [new Response('', { status: 413 }), { kind: 'unchanged' }],
+  [reply(415, { code: 'UNSUPPORTED_MEDIA_TYPE' }), { kind: 'unchanged' }],
   // The change may have been saved before any of these.
   [reply(503, { code: 'SERVICE_UNAVAILABLE' }), { kind: 'unknown' }],
   [new Response('', { status: 503 }), { kind: 'unknown' }],
@@ -108,7 +112,10 @@ test.each<[ResetOutcome, object]>([
     { message: expect.stringContaining('in 5 seconds') },
   ],
   [{ kind: 'unknown' }, { message: expect.stringContaining('could not') }],
-  [{ kind: 'unchanged' }, { message: expect.stringContaining('still works') }],
+  [
+    { kind: 'unchanged' },
+    { message: expect.stringContaining('was not changed') },
+  ],
 ])('explains %j and keeps the local session', async (outcome, state) => {
   const onChanged = vi.fn();
   const flow = createResetFlow(
@@ -120,6 +127,44 @@ test.each<[ResetOutcome, object]>([
   expect(flow.getState()).toMatchObject(state);
   expect(onChanged).not.toHaveBeenCalled();
 });
+
+test('a refused change works after the wait, and a lost one is never sent again by itself', async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(reply(429, {}, { 'Retry-After': '12' }))
+    .mockResolvedValueOnce(reply(504));
+  const onChanged = vi.fn();
+  const flow = createResetFlow(createPasswordResetApi(send), token, onChanged);
+
+  await flow.submit(password, password);
+  expect(flow.getState()).toMatchObject({
+    status: 'editing',
+    message: 'Too many attempts. Try again in 12 seconds.',
+  });
+  await flow.submit(password, password);
+  expect(flow.getState()).toMatchObject({
+    status: 'editing',
+    message: expect.stringContaining('could not confirm the change'),
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+test.each([413, 415])(
+  'a change the gateway refused with %i never suggests that the new password works',
+  async (status) => {
+    const onChanged = vi.fn();
+    const flow = createResetFlow(apiWith(reply(status)).api, token, onChanged);
+    await flow.submit(password, password);
+    expect(flow.getState()).toEqual({
+      status: 'editing',
+      errors: {},
+      message:
+        'Your password was not changed. Try again shortly. If your link no longer works, request a new one.',
+    });
+    expect(onChanged).not.toHaveBeenCalled();
+  },
+);
 
 test('an ambiguous 503 never promises that the link or password is unchanged', async () => {
   const { api } = apiWith(reply(503, { code: 'SERVICE_UNAVAILABLE' }));

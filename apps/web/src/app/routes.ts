@@ -1,5 +1,9 @@
 export type PortalSession =
-  | { status: 'checking' | 'signed-out' | 'unavailable' }
+  | {
+      status: 'checking' | 'signed-out' | 'unavailable';
+      /** Seconds until the session may be checked again, when too many checks are the reason. */
+      retryAfter?: number;
+    }
   | {
       status: 'signed-in';
       admin: boolean;
@@ -305,6 +309,19 @@ function requestedPage(href: string) {
     requested,
     route: requested && matchPortalRoute(requested.pathname),
   };
+}
+
+/** Carry only a recognised protected destination between the two account forms. */
+export function authSwitchHref(path: '/sign-in' | '/register', href: string) {
+  const { requested, route } = requestedPage(href);
+  if (!requested || !route || route.access === 'public') return path;
+  return (
+    path +
+    '?' +
+    new URLSearchParams({
+      returnTo: requested.pathname + requested.search + requested.hash,
+    })
+  );
 }
 
 /** The title of the protected page that a sign-in address returns to. */

@@ -13,6 +13,7 @@ import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -68,6 +69,10 @@ class ProviderKafkaConfiguration {
 
   @Bean
   Producer providerProducer(KafkaProperties properties) {
+    return producer(properties);
+  }
+
+  static Producer producer(KafkaProperties properties) {
     var config = KafkaConfigBuilder.of(properties).producer().build();
     requireSecure(config);
     config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
@@ -83,14 +88,17 @@ class ProviderKafkaConfiguration {
     return new ProviderMessages(providerProducer.template);
   }
 
-  @Bean
+  // Spring Boot gives a default candidate to its own listeners too. The local relay's assignment
+  // would then clear this one, and no quote would ever be sent.
+  @Bean(defaultCandidate = false)
   ProviderQuoteAssignment providerQuoteAssignment() {
     return new ProviderQuoteAssignment();
   }
 
   @Bean
   ConcurrentKafkaListenerContainerFactory<String, byte[]> providerQuoteReplies(
-      KafkaProperties properties, ProviderQuoteAssignment assignment) {
+      KafkaProperties properties,
+      @Qualifier("providerQuoteAssignment") ProviderQuoteAssignment assignment) {
     // A customer is waiting for the newest reply. Older ones have nobody left to answer.
     var factory = listeners(properties, "latest");
     factory.getContainerProperties().setConsumerRebalanceListener(assignment);
@@ -139,7 +147,7 @@ class ProviderKafkaConfiguration {
     return false;
   }
 
-  private static ConcurrentKafkaListenerContainerFactory<String, byte[]> listeners(
+  static ConcurrentKafkaListenerContainerFactory<String, byte[]> listeners(
       KafkaProperties properties, String offsetReset) {
     var config = KafkaConfigBuilder.of(properties).consumer().build();
     requireSecure(config);
@@ -161,7 +169,7 @@ class ProviderKafkaConfiguration {
   ProviderQuoteExchange providerQuoteExchange(
       ProviderMessages messages,
       RoomListing listing,
-      ProviderQuoteAssignment assignment,
+      @Qualifier("providerQuoteAssignment") ProviderQuoteAssignment assignment,
       @Value("${commerce.provider.kafka.quote-reply-group:}") String replyGroup) {
     if (replyGroup.isBlank())
       throw new IllegalStateException(
@@ -184,7 +192,7 @@ class ProviderKafkaConfiguration {
     return scheduler("provider-dispatch-");
   }
 
-  private static ThreadPoolTaskScheduler scheduler(String prefix) {
+  static ThreadPoolTaskScheduler scheduler(String prefix) {
     var scheduler = new ThreadPoolTaskScheduler();
     scheduler.setPoolSize(1);
     scheduler.setThreadNamePrefix(prefix);
@@ -208,6 +216,6 @@ class ProviderKafkaConfiguration {
     if (!"SASL_SSL".equals(config.get("security.protocol"))
         || !"https".equalsIgnoreCase(hostnameCheck))
       throw new IllegalStateException(
-          "The Provider link requires authenticated TLS and hostname verification");
+          "A partner Kafka link requires authenticated TLS and hostname verification");
   }
 }

@@ -17,7 +17,10 @@ spring:
         - classpath:db/commerce/V12__unique_owner_action.sql
         - classpath:db/commerce/V13__booking_dispatch_attempt.sql
         - classpath:db/commerce/V14__provider_exchange.sql
+        - classpath:db/commerce/V15__pms_orders.sql
+        - classpath:db/commerce/V16__refund_follow_up.sql
         - classpath:db/commerce/V17__database_identity.sql
+        - classpath:db/commerce/V18__escrow.sql
   kafka:
     producer:
       acks: all
@@ -41,6 +44,9 @@ server:
 commerce:
   checkout:
     enabled: ${COMMERCE_CHECKOUT_ENABLED:true}
+  payout:
+    # Turn off only to show a hotel payout before the stay has ended.
+    wait-for-check-out: ${COMMERCE_PAYOUT_WAIT_FOR_CHECK_OUT:true}
   stripe:
     # Test-mode key only; a live key is refused at startup. Blank starts only the demo, on its
     # fixture ledger.

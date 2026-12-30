@@ -1,40 +1,72 @@
-# Full-text search acceptance proposal
+# Ranked full-text search acceptance
 
-[Customer #104](https://github.com/ISYS3462-Squad10HN/customer/issues/104) · [Provider #117](https://github.com/ISYS3462-Squad10HN/provider/issues/117) · [API #22](https://github.com/ISYS3462-Squad10HN/api-contract/issues/22)
+[Customer #104](https://github.com/ISYS3462-Squad10HN/customer/issues/104) covers CP-SEARCH-M01, a Medium Milestone 2 requirement in [Customer SRS v1.2 §2.4.2](https://rmit.instructure.com/courses/181252/files/57580397?wrap=1). The [lecturer's clarification](https://rmit.instructure.com/courses/181252/discussion_topics/3293053) applies the bonus designation to M1. [Provider #117](https://github.com/ISYS3462-Squad10HN/provider/issues/117) tracks PP-SEARCH-M01. [API #44](https://github.com/ISYS3462-Squad10HN/api-contract/pull/44) accepted the contract at [119afa0](https://github.com/ISYS3462-Squad10HN/api-contract/commit/119afa0).
 
-CP-SEARCH-M01 and PP-SEARCH-M01 call for OR matching. Their example also describes a homestay offering the requested bed and service. The cases below distinguish the interpretations. The M1 bonus amendment does not remove this Medium requirement from M2. Team 19 confirmed these examples. The versioned API and PP implementation still need joint review.
+## Agreed contract
 
-## Customer reader
+The browser opts in using `matchMode=FULL_TEXT_V1` for a JP or KR `cityCode`. Discovery sends the raw `q`, mode, market, explicit filters, stay, party, limit and opaque cursor on the existing Provider search exchange. Provider matches any normalized free-text phrase across provider name, category, eligible room name, room type or amenities. Name matching uses whole words or recognized phrases. Wi-Fi, Wi‑Fi and WiFi identify the same amenity. Blank text adds no text constraint. Nonblank punctuation-only text matches nothing.
 
-The default browser build keeps the control off. For a local test build set VITE_PP_FULL_TEXT=true before starting Vite. In Tokyo or Seoul, use Filters, select “Search beyond provider names” and apply. The query carries matchMode=FULL_TEXT_V1. Clear filters or uncheck the box to return to provider-name matching. Changing the mode starts a fresh page. Room links retain the search context.
+Provider applies explicit filters and stay eligibility before scoring. A provider must match any selected category. One room with enough availability and capacity must meet any selected room type and all selected amenities together. Only eligible rooms contribute text hits and room summaries. Provider ranks by distinct phrase hits descending, then stable provider ID ascending, and binds each cursor to its mode and search criteria. Customer preserves the ordered IDs and sends the cursor as supplied. Changing filters, stay, text or mode starts at page one.
 
-The local Discovery controller routes this mode only to SearchProviders.FullText. A provider adapter must map Query.providerName to q, supply FULL_TEXT_V1 and the full stay, party, filters, cursor and limit, authenticate and correlate the PP reply, and return its unchanged mode and ordered page. A missing adapter, timeout, missing echo or incompatible reply fails closed. The existing exact reader cannot service this mode. The test adapter uses synthetic rows. No live broker is connected.
+Discovery validates correlation and the mode echo before interpreting the Kafka reply, including typed failures. A successful ranked HTTP response echoes the mode, including a terminal empty page. A timeout or incompatible echo gives HTTP 503 `SEARCH_UNAVAILABLE`. A correctly echoed `ERR_INVALID_CURSOR` gives HTTP 400 `VALIDATION_FAILED` with `details[].field=cursor`; only this error offers a restart of the same search from page one. Customer never retries in another mode.
 
-Upgrade both readers and run the cases below with PP before enabling the browser flag. Disable browser sends first on rollback. Keep the reader until in-flight requests drain.
+The browser and Discovery transport switches default to off. Normal local exact search uses a provider-name substring and explicit filters. An omitted Kafka mode retains its legacy behavior. [PMS ANY](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bda8dc264/technical-documents/pms-contract/01-search-operations.md) retains its own rules for text, filters and paging past withdrawals. A short nonempty ANY page must be terminal. Discovery accepts a short terminal page and defensively skips empty advancing pages within its guard.
 
-## Proposed local behavior
+## Disposable Customer rehearsal
 
-Keep the existing exact route. Never broaden an empty result, remove an explicit filter, or substitute the legacy omitted-mode behavior. Offer a separate full-text action only when the new reader and producer are both available.
+The [browser and HTTP script](discovery-full-text.cjs) uses Vite, the [existing loopback gateway](discovery-gateway.yml) and the test-classpath Discovery application. Its scripted Provider port supplies A, B and C in the order from the agreed [API replay](https://github.com/ISYS3462-Squad10HN/api-contract/blob/119afa0/scripts/checks/full-text.cjs). The fixture recognizes the listed states and sends one provider per page so the browser can exercise its normal Load more action. Its stable UUIDs and room records are synthetic. The API repository owns normalization and ranking checks, and the Provider team owns the actual implementation.
 
-For that action, search normalized phrases across provider name and category, room name, type and amenities. Propose OR across the phrases in free text, with all explicitly chosen filter groups still required. A type selection matches any selected type. One available room must meet the type, all selected amenities and party constraints together. The market, stay, capacity, listing eligibility and owner never become optional. Score distinct matched phrases once per provider. PP ranks before paging, uses stable provider ID as the last tie-breaker and returns one result per provider. CP preserves that order and never filters the returned page.
+| Entry point | Expected result |
+| --- | --- |
+| Gateway, limit one, and browser Load more | Tokyo, one room, two adults and the raw text `SINGLE   Bed, Free Wi-Fi / WiFi Homestay single bed` give A (Zelkova Homestay), B (Alder Hotel), then C (Cedar Homestay). B has a twin without Wi-Fi and a separate double with Wi-Fi. The last page has no cursor. |
+| Apply explicit twin and Wi-Fi | A alone. Adding Homestay at the HTTP boundary still gives A. B cannot combine its two rooms. |
+| Extend the stay from 12–13 to 12–14 January 2027 with those filters | A has no stock on the second night. HTTP 200, empty items, terminal cursor and ranked echo. The browser shows its empty state. |
+| Search for `Ranked fixture outage` | HTTP 503 with `SEARCH_UNAVAILABLE` and a trace ID. The browser offers Retry and sends no exact fallback. |
+| Reuse the first cursor after a mode, filter or party change | HTTP 400 with `ERR_INVALID_CURSOR`. Applying filters or removing the mode in the browser sends a fresh request without a cursor and discards the old pages. |
+| Open A's room detail in a fresh browser context | The room link preserves the provider, room and search context. The return link preserves the raw terms, mode and filters. The Checkout link preserves the original market, dates, party, quantity and IDs. The rehearsal stops at that link. |
+| Run with the local opt-ins unset | The browser hides the mode and rejects a ranked URL before requesting results. A direct ranked HTTP request fails closed. Ordinary Tokyo provider-name search succeeds in both configurations. |
 
-## Discriminating fixture
+### Run it
 
-Use an eligible Tokyo stay, one room and two adults. These are synthetic labels, not wire IDs.
+Use an isolated checkout, Java 25, the Node 26 version in [apps/web/.node-version](../apps/web/.node-version) and an existing Playwright installation with compatible Chromium. [The core Discovery rehearsal](discovery-rehearsal.md) documents Playwright setup and the gateway. In a clean shell, without a deployment configuration, build from the Customer root.
 
-| Label | Category | Room facts |
-| --- | --- | --- |
-| A | Homestay | Twin with Wi-Fi |
-| B | Hotel | Twin without Wi-Fi, separate double with Wi-Fi |
-| C | Homestay | Double without Wi-Fi |
-| D | Hotel | Double without Wi-Fi |
-| E | Homestay | Twin with Wi-Fi in a different city |
+```sh
+mvn -Pengineering-format -pl services/discovery-service,infra/api-gateway -am spotless:check verify
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+```
 
-1. Search only the text “Single Bed Free WiFi Homestay”. Treat “Single Bed” as the twin type and “Free WiFi” as one service. Under the proposal A, B and C qualify, in that order by three, two and one matched phrases. D matches nothing. E fails the market requirement.
-2. Add explicit Homestay, twin and Wi-Fi filters. Only A qualifies. With just twin and Wi-Fi selected, B still fails because the features are split across rooms. A text hit cannot overrule a stay or capacity failure.
-3. Make A unavailable for the second night. With the explicit filters this gives a successful empty result. A timeout gives an unavailable result. Neither triggers a legacy query. Verify the first eligible item with page size one and reject cursor reuse after changing mode.
-4. If the intended semantics are OR across explicit filters as well, identify the changed rows before enabling. Bảo owns PP ranking and seeded provider evidence. Nam owns CP request selection, cursor reset and presentation. Seek lecturer clarification if the two SRS examples do not settle the choice.
+Start each command in a separate terminal from the root. Leave `WEB_DISCOVERY_FIXTURE_TARGET` unset so browser requests pass through the gateway.
 
-## PMS stays separate
+```sh
+mvn -pl services/discovery-service spring-boot:test-run \
+  -Dspring-boot.run.main-class=io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication \
+  '-Dspring-boot.run.arguments=--server.port=18429 --server.address=127.0.0.1 --eureka.client.enabled=false --fixture.full-text=true --discovery.catalogue.enabled=false --discovery.catalogue.full-text=false --discovery.catalogue.rooms=false --discovery.catalogue.pms=false'
 
-[PMS Part 1 section 7](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bda8dc264/technical-documents/pms-contract/01-search-operations.md) already defines ANY over terms and filter values. Do not transplant the proposed local restrictions into PMS. The owner scans past withdrawals until full or exhausted. The Customer adapter rejects a short nonempty ANY page with a continuation, accepts a short terminal page and defensively skips empty advancing pages within its guard. No PMS traffic is enabled.
+java -jar infra/api-gateway/target/api-gateway.jar \
+  --spring.config.additional-location=file:./verification/discovery-gateway.yml
+
+WEB_API_PROXY_TARGET=http://127.0.0.1:18430 VITE_PP_FULL_TEXT=true \
+  npm --prefix apps/web run dev -- --host 127.0.0.1 --port 4329 --strictPort
+```
+
+When Vite prints its local URL, run the enabled rehearsal.
+
+```sh
+node verification/discovery-full-text.cjs
+```
+
+The script starts by waiting up to 30 seconds for an exact Tokyo search through the loopback gateway to return HTTP 200 with the Tokyo Bay Hotel fixture. This covers the period when Discovery starts or the gateway has yet to discover its instance. A failed readiness check stops the rehearsal and reports the last result. Only this startup probe retries a 503, a transient connection failure, or a timed-out probe. Each acceptance probe, including the expected empty and unavailable results, runs once.
+
+For the disabled rehearsal, restart Discovery without `--fixture.full-text=true` and Vite without `VITE_PP_FULL_TEXT=true`. When Vite prints its local URL, run the disabled command. It performs the same gateway readiness check after the restart.
+
+```sh
+node verification/discovery-full-text.cjs --disabled
+```
+
+Both commands use a fixed January 2027 browser clock and fresh Chromium contexts at 390 and 1440 CSS pixels. Browser requests are limited to loopback HTTP GETs to the Vite origin. Stop all three services when done.
+
+## Evidence boundary
+
+[#297](https://github.com/ISYS3462-Squad10HN/customer/pull/297) covers the gated browser and Discovery reader. [#364](https://github.com/ISYS3462-Squad10HN/customer/pull/364) adds the gated Kafka transport and validates the echo. Existing web interaction and Discovery HTTP tests cover criteria handling, ordered pages and incompatible replies at their respective seams. [#401](https://github.com/ISYS3462-Squad10HN/customer/pull/401) exercises disposable broker correlation and reply-group recovery with opaque payloads. This replay exercises the Customer browser, static gateway and Discovery HTTP API against scripted replies at Discovery's Provider port.
+
+Keep the actual paired ranking, cursor and failure replay open under [Customer #104](https://github.com/ISYS3462-Squad10HN/customer/issues/104), [Provider #117](https://github.com/ISYS3462-Squad10HN/provider/issues/117) and [Provider #179](https://github.com/ISYS3462-Squad10HN/provider/pull/179). Use both reviewed readers, verify real owner IDs and correlated replies, and record signed gateway and staging evidence separately. Keep Customer sends disabled until the paired replay passes. For rollback, disable browser sends first and let in-flight requests drain before turning off the reader.

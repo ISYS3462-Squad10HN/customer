@@ -9,7 +9,7 @@ import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { DialCodeField } from './DialCodeField';
 import { FieldShell, describedBy } from './FieldShell';
-import { countries } from './countries';
+import { countries, dialOption } from './countries';
 import { GoogleSignIn } from '../sso/GoogleSignIn';
 import { googleSignInEnabled } from '../sso/availability';
 import { createRegistrationApi } from './registrationApi';
@@ -141,8 +141,10 @@ export function ProfileFields({
         <div className="registration__phone">
           <DialCodeField
             errors={errors}
-            saved={saved?.phone.dialCode}
-            residence={saved?.countryOfResidence}
+            initial={
+              saved &&
+              dialOption(saved.phone.dialCode, saved.countryOfResidence)
+            }
           />
           <TextField
             name="phone.number"
@@ -180,8 +182,10 @@ export function ProfileFields({
 export function RegistrationForm({
   state,
   onSubmit,
+  signInHref,
   sso,
 }: {
+  signInHref?: string;
   state: Exclude<RegistrationState, { status: 'created' }>;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   /** Continue with Google, when the build enables it. */
@@ -260,7 +264,8 @@ export function RegistrationForm({
       </form>
       {sso}
       <AuthSwitch>
-        Already have an account? <SignInLink>Sign in</SignInLink>
+        Already have an account?{' '}
+        <SignInLink href={signInHref}>Sign in</SignInLink>
       </AuthSwitch>
     </section>
   );
@@ -300,8 +305,10 @@ export function RegistrationCreated({
 
 export function RegistrationView({
   flow,
+  signInHref,
   sso,
 }: {
+  signInHref?: string;
   flow: RegistrationFlow;
   sso?: ReactNode;
 }) {
@@ -323,20 +330,24 @@ export function RegistrationView({
         void flow.submit(readRegistration(new FormData(event.currentTarget)));
       }}
       sso={sso}
+      signInHref={signInHref}
     />
   );
 }
 
 const api = createRegistrationApi();
 
-export function RegisterPage() {
+export function RegisterPage({
+  signInHref = '/sign-in',
+}: { signInHref?: string } = {}) {
   const [flow] = useState(() => createRegistrationFlow(api));
   return (
     <RegistrationView
       flow={flow}
+      signInHref={signInHref}
       sso={
         googleSignInEnabled() ? (
-          <GoogleSignIn href="/register" label="Sign up with Google" />
+          <GoogleSignIn href={signInHref} label="Sign up with Google" />
         ) : undefined
       }
     />

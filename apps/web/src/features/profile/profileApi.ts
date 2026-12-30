@@ -1,9 +1,6 @@
+import { limited } from '../../shared/http';
 import type { ApiRequest } from '../../shared/http';
-import {
-  fieldErrors,
-  limited,
-  readJson,
-} from '../registration/registrationApi';
+import { fieldErrors, readJson } from '../registration/registrationApi';
 import type { Json } from '../registration/registrationApi';
 import type {
   FieldErrors,

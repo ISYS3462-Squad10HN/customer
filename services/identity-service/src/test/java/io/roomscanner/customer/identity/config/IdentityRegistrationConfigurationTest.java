@@ -9,9 +9,11 @@ import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.application.LocalSignInService;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
 import io.roomscanner.customer.identity.application.SignInFailure;
+import io.roomscanner.customer.identity.application.SsoFailure;
 import io.roomscanner.customer.identity.config.IdentityRegistrationConfiguration.ActivationMailRelay;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
+import java.net.URI;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Base64;
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.datasource.AbstractDataSource;
+import org.springframework.web.util.UriComponentsBuilder;
 
 class IdentityRegistrationConfigurationTest {
   static final String KEY = Base64.getEncoder().encodeToString(new byte[32]);
@@ -39,6 +42,52 @@ class IdentityRegistrationConfigurationTest {
         null,
         null,
         new IdentityRegistrationProperties.Session(accessKey, null, null, null));
+  }
+
+  @Test
+  void ssoStaysUnavailableUntilAGoogleClientIsConfigured() {
+    var stores = new H2Stores();
+    var none = new IdentitySsoProperties(null);
+    assertThat(none.google().configured()).isFalse();
+    var unconfigured =
+        IdentityRegistrationConfiguration.createSso(
+            stores.directorySource,
+            stores.shardSources,
+            properties(KEY),
+            none,
+            new StringRedisTemplate(),
+            (shard, identity, hash, now) -> {
+              throw new AssertionError("no session without a provider");
+            });
+    assertThatThrownBy(() -> unconfigured.start("google", null))
+        .isInstanceOfSatisfying(
+            SsoFailure.class, ex -> assertThat(ex.kind()).isEqualTo(SsoFailure.Kind.UNAVAILABLE));
+
+    var google =
+        new IdentitySsoProperties.Google(
+            "synthetic-client",
+            "synthetic-secret",
+            URI.create("https://portal.example/sign-in/complete"));
+    assertThat(google.toString()).doesNotContain("synthetic-secret");
+    var configured =
+        IdentityRegistrationConfiguration.createSso(
+            stores.directorySource,
+            stores.shardSources,
+            properties(KEY),
+            new IdentitySsoProperties(google),
+            new StringRedisTemplate(),
+            (shard, identity, hash, now) -> {
+              throw new AssertionError("not reached");
+            });
+    var started = configured.start("google", "/");
+    assertThat(started.location().getHost()).isEqualTo("accounts.google.com");
+    // A template with no connection cannot claim the attempt, so Google is never called.
+    String state =
+        UriComponentsBuilder.fromUri(started.location()).build().getQueryParams().getFirst("state");
+    assertThatThrownBy(
+            () -> configured.complete("google", "synthetic-code", state, started.stateCookie()))
+        .isInstanceOfSatisfying(
+            SsoFailure.class, ex -> assertThat(ex.kind()).isEqualTo(SsoFailure.Kind.UNAVAILABLE));
   }
 
   @Test

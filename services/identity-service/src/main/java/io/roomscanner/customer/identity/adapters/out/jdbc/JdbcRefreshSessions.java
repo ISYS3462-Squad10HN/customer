@@ -7,6 +7,7 @@ import io.roomscanner.customer.identity.application.SessionPorts.RefreshSessions
 import io.roomscanner.customer.identity.application.SessionPorts.Rotation;
 import io.roomscanner.customer.identity.application.SessionPorts.RotationOutcome;
 import io.roomscanner.customer.identity.application.SignInPorts.SessionIdentity;
+import io.roomscanner.customer.identity.application.SsoPorts.ProviderIdentity;
 import io.roomscanner.customer.identity.domain.AccountStatus;
 import java.sql.Types;
 import java.time.Clock;
@@ -39,17 +40,29 @@ public final class JdbcRefreshSessions implements RefreshSessions {
               // A password reset may have finished while the old password was being verified. It
               // ended
               // every session that existed then, so a new one must not slip in behind it.
+              // An SSO account has no password (#20): it opens a session only with no hash.
               boolean current =
-                  sql.sql(
-                              """
-                      SELECT COUNT(*) FROM customer_account
-                      WHERE customer_id = :id AND password_hash = :hash
-                      """)
-                          .param("id", session.customerId())
-                          .param("hash", passwordHash)
-                          .query(Integer.class)
-                          .single()
-                      > 0;
+                  passwordHash == null
+                      ? sql.sql(
+                                  """
+                          SELECT COUNT(*) FROM customer_account
+                          WHERE customer_id = :id AND auth_method <> 'LOCAL'
+                              AND password_hash IS NULL AND status = 'ACTIVE'
+                          """)
+                              .param("id", session.customerId())
+                              .query(Integer.class)
+                              .single()
+                          > 0
+                      : sql.sql(
+                                  """
+                          SELECT COUNT(*) FROM customer_account
+                          WHERE customer_id = :id AND password_hash = :hash
+                          """)
+                              .param("id", session.customerId())
+                              .param("hash", passwordHash)
+                              .query(Integer.class)
+                              .single()
+                          > 0;
               if (!current) {
                 return false;
               }
@@ -123,15 +136,45 @@ public final class JdbcRefreshSessions implements RefreshSessions {
   }
 
   private Optional<LockedAccount> lock(UUID customerId) {
-    return sql.sql(
-            "SELECT email, role, status FROM customer_account WHERE customer_id = :id FOR UPDATE")
+    var account =
+        sql.sql(
+                """
+                SELECT email, role, status, auth_method FROM customer_account
+                WHERE customer_id = :id FOR UPDATE
+                """)
+            .param("id", customerId)
+            .query(
+                (row, n) ->
+                    new LockedAccount(
+                        new SessionIdentity(
+                            customerId, row.getString("role"), row.getString("email")),
+                        AccountStatus.valueOf(row.getString("status")),
+                        "LOCAL".equals(row.getString("auth_method"))))
+            .optional();
+    // Only an SSO account has a provider identity. A local session never reads sso_identity, so it
+    // also works on a shard that does not have V5 yet.
+    return account.map(locked -> locked.local() ? locked : withProvider(customerId, locked));
+  }
+
+  private LockedAccount withProvider(UUID customerId, LockedAccount locked) {
+    var identity = locked.identity();
+    return sql.sql("SELECT issuer, subject, display_name FROM sso_identity WHERE customer_id = :id")
         .param("id", customerId)
         .query(
             (row, n) ->
+                new ProviderIdentity(
+                    row.getString("issuer"),
+                    row.getString("subject"),
+                    identity.email(),
+                    row.getString("display_name")))
+        .optional()
+        .map(
+            provider ->
                 new LockedAccount(
-                    new SessionIdentity(customerId, row.getString("role"), row.getString("email")),
-                    AccountStatus.valueOf(row.getString("status"))))
-        .optional();
+                    new SessionIdentity(customerId, identity.role(), identity.email(), provider),
+                    locked.status(),
+                    false))
+        .orElse(locked);
   }
 
   private Optional<StoredToken> stored(UUID customerId, String tokenHash) {
@@ -179,7 +222,7 @@ public final class JdbcRefreshSessions implements RefreshSessions {
         .update();
   }
 
-  private record LockedAccount(SessionIdentity identity, AccountStatus status) {}
+  private record LockedAccount(SessionIdentity identity, AccountStatus status, boolean local) {}
 
   private record StoredToken(UUID familyId, Instant expiresAt, Instant revokedAt) {}
 }

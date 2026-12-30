@@ -16,8 +16,10 @@ type Payment = Pick<
   purpose: string;
   status: string;
   refundedAmountMinor: number;
+  authorizedAt?: string;
   capturedAt?: string;
   releasedAt?: string;
+  paidOutAt?: string;
   demoAuthorization?: string;
   refundedAt?: string;
 };
@@ -85,7 +87,9 @@ function OwnedActions({
         result.bookingId !== bookingId ||
         result.currency !== booking.currency ||
         result.amountMinor !== booking.amountMinor ||
-        result.status !== booking.paymentStatus ||
+        // An order shows held money as still processing.
+        (result.status === 'AUTHORIZED' ? 'PROCESSING' : result.status) !==
+          booking.paymentStatus ||
         !Number.isSafeInteger(result.refundedAmountMinor) ||
         result.refundedAmountMinor < 0 ||
         result.refundedAmountMinor > booking.amountMinor
@@ -155,6 +159,12 @@ function OwnedActions({
               <dd>Approved</dd>
             </div>
           )}
+          {payment.authorizedAt && (
+            <div>
+              <dt>Held on</dt>
+              <dd>{new Date(payment.authorizedAt).toLocaleString()}</dd>
+            </div>
+          )}
           {payment.capturedAt && (
             <div>
               <dt>Captured on</dt>
@@ -167,10 +177,16 @@ function OwnedActions({
               <dd>{new Date(payment.releasedAt).toLocaleString()}</dd>
             </div>
           )}
-          <div>
-            <dt>Bank payout</dt>
-            <dd>Unavailable in this demo</dd>
-          </div>
+          {(payment.paidOutAt || payment.status === 'RELEASED') && (
+            <div>
+              <dt>Bank payout (test mode)</dt>
+              <dd>
+                {payment.paidOutAt
+                  ? new Date(payment.paidOutAt).toLocaleString()
+                  : 'Not paid yet'}
+              </dd>
+            </div>
+          )}
           {payment.refundedAt && (
             <div>
               <dt>Refunded on</dt>

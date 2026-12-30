@@ -2,7 +2,13 @@
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { portalSession, sessionHint } from '../features/sign-in/session';
+import {
+  portalSession,
+  sessionHint,
+  sessionHintKey,
+} from '../features/sign-in/session';
+import { ssoReturnKey } from '../features/sso/GoogleSignIn';
+import { browserHref, navigate } from './navigation';
 import { PortalRoot } from './PortalRoot';
 
 // Fixture transport only: no Identity service, gateway or live session is involved.
@@ -31,6 +37,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   portalSession.signOut();
+  sessionStorage.removeItem(ssoReturnKey);
   history.replaceState(null, '', '/');
   send.mockReset();
   vi.unstubAllEnvs();
@@ -43,6 +50,58 @@ function returningTo(href: string) {
   sessionHint.remember();
   portalSession.setStatus('checking');
   history.replaceState(null, '', href);
+}
+
+test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
+  'registration round trip retains the protected destination %s',
+  async (target) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    history.replaceState(null, '', target);
+    await act(async () => root.render(<PortalRoot />));
+    const query = '?' + new URLSearchParams({ returnTo: target });
+    const switchForm = () =>
+      host.querySelector<HTMLAnchorElement>('.auth__switch a')!;
+    expect(switchForm().getAttribute('href')).toBe('/register' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/register' + query);
+    expect(switchForm().getAttribute('href')).toBe('/sign-in' + query);
+    await act(async () => switchForm().click());
+    expect(browserHref()).toBe('/sign-in' + query);
+    expect(host.querySelector('.auth__lead strong')?.textContent).toBe(
+      target === '/account' ? 'Account' : 'My trips',
+    );
+    await signIn();
+    expect(browserHref()).toBe(target);
+  },
+);
+
+for (const [from, to] of [
+  ['/sign-in', '/register'],
+  ['/register', '/sign-in'],
+]) {
+  test.each([
+    undefined,
+    '',
+    'https://example.org',
+    '//example.org',
+    '/unknown',
+    '/register',
+    '/sign-in',
+  ])(`switching from ${from} to ${to} drops returnTo=%s`, async (target) => {
+    const query =
+      target === undefined
+        ? ''
+        : '?' + new URLSearchParams({ returnTo: target });
+    history.replaceState(null, '', from + query);
+    await act(async () => root.render(<PortalRoot />));
+    expect(host.querySelector('.auth__switch a')?.getAttribute('href')).toBe(
+      to,
+    );
+  });
 }
 
 async function signInFrom(href: string) {
@@ -292,6 +351,48 @@ async function openMembership() {
   await act(async () => root.render(<PortalRoot />));
 }
 
+test('CP-SUB-S01: returning to the Premium tab reads Commerce without starting another payment', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  try {
+    send.mockResolvedValueOnce(Response.json(standard));
+    await openMembership();
+    visibility.mockReturnValue('hidden');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockResolvedValueOnce(Response.json(member));
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(host.textContent).toContain('Premium valid until');
+    expect(
+      send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+    ).toEqual([
+      ['/api/memberships/me', 'GET'],
+      ['/api/memberships/me', 'GET'],
+    ]);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test('CP-SUB-S02: a restored Premium page cannot rely on an old entitlement during an outage', async () => {
+  send.mockResolvedValueOnce(Response.json(member));
+  await openMembership();
+  await act(async () => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(host.textContent).toContain('couldn’t load your membership');
+  expect(host.textContent).not.toContain('Premium valid until');
+  send.mockResolvedValueOnce(Response.json(standard));
+  await press('Check membership status');
+  expect(host.textContent).toContain('Standard membership');
+});
+
 test('CP-SUB-S01: reads the authenticated membership without exposing a mock payment', async () => {
   send.mockResolvedValueOnce(Response.json(standard));
   await openMembership();
@@ -483,6 +584,181 @@ test('CP-LOGIN-U02: a reload checks the session, offers a retry and restores the
   expect(location.pathname).toBe('/account');
 });
 
+test('CP-LOGIN-U02: a session check refused by the rate limit says how long to wait', async () => {
+  returningTo('/account');
+  send.mockResolvedValueOnce(
+    new Response(null, { status: 429, headers: { 'Retry-After': '25' } }),
+  );
+  await act(async () => root.render(<PortalRoot />));
+  const page = host.querySelector('main')!;
+  expect(page.querySelector('[role="status"]')!.textContent).toBe(
+    'Your session could not be checked. Too many attempts. Try again in 25 seconds. You can also go to Search.',
+  );
+  expect(location.pathname).toBe('/account');
+  expect(send).toHaveBeenCalledTimes(1);
+
+  send.mockImplementationOnce(async () => session());
+  await act(async () => page.querySelector('button')!.click());
+  expect(host.querySelector('main')?.textContent).toContain('My reviews');
+});
+
+test('a disabled Google callback keeps the protected destination for manual phone sign-in', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', '');
+  const target = '/account?source=trips#contact';
+  sessionStorage.setItem(ssoReturnKey, target);
+  history.replaceState(
+    null,
+    '',
+    '/sign-in/complete?code=fixture&state=fixture',
+  );
+  const entries = history.length;
+  await act(async () =>
+    root.render(
+      <StrictMode>
+        <PortalRoot />
+      </StrictMode>,
+    ),
+  );
+  expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+  expect(browserHref()).toBe(
+    '/sign-in?' + new URLSearchParams({ returnTo: target }),
+  );
+  expect(host.querySelector('.auth__lead')?.textContent).toContain(
+    'To open Account',
+  );
+  expect(host.querySelector('.sso__google')).toBeNull();
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  act(() =>
+    form.querySelector<HTMLInputElement>('input[value=phone]')!.click(),
+  );
+  const codes = form.querySelector('select')!;
+  expect(codes.querySelector('option[value="+84"]')?.textContent).toContain(
+    '+84',
+  );
+  act(() => {
+    codes.value = 'other';
+    codes.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement;
+  field('phone.number').value = '900 000 001';
+  field('password').value = 'Synthetic1!';
+  await act(async () => form.requestSubmit());
+  expect(document.activeElement).toBe(field('phone.dialCode'));
+  expect(send).not.toHaveBeenCalled();
+  field('phone.dialCode').value = '+247';
+  await act(async () => form.requestSubmit());
+  expect(send.mock.calls[0]?.[0]).toBe('/api/auth/sessions');
+  expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toEqual({
+    phone: { dialCode: '+247', number: '900000001' },
+    password: 'Synthetic1!',
+  });
+  expect(send.mock.calls.some(([url]) => String(url).includes('/sso/'))).toBe(
+    false,
+  );
+  expect(browserHref()).toBe(target);
+  expect(history.length).toBe(entries);
+});
+
+function pendingResponse() {
+  let resolve!: (reply: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const googleReply = () =>
+  Response.json({
+    status: 'AUTHENTICATED',
+    accessToken: 'synthetic-google',
+    expiresInSeconds: 900,
+    customer: { customerId: 'google-1', role: 'CUSTOMER', email: null },
+  });
+
+test.each([member, standard])(
+  'direct sign-in with Google preserves Favourites until the $tier membership check finishes',
+  async (membership) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+    const target = '/events/favourites?city=Seoul#saved';
+    history.replaceState(null, '', target);
+    const check = pendingResponse();
+    send
+      .mockResolvedValueOnce(googleReply())
+      .mockReturnValueOnce(check.promise);
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <PortalRoot
+            pages={{ favourites: () => <h1>Private favourites</h1> }}
+          />
+        </StrictMode>,
+      ),
+    );
+    expect(host.querySelector('.auth__lead')?.textContent).toContain(
+      'To open Favourites',
+    );
+    const link = host.querySelector<HTMLAnchorElement>('main .sso__google')!;
+    expect(link.getAttribute('href')).toBe(
+      '/api/auth/sso/google/authorization?' +
+        new URLSearchParams({ returnTo: target }),
+    );
+    link.addEventListener('click', (event) => event.preventDefault());
+    link.click();
+    expect(sessionStorage.getItem(ssoReturnKey)).toBe(target);
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => navigate('/sign-in/complete?code=c&state=s'));
+    expect(send.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/sso/google/callback?code=c&state=s',
+      '/api/memberships/me',
+    ]);
+    expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+    expect(browserHref()).toBe(target);
+    expect(host.textContent).toContain('Checking membership');
+    expect(host.textContent).not.toContain('Private favourites');
+    await act(async () => check.resolve(Response.json(membership)));
+    expect(browserHref()).toBe(target);
+    if (membership === member)
+      expect(host.textContent).toContain('Private favourites');
+    else {
+      expect(host.textContent).toContain('requires active Premium');
+      expect(host.textContent).not.toContain('Private favourites');
+    }
+  },
+);
+
+test('a Google reply arriving after another tab signs out cannot reopen the session', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+  history.replaceState(null, '', '/sign-in/complete?code=c&state=s');
+  const pending = pendingResponse();
+  send.mockReturnValueOnce(pending.promise);
+  await act(async () => root.render(<PortalRoot />));
+  expect(browserHref()).toBe('/sign-in/complete');
+  expect(send).toHaveBeenCalledTimes(1);
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: sessionHintKey,
+        newValue: null,
+      }),
+    );
+  });
+  await act(async () => pending.resolve(googleReply()));
+  expect(portalSession.getSession().status).toBe('signed-out');
+  expect(host.textContent).toContain('This sign-in has expired');
+});
+
+test('a customer returning from Google cannot resume an admin route', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+  sessionStorage.setItem(ssoReturnKey, '/admin/events');
+  history.replaceState(null, '', '/sign-in/complete?code=c&state=s');
+  send.mockResolvedValueOnce(googleReply());
+  await act(async () => root.render(<PortalRoot />));
+  expect(portalSession.getCustomerId()).toBe('google-1');
+  expect(browserHref()).toBe('/account');
+  expect(host.querySelector('a[href="/admin/events"]')).toBeNull();
+});
+
 // Both requests set the shared cookie, so the browser lock runs the session check first.
 test.each([
   ['stays, and the reply is never sent', true, 'c-1', []],
@@ -534,18 +810,87 @@ test.each([
   },
 );
 
+const signOutButton = () =>
+  [...host.querySelectorAll<HTMLButtonElement>('main button')].find((item) =>
+    /Sign(ing)? out/.test(item.textContent ?? ''),
+  )!;
+
+const unconfirmed = 'We could not confirm whether you signed out. Try again.';
+
+const refusedFor = (seconds?: string) =>
+  new Response(null, {
+    status: 429,
+    headers: seconds ? { 'Retry-After': seconds } : {},
+  });
+const notConfirmed = 'We could not confirm whether you signed out. ';
+
+test.each([
+  ['429 and a wait', refusedFor('42'), 'Try again in 42 seconds.'],
+  ['429 alone', refusedFor(), 'Wait a minute, then try again.'],
+  ['504', new Response(null, { status: 504 }), undefined],
+  ['a lost response', undefined, undefined],
+])(
+  'CP-LOGIN-M03: sign-out with %s makes no claim about the server session',
+  async (_, answer, wait) => {
+    await signInFrom('/sign-in');
+    const key = portalSession.getSessionKey();
+    const control = signOutButton();
+    control.focus();
+    send.mockClear();
+    if (answer) send.mockResolvedValueOnce(answer);
+    else send.mockRejectedValueOnce(new TypeError('offline'));
+    await act(async () => control.click());
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      wait ? `${notConfirmed}Too many attempts. ${wait}` : unconfirmed,
+    );
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute('aria-disabled')).toBe('false');
+    expect(location.pathname).toBe('/account');
+    expect(portalSession.getSessionKey()).toBe(key);
+    expect(sessionHint.exists()).toBe(true);
+    expect(send.mock.calls.map(([path, init]) => [path, init?.method])).toEqual(
+      [['/api/auth/sessions/current', 'DELETE']],
+    );
+  },
+);
+
+test.each([204, 504])(
+  'CP-LOGIN-M03: a late %i for the previous account leaves the new account alone',
+  async (status) => {
+    await signInFrom('/sign-in');
+    let finish!: (response: Response) => void;
+    send.mockClear();
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await act(async () => signOutButton().click());
+    expect(signOutButton().getAttribute('aria-disabled')).toBe('true');
+    await act(async () => portalSession.signIn(customer('b')));
+    const replacement = portalSession.getSessionKey();
+    await act(async () => finish(new Response(null, { status })));
+
+    expect(portalSession.getSessionKey()).toBe(replacement);
+    expect(portalSession.getCustomerId()).toBe('b');
+    expect(sessionHint.exists()).toBe(true);
+    expect(location.pathname).toBe('/account');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(signOutButton().getAttribute('aria-disabled')).toBe('false');
+    expect(
+      send.mock.calls.filter(([, init]) => init?.method === 'DELETE'),
+    ).toHaveLength(1);
+  },
+);
+
 test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', async () => {
   await signInFrom('/sign-in');
-  const button = () =>
-    [...host.querySelectorAll<HTMLButtonElement>('main button')].find((item) =>
-      /Sign(ing)? out/.test(item.textContent ?? ''),
-    )!;
-  button().focus();
-  await act(async () => button().click());
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    'you are still signed in',
-  );
-  expect(document.activeElement).toBe(button());
+  const button = signOutButton();
+  button.focus();
+  await act(async () => button.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(unconfirmed);
+  expect(document.activeElement).toBe(button);
 
   let answer!: (response: Response) => void;
   send.mockClear();
@@ -555,12 +900,15 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
         answer = resolve;
       }),
   );
-  await act(async () => button().click());
-  expect(button().getAttribute('aria-disabled')).toBe('true');
-  await act(async () => button().click());
+  await act(async () => button.click());
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => button.click());
   expect(send).toHaveBeenCalledTimes(1);
   await act(async () => answer(new Response(null, { status: 204 })));
 
+  expect(sessionHint.exists()).toBe(false);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(location.pathname).toBe('/');
   expect(portalSession.getSession()).toEqual({ status: 'signed-out' });
   expect(document.activeElement).toBe(
@@ -573,3 +921,175 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
     '/sign-in?returnTo=%2Faccount',
   );
 });
+
+test.each([
+  '/trips?source=inbox#latest',
+  '/register',
+  '/unknown',
+  '//example.org',
+])(
+  'registration Google link respects the validated return target %s',
+  async (target) => {
+    vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+    const valid = target.startsWith('/trips');
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const query = '?' + new URLSearchParams({ returnTo: target });
+    history.replaceState(null, '', valid ? target : '/register' + query);
+    await act(async () => root.render(<PortalRoot />));
+    if (valid)
+      await act(async () =>
+        host.querySelector<HTMLAnchorElement>('.auth__switch a')!.click(),
+      );
+    const link = host.querySelector<HTMLAnchorElement>('main .sso__google')!;
+    expect(link.textContent).toContain('Sign up with Google');
+    expect(link.getAttribute('href')).toBe(
+      '/api/auth/sso/google/authorization' + (valid ? query : ''),
+    );
+    sessionStorage.setItem(ssoReturnKey, '/inbox');
+    link.addEventListener('click', (event) => event.preventDefault());
+    link.click();
+    expect(sessionStorage.getItem(ssoReturnKey)).toBe(valid ? target : null);
+    send
+      .mockResolvedValueOnce(googleReply())
+      .mockResolvedValueOnce(Response.json(standard));
+    await act(async () => navigate('/sign-in/complete?code=c&state=s'));
+    expect(browserHref()).toBe(valid ? target : '/account');
+    expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+  },
+);
+test('a new Google account completes registration before returning to Trips', async () => {
+  vi.stubEnv('VITE_SSO_GOOGLE', 'true');
+  const target = '/trips?source=inbox#latest';
+  history.replaceState(
+    null,
+    '',
+    '/register?' + new URLSearchParams({ returnTo: target }),
+  );
+  await act(async () => root.render(<PortalRoot />));
+  const link = host.querySelector<HTMLAnchorElement>('main .sso__google')!;
+  expect(link.textContent).toContain('Sign up with Google');
+  link.addEventListener('click', (event) => event.preventDefault());
+  link.click();
+  send
+    .mockResolvedValueOnce(
+      Response.json({
+        status: 'REGISTRATION_REQUIRED',
+        registrationToken: 'sealed',
+        missingFields: ['phone', 'countryOfResidence', 'birthday'],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          accessToken: 'synthetic-new',
+          expiresInSeconds: 900,
+          customer: { customerId: 'new-google', role: 'CUSTOMER', email: null },
+        },
+        { status: 201 },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(standard));
+  await act(async () => navigate('/sign-in/complete?code=c&state=s'));
+  expect(send).toHaveBeenCalledTimes(1);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement;
+  field('phone.dialCode').value = '+84';
+  field('phone.number').value = '912 345 678';
+  field('countryOfResidence').value = 'VN';
+  field('birthday').value = '1999-04-02';
+  await act(async () => form.requestSubmit());
+  expect(send.mock.calls[1]).toEqual([
+    '/api/auth/sso/registrations',
+    expect.objectContaining({ method: 'POST' }),
+  ]);
+  expect(browserHref()).toBe(target);
+  expect(sessionStorage.getItem(ssoReturnKey)).toBeNull();
+});
+
+test.each([true, false])(
+  'offline recovery disables the button and respects current focus (still focused: %s)',
+  async (stillFocused) => {
+    vi.stubEnv(
+      'VITE_PREMIUM_SANDBOX_ORIGIN',
+      'https://checkout.example.invalid',
+    );
+    const browser = { onLine: true, locks: { request: vi.fn() } };
+    vi.stubGlobal('navigator', browser);
+    localStorage.setItem('roomscanner:premium:a', 'original');
+    send.mockResolvedValueOnce(Response.json(standard));
+    await openMembership();
+    const recover = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Recover original checkout',
+    )!;
+    const other = host.querySelector<HTMLAnchorElement>(
+      'nav a[href="/account"]',
+    )!;
+    recover.focus();
+    expect(document.activeElement).toBe(recover);
+    if (!stillFocused) other.focus();
+    browser.onLine = false;
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect(recover.isConnected).toBe(true);
+    expect(recover.disabled).toBe(true);
+    expect(document.activeElement).toBe(
+      stillFocused ? host.querySelector('.premium-membership__status') : other,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([false, true])(
+  'delayed return and storage refresh retain focus without a payment POST (window lost focus: %s)',
+  async (windowBlurred) => {
+    vi.stubEnv(
+      'VITE_PREMIUM_SANDBOX_ORIGIN',
+      'https://checkout.example.invalid',
+    );
+    vi.stubGlobal('navigator', { onLine: true, locks: { request: vi.fn() } });
+    const key = 'roomscanner:premium:a';
+    localStorage.setItem(key, 'original');
+    const slow = pendingResponse();
+    send
+      .mockResolvedValueOnce(Response.json(standard))
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(Response.json(member));
+    await openMembership();
+    const recover = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Recover original checkout',
+    )!;
+    recover.focus();
+    expect(document.activeElement).toBe(recover);
+    if (windowBlurred) {
+      // Switching windows fires focusout but leaves this document's active element in place.
+      recover.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      expect(document.activeElement).toBe(recover);
+    }
+    await act(async () => {
+      window.dispatchEvent(
+        new PageTransitionEvent('pageshow', { persisted: true }),
+      );
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(localStorage.getItem(key)).toBe('original');
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    });
+    expect(recover.isConnected).toBe(false);
+    await act(async () => slow.resolve(Response.json(standard)));
+    expect(host.textContent).toContain('Premium valid until');
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(
+      send.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET']),
+    ).toEqual(Array(3).fill(['/api/memberships/me', 'GET']));
+    expect(document.activeElement).toBe(
+      host.querySelector('.premium-membership__status'),
+    );
+  },
+);
