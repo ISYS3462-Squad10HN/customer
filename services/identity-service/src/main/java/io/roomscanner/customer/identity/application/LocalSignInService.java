@@ -151,9 +151,15 @@ public final class LocalSignInService implements LocalSignIn {
   /** The account for the identifier, read from its routed shard only. */
   private Optional<Located> locate(Identifier type, String key) {
     Optional<Route> cached = cachedRoute(type, key);
-    Optional<Located> account = cached.flatMap(route -> read(route, type, key));
-    if (account.isPresent() && !account.get().account().moving()) {
-      return account;
+    SignInFailure outage = null;
+    try {
+      Optional<Located> account = cached.flatMap(route -> read(route, type, key));
+      if (account.isPresent() && !account.get().account().moving()) {
+        return account;
+      }
+    } catch (SignInFailure ex) {
+      // The account may have moved away from the shard that is down (#97).
+      outage = ex;
     }
     if (cached.isPresent()) {
       // A stale entry, or an account that is moving: the directory is authoritative.
@@ -163,6 +169,10 @@ public final class LocalSignInService implements LocalSignIn {
     Optional<Route> first = lookup.get();
     if (first.isEmpty()) {
       return Optional.empty();
+    }
+    if (outage != null && first.equals(cached)) {
+      // The account is still there, and a second try would only wait for the same shard again.
+      throw outage;
     }
     try {
       return MovingAccounts.follow(
