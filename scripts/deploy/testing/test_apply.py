@@ -6,6 +6,7 @@ import io
 import hashlib
 import json
 import os
+import signal
 import tarfile
 import subprocess
 import tempfile
@@ -54,6 +55,108 @@ class DeploymentTest(unittest.TestCase):
             "org.opencontainers.image.revision": B,
             "org.opencontainers.image.source": deploy.REPOSITORY}}}])
 
+    def test_provider_enables_room_reads_without_replacing_gateway_routes(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
+        with patch.object(deploy, "run"):
+            stack.use_images(self.previous, [], True)
+        env = json.loads(stack.overlay.read_text())["services"]["api-gateway"]["environment"]
+        self.assertEqual(env, {"DISCOVERY_CATALOGUE_ENABLED": "true", "ROOMSCANNER_TESTING_ROOMS": "true"})
+
+    def test_provider_bootstraps_with_signed_image_and_survives_partial_and_empty_updates(self):
+        self.candidate = {deploy.DISCOVERY: self.candidate["web"]}
+        image = json.loads(self.image_ok())
+        image[0]["Config"]["Labels"][deploy.PROVIDER_LABEL] = "1"
+        with patch.object(deploy, "run", side_effect=["loaded", json.dumps(image)]):
+            self.go()
+        active = json.loads(self.state.read_text())
+        self.assertTrue(active["provider"])
+        self.stack.use_images.assert_called_with(active["images"], [deploy.DISCOVERY, "api-gateway"], True)
+        self.stack.inspect.side_effect = lambda name: {"Image": active["images"][name]}
+        self.candidate = {}
+        self.go(C, B)
+        self.stack.use_images.assert_called_with(active["images"], [], True)
+        self.fixture_probe.assert_called_with(True)
+        self.candidate = {"web": (self.root / "web", "web", NEW, D)}
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok().replace(json.dumps(B), json.dumps(D))]):
+            self.go(D, C)
+        self.assertTrue(json.loads(self.state.read_text())["provider"])
+        self.stack.use_images.assert_called_with(active["images"] | {"web": NEW}, ["web"], True)
+
+    def test_failed_first_activation_rolls_back_both_routes_and_provider(self):
+        self.candidate = {deploy.DISCOVERY: self.candidate["web"]}
+        image = json.loads(self.image_ok())
+        image[0]["Config"]["Labels"][deploy.PROVIDER_LABEL] = "1"
+        self.fixture_probe.side_effect = [RuntimeError("rooms unavailable"), None]
+        with patch.object(deploy, "run", side_effect=["loaded", json.dumps(image)]):
+            with self.assertRaisesRegex(RuntimeError, "rooms unavailable"):
+                self.go()
+        self.stack.use_images.assert_called_with(self.previous, [deploy.DISCOVERY, "api-gateway"], False)
+        self.assertEqual(self.fixture_probe.call_args_list, [unittest.mock.call(True), unittest.mock.call(False)])
+        self.assertEqual(json.loads(self.state.read_text())["revision"], A)
+        self.assertFalse(self.journal.exists())
+
+    def test_failed_provider_rollback_keeps_journal_until_recovery_probe_passes(self):
+        deploy.atomic_json(self.state, {"revision": A, "images": self.previous, "provider": True})
+        self.fixture_probe.side_effect = RuntimeError("provider cannot answer")
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
+            with self.assertRaisesRegex(RuntimeError, "rollback not verified"):
+                self.go()
+        self.assertTrue(self.journal.exists())
+        with self.assertRaisesRegex(RuntimeError, "provider cannot answer"):
+            self.go()
+        self.assertTrue(self.journal.exists())
+        self.fixture_probe.assert_called_with(True)
+        self.fixture_probe.side_effect = None
+        self.candidate = {}
+        self.go()
+        self.assertFalse(self.journal.exists())
+
+    def test_recovery_rejects_oom_provider_and_legacy_leftovers(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": True}})
+        with self.assertRaisesRegex(RuntimeError, "Testing provider"):
+            stack.verify_restored_mode(self.previous, True)
+        with patch.object(deploy, "run", return_value="leftover"):
+            with self.assertRaisesRegex(RuntimeError, "legacy mode"):
+                stack.verify_restored_mode(self.previous, False)
+
+    def test_active_provider_cannot_be_silently_dropped(self):
+        deploy.atomic_json(self.state, {"revision": A, "images": self.previous, "provider": True})
+        self.candidate = {deploy.DISCOVERY: self.candidate["web"]}
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
+            with self.assertRaisesRegex(RuntimeError, "lost the provider"):
+                self.go()
+        self.stack.use_images.assert_not_called()
+
+    def test_provider_overlay_reuses_the_verified_image_and_is_removed_on_rollback(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.compose = Mock()
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
+        with patch.object(deploy, "run"):
+            stack.use_images(self.previous, [], True)
+            services = json.loads(stack.overlay.read_text())["services"]
+            fixture = services[deploy.PROVIDER]
+            self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
+            self.assertEqual(fixture["image"], services[deploy.DISCOVERY]["image"])
+            self.assertEqual(fixture["networks"], ["data"])
+            self.assertNotIn("fixtures", services[deploy.DISCOVERY]["entrypoint"][2])
+            self.assertNotIn("ports", fixture)
+            self.assertIn("provider-fixture", stack.compose.call_args.args)
+            stack.use_images(self.previous, [], False)
+            stack.compose.assert_called_with("rm", "--stop", "--force", deploy.PROVIDER, overlay=True)
+            self.assertNotIn(deploy.PROVIDER, json.loads(stack.overlay.read_text())["services"])
+
+    def test_search_success_does_not_hide_missing_room_route(self):
+        search = io.BytesIO(json.dumps({"items": [{"providerName": "Tokyo Bay Hotel",
+            "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}]}).encode())
+        search.status = 200
+        missing = urllib.error.HTTPError("http://localhost", 404, "missing", {}, io.BytesIO())
+        with patch.object(deploy.OPEN, "open", side_effect=[search, missing]) as request:
+            with self.assertRaises(urllib.error.HTTPError):
+                deploy.verify_testing_fixture_once(True)
+            self.assertIn("/rooms?cityCode=JP-TYO", request.call_args.args[0])
+
     def test_wrong_machine_does_not_run_commands(self):
         target, key, mid = (self.root / p for p in ("target", "key", "mid"))
         target.write_text(json.dumps({"machine_id": "not-this-guest", "project": deploy.PROJECT}))
@@ -89,9 +192,35 @@ class DeploymentTest(unittest.TestCase):
         self.stack.inspect.return_value = {"Image": OLD, "State": {
             "Running": True, "OOMKilled": False}}
         self.assertEqual(deploy.current_revision(self.stack, self.state, self.journal), A)
+        self.assertEqual(self.stack.inspect.call_count, len(deploy.PORTS))
         self.state.unlink()
         self.assertEqual(deploy.current_revision(self.stack, self.state, self.journal), "bootstrap")
         self.stack.use_images.assert_not_called()
+
+    def test_current_requires_the_accepted_provider_on_a_fresh_stack(self):
+        deploy.atomic_json(self.state, {"revision": A, "images": self.previous, "provider": True})
+        stack = deploy.Stack(self.root, self.root)
+        healthy = {"Image": OLD, "State": {"Running": True, "OOMKilled": False}}
+        for image, running, oom in [(OLD, True, False), (OLD, False, False),
+                                    (OLD, True, True), (NEW, True, False), (None, False, False)]:
+            with self.subTest(image=image, running=running, oom=oom):
+                def inspect(unit):
+                    if unit != deploy.PROVIDER:
+                        return healthy
+                    return deploy.Stack.inspect(stack, unit)
+
+                info = {"Image": image, "State": {"Running": running, "OOMKilled": oom},
+                        "Config": {"Labels": {"com.docker.compose.project": deploy.PROJECT,
+                                              "com.docker.compose.service": deploy.PROVIDER}}}
+                with patch.object(stack, "verify_ingress"), patch.object(stack, "inspect", inspect), \
+                     patch.object(deploy, "run", side_effect=["a" * 64 if image else "",
+                                                             json.dumps([info])]) as run:
+                    if image == OLD and running and not oom:
+                        self.assertEqual(deploy.current_revision(stack, self.state, self.journal), A)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "provider-fixture"):
+                            deploy.current_revision(stack, self.state, self.journal)
+                    self.assertIn(str(stack.overlay), run.call_args_list[0].args)
 
     def test_partial_bootstrap_cannot_mutate(self):
         self.state.unlink()
@@ -103,7 +232,7 @@ class DeploymentTest(unittest.TestCase):
         with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
             self.go()
         new_set = self.previous | {"web": NEW}
-        self.stack.use_images.assert_called_once_with(new_set, ["web"])
+        self.stack.use_images.assert_called_once_with(new_set, ["web"], False)
         self.stack.verify.assert_called_with(new_set, self.config)
         self.assertEqual(json.loads(self.state.read_text()), {"revision": B, "images": new_set,
                                                                 "source_revisions": {"web": B},
@@ -131,7 +260,7 @@ class DeploymentTest(unittest.TestCase):
         with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
             with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
                 self.go()
-        self.stack.use_images.assert_called_with(self.previous, ["web"])
+        self.stack.use_images.assert_called_with(self.previous, ["web"], False)
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
         self.assertFalse(self.journal.exists())
 
@@ -144,13 +273,28 @@ class DeploymentTest(unittest.TestCase):
         self.assertTrue(self.journal.exists())
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
 
+    def test_stop_during_a_rollback_lets_it_finish(self):
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, deploy.interrupted)
+
+        def use_images(images, _changed, _provider):
+            if images != self.previous:
+                raise RuntimeError("update unhealthy")
+            signal.raise_signal(signal.SIGTERM)
+
+        self.stack.use_images.side_effect = use_images
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
+            with self.assertRaisesRegex(RuntimeError, "update unhealthy"):
+                self.go()
+        self.assertFalse(self.journal.exists())
+
     def test_recovers_uncommitted_prior_attempt_before_next_deploy(self):
         deploy.atomic_json(self.journal, {"previous": self.previous, "changed": ["web"],
                                          "next_revision": B})
         with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]):
             self.go()
         self.assertEqual(self.stack.use_images.call_args_list[0].args,
-                         (self.previous, ["web"]))
+                         (self.previous, ["web"], False))
 
     def bundle(self, data, native_tag=True, source=deploy.REPOSITORY, bad_id=False,
                source_revision=B):
@@ -434,12 +578,12 @@ class DeploymentTest(unittest.TestCase):
         self.candidate = {"discovery-service": (self.root / "disk.tar.gz",
                           "roomscanner/discovery-service:ci-" + B, NEW, B)}
         with patch.object(deploy, "run", return_value=self.image_ok()), \
-             patch.object(deploy, "verify_testing_fixture", side_effect=RuntimeError("missing fixture")) as probe:
+             patch.object(deploy, "verify_testing_fixture", side_effect=[RuntimeError("missing fixture"), None]) as probe:
             with self.assertRaisesRegex(RuntimeError, "missing fixture"):
                 self.go()
-        probe.assert_called_once()
+        self.assertEqual(probe.call_count, 2)
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
-        self.stack.use_images.assert_called_with(self.previous, ["discovery-service"])
+        self.stack.use_images.assert_called_with(self.previous, ["discovery-service"], False)
 
     def test_search_gateway_404_explicitly_blocks_feature_acceptance(self):
         fake = urllib.error.HTTPError("http://localhost", 404, "not found", {}, io.BytesIO(b"{}"))
@@ -569,7 +713,7 @@ class DeploymentTest(unittest.TestCase):
         with patch.object(deploy, "run", return_value=self.image_ok()):
             with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
                 self.go("e" * 40, D)
-        self.stack.use_images.assert_called_with(images, ["api-gateway"])
+        self.stack.use_images.assert_called_with(images, ["api-gateway"], False)
         self.assertEqual(json.loads(self.state.read_text()), active)
 
         # The next image change makes the running release the checkpoint and restarts the list.
@@ -583,6 +727,37 @@ class DeploymentTest(unittest.TestCase):
 
 
 class FixtureGateTest(unittest.TestCase):
+    def test_provider_room_failure_resets_both_probes(self):
+        elapsed = 0
+        checks = []
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def respond(url, timeout):
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 8)
+            if "/rooms?" in url:
+                checks.append(("rooms", elapsed))
+                if elapsed == 15:
+                    raise OSError("rooms unavailable")
+                body = {"providerName": "Tokyo Bay Hotel", "rooms": [{"roomId": "a"}]}
+            else:
+                checks.append(("search", elapsed))
+                body = {"items": [{"providerName": "Tokyo Bay Hotel",
+                                   "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}]}
+            response = io.BytesIO(json.dumps(body).encode())
+            response.status = 200
+            return response
+
+        with (patch.object(deploy.OPEN, "open", side_effect=respond),
+              patch.object(deploy.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(deploy.time, "sleep", side_effect=sleep)):
+            deploy.verify_testing_fixture(provider=True)
+        self.assertEqual(checks, [(route, at) for at in (0, 15, 17, 32)
+                                  for route in ("search", "rooms")])
+
     def test_slow_http_body_cannot_exceed_total_deadline(self):
         started = threading.Event()
         body = json.dumps({"items": [{"providerName": "Tokyo Bay Hotel",
@@ -628,7 +803,7 @@ class FixtureGateTest(unittest.TestCase):
     def test_slow_response_is_interrupted_at_deadline(self):
         elapsed = 0
 
-        def probe(timeout):
+        def probe(*, provider, timeout):
             nonlocal elapsed
             elapsed = 86
             import signal
@@ -647,7 +822,7 @@ class FixtureGateTest(unittest.TestCase):
         elapsed = 0
         attempts = []
 
-        def probe(timeout):
+        def probe(*, provider, timeout):
             attempts.append(elapsed)
             if elapsed < 4 or 17 <= elapsed < 45:
                 raise OSError("HTTP 503")
@@ -668,7 +843,7 @@ class FixtureGateTest(unittest.TestCase):
             with self.subTest(first_success=first_success):
                 elapsed = 0
 
-                def probe(timeout):
+                def probe(*, provider, timeout):
                     self.assertLessEqual(timeout, 90 - elapsed)
                     if first_success is None or elapsed < first_success:
                         raise OSError("HTTP 503")
@@ -773,7 +948,7 @@ class RetentionTest(unittest.TestCase):
             with patch.object(deploy, "run", return_value=loaded):
                 with self.assertRaisesRegex(RuntimeError, "new unhealthy"):
                     deploy.transact(stack, self.state, self.journal, "f" * 40, D, candidate, {})
-        stack.use_images.assert_called_with(images, ["web"])
+        stack.use_images.assert_called_with(images, ["web"], False)
         self.assertEqual(json.loads(self.state.read_text()), settled)
         self.retain()
         self.assertEqual(self.kept(), {A, B, D})
