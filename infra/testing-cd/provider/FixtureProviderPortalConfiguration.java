@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -38,9 +40,11 @@ class FixtureProviderPortalConfiguration {
       KafkaProperties properties,
       @Value("${fixture.provider-kafka-password:}") String password,
       @Value("${fixture.outage-market:}") String outageMarket,
-      @Value("${fixture.retry-market:}") String retryMarket) {
+      @Value("${fixture.retry-market:}") String retryMarket,
+      @Value("${fixture.events:false}") boolean suggestsForEvents) {
     var portal =
-        new FixtureProviderPortal(TestingCatalogue.syntheticCatalogue(outageMarket, retryMarket));
+        new FixtureProviderPortal(
+            TestingCatalogue.syntheticCatalogue(outageMarket, retryMarket), suggestsForEvents);
     var producers =
         new DefaultKafkaProducerFactory<>(
             withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), password),
@@ -59,7 +63,12 @@ class FixtureProviderPortalConfiguration {
         (MessageListener<String, byte[]>)
             request -> {
               var reply = portal.answer(request);
-              if (reply != null) replies.send(reply);
+              if (reply == null) return;
+              for (var delay : portal.sendAfter(request)) {
+                // Waiting on another thread keeps the next request from waiting too.
+                CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS)
+                    .execute(() -> replies.send(reply));
+              }
             });
     return new ConcurrentMessageListenerContainer<>(
         new DefaultKafkaConsumerFactory<>(
