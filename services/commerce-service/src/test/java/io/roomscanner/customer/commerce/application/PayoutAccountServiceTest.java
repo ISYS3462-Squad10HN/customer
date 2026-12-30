@@ -12,9 +12,16 @@ import io.roomscanner.customer.commerce.application.HotelAccounts.SetupLink;
 import io.roomscanner.customer.commerce.application.HotelAccounts.State;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +29,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 
 @ExtendWith(OutputCaptureExtension.class)
@@ -228,18 +236,94 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void aRequestOvertakenByAnotherInstanceUsesItsAccount() {
-    when(stripe.find(provider))
+  void aRequestThatWaitedForAnotherInstanceUsesItsAccount() throws Exception {
+    when(stripe.create(any(), any(), any(), any())).thenAnswer(once -> whileAnotherWaits("acct_1"));
+
+    var links = twoInstancesAtOnce();
+
+    assertThat(links).containsExactly("acct_1", "acct_1");
+    verify(stripe, times(1)).create(any(), any(), any(), any());
+    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  @Test
+  void aRefusalNeverClearsAnAttemptThatAnotherInstanceIsStillRunning() throws Exception {
+    var running = new AtomicInteger();
+    var mostAtOnce = new AtomicInteger();
+    var isFirst = new AtomicBoolean(true);
+    when(stripe.create(any(), any(), any(), any()))
         .thenAnswer(
-            slow -> {
-              jdbc.update("insert into commerce_hotel_account values(?,'acct_1')", provider);
-              return Optional.empty();
+            call -> {
+              mostAtOnce.accumulateAndGet(running.incrementAndGet(), Math::max);
+              try {
+                if (isFirst.getAndSet(false)) {
+                  whileAnotherWaits(null, () -> running.get() > 1);
+                  throw new HotelAccounts.Refused();
+                }
+                return "acct_1";
+              } finally {
+                running.decrementAndGet();
+              }
             });
 
-    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+    var results = twoInstancesAtOnce();
+    accounts.setUp(provider, "AU", EMAIL);
 
+    assertThat(mostAtOnce).hasValue(1);
+    assertThat(results).containsExactlyInAnyOrder("Refused", "acct_1");
+    assertThat(attempts()).hasSize(2).doesNotHaveDuplicates();
+  }
+
+  @Test
+  void aRequestDoesNotWaitForeverForAnotherInstance() throws Exception {
+    try (var other = jdbc.getDataSource().getConnection();
+        var lock = other.prepareStatement("select pg_advisory_xact_lock(hashtextextended(?,0))")) {
+      other.setAutoCommit(false);
+      lock.setString(1, "payout-account:" + provider);
+      lock.execute();
+      assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+          .isInstanceOf(DataAccessException.class);
+      other.rollback();
+    }
     verify(stripe, never()).create(any(), any(), any(), any());
-    assertThat(rows("commerce_payout_setup")).isZero();
+  }
+
+  /** Each result is the saved account, or the name of the failure. */
+  private List<String> twoInstancesAtOnce() throws Exception {
+    Callable<String> instance =
+        () -> {
+          try {
+            new PayoutAccountService(jdbc, stripe).setUp(provider, "AU", EMAIL);
+            return jdbc.queryForObject(
+                "select connected_account from commerce_hotel_account where provider_id=?",
+                String.class,
+                provider);
+          } catch (RuntimeException failed) {
+            return failed.getClass().getSimpleName();
+          }
+        };
+    try (var threads = Executors.newFixedThreadPool(2)) {
+      var results = new ArrayList<String>();
+      for (var result : threads.invokeAll(List.of(instance, instance))) results.add(result.get());
+      return results;
+    }
+  }
+
+  private String whileAnotherWaits(String answer) throws InterruptedException {
+    return whileAnotherWaits(answer, () -> false);
+  }
+
+  /** Answers when the other instance waits for its turn, or has overtaken this one. */
+  private String whileAnotherWaits(String answer, BooleanSupplier isOvertaken)
+      throws InterruptedException {
+    var giveUp = Instant.now().plusSeconds(4);
+    while (Instant.now().isBefore(giveUp)
+        && !isOvertaken.getAsBoolean()
+        && jdbc.queryForObject(
+                "select count(*) from pg_locks where locktype='advisory' and not granted",
+                Long.class)
+            == 0) Thread.sleep(20);
+    return answer;
   }
 
   @Test
@@ -270,7 +354,7 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
     assertThat(attempts()).hasSize(2).doesNotHaveDuplicates();
   }
 
-  private java.util.List<UUID> attempts() {
+  private List<UUID> attempts() {
     var attempt = ArgumentCaptor.forClass(UUID.class);
     verify(stripe, atLeastOnce()).create(attempt.capture(), any(), any(), any());
     return attempt.getAllValues();

@@ -155,7 +155,7 @@ class ProviderPayoutAccounts {
       var request =
           new Request(
               action,
-              UUID.fromString(text(body, "providerId")),
+              publicId(text(body, "providerId")),
               text(body, "providerId"),
               text(body, "countryCode"),
               text(body, "contactEmail"),
@@ -164,6 +164,16 @@ class ProviderPayoutAccounts {
     } catch (JacksonException | IllegalArgumentException | DateTimeParseException malformed) {
       return null;
     }
+  }
+
+  /**
+   * Bookings store the provider's public UUID. An account under another key would never be paid.
+   */
+  private static UUID publicId(String providerId) {
+    var id = UUID.fromString(providerId);
+    if (!id.toString().equalsIgnoreCase(providerId))
+      throw new IllegalArgumentException("Not a complete UUID");
+    return id;
   }
 
   private static boolean hasPayee(Request request) {

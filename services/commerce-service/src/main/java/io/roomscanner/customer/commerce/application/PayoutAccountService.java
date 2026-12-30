@@ -2,10 +2,13 @@ package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.application.HotelAccounts.SetupLink;
 import io.roomscanner.customer.commerce.application.HotelAccounts.State;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Gives each provider one payout account, which all its hotels share. */
@@ -36,7 +39,8 @@ public class PayoutAccountService {
   }
 
   public Setup setUp(UUID providerId, String countryCode, String contactEmail) {
-    var account = saved(providerId).orElseGet(() -> open(providerId, countryCode, contactEmail));
+    var account =
+        saved(providerId).orElseGet(() -> openAlone(providerId, countryCode, contactEmail));
     return new Setup(accounts.state(account), accounts.setupLink(account));
   }
 
@@ -57,6 +61,37 @@ public class PayoutAccountService {
   private boolean isUnfinished(UUID providerId) {
     return !db.queryForList("select 1 from commerce_payout_setup where provider_id=?", providerId)
         .isEmpty();
+  }
+
+  /**
+   * One instance at a time opens a provider's account. Otherwise a refusal here could clear an
+   * attempt that another instance is still running, and the next one would create a second account.
+   * The lock has its own connection, because the attempt must be saved before Stripe is asked.
+   */
+  private String openAlone(UUID providerId, String countryCode, String contactEmail) {
+    return db.execute(
+        (ConnectionCallback<String>)
+            connection -> {
+              connection.setAutoCommit(false);
+              try {
+                lock(connection, providerId);
+                return saved(providerId)
+                    .orElseGet(() -> open(providerId, countryCode, contactEmail));
+              } finally {
+                connection.rollback();
+                connection.setAutoCommit(true);
+              }
+            });
+  }
+
+  private static void lock(Connection connection, UUID providerId) throws SQLException {
+    try (var limit = connection.prepareStatement("set local lock_timeout='5s'");
+        var lock =
+            connection.prepareStatement("select pg_advisory_xact_lock(hashtextextended(?,0))")) {
+      limit.execute();
+      lock.setString(1, "payout-account:" + providerId);
+      lock.execute();
+    }
   }
 
   /** Looks in Stripe first, because a restored database can miss an account that exists there. */
@@ -80,9 +115,6 @@ public class PayoutAccountService {
                 providerId,
                 UUID.randomUUID())
             == 1;
-    // Another instance saves its account before it removes its attempt, so look once more.
-    var other = saved(providerId);
-    if (other.isPresent()) return other.get();
     try {
       return accounts.create(attempt(providerId), providerId, countryCode, contactEmail);
     } catch (HotelAccounts.Refused refused) {

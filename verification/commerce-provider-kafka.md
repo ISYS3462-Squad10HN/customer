@@ -23,7 +23,7 @@ A message Commerce cannot use goes to `<topic>.dlq` at once. While the database 
 
 ### Payout accounts
 
-A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [api-contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at `71246eba`, which is not merged yet.
+A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [api-contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at `0682065e`, which is not merged yet.
 
 | Commerce reads | Commerce writes |
 | --- | --- |
@@ -33,7 +33,8 @@ A provider sets up its payouts in PP. PP asks Commerce for a setup link or the c
 - Before it creates an account, Commerce looks for the provider ID in Stripe's complete account list and reuses a unique match. It saves the attempt in `commerce_payout_setup` before it asks Stripe.
 - If the answer is lost, the next request looks again and then repeats the same attempt. After 7 days Commerce creates nothing more. It logs `Payout account creation needs a manual check` with the provider ID, and every answer is `ERR_PAYOUT_PROVIDER_UNAVAILABLE`. A person then [resolves it](#resolve-an-unknown-creation).
 - Several Stripe accounts for one provider are never chosen between. Setup answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE` until a person adds the right one to `commerce_hotel_account`.
-- The provider ID must be a UUID, as in the rest of Commerce. Any other ID is dropped without an answer.
+- The provider ID is the public UUID that PP sends in search, because bookings store that one. An account under a prefixed key would never be paid, so any other ID is dropped without an answer.
+- Only one instance at a time opens a provider's account. Another one waits up to 5 seconds and then answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE`.
 - Stripe decides which countries can be paid, from the country of Commerce's own Stripe account. An Australian account cannot pay Japan or South Korea. See [the design](../docs/design/Payment-and-Refund-Flows.md#hotel-payout-accounts).
 - Emails and setup links are never logged or stored, and an unusable request is dropped without a dead letter.
 
