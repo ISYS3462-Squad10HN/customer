@@ -78,6 +78,48 @@ database that does not answer at the start is not checked.
 The account moves of #97 need directory V3 and shard V7 on both shards. The
 version before #97 works with these files.
 
+## Testing payments and partner links
+
+Commerce runs without payments or partner links on Testing until these settings are
+installed. The two files hold names and references only. The values stay in the
+protected project `.env`.
+
+| File | Install as | Turns on |
+| --- | --- | --- |
+| [commerce.env.example](commerce.env.example) | `.env.testing-commerce` | Commerce: Stripe test mode, Provider Portal and PMS links, payout setup |
+| [gateway.env.example](gateway.env.example) | `.env.testing-gateway` | Gateway: the signed-in Commerce routes |
+
+Install in this order, in the same maintenance window as the other Testing changes:
+
+1. Install the guest script that lets the gateway use `cache-identity` before the
+   new `compose.testing-ingress.yml`. The older script refuses that network and
+   stops every rollout.
+2. Wait until sign-in works, because every Commerce route needs a session.
+3. Check that Commerce can reach Stripe. With the `commerce` profile it asks Stripe
+   for its account at startup and does not start without an answer. Testing has no
+   route to the internet, so this needs the Stripe relay first.
+4. Set these in `.env`, with separate random values for the four secrets below:
+   - `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY`, test mode only. Commerce
+     refuses a live key.
+   - `GATEWAY_COMMERCE_SECRET`, `COMMERCE_WEBHOOK_SECRET` and
+     `GATEWAY_REDIS_PASSWORD`. `ROOMSCANNER_IDENTITY_ACCESS_KEY` is already set for
+     sign-in: keep it. No Stripe webhook reaches Testing, but Commerce needs the
+     webhook secret to start.
+   - `STRIPE_RELAY_ADDRESS`, the relay's address on the Testing VM. Without it
+     Commerce cannot reach Stripe. The relay passes encrypted bytes and never sees the key.
+   - `TESTING_PUBLIC_ORIGIN`, the public `https` address without a final slash.
+   - `TESTING_COMMERCE_PROFILES=local,commerce`.
+5. Install both files, readable only by root. Recreate `redis-identity`, then
+   Commerce and the gateway. Restarting `redis-identity` keeps its sessions.
+6. Check that all services are ready, then sign in and open Trips.
+
+Keep `COMMERCE_PAYOUT_ACCOUNTS_ENABLED=false` until the fixture provider is linked
+to the existing test hotel. Otherwise the first click creates a new Stripe account.
+
+To undo it, remove both files, set `TESTING_COMMERCE_PROFILES=local`, remove `STRIPE_RELAY_ADDRESS` and recreate
+the gateway and Commerce. The Commerce database is then marked for payments. Keep
+it, and do not start the fixture profile on it.
+
 ## Signed delivery
 
 This is the testing-only part of #208 and includes #230 main validation. Prod
