@@ -93,7 +93,9 @@ class FixtureBookingLinkTest {
 
   private void start() {
     var next = consumers.iterator();
-    link = new FixtureBookingLink(next::next, producer, clock, Duration.ofMillis(10));
+    link =
+        new FixtureBookingLink(
+            FixtureBookings::new, next::next, producer, clock, Duration.ofMillis(10));
     link.start();
   }
 
