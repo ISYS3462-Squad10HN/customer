@@ -59,7 +59,7 @@ The required Java jobs run these tests when the corresponding service or its tes
 Run both from the repository root with Java 25:
 
 ```sh
-mvn -pl services/discovery-service,services/review-service test -Dtest=ProviderContractTest,CityListContractTest
+mvn -pl services/discovery-service,services/review-service -am -Dsurefire.failIfNoSpecifiedTests=false test -Dtest=ProviderContractTest,CityListContractTest
 ```
 
 Use Maven's `-o` option when the required dependencies are already cached and the check must run offline.

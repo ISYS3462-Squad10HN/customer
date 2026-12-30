@@ -56,25 +56,26 @@ Build and run the Compose stack. The [manual PR E2E](../scripts/ci/CONTEXT.md#pu
 
 ### Eureka client authentication
 
-Registering clients use a credential-free endpoint, with the existing registry password supplied
-separately through `EUREKA_AUTH_PASSWORD`. The dedicated Eureka transport attaches Basic auth
-only to a configured scheme, host, and port under /eureka/ and disables underlying HTTP redirects.
-Set the password and migrate any VM URL userinfo in the same coordinated rollout; do not deploy
-only the Compose change with old images. Do not enable HTTP wire or authorization-header debug
-logging. Assessment of historical logs, any rotation, and live rollout need the authorized operator;
-record a sanitized result only under #388.
+Registering clients use an address without a login, and get the registry password separately
+through `EUREKA_AUTH_PASSWORD`. The dedicated Eureka transport sends the password only to a
+configured scheme, host and port under /eureka/, and follows no redirects. Do not turn on HTTP wire
+or authorization-header debug logging.
 
-Before merging an image that requires the new settings, separately approve and rehearse the
-configuration handoff: existing image-only deploys keep the installed Compose and values.
-Record the prior healthy image digests and verify the existing private registry endpoint and
-credential source without printing values. Stop automatic promotion while staging the release.
-Rehearse one candidate image with the new credential-free endpoint and separate password; verify
-unauthorized requests are rejected, registration and registry fetch recover after an outage, and
-client logs retain a safe outage signal. Only then roll one client at a time and recheck its
-registry membership and dependent routes. The new image with old userinfo fails closed, while
-an old image with the new credential-free URL cannot authenticate: roll back the matched prior
-image and config together. Keep the prior INFO containment active during rollback and separately
-review historical exposure. Do not treat this code change as a live configuration migration.
+A new image also accepts the old address, which holds the password. It takes the password out before
+anything reads or logs the address, so automatic updates that replace only images keep working on a
+server with the old Compose files. The start fails, without repeating the address, if the address
+holds two different passwords, a password other than `EUREKA_AUTH_PASSWORD`, or a login that cannot
+be read. [#477](https://github.com/ISYS3462-Squad10HN/customer/issues/477) removes the old form.
+
+An old image cannot sign in with the new address. Change a server in this order, and undo it in the
+opposite order:
+
+1. Update all images, and check registration and the routes of each service.
+2. Install the new Compose files, and check again.
+
+Until step 2, the container settings still hold the password inside the address. Rehearse the change
+and its rollback, and get the owner's approval, before the first image goes out. The authorized
+operator assesses old logs and any password change. Record only a sanitized result, under #388.
 
 To exercise the packaged Gateway without accessing a real registry, run
 `python3 scripts/ci/verify-registry-auth.py infra/api-gateway/target/api-gateway.jar`

@@ -67,7 +67,7 @@ To roll back, follow the same steps with `false`. Work that finished on either t
 ```text
 RUN_PROVIDER_KAFKA=true KAFKA_BOOTSTRAP=kafka:9092 KAFKA_CA=<path to ca.crt>
 DATA_ADMIN_PASSWORD=<admin password> COMMERCE_PASSWORD=<commerce password>
-mvn -pl services/commerce-service -Dtest=ProviderKafkaBrokerTest test
+mvn -pl services/commerce-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=ProviderKafkaBrokerTest test
 ```
 
 It loses the first quote and the first create on purpose, sends a broken outcome and a repeated one, and expects one confirmed booking, one settlement report and one dead letter. It also checks that Commerce's login cannot write PP's outcome topic.

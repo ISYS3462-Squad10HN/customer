@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import quote, unquote
 
 
 def fixture_env(output):
@@ -17,7 +18,7 @@ def fixture_env(output):
     return {**env, "LANG": "C.UTF-8", "HOME": str(output), "TMPDIR": str(output)}
 
 
-def reject_legacy(jar, output):
+def reject_conflict(jar, output):
     marker = "synthetic-legacy-userinfo-%40fixture"
     result = subprocess.run(
         ["java", "-jar", str(jar), "--server.port=0", "--server.address=127.0.0.1"],
@@ -32,14 +33,15 @@ def reject_legacy(jar, output):
         timeout=45,
     )
     captured = result.stdout + result.stderr
-    assert result.returncode != 0, "Old userinfo URL did not fail closed"
-    assert "Configure a credential-free Eureka URL ending in /eureka/" in captured
-    assert marker not in captured and "synthetic-legacy-userinfo-@fixture" not in captured
-    print("Encoded legacy userinfo refused at startup; no fake credential")
+    assert result.returncode != 0, "Two different passwords did not stop the start"
+    assert "The registry address holds a login that cannot be used safely." in captured
+    for secret in (marker, unquote(marker), "synthetic-separate-fixture"):
+        assert secret not in captured, "Credential in logs"
+    print("Two different passwords refused at startup; no fake credential")
 
 
-
-def run(jar, level, output):
+def run(jar, level, output, old_address=False):
+    """The old address holds the password. The new settings keep it apart."""
     password = "synthetic-only-eureka-%40:@-" + level.lower()
     header = "Basic " + base64.b64encode(f"registry:{password}".encode()).decode()
     with socket.socket() as reservation:
@@ -112,14 +114,18 @@ def run(jar, level, output):
             recovered.set()
 
     registry = None
-    log = output / (level + ".log")
+    log = output / f"{level}-{old_address}.log"
+    encoded = quote(password, safe="")
     env = {
         **fixture_env(output),
         "DISCOVERY_ENABLED": "true",
-        "EUREKA_AUTH_PASSWORD": password,
         "EUREKA_DEFAULT_ZONE": f"http://127.0.0.1:{port}/eureka/",
+        "EUREKA_AUTH_PASSWORD": password,
         "LOGGING_LEVEL_COM_NETFLIX_DISCOVERY_SHARED_TRANSPORT_DECORATOR": level,
     }
+    if old_address:
+        del env["EUREKA_AUTH_PASSWORD"]
+        env["EUREKA_DEFAULT_ZONE"] = f"http://registry:{encoded}@127.0.0.1:{port}/eureka/"
     with log.open("wb") as stream:
         app = subprocess.Popen(
             [
@@ -157,13 +163,16 @@ def run(jar, level, output):
                     server.server_close()
     captured = log.read_text(errors="replace")
     assert not trap_called.is_set(), "A cross-origin redirect was followed"
-    assert password not in captured and header.split(" ", 1)[1] not in captured, "Credential in logs"
-    print(f"{level}: outage signal, authenticated 401/200 and registration; cross-origin redirect denied; no fake credential")
+    for secret in (password, encoded, header.split(" ", 1)[1]):
+        assert secret not in captured, "Credential in logs"
+    print(f"{level}, {'old address' if old_address else 'new settings'}: outage signal, authenticated 401/200 and registration; cross-origin redirect denied; no fake credential")
 
 
 if __name__ == "__main__":
     jar_path = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="roomscanner-registry-auth-") as tmp:
-        reject_legacy(jar_path, Path(tmp))
+        reject_conflict(jar_path, Path(tmp))
         for setting in ("INFO", "WARN"):
             run(jar_path, setting, Path(tmp))
+        for setting in ("INFO", "DEBUG"):
+            run(jar_path, setting, Path(tmp), old_address=True)
