@@ -1,9 +1,13 @@
 #!/usr/bin/python3 -IB
 """Health check of one running Production service. PRODUCTION-BOOTSTRAP.md describes the arguments and the answer.
 
-It needs no account and writes nothing. It does not prove that a customer can sign in, search or book.
+It passes only if the service is healthy and a test account can sign in and read its own profile. It ends that session
+and changes nothing else. It does not prove that a customer can search or book.
 """
 import json
+import os
+from pathlib import Path
+import stat
 import subprocess
 import sys
 import time
@@ -15,6 +19,7 @@ PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service"
          "web": 8080}
 PAGE_MARKER = b"<title>RoomScanner | Customer Portal</title>"
 WATCH_SECONDS = 10
+ACCOUNT = Path(__file__).with_name("release-smoke-account.json")
 
 
 def need(value, reason):
@@ -22,11 +27,22 @@ def need(value, reason):
         raise RuntimeError(reason)
 
 
-def fetch(url):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect must not carry the access token to another address."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def fetch(url, method="GET", body=None, token=None):
     """Return the status and body of any answer, also of an error page."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    headers = {"Content-Type": "application/json"} if body else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, json.dumps(body).encode() if body else None, headers, method=method)
     try:
-        with opener.open(url, timeout=5) as reply:
+        with opener.open(request, timeout=5) as reply:
             return reply.status, reply.read(65536)
     except urllib.error.HTTPError as error:
         return error.code, error.read(65536)
@@ -41,8 +57,35 @@ def same_run(state):
     return state["State"]["StartedAt"], state["RestartCount"]
 
 
+def read_account():
+    file = ACCOUNT.lstat()
+    need(stat.S_ISREG(file.st_mode) and file.st_uid == os.geteuid() and not file.st_mode & 0o077,
+         "the account file is not a private file of this user")
+    return json.loads(ACCOUNT.read_text())
+
+
+def sign_in(component, base):
+    """Sign in with the test account, read its profile and end the session. Reasons never quote an answer."""
+    account = read_account()
+    # These three are part of every sign-in, so the new container itself has to handle it.
+    entry = {"identity-service": base, "api-gateway": base + "/api", "web": base + "/api"}.get(component)
+    entry = entry or account["url"]
+    status, body = fetch(entry + "/auth/sessions", "POST",
+                         {"email": account["email"], "password": account["password"]})
+    need(status == 200, f"sign-in answered {status}")
+    session = json.loads(body)
+    token, customer = session["accessToken"], session["customer"]["customerId"]
+    try:
+        status, body = fetch(entry + "/customers/me", token=token)
+        need(status == 200 and json.loads(body).get("customerId") == customer,
+             f"the profile is not the test account's, it answered {status}")
+    finally:
+        ended, _ = fetch(entry + "/auth/sessions/current", "DELETE", token=token)
+    need(ended == 204, f"sign-out answered {ended}")
+
+
 def use(component, base):
-    """Use the service without an account. Add the signed-in read here once sign-in works on Production."""
+    """Use the service without an account. This is never enough on its own."""
     if component != "web":
         # Covers everything that the service connects to and has a health check for, such as its database and Redis.
         status, body = fetch(base + "/actuator/health")
@@ -69,6 +112,7 @@ def check(component, identifier, digest):
     use(component, base)
     time.sleep(WATCH_SECONDS)
     use(component, base)
+    sign_in(component, base)
     need(same_run(container(identifier)) == same_run(first), "the container restarted")
 
 

@@ -8,7 +8,24 @@ Every Production approval (bootstrap or normal upgrade) also requires "smoke": {
 
 The local script receives seven arguments: phase (bootstrap, forward, rollback), component, exact running Compose container ID, OCI manifest digest, full commit, version, and approved scope label. It receives an otherwise empty environment except PATH/HOME, no arguments containing secrets, and wall-time bounded to 45s plus 2s hard kill (stdout capped at 4096). Read private test configuration locally with operating-system ownership/modes; never print it. Success means exit 0 with exactly one JSON object containing status "passed" and keys component, container, digest, phase, scope, status matching those args. Review the hook for the actual host before enablement. Do not use an echo-only fixture outside tests.
 
-Until sign-in works on Production, the reviewed hook is [release-smoke](release-smoke). It needs no account and writes nothing. For ten seconds it checks that the exact approved image is running without a restart, and that the service reports `UP` for everything it has a health check for, such as its database and Redis. For web, the start page must be the RoomScanner portal, and an unknown path must get the answer that only the RoomScanner gateway gives, so a maintenance page or another server behind the proxy fails. This is not an integration test: it does not notice a broken feature in a service that still reports `UP`. Once customers can sign in on Production, add an authenticated read-only request through the real route to its `use` function, and review the script and its hash again.
+The reviewed hook is [release-smoke](release-smoke). Automatic Production delivery requires both of its parts in every phase: before a deployment, after it and after a rollback. The hook fails if either part is missing.
+
+- **Health, without an account.** For ten seconds the exact approved image must run without a restart, and the service must report `UP` for everything it has a health check for, such as its database and Redis. For web, the start page must be the RoomScanner portal, and an unknown path must get the answer that only the RoomScanner gateway gives. This part is supplementary and never enough on its own.
+- **Signed in.** A test account signs in, reads its own profile and signs out. Identity, the gateway and web are checked through the new container itself, so for web that is the whole customer route. For every other service, the hook uses the address in the account file. That shows that customers can still sign in, but not that the new service answers signed-in requests.
+
+The hook ends its session and changes nothing else. It does not prove that a customer can search or book.
+
+Install the test account as `release-smoke-account.json` next to the hook, with mode 0600 and the same owner. The hook refuses a link, another owner, or a file that others can read. Never commit this file or copy its content into an approval, a log or an issue.
+
+```json
+{"url": "http://PRIVATE_ADDRESS:PORT", "email": "TEST_ACCOUNT_EMAIL", "password": "TEST_ACCOUNT_PASSWORD"}
+```
+
+- `url` is where the other services' check signs in. The backend VMs cannot reach the gateway, so they use the Identity on the same VM, `http://PRIVATE_ADDRESS:8081`. The infrastructure VM uses its gateway, `http://PRIVATE_ADDRESS:8080/api`.
+- Use an activated customer account that holds no personal data and has no other use. Identity needs registration, sign-in and the profile enabled.
+- One run sends two requests to `/api/auth` through the gateway, which allows ten a minute from one address. Set `GATEWAY_TRUSTED_PEERS` first. Otherwise all customers share that limit with the check, and a busy minute can fail a good release.
+
+A version without sign-in cannot pass, so automatic delivery cannot install the first version that has it. That first rollout is manual and needs its own authorization.
 
 Production independently checks the candidate container ID/running flag and exact local image ID corresponding to the approved OCI digest immediately around the smoke test. Only after readiness AND smoke pass is the canonical record atomically replaced. A bootstrap failure never writes the record and only the exact proved new failing target may be stopped. Rolling forward failure restores the recorded official target and independently checks its readiness and rollback smoke; if the rollback smoke fails, the script reports automatic rollback failed and the old record remains unchanged. Real cross-host dependency and route health are host-specific prerequisites; keep the timer disabled until end-to-end rehearsals pass.
 
