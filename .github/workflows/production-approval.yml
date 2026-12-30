@@ -1,0 +1,137 @@
+name: Approve a release for Production
+run-name: Approve ${{ github.event.workflow_run.head_branch || format('release run {0}', inputs.release_run) }} for Production
+
+# One run per published release. It waits until a reviewer of the protected environment approves it, then signs that
+# approval for the exact image and exports the image for the production controller. It does not deploy anything.
+on:
+  workflow_run:
+    workflows: [Customer Portal service release]
+    types: [completed]
+  # Asks again, for example after an approval expired.
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: ID of the successful release run
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  RELEASE_RUN: ${{ github.event.workflow_run.id || inputs.release_run }}
+
+jobs:
+  describe:
+    name: Show exactly what is up for approval
+    # Remove "false" in the reviewed change that puts ADR-004 into force. Until then nothing asks for approval.
+    if: >-
+      false &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'release' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+      packages: read
+    outputs:
+      shown: ${{ steps.release.outputs.shown }}
+    steps:
+      # The default branch's scripts, never the code of the release tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the release and show it
+        id: release
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/registry
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash scripts/release/describe-release.sh
+          printf 'shown=%s\n' "$(cat shown.json)" >> "$GITHUB_OUTPUT"
+          jq -r '"## \(.component) \(.version)", "- Commit: `\(.commit)`", "- Image: `\(.digest)`",
+            "- Compatibility: \(.compatibility)", "- Build: run \(.release_run.id), attempt \(.release_run.attempt)",
+            "- Published by: \(.publishers | join(", "))"' shown.json >> "$GITHUB_STEP_SUMMARY"
+
+  approve:
+    name: Wait for approval, then sign it for the exact image
+    needs: describe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the approval, then export the exact attested image
+        id: release
+        env:
+          SHOWN: ${{ needs.describe.outputs.shown }}
+          DOCKER_CONFIG: ${{ runner.temp }}/registry
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$DOCKER_CONFIG" evidence
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # The image or the notes may have changed while this waited for approval.
+          bash scripts/release/describe-release.sh
+          [[ "$(cat shown.json)" == "$SHOWN" ]]
+          gh api "repos/$GITHUB_REPOSITORY/environments/production" > environment.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > reviews.json
+          python3 -B scripts/release/production_approval.py approve shown.json environment.json reviews.json > approval.json
+          image=$(jq -er '.record.image' candidate.json)
+          digest=$(jq -er '.record.digest' candidate.json)
+          hash=${digest#sha256:}
+          skopeo copy --authfile "$DOCKER_CONFIG/config.json" --preserve-digests "docker://$image@$digest" dir:image
+          printf '%s  image/manifest.json\n' "$hash" | sha256sum --check
+          mv image/manifest.json "evidence/$hash.manifest"
+          rm image/version
+          gh api "repos/$GITHUB_REPOSITORY/attestations/$digest" --jq '.attestations[].bundle' > "evidence/$hash.jsonl"
+          test -s "evidence/$hash.jsonl"
+          printf '%s\n' "image=$image" "digest=$digest" \
+            "artifact=production-image-$RELEASE_RUN-$(jq -er .run_attempt run.json)" >> "$GITHUB_OUTPUT"
+      - name: Sign the approval for this image
+        id: approval
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.release.outputs.image }}
+          subject-digest: ${{ steps.release.outputs.digest }}
+          predicate-type: https://github.com/ISYS3462-Squad10HN/customer/production-approval/v1
+          predicate-path: approval.json
+      - name: Keep the signed approval with the image
+        env:
+          BUNDLE: ${{ steps.approval.outputs.bundle-path }}
+          DIGEST: ${{ steps.release.outputs.digest }}
+        run: |
+          set -euo pipefail
+          hash=${DIGEST#sha256:}
+          cp -- "$BUNDLE" "evidence/$hash.approval.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.release.outputs.artifact }}
+          path: |
+            candidate.json
+            evidence/
+            image/
+          if-no-files-found: error
+          compression-level: 0
+          # The servers refuse an approval after one day, so the image is of no use after that.
+          retention-days: 1
