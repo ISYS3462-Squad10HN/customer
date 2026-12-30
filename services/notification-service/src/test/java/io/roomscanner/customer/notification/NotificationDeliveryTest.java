@@ -13,8 +13,10 @@ import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.*;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 class NotificationDeliveryTest {
@@ -106,6 +108,79 @@ class NotificationDeliveryTest {
         new Intent(
             alice, UUID.randomUUID(), Kind.BOOKING_CONFIRMED, UUID.randomUUID(), null, List.of());
     assertThat(store.accept(otherStay)).isPresent();
+  }
+
+  private Intent confirmationOf(UUID customer, UUID otherBooking) {
+    return new Intent(
+        customer, UUID.randomUUID(), Kind.BOOKING_CONFIRMED, otherBooking, null, List.of());
+  }
+
+  @Test
+  void aCancellationStopsTheQueuedConfirmationEmailOfThatBookingOnly() {
+    var confirmed = booking(Kind.BOOKING_CONFIRMED);
+    var cancelled = booking(Kind.BOOKING_CANCELLED);
+    var otherStay = confirmationOf(alice, UUID.randomUUID());
+    var otherCustomer = confirmationOf(bob, booking);
+    List.of(confirmed, otherStay, otherCustomer).forEach(store::accept);
+    store.accept(cancelled);
+    store.accept(cancelled);
+    store.accept(confirmed);
+
+    List<UUID> mailed = new ArrayList<>();
+    Relay relay =
+        (user, intent, kind, stay) -> {
+          mailed.add(intent);
+          return MailResult.ACCEPTED;
+        };
+    store.deliverDue(relay);
+    store.deliverDue(relay);
+
+    assertThat(mailed).containsExactlyInAnyOrder(otherStay.intentId(), otherCustomer.intentId());
+    assertThat(store.inbox(alice, null, 10).items())
+        .extracting(Item::type)
+        .containsExactly(Kind.BOOKING_CANCELLED, Kind.BOOKING_CONFIRMED, Kind.BOOKING_CONFIRMED);
+  }
+
+  @Test
+  void aCancellationBetweenPickingUpTheEmailAndSendingItStopsIt() {
+    store.accept(booking(Kind.BOOKING_CONFIRMED));
+    var cancelledAfterPickup =
+        new JdbcTemplate(db.getDataSource()) {
+          @Override
+          public int update(PreparedStatementCreator claim, KeyHolder keys) {
+            int claimed = super.update(claim, keys);
+            store.accept(booking(Kind.BOOKING_CANCELLED));
+            return claimed;
+          }
+        };
+    var relay = mock(Relay.class);
+
+    new NotificationStore(cancelledAfterPickup, clock, (user, id, correlation) -> false)
+        .deliverDue(relay);
+
+    verifyNoInteractions(relay);
+  }
+
+  @Test
+  void aCancellationDuringAFailedSendStopsTheRetry() {
+    store.accept(booking(Kind.BOOKING_CONFIRMED));
+    AtomicInteger sends = new AtomicInteger();
+    store.deliverDue(
+        (user, intent, kind, stay) -> {
+          sends.incrementAndGet();
+          store.accept(booking(Kind.BOOKING_CANCELLED));
+          return MailResult.RETRY;
+        });
+
+    new NotificationStore(
+            db, Clock.offset(clock, Duration.ofHours(1)), (user, id, correlation) -> false)
+        .deliverDue(
+            (user, intent, kind, stay) -> {
+              sends.incrementAndGet();
+              return MailResult.ACCEPTED;
+            });
+
+    assertThat(sends.get()).isEqualTo(1);
   }
 
   @Test
