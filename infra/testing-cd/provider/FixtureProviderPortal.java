@@ -33,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Answers the published CP–PP search and room messages with synthetic data. It lives on the test
  * classpath, so only the Testing image carries it.
  */
-final class FixtureProviderPortal {
+final class FixtureProviderPortal implements FixtureResponder {
   @FunctionalInterface
   private interface Operation {
     Map<String, Object> reply(byte[] request) throws TimeoutException;
@@ -75,12 +75,13 @@ final class FixtureProviderPortal {
                       read(body, FixtureEventSuggestions.Request.class), ROOM_MARKETS::contains)));
   }
 
-  String[] requestTopics() {
+  @Override
+  public String[] requestTopics() {
     return exchanges.keySet().toArray(String[]::new);
   }
 
-  /** When to send each copy of the reply, counted from the request. */
-  List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
+  @Override
+  public List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
     if (request.topic().equals(EVENT_REQUEST))
       return FixtureEventSuggestions.sendAfter(
           read(request.value(), FixtureEventSuggestions.Request.class));
@@ -103,7 +104,8 @@ final class FixtureProviderPortal {
   }
 
   /** Returns null when the provider must stay silent, so CP takes its own timeout path. */
-  ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
+  @Override
+  public ProducerRecord<String, byte[]> answer(ConsumerRecord<String, byte[]> request) {
     var exchange = exchanges.get(request.topic());
     Header correlation = request.headers().lastHeader("correlationId");
     Header replyTo = request.headers().lastHeader("replyTo");
