@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { rememberDestination } from '../../app/returnDestination';
+import { authSwitchHref } from '../../app/routes';
 import { EmailRequestForm } from '../registration/EmailRequestForm';
 import { AuthSwitch, SignInLink } from '../registration/RegisterPage';
 import { createEmailRequestFlow } from '../registration/registrationFlow';
@@ -6,7 +8,13 @@ import type { ResendFlow } from '../registration/registrationFlow';
 import { createPasswordResetApi } from './passwordResetApi';
 
 /** Asks for a reset link (#19). The page never says whether an account exists. */
-export function ForgotPasswordView({ flow }: { flow: ResendFlow }) {
+export function ForgotPasswordView({
+  flow,
+  signInHref = '/sign-in',
+}: {
+  flow: ResendFlow;
+  signInHref?: string;
+}) {
   return (
     <section className="portal-page rs-stay auth registration-result">
       <h1>Forgot your password?</h1>
@@ -22,7 +30,7 @@ export function ForgotPasswordView({ flow }: { flow: ResendFlow }) {
         )}
       />
       <AuthSwitch>
-        Remember it? <SignInLink>Sign in</SignInLink>
+        Remember it? <SignInLink href={signInHref}>Sign in</SignInLink>
       </AuthSwitch>
     </section>
   );
@@ -30,7 +38,21 @@ export function ForgotPasswordView({ flow }: { flow: ResendFlow }) {
 
 const api = createPasswordResetApi();
 
-export function ForgotPasswordPage() {
-  const [flow] = useState(() => createEmailRequestFlow(api.request));
-  return <ForgotPasswordView flow={flow} />;
+export function ForgotPasswordPage({
+  href = '/forgot-password',
+}: {
+  href?: string;
+}) {
+  const [flow] = useState(() =>
+    createEmailRequestFlow((email) => {
+      rememberDestination(href);
+      return api.request(email);
+    }),
+  );
+  return (
+    <ForgotPasswordView
+      flow={flow}
+      signInHref={authSwitchHref('/sign-in', href)}
+    />
+  );
 }
