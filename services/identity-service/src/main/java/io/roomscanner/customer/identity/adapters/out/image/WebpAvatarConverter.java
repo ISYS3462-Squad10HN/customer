@@ -16,6 +16,10 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -37,8 +41,33 @@ public final class WebpAvatarConverter implements AvatarConverter {
 
   private static final int SIZE = AvatarPorts.SIZE;
 
+  /**
+   * As small as a photo gets before blocks show at the 96 pixels of the profile page, also on a
+   * sharp screen. That is about 3 KB, because every picture is a row in the account's database.
+   */
+  private static final float QUALITY = 0.1f;
+
+  /** The encoder's most thorough search. It takes a few milliseconds and saves about a tenth. */
+  private static final int EFFORT = 6;
+
+  /**
+   * Every picture is converted on this one thread. The JPEG decoder can need 70 MB outside the Java
+   * heap, and the C library keeps freed memory for the thread that used it. Pictures on the many
+   * threads of a web server would therefore fill the container.
+   */
+  private final Executor thread =
+      Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("avatar").factory());
+
   @Override
   public byte[] convert(byte[] upload) {
+    try {
+      return CompletableFuture.supplyAsync(() -> toWebp(upload), thread).join();
+    } catch (CompletionException ex) {
+      throw ex.getCause() instanceof RuntimeException cause ? cause : ex;
+    }
+  }
+
+  private static byte[] toWebp(byte[] upload) {
     String format = format(upload);
     if (format == null) {
       throw refused(null);
@@ -135,24 +164,14 @@ public final class WebpAvatarConverter implements AvatarConverter {
   }
 
   private static byte[] webp(BufferedImage image) {
-    // A photo needs about 10 KB. Only noise needs a lower quality to stay below the limit.
-    for (float quality = 0.8f; quality > 0; quality -= 0.2f) {
-      byte[] bytes = webp(image, quality);
-      if (bytes.length <= AvatarPorts.MAX_IMAGE_BYTES) {
-        return bytes;
-      }
-    }
-    throw refused(null);
-  }
-
-  private static byte[] webp(BufferedImage image, float quality) {
     // Named here, because ImageIO does not look for plug-ins inside the service's jar.
     var writer = new WebPImageWriterSpi().createWriterInstance(null);
     var bytes = new ByteArrayOutputStream();
     try (var output = new MemoryCacheImageOutputStream(bytes)) {
       var param = new WebPWriteParam(Locale.ROOT);
       param.setCompressionType(CompressionType.Lossy);
-      param.setCompressionQuality(quality);
+      param.setCompressionQuality(QUALITY);
+      param.setMethod(EFFORT);
       writer.setOutput(output);
       writer.write(null, new IIOImage(image, null, null), param);
     } catch (IOException ex) {

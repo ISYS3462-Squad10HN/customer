@@ -1,6 +1,7 @@
 package io.roomscanner.customer.identity.adapters.out.image;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.Collections.nCopies;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -16,6 +17,10 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageWriteParam;
@@ -132,6 +137,27 @@ class WebpAvatarConverterTest {
   }
 
   @Test
+  void everyCallerUsesTheSameThread() throws Exception {
+    byte[] picture = file(corners(300, 300), "jpeg");
+    var before = avatarThreads();
+    try (var callers = Executors.newFixedThreadPool(4)) {
+      for (var done :
+          callers.invokeAll(nCopies(8, (Callable<byte[]>) () -> converter.convert(picture)))) {
+        assertThat(done.get()).isNotEmpty();
+      }
+    }
+    var after = avatarThreads();
+    after.removeAll(before);
+    assertThat(after).hasSize(1);
+  }
+
+  private static Set<Thread> avatarThreads() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(thread -> thread.getName().equals("avatar"))
+        .collect(Collectors.toSet());
+  }
+
+  @Test
   void evenNoiseStaysBelowTheLimit() throws Exception {
     var noise = new BufferedImage(256, 256, BufferedImage.TYPE_INT_RGB);
     var random = new Random(1);
@@ -139,7 +165,7 @@ class WebpAvatarConverterTest {
       noise.setRGB(i % 256, i / 256, random.nextInt());
     }
     assertThat(converter.convert(file(noise, "png")).length)
-        .isLessThanOrEqualTo(AvatarPorts.MAX_IMAGE_BYTES);
+        .isLessThan(AvatarPorts.MAX_IMAGE_BYTES / 2);
   }
 
   @Test
