@@ -14,7 +14,7 @@ FROM build AS provider-build
 COPY infra/testing-cd/provider/*.java services/discovery-service/src/test/java/io/roomscanner/customer/discovery/fixtures/
 RUN --mount=type=cache,id=roomscanner-maven,target=/root/.m2,sharing=locked \
     mvn -B -ntp -f services/discovery-service/pom.xml test \
-      -Dtest=FixtureProviderPortalTest,FixtureBookingsTest,FixtureBookingLinkTest
+      -Dtest='Fixture*Test,TestingProviderTest'
 
 FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0 AS runtime
 WORKDIR /app
