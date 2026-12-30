@@ -38,7 +38,10 @@ const room = {
   pricePerNight: 25,
 } satisfies Room;
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 test('a fresh detail link reconstructs both IDs and the stay without adding guests or quantity to the API query', () => {
   const href = roomDetailHref(providerId, roomId, stay)!;
@@ -58,6 +61,23 @@ test('a fresh detail link reconstructs both IDs and the stay without adding gues
     `href="/providers/${providerId}/rooms?cityCode=JP-TYO&amp;checkInDate=2027-01-12&amp;checkOutDate=2027-01-15&amp;roomQuantity=3&amp;adults=4&amp;children=1"`,
   );
 });
+
+test.each([
+  ['JP-TYO', true],
+  ['KR-SEL', true],
+  ['VN-HAN', false],
+])(
+  'the branch detail field is scoped to local markets (%s)',
+  (cityCode, sendsBranch) => {
+    vi.stubEnv('VITE_PP_ROOM_DETAIL_BRANCH', 'true');
+    const criteria = { ...stay, cityCode };
+    const legacy = api.replace('JP-TYO', cityCode);
+    expect(roomDetailApiUrl(providerId, roomId, criteria)).toBe(legacy);
+    expect(roomDetailApiUrl(providerId, roomId, criteria, providerId)).toBe(
+      sendsBranch ? legacy + '&branchId=' + providerId : legacy,
+    );
+  },
+);
 
 test('a detail link can be opened with the market and neither stay date', () => {
   const href = roomDetailHref(providerId, roomId, { cityCode: 'JP-TYO' })!;
@@ -318,7 +338,8 @@ test('preferences survive a fresh link and stay out of lookup and checkout', () 
   );
 });
 
-test('branch IDs stay local to room navigation, malformed and repeated IDs are rejected', () => {
+test('default detail requests omit the branch but links retain and validate it', () => {
+  vi.stubEnv('VITE_PP_ROOM_DETAIL_BRANCH', '');
   const href = roomDetailHref(providerId, roomId, stay, roomId)!;
   const selection = parseRoomDetailHref(href)!;
   expect(selection.branchId).toBe(roomId);
@@ -333,7 +354,12 @@ test('branch IDs stay local to room navigation, malformed and repeated IDs are r
     ),
   ).toBeUndefined();
   expect(
-    roomDetailApiUrl(providerId, roomId, selection.criteria),
+    roomDetailApiUrl(
+      providerId,
+      roomId,
+      selection.criteria,
+      selection.branchId,
+    ),
   ).not.toContain('branchId');
   expect(parseRoomDetailHref(href + '&branchId=' + roomId)).toBeUndefined();
   expect(

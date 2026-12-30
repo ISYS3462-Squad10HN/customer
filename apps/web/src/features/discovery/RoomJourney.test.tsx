@@ -294,7 +294,8 @@ function mockBranch(detail: unknown, rooms: unknown[] = [atBranch]) {
   vi.stubGlobal('fetch', request);
   return request;
 }
-test('branches group by ID with the matching branch first, preserving selection after reload', async () => {
+test('the enabled detail lookup sends the selected branch from a room list link', async () => {
+  vi.stubEnv('VITE_PP_ROOM_DETAIL_BRANCH', 'true');
   const second = {
     ...atBranch,
     branchId: providerId,
@@ -302,7 +303,11 @@ test('branches group by ID with the matching branch first, preserving selection 
     roomType: 'DOUBLE_BED',
     roomId: providerId,
   };
-  mockBranch(atBranch, [second, atBranch, { ...second, roomId: branchId }]);
+  const request = mockBranch(atBranch, [
+    second,
+    atBranch,
+    { ...second, roomId: branchId },
+  ]);
   await act(() =>
     root.render(
       <ProviderRoomsPage
@@ -324,10 +329,25 @@ test('branches group by ID with the matching branch first, preserving selection 
     branchAddress,
   );
   expect(host.querySelector('.room-match')).toBeTruthy();
+  expect(
+    request.mock.calls
+      .map(([url]) => url)
+      .filter((url) => url.startsWith('/api' + path)),
+  ).toEqual([
+    '/api' + path + '?cityCode=JP-TYO',
+    '/api' + branchLink,
+    '/api' + path + '?cityCode=JP-TYO',
+  ]);
 });
-test.each([undefined, providerId])(
-  'a saved branch link rejects a missing or changed branch %s',
-  async (id) => {
+test.each([
+  ['', undefined],
+  ['', providerId],
+  ['true', undefined],
+  ['true', providerId],
+])(
+  'a saved branch link still rejects a mismatched reply (flag %s, branch %s)',
+  async (flag, id) => {
+    vi.stubEnv('VITE_PP_ROOM_DETAIL_BRANCH', flag);
     const request = mockBranch({
       ...atBranch,
       listedQuantity: undefined,
@@ -348,10 +368,43 @@ test.each([undefined, providerId])(
     );
     expect(host.textContent).toContain('no longer matches');
     expect(host.querySelector('a[href^="/checkout"],.branch-map')).toBeNull();
-    for (const [url] of request.mock.calls)
-      expect(url).not.toContain('branchId');
+    const called = request.mock.calls.map(([url]) => url);
+    const detail = called.filter((url) => url.startsWith('/api' + path + '/'));
+    expect(detail).toHaveLength(1);
+    if (flag === 'true') expect(detail[0]).toContain('branchId=' + branchId);
+    else expect(detail[0]).not.toContain('branchId');
   },
 );
+test('a scoped 404 does not retry unscoped or offer checkout', async () => {
+  vi.stubEnv('VITE_PP_ROOM_DETAIL_BRANCH', 'true');
+  const request = mockBranch(atBranch);
+  request.mockImplementationOnce(
+    async () => new Response(null, { status: 404 }),
+  );
+  await act(() =>
+    root.render(
+      <RoomDetailsPage
+        navigate={vi.fn()}
+        href={
+          branchLink +
+          '&checkInDate=2099-01-12&checkOutDate=2099-01-14&adults=2&children=1&roomQuantity=2'
+        }
+      />,
+    ),
+  );
+  expect(host.textContent).toContain('could not be found');
+  expect(host.querySelector('a[href^="/checkout"],.branch-map')).toBeNull();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    '/api' +
+      path +
+      '/' +
+      roomId +
+      '?cityCode=JP-TYO&checkInDate=2099-01-12&checkOutDate=2099-01-14&branchId=' +
+      branchId,
+    '/api' + path + '?cityCode=JP-TYO',
+  ]);
+});
+
 test('a conflicting branch address cannot be shown as one location', async () => {
   mockBranch(atBranch, [
     atBranch,
