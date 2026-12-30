@@ -94,7 +94,7 @@ export function RoomDetailFeedback({
         room.availableQuantity >= requested;
       return (
         <div className="room-detail">
-          <RoomGallery room={room} />
+          <RoomGallery room={room} cityCode={selection.criteria.cityCode} />
           <div
             className="room-booking"
             data-match={

@@ -117,6 +117,55 @@ test('gallery uses approved room photos, wraps and recovers from missing files',
   expect(host.textContent).toContain('Photo unavailable');
 });
 
+test('the shared room cover keeps its place when that photo fails', async () => {
+  vi.stubEnv(
+    'VITE_PMS_ROOM_MEDIA_ORIGINS',
+    JSON.stringify({
+      'SQUAD-9': 'https://media.squad9.example',
+      'SQUAD-4': 'https://media.squad4.example',
+    }),
+  );
+  const images = [
+    'https://media.squad9.example/catalogue/cover.webp',
+    'https://media.squad4.example/catalogue/wrong-owner.webp',
+    'https://media.squad9.example/catalogue/detail.webp',
+  ];
+  await act(() =>
+    root.render(
+      <RoomGallery room={{ ...room, images }} cityCode="VN-HAN" thumbnail />,
+    ),
+  );
+  const photo = host.querySelector('img')!;
+  expect(photo.src).toBe(images[0]);
+  await act(() => photo.dispatchEvent(new Event('error')));
+  expect(host.querySelector('img')).toBeNull();
+  expect(host.textContent).toContain('Photo unavailable');
+
+  await act(() =>
+    root.render(
+      <RoomGallery key="detail" room={{ ...room, images }} cityCode="VN-HAN" />,
+    ),
+  );
+  expect(host.querySelector('img')?.src).toBe(images[0]);
+  await act(() =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Next photo"]')!.click(),
+  );
+  expect(host.querySelector('img')?.src).toBe(images[2]);
+});
+
+test('shared room details require a configured HTTPS origin for that owner', async () => {
+  vi.stubEnv(
+    'VITE_PMS_ROOM_MEDIA_ORIGINS',
+    '{"SQUAD-9":"http://media.squad9.example"}',
+  );
+  const images = ['https://media.squad9.example/catalogue/cover.webp'];
+  await act(() =>
+    root.render(<RoomGallery room={{ ...room, images }} cityCode="VN-HAN" />),
+  );
+  expect(host.querySelector('img')).toBeNull();
+  expect(host.textContent).toContain('Photo unavailable');
+});
+
 test('the enlarged viewer shares its selected photo with the room gallery', async () => {
   const images = [
     'https://cdn.roomscanner.local/rooms/a.webp',

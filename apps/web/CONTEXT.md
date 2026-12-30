@@ -38,6 +38,16 @@ is recorded, including an unchanged market-scoped Provider response and a
 wrong-branch 404 with one owner lookup and no quote. To roll back browser
 sending, rebuild with the flag unset before rolling back compatible handlers.
 
+### Shared room photos (#89)
+
+The room list and detail use the existing ordered `images` array. For a
+registered shared market, set the optional web build argument
+`VITE_PMS_ROOM_MEDIA_ORIGINS` to a JSON object keyed by squad ID. For example,
+`{"SQUAD-9":"https://media.squad9.example"}` shows the format with a placeholder
+origin. Use an owner-confirmed HTTPS origin with no path or credentials.
+Unset or invalid entries leave the room photo fallback in place. The setting
+does not change PMS publication, routing or booking behavior.
+
 ### Web version and release history
 
 The footer shows a short version label and a Release history link. The public /releases page

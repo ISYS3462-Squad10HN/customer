@@ -123,6 +123,10 @@ const markets = new Map(searchableCities.map((city) => [city.cityCode, city]));
 export function marketFor(code: string) {
   return markets.get(code);
 }
+export function sharedMarketOwner(code: string) {
+  const country = marketFor(code)?.country;
+  return country === undefined ? undefined : owners[country];
+}
 export const featuredCities = [
   'JP-TYO',
   'JP-KYO',

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { useState } from 'react';
 import { useDialog } from '../../shared/headless/useDialog';
+import { sharedMarketOwner } from './destinations';
 import type { Room } from './roomList';
 
 const demoPhotos = {
@@ -9,21 +10,50 @@ const demoPhotos = {
   BUNK_BED: ['bunk'],
 };
 
-export function roomPhotos(room: Room) {
+function sharedRoomMediaOrigin(owner: string) {
+  const raw: string | undefined = import.meta.env.VITE_PMS_ROOM_MEDIA_ORIGINS;
+  if (!raw) return undefined;
+  try {
+    const configured: unknown = JSON.parse(raw);
+    if (
+      !configured ||
+      typeof configured !== 'object' ||
+      Array.isArray(configured)
+    )
+      return undefined;
+    const origin = Object.hasOwn(configured, owner)
+      ? (configured as Record<string, unknown>)[owner]
+      : undefined;
+    if (typeof origin !== 'string' || !URL.canParse(origin)) return undefined;
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' && origin === parsed.origin
+      ? origin
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function roomPhotos(room: Room, cityCode?: string) {
   if (import.meta.env.DISCOVERY_FIXTURES && !room.images?.length) {
     return demoPhotos[room.roomType].map(
       (file) => '/src/features/discovery/fixtures/' + file + '.webp',
     );
   }
+  const owner =
+    cityCode === undefined ? undefined : sharedMarketOwner(cityCode);
+  const origin = owner
+    ? sharedRoomMediaOrigin(owner)
+    : 'https://cdn.roomscanner.local';
   return (
     room.images?.filter((url) => {
       if (!URL.canParse(url)) return false;
       const image = new URL(url);
       return (
-        image.origin === 'https://cdn.roomscanner.local' &&
+        image.origin === origin &&
         !image.username &&
         !image.password &&
-        image.pathname.startsWith('/rooms/') &&
+        (owner !== undefined || image.pathname.startsWith('/rooms/')) &&
         !/%2f|%5c/i.test(image.pathname)
       );
     }) ?? []
@@ -32,17 +62,25 @@ export function roomPhotos(room: Room) {
 
 export function RoomGallery({
   room,
+  cityCode,
   thumbnail = false,
 }: {
   room: Room;
+  cityCode?: string;
   thumbnail?: boolean;
 }) {
   const { dialogProps, titleId, openDialog, closeDialog } = useDialog();
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
-  const photos = roomPhotos(room).filter((url) => !failed.includes(url));
+  const photos = roomPhotos(room, cityCode).filter(
+    (url) => !failed.includes(url),
+  );
   const active = index % Math.max(photos.length, 1);
-  const src = photos[active];
+  const cover = room.images?.[0];
+  const src =
+    thumbnail && cover !== undefined
+      ? photos.find((url) => url === cover)
+      : photos[active];
   const [direction, setDirection] = useState('next');
   function move(step: number) {
     setDirection(step < 0 ? 'previous' : 'next');
@@ -55,6 +93,7 @@ export function RoomGallery({
           <img
             key={src}
             src={src}
+            referrerPolicy="no-referrer"
             loading={thumbnail ? 'lazy' : 'eager'}
             alt={room.roomName + ' · ' + (active + 1) + ' of ' + photos.length}
             onError={() => setFailed((previous) => [...previous, src])}
@@ -122,7 +161,12 @@ export function RoomGallery({
                 Close
               </button>
             </div>
-            <img key={src} src={src} alt={room.roomName} />
+            <img
+              key={src}
+              src={src}
+              alt={room.roomName}
+              referrerPolicy="no-referrer"
+            />
             <div className="viewer-footer">
               {photos.length > 1 && (
                 <button
