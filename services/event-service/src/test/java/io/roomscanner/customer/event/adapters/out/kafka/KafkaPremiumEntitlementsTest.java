@@ -173,10 +173,15 @@ class KafkaPremiumEntitlementsTest {
   /** The timer ends at three seconds. This is only for the waiting thread to run again. */
   private static final Duration WAKE_UP = Duration.ofMillis(100);
 
+  /** Stops the timer before any assertion runs, because loading the assertions also takes time. */
   private Duration timeUntilUnavailable() {
     long start = System.nanoTime();
-    isUnavailable();
-    return Duration.ofNanos(System.nanoTime() - start);
+    try {
+      entitlements.find(customer);
+    } catch (EntitlementUnavailable expected) {
+      return Duration.ofNanos(System.nanoTime() - start);
+    }
+    throw new AssertionError("An answer came back after the limit");
   }
 
   @Test
