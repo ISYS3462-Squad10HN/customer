@@ -13,6 +13,7 @@ import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -87,14 +88,17 @@ class ProviderKafkaConfiguration {
     return new ProviderMessages(providerProducer.template);
   }
 
-  @Bean
+  // Spring Boot gives a default candidate to its own listeners too. The local relay's assignment
+  // would then clear this one, and no quote would ever be sent.
+  @Bean(defaultCandidate = false)
   ProviderQuoteAssignment providerQuoteAssignment() {
     return new ProviderQuoteAssignment();
   }
 
   @Bean
   ConcurrentKafkaListenerContainerFactory<String, byte[]> providerQuoteReplies(
-      KafkaProperties properties, ProviderQuoteAssignment assignment) {
+      KafkaProperties properties,
+      @Qualifier("providerQuoteAssignment") ProviderQuoteAssignment assignment) {
     // A customer is waiting for the newest reply. Older ones have nobody left to answer.
     var factory = listeners(properties, "latest");
     factory.getContainerProperties().setConsumerRebalanceListener(assignment);
@@ -165,7 +169,7 @@ class ProviderKafkaConfiguration {
   ProviderQuoteExchange providerQuoteExchange(
       ProviderMessages messages,
       RoomListing listing,
-      ProviderQuoteAssignment assignment,
+      @Qualifier("providerQuoteAssignment") ProviderQuoteAssignment assignment,
       @Value("${commerce.provider.kafka.quote-reply-group:}") String replyGroup) {
     if (replyGroup.isBlank())
       throw new IllegalStateException(
