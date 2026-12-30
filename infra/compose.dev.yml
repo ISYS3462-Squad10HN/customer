@@ -328,6 +328,9 @@ services:
     environment:
       <<: *data-env
       ROOMSCANNER_SERVICE_PASSWORD: ${NOTIFICATION_PASSWORD:-local-notification-password}
+      # Off until the notice topic and the Notification tables exist.
+      NOTIFICATION_DELIVERY_ENABLED: ${NOTIFICATION_DELIVERY_ENABLED:-false}
+      NOTIFICATION_NOTICES_ENABLED: ${NOTIFICATION_NOTICES_ENABLED:-false}
     depends_on:
       service-registry:
         condition: service_started

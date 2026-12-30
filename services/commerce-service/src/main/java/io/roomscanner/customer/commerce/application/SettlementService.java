@@ -344,7 +344,7 @@ public class SettlementService {
               var actions =
                   jdbc.queryForList(
                       """
-        select p.id,p.booking_id,p.processor_account,p.currency,p.amount_minor,p.status as payment_status,a.status,a.result_reference,b.status as booking_status,
+        select p.id,p.booking_id,p.processor_account,p.currency,p.amount_minor,p.status as payment_status,a.status,a.result_reference,
           t.moved_currency,t.moved_amount_minor,t.moved_account
           from commerce_settlement a join commerce_payment p on a.payment_id=p.id
           join commerce_booking b on b.id=p.booking_id
@@ -406,7 +406,6 @@ public class SettlementService {
                       Timestamp.from(clock.instant()),
                       id);
                   reserveReversal(id);
-                  if ("CONFIRMED".equals(row.get("booking_status"))) notifyConfirmation(booking);
                 }
                 publish(id, booking, "RELEASE");
               } else if ("PAYOUT".equals(operation)) {
@@ -422,6 +421,12 @@ public class SettlementService {
                     success ? "REFUNDED" : "REFUND_FAILED",
                     success ? Timestamp.from(clock.instant()) : null,
                     id);
+                if (success)
+                  outbox.enqueue(
+                      "REFUND_COMPLETED",
+                      booking,
+                      booking.toString(),
+                      "{\"bookingId\":\"" + booking + "\"}");
               }
               publish(id, booking, "REFUND");
               return id;
@@ -446,11 +451,6 @@ public class SettlementService {
       case "PAYOUT" -> "RELEASED".equals(paymentStatus);
       default -> true;
     };
-  }
-
-  void notifyConfirmation(UUID booking) {
-    outbox.enqueue(
-        "BOOKING_CONFIRMED", booking, booking.toString(), "{\"bookingId\":\"" + booking + "\"}");
   }
 
   private void publish(UUID payment, UUID booking, String action) {
