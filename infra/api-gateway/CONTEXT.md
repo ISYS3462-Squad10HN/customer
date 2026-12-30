@@ -57,7 +57,9 @@ The `commerce` and `commerce-demo` profiles are off by default. `commerce` route
 
 ## Event, favourite, membership and Inbox routes (#105, #281)
 
-All routes using `IdentitySession` run Redis connection acquisition and subscription on a dedicated scheduler with four workers and up to 16 queued tasks per worker. The two-second revocation check includes queue time. A full queue, timeout or Redis failure returns 503 without forwarding the request. This limit applies only to the session check, so it does not cut off an established Inbox stream.
+All routes using `IdentitySession` run Redis connection acquisition and subscription on a dedicated scheduler with four workers and up to 1,000 queued tasks per worker (4,000 total). The two-second revocation check includes queue time. A full queue, timeout or Redis failure returns 503 without forwarding the request. This limit applies only to the session check, so it does not cut off an established Inbox stream.
+
+At restart, 100 signed Inbox reconnects should pass the session check when Redis is healthy. The filter regression queues the entire burst before the first connection is ready. The HTTP regression uses simulated Redis and local service endpoints to check public search and sign-in while all four workers are busy, followed by 503 during the outage, 200 on recovery and 401 for a revoked session.
 
 For a cold-start rehearsal, have a local Redis stand-in accept connections without replying. Send 12 signed Event requests alongside public search and sign-in. Check that the protected requests return 503 without reaching Event, the unrelated requests finish while Redis is stalled and a fresh valid request succeeds after recovery. Keep the Identity signing key out of Event and Notification. The downstream session design still requires agreement from the Identity and gateway owners.
 

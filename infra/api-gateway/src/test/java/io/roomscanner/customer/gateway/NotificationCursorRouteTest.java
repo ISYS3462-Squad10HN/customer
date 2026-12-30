@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +50,13 @@ class NotificationCursorRouteTest {
 
   @DynamicPropertySource
   static void fixture(DynamicPropertyRegistry properties) throws IOException {
-    for (var service : List.of("event-service", "notification-service", "commerce-service")) {
+    for (var service :
+        List.of(
+            "event-service",
+            "notification-service",
+            "commerce-service",
+            "identity-service",
+            "discovery-service")) {
       var upstream = fixtureServer(service);
       UPSTREAMS.add(upstream);
       properties.add(
@@ -139,6 +147,49 @@ class NotificationCursorRouteTest {
       if (cursor != null) request.header("Last-Event-ID", cursor);
       return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
+  }
+
+  @Test
+  void publicRoutesStayResponsiveDuringRedisStartupAndSessionsRecover() throws Exception {
+    // Warm the public routes before simulating a stalled first connection.
+    assertThat(send("GET", "/providers/search", null, null).statusCode()).isEqualTo(200);
+    assertThat(send("POST", "/auth/sessions", null, null).statusCode()).isEqualTo(200);
+    var started = new CountDownLatch(4);
+    var release = new CountDownLatch(1);
+    when(revocations.countExistingKeys(anyCollection()))
+        .thenAnswer(
+            call -> {
+              started.countDown();
+              release.await(5, TimeUnit.SECONDS);
+              return Mono.error(new IllegalStateException("Redis unavailable"));
+            });
+    try (var client = HttpClient.newHttpClient()) {
+      var request =
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/events"))
+              .timeout(Duration.ofSeconds(10))
+              .header("Authorization", "Bearer " + customer())
+              .GET()
+              .build();
+      var pending =
+          java.util.stream.IntStream.range(0, 12)
+              .mapToObj(i -> client.sendAsync(request, HttpResponse.BodyHandlers.discarding()))
+              .toList();
+      try {
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(send("GET", "/providers/search", null, null).statusCode()).isEqualTo(200);
+        assertThat(send("POST", "/auth/sessions", null, null).statusCode()).isEqualTo(200);
+        assertThat(pending).noneMatch(response -> response.isDone());
+      } finally {
+        release.countDown();
+      }
+      for (var response : pending) {
+        assertThat(response.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(503);
+      }
+    }
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(0L));
+    assertThat(send("GET", "/events", customer(), null).statusCode()).isEqualTo(200);
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(1L));
+    assertThat(send("GET", "/events", customer(), null).statusCode()).isEqualTo(401);
   }
 
   @Test

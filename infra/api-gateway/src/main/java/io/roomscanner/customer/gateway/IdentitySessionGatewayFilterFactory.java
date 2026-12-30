@@ -64,7 +64,9 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
             : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
     this.revocations = revocations;
     this.clock = clock;
-    this.redisLookups = Schedulers.newBoundedElastic(4, 16, "session-redis", 60, true);
+    // Inbox streams reconnect together on restart. Bound the backlog without rejecting a
+    // healthy reconnect burst. The deadline below still includes time waiting in this queue.
+    this.redisLookups = Schedulers.newBoundedElastic(4, 1_000, "session-redis", 60, true);
   }
 
   @PreDestroy

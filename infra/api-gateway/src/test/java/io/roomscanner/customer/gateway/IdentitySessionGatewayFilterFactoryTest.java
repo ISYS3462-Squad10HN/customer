@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -179,6 +180,55 @@ class IdentitySessionGatewayFilterFactoryTest {
     run(exchange);
 
     assertRejected(exchange, HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE");
+  }
+
+  @Test
+  void aHundredInboxReconnectsCanWaitForTheFirstHealthyRedisConnection() throws Exception {
+    var start = new CountDownLatch(1);
+    var filter = factory.verifiedBearer(false);
+    var authorization = "Bearer " + token(claims());
+    var requests =
+        java.util.stream.IntStream.range(0, 100)
+            .mapToObj(
+                i ->
+                    exchange(
+                        MockServerHttpRequest.get("/api/notifications/stream")
+                            .header(HttpHeaders.AUTHORIZATION, authorization)))
+            .toList();
+    when(redis.countExistingKeys(anyCollection()))
+        .thenAnswer(
+            call -> {
+              if (!start.await(5, TimeUnit.SECONDS))
+                throw new AssertionError("request thread blocked");
+              return Mono.just(0L);
+            });
+    // Hold the first connection until every reconnect has subscribed, without timing sleeps.
+    CompletableFuture<?>[] pending;
+    try {
+      pending =
+          requests.stream()
+              .map(
+                  request ->
+                      filter
+                          .filter(
+                              request,
+                              next -> {
+                                next.getResponse().setStatusCode(HttpStatus.OK);
+                                return next.getResponse().setComplete();
+                              })
+                          .toFuture())
+              .toArray(CompletableFuture<?>[]::new);
+    } finally {
+      start.countDown();
+    }
+    CompletableFuture.allOf(pending).get(5, TimeUnit.SECONDS);
+    assertThat(
+            requests.stream()
+                .filter(r -> r.getResponse().getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE)
+                .count())
+        .isZero();
+    assertThat(requests)
+        .allSatisfy(r -> assertThat(r.getResponse().getStatusCode()).isEqualTo(HttpStatus.OK));
   }
 
   @Test
