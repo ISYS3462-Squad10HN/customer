@@ -82,6 +82,10 @@ test('sign-in gets both keys and all three account databases, and leaves the pro
   }
 });
 
+test('Identity keeps memory free outside its heap for many sign-ins at once', () => {
+  assertIncludes(environment('identity-service'), { JAVA_TOOL_OPTIONS: '-Xmx256m' });
+});
+
 test('the profile has its own switch', () => {
   assertIncludes(environment('identity-service', { ROOMSCANNER_IDENTITY_PROFILE_ENABLED: 'true' }), {
     'roomscanner.identity.profile.enabled': 'true',
