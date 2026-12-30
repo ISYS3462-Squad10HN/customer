@@ -78,7 +78,7 @@ sequenceDiagram
 - The account uses a manual payout schedule, because CP pays the bank only after check-out.
 - A provider has one main country: where the business that receives the money is legally based. It is not the country of a hotel. PP sends it, and CP checks only this country. One Japanese account can therefore receive the money for a provider's hotels in Japan and South Korea.
 - If CP cannot pay the main country, it creates no account, even when some hotels are in a supported country. Customers can still book, but the hotel's share is not released.
-- The account's country cannot be changed later. CP ignores a different country in a later request.
+- The account's country cannot be changed later. CP ignores a different country in a later request. If the business really moves, people review it. Commerce cannot pause one provider's payouts yet, which is tracked in [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474).
 
 **Which countries can be paid.** Stripe allows separate charges and transfers only between certain countries, and the country of CP's own Stripe account decides which. CP reads this list from Stripe, so no code changes if CP moves to another account. We checked [Stripe's country specifications](https://docs.stripe.com/api/country_specs) in the sandbox on 29 December 2026:
 
