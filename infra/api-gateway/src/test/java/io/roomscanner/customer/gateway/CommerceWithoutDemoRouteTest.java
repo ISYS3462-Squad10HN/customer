@@ -19,11 +19,12 @@ class CommerceWithoutDemoRouteTest extends CommercePaymentRouteTest {
   }
 
   @Test
-  void identitySessionsAreRouted() throws Exception {
+  void identityIsRouted() throws Exception {
     // No Identity instance is registered here: a missing route would answer 404 instead.
     for (var path :
-        new String[] {"../auth/sessions", "../auth/sessions/current", "../auth/tokens/refresh"})
+        new String[] {"../auth/registrations", "../auth/sessions", "../auth/tokens/refresh"})
       assertThat(send("POST", path, null).statusCode()).as(path).isEqualTo(503);
+    assertThat(send("DELETE", "../auth/sessions/current", null).statusCode()).isEqualTo(503);
   }
 
   @Test
