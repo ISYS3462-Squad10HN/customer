@@ -33,6 +33,7 @@ export type CompleteState =
         | 'failed'
         | 'expired'
         | 'denied'
+        | 'email-taken'
         | 'unavailable'
         | 'unknown'
         | 'unconfirmed'
@@ -317,6 +318,24 @@ export function CompleteSignIn({
     );
   }
 
+  if (state.status === 'email-taken') {
+    return (
+      <section className="portal-page rs-stay auth registration-result">
+        <h1 tabIndex={-1} ref={heading}>
+          This email already has an account
+        </h1>
+        <p role="alert">
+          Another RoomScanner account uses the email of this Google account.
+          Accounts are never joined automatically, so nothing was changed. Sign
+          in using your existing method.
+        </p>
+        <SignInLink href={signIn} className="rs-button rs-button--primary">
+          Go to sign in
+        </SignInLink>
+      </section>
+    );
+  }
+
   if (state.status !== 'details') {
     const copy = {
       cancelled: [
@@ -429,9 +448,11 @@ export function CompleteSignIn({
         />
         {state.emailTaken && (
           <p className="rs-status rs-status--error" role="alert">
-            This Google email already has a RoomScanner account. Accounts are
-            never joined automatically, so{' '}
-            <SignInLink href={signIn}>sign in with your password</SignInLink>{' '}
+            This email already has an account. Accounts are never joined
+            automatically, so{' '}
+            <SignInLink href={signIn}>
+              sign in using your existing method
+            </SignInLink>{' '}
             instead.
           </p>
         )}

@@ -17,6 +17,8 @@ public final class SsoFailure extends RuntimeException {
     INVALID_REGISTRATION,
     /** 401: the provider refused the code, or its identity failed a check. */
     DENIED,
+    /** 409: another account already has the verified email. Nothing is linked. */
+    EMAIL_TAKEN,
     /** 409: this provider identity already has an account. */
     ALREADY_REGISTERED,
     /** 503: the provider is not configured, unreachable, or a store is down. */

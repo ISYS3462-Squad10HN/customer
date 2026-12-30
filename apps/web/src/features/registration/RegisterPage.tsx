@@ -26,13 +26,19 @@ import './registration.css';
 
 export function SignInLink({
   href = '/sign-in',
+  className,
   children,
 }: {
   href?: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <a href={href} onClick={(event) => followPortalLink(event, href)}>
+    <a
+      className={className}
+      href={href}
+      onClick={(event) => followPortalLink(event, href)}
+    >
       {children}
     </a>
   );
