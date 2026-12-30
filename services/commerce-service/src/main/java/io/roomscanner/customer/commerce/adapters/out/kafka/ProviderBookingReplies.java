@@ -45,7 +45,6 @@ class ProviderBookingReplies {
       String bookingId,
       String bookingStatus,
       Long revision,
-      String reviewEligibleFrom,
       PaymentDecision paymentDecision) {}
 
   private record CancelReply(
@@ -70,7 +69,6 @@ class ProviderBookingReplies {
       String bookingId,
       Long revision,
       String bookingStatus,
-      String reviewEligibleFrom,
       PaymentDecision paymentDecision) {}
 
   private record Command(long id, String kind, UUID orderId, String bookingId) {}
@@ -121,7 +119,7 @@ class ProviderBookingReplies {
         reply.bookingStatus(),
         reply.bookingId(),
         reply.paymentDecision(),
-        reviewStart(command.orderId(), reply.reviewEligibleFrom()));
+        reviewStart(command.orderId(), body));
     ProviderBookingDispatcher.complete(jdbc, command.id());
   }
 
@@ -276,7 +274,7 @@ class ProviderBookingReplies {
             outcome.bookingStatus(),
             outcome.bookingId(),
             action(outcome.bookingStatus(), outcome.paymentDecision()),
-            reviewStart(orderId(outcome.orderId()), outcome.reviewEligibleFrom())),
+            reviewStart(orderId(outcome.orderId()), body)),
         event);
   }
 
@@ -298,9 +296,11 @@ class ProviderBookingReplies {
   }
 
   /** A bad review date must not hold up the booking or its money, so it only blocks reviews. */
-  private static ReviewStart reviewStart(UUID orderId, String date) {
+  private static ReviewStart reviewStart(UUID orderId, JsonNode body) {
+    var date = body.path("reviewEligibleFrom");
+    if (date.isMissingNode() || date.isNull()) return new ReviewStart(null);
     try {
-      return new ReviewStart(date == null ? null : LocalDate.parse(date));
+      return new ReviewStart(LocalDate.parse(date.isString() ? date.asString() : ""));
     } catch (DateTimeParseException unreadable) {
       LOG.warn("The hotel sent an unreadable first review date, order {}", orderId);
       return new ReviewStart(null);

@@ -281,7 +281,8 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"null", "\"2020-01-01\"", "\"soon\""})
+  @ValueSource(
+      strings = {"null", "\"2020-01-01\"", "\"soon\"", "20270115", "true", "{}", "[\"x\"]"})
   void aConfirmationWithoutTheRightReviewDateIsAcceptedButNotReviewable(String reviewDate) {
     createAcceptedWith("\"" + CHECK_IN + "\"");
     confirmedWith(reviewDate);
@@ -306,6 +307,13 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
   @Test
   void aStatusReplyKeepsTheReviewDateTheHotelAlreadySent() {
     createAcceptedWith("\"" + CHECK_IN + "\"");
+    confirmedByStatusReply();
+
+    assertThat(firstReviewDate()).isEqualTo(CHECK_IN);
+  }
+
+  /** The hotel's status reply arrives before its own confirmation of the same revision. */
+  private void confirmedByStatusReply() {
     new OwnerDecisionService(jdbc, outcomes)
         .apply(
             order,
@@ -315,8 +323,142 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
                 BOOKING_ID,
                 new OwnerDecisionService.PaymentAction("act-1", 11475, "USD"),
                 null));
+  }
+
+  /** What Reviews has been told about this booking so far. Pending states never allow a review. */
+  private List<JsonNode> toldReviews() {
+    int before = sent.size();
+    new ReviewEvidenceDispatcher(jdbc, tx, kafka).publish();
+    var told = sent.subList(before, sent.size());
+    var bodies = told.stream().map(message -> json.readTree(message.value())).toList();
+    told.clear();
+    return bodies;
+  }
+
+  private void paidTheHotelOnce() {
+    verify(processor).settle(any(), eq("RELEASE"), anyString(), anyString(), eq(11475L));
+    neverRefunded();
+  }
+
+  @Test
+  void aConfirmationAfterTheStatusReplyStillBringsItsReviewDate() {
+    createAccepted();
+    confirmedByStatusReply();
+    assertThat(toldReviews()).isEmpty();
+
+    confirmedWith("\"" + CHECK_IN + "\"");
 
     assertThat(firstReviewDate()).isEqualTo(CHECK_IN);
+    var told = toldReviews();
+    assertThat(told).hasSize(1);
+    assertThat(told.getFirst().get("appliedRevision").asLong()).isEqualTo(2);
+    assertThat(told.getFirst().get("eligibleFrom").asString()).isEqualTo(CHECK_IN.toString());
+    paidTheHotelOnce();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"null", "\"2020-01-01\"", "\"soon\"", "7"})
+  void aLateConfirmationWithoutTheRightDateTellsReviewsThatThereIsNone(String reviewDate) {
+    createAccepted();
+    confirmedByStatusReply();
+
+    confirmedWith(reviewDate);
+
+    var told = toldReviews();
+    assertThat(told).hasSize(1);
+    assertThat(told.getFirst().has("eligibleFrom")).isFalse();
+    paidTheHotelOnce();
+  }
+
+  @Test
+  void aLateConfirmationThatContradictsTheKnownDateBlocksReviews() {
+    createAcceptedWith("\"" + CHECK_IN + "\"");
+    confirmedByStatusReply();
+    assertThat(toldReviews().getFirst().get("eligibleFrom").asString())
+        .isEqualTo(CHECK_IN.toString());
+
+    confirmedWith("\"2020-01-01\"");
+
+    // Reviews blocks a stay when the same revision arrives with different content.
+    var told = toldReviews();
+    assertThat(told).hasSize(1);
+    assertThat(told.getFirst().get("appliedRevision").asLong()).isEqualTo(2);
+    assertThat(told.getFirst().has("eligibleFrom")).isFalse();
+    assertThat(firstReviewDate()).isNull();
+    paidTheHotelOnce();
+  }
+
+  @Test
+  void twoConfirmationsThatDisagreeStayBlockedUntilANewRevision() {
+    createAccepted();
+    confirmedWith("\"" + CHECK_IN + "\"");
+    assertThat(toldReviews()).hasSize(1);
+    confirmedWith("null");
+    assertThat(toldReviews()).hasSize(1);
+
+    replies.receive(confirmationAgain("\"" + CHECK_IN + "\""));
+
+    assertThat(firstReviewDate()).isNull();
+    assertThat(toldReviews()).isEmpty();
+    paidTheHotelOnce();
+  }
+
+  @Test
+  void theSameDateAgainTellsReviewsNothingNew() {
+    createAcceptedWith("\"" + CHECK_IN + "\"");
+    confirmedByStatusReply();
+    assertThat(toldReviews()).hasSize(1);
+
+    confirmedWith("\"" + CHECK_IN + "\"");
+
+    assertThat(firstReviewDate()).isEqualTo(CHECK_IN);
+    assertThat(toldReviews()).isEmpty();
+    paidTheHotelOnce();
+  }
+
+  @Test
+  void aLateDateIsKeptWhileACancellationIsBeingDecided() {
+    createAccepted();
+    confirmedByStatusReply();
+    cancellations.request(customer, booking, "cancel-key-000001", null);
+
+    confirmedWith("\"" + CHECK_IN + "\"");
+
+    assertThat(status()).isEqualTo("CANCELLATION_REQUESTED");
+    assertThat(toldReviews().getFirst().get("eligibleFrom").asString())
+        .isEqualTo(CHECK_IN.toString());
+    paidTheHotelOnce();
+  }
+
+  @Test
+  void aDateForAnotherBookingOrAnOlderRevisionIsIgnored() {
+    createAccepted();
+    confirmedByStatusReply();
+    String late =
+        "\"bookingId\":\"%s\",\"bookingStatus\":\"CONFIRMED\",\"revision\":%d,\"reviewEligibleFrom\":\""
+            + CHECK_IN
+            + "\","
+            + RELEASE;
+
+    outcome(late.formatted("another-booking", 2));
+    outcome(late.formatted(BOOKING_ID, 1));
+
+    assertThat(firstReviewDate()).isNull();
+    assertThat(toldReviews()).isEmpty();
+    paidTheHotelOnce();
+  }
+
+  /** The same confirmation as a new event, so it is not dropped as a repeat. */
+  private ConsumerRecord<String, byte[]> confirmationAgain(String reviewDate) {
+    return message(
+        ProviderMessages.OUTCOME,
+        null,
+        "\"originSquadId\":\"SQUAD-10\",\"decidedAt\":\"2026-12-17T00:00:00Z\",\"bookingId\":\""
+            + BOOKING_ID
+            + "\",\"bookingStatus\":\"CONFIRMED\",\"revision\":2,\"reviewEligibleFrom\":"
+            + reviewDate
+            + ","
+            + RELEASE);
   }
 
   @Test

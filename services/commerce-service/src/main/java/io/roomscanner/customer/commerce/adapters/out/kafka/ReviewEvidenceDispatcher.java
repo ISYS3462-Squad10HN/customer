@@ -24,10 +24,11 @@ class ReviewEvidenceDispatcher {
   private static final int BATCH = 32;
 
   /**
-   * An undecided cancellation keeps the state it had before. The row stays locked while it is sent,
-   * so two instances cannot send one booking out of order. A crash in the middle of a send can
-   * still leave an older state behind a newer one, so run db/operations/resend-review-evidence.sql
-   * before Reviews is rebuilt from the topic.
+   * An undecided cancellation keeps the state it had before. A confirmation known only from a
+   * status reply waits for the hotel's own message, which says whether there is a review date. The
+   * row stays locked while it is sent, so two instances cannot send one booking out of order. A
+   * crash in the middle of a send can still leave an older state behind a newer one, so run
+   * db/operations/resend-review-evidence.sql before Reviews is rebuilt from the topic.
    */
   private static final String NEXT =
       """
@@ -38,6 +39,8 @@ class ReviewEvidenceDispatcher {
       where revision>evidence_revision
         and case status when 'CANCELLATION_REQUESTED' then before_cancel else status end
           in ('PENDING_APPROVAL','CONFIRMED','REJECTED','CANCELLED_BY_CUSTOMER','CANCELLED_BY_PROVIDER')
+        and not (case status when 'CANCELLATION_REQUESTED' then before_cancel else status end='CONFIRMED'
+          and review_eligible_from is null and review_start_revision is distinct from revision)
       order by id limit 1 for update skip locked
       """;
 

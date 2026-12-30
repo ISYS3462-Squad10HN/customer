@@ -5,5 +5,8 @@ ALTER TABLE commerce_booking ADD COLUMN IF NOT EXISTS evidence_revision bigint N
 -- The first review date the hotel sent. Reviews gets it only when it matches the check-in date.
 ALTER TABLE commerce_booking ADD COLUMN IF NOT EXISTS review_eligible_from date;
 
+-- The hotel revision whose own message settled that date. A status reply has no date, so it settles nothing.
+ALTER TABLE commerce_booking ADD COLUMN IF NOT EXISTS review_start_revision bigint;
+
 CREATE INDEX IF NOT EXISTS commerce_booking_evidence_due
     ON commerce_booking (id) WHERE revision > evidence_revision;

@@ -80,8 +80,12 @@ public class BookingOutcomeService {
                           eventId.toString())
                       == 0) return null;
               String state = (String) booking.get("status");
-              if (TERMINAL.contains(state) || revision <= (long) booking.get("revision"))
+              if (TERMINAL.contains(state)) return null;
+              if (revision <= (long) booking.get("revision")) {
+                if ("CONFIRMED".equals(outcome) && reviewStart != null)
+                  reconcileReviewStart(bookingId, revision, namedBookingId, reviewStart.date());
                 return null;
+              }
               if (booking.get("captured_at") == null || outcome == null) throw invalid();
               var previous = (UUID) booking.get("provider_booking_id");
               // A rejection never names a booking, even one that was waiting for approval.
@@ -133,7 +137,8 @@ public class BookingOutcomeService {
               jdbc.update(
                   """
         update commerce_booking set revision=?,status=?,provider_booking_id=?,before_cancel=?,
-          review_eligible_from=case when ? then ?::date else review_eligible_from end where id=?
+          review_eligible_from=case when ? then ?::date else review_eligible_from end,
+          review_start_revision=case when ? then ? else review_start_revision end where id=?
         """,
                   revision,
                   next,
@@ -141,11 +146,42 @@ public class BookingOutcomeService {
                   "CANCELLATION_REQUESTED".equals(next) ? restore : null,
                   reviewStart != null,
                   reviewStart == null ? null : reviewStart.date(),
+                  reviewStart != null,
+                  revision,
                   bookingId);
               if ("CONFIRMED".equals(next)) announceConfirmation(bookingId);
               return paymentId;
             });
     if (payment != null) settlement.execute(payment);
+  }
+
+  /**
+   * A status reply can confirm a revision before the hotel's own confirmation arrives with the
+   * review date. A first date is kept. A different one clears the date, and the booking is sent to
+   * Reviews again, which blocks a stay when one revision has two contents. No money moves here.
+   */
+  private void reconcileReviewStart(
+      UUID bookingId, long revision, UUID providerBookingId, LocalDate date) {
+    jdbc.update(
+        """
+        with known as (
+          select id,review_eligible_from as date,
+            case when review_eligible_from is null and review_start_revision is distinct from revision
+                or review_eligible_from=?::date then ?::date end as next
+          from commerce_booking
+          where id=? and revision=? and provider_booking_id=?
+            and case status when 'CANCELLATION_REQUESTED' then before_cancel else status end='CONFIRMED'
+        )
+        update commerce_booking b set review_eligible_from=known.next,review_start_revision=b.revision,
+          evidence_revision=case when known.next is distinct from known.date
+            then least(b.evidence_revision,b.revision-1) else b.evidence_revision end
+        from known where b.id=known.id
+        """,
+        date,
+        date,
+        bookingId,
+        revision,
+        providerBookingId);
   }
 
   /** A refused cancellation is not an order change, so the owner's revision stays as it is. */

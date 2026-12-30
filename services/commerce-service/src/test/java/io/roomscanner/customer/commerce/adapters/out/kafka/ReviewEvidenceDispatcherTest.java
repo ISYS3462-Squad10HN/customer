@@ -152,7 +152,9 @@ class ReviewEvidenceDispatcherTest extends CommerceDatabaseTest {
   @ValueSource(strings = {"2027-01-11", "2027-01-13"})
   void aStayWithoutTheHotelsOwnFirstDayIsSentWithoutADate(LocalDate fromHotel) {
     jdbc.update(
-        "update commerce_booking set review_eligible_from=? where id=?", fromHotel, booking);
+        "update commerce_booking set review_eligible_from=?,review_start_revision=2 where id=?",
+        fromHotel,
+        booking);
     hotelAnswered(2, "CONFIRMED", null);
 
     evidence.publish();
