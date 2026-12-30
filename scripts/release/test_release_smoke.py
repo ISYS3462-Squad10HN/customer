@@ -15,7 +15,11 @@ loader.exec_module(smoke)
 
 DIGEST = "sha256:" + "a" * 64
 UP = (200, b'{"groups":["liveness","readiness"],"status":"UP"}')
-PAGE, FROM_GATEWAY = (200, b"<!doctype html><HTML lang=en>"), (404, b'{"status":404}')
+PAGE = (200, Path(__file__).parents[2].joinpath("apps/web/index.html").read_bytes())
+# The answer of the running gateway v0.0.3 to an unknown path on 30 December 2026.
+NOT_FOUND = {"timestamp": "2026-12-30T01:40:55.792Z", "path": "/api/release-smoke", "status": 404,
+             "error": "Not Found", "requestId": "d6db83fa-136"}
+FROM_GATEWAY = (404, json.dumps(NOT_FOUND).encode())
 
 
 class ReleaseSmoke(unittest.TestCase):
@@ -95,11 +99,22 @@ class ReleaseSmoke(unittest.TestCase):
             with self.subTest(change=change):
                 self.assert_fails("restarted", second=change)
 
-    def test_web_without_its_page_or_the_gateway_fails(self):
-        for path, answer in (("/", (200, b"")), ("/", (500, b"<html>")), ("/api/release-smoke", (502, b"<html>")),
-                             ("/api/release-smoke", (404, b"<html>")), ("/api/release-smoke", PAGE)):
-            with self.subTest(path=path, answer=answer), patch.dict(self.answers, {path: answer}):
-                self.assert_fails("web failed", component="web")
+    def test_page_that_is_not_the_portal_fails(self):
+        maintenance = b"<!doctype html><html><title>Down for maintenance</title></html>"
+        for answer in ((200, maintenance), (200, b""), (503, PAGE[1])):
+            with self.subTest(answer=answer), patch.dict(self.answers, {"/": answer}):
+                self.assert_fails("the start page", component="web")
+
+    def test_proxy_that_does_not_reach_the_gateway_fails(self):
+        # The other services answer an unknown path like the gateway, but without a request ID.
+        other_service = {key: value for key, value in NOT_FOUND.items() if key != "requestId"}
+        for status, body in ((404, {}), (404, other_service), (404, {**NOT_FOUND, "path": "/release-smoke"}),
+                             (404, []), (200, NOT_FOUND), (502, NOT_FOUND)):
+            answer = status, json.dumps(body).encode()
+            with self.subTest(answer=answer), patch.dict(self.answers, {"/api/release-smoke": answer}):
+                self.assert_fails("the gateway", component="web")
+        with patch.dict(self.answers, {"/api/release-smoke": (404, b"<html>")}):
+            self.assert_fails("web failed", component="web")
 
 
 if __name__ == "__main__":

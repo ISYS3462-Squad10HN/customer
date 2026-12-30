@@ -13,6 +13,7 @@ import urllib.request
 PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service": 8083, "event-service": 8084,
          "review-service": 8085, "notification-service": 8086, "service-registry": 8761, "api-gateway": 8080,
          "web": 8080}
+PAGE_MARKER = b"<title>RoomScanner | Customer Portal</title>"
 WATCH_SECONDS = 10
 
 
@@ -48,10 +49,14 @@ def use(component, base):
         need(status == 200 and json.loads(body).get("status") == "UP", f"health answered {status}")
         return
     status, body = fetch(base + "/")
-    need(status == 200 and b"<html" in body.lower(), f"the start page answered {status}")
-    # The gateway answers an unknown path with 404 in JSON. The proxy answers 502 or 504 if it cannot reach the gateway.
-    status, body = fetch(base + "/api/release-smoke")
-    need(status == 404 and isinstance(json.loads(body), dict), f"the route to the gateway answered {status}")
+    need(status == 200 and PAGE_MARKER in body, f"the start page is not RoomScanner's, it answered {status}")
+    # Only the gateway answers an unknown path with that path and a request ID. The other services send no request ID,
+    # and the proxy answers 502 or 504 if it reaches nothing.
+    unknown = "/api/release-smoke"
+    status, body = fetch(base + unknown)
+    answer = json.loads(body)
+    need(status == 404 and isinstance(answer, dict) and answer.get("path") == unknown and answer.get("requestId"),
+         f"the proxy did not reach the gateway, it answered {status}")
 
 
 def check(component, identifier, digest):
