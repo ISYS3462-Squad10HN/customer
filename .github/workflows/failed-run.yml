@@ -1,28 +1,45 @@
-name: Disposable change-over rehearsal for 388
+name: Disposable seven-service rehearsal for 388
 on:
   push:
     branches: [tmp/388-failed-run]
 permissions:
   contents: read
+  actions: read
 defaults:
   run:
     shell: bash
 jobs:
   rehearse:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Build the old images from main and the new image from PR 389
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.node-version
+          package-manager-cache: false
+      - name: Download the images that CI built from main
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {github-token: "${{ github.token }}", run-id: 52735010474, pattern: image-*, merge-multiple: true, path: images-old}
+      - name: Download the images that CI built from PR 389
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {github-token: "${{ github.token }}", run-id: 52743795040, pattern: image-*, merge-multiple: true, path: images-new}
+      - name: Check out both sets of files
         run: |
-          image() { docker build -q -f "$1/infra/docker/service.local.Dockerfile" --build-arg MODULE_PATH=$3 --build-arg ARTIFACT=$4 -t $2 "$1"; }
-          git worktree add -q ../old f919090c017673c3eca4f6c0ba1e05bc788020f2
-          git worktree add -q ../new 26fc0affbd7bb13edbc32cf44db9116a70d9df30
-          image ../old rehearsal/gw:old infra/api-gateway api-gateway
-          image ../old rehearsal/reg:old infra/service-registry service-registry
-          image ../new rehearsal/gw:new infra/api-gateway api-gateway
-      - name: Change over and go back, with a registry outage in each step
-        run: bash scripts/ci/rehearse-388.sh
+          rm -rf images-*/image-scan* && ls images-old images-new
+          git worktree add -q files-old c423c5827a0ff6660224fd394bddd4378d4cd1f3
+          git worktree add -q files-new 69e5efc85711cf1a3ad07368d4cb42964385a2a4
+      - name: Prepare a compatible Docker runner
+        run: bash scripts/ci/prepare-docker.sh
+      - name: Set ephemeral credentials
+        run: bash scripts/ci/credentials.sh
+      - name: Change over and go back
+        run: bash scripts/ci/rehearse-seven-388.sh
+      - name: Show why it failed
+        if: failure()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
+          for c in $(docker ps -aq --filter label=com.docker.compose.project=roomscanner-customer-dev); do docker inspect -f '--- {{.Name}}' $c; docker logs --tail 12 $c 2>&1; done | node scripts/ci/hide-secrets.mjs
