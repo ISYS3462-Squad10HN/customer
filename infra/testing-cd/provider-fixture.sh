@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Testing only: creates the CP-PP topics and the login of the synthetic Provider Portal.
-# Never run this against Production. The real Provider Portal owns its own login there.
+# Testing only: creates the topics and logins of the synthetic Provider Portal and PMS.
+# Never run this against Production. The real partners own their own logins there.
 set -euo pipefail
 umask 077
 : "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?set a new password for the provider fixture}"
 [[ "$FIXTURE_PROVIDER_KAFKA_PASSWORD" =~ ^[A-Za-z0-9_-]{16,}$ ]] || {
   echo 'Use at least 16 letters, digits, - or _ for the provider fixture password' >&2
+  exit 1
+}
+[[ -z "${FIXTURE_PMS_KAFKA_PASSWORD:-}" || "$FIXTURE_PMS_KAFKA_PASSWORD" =~ ^[A-Za-z0-9_-]{16,}$ ]] || {
+  echo 'Use at least 16 letters, digits, - or _ for the PMS fixture password' >&2
   exit 1
 }
 
@@ -80,3 +84,34 @@ kafka topics --create --if-not-exists --topic "$closure" --partitions 1 --replic
   --config cleanup.policy=compact
 allow pp-fixture Read --topic "$closure"
 allow pp-fixture Write --topic "$closure"
+
+# The PMS is optional: set its password to create its topics and login too.
+[[ -n "${FIXTURE_PMS_KAFKA_PASSWORD:-}" ]] || exit 0
+kafka configs --alter --entity-type users --entity-name pms-fixture \
+  --add-config "SCRAM-SHA-512=[iterations=8192,password=$FIXTURE_PMS_KAFKA_PASSWORD]" >/dev/null
+requests=(pms.search.{cities,providers,rooms}.request)
+answers=(pms.search.{cities,providers,rooms}.response)
+for topic in "${requests[@]}" "${answers[@]}"; do
+  kafka topics --create --if-not-exists --topic "$topic" --partitions 1 --replication-factor 1 \
+    --config retention.ms=3600000
+done
+allow discovery Write "${requests[@]/#/--topic=}"
+allow discovery Read "${answers[@]/#/--topic=}"
+allow pms-fixture Read "${requests[@]/#/--topic=}"
+allow pms-fixture Write "${answers[@]/#/--topic=}"
+allow pms-fixture Read --group roomscanner.pms.fixture
+
+# Partner bookings. The stand-in reads the requests again after a restart, so they stay seven days.
+requests=(pms.booking.{quote,create,cancel}.request)
+answers=(pms.booking.{{quote,create,cancel}.response,outcome})
+for topic in "${requests[@]}" "${answers[@]}" "${answers[@]/%/.dlq}"; do
+  kafka topics --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=604800000
+done
+allow commerce Write "${requests[@]/#/--topic=}"
+dead=("${answers[@]/%/.dlq}")
+allow commerce Write "${dead[@]/#/--topic=}"
+allow commerce Read "${answers[@]/#/--topic=}"
+allow commerce Read --group cp-commerce-pms
+allow pms-fixture Read "${requests[@]/#/--topic=}"
+allow pms-fixture Write "${answers[@]/#/--topic=}"

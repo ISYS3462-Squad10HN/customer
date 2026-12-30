@@ -361,6 +361,11 @@ def guard_compose(config, directory):
              volume.get("name") == f"{PROJECT}_{key}", f"untrusted volume: {key}")
 
 
+def gateway_networks_ok(names):
+    """The commerce routes also check signed-out sessions in redis-identity."""
+    return names - {"cache-identity"} == {"app", "edge"}
+
+
 def guard_ingress(config, directory):
     """guard_compose only refuses extras. The ingress must also be complete."""
     nginx, web = config["services"]["nginx"], config["services"]["web"]
@@ -374,8 +379,8 @@ def guard_ingress(config, directory):
     need(not web.get("ports") and set(web.get("networks") or ()) == {"edge"},
          "web must be reachable only through the ingress")
     gateway = config["services"]["api-gateway"]
-    need(not gateway.get("ports") and set(gateway.get("networks") or ()) == {"app", "edge"},
-         "gateway must stay on the private app and edge networks")
+    need(not gateway.get("ports") and gateway_networks_ok(set(gateway.get("networks") or ())),
+         "gateway may only use the app, edge and session cache networks")
 
 
 class Stack:
@@ -438,7 +443,7 @@ class Stack:
              and mounts == [("bind", str(self.directory / INGRESS_CONFIG), INGRESS_TARGET, False)],
              "running ingress differs from the reviewed one")
         gateway = self.inspect("api-gateway")
-        need(set(gateway["NetworkSettings"]["Networks"]) == {f"{PROJECT}_app", f"{PROJECT}_edge"},
+        need(gateway_networks_ok({name.removeprefix(f"{PROJECT}_") for name in gateway["NetworkSettings"]["Networks"]}),
              "running gateway has unexpected networks")
         for unit, data in (("web", web), ("gateway", gateway)):
             need(not data["HostConfig"].get("PortBindings") and not any(data["NetworkSettings"]["Ports"].values()),
@@ -511,6 +516,9 @@ class Stack:
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
                     "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
                     "FIXTURE_EVENTS": "${FIXTURE_EVENTS:-false}",
+                    "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",
+                    "FIXTURE_PMS_KAFKA_PASSWORD": "${FIXTURE_PMS_KAFKA_PASSWORD:-}",
+                    "FIXTURE_PMS_BOOKINGS": "${FIXTURE_PMS_BOOKINGS:-false}",
                     "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
                 },
             }
@@ -521,6 +529,7 @@ class Stack:
                 "command": [],
                 "environment": {"DISCOVERY_CATALOGUE_ENABLED": "true",
                                 "DISCOVERY_CATALOGUE_ROOMS": "true",
+                                "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",
                                 "DISCOVERY_CATALOGUE_REPLY_GROUP": "roomscanner.cp.discovery.testing-replies"},
             })
             services["api-gateway"]["environment"] = {
