@@ -33,6 +33,10 @@ for topic in rs.cp.pp.booking-create.request rs.cp.pp.payout-account.reply pms.b
   grep -Fx -- "$topic" <<< "$visible" >/dev/null
 done
 
+client_config notification
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --list | grep -Fx -- roomscanner.cp.commerce.notice >/dev/null
+
 client_config identity
 topic=roomscanner.cp.identity.local
 group="roomscanner.cp.identity.verify.$(date +%s)-$$"

@@ -30,7 +30,7 @@ flowchart TD
     P --> Q{"PP reservation decision"}
     Q -->|Still pending| P
     Q -->|Rejected or cancelled| O
-    Q -->|Receptionist approves| R["PP saves approval and queues release command"]
+    Q -->|Receptionist approves| R["PP saves approval and queues release command. CP confirms to the customer once"]
     R --> S{"CP claims release action"}
     S -->|Duplicate| T["Return stored result or continue reconciliation"]
     S -->|Cancellation already recorded in CP| O
@@ -40,7 +40,7 @@ flowchart TD
     W --> V
     V -->|Succeeded or definitively failed| X["CP reports settlement to PP"]
     X --> Y{"PP applies result to current reservation"}
-    Y -->|Approved and released| Z["PP publishes completion and CP confirms once"]
+    Y -->|Approved and released| Z["PP publishes completion"]
     Y -->|Approved and release failed| AA["Show release failure and assess safe retry"]
     AA -->|Retry authorized and prior transfer verified absent| S
     AA -->|Cancellation authorized| O
