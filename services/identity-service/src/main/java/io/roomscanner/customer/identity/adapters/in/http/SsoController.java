@@ -55,6 +55,9 @@ public final class SsoController {
   private static final Set<String> FIELDS =
       Set.of("registrationToken", "phone", "countryOfResidence", "birthday", "passportNumber");
   private static final Set<String> PHONE_FIELDS = Set.of("dialCode", "number");
+  // Names no method, because the account may have no password.
+  private static final String EMAIL_TAKEN =
+      "This email already has an account. Sign in using your existing method.";
   private static final SecureRandom TRACE_IDS = new SecureRandom();
   private final SsoFlow sso;
 
@@ -232,6 +235,7 @@ public final class SsoController {
                   "UNAUTHENTICATED",
                   "We could not verify your account with the provider.",
                   null);
+          case EMAIL_TAKEN -> error(HttpStatus.CONFLICT, "EMAIL_TAKEN", EMAIL_TAKEN, null);
           case ALREADY_REGISTERED ->
               error(
                   HttpStatus.CONFLICT,
@@ -265,12 +269,7 @@ public final class SsoController {
   @ExceptionHandler(RegistrationFailure.class)
   ResponseEntity<ApiError> failure(RegistrationFailure ex) {
     return switch (ex.kind()) {
-      case EMAIL_TAKEN ->
-          error(
-              HttpStatus.CONFLICT,
-              "EMAIL_TAKEN",
-              "This email already has an account. Sign in with your password.",
-              null);
+      case EMAIL_TAKEN -> error(HttpStatus.CONFLICT, "EMAIL_TAKEN", EMAIL_TAKEN, null);
       case PHONE_TAKEN ->
           error(
               HttpStatus.CONFLICT, "PHONE_TAKEN", "This phone number is already registered", null);
