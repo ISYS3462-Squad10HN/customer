@@ -46,7 +46,8 @@ services:
       - -c
       - autovacuum_work_mem=12MB
       - -c
-      - max_connections=24
+      # Identity sign-in opens up to 30: three pools of 10.
+      - max_connections=60
 
   redis-identity:
     mem_limit: 64m

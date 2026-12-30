@@ -106,7 +106,8 @@ public class PartnerBookings {
       String cancelledBy,
       String cancellationReason,
       Long refundAmountMinor,
-      String refundFailure) {}
+      String refundFailure,
+      boolean paymentOpened) {}
 
   /** What a step decides on. Read under the order's lock. */
   private record Held(
@@ -115,7 +116,6 @@ public class PartnerBookings {
       UUID quoteId,
       UUID paymentSessionId,
       String paymentUrl,
-      boolean opened,
       boolean booked) {
     boolean isQuoted() {
       return order.status().equals("QUOTED");
@@ -153,7 +153,7 @@ public class PartnerBookings {
           var known =
               store.reserveKey(
                   customer, KEY_SCOPE, key, BookingCheckoutService.fingerprint(request));
-          if (known != null) return askAgain(customer, known);
+          if (known != null) return askOnceMore(customer, known);
           CheckoutAdmission.requireOpen(checkoutEnabled);
           var id = Ids.next();
           var replaced = request.replacesOrderId();
@@ -164,6 +164,10 @@ public class PartnerBookings {
           store.bindKey(customer, KEY_SCOPE, key, id);
           return get(customer, id);
         });
+  }
+
+  public Order askAgain(UUID customer, UUID id) {
+    return tx.execute(ignored -> askOnceMore(customer, id));
   }
 
   /**
@@ -182,8 +186,8 @@ public class PartnerBookings {
             throw new CommerceError(409, "QUOTE_EXPIRED", "This price expired. Ask for a new one.");
           if (!held.isQuoted()) throw changed();
           // Once opened, the customer may already have paid, so a pause no longer applies.
-          CheckoutAdmission.requireOpen(checkoutEnabled || held.opened());
-          if (!held.opened()) requireOnlyPaymentPage(held, all, separateStay);
+          CheckoutAdmission.requireOpen(checkoutEnabled || held.order().paymentOpened());
+          if (!held.order().paymentOpened()) requireOnlyPaymentPage(held, all, separateStay);
           jdbc.update(
               "update commerce_partner_order set opened_at=coalesce(opened_at,now()) where id=?",
               id);
@@ -216,8 +220,9 @@ public class PartnerBookings {
     return tx.execute(
         ignored -> {
           var held = lock(customer, id);
-          if (held.isQuoted() && held.opened() && !held.isPastExpiryBy(CREATE_WINDOW_SECONDS))
-            queueCreate(held);
+          if (held.isQuoted()
+              && held.order().paymentOpened()
+              && !held.isPastExpiryBy(CREATE_WINDOW_SECONDS)) queueCreate(held);
           return get(customer, id);
         });
   }
@@ -235,7 +240,7 @@ public class PartnerBookings {
             }
             case "QUOTED", "EXPIRED" -> {
               // Without the payment page nothing was paid, so there is nothing to cancel.
-              if (!held.opened()) throw changed();
+              if (!held.order().paymentOpened()) throw changed();
               giveUpBooking(id);
               requestCancel(order, reason);
             }
@@ -252,7 +257,7 @@ public class PartnerBookings {
     tx.executeWithoutResult(
         ignored -> {
           for (var held : lockExpiredQuotes()) {
-            if (!held.opened() || held.isPastExpiryBy(CREATE_WINDOW_SECONDS))
+            if (!held.order().paymentOpened() || held.isPastExpiryBy(CREATE_WINDOW_SECONDS))
               expire(held.order().orderId());
             else if (!held.isPastExpiryBy(RECOVERY_WINDOW_SECONDS)) queueCreate(held);
           }
@@ -284,7 +289,7 @@ public class PartnerBookings {
     jdbc.update("update commerce_partner_command set state='ANSWERED' where order_id=?", id);
   }
 
-  private Order askAgain(UUID customer, UUID id) {
+  private Order askOnceMore(UUID customer, UUID id) {
     if (lock(customer, id).order().status().equals("QUOTE_UNANSWERED")) {
       CheckoutAdmission.requireOpen(checkoutEnabled);
       jdbc.update(
@@ -341,7 +346,7 @@ public class PartnerBookings {
    * owner's own answer, or the refund of the whole amount is certain.
    */
   private static boolean mayStillTakePayment(Held held) {
-    if (!held.opened() || held.booked()) return false;
+    if (!held.order().paymentOpened() || held.booked()) return false;
     var order = held.order();
     return switch (order.paymentStatus()) {
       case "UNPAID" -> false;
@@ -557,7 +562,6 @@ public class PartnerBookings {
         row.getObject("quote_id", UUID.class),
         row.getObject("payment_session_id", UUID.class),
         row.getString("payment_url"),
-        row.getTimestamp("opened_at") != null,
         "CREATED".equals(row.getString("create_result")));
   }
 
@@ -591,7 +595,8 @@ public class PartnerBookings {
         row.getString("cancelled_by"),
         row.getString("cancellation_reason"),
         row.getObject("refund_amount_minor", Long.class),
-        row.getString("refund_failure"));
+        row.getString("refund_failure"),
+        row.getTimestamp("opened_at") != null);
   }
 
   /** Only the owner knows what was paid. Until it says so, an opened payment page is unverified. */
