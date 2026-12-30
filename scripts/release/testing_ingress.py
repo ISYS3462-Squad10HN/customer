@@ -6,6 +6,7 @@ import shutil
 import socket
 import sys
 
+ANSWER_LIMIT = 41 * 60
 COMMAND = re.compile(r"current|apply [0-9a-f]{40}")
 
 
@@ -15,7 +16,7 @@ def main():
         return 1
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as link:
-            link.settimeout(900)
+            link.settimeout(ANSWER_LIMIT)
             link.connect("/run/roomscanner-testing-ingress.sock")
             link.sendall((command + "\n").encode("ascii"))
             if command != "current":

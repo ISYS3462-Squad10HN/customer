@@ -21,6 +21,11 @@ MEMBER = re.compile("(?:api-gateway|commerce-service|discovery-service|event-ser
 REQUIRED = {"testing-manifest.json", "testing-manifest.sig"}
 MAX_ARCHIVE = 1_800_000_000
 MAX_TOTAL = 8_000_000_000
+# Seconds. Replacing all nine services took over 14 minutes on the 2 GB guest, and a rollback
+# replaces them again. Every limit outside these two must be longer; a test checks the order.
+APPLY_LIMIT = 25 * 60
+ROLLBACK_LIMIT = 12 * 60
+SEND_LIMIT = 42 * 60
 
 
 def safe_name(name):
@@ -40,7 +45,7 @@ def send(revision, bundle):
             for p in files:
                 output.add(p, arcname=p.name, recursive=False)
         link.stdin.close()
-        if link.wait(timeout=900) != 0:
+        if link.wait(timeout=SEND_LIMIT) != 0:
             raise RuntimeError("testing apply not verified")
 
 
@@ -83,8 +88,22 @@ def receive(revision, source, inbox, deploy):
 
 
 def local_apply(*args):
-    return subprocess.run([APPLY, *args], check=True, timeout=840,
-                          text=True, capture_output=True).stdout
+    command = [APPLY, *args]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        try:
+            output, _ = process.communicate(timeout=APPLY_LIMIT)
+        except subprocess.TimeoutExpired:
+            # A kill would leave the services half replaced. SIGTERM makes the deployer roll back.
+            print("testing apply passed its time limit; asking it to roll back", file=sys.stderr, flush=True)
+            process.terminate()
+            try:
+                output, _ = process.communicate(timeout=ROLLBACK_LIMIT)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
+    return output
 
 
 def serve(source):

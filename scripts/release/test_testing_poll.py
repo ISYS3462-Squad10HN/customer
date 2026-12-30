@@ -3,6 +3,8 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
@@ -10,6 +12,9 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
+import testing_ingress
+import testing_poll
+import testing_transport
 from testing_poll import (FULL, Pending, Refused, REPOSITORY, REPO_ID, WORKFLOW,
                           image_id, materialize, poll, resolve, select_artifact)
 from testing_transport import receive
@@ -339,6 +344,60 @@ class PollTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "insufficient free space"):
                 receive(C, blob, self.path, self.fail)
         self.assertFalse((self.path / C).exists())
+
+
+class ApplyTimeLimit(unittest.TestCase):
+    """The deployer must get time to roll back. A plain kill leaves Testing half updated."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name)
+
+    def deployer(self, on_stop):
+        script = self.path / "apply"
+        script.write_text(f"""#!{sys.executable}
+import signal, sys, time
+from pathlib import Path
+def stop(*_):
+    {on_stop}
+signal.signal(signal.SIGTERM, stop)
+while True:
+    time.sleep(0.05)
+""")
+        script.chmod(0o755)
+        for name, value in (("APPLY", str(script)), ("APPLY_LIMIT", 1), ("ROLLBACK_LIMIT", 1)):
+            patcher = patch.object(testing_transport, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_late_update_rolls_back_before_it_ends(self):
+        marker = self.path / "rolled-back"
+        self.deployer(f"Path({str(marker)!r}).touch(); sys.exit(1)")
+        with self.assertRaises(subprocess.CalledProcessError):
+            testing_transport.local_apply("--source-sha", C)
+        self.assertTrue(marker.exists())
+
+    def test_update_that_completes_during_the_stop_is_accepted(self):
+        self.deployer("print('done'); sys.exit(0)")
+        self.assertEqual(testing_transport.local_apply("--source-sha", C), "done\n")
+
+    def test_deployer_that_ignores_the_stop_is_killed(self):
+        self.deployer("pass")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            testing_transport.local_apply("--source-sha", C)
+
+    def test_each_outer_limit_outlasts_the_one_inside_it(self):
+        units = Path(__file__).parents[2] / "infra/testing-cd"
+
+        def minutes(name, key):
+            return 60 * int(re.search(rf"^{key}=(\d+)min$", (units / name).read_text(), re.M)[1])
+
+        limits = [testing_transport.APPLY_LIMIT + testing_transport.ROLLBACK_LIMIT,
+                  minutes("roomscanner-testing-ingress@.service", "RuntimeMaxSec"),
+                  testing_ingress.ANSWER_LIMIT, testing_transport.SEND_LIMIT, testing_poll.TRANSPORT_LIMIT,
+                  minutes("roomscanner-testing-poll.service", "TimeoutStartSec")]
+        self.assertEqual(limits, sorted(set(limits)))
 
 
 if __name__ == "__main__":
