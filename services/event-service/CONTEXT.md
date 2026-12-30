@@ -39,7 +39,7 @@ Run `CustomerEventControllerTest` for CP-EVENT-S01 and M01. Standard and expired
 - No answer, or an answer that is invalid or for another customer, is an entitlement outage. Event then returns 503 and never grants or denies Premium on a guess.
 - Both services start without the broker. If Kafka refuses a login or a permission, the listener stops until a restart.
 
-Turn it on in this order: run `infra/data/kafka.sh`, set `COMMERCE_ENTITLEMENTS_ENABLED=true` on Commerce, then `ROOMSCANNER_EVENT_ENTITLEMENTS_ENABLED=true` on Event. Turn it off in the opposite order. Production does not pass these settings to the containers yet.
+Turn it on in this order: run `infra/data/kafka.sh`, set `COMMERCE_ENTITLEMENTS_ENABLED=true` on Commerce, then `ROOMSCANNER_EVENT_ENTITLEMENTS_ENABLED=true` on Event. Turn it off in the opposite order. With the switch off, Event still starts and serves everything that needs no Premium. Requests that need it get 503, never a guess. Production does not pass these settings to the containers yet.
 
 `EntitlementKafkaBrokerTest` in both services checks the exchange and permissions on a real broker. It runs only with `RUN_ENTITLEMENT_KAFKA=true`, `KAFKA_BOOTSTRAP`, `KAFKA_CA`, `COMMERCE_PASSWORD` and `EVENT_PASSWORD`.
 
