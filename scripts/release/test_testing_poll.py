@@ -1,13 +1,17 @@
+from contextlib import suppress
 from copy import deepcopy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -362,7 +366,7 @@ from pathlib import Path
 def stop(*_):
     {on_stop}
 signal.signal(signal.SIGTERM, stop)
-while True:
+for _ in range(100):  # ends by itself, so a lost limit fails the test instead of hanging it
     time.sleep(0.05)
 """)
         script.chmod(0o755)
@@ -387,13 +391,53 @@ while True:
         with self.assertRaises(subprocess.TimeoutExpired):
             testing_transport.local_apply("--source-sha", C)
 
+    def upload(self, seconds):
+        """Serve one signed upload that takes this long to arrive."""
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w", format=tarfile.USTAR_FORMAT) as out:
+            for name in ("testing-manifest.json", "testing-manifest.sig"):
+                member = tarfile.TarInfo(name)
+                member.size = 2
+                out.addfile(member, io.BytesIO(b"{}"))
+        inbox = self.path / "inbox"
+        inbox.mkdir()
+        reading, writing = os.pipe()
+
+        def sender():
+            with suppress(BrokenPipeError), open(writing, "wb") as link:
+                link.write(f"apply {C}\n".encode())
+                link.flush()
+                time.sleep(seconds)
+                link.write(blob.getvalue())
+
+        thread = threading.Thread(target=sender)
+        thread.start()
+        self.addCleanup(thread.join)
+        with (open(reading, "rb") as source, patch.object(testing_transport, "INBOX", inbox),
+              patch.object(testing_transport, "UPLOAD_LIMIT", 1)):
+            testing_transport.serve(source)
+
+    def test_slow_upload_leaves_the_rollback_its_full_time(self):
+        marker = self.path / "rolled-back"
+        # Upload, update and rollback together pass every single limit, but none passes its own.
+        self.deployer(f"time.sleep(0.6); Path({str(marker)!r}).touch(); sys.exit(1)")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.upload(seconds=0.6)
+        self.assertTrue(marker.exists())
+
+    def test_upload_that_takes_too_long_never_reaches_the_deployer(self):
+        with patch.object(testing_transport, "local_apply", side_effect=self.fail), self.assertRaises(TimeoutError):
+            self.upload(seconds=1.5)
+        self.assertEqual(list((self.path / "inbox").iterdir()), [])
+
     def test_each_outer_limit_outlasts_the_one_inside_it(self):
         units = Path(__file__).parents[2] / "infra/testing-cd"
 
         def minutes(name, key):
             return 60 * int(re.search(rf"^{key}=(\d+)min$", (units / name).read_text(), re.M)[1])
 
-        limits = [testing_transport.APPLY_LIMIT + testing_transport.ROLLBACK_LIMIT,
+        # The guest's service starts before the upload, so its limit has to cover all three.
+        limits = [testing_transport.UPLOAD_LIMIT + testing_transport.APPLY_LIMIT + testing_transport.ROLLBACK_LIMIT,
                   minutes("roomscanner-testing-ingress@.service", "RuntimeMaxSec"),
                   testing_ingress.ANSWER_LIMIT, testing_transport.SEND_LIMIT, testing_poll.TRANSPORT_LIMIT,
                   minutes("roomscanner-testing-poll.service", "TimeoutStartSec")]

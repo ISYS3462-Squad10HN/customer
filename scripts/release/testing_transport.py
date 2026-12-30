@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -22,10 +23,12 @@ REQUIRED = {"testing-manifest.json", "testing-manifest.sig"}
 MAX_ARCHIVE = 1_800_000_000
 MAX_TOTAL = 8_000_000_000
 # Seconds. Replacing all nine services took over 14 minutes on the 2 GB guest, and a rollback
-# replaces them again. Every limit outside these two must be longer; a test checks the order.
+# replaces them again. The guest's service also spends time on the upload before either starts.
+# Every limit outside these three must be longer than their sum; a test checks the order.
+UPLOAD_LIMIT = 15 * 60
 APPLY_LIMIT = 25 * 60
 ROLLBACK_LIMIT = 12 * 60
-SEND_LIMIT = 42 * 60
+SEND_LIMIT = 57 * 60
 
 
 def safe_name(name):
@@ -106,6 +109,10 @@ def local_apply(*args):
     return output
 
 
+def upload_expired(_signal, _frame):
+    raise TimeoutError("testing upload passed its time limit")
+
+
 def serve(source):
     command = source.readline(100).decode("ascii").rstrip("\n")
     if command == "current":
@@ -116,12 +123,23 @@ def serve(source):
     mode, _, revision = command.partition(" ")
     if mode != "apply":
         raise ValueError("unrecognised request")
+    def deploy(*args):
+        signal.setitimer(signal.ITIMER_REAL, 0)  # the update has its own limits
+        return local_apply(*args)
+
     # Serialize intake with retention, including the rename-to-apply interval.
     fd = os.open(INBOX, os.O_DIRECTORY | os.O_NOFOLLOW)
+    previous = signal.signal(signal.SIGALRM, upload_expired)
+    signal.setitimer(signal.ITIMER_REAL, UPLOAD_LIMIT)  # includes the wait for the lock
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        receive(revision, source, INBOX, local_apply)
+        receive(revision, source, INBOX, deploy)
+    except TimeoutError as expired:
+        print(expired, file=sys.stderr, flush=True)
+        raise
     finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
         os.close(fd)
     return "applied"
 

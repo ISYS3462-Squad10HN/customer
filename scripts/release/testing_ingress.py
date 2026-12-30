@@ -6,7 +6,7 @@ import shutil
 import socket
 import sys
 
-ANSWER_LIMIT = 41 * 60
+ANSWER_LIMIT = 56 * 60
 COMMAND = re.compile(r"current|apply [0-9a-f]{40}")
 
 

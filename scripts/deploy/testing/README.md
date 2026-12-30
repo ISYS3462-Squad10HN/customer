@@ -66,12 +66,12 @@ The guest checks target identity, visibility, exact base revision, bundle signat
 
 ## Time limits
 
-An update that replaces all nine services takes about 15 minutes on the 2 GB guest. The handoff allows 25 minutes, then asks `apply.py` to roll back and allows 12 more. Each step outside it waits longer. After a change to these limits, install the matching files together, with both timers stopped and no update running:
+An update that replaces all nine services takes about 15 minutes on the 2 GB guest. The handoff allows 15 minutes for the upload, which changes nothing on VM6 if it is late. It then allows 25 minutes for the update. After that it asks `apply.py` to roll back and allows 12 more. A rollback that has already started ignores that request and finishes. Each step outside waits longer than these three together. After a change to these limits, install the matching files together, with both timers stopped and no update running:
 
-- On VM6: `testing_transport.py`, `testing_ingress.py` and `roomscanner-testing-ingress@.service`.
+- On VM6: `apply.py`, `testing_transport.py`, `testing_ingress.py` and `roomscanner-testing-ingress@.service`.
 - On the controller: `testing_transport.py`, `testing_poll.py` and `roomscanner-testing-poll.service`.
 
-Run `systemctl daemon-reload` on both. If an update passes the limit, the journal of the ingress service on VM6 says so.
+Run `systemctl daemon-reload` on both. If an upload or an update passes its limit, the journal of the ingress service on VM6 says so.
 
 ## Replay a failed update
 

@@ -31,7 +31,7 @@ FULL = (1 << len(UNITS)) - 1
 MAX_BYTES = 1_800_000_000
 MAX_HISTORY = 30
 ADAPTER = "/usr/local/libexec/roomscanner-testing-transport"
-TRANSPORT_LIMIT = 45 * 60  # includes the upload
+TRANSPORT_LIMIT = 60 * 60  # includes the upload
 
 
 class Refused(RuntimeError):
