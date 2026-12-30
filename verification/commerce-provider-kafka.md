@@ -62,7 +62,7 @@ To roll back, follow the same steps with `false`. Work that finished on either t
 
 `infra/data/provider-portal.sh` creates one broker login, `provider-portal`, and every topic the two portals share, with the dead-letter topics PP writes. PP can read what CP sends, write its answers and use consumer groups whose names start with `pp-`. It cannot see CP's internal topics.
 
-1. Run `kafka.sh` first. On Testing, stop the fixture provider, because it answers the same requests.
+1. Run `kafka.sh` first. Then stop everything that sends or answers these requests: PP's Booking and Property services, the fixture provider on Testing, and new searches and bookings. Keep them stopped until step 2 has finished.
 2. Put a new password of at least 16 letters, digits, `-` or `_` in `PROVIDER_PORTAL_KAFKA_PASSWORD` in your shell. Then run the script. It ends with `The Provider Portal login is ready.`
 
    ```text
@@ -97,7 +97,16 @@ docker network connect --alias kafka cp-pp-kafka <Kafka container>
 
 Connect it again after the Kafka container is recreated. Opening Kafka to another machine is a separate change.
 
-PP starts with new messages, not with the ones from before it joined.
+PP starts with new messages, not with the ones from before it joined. The script gives access last. Before that, it saves a starting position at the newest message for every partition that `pp-booking` and `pp-property` read, and checks each one. If one is missing or requests still arrive, it stops and PP has no access.
+
+It never moves a group that already exists without a decision. If such a group has requests waiting or lacks a position, the script lists them and stops. Check which requests they are, then run it again with one more `-e`:
+
+| Setting | Meaning |
+| --- | --- |
+| `PROVIDER_PORTAL_BACKLOG=skip` | PP never sees the requests that wait. Use it for old fixture bookings. |
+| `PROVIDER_PORTAL_BACKLOG=keep` | PP answers them. Positions that are missing start at the newest message. |
+
+A group that is in use must be stopped first. Only a login that already works, with every position saved, can run the script again while PP is connected, for example for a new password.
 
 To remove access, run the same command with `remove` at the end. It also stops a client that is connected. Access is gone only when it ends with `The Provider Portal login is removed.` If Kafka cannot be reached or refuses the admin login, the script fails and says that access may remain. Run the script again to change the password. An open connection survives a password change, so restart Kafka too if the old password leaked.
 
