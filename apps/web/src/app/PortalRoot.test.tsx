@@ -1093,3 +1093,57 @@ test.each([false, true])(
     );
   },
 );
+
+const expired = {
+  ...member,
+  status: 'EXPIRED',
+  validUntil: '2020-02-01T00:00:00Z',
+};
+test.each([
+  ['a Standard member', () => Response.json(standard), 'Standard'],
+  ['an active Premium member', () => Response.json(member), 'Premium'],
+  ['an expired Premium member', () => Response.json(expired), 'Standard'],
+  [
+    'a failed membership check',
+    () => new Response(null, { status: 503 }),
+    'Not available right now',
+  ],
+  [
+    'a membership check without an answer',
+    () => new Promise<Response>(() => {}),
+    'Checking…',
+  ],
+])(
+  'CP-PROFILE-S01, U01: %s can read and edit the profile',
+  async (_name, membership, label) => {
+    let stored = {
+      email: 'synthetic@example.test',
+      phone: { dialCode: '+1', number: '4165550123' },
+      countryOfResidence: 'CA',
+      birthday: '1999-04-02',
+      passportNumber: null,
+      authMethod: 'LOCAL',
+    };
+    send.mockImplementation(async (input, init) => {
+      if (String(input) === '/api/memberships/me') return membership();
+      if (init?.method === 'PATCH')
+        stored = { ...stored, ...JSON.parse(init.body as string) };
+      return Response.json(stored);
+    });
+    history.replaceState(null, '', '/account/profile');
+    portalSession.signIn(customer('a'));
+    await act(async () => root.render(<PortalRoot />));
+    const passport = () =>
+      host
+        .querySelector('form')!
+        .elements.namedItem('passportNumber') as HTMLInputElement;
+    expect(host.querySelector('.profile__account')?.textContent).toContain(
+      'Membership' + label,
+    );
+    passport().value = 'B1234567';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.textContent).toContain('Your changes are saved.');
+    expect(stored.passportNumber).toBe('B1234567');
+    expect(passport().value).toBe('B1234567');
+  },
+);
