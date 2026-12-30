@@ -12,6 +12,7 @@ StateDirectoryMode=0700
 LoadCredential=github-read-token:/etc/roomscanner-production-controller/github-read-token
 LoadCredential=production-signing-key:/etc/roomscanner-production-controller/production-signing-key
 LoadCredential=alert-url:/etc/roomscanner-production-controller/alert-url
+LoadCredential=portal-account:/etc/roomscanner-production-controller/portal-account
 # Only for a rehearsal: limits the check to one service. See README.md.
 EnvironmentFile=-/etc/roomscanner-production-controller/rehearsal
 ExecStart=/usr/bin/python3 -B /usr/local/lib/roomscanner-production-cd/production_poll.py --state-dir /var/lib/roomscanner-production-poll --ssh-config /etc/roomscanner-production-controller/ssh_config $ONLY

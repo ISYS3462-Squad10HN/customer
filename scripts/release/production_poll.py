@@ -1,6 +1,6 @@
 """Production pull controller: deploy the newest published release of each service.
 
-Install this reviewed copy next to testing_poll.py. Never run a release's checkout.
+Install this reviewed copy next to testing_poll.py and customer_check.py. Never run a release's checkout.
 """
 import argparse
 from collections.abc import Callable
@@ -21,6 +21,7 @@ from typing import BinaryIO, NamedTuple
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
+import customer_check
 from testing_poll import (DIGEST, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
                           insist, locked, sign_manifest)
 
@@ -56,6 +57,10 @@ class ApplyFailed(Refused):
     """A server did not confirm a deployment, so its state is unknown until it reports again."""
 
 
+class Stopped(Refused):
+    """Customers cannot sign in, so nothing else may be deployed."""
+
+
 class Part(NamedTuple):
     size: int
     open: Callable[[], BinaryIO]
@@ -75,11 +80,13 @@ class ReleaseGithub(Github):
         return self.many("/actions/artifacts", {"name": name}, "artifacts")
 
 
-def poll(api, servers, state, key, sign, only=None):
+def poll(api, servers, state, key, sign, check_customers, only=None):
     """Return a line per service that needed attention, and whether all is well."""
     current, stopped = server_reports(servers)
+    if stop_file(state).exists():
+        stopped.append(f"stopped: {stop_file(state).read_text()}")
     if stopped:
-        return [*stopped, "no release is deployed until every server reports that it is not stopped"], False
+        return [*stopped, "no release is deployed until every server reports and every stop is cleared"], False
     messages = [f"rehearsal: only {only} is checked"] if only else []
     releases = published_releases(api)
     uneven = uneven_services(current)
@@ -95,10 +102,13 @@ def poll(api, servers, state, key, sign, only=None):
             if roles:
                 check_compatibility(releases[component], version, [current[role][component] for role in roles])
                 raise_recent_refusal(refusal, version)
-                deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
+                deploy(api, servers, (component, version, roles), state, current, partial(sign, key),
+                       check_customers)
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
         except Pending as error:
             messages.append(f"waiting: {component} {version}: {error}")
+        except Stopped as error:
+            return [*messages, str(error)], False
         except ApplyFailed as error:
             reason = f"{error}. It is tried again every {RETRY_SECONDS // 60} minutes"
             messages.append(f"refused: {component} {version}: {reason}")
@@ -187,17 +197,44 @@ def outdated(component, version, current):
     return behind
 
 
-def deploy(api, servers, target, state, current, sign):
+def stop_file(state):
+    return state / "stopped"
+
+
+def apply_checked(servers, role, parts, stop, name, check_customers):
+    """Deploy to one server, then check as a customer, also after a rollback.
+
+    The stop is written first, so that it also holds if this controller dies before the check has passed.
+    """
+    reason = f"{name} on {role} was deployed or rolled back, and customers were not seen signing in after it"
+    stop.write_text(reason)
+    try:
+        servers.apply(role, parts)
+    finally:
+        try:
+            check_customers()
+        except Refused as error:
+            stop.write_text(f"{reason}: {error}")
+            raise Stopped(f"stopped: {reason}: {error}") from error
+        stop.unlink()
+
+
+def deploy(api, servers, target, state, current, sign, check_customers):
     component, version, roles = target
     run = release_run(api, f"{component}/{version}")
     for role in roles:
         deployed = current[role][component]["commit"]
         insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
                f"its commit does not include the one deployed on {role}")
+    artifact = candidate(api, run)
+    try:
+        check_customers()
+    except Refused as error:
+        raise Stopped(f"nothing is deployed while customers cannot sign in: {error}") from error
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
         path = temp / "candidate.zip"
-        api.download(candidate(api, run), path)
+        api.download(artifact, path)
         with ZipFile(path) as archive:
             record = candidate_record(archive, run, (component, version))
             image = image_parts(archive, record["digest"])
@@ -210,8 +247,8 @@ def deploy(api, servers, target, state, current, sign):
                     sign(request, signature)
                     parts = [*map(file_part, (request, signature)), *image]
                     started = True
-                    servers.apply(role, parts)
-            except ApplyFailed:
+                    apply_checked(servers, role, parts, stop_file(state), f"{component} {version}", check_customers)
+            except (ApplyFailed, Stopped):
                 raise
             except Exception as error:
                 if not started:
@@ -381,7 +418,8 @@ def main():
                 shutil.rmtree(left_over)
             try:
                 messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
-                                         credentials / "production-signing-key", sign_manifest, args.only)
+                                         credentials / "production-signing-key", sign_manifest,
+                                         partial(customer_check.check, credentials / "portal-account"), args.only)
             except (Refused, OSError, ValueError, KeyError, TypeError) as error:
                 messages, healthy = [f"could not read releases from GitHub: {type(error).__name__}"], False
             print("\n".join(messages) or "every service runs its newest release")

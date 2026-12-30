@@ -13,7 +13,7 @@ The reviewed hook is [release-smoke](release-smoke). Automatic Production delive
 - **Health, without an account.** For ten seconds the exact approved image must run without a restart, and the service must report `UP` for everything it has a health check for, such as its database and Redis. For web, the start page must be the RoomScanner portal, and an unknown path must get the answer that only the RoomScanner gateway gives. This part is supplementary and never enough on its own.
 - **Signed in.** A test account signs in, reads its own profile and signs out. Identity, the gateway and web are checked through the new container itself, so for web that is the whole customer route. For every other service, the hook uses the address in the account file. That shows that customers can still sign in, but not that the new service answers signed-in requests.
 
-The hook ends its session and changes nothing else. It does not prove that a customer can search or book.
+The hook ends its session and changes nothing else. It does not prove that a customer can search or book. The separate [customer-facing check](../../infra/production-cd/README.md#the-customer-facing-check) signs in through the public address. It runs on the delivery controller.
 
 Install the test account as `release-smoke-account.json` next to the hook, with mode 0600 and the same owner. The hook refuses a link, another owner, or a file that others can read. Never commit this file or copy its content into an approval, a log or an issue.
 

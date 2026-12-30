@@ -68,6 +68,7 @@ jobs:
       - name: Verify VM release gates
         run: |
           python3 -B scripts/release/test_production_poll.py
+          python3 -B scripts/release/test_customer_check.py
           python3 -B scripts/release/test_production_approval.py
           python3 -B scripts/deploy/production/test_apply.py
           python3 -B scripts/deploy/production/test_docker.py

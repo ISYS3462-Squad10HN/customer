@@ -22,6 +22,13 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
 7. The new version must be healthy, registered with the other services (the web app must reach the gateway), running from the attested digest and passing the smoke test. If not, the server starts the previous digest again, checks it the same way and remembers the failed version.
 8. If that rollback cannot be verified, the server stops. The controller then deploys nothing to any server until a person clears it.
 
+### The customer-facing check
+
+The controller also runs [`customer_check.py`](../../scripts/release/customer_check.py). A test account signs in through the portal's public HTTPS address, reads its own profile and signs out. This covers the route that the servers' own check does not: Cloudflare, nginx, web, the gateway and Identity together. It tries four times, 30 seconds apart, because a replaced service can take a moment until the gateway finds it.
+
+- **Before a deployment:** if it fails, nothing is deployed, and the next check tries again.
+- **After each server, also after a rollback:** if it fails, all releases stop until [a person clears the stop](#look-into-a-failure). The controller does not roll back by itself, because the cause can be outside the new version.
+
 The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and must not write data. Until sign-in works on Production, ADR-004 proposes a check without an account. After that, it has to use the service through its real route, signed in. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
 
 A release that needs a changed setting, Compose file or login on the server is never rolling-compatible, because only the image is replaced. [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) is an example: its images and settings have to change together, in a reviewed order, with a rollback for both. Do not give such a release the compatibility line, and do not approve it.
@@ -45,6 +52,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | A service succeeds on its first server and fails on the second | The second server rolls back. No other service deploys until both run the same version again, which a newer release of that service achieves. |
 | The new version is healthy but fails the smoke test | Rolled back, like an unhealthy version. |
 | The smoke script is missing or is not the reviewed one | Refused. |
+| Customers cannot sign in before a deployment | Nothing is deployed. The next check tries again. |
+| Customers cannot sign in after a deployment or a rollback, or the controller stops before it has checked this | All releases stop until a person clears it. |
 | An alert cannot be sent | The check fails, and the next check sends it again. |
 | A release arrives during a deployment | The next check deploys it. |
 | Two checks overlap | The second one waits for the next tick. Each server also refuses a second request while one is running. |
@@ -87,11 +96,19 @@ GitHub, before the approval workflow is switched on, because GitHub creates a mi
 
 Controller, with its own keys. Never reuse a Testing key.
 
-1. Copy `production_poll.py` and `testing_poll.py` from reviewed `main` to `/usr/local/lib/roomscanner-production-cd/`, owned by root.
+1. Copy `production_poll.py`, `customer_check.py` and `testing_poll.py` from reviewed `main` to `/usr/local/lib/roomscanner-production-cd/`, owned by root.
 2. Create the system user `roomscanner-production-poll`, without a login shell, Docker or sudo.
-3. In `/etc/roomscanner-production-controller/` (mode 0750, group `roomscanner-production-poll`), put `github-read-token` (a GitHub App token with Contents and Actions read, refreshed by its own timer), `production-signing-key`, `alert-url` (a Discord webhook that the operator reads), and `ssh_config` with its `known_hosts` and transport key. Keep the token, signing key and webhook address owned by root with mode 0600, because systemd passes them on. The poll user needs to read `ssh_config` and `known_hosts`, and must own the transport key with mode 0600.
+3. In `/etc/roomscanner-production-controller/` (mode 0750, group `roomscanner-production-poll`), put `github-read-token` (a GitHub App token with Contents and Actions read, refreshed by its own timer), `production-signing-key`, `alert-url` (a Discord webhook that the operator reads), `portal-account` (see below), and `ssh_config` with its `known_hosts` and transport key. Keep the token, signing key, webhook address and portal account owned by root with mode 0600, because systemd passes them on. The poll user needs to read `ssh_config` and `known_hosts`, and must own the transport key with mode 0600.
 4. In `ssh_config`, define `roomscanner-production-backend-a`, `-backend-b`, `-infra` and `-web`. Pin each host key, and set `BatchMode yes`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`, `ConnectTimeout 10`, `ServerAliveInterval 15` and `ClearAllForwardings yes`.
 5. Install both units. Leave the timer disabled until [a rollback is verified](#before-the-timer-is-enabled).
+
+`portal-account` holds the test account of the customer-facing check. Use an account of its own, not one of the servers' accounts, and follow [the same rules for it](../../scripts/release/PRODUCTION-BOOTSTRAP.md):
+
+```json
+{"url": "https://PORTAL_ADDRESS", "email": "TEST_ACCOUNT_EMAIL", "password": "TEST_ACCOUNT_PASSWORD", "customerId": "TEST_ACCOUNT_CUSTOMER_ID"}
+```
+
+While the portal is behind Cloudflare Access, add `accessClientId` and `accessClientSecret` of a service token that only this check uses.
 
 Each server:
 
@@ -141,5 +158,7 @@ The operator gets one message when something needs attention, one when the probl
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 
 **To stop a server at once**, write the reason to `/var/lib/roomscanner-production/halted` on it. It then refuses every release, also one that is already approved or still uploading. Only a replacement that has already started finishes or rolls back. Delete the file to continue. If the file already exists, add your reason and follow the next paragraph instead.
+
+**To clear a stop of the customer-facing check**, read `/var/lib/roomscanner-production-poll/stopped` on the controller. It names the service, version and server. Sign in to the portal yourself, and repair the cause or roll back by hand. Then delete only that file.
 
 **To clear a stop** after a failed rollback, read `/var/lib/roomscanner-production/halted` on that server and repair the cause. Then delete only that file. The next check starts the previous version again and verifies it. If that fails, the server stops again. If you deployed another build with `deploy.sh` meanwhile, the next check keeps it.

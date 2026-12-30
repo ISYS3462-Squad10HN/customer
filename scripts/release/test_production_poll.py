@@ -127,11 +127,18 @@ class ProductionPoll(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
+        self.checks, self.failing_checks = 0, set()
+
+    def check(self):
+        """The customer-facing check. It fails at the numbers in failing_checks."""
+        self.checks += 1
+        if self.checks in self.failing_checks:
+            raise Refused("sign-in answered 502")
 
     def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
-        result = poll(api, servers, self.state, Path("key"), sign, **options)
+        result = poll(api, servers, self.state, Path("key"), sign, self.check, **options)
         self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
         return result
 
@@ -206,7 +213,7 @@ class ProductionPoll(unittest.TestCase):
                 raise OSError("private signer error")
             signature.write_bytes(b"signed")
 
-        messages, healthy = poll(api, servers, self.state, Path("key"), sign)
+        messages, healthy = poll(api, servers, self.state, Path("key"), sign, self.check)
         self.assertFalse(healthy)
         self.assertNotIn("private signer error", str(messages))
         self.assertEqual([("backend-a", "identity-service", "v0.0.3")], servers.applied)
@@ -466,6 +473,74 @@ class ProductionPoll(unittest.TestCase):
         self.assertEqual(["service-registry", "event-service", "api-gateway", "web"],
                          [component for _, component, _ in servers.applied])
 
+    # The customer-facing check
+
+    def test_customers_are_checked_before_a_deployment_and_after_each_server(self):
+        servers = Servers()
+        self.assertTrue(self.tick(API("identity-service/v0.0.3"), servers)[1])
+        self.assertEqual((3, 2), (self.checks, len(servers.applied)))
+        self.assertFalse((self.state / "stopped").exists())
+
+    def test_customers_are_not_checked_when_there_is_nothing_to_deploy(self):
+        waiting = API("web/v0.0.3")
+        waiting.verified = False
+        for api in (API("web/v0.0.2"), waiting):
+            self.tick(api, Servers())
+        self.assertEqual(0, self.checks)
+
+    def test_nothing_is_downloaded_or_deployed_when_customers_cannot_sign_in_before(self):
+        api, servers = API("commerce-service/v0.0.3", "web/v0.0.3"), Servers()
+        self.failing_checks = {1}
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("sign-in answered 502", messages[-1])
+        self.assertEqual(([], [], 1), (servers.applied, api.downloads, self.checks))
+        self.assertTrue(self.tick(api, servers)[1], "nothing changed, so it goes on by itself")
+
+    def test_failed_check_after_a_deployment_stops_all_releases_until_a_person_clears_it(self):
+        api, servers = API("identity-service/v0.0.3", "web/v0.0.3"), Servers()
+        self.failing_checks = {2}
+        for _ in range(2):
+            messages, healthy = self.tick(api, servers)
+            self.assertFalse(healthy)
+            self.assertIn("identity-service v0.0.3 on backend-a", " ".join(messages))
+            self.assertIn("sign-in answered 502", " ".join(messages))
+        self.assertEqual([("backend-a", "identity-service", "v0.0.3")], servers.applied)
+        (self.state / "stopped").unlink()
+        self.tick(api, servers)
+        self.tick(api, servers)
+        self.assertEqual([("backend-b", "identity-service", "v0.0.3"), ("web", "web", "v0.0.3")], servers.applied[1:])
+
+    def test_customers_are_checked_after_a_rollback(self):
+        for failing, applied in ((set(), 2), ({2}, 1)):
+            with self.subTest(failing):
+                self.setUp()
+                servers = Servers()
+                servers.rejecting, self.failing_checks = {"backend-a"}, failing
+                messages, healthy = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers)
+                self.assertFalse(healthy)
+                self.assertEqual(applied, len(servers.applied), messages)
+                self.assertEqual(bool(failing), (self.state / "stopped").exists())
+
+    def test_controller_that_dies_before_the_check_leaves_releases_stopped(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        original = servers.apply
+
+        def killed(role, parts):
+            original(role, parts)
+            self.assertIn("web v0.0.3 on web", (self.state / "stopped").read_text())
+        servers.apply = killed
+        self.assertTrue(self.tick(api, servers)[1])
+
+    def test_a_stop_is_reported_together_with_a_stopped_server(self):
+        servers = Servers()
+        servers.state["web"]["halted"] = "rollback was not verified"
+        (self.state / "stopped").write_text("customers could not sign in")
+        messages, healthy = self.tick(API("web/v0.0.3"), servers)
+        self.assertFalse(healthy)
+        self.assertIn("rollback was not verified", " ".join(messages))
+        self.assertIn("customers could not sign in", " ".join(messages))
+
 
 class Alerts(unittest.TestCase):
     URL = "https://chat.example/secret"
@@ -527,7 +602,7 @@ class Alerts(unittest.TestCase):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
         api = API("commerce-service/v0.0.3")
-        first, second = (poll(api, servers, self.state, Path("key"), sign)[0] for _ in range(2))
+        first, second = (poll(api, servers, self.state, Path("key"), sign, lambda: None)[0] for _ in range(2))
         self.assertEqual(first, second)
 
 
