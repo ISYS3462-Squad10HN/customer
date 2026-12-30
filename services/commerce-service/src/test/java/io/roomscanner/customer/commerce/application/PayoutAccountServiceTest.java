@@ -57,6 +57,8 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
 
     var first = accounts.setUp(provider, "AU", EMAIL);
     accounts.setUp(provider, "AU", "changed@example.com");
+    // The country is fixed once the account exists, even when the provider also owns hotels abroad.
+    accounts.setUp(provider, "JP", EMAIL);
 
     assertThat(first).isEqualTo(new PayoutAccountService.Setup(State.ACTION_REQUIRED, link));
     assertThat(accounts.state(provider)).isEqualTo(State.ACTION_REQUIRED);
