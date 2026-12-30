@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventFavouriteStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcSuggestionPlanner;
+import io.roomscanner.customer.event.application.EventAdministration.MarketDirectory;
 import io.roomscanner.customer.event.application.EventAdministration.ScheduleChange;
 import io.roomscanner.customer.event.application.EventCatalogue;
 import io.roomscanner.customer.event.application.EventFavouriteService;
@@ -24,10 +25,14 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.stubbing.Answer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
@@ -87,6 +92,28 @@ class CustomerEventControllerTest {
                     : Optional.empty(),
             service);
     mvc = MockMvcBuilders.standaloneSetup(new CustomerEventController(catalogue, service)).build();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "roomscanner.event.entitlements.enabled=false"})
+  void withoutTheCommerceLinkTheServiceStartsAndProtectedRequestsAreUnavailable(String link) {
+    new ApplicationContextRunner()
+        .withUserConfiguration(CustomerEventConfiguration.class)
+        .withBean(DataSource.class, () -> db)
+        .withBean(MarketDirectory.class, () -> (city, country, code) -> Optional.of(seoul))
+        .withPropertyValues("roomscanner.event.customer-http.enabled=true", link)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              var catalogue = context.getBean(EventCatalogue.class);
+              var favourites = context.getBean(EventFavouriteService.class);
+              var app =
+                  MockMvcBuilders.standaloneSetup(
+                          new CustomerEventController(catalogue, favourites))
+                      .build();
+              app.perform(user(get("/events/favorites")))
+                  .andExpect(status().isServiceUnavailable());
+            });
   }
 
   @AfterEach
