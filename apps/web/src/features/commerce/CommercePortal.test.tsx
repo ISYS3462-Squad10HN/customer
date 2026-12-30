@@ -231,6 +231,53 @@ test('Trips only shows the matching booking payment and refund', async () => {
   expect(host.textContent).not.toContain('Amount refunded');
 });
 
+test('Payment details separate the hold, the hotel transfer and the bank payout', async () => {
+  const base = request.getMockImplementation()!;
+  let payment: Record<string, string> = {};
+  request.mockImplementation(async (url, init) => {
+    const current = {
+      ...booking,
+      paymentStatus:
+        payment.status === 'AUTHORIZED' ? 'PROCESSING' : payment.status,
+    };
+    if (url === '/api/bookings/' + bookingId) return json(current);
+    if (url === '/api/payments/' + paymentId)
+      return json({
+        ...current,
+        purpose: 'BOOKING',
+        refundedAmountMinor: 0,
+        ...payment,
+      });
+    return base(url, init);
+  });
+  const details = async (next: Record<string, string>) => {
+    payment = next;
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(order);
+    await click('View payment details');
+    return host.querySelector('[aria-label="Payment details"]')!.textContent;
+  };
+  const authorizedAt = '2026-12-14T03:00:00Z';
+  const releasedAt = '2026-12-14T03:05:00Z';
+  const paidOutAt = '2026-12-20T03:00:00Z';
+
+  const held = await details({ status: 'AUTHORIZED', authorizedAt });
+  expect(held).toContain('Held on');
+  expect(held).not.toContain('Captured on');
+
+  const captured = await details({ status: 'CAPTURED', authorizedAt });
+  expect(captured).toContain('Held on');
+  expect(captured).not.toContain('Bank payout');
+
+  const released = await details({ status: 'RELEASED', releasedAt });
+  expect(released).toContain('Bank payout (test mode)Not paid yet');
+
+  const paidOut = await details({ status: 'PAID_OUT', releasedAt, paidOutAt });
+  expect(paidOut).toContain(new Date(paidOutAt).toLocaleString());
+  expect(paidOut).not.toContain('Not paid yet');
+});
+
 test('Hanoi checkout recovers a lost reply and shows owner refund separately from the booking', async () => {
   let current = { ...partnerFixture };
   const actions: string[] = [];
