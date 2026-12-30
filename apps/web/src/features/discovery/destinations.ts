@@ -106,9 +106,11 @@ export function readSharedMarkets(raw: string): Destination[] {
   });
 }
 const configured: string | undefined = import.meta.env.VITE_PMS_MARKETS;
+const registeredShared =
+  configured === undefined ? [] : readSharedMarkets(configured);
 export const searchableCities = [
   ...localCities,
-  ...(configured === undefined ? [hanoi] : readSharedMarkets(configured)),
+  ...(configured === undefined ? [hanoi] : registeredShared),
 ];
 export const countryChoices = [
   ...new Set(
@@ -138,6 +140,16 @@ export function countryName(country: string) {
   if (country === 'DE') return 'Germany';
   return country === 'JP' ? 'Japan' : 'South Korea';
 }
+
+// Only advertise explicitly registered partner destinations. Older Hanoi links
+// remain readable without turning that compatibility fallback into a promise.
+export const sharedSearchRegions = new Intl.ListFormat('en', {
+  type: 'conjunction',
+}).format(
+  [
+    ...new Set(registeredShared.map((city) => countryName(city.country))),
+  ].sort(),
+);
 
 function normalize(text: string) {
   return text
