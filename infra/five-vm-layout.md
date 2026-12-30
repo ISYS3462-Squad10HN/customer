@@ -26,10 +26,28 @@ The local app network supplies each instance's own address to Eureka. Each conta
 
 1. Give each VM a routable private address. Use Docker Engine 28.1+ (active daemon API 1.49+), Compose 2.36+ and a separate `.env.vm` on each VM based on [the example](.env.vm.example). Fill in pinned image references and the connection settings for its assigned services. Use separate deployment credentials.
 2. Set `ROOMSCANNER_EUREKA_URLS` on clients to the authenticated private registry URL on VM 4. Set `ROOMSCANNER_KAFKA_ADVERTISED_HOST` on VM 4 to the broker's private name and point `ROOMSCANNER_KAFKA_ENDPOINTS` on every client at it. For each service, configure its shared authoritative Postgres and Redis endpoints from the table above. Each Redis has its own host port (Identity 6379, Discovery 6380, Commerce 6381, Engagement 6382, Reviews 6383, Notification 6384). Replicas of one service must use the same state endpoints. Provision those endpoints and their credentials before starting the clients.
-3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4. The web proxy re-resolves the name and retries eligible requests, but never `/api/auth/`, where a link, code or cookie works once. Nginx on VM 3 balances its local web containers. On VM 4, set `GATEWAY_TRUSTED_PEERS` to VM 3's private address and the subnet of its `edge` network, so that each customer gets a separate [sign-in limit](api-gateway/CONTEXT.md). Without it, all customers share one.
+3. Set `ROOMSCANNER_GATEWAY_ENDPOINT` on the frontend to a private DNS name and port. Give that name an A record for VM 4. The web proxy re-resolves the name and retries eligible requests, but never `/api/auth/`, where a link, code or cookie works once. Nginx on VM 3 balances its local web containers. On VM 4, set `GATEWAY_TRUSTED_PEERS` to VM 3's private address and the subnet of its `edge` network, so that each customer gets a separate [sign-in limit](api-gateway/CONTEXT.md). On VM 3, set `ROOMSCANNER_TUNNEL_NETWORK` as described [below](#cloudflare-tunnel). If either is missing, all customers share one limit.
 4. Use a dedicated guest network with default-deny access to NAS management, shares and the home LAN. Use an encrypted private transport for cross-VM endpoints that carry credentials or customer data without application-layer TLS. Allow the gateway to reach the application ports and allow discovery clients to reach private Eureka on 8761. Limit data traffic to the relevant database, cache and broker endpoints. Apply the allowlist at the network boundary and verify the published Docker ports from allowed and denied clients. Start with private HTTPS ingress.
 
 Commerce and Reviews run in a safe mode for now, set in [compose.vm.yml](compose.vm.yml). Neither service creates or changes tables at startup, and Reviews does not read partner ratings. Commerce also has its demo, Kafka listeners and event relay off, and every database session it opens is read-only. To take one of them live, change these settings in the same reviewed pull request that sets up its database.
+
+### Turn on sign-in
+
+Customer accounts and sign-in are off until `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED` is `true` in `.env.vm` on VMs 1 and 2. `ROOMSCANNER_IDENTITY_PROFILE_ENABLED` turns on `/customers/me` and needs sign-in. [Identity's guide](../services/identity-service/README.md) says what each part needs first.
+
+1. Deploy a version of Identity, the gateway and web that has sign-in, with both switches off.
+2. Back up PostgreSQL on both VMs. Use the empty `identity` database on VM 2 as the account directory. As the PostgreSQL administrator, create `identity_a` on VM 1 and `identity_b` on VM 2, owned by `identity`, and revoke `CONNECT` on both from `PUBLIC`.
+3. As the `identity` role, apply the files in [`db/directory`](../services/identity-service/src/main/resources/db/directory) to the directory and those in [`db/shard`](../services/identity-service/src/main/resources/db/shard) to both shards, in version order. Use `psql --single-transaction --set ON_ERROR_STOP=1`. Stop if a table already exists.
+4. Let both Identity instances reach PostgreSQL on VMs 1 and 2, and the one Identity Redis they share. `IDENTITY_PASSWORD` must be the same on both VMs. Each instance opens up to 34 PostgreSQL connections, and PostgreSQL allows 100 by default, so keep the databases on two VMs as above.
+5. On both VMs, set the three database addresses and the same two keys. Back the keys up outside the servers. Without the sealing key, stored passport numbers cannot be read again. A new access key signs everyone out.
+6. Set `GATEWAY_TRUSTED_PEERS` on VM 4 and `ROOMSCANNER_TUNNEL_NETWORK` on VM 3, then recreate the gateway and nginx. The gateway's log must not say that `GATEWAY_TRUSTED_PEERS is empty`.
+7. Turn on sign-in on VM 1 and recreate Identity there. If a key or an address is missing, Identity does not start. Check readiness and Eureka, then do the same on VM 2. Until both are done, some requests get a 404.
+
+Customers cannot activate an account until Identity can send mail. These servers cannot reach a mail server yet, so do not announce sign-in before that is solved.
+
+To go back, set both switches to `false` and recreate Identity on both VMs. Keep the databases and the keys.
+
+### Replace the saved Compose files
 
 Before you replace the saved Compose files on a backend VM, copy the ones that the running containers were verified with. `deploy.sh` can restore an earlier image, but not an earlier Compose file. If a service does not become ready with the new files:
 
@@ -59,6 +77,7 @@ Visitors reach the portal through the Cloudflare tunnel, then nginx, then the we
 
 - The tunnel container joins two networks: its own network for the outbound connection to Cloudflare, and `roomscanner-ingress`, which [compose.tunnel.yml](compose.tunnel.yml) shares with nginx. It stays off the `edge` network, so it cannot reach web directly.
 - The published application in Cloudflare points at `https://nginx:8443`, with Access required. Certificate checks stay on. The CA pool in the tunnel container holds nginx's certificate, which must name `nginx`.
+- Set `ROOMSCANNER_TUNNEL_NETWORK` in `.env.vm` to the subnet of `roomscanner-ingress`. Nginx then takes the visitor's address from Cloudflare's `CF-Connecting-IP`, and only from the tunnel. Only nginx and the tunnel may be on that network. Read the subnet again whenever the network is recreated.
 - The tunnel container runs outside Compose. After you recreate it, join it again with `docker network connect roomscanner-ingress <tunnel container>`.
 - To replace the certificate, add the new one to the CA pool next to the old one and restart the tunnel container. Then replace the certificate and key, and run `nginx -s reload` in the nginx container. Once the check below passes, remove the old certificate from the CA pool and restart the tunnel container again.
 - To check the path without a public request, call `https://nginx:8443/healthz` from the tunnel container's network namespace with that CA pool.

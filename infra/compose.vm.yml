@@ -56,6 +56,21 @@ services:
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_IDENTITY_REDIS_HOST:-}"
       SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_IDENTITY_REDIS_PORT:-6379}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+      # Both switches stay off until the steps in five-vm-layout.md are done.
+      roomscanner.identity.registration.enabled: "${ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED:-false}"
+      roomscanner.identity.sign-in.enabled: "${ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED:-false}"
+      roomscanner.identity.profile.enabled: "${ROOMSCANNER_IDENTITY_PROFILE_ENABLED:-false}"
+      roomscanner.identity.sealing-key: "${ROOMSCANNER_IDENTITY_SEALING_KEY:-}"
+      roomscanner.identity.session.access-key: "${ROOMSCANNER_IDENTITY_ACCESS_KEY:-}"
+      roomscanner.identity.directory.url: "${ROOMSCANNER_IDENTITY_DIRECTORY_JDBC_URL:-}"
+      roomscanner.identity.directory.username: identity
+      roomscanner.identity.directory.password: "${IDENTITY_PASSWORD:-}"
+      roomscanner.identity.shards.a.url: "${ROOMSCANNER_IDENTITY_SHARD_A_JDBC_URL:-}"
+      roomscanner.identity.shards.a.username: identity
+      roomscanner.identity.shards.a.password: "${IDENTITY_PASSWORD:-}"
+      roomscanner.identity.shards.b.url: "${ROOMSCANNER_IDENTITY_SHARD_B_JDBC_URL:-}"
+      roomscanner.identity.shards.b.username: identity
+      roomscanner.identity.shards.b.password: "${IDENTITY_PASSWORD:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8081:8081"]
   discovery-service:
     <<: *vm-workload

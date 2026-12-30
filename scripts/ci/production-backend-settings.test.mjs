@@ -10,9 +10,9 @@ const placeholders = {
   ROOMSCANNER_KAFKA_ADVERTISED_HOST: 'kafka.example',
 };
 
-/** The environment that deploy.sh gives a service on a backend VM. */
-function environment(service, settings = {}) {
-  const files = ['dev', 'deploy', 'vm'].flatMap(name => ['-f', `infra/compose.${name}.yml`]);
+/** The environment that deploy.sh gives a service on a VM. */
+function environment(service, settings = {}, overlays = []) {
+  const files = ['dev', 'deploy', 'vm', ...overlays].flatMap(name => ['-f', `infra/compose.${name}.yml`]);
   const result = spawnSync('docker', ['compose', '--env-file', 'infra/.env.dev.example', ...files, 'config', '--format', 'json'], {
     cwd: root, encoding: 'utf8', env: { ...process.env, ...placeholders, ...settings },
   });
@@ -47,5 +47,57 @@ test('a deployment keeps Reviews from changing its schema or reading ratings', (
     REVIEWS_RATINGS_KAFKA_ENABLED: 'false',
     SPRING_FLYWAY_ENABLED: 'false',
     SPRING_SQL_INIT_MODE: 'never',
+  });
+});
+
+const switches = ['registration', 'sign-in', 'profile'].map(name => `roomscanner.identity.${name}.enabled`);
+
+test('a deployment keeps sign-in and the profile off until they are switched on', () => {
+  assertIncludes(environment('identity-service'), Object.fromEntries(switches.map(name => [name, 'false'])));
+});
+
+test('sign-in gets both keys and all three account databases, and leaves the profile off', () => {
+  const actual = environment('identity-service', {
+    IDENTITY_PASSWORD: 'identity-password',
+    ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED: 'true',
+    ROOMSCANNER_IDENTITY_SEALING_KEY: 'sealing-key',
+    ROOMSCANNER_IDENTITY_ACCESS_KEY: 'access-key',
+    ROOMSCANNER_IDENTITY_DIRECTORY_JDBC_URL: 'jdbc:directory',
+    ROOMSCANNER_IDENTITY_SHARD_A_JDBC_URL: 'jdbc:a',
+    ROOMSCANNER_IDENTITY_SHARD_B_JDBC_URL: 'jdbc:b',
+  });
+  assertIncludes(actual, Object.fromEntries(switches.map(name => [name, String(!name.includes('profile'))])));
+  assertIncludes(actual, {
+    'roomscanner.identity.sealing-key': 'sealing-key',
+    'roomscanner.identity.session.access-key': 'access-key',
+    'roomscanner.identity.directory.url': 'jdbc:directory',
+    'roomscanner.identity.shards.a.url': 'jdbc:a',
+    'roomscanner.identity.shards.b.url': 'jdbc:b',
+  });
+  for (const database of ['directory', 'shards.a', 'shards.b']) {
+    assertIncludes(actual, {
+      [`roomscanner.identity.${database}.username`]: 'identity',
+      [`roomscanner.identity.${database}.password`]: 'identity-password',
+    });
+  }
+});
+
+test('the profile has its own switch', () => {
+  assertIncludes(environment('identity-service', { ROOMSCANNER_IDENTITY_PROFILE_ENABLED: 'true' }), {
+    'roomscanner.identity.profile.enabled': 'true',
+    'roomscanner.identity.sign-in.enabled': 'false',
+  });
+});
+
+test('the gateway and the ingress learn which proxies to believe', () => {
+  const peers = '192.0.2.13,198.51.100.0/24';
+  assertIncludes(environment('api-gateway', { GATEWAY_TRUSTED_PEERS: peers }), { GATEWAY_TRUSTED_PEERS: peers });
+
+  const nginx = settings => environment('nginx', { ROOMSCANNER_TLS_DIR: '/tls', ...settings }, ['ingress']);
+  // The container itself: nobody else is believed until the tunnel network is named.
+  assertIncludes(nginx({}), { ROOMSCANNER_TUNNEL_NETWORK: '127.0.0.1' });
+  assertIncludes(nginx({ ROOMSCANNER_TUNNEL_NETWORK: '198.51.100.0/24' }), {
+    NGINX_ENVSUBST_FILTER: '^ROOMSCANNER_(SERVER_NAME|TUNNEL_NETWORK)$$', // Compose prints $ as $$.
+    ROOMSCANNER_TUNNEL_NETWORK: '198.51.100.0/24',
   });
 });

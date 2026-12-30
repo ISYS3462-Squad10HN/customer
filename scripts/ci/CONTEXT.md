@@ -36,7 +36,7 @@ Reviews verification provisions a digest-pinned PostgreSQL 17 service on the dis
 
 ## Nginx behaviour
 
-[`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for each of `testing.conf` and `https.conf.template`. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
+[`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for `testing.conf`, for `https.conf.template`, and for the template behind the tunnel. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
 
 ## Container base images
 

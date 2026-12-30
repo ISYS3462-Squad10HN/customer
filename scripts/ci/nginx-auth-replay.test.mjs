@@ -38,7 +38,7 @@ const docker = async (...args) => {
 };
 
 /** Two gateways behind two web containers behind one ingress, all with the nginx image of the web app. */
-async function stack(ingress, check) {
+async function stack(ingress, trustsTunnel, check) {
   const image = read('docker/web.Dockerfile').match(/^FROM (\S+)/m)[1];
   const network = `auth-replay-${randomBytes(6).toString('hex')}`;
   const dir = mkdtempSync(join(tmpdir(), 'auth-replay-'));
@@ -68,13 +68,16 @@ server {
       chmodSync(join(dir, 'privkey.pem'), 0o644);
     }
     await docker('network', 'create', network);
+    const subnet = await docker('network', 'inspect', '--format', '{{(index .IPAM.Config 0).Subnet}}', network);
     const conf = `${join(dir, 'gateway.conf')}:/etc/nginx/conf.d/default.conf:ro`;
     const gateways = await Promise.all([1, 2].map(() => run('api-gateway', '--volume', conf)));
     await Promise.all([1, 2].map(() => run('web', '--env', 'ROOMSCANNER_GATEWAY_ENDPOINT=api-gateway:8080',
       '--env', 'NGINX_ENVSUBST_FILTER=^ROOMSCANNER_GATEWAY_ENDPOINT$',
       '--volume', `${path('docker/web.conf')}:/etc/nginx/templates/default.conf.template:ro`)));
     const front = await run('nginx', '--publish', `127.0.0.1::${ingresses[ingress]}`, ...(secure
-      ? ['--env', 'NGINX_ENVSUBST_FILTER=^ROOMSCANNER_SERVER_NAME$', '--env', 'ROOMSCANNER_SERVER_NAME=localhost',
+      ? ['--env', 'NGINX_ENVSUBST_FILTER=^ROOMSCANNER_(SERVER_NAME|TUNNEL_NETWORK)$',
+        '--env', 'ROOMSCANNER_SERVER_NAME=localhost',
+        '--env', `ROOMSCANNER_TUNNEL_NETWORK=${trustsTunnel ? subnet : '127.0.0.1'}`,
         '--volume', `${dir}:/etc/nginx/tls:ro`,
         '--volume', `${path(ingress)}:/etc/nginx/templates/default.conf.template:ro`]
       : ['--volume', `${path(ingress)}:/etc/nginx/conf.d/default.conf:ro`]));
@@ -109,9 +112,12 @@ server {
 
 // Set CI=1 to run these on a computer with Docker and OpenSSL.
 describe('a lost answer', { concurrency: true, skip: !process.env.CI && 'needs Docker' }, () => {
-  for (const ingress of Object.keys(ingresses)) {
-    test(`${ingress}: a Google callback reaches one gateway once`, { timeout: 120_000 }, () =>
-      stack(ingress, async (send, seen) => {
+  for (const [ingress, trustsTunnel] of [
+    ['nginx/testing.conf', true], ['nginx/https.conf.template', false], ['nginx/https.conf.template', true],
+  ]) {
+    const name = `${ingress}${trustsTunnel ? ' behind the tunnel' : ''}`;
+    test(`${name}: a Google callback reaches one gateway once`, { timeout: 120_000 }, () =>
+      stack(ingress, trustsTunnel, async (send, seen) => {
         const callback = '/api/auth/sso/google/callback';
         const visitor = { 'CF-Connecting-IP': '203.0.113.7', 'X-Forwarded-For': '198.51.100.9' };
         assert.equal(await send(`${callback}?code=synthetic&state=synthetic`, visitor), 502);
@@ -127,8 +133,8 @@ describe('a lost answer', { concurrency: true, skip: !process.env.CI && 'needs D
         const chain = callbacks[0].match(/\[(.*)\]$/)[1].split(', ');
         assert.equal(chain.length, 2, callbacks[0]);
         assert.ok(!chain.includes('198.51.100.9'), callbacks[0]);
-        // Only Testing sits behind Cloudflare. Elsewhere anyone could send this header.
-        assert.equal(chain[0] === '203.0.113.7', ingress === 'nginx/testing.conf', callbacks[0]);
+        // Only the Cloudflare tunnel is believed. Anyone else could send this header.
+        assert.equal(chain[0] === '203.0.113.7', trustsTunnel, callbacks[0]);
       }));
   }
 });

@@ -47,7 +47,7 @@ Every profile routes the contract's `/auth` operations to Identity: registration
 
 List the proxies' own addresses, or a network that holds nothing else, separated by commas. Host names are refused, and so is a network that covers everyone. The list is empty by default. The header is then ignored, so all customers behind one proxy share one allowance, and the gateway logs a warning at startup. Do not list a network whose bridge address other callers can use: when Docker publishes the web container's port, every caller arrives from the bridge.
 
-On Testing, cloudflared connects to nginx, and [testing.conf](../nginx/testing.conf) takes the visitor from `CF-Connecting-IP`. [https.conf.template](../nginx/https.conf.template) ignores that header, because customers connect to it directly. Both replace any `X-Forwarded-For` that the visitor sent.
+On Testing, cloudflared connects to nginx, and [testing.conf](../nginx/testing.conf) takes the visitor from `CF-Connecting-IP`. [https.conf.template](../nginx/https.conf.template) does the same only for connections from `ROOMSCANNER_TUNNEL_NETWORK`, and ignores the header by default. Both replace any `X-Forwarded-For` that the visitor sent.
 
 **Capacity.** `GATEWAY_AUTH_REQUESTS_PER_MINUTE` changes the allowance. Each process tracks up to 10,000 sources. When every slot has accepted a request in the last 60 seconds, new sources get 429 with `Retry-After` rounded up to the next available slot. Tracked sources keep their remaining allowance. Refusals never extend a window.
 
