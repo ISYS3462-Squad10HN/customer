@@ -10,7 +10,9 @@ import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.application.HotelAccounts.SetupLink;
 import io.roomscanner.customer.commerce.application.HotelAccounts.State;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +21,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @ExtendWith(OutputCaptureExtension.class)
 class PayoutAccountServiceTest extends CommerceDatabaseTest {
@@ -126,6 +130,79 @@ class PayoutAccountServiceTest extends CommerceDatabaseTest {
     jdbc.update("insert into commerce_hotel_account values(?,'acct_1')", provider);
     assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
     verify(stripe, times(1)).create(any(), any(), any(), any());
+  }
+
+  /** Runs the operator's file the way psql does, with its quoted variables filled in. */
+  private int closeAttempt(UUID attempt, String outcome, String evidence) throws Exception {
+    var sql =
+        new ClassPathResource("db/operations/close-payout-attempt.sql")
+            .getContentAsString(StandardCharsets.UTF_8);
+    var values =
+        Map.of(
+            "provider",
+            provider.toString(),
+            "attempt",
+            attempt.toString(),
+            "outcome",
+            outcome,
+            "closed_by",
+            "operator",
+            "checked_by",
+            "second person",
+            "evidence",
+            evidence);
+    for (var value : values.entrySet())
+      sql = sql.replace(":'" + value.getKey() + "'", "'" + value.getValue() + "'");
+    return jdbc.update(sql);
+  }
+
+  private UUID attemptWithAnUnknownResult(String age) {
+    when(stripe.create(any(), any(), any(), any())).thenThrow(new IllegalStateException("lost"));
+    assertThatThrownBy(() -> accounts.setUp(provider, "AU", EMAIL))
+        .isInstanceOf(IllegalStateException.class);
+    return jdbc.queryForObject(
+        "update commerce_payout_setup set started_at=now()-cast(? as interval) where provider_id=? returning attempt",
+        UUID.class,
+        age,
+        provider);
+  }
+
+  @Test
+  void anAttemptProvenNotCreatedIsRecordedBeforeANewOneStarts() throws Exception {
+    var original = attemptWithAnUnknownResult("8 days");
+
+    assertThat(closeAttempt(original, "NOT_CREATED", "request log")).isOne();
+    assertThat(closeAttempt(original, "NOT_CREATED", "again")).isZero();
+
+    assertThat(
+            jdbc.queryForMap(
+                "select * from commerce_payout_setup_closed where provider_id=?", provider))
+        .containsEntry("attempt", original)
+        .containsEntry("outcome", "NOT_CREATED")
+        .containsEntry("closed_by", "operator")
+        .containsEntry("checked_by", "second person")
+        .containsEntry("evidence", "request log");
+    reset(stripe);
+    stripeAnswers();
+    var next = ArgumentCaptor.forClass(UUID.class);
+    when(stripe.create(next.capture(), any(), any(), any())).thenReturn("acct_1");
+    assertThat(accounts.setUp(provider, "AU", EMAIL).link()).isEqualTo(link);
+    assertThat(next.getValue()).isNotEqualTo(original);
+  }
+
+  @Test
+  void anAttemptCannotBeClosedEarlyOrAgainstTheEvidence() throws Exception {
+    var recent = attemptWithAnUnknownResult("6 days");
+    assertThat(closeAttempt(recent, "NOT_CREATED", "too early")).isZero();
+    jdbc.update("update commerce_payout_setup set started_at=now()-interval '8 days'");
+    assertThat(closeAttempt(UUID.randomUUID(), "NOT_CREATED", "another attempt")).isZero();
+    assertThat(closeAttempt(recent, "LINKED", "no account is linked")).isZero();
+    assertThatThrownBy(() -> closeAttempt(recent, "NOT_CREATED", " "))
+        .isInstanceOf(DataIntegrityViolationException.class);
+
+    jdbc.update("insert into commerce_hotel_account values(?,'acct_1')", provider);
+    assertThat(closeAttempt(recent, "NOT_CREATED", "an account is linked")).isZero();
+    assertThat(closeAttempt(recent, "LINKED", "acct_1 names this provider")).isOne();
   }
 
   @Test

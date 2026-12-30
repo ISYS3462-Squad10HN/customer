@@ -23,7 +23,7 @@ A message Commerce cannot use goes to `<topic>.dlq` at once. While the database 
 
 ### Payout accounts
 
-A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [api-contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52), which is not merged yet.
+A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [api-contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at `a41a120c`, which is not merged yet.
 
 | Commerce reads | Commerce writes |
 | --- | --- |
@@ -31,11 +31,24 @@ A provider sets up its payouts in PP. PP asks Commerce for a setup link or the c
 
 - One provider has one Stripe account, and all its properties share it. Commerce saves it in `commerce_hotel_account`, where releases already look.
 - Before it creates an account, Commerce looks for the provider ID in Stripe's complete account list and reuses a unique match. It saves the attempt in `commerce_payout_setup` before it asks Stripe.
-- If the answer is lost, the next request looks again and then repeats the same attempt. After 7 days Commerce creates nothing more. It logs `Payout account creation needs a manual check` with the provider ID, and every answer is `ERR_PAYOUT_PROVIDER_UNAVAILABLE`. Look for the provider ID in the metadata of the connected accounts in Stripe. If the account exists, add it to `commerce_hotel_account`. If it does not, delete the provider's row from `commerce_payout_setup`, and the next request starts a new attempt.
+- If the answer is lost, the next request looks again and then repeats the same attempt. After 7 days Commerce creates nothing more. It logs `Payout account creation needs a manual check` with the provider ID, and every answer is `ERR_PAYOUT_PROVIDER_UNAVAILABLE`. A person then [resolves it](#resolve-an-unknown-creation).
 - Several Stripe accounts for one provider are never chosen between. Setup answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE` until a person adds the right one to `commerce_hotel_account`.
 - The provider ID must be a UUID, as in the rest of Commerce. Any other ID is dropped without an answer.
 - Stripe decides which countries can be paid, from the country of Commerce's own Stripe account. An Australian account cannot pay Japan or South Korea. See [the design](../docs/design/Payment-and-Refund-Flows.md#hotel-payout-accounts).
 - Emails and setup links are never logged or stored, and an unusable request is dropped without a dead letter.
+
+#### Resolve an unknown creation
+
+One account list without a match does not prove that Stripe created nothing. Two people check the original attempt. Its Stripe idempotency key is `payout-account-` and then the `attempt` value of the provider's row in `commerce_payout_setup`.
+
+1. In the Stripe sandbox, search every connected account, including restricted and rejected ones, for the provider ID in the metadata.
+2. If exactly one account has it, add it to `commerce_hotel_account` and close the attempt as `LINKED`. If several have it, change nothing and escalate.
+3. If none has it, open [Stripe's request log](https://docs.stripe.com/workbench/overview) and find every `POST` for a new account since `started_at`, including repeats with the same key. Close the attempt as `NOT_CREATED` only when one of these is true:
+   - Each request with this key has a final error response that says Stripe refused it.
+   - Stripe Support confirms in writing that this key created no account.
+4. In every other case keep the hold. That includes a missing or incomplete log, a server error, a timeout or a request without a response.
+
+Close it with [`close-payout-attempt.sql`](../services/commerce-service/src/main/resources/db/operations/close-payout-attempt.sql). It moves the attempt to `commerce_payout_setup_closed` with the outcome, both names, the time and the evidence, such as the Stripe request IDs. Write no email, bank detail or setup link there. It refuses an attempt younger than 7 days, `LINKED` without a linked account and `NOT_CREATED` with one. After `NOT_CREATED`, the provider's next request starts a new attempt with a new key. Never delete a row from either table by hand.
 
 ### A cancellation that never gets an answer
 
