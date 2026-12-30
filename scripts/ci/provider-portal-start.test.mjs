@@ -99,6 +99,15 @@ test('a first start skips the old messages before it gives access', () => {
   assert.ok(run.calls.findIndex(givesAccess) > lastCheck, 'access came before the last check');
 });
 
+test('PP can read only the requests whose starting point was settled', () => {
+  const run = start();
+  const reads = run.calls.filter((call) => /^acls.*--add.*User:provider-portal --operation Read/.test(call));
+  const requests = [...reads.join(' ').matchAll(/--topic=(\S+)/g)]
+    .map(([, topic]) => topic)
+    .filter((topic) => !topic.endsWith('.reply'));
+  assert.deepEqual(requests.sort(), [...booking, ...property].sort());
+});
+
 test('no access is given when a starting point was not saved', () => {
   refused(start({ env: { IGNORE_RESET: '1' } }), /pp-booking.*booking-quote/s);
 });

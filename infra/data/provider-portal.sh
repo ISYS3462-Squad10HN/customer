@@ -88,12 +88,14 @@ if [[ "$action" == remove ]]; then
   exit 0
 fi
 
-requests=(rs.cp.pp.{room-search,provider-rooms,event-suggestion,booking-{quote,create,status,cancel}}.request
+# Event suggestions are left out until PP has a consumer for them. Its group would otherwise start at
+# the oldest request. Add the topics here together with a settle line for that group.
+requests=(rs.cp.pp.{room-search,provider-rooms,booking-{quote,create,status,cancel}}.request
   rs.cp.pp.payment-settlement)
 answers=(rs.cp.pp.{rating-statistics,public-reviews}.reply)
 reads=("${requests[@]}" "${answers[@]}")
 dead=("${requests[@]/%/.dlq}")
-writes=(rs.pp.cp.{room-search,provider-rooms,event-suggestion,booking-{quote,create,status,cancel}}.reply
+writes=(rs.pp.cp.{room-search,provider-rooms,booking-{quote,create,status,cancel}}.reply
   rs.pp.cp.booking-outcome rs.pp.cp.{rating-statistics,public-reviews}.request)
 for topic in "${reads[@]}" "${dead[@]}" "${writes[@]}"; do
   kafka topics --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
@@ -180,8 +182,6 @@ settle pp-property rs.cp.pp.{room-search,provider-rooms}.request
 # kafka.sh already covers Commerce.
 allow discovery Write --topic rs.cp.pp.room-search.request --topic rs.cp.pp.provider-rooms.request
 allow discovery Read --topic rs.pp.cp.room-search.reply --topic rs.pp.cp.provider-rooms.reply
-allow event Write --topic rs.cp.pp.event-suggestion.request
-allow event Read --topic rs.pp.cp.event-suggestion.reply
 allow review Write --topic rs.cp.pp.rating-statistics.reply --topic rs.cp.pp.public-reviews.reply
 allow review Read --topic rs.pp.cp.rating-statistics.request --topic rs.pp.cp.public-reviews.request
 

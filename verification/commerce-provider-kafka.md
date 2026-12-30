@@ -60,7 +60,9 @@ To roll back, follow the same steps with `false`. Work that finished on either t
 
 ## Give PP its login
 
-`infra/data/provider-portal.sh` creates one broker login, `provider-portal`, and every topic the two portals share, with the dead-letter topics PP writes. PP can read what CP sends, write its answers and use consumer groups whose names start with `pp-`. It cannot see CP's internal topics.
+`infra/data/provider-portal.sh` creates one broker login, `provider-portal`, and the topics the two portals share for rooms, bookings, settlements, ratings and reviews, with the dead-letter topics PP writes. PP can read what CP sends, write its answers and use consumer groups whose names start with `pp-`. It cannot see CP's internal topics.
+
+Event suggestions are not included. PP has no consumer for `rs.cp.pp.event-suggestion.request` yet, and a new group would start with the oldest requests, including ones the fixture answered. Once PP names that group, add both topics to the script together with a `settle` line for it. [Provider #19](https://github.com/ISYS3462-Squad10HN/provider/issues/19) tracks PP's side. Until then, nobody answers event suggestions while the fixture provider is stopped.
 
 1. Run `kafka.sh` first. Then stop everything that sends or answers these requests: PP's Booking and Property services, the fixture provider on Testing, and new searches and bookings. Keep them stopped until step 2 has finished.
 2. Put a new password of at least 16 letters, digits, `-` or `_` in `PROVIDER_PORTAL_KAFKA_PASSWORD` in your shell. Then run the script. It ends with `The Provider Portal login is ready.`
