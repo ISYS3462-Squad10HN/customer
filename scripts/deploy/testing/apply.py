@@ -510,6 +510,7 @@ class Stack:
                     "SPRING_PROFILES_ACTIVE": "local", "ROOMSCANNER_SERVICE_PASSWORD": "unused",
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
                     "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
+                    "FIXTURE_EVENTS": "${FIXTURE_EVENTS:-false}",
                     "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
                 },
             }

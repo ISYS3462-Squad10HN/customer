@@ -2,8 +2,11 @@ package io.roomscanner.customer.discovery.fixtures;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -30,6 +33,8 @@ final class FixtureBookingLink implements SmartLifecycle {
   private static final Duration POLL = Duration.ofMillis(200);
   private static final Duration LOOKUP_LIMIT = Duration.ofSeconds(10);
   private static final long SEND_LIMIT_SECONDS = 10;
+
+  private record LateReply(Instant at, ProducerRecord<String, byte[]> message) {}
 
   private final Supplier<Consumer<String, byte[]>> consumers;
   private final Producer<String, byte[]> producer;
@@ -104,13 +109,17 @@ final class FixtureBookingLink implements SmartLifecycle {
     bookings.restore(history);
     history.clear();
     FixtureBookings.REPLY_TOPICS.forEach(producer::partitionsFor);
-    answer(bookings, live.stream());
+    var lateReplies = new ArrayList<LateReply>();
+    answer(bookings, live.stream(), lateReplies);
     live.clear();
     LOG.info("The booking stand-in is ready");
     while (!Thread.currentThread().isInterrupted()) {
       // Taken before reading, so a slow send cannot announce a decision ahead of a cancellation.
       var readUpTo = clock.instant();
-      answer(bookings, StreamSupport.stream(consumer.poll(POLL).spliterator(), false));
+      answer(bookings, StreamSupport.stream(consumer.poll(POLL).spliterator(), false), lateReplies);
+      var ready = lateReplies.stream().filter(late -> !late.at().isAfter(clock.instant())).toList();
+      ready.forEach(late -> send(late.message()));
+      lateReplies.removeAll(ready);
       bookings.due(readUpTo).forEach(this::send);
     }
   }
@@ -124,16 +133,25 @@ final class FixtureBookingLink implements SmartLifecycle {
   }
 
   /** One poll can return a cancellation before the create it follows. */
-  private void answer(FixtureBookings bookings, Stream<ConsumerRecord<String, byte[]>> records) {
+  private void answer(
+      FixtureBookings bookings,
+      Stream<ConsumerRecord<String, byte[]>> records,
+      List<LateReply> lateReplies) {
     records
         .filter(record -> !record.topic().equals(FixtureBookings.CLOSURES))
         .sorted(Comparator.comparingLong(ConsumerRecord::timestamp))
         .map(record -> bookings.answer(record, this::send))
-        .forEach(this::send);
+        .filter(Objects::nonNull)
+        .forEach(
+            reply -> {
+              for (var delay : bookings.sendAfter(reply)) {
+                if (delay.isZero()) send(reply);
+                else lateReplies.add(new LateReply(clock.instant().plus(delay), reply));
+              }
+            });
   }
 
   private void send(ProducerRecord<String, byte[]> message) {
-    if (message == null) return;
     try {
       producer.send(message).get(SEND_LIMIT_SECONDS, TimeUnit.SECONDS);
     } catch (InterruptedException interrupted) {
