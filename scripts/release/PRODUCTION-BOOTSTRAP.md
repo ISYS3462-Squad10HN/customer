@@ -24,6 +24,7 @@ Install the test account as `release-smoke-account.json` next to the hook, with 
 - `url` is where the other services' check signs in. The backend VMs cannot reach the gateway, so they use the Identity on the same VM, `http://PRIVATE_ADDRESS:8081`. The infrastructure VM uses its gateway, `http://PRIVATE_ADDRESS:8080/api`.
 - `customerId` is the account's ID from its own sign-in answer. The hook fails if the sign-in gives no usable access token, or if the sign-in or the profile belongs to another customer.
 - Use an activated customer account that holds no personal data and has no other use. Identity needs registration, sign-in and the profile enabled.
+- Give each server its own account, with an email address that nobody can guess. Keep that address as private as the password. Five wrong passwords within a minute, from anywhere, lock an account for 15 minutes. While it is locked, `sign-in answered 423` fails every check. If that happens during a deployment, the rollback cannot be verified either, and the server stops until a person clears it.
 - One run sends two requests to `/api/auth` through the gateway, which allows ten a minute from one address. Set `GATEWAY_TRUSTED_PEERS` first. Otherwise all customers share that limit with the check, and a busy minute can fail a good release.
 
 A version without sign-in cannot pass, so automatic delivery cannot install the first version that has it. That first rollout is manual and needs its own authorization.
