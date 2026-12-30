@@ -12,7 +12,9 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
 import io.roomscanner.customer.discovery.fixtures.FixtureRoomList.RoomListing;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,22 +43,63 @@ final class FixtureProviderPortal {
 
   private static final Logger LOG = LoggerFactory.getLogger(FixtureProviderPortal.class);
   private static final JsonMapper JSON = new JsonMapper();
+  private static final String SEARCH_REQUEST = "rs.cp.pp.room-search.request";
+  private static final String EVENT_REQUEST = "rs.cp.pp.event-suggestion.request";
   private static final String EXACT = "EXACT";
   private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
+  private static final String INVALID_LOCATION = "ERR_INVALID_LOCATION";
+
+  /** Standalone Testing always routes room lists through the Tokyo/Seoul adapter. */
+  private static final Set<String> ROOM_MARKETS = Set.of("JP-TYO", "KR-SEL");
+
   private final Catalogue catalogue;
-  private final Map<String, Exchange> exchanges =
-      Map.of(
-          "rs.cp.pp.room-search.request",
-          new Exchange("rs.pp.cp.room-search.reply", this::search),
-          "rs.cp.pp.provider-rooms.request",
-          new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
+  private final Map<String, Exchange> exchanges = new HashMap<>();
 
   FixtureProviderPortal(Catalogue catalogue) {
+    this(catalogue, false);
+  }
+
+  FixtureProviderPortal(Catalogue catalogue, boolean suggestsForEvents) {
     this.catalogue = catalogue;
+    exchanges.put(SEARCH_REQUEST, new Exchange("rs.pp.cp.room-search.reply", this::search));
+    exchanges.put(
+        "rs.cp.pp.provider-rooms.request",
+        new Exchange("rs.pp.cp.provider-rooms.reply", this::rooms));
+    if (suggestsForEvents)
+      exchanges.put(
+          EVENT_REQUEST,
+          new Exchange(
+              "rs.pp.cp.event-suggestion.reply",
+              body ->
+                  FixtureEventSuggestions.reply(
+                      read(body, FixtureEventSuggestions.Request.class), ROOM_MARKETS::contains)));
   }
 
   String[] requestTopics() {
     return exchanges.keySet().toArray(String[]::new);
+  }
+
+  /** When to send each copy of the reply, counted from the request. */
+  List<Duration> sendAfter(ConsumerRecord<String, byte[]> request) {
+    if (request.topic().equals(EVENT_REQUEST))
+      return FixtureEventSuggestions.sendAfter(
+          read(request.value(), FixtureEventSuggestions.Request.class));
+    return delivery(request).sendAfter();
+  }
+
+  private static FixtureDelivery delivery(ConsumerRecord<String, byte[]> request) {
+    if (request.topic().equals(SEARCH_REQUEST)) {
+      var search = read(request.value(), SearchRequest.class);
+      return FixtureDelivery.forSearch(search == null ? null : search.q());
+    }
+    var rooms = read(request.value(), RoomsRequest.class);
+    if (rooms == null || rooms.providerId() == null) return FixtureDelivery.NORMAL;
+    return FixtureMarkets.all().stream()
+        .flatMap(market -> FixtureDiscoveryApplication.providers(market, null, null).stream())
+        .filter(provider -> provider.id().equalsIgnoreCase(rooms.providerId()))
+        .findFirst()
+        .map(provider -> FixtureDelivery.forHotel(provider.name()))
+        .orElse(FixtureDelivery.NORMAL);
   }
 
   /** Returns null when the provider must stay silent, so CP takes its own timeout path. */
@@ -74,7 +117,12 @@ final class FixtureProviderPortal {
       return null;
     }
     try {
-      var body = JSON.writeValueAsBytes(exchange.operation().reply(request.value()));
+      var answer = exchange.operation().reply(request.value());
+      if (answer == null) {
+        LOG.warn("Ignored a request on {} that does not match the contract", request.topic());
+        return null;
+      }
+      var body = JSON.writeValueAsBytes(answer);
       var reply = new ProducerRecord<>(exchange.replyTopic(), request.key(), body);
       reply.headers().add("correlationId", correlation.value());
       return reply;
@@ -90,9 +138,7 @@ final class FixtureProviderPortal {
       return searchFailure(null, INVALID_REQUEST);
     var mode = request.matchMode();
     if (!request.isValid()) return searchFailure(mode, INVALID_REQUEST);
-    // Standalone Testing always routes room lists through the Tokyo/Seoul adapter.
-    if (!Set.of("JP-TYO", "KR-SEL").contains(request.cityCode()))
-      return searchFailure(mode, "ERR_INVALID_LOCATION");
+    if (!ROOM_MARKETS.contains(request.cityCode())) return searchFailure(mode, INVALID_LOCATION);
     try {
       var page =
           mode == null
@@ -102,7 +148,7 @@ final class FixtureProviderPortal {
       return searchReply(mode, "SUCCESS", items, page.nextCursor());
     } catch (InvalidSelection invalid) {
       return searchFailure(
-          mode, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : "ERR_INVALID_LOCATION");
+          mode, invalid.reason() == Reason.CURSOR ? "ERR_INVALID_CURSOR" : INVALID_LOCATION);
     }
   }
 
@@ -225,7 +271,8 @@ final class FixtureProviderPortal {
     room.put("pricePerNight", listing.pricePerNight());
     room.put("amenities", listing.amenities());
     room.put("images", listing.images());
-    room.put("discountPolicy", listing.discountPolicy());
+    // Without dates there is no price to discount yet, and CP refuses a policy there.
+    room.put("discountPolicy", dated ? FixtureQuote.discountPolicy(listing.roomType()) : null);
     return room;
   }
 
@@ -259,11 +306,13 @@ final class FixtureProviderPortal {
     }
 
     Query query() {
+      // A test phrase picks the delivery. The search itself then covers the whole city.
+      boolean isTestPhrase = FixtureDelivery.forSearch(q) != FixtureDelivery.NORMAL;
       return new Query(
           city,
           country,
           cityCode,
-          q == null ? null : q.strip(),
+          q == null || isTestPhrase ? null : q.strip(),
           orEmpty(categories),
           orEmpty(roomTypes),
           orEmpty(amenities),

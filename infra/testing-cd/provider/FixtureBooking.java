@@ -35,6 +35,15 @@ final class FixtureBooking {
   // Testers choose a result by choosing a hotel. Every Japanese and Korean city has one of each.
   private static final Set<String> DECLINING_HOTELS = Set.of("Nami Hostel", "Nabi Hostel");
   private static final Set<String> CANCELLING_HOTELS = Set.of("Tsubaki Villa", "Haebit Villa");
+  private static final Set<String> UNDECIDED_HOTELS = Set.of("Hikari Suites", "Haneul Suites");
+  private static final Set<String> LATE_QUOTE_HOTELS = Set.of("Kiri Guesthouse", "Nuri Guesthouse");
+  private static final Set<String> LOST_REPLY_HOTELS = Set.of("Sora Inn", "Boram Inn");
+  private static final Set<String> REPEATING_HOTELS = Set.of("Kumo House", "Dalsoop House");
+
+  // The length of the stay adds a delivery problem at any hotel. It cannot be tied to the hotels
+  // whose room lists fail, because Commerce reads the room list before it asks for a price.
+  private static final long NEWEST_FIRST_NIGHTS = 3;
+  private static final long SLOW_REPLY_NIGHTS = 4;
 
   record Payment(
       String paymentId,
@@ -217,13 +226,15 @@ final class FixtureBooking {
   List<Decision> unsentOutcomes(Instant now) {
     var current = current(now);
     if (current == null) return List.of();
+    boolean newestFirst = lasts(NEWEST_FIRST_NIGHTS);
+    if (newestFirst && current.revision() < decisions().getLast().revision()) return List.of();
     var unsent =
         decisions().stream()
             .filter(decision -> decision.revision() > sentRevision)
             .filter(decision -> decision.revision() <= current.revision())
             .toList();
     sentRevision = Math.max(sentRevision, current.revision());
-    return unsent;
+    return newestFirst ? unsent.reversed() : unsent;
   }
 
   private boolean isAuthorised(Cancel cancel) {
@@ -250,6 +261,7 @@ final class FixtureBooking {
 
     var decisions = new ArrayList<Decision>();
     decisions.add(new Decision(1, PENDING, create.at(), create.at(), null, null));
+    if (isAt(UNDECIDED_HOTELS)) return withCancellation(decisions);
     var decided = create.at().plus(APPROVAL_TIME);
     if (isAt(DECLINING_HOTELS)) {
       decisions.add(scheduled(2, REJECTED, decided, "ERR_BOOKING_DECLINED"));
@@ -297,8 +309,33 @@ final class FixtureBooking {
     return payment.capturedAt().isBefore(terms.expiresAt()) ? null : "ERR_QUOTE_EXPIRED";
   }
 
+  boolean quotesLate() {
+    return isAt(LATE_QUOTE_HOTELS);
+  }
+
+  boolean losesReplies() {
+    return isAt(LOST_REPLY_HOTELS);
+  }
+
+  boolean repliesSlowly() {
+    return lasts(SLOW_REPLY_NIGHTS);
+  }
+
+  boolean repeatsMessages() {
+    return isAt(REPEATING_HOTELS);
+  }
+
+  /** False for an order whose quote never arrived or named no known hotel. */
   private boolean isAt(Set<String> hotels) {
-    return hotels.stream().anyMatch(hotel().providerName()::endsWith);
+    return price != null
+        && hotel() != null
+        && hotels.stream().anyMatch(hotel().providerName()::endsWith);
+  }
+
+  private boolean lasts(long nights) {
+    if (quote == null) return false;
+    var stay = quote.request();
+    return stay.checkInDate().plusDays(nights).equals(stay.checkOutDate());
   }
 
   private Decision scheduled(int revision, String status, Instant at, String rejectionCode) {
