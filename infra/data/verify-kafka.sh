@@ -37,6 +37,10 @@ client_config event
 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
   --list | grep -Fx -- roomscanner.cp.commerce.entitlement.reply >/dev/null
 
+client_config notification
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --list | grep -Fx -- roomscanner.cp.commerce.notice >/dev/null
+
 client_config identity
 topic=roomscanner.cp.identity.local
 group="roomscanner.cp.identity.verify.$(date +%s)-$$"

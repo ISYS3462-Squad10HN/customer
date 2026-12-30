@@ -49,7 +49,7 @@ public class BookingOutcomeService {
               var rows =
                   jdbc.queryForList(
                       """
-          select b.*,p.captured_at,p.released_at from commerce_booking b join commerce_payment p on p.id=b.payment_id
+          select b.*,p.captured_at from commerce_booking b join commerce_payment p on p.id=b.payment_id
             and p.booking_id=b.id and p.customer_id=b.customer_id and p.currency=b.currency
             and p.amount_minor=b.amount_minor where b.id=? for update of b,p
           """,
@@ -80,9 +80,6 @@ public class BookingOutcomeService {
                 case "CANCEL_REFUSED" -> {
                   if (!cancelling || action != null) throw invalid();
                   next = restore;
-                  // A release may have completed while the owner was considering cancellation.
-                  if ("CONFIRMED".equals(restore) && booking.get("released_at") != null)
-                    settlement.notifyConfirmation(bookingId);
                 }
                 case "PENDING_APPROVAL" -> {
                   if (providerBookingId == null
@@ -126,6 +123,7 @@ public class BookingOutcomeService {
                   providerBookingId,
                   "CANCELLATION_REQUESTED".equals(next) ? restore : null,
                   bookingId);
+              if ("CONFIRMED".equals(next)) announceConfirmation(bookingId);
               return paymentId;
             });
     if (payment != null) settlement.execute(payment);
@@ -152,18 +150,29 @@ public class BookingOutcomeService {
               jdbc.queryForList(
                   """
         with refused as (
-          select id,before_cancel,payment_id from commerce_booking
+          select id,before_cancel from commerce_booking
           where id=? and status='CANCELLATION_REQUESTED' for update
         )
         update commerce_booking b set status=refused.before_cancel,before_cancel=null
-        from refused join commerce_payment p on p.id=refused.payment_id where b.id=refused.id
-        returning b.status='CONFIRMED' and p.released_at is not null
+        from refused where b.id=refused.id
+        returning b.status='CONFIRMED'
         """,
                   Boolean.class,
                   bookingId);
-          // A release may have completed while the owner was considering cancellation.
-          if (restored.contains(true)) settlement.notifyConfirmation(bookingId);
+          if (restored.contains(true)) announceConfirmation(bookingId);
         });
+  }
+
+  /**
+   * Both teams agreed that the customer hears about a confirmed, paid stay at once, without waiting
+   * for the hotel's money. The outbox keeps one confirmation per booking, so a repeat adds nothing.
+   */
+  private void announceConfirmation(UUID bookingId) {
+    outbox.enqueue(
+        "BOOKING_CONFIRMED",
+        bookingId,
+        bookingId.toString(),
+        "{\"bookingId\":\"" + bookingId + "\"}");
   }
 
   private static CommerceError invalid() {

@@ -120,7 +120,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
               sent.add(call.getArgument(2, String.class));
               return CompletableFuture.completedFuture(null);
             });
-    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes, partner, false);
+    relay = new CommerceOutboxKafkaAdapter(jdbc, kafka, owner, outcomes, partner, false, false);
   }
 
   void deliver() throws Exception {
