@@ -77,7 +77,9 @@ services:
       <<: *vm-discovery
       ROOMSCANNER_SERVICE_PASSWORD: "${COMMERCE_PASSWORD:-}"
       # Passive and read-only until Commerce goes live. See five-vm-layout.md before changing this.
-      SPRING_DATASOURCE_URL: "${ROOMSCANNER_COMMERCE_JDBC_URL:-}?options=-c%20default_transaction_read_only%3Don"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_COMMERCE_JDBC_URL:-}"
+      # Works with any JDBC URL. With CONNECTION_INIT_SQL as the last part of the name, the service does not start.
+      SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: SET default_transaction_read_only = on
       COMMERCE_DEMO_ENABLED: "false"
       COMMERCE_RELAY_ENABLED: "false"
       SPRING_FLYWAY_ENABLED: "false"
