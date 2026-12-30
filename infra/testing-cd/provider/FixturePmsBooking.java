@@ -229,16 +229,17 @@ final class FixturePmsBooking {
 
   /** Returns null when the price can be given. */
   PriceRefusal quote(QuoteRequest request, int attempt, Instant at) {
+    // A request that can never get a price must not block a valid one.
+    if (quote == null && priceRefusal(request) != null) return priceRefusal(request);
     quote = Received.earliest(quote, request, at);
     if (!request.equals(stay())) return new PriceRefusal("QUOTE_MISMATCH");
     if (choice() == FixturePmsCase.PRICE_AT_THIRD_TRY && attempt < FIRST_PRICED_ATTEMPT)
       return new PriceRefusal("BOOKING_UNAVAILABLE", true, null);
-    return priceRefusal();
+    return null;
   }
 
-  private PriceRefusal priceRefusal() {
-    var stay = stay();
-    var listing = listing();
+  private static PriceRefusal priceRefusal(QuoteRequest stay) {
+    var listing = Listing.find(stay.roomId());
     if (listing == null || !FixturePms.OWNER.equals(stay.squadCode()))
       return new PriceRefusal("ROOM_NOT_FOUND");
     if (stay.nights() < 1) return new PriceRefusal("INVALID_DATE_RANGE");
@@ -246,7 +247,8 @@ final class FixturePmsBooking {
     if (stay.quantity() > listing.room().quantity()) return new PriceRefusal("NOT_ENOUGH_ROOMS");
     if (!hasGuestsAndAddresses(stay)) return new PriceRefusal("INVALID_REQUEST");
     boolean isReplacement = stay.replacesOrderId() != null;
-    return switch (choice()) {
+    var choice = FixturePmsCase.of(stay.quantity(), stay.nights());
+    return switch (choice) {
       case PRICE_UNAVAILABLE -> new PriceRefusal("BOOKING_UNAVAILABLE", true, null);
       case EARLIER_PAYMENT_OPEN ->
           isReplacement
@@ -255,7 +257,7 @@ final class FixturePmsBooking {
       case EARLIER_ORDER_PAID ->
           isReplacement ? new PriceRefusal("QUOTE_MISMATCH", false, "PREVIOUS_ORDER_PAID") : null;
       default -> {
-        var code = choice().priceRefusal();
+        var code = choice.priceRefusal();
         yield code == null ? null : new PriceRefusal(code);
       }
     };
@@ -272,10 +274,11 @@ final class FixturePmsBooking {
         && stay.cancelUrl() != null;
   }
 
-  private boolean hasPrice() {
-    return quote != null && priceRefusal() == null;
+  boolean hasPrice() {
+    return quote != null;
   }
 
+  /** Only a request that {@link #isBound} may be stored. */
   void create(CreateRequest request, Instant at) {
     create = Received.earliest(create, request, at);
   }
@@ -286,17 +289,15 @@ final class FixturePmsBooking {
 
   /** The code that refuses the booking request, or null. */
   String createRefusal() {
-    if (!hasPrice()) return "QUOTE_NOT_FOUND";
-    if (!isBoundToPrice() || !create.request().matches(stay())) return "QUOTE_MISMATCH";
+    if (!create.request().matches(stay())) return "QUOTE_MISMATCH";
     // A late create alone says nothing about payment. Only this fixture asserts a late charge.
     if (choice() == FixturePmsCase.BOOKING_QUOTE_EXPIRED) return "QUOTE_EXPIRED";
     if (create.at().isAfter(expiresAt())) return "PAYMENT_NOT_COMPLETED";
     return choice().bookingRefusal();
   }
 
-  /** Without this the request may belong to another order, whose money must not move. */
-  private boolean isBoundToPrice() {
-    var request = create.request();
+  /** Otherwise the request may belong to another order, so it must not change this one. */
+  boolean isBound(CreateRequest request) {
     return quoteId().equals(request.quoteId())
         && request.payment() != null
         && paymentSessionId().equals(request.payment().paymentSessionId());
@@ -321,7 +322,6 @@ final class FixturePmsBooking {
 
   /** The code that refuses the cancellation, or null. */
   String cancelRefusal() {
-    if (!hasPrice()) return "BOOKING_NOT_FOUND";
     if (cancelCameFirst()) return null;
     if (createRefusal() != null || hadFailedBefore(cancel.at())) return "INVALID_REQUEST";
     if (hotelCancellation() != null) return null;
@@ -386,7 +386,7 @@ final class FixturePmsBooking {
 
   private List<Event> events() {
     var events = new ArrayList<>(create == null ? List.<Event>of() : hotelEvents());
-    if (cancel != null && hasPrice()) applyCancellation(events);
+    if (cancel != null) applyCancellation(events);
     // Sorting keeps the order of events with the same time.
     events.sort(Comparator.comparing(Event::at));
     return events;
@@ -407,7 +407,9 @@ final class FixturePmsBooking {
         };
     var decidedAt = isLate ? at.plus(LOOKUP) : at;
     if (cancelRefusal() != null) {
-      events.add(new Event(decidedAt, CANCELLATION_REFUSED, cancelRefusal(), null, null, true));
+      boolean hasBooking = createRefusal() == null && !hadFailedBefore(at);
+      events.add(
+          new Event(decidedAt, CANCELLATION_REFUSED, cancelRefusal(), null, null, hasBooking));
       return;
     }
     if (hotelCancellation() != null) return;
@@ -449,8 +451,7 @@ final class FixturePmsBooking {
     var at = create.at();
     var refusal = createRefusal();
     if (refusal != null) {
-      boolean wasPaid =
-          hasPrice() && isBoundToPrice() && !REFUSED_WITHOUT_PAYMENT.contains(refusal);
+      boolean wasPaid = !REFUSED_WITHOUT_PAYMENT.contains(refusal);
       return withUnusedPayment(failed(at, refusal, null), wasPaid);
     }
     var decidedAt = at.plus(APPROVAL);
@@ -461,8 +462,8 @@ final class FixturePmsBooking {
       case RESULT_UNKNOWN_THEN_REFUNDED -> {
         var returned = Refund.succeeded(2);
         yield List.of(
-            funds(decidedAt, Refund.PENDING),
-            funds(decidedAt.plus(REFUND), returned),
+            unusedPayment(decidedAt, Refund.PENDING),
+            unusedPayment(decidedAt.plus(REFUND), returned),
             failed(decidedAt.plus(REFUND), "NOT_CREATED", returned));
       }
       case RESULT_LOST, RESULT_UNKNOWN_THEN_BOOKED ->
@@ -480,7 +481,16 @@ final class FixturePmsBooking {
 
   private static List<Event> withUnusedPayment(Event failed, boolean wasPaid) {
     if (!wasPaid) return List.of(failed);
-    return List.of(failed, funds(failed.at(), Refund.PENDING), refunded(failed.at()));
+    var at = failed.at();
+    return List.of(
+        failed,
+        unusedPayment(at, Refund.PENDING),
+        unusedPayment(at.plus(REFUND), Refund.succeeded(2)));
+  }
+
+  /** The refund of a payment that never led to a booking. */
+  private static Event unusedPayment(Instant at, Refund refund) {
+    return new Event(at, FUNDS_UPDATED, null, null, refund, false);
   }
 
   private static Event created(Instant at) {

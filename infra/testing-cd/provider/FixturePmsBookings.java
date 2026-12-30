@@ -150,6 +150,10 @@ final class FixturePmsBookings implements FixtureBookingPartner {
   private Map<String, Object> create(CreateRequest request, Instant at) {
     if (request == null || request.orderId() == null) return null;
     var booking = order(request.orderId());
+    if (!booking.hasPrice()) return refused(booking, request.orderId(), "QUOTE_NOT_FOUND", null);
+    // Part 4, section 4: a wrong binding refuses this request only and changes no order.
+    if (!booking.isBound(request))
+      return refused(booking, request.orderId(), "QUOTE_MISMATCH", null);
     booking.create(request, at);
     if (booking.isCreateUnknown()) return ok(result(booking, request.orderId(), "OUTCOME_UNKNOWN"));
     var refusal = booking.createRefusal();
@@ -163,6 +167,7 @@ final class FixturePmsBookings implements FixtureBookingPartner {
     if (request == null || request.orderId() == null) return null;
     var orderId = request.orderId();
     var booking = order(orderId);
+    if (!booking.hasPrice()) return refused(booking, orderId, "BOOKING_NOT_FOUND", null);
     booking.cancel(request, at);
     var choice = booking.choice();
     var refusal = booking.cancelRefusal();

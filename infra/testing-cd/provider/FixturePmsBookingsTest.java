@@ -16,6 +16,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 
 /** The stand-in follows PMS Parts 2 and 4: PMS-API-06 to PMS-API-09. */
@@ -197,21 +198,69 @@ class FixturePmsBookingsTest extends FixturePmsScenario {
   @Test
   void aBookingRequestMustMatchItsPrice() {
     assertRefused(ask("create", create(FixturePmsMessages.JSON.readTree("{}"))), "QUOTE_NOT_FOUND");
-
-    var other = new FixturePmsScenario();
-    var price = other.price();
-    var wrongSession =
-        other
-            .create(price)
-            .replace(price.path("paymentSessionId").asString(), UUID.randomUUID().toString());
-    assertRefused(other.ask("create", wrongSession), "QUOTE_MISMATCH");
-    assertThat(other.story())
-        .as("another order's payment is never refunded")
-        .containsExactly("CREATE_RESOLVED FAILED QUOTE_MISMATCH");
+    assertThat(story()).isEmpty();
 
     var changed = new FixturePmsScenario();
     var create = changed.create(changed.price()).replace("\"adults\":4", "\"adults\":3");
     assertRefused(changed.ask("create", create), "QUOTE_MISMATCH");
+    assertThat(changed.story())
+        .as("the payment of this order is returned")
+        .containsExactly(
+            "CREATE_RESOLVED FAILED QUOTE_MISMATCH",
+            "FUNDS_UPDATED PENDING v1",
+            "FUNDS_UPDATED SUCCEEDED v2");
+  }
+
+  /** PMS Part 4, section 4: a request with a wrong binding changes nothing, before or after. */
+  @ParameterizedTest
+  @ValueSource(strings = {"paymentSessionId", "quoteId"})
+  void aRequestForAnotherOrdersPaymentChangesNothing(String field) {
+    var price = price();
+    var right = create(price);
+    var wrong = right.replace(price.path(field).asString(), UUID.randomUUID().toString());
+
+    assertRefused(ask("create", wrong), "QUOTE_MISMATCH");
+    later(Duration.ofSeconds(1));
+    var created = ask("create", right).path("payload");
+    assertThat(created.path("result").asString()).as("a valid retry").isEqualTo("CREATED");
+    later(Duration.ofSeconds(1));
+    assertRefused(ask("create", wrong), "QUOTE_MISMATCH");
+    assertThat(ask("create", right).path("payload")).as("the same again").isEqualTo(created);
+
+    var story = List.of("CREATE_RESOLVED CREATED", "BOOKING_CONFIRMED");
+    assertThat(story()).isEqualTo(story);
+    restart();
+    assertThat(story()).as("after a restart").isEqualTo(story);
+  }
+
+  @Test
+  void aRefusedRequestDoesNotBlockAValidOne() {
+    assertRefused(ask("cancel", cancel()), "BOOKING_NOT_FOUND");
+    assertRefused(ask("quote", quote().replace("\"adults\":4", "\"adults\":0")), "INVALID_REQUEST");
+    later(Duration.ofSeconds(1));
+    assertThat(book().at("/payload/result").asString()).isEqualTo("CREATED");
+    assertThat(story()).containsExactly("CREATE_RESOLVED CREATED", "BOOKING_CONFIRMED");
+  }
+
+  /** PMS Part 2, section 9. */
+  @ParameterizedTest
+  @EnumSource
+  void anOutcomeNamesABookingOnlyWhenTheHotelMadeOne(FixturePmsCase choice) {
+    for (boolean isCancelled : List.of(false, true)) {
+      var stay = new FixturePmsScenario();
+      stay.choose(choice);
+      stay.book();
+      stay.later(Duration.ofSeconds(5));
+      if (isCancelled) stay.ask("cancel", stay.cancel());
+      stay.later(LONG_AFTER);
+      var outcomes = stay.outcomes();
+      boolean wasBooked =
+          outcomes.stream()
+              .anyMatch(outcome -> "CREATED".equals(outcome.path("result").asString("")));
+      assertThat(outcomes)
+          .allSatisfy(
+              outcome -> assertThat(outcome.path("bookingId").isNull()).isNotEqualTo(wasBooked));
+    }
   }
 
   @Test
