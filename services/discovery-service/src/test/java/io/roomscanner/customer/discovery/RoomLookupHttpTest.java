@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -453,8 +454,63 @@ class RoomLookupHttpTest {
     for (String path : List.of(LIST, DETAIL)) {
       get(path + MARKET + "&adults=2", 400);
       get(path + MARKET + "&children=0", 400);
-      get(path + MARKET + "&branchId=" + UUID.randomUUID(), 400);
     }
+    get(LIST + MARKET + "&branchId=" + UUID.randomUUID(), 400);
+  }
+
+  @Test
+  void detailIsShownOnlyForTheSelectedBranch() throws Exception {
+    UUID branch = UUID.randomUUID();
+    when(catalogue.detail(any(), any())).thenReturn(detailIn(branch));
+
+    var found = get(DETAIL + STAY + "&branchId=" + branch, 200);
+    assertThat(found.path("branchId").asText()).isEqualTo(branch.toString());
+
+    var refused = get(DETAIL + STAY + "&branchId=" + UUID.randomUUID(), 404);
+    assertThat(refused.path("code").asText()).isEqualTo("NOT_FOUND");
+    // One lookup for each request: a mismatch is never retried without the branch.
+    verify(catalogue, times(2)).detail(any(), eq(ROOM));
+    verify(catalogue, never()).list(any());
+  }
+
+  @Test
+  void roomWithoutABranchDoesNotProveTheSelectedOne() throws Exception {
+    when(catalogue.detail(any(), any())).thenReturn(detailIn(null));
+    get(DETAIL + STAY + "&branchId=" + UUID.randomUUID(), 404);
+    get(DETAIL + STAY, 200);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "not-a-uuid", "1-2-3-4-5"})
+  void rejectsAMalformedBranchBeforeLookup(String branch) throws Exception {
+    get(DETAIL + MARKET + "&branchId=" + branch, 400);
+    verifyNoInteractions(catalogue);
+  }
+
+  @Test
+  void rejectsARepeatedBranchBeforeLookup() throws Exception {
+    String branch = "&branchId=" + UUID.randomUUID();
+    get(DETAIL + MARKET + branch + branch, 400);
+    verifyNoInteractions(catalogue);
+  }
+
+  private static Optional<Detail> detailIn(UUID branch) {
+    return Optional.of(
+        new Detail(
+            "JP-TYO",
+            PROVIDER,
+            new Room(
+                ROOM,
+                branch,
+                null,
+                "Twin",
+                RoomType.SINGLE_TWIN_BED,
+                Basis.STAY_AVAILABILITY,
+                2,
+                BigDecimal.valueOf(25),
+                Set.of(),
+                List.of(),
+                null)));
   }
 
   @ParameterizedTest
