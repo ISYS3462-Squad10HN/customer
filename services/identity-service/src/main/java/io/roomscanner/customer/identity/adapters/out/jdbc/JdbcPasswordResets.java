@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
+import io.roomscanner.customer.identity.application.AccountMoving;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordChange;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordResets;
@@ -33,13 +34,14 @@ public final class JdbcPasswordResets implements PasswordResets {
     return Boolean.TRUE.equals(
         transactions.execute(
             status -> {
-              // The account row is the lock shared with a reset, a refresh and a sign-in.
+              // The account row is the lock shared with a reset, a refresh and a sign-in. A link
+              // for an account that moves would end with the move (#97).
               boolean eligible =
                   sql.sql(
                           """
                           SELECT customer_id FROM customer_account
                           WHERE customer_id = :id AND email = :email AND auth_method = 'LOCAL'
-                              AND status = 'ACTIVE' FOR UPDATE
+                              AND status = 'ACTIVE' AND migration_id IS NULL FOR UPDATE
                           """)
                       .param("id", customerId)
                       .param("email", mail.recipient())
@@ -96,6 +98,8 @@ public final class JdbcPasswordResets implements PasswordResets {
     var unchanged = new AtomicBoolean();
     try {
       return change(tokenHash, passwordHash, clock, beforeCommit, unchanged);
+    } catch (AccountMoving ex) {
+      throw ex;
     } catch (RuntimeException ex) {
       throw new ConfirmFailure(unchanged.get(), ex);
     }
@@ -114,18 +118,23 @@ public final class JdbcPasswordResets implements PasswordResets {
               var account =
                   sql.sql(
                           """
-                          SELECT customer_id FROM customer_account WHERE customer_id = (
+                          SELECT customer_id, migration_id FROM customer_account
+                          WHERE customer_id = (
                               SELECT customer_id FROM one_time_token
                               WHERE token_hash = :hash AND purpose = 'PASSWORD_RESET')
                               AND auth_method = 'LOCAL' AND status = 'ACTIVE' FOR UPDATE
                           """)
                       .param("hash", tokenHash)
-                      .query(UUID.class)
+                      .query(
+                          (row, n) ->
+                              new LockedAccount(
+                                  row.getObject("customer_id", UUID.class),
+                                  row.getObject("migration_id") != null))
                       .optional();
               if (account.isEmpty()) {
                 return false;
               }
-              UUID customerId = account.get();
+              UUID customerId = account.get().customerId();
               // Read after the wait: the link may have expired while another request held the lock.
               OffsetDateTime now = utc(clock.instant().truncatedTo(ChronoUnit.MICROS));
               int used =
@@ -141,6 +150,10 @@ public final class JdbcPasswordResets implements PasswordResets {
                 return false;
               }
               unchanged.set(true);
+              if (account.get().moving()) {
+                // Rolls the link back. It ends if the account leaves, and works again if it stays.
+                throw new AccountMoving();
+              }
               // One reset ends every other link, sent or still queued.
               sql.sql(
                       """
@@ -181,6 +194,8 @@ public final class JdbcPasswordResets implements PasswordResets {
               return true;
             }));
   }
+
+  private record LockedAccount(UUID customerId, boolean moving) {}
 
   private static OffsetDateTime utc(Instant instant) {
     return instant.atOffset(ZoneOffset.UTC);
