@@ -2,7 +2,9 @@
 
 Commerce books rooms owned by Squad 4 and Squad 9 through the PMS. The room's owner sets the price, collects the payment and pays any refund. Commerce holds the customer's order, sends the requests and shows what the owner decided. The messages follow PMS contract [part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479/technical-documents/pms-contract), part 2 and part 4 at `0ebe479`.
 
-That contract is still marked as proposed. Keep this link off in shared environments until the squads agree on [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203).
+That contract is still marked as proposed. Keep this link off in shared environments until the squads agree on [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203). The scoped search clarification in [PMS #25](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/25) is not booking or Production approval. [PMS Part 2](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/acd7889c3fb8726f27c154f2ee109ccfbbc9352a/technical-documents/pms-contract/02-booking-operations.md) and [Part 4](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/acd7889c3fb8726f27c154f2ee109ccfbbc9352a/technical-documents/pms-contract/04-payment-operations.md) at that comparison revision retain the same file content as the original pin.
+
+The merged [API Contract #52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) concerns CP-owned Stripe payout accounts for CP–PP escrow. It does not replace the PMS owner-collected flow. For a PMS order CP never collects, captures or refunds the owner's payment; its create carries the original owner-issued payment session ID with mode `OWNER_COLLECTED`, not a CP payment token or owner gateway payment reference.
 
 ## What is sent
 
@@ -54,10 +56,31 @@ The link is off by default. In `commerce-demo` a simulated partner then answers.
 | Setting | Meaning |
 | --- | --- |
 | `COMMERCE_PMS_KAFKA_ENABLED=true` | Use the PMS topics for partner stays. |
-| `COMMERCE_PMS_RETURN_ORIGIN` | Portal origin the owner's payment page returns to. It has no default, and Commerce refuses to start without it when the link is on. It must be `https`, or `http://localhost` for local work. |
+| `COMMERCE_PMS_RETURN_ORIGIN` | Portal origin the owner's payment page returns to. Enabling the link requires a syntactically valid origin, but startup does not establish owner registration. Use `http://localhost` only for agreed local development; shared environments need their separately approved HTTPS origin. |
 | `COMMERCE_PMS_PAYPAL_HOST` | `www.sandbox.paypal.com` by default, or `www.paypal.com`. |
 
 `infra/data/kafka.sh` creates the response and outcome topics, their dead-letter topics and Commerce's permissions. The PMS creates the three request topics. Commerce refuses to start if a topic it reads is missing, or if the broker connection is not `SASL_SSL` with hostname checks.
+
+### Return addresses and environment agreement
+
+Proposed Part 2 transport is the requester's own squad broker: the PMS relays to the owning squad and answers on the requester's broker. Squad 10's broker owner and the PMS deployment owner must confirm the topology for each environment and record the separate PMS identity and operation scope privately. This is not partner access or permission provisioning.
+
+Part 4 sections 3 and 8 specify distinct, absolute `successUrl` and `cancelUrl`, each at most 500 characters with no user information; owners compare the registered origin (scheme, host and port) and pass the addresses to the payment gateway unchanged. The current demo helper constructs the addresses from the configured origin and CP order UUID:
+
+- Success: `/trips?partner=<orderId>&payment=returned`. Reporting this return asks the owner to verify payment and create, subject to the durable replacement decision. It does not prove that payment succeeded.
+- Cancel: `/trips?partner=<orderId>`. This opens the order for inspection; merely returning does not request a reservation cancellation or report payment success. The order still depends on authoritative owner verification, explicit user choices and existing automated recovery.
+
+Only Squad 10's development localhost origin rule has Team 17's assent. The following exact public website origins are **proposed registration rows**, not configured or approved by the PMS or room owners:
+
+| Environment | Proposed requesting origin | Evidence and remaining decision |
+| --- | --- | --- |
+| Testing | `https://test-roomscanner.itsb1n.id.vn` | Public ingress reaches its sign-in edge; register with Team 17 and the affected owners before a paired run. |
+| Demo | Not proposed | Team 19 must confirm whether a separate environment exists and, if so, its origin. |
+| Production | `https://roomscanner.itsb1n.id.vn` | Public root returns HTTP 200 over valid TLS; no partner return route, owner claim or acceptance is established. |
+
+Team 19 must obtain Team 17 and affected room-owner agreement on these rows. The owner payment-page domains are also environment-specific: Squad 4 uses Stripe's hosted checkout domain; Squad 9 uses the sandbox PayPal domain for test and the live PayPal domain for Production only after its owner verifies readiness. Keep payment verification in the authorized sandbox; the listed live domain is not authorization to configure or use live payments.
+
+The normal browser partner checkout remains absent: the shared [CP OpenAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/554225a37e44f7e65f84c07fa1f1e083c0a8e498/API%20contracts/customer-portal.openapi.yaml) does not adopt a non-demo owner-collected route, and the normal gateway does not route `/demo/partner`. Do not publish a demo return path or enable the helper to compensate. Team 19 must agree the normal browser contract and route separately from the owner-origin table and pass authenticated joint acceptance before customer enablement.
 
 These queries list what is still open:
 
@@ -98,8 +121,8 @@ The PMS, Squad 4 and Squad 9 have not taken part in any of these checks.
 ## Still open
 
 - The portal's partner page books one fixed room, the Hanoi Lotus Hotel's Lotus Double from Squad 9. Rooms that partners share through search do not lead to it yet.
-- The contract says the PMS issues its booking ID with the price, but the quote answer has no field for it. Commerce keeps `pmsBookingId` if the quote carries it and otherwise learns it from a later answer. Squad 9 (Team 17) still has to confirm the field.
+- Part 2 says the PMS issues its booking ID when the quote succeeds, but the quote reply table has no field for it. The merged PMS [QuoteRelay](https://github.com/RMIT-Squad-9-System-Architecture/pms-service/blob/a643d0c97e21c2b9dc99a839965329c6c287efdb/src/main/java/com/roomscanner/pms/booking/service/QuoteRelay.java#L268-L308) creates the routing UUID internally without adding it to the requester quote payload. The CP-to-PMS create table binds the existing `orderId`, `quoteId` and `paymentSessionId`; the PMS adds its routing ID on the owner leg. Commerce keeps `pmsBookingId` if the quote carries it and otherwise learns it from a later answer. Team 17 must confirm the reply field and cancellation identity before real adoption; never invent the PMS ID.
 - The browser contract has no fields yet for the payment page or the guest's details of a partner stay. Until it does, partner stays have no address outside `commerce-demo`.
 - The PMS needs its own login and permissions on our broker. `kafka.sh` does not create them.
 - Commerce does not yet notify the customer about a confirmation or a failed refund, or flag a refund that stays pending for 26 hours.
-- Squad 10's HTTPS return addresses for Testing, demo and production are not registered with Squad 9 (Team 17) yet. The contract only settles `localhost`.
+- Squad 10's HTTPS return addresses for Testing, demo and Production are not registered in Part 4. Team 19 and Team 17 must record the exact rows and obtain the relevant room owners' confirmation. Confirm the quote-time `pmsBookingId` wire field with Team 17 under [#76](https://github.com/ISYS3462-Squad10HN/customer/issues/76) and replay the original `orderId`, `quoteId`, `paymentSessionId`, `pmsBookingId` and correlation through create/cancel/recovery as applicable. Signed Testing and Production acceptance remain separate; local or signed stand-in runs do not establish actual PMS or owner-payment behavior.
