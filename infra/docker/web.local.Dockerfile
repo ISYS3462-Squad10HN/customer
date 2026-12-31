@@ -12,6 +12,8 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080", "--strict
 
 FROM dependencies AS build
 ARG VITE_COMMERCE_DEMO=false
+ARG VITE_LOCAL_ROOM_MEDIA_SCOPE
+ARG VITE_PMS_ROOM_MEDIA_ORIGINS
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
