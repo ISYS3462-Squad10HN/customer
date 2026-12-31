@@ -85,6 +85,103 @@ class ProviderRoomsTest {
     assertThat(result.rooms().getFirst().basis()).isEqualTo(Basis.CATALOGUE);
   }
 
+  private static String scopedNotFound() {
+    return ProviderCatalogue.JSON.writeValueAsString(
+        Map.of(
+            "status",
+            "NOT_FOUND",
+            "providerId",
+            PROVIDER,
+            "cityCode",
+            "JP-TYO",
+            "rooms",
+            List.of(),
+            "error",
+            Map.of("code", "ERR_ROOM_NOT_FOUND", "message", "Provider or room not found.")));
+  }
+
+  @Test
+  void cityScopedTypedNotFoundDoesNotRetryUnscoped() throws Exception {
+    var requests = new ArrayList<String>();
+    var lookup =
+        new RoomLookup(
+            new ProviderRooms(
+                bytes -> {
+                  requests.add(new String(bytes, StandardCharsets.UTF_8));
+                  return scopedNotFound().getBytes(StandardCharsets.UTF_8);
+                }));
+
+    assertThat(lookup.detail(STAY, ROOM)).isEmpty();
+    assertThat(requests)
+        .singleElement()
+        .satisfies(request -> assertThat(request).contains("JP-TYO", ROOM.toString()));
+    assertThat(lookup.list(STAY)).isEmpty();
+    assertThat(requests).hasSize(2);
+    assertThat(requests.getLast()).contains("JP-TYO", PROVIDER.toString()).doesNotContain("roomId");
+  }
+
+  @Test
+  void successAndTypedNotFoundWithoutTheOriginalCityAreUnverifiable() {
+    for (String response : List.of(RESPONSE, scopedNotFound())) {
+      var missingCity =
+          (tools.jackson.databind.node.ObjectNode) ProviderCatalogue.JSON.readTree(response);
+      missingCity.remove("cityCode");
+      var wrongCity =
+          (tools.jackson.databind.node.ObjectNode) ProviderCatalogue.JSON.readTree(response);
+      wrongCity.put("cityCode", "KR-SEL");
+      for (String unverified : List.of(missingCity.toString(), wrongCity.toString())) {
+        var requests = new ArrayList<String>();
+        var lookup =
+            new RoomLookup(
+                new ProviderRooms(
+                    bytes -> {
+                      requests.add(new String(bytes, StandardCharsets.UTF_8));
+                      return unverified.getBytes(StandardCharsets.UTF_8);
+                    }));
+        assertThatThrownBy(() -> lookup.detail(STAY, ROOM)).isInstanceOf(InvalidReply.class);
+        assertThat(requests)
+            .singleElement()
+            .satisfies(request -> assertThat(request).contains("JP-TYO", ROOM.toString()));
+        assertThatThrownBy(() -> lookup.list(STAY)).isInstanceOf(InvalidReply.class);
+        assertThat(requests).hasSize(2);
+        assertThat(requests.getLast())
+            .contains("JP-TYO", PROVIDER.toString())
+            .doesNotContain("roomId");
+      }
+    }
+  }
+
+  @Test
+  void scopedSoldOutDetailKeepsTheRoomWhileTheAvailableListIsEmpty() throws Exception {
+    var detail = ProviderCatalogue.JSON.readTree(RESPONSE);
+    ((tools.jackson.databind.node.ObjectNode) detail.at("/rooms/0")).put("availableQuantity", 0);
+    var listing =
+        (tools.jackson.databind.node.ObjectNode) ProviderCatalogue.JSON.readTree(RESPONSE);
+    listing.putArray("rooms");
+    var requests = new ArrayList<String>();
+    var lookup =
+        new RoomLookup(
+            new ProviderRooms(
+                bytes -> {
+                  String request = new String(bytes, StandardCharsets.UTF_8);
+                  requests.add(request);
+                  var reply =
+                      ProviderCatalogue.JSON.readTree(bytes).has("roomId") ? detail : listing;
+                  return ProviderCatalogue.JSON.writeValueAsBytes(reply);
+                }));
+    var soldOut = lookup.detail(STAY, ROOM).orElseThrow();
+    assertThat(soldOut.roomId()).isEqualTo(ROOM);
+    assertThat(soldOut.quantity()).isZero();
+    assertThat(soldOut.basis()).isEqualTo(Basis.STAY_AVAILABILITY);
+    assertThat(soldOut.discount()).isNotNull();
+    assertThat(lookup.list(STAY).orElseThrow().rooms()).isEmpty();
+    assertThat(requests).hasSize(2);
+    assertThat(requests.getFirst())
+        .contains("JP-TYO", ROOM.toString())
+        .doesNotContain("roomQuantity");
+    assertThat(requests.getLast()).contains("JP-TYO", "roomQuantity").doesNotContain("roomId");
+  }
+
   @Test
   void missingIsDifferentFromAnUnverifiableReply() throws Exception {
     var missing =
