@@ -1,3 +1,5 @@
+import { signInHref } from '../../app/routes';
+import { followPortalLink } from '../../app/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEventHandler } from 'react';
 import type { EventFormError, EventMarket, EventWrite } from './eventWrite';
@@ -5,7 +7,8 @@ import { useEventAdminActions } from './useEventAdminActions';
 import './event-admin-form.css';
 
 type EventAdminFormProps = {
-  event?: EventWrite;
+  event?: EventWrite & { eventId?: string };
+  recovery?: 'unknown' | 'signed-out' | 'forbidden' | 'missing';
   markets: readonly EventMarket[];
   onSubmit: FormEventHandler<HTMLFormElement>;
   error?: string | EventFormError;
@@ -20,6 +23,7 @@ export function EventAdminForm({
   markets,
   onSubmit,
   error,
+  recovery,
   saving = false,
   conflict,
   onRemove,
@@ -45,8 +49,12 @@ export function EventAdminForm({
     }
     return {};
   }
+  const recoveryLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (recovery) recoveryLink.current?.focus();
+  }, [recovery]);
   const busy = saving || removing;
-  const blocked = busy || Boolean(conflict);
+  const blocked = busy || Boolean(conflict || recovery);
   const {
     dialogProps,
     titleId,
@@ -63,10 +71,49 @@ export function EventAdminForm({
         className="rs-stay rs-stay-content event-admin-form"
         onSubmit={submit}
       >
-        <fieldset disabled={busy} className="rs-stay-panel">
-          <legend>
-            {event ? 'Edit regional event' : 'Create regional event'}
-          </legend>
+        <header className="rs-stay-heading">
+          <h1>{event ? 'Edit regional event' : 'Create regional event'}</h1>
+          <a
+            ref={recovery === 'signed-out' ? undefined : recoveryLink}
+            className="rs-button"
+            href="/admin/events"
+            onClick={(e) => followPortalLink(e, '/admin/events')}
+          >
+            {recovery === 'unknown'
+              ? 'Check event list'
+              : 'Manage regional events'}
+          </a>
+        </header>
+        {recovery && (
+          <p className="rs-status rs-status--error" role="alert">
+            {recovery === 'unknown' &&
+              'We could not confirm whether the event was created. Check the event list before creating another event.'}
+            {recovery === 'signed-out' && (
+              <>
+                Your session has ended.{' '}
+                <a
+                  ref={recoveryLink}
+                  href={signInHref(
+                    event?.eventId
+                      ? '/admin/events/' + event.eventId + '/edit'
+                      : '/admin/events/new',
+                  )}
+                >
+                  Sign in
+                </a>{' '}
+                to continue.
+              </>
+            )}
+            {recovery === 'forbidden' &&
+              'An administrator account is required to manage events.'}
+            {recovery === 'missing' && 'This event is no longer available.'}
+          </p>
+        )}
+        <fieldset
+          disabled={busy || Boolean(recovery)}
+          className="rs-stay-panel"
+        >
+          <legend>Event details</legend>
           <div className="event-admin-form__field">
             <label htmlFor={id + '-name'}>Event name</label>
             <input
@@ -165,7 +212,7 @@ export function EventAdminForm({
             <button
               className="rs-button rs-button--primary"
               type="submit"
-              disabled={Boolean(conflict)}
+              disabled={blocked}
             >
               {saving ? 'Saving…' : 'Save event'}
             </button>

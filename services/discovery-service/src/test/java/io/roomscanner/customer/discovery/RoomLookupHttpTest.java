@@ -64,6 +64,12 @@ class RoomLookupHttpTest {
   @MockitoBean io.roomscanner.customer.discovery.application.SearchProviders.Catalogue localSearch;
 
   @Test
+  void stockRoomRoutesRejectUnregisteredPpMarkets() throws Exception {
+    get(LIST + "?cityCode=JP-SPK", 400);
+    get(DETAIL + "?cityCode=KR-PUS", 400);
+  }
+
+  @Test
   void slowCatalogueDeadlineReturnsUnavailableAndRetryCompletes() throws Exception {
     var release = new CountDownLatch(1);
     var empty = new Page(List.of(), null);
