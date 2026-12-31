@@ -13,6 +13,10 @@ The new tests in [Testing fixtures](../scripts/deploy/testing/test_apply.py) exe
 
 These are regressions for existing recovery primitives, not execution of any rehearsal. File-write failures are synthetic before-write failures; they do not establish crash durability. Linux-specific persistence, locking, process termination, filesystem restart and service behavior require separate verification before deployment.
 
+## Pure observation consistency check
+
+[Observation comparison](testing_rehearsal_observations.py) has no operational caller. It checks only that synthetic supplied image sets cover the expected units, differ between baseline and candidate, match the observed baseline/candidate/restored sets, and leave the active revision at the baseline. [Unit tests](test_testing_rehearsal_observations.py) cover incomplete, mismatched and incorrectly activated observations. An empty mismatch list proves only internal consistency: it cannot verify authorization, signatures, source provenance, readiness, actual recovery, persistence or receipt issuance. Keep these existing trusted checks separate.
+
 ## Future fixture acceptance (pending design and source review)
 
 The ADR states the behavior, but reviewers must still agree how the existing authorized Testing operator records exact single-use approval, and how rehearsal consumption, recovery intent and terminal evidence are distinguished durably from ordinary deployment state across restart. Until that decision, do not add executable privileged paths, enable flags, change trust, or claim the proposed tests have passed.
