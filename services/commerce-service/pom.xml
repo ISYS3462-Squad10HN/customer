@@ -12,6 +12,11 @@
     <artifactId>commerce-service</artifactId>
     <dependencies>
         <dependency>
+            <groupId>io.roomscanner.customer</groupId>
+            <artifactId>registry-client-security</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>com.stripe</groupId>
             <artifactId>stripe-java</artifactId>
             <version>35.0.0</version>

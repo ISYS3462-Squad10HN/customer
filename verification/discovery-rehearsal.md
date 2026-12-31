@@ -16,6 +16,7 @@ npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 Start each command in a separate terminal. Leave WEB_DISCOVERY_FIXTURE_TARGET unset to avoid bypassing the gateway. The default Vite API proxy must point to port 18430 for this exercise.
 
 ```powershell
+mvn -pl services/registry-client-security -am -DskipTests install
 mvn -pl services/discovery-service spring-boot:test-run "-Dspring-boot.run.main-class=io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication" "-Dspring-boot.run.arguments=--server.port=18429 --server.address=127.0.0.1 --eureka.client.enabled=false --fixture.outage-market=KR-SEL"
 
 java -jar infra/api-gateway/target/api-gateway.jar --spring.config.additional-location=file:./verification/discovery-gateway.yml
@@ -131,7 +132,7 @@ From the repository root in Bash, with Docker Compose and the local dev images:
     -w /tmp/build maven:3.9.11-eclipse-temurin-25 sh -ec '
       cp /src/pom.xml .
       cp -r /src/services /src/infra .
-      mvn -o -ntp -B -pl services/discovery-service -Dtest=DiscoveryBrokerTest test'
+      mvn -o -ntp -B -pl services/discovery-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=DiscoveryBrokerTest test'
 )
 ```
 

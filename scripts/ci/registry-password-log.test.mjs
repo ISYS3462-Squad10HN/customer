@@ -13,6 +13,9 @@ test('services that hold the registry password hide logins in their logs', () =>
   const blocks = read('compose.dev.yml').split(/^(?=\S)/m).filter(block => block.includes('EUREKA_DEFAULT_ZONE:'));
   assert.equal(blocks.length, 1, 'the registry address belongs in the shared discovery settings only');
   assert.match(blocks[0], /^x-discovery-environment:/);
+  // Stage 1 intentionally preserves the old Compose format and every #390 log protection.
+  assert.match(blocks[0], /^ {2}EUREKA_DEFAULT_ZONE: "http:\/\/registry:\$\{REGISTRY_PASSWORD:\?[^}]+\}@service-registry:8761\/eureka\/"$/m);
+  assert.doesNotMatch(blocks[0], /^ {2}EUREKA_AUTH_PASSWORD:/m);
 
   const pattern = blocks[0].match(/^ {2}LOGGING_PATTERN_CONSOLE: "%replace\((.*)\)\{'(.*)', '(.*)'\}"$/m);
   assert.ok(pattern, 'the console pattern must replace logins');
