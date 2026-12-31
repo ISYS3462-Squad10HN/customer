@@ -121,7 +121,9 @@ The header preserves the five primary destinations, route access, skip link,
 focus handling and notification counts. Visible text accompanies decorative
 travel icons; the active destination has a tinted surface, stronger text and a
 short indicator. The compact grid keeps the source/tab order without a menu or
-sticky overlay. The Inbox badge displays up to 99+ while retaining the exact
+sticky overlay. At narrow widths the rail leaves sufficient room for the active
+Account label with a reserved scrollbar; the compact layout extends to 56rem
+to avoid compressing labels when the Inbox count is visible. The Inbox badge displays up to 99+ while retaining the exact
 accessible count. Forced colors retain the text wordmark and current-link
 border; reduced motion disables the existing sliding transition.
 
@@ -133,6 +135,7 @@ Playwright setup in [Discovery rehearsal](../../verification/discovery-rehearsal
 run `node verification/portal-header.cjs` from the repository root. The browser
 check uses only synthetic requests and verifies the keyboard sequence, skip
 link, focus, five visible targets, reflow, current destination, forced colors,
-and 123 unread Inbox updates after a 503 retry. Also inspect desktop and phone
+and 123 unread Inbox updates after a 503 retry, including the 320px reserved
+scrollbar and 833/897px layout transition. Also inspect desktop and phone
 screenshots and browser zoom. Signed Testing and physical devices remain
 separate evidence under #117; this does not change registered destinations.

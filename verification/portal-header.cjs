@@ -14,12 +14,17 @@ async function checkLayout(header) {
       targets: links.map((link) => {
         const { x, y, width, height } = link.getBoundingClientRect();
         const label = link.querySelector(".portal-nav__label");
+        const bounds = label.getBoundingClientRect();
         return {
           x,
           y,
           width,
           height,
           label: label.textContent,
+          labelFits:
+            bounds.left >= x - 1 &&
+            bounds.right <= x + width + 1 &&
+            label.scrollWidth <= label.clientWidth + 1,
           // Normal text at these widths must fit without splitting a word.
           singleLine:
             label.getBoundingClientRect().height <=
@@ -37,6 +42,7 @@ async function checkLayout(header) {
         target.height >= 44 &&
         target.x >= 0 &&
         target.x + target.width <= layout.viewport &&
+        target.labelFits &&
         target.singleLine,
       JSON.stringify(target),
     );
@@ -202,6 +208,19 @@ async function verify(browser, width, forcedColors = "none") {
     assert.equal(await inbox.count(), 1);
     await checkLayout(header);
     await checkIndicator(header, account);
+    if (width === 320) {
+      // A reserved scrollbar narrows the available rail even at 320 CSS px.
+      // Check the widest active label after real SPA navigation.
+      await page.addStyleTag({ content: "html { scrollbar-gutter: stable; }" });
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+      await checkLayout(header);
+      await checkIndicator(header, account);
+    }
     if (forcedColors === "active") {
       assert.ok(await header.locator(".portal-brand span").isVisible());
       assert.equal(
@@ -225,7 +244,7 @@ async function verify(browser, width, forcedColors = "none") {
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   });
   try {
-    for (const width of [320, 390, 768, 833, 1440])
+    for (const width of [320, 390, 768, 833, 897, 1440])
       await verify(browser, width);
     await verify(browser, 320, "active");
   } finally {
