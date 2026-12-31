@@ -410,25 +410,40 @@ test('accepts a complete dated premium policy and preserves whole cents', async 
   ).toEqual({ kind: 'detail', room: reply });
 });
 
-test('a dated local room explains the returned Premium offer without repricing the stay', async () => {
-  const reply = {
-    ...room,
-    discountPolicy: {
-      ...premium,
-      packageName: 'Summer escape',
-      discountPercentage: 12.5,
-    },
-  };
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(reply)));
-  const text = render(
-    await fetchRoomDetail(api, roomId, new AbortController().signal),
-  ).replace(/<[^>]+>/g, '');
-  expect(text).toContain('Premium offer: 12.5% off for eligible members');
-  expect(text).toContain('Summer escape');
-  expect(text).toContain('The quote confirms eligibility and the final price.');
-  expect(text).toMatch(/USD\s+25.00/);
-  expect(text).toMatch(/Est. USD\s+225.00/);
-});
+test.each([
+  { percentage: 12.5, display: '12.5' },
+  { percentage: 100 / 3, display: '33.33' },
+  { percentage: 15, display: '15' },
+])(
+  'a dated local room displays $display% off without repricing the stay',
+  async ({ percentage, display }) => {
+    const reply = {
+      ...room,
+      discountPolicy: {
+        ...premium,
+        packageName: 'Summer escape',
+        discountPercentage: percentage,
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(reply)));
+    const result = await fetchRoomDetail(
+      api,
+      roomId,
+      new AbortController().signal,
+    );
+    expect(result).toEqual({ kind: 'detail', room: reply });
+    const text = render(result).replace(/<[^>]+>/g, '');
+    expect(text).toContain(
+      `Premium offer: ${display}% off for eligible members`,
+    );
+    expect(text).toContain('Summer escape');
+    expect(text).toContain(
+      'The quote confirms eligibility and the final price.',
+    );
+    expect(text).toMatch(/USD\s+25.00/);
+    expect(text).toMatch(/Est. USD\s+225.00/);
+  },
+);
 
 test('no offer is promised for absent policy, insufficient stock or a shared catalogue room', () => {
   const local = {

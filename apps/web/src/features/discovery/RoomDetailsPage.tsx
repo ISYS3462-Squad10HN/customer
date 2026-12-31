@@ -20,6 +20,10 @@ import { searchHref } from './searchCriteria';
 import './searchPages.css';
 import { MoreStays } from './MoreStays';
 
+const policyPercentage = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
 function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
     return (
@@ -136,8 +140,9 @@ export function RoomDetailFeedback({
               {policy ? (
                 <>
                   <strong>
-                    Premium offer: {policy.discountPercentage}% off for eligible
-                    members
+                    Premium offer:{' '}
+                    {policyPercentage.format(policy.discountPercentage)}% off
+                    for eligible members
                   </strong>
                   {policy.packageName.trim()
                     ? ` (${policy.packageName.trim()})`
