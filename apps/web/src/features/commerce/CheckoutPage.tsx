@@ -54,11 +54,39 @@ const demoOutcomes: Record<string, string> = {
   demo_lost: 'Lost response',
 };
 
+type QuoteTotal = Pick<Quote, 'currency' | 'amountMinor'>;
 type QuoteRequest = {
   key: string;
   refreshOf?: string;
   reprice: boolean;
+  previous?: QuoteTotal;
 };
+
+function quoteTotal(quote: Quote): QuoteTotal {
+  return { currency: quote.currency, amountMinor: quote.amountMinor };
+}
+
+function readTotal(value: unknown): QuoteTotal | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const total = value as Partial<QuoteTotal>;
+  if (
+    (total.currency === 'USD' || total.currency === 'KRW') &&
+    typeof total.amountMinor === 'number' &&
+    Number.isSafeInteger(total.amountMinor) &&
+    total.amountMinor >= 0
+  )
+    return { currency: total.currency, amountMinor: total.amountMinor };
+  return undefined;
+}
+
+function readLastTotal(storageKey: string, handle: string | null) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    return handle && saved?.quoteId === handle ? readTotal(saved) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function readRefreshAttempt(storageKey: string): QuoteRequest | undefined {
   try {
@@ -72,6 +100,7 @@ function readRefreshAttempt(storageKey: string): QuoteRequest | undefined {
         key: saved.key,
         refreshOf: saved.refreshOf,
         reprice: saved.reprice,
+        previous: readTotal(saved.previous),
       };
   } catch {
     // An unreadable value cannot identify a previous request.
@@ -364,10 +393,11 @@ function QuoteReview({
     ':' +
     JSON.stringify(stayRequest(selection));
   const refreshStorage = storage + ':refresh';
+  const totalStorage = storage + ':lastTotal';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
   const [quote, setQuote] = useState<Quote>();
-  const [previous, setPrevious] = useState<Quote>();
+  const [previous, setPrevious] = useState<QuoteTotal>();
   const [accepted, setAccepted] = useState<string>();
   const acceptBox = useRef<HTMLInputElement>(null);
   const [expired, setExpired] = useState(false);
@@ -412,6 +442,7 @@ function QuoteReview({
       if (!isId(result.bookingId))
         throw new Error('We could not verify your original order yet.');
       setBooking(result);
+      return result;
     },
     [demo],
   );
@@ -423,6 +454,9 @@ function QuoteReview({
         setNeedsAcceptance(false);
         setMessage('');
         const saved = sessionStorage.getItem(storage);
+        const persisted = readRefreshAttempt(refreshStorage);
+        const matchingRefresh =
+          !demo && saved && persisted?.refreshOf === saved;
         // Never start a separate intent when the handle of the interrupted payment was lost.
         if (retryFailed && !saved)
           throw new Error(
@@ -430,9 +464,14 @@ function QuoteReview({
           );
         if (saved && !retryFailed) {
           try {
-            await recover(saved, signal);
-            sessionStorage.removeItem(refreshStorage);
-            return;
+            const recovered = await recover(saved, signal);
+            // A failed prior booking is not proof the pending replacement quote was lost.
+            // Resume only the previously requested quote; do not create another payment.
+            if (!matchingRefresh || recovered.paymentStatus !== 'FAILED') {
+              if (demo || recovered.paymentStatus !== 'FAILED')
+                sessionStorage.removeItem(refreshStorage);
+              return;
+            }
           } catch (cause) {
             if (!(cause instanceof CheckoutError)) throw cause;
             // A missing route or a quote owned by someone else proves nothing about payment.
@@ -453,12 +492,16 @@ function QuoteReview({
         }
         // An interrupted request can still claim the intent after a 404. Refresh
         // under the original handle so the server serializes the two operations.
-        const attempt = (quoteRequest.current ??= (!quote && !retryFailed
-          ? readRefreshAttempt(refreshStorage)
+        const attempt = (quoteRequest.current ??= (matchingRefresh ||
+        (!saved && !quote && !retryFailed)
+          ? persisted
           : undefined) ?? {
           key: crypto.randomUUID(),
           refreshOf: saved ?? quote?.quoteId,
           reprice,
+          previous: quote
+            ? quoteTotal(quote)
+            : readLastTotal(totalStorage, saved),
         });
         if (attempt.refreshOf)
           sessionStorage.setItem(refreshStorage, JSON.stringify(attempt));
@@ -474,7 +517,6 @@ function QuoteReview({
           );
         } catch (cause) {
           if (
-            (!saved || retryFailed) &&
             attempt.refreshOf &&
             cause instanceof CheckoutError &&
             cause.status === 409 &&
@@ -499,12 +541,23 @@ function QuoteReview({
           setPending(false);
           setBooking(undefined);
         }
-        setPrevious(quote);
+        setPrevious(
+          attempt.previous ?? (quote ? quoteTotal(quote) : undefined),
+        );
         setQuote(replacement);
         setExpired(false);
       });
     },
-    [run, selection, storage, refreshStorage, canQuote, demo, recover],
+    [
+      run,
+      selection,
+      storage,
+      refreshStorage,
+      totalStorage,
+      canQuote,
+      demo,
+      recover,
+    ],
   );
   useEffect(() => {
     if (online && !quote && !booking && (!waitingForBranch || canQuote)) load();
@@ -538,9 +591,14 @@ function QuoteReview({
       // Card details are checked by Stripe before anything is sent; a rejection charges nothing.
       const paymentMethodToken = card ? await card.token() : token;
       signal.throwIfAborted();
-      // Save only the opaque quote handle before sending. Never persist the payment method.
+      // Save the opaque quote handle and display-only total before sending. Never persist the card.
       sessionStorage.setItem(storage, quote.quoteId);
-      sessionStorage.removeItem(refreshStorage);
+      if (demo) sessionStorage.removeItem(refreshStorage);
+      else
+        sessionStorage.setItem(
+          totalStorage,
+          JSON.stringify({ quoteId: quote.quoteId, ...quoteTotal(quote) }),
+        );
       setPending(true);
       setMessage('');
       try {
@@ -558,6 +616,7 @@ function QuoteReview({
           throw new Error(
             'Order confirmation is incomplete. Check the original payment.',
           );
+        sessionStorage.removeItem(refreshStorage);
         // The order page shows the status the server recorded, including an unfinished bank check.
         if (card && result.paymentStatus !== 'CAPTURED')
           await finishCardPayment(
@@ -569,6 +628,7 @@ function QuoteReview({
         navigate(orderLink(result.bookingId));
       } catch (cause) {
         if (!demo && cause instanceof CheckoutError && cause.status === 402) {
+          sessionStorage.removeItem(refreshStorage);
           setAccepted(undefined);
           setMessage(cause.message);
           await recover(quote.quoteId, signal);
@@ -582,7 +642,20 @@ function QuoteReview({
               cause.code,
             ))
         ) {
-          sessionStorage.removeItem(storage);
+          if (demo) sessionStorage.removeItem(storage);
+          else {
+            // A rejected submission did not authorize another charge. Request new
+            // terms for the same intent on explicit refresh or reload, and retain
+            // the previous total for the customer's next acceptance.
+            const refresh: QuoteRequest = {
+              key: crypto.randomUUID(),
+              refreshOf: quote.quoteId,
+              reprice: false,
+              previous: quoteTotal(quote),
+            };
+            quoteRequest.current = null;
+            sessionStorage.setItem(refreshStorage, JSON.stringify(refresh));
+          }
           setPending(false);
           setAccepted(undefined);
           setMessage(cause.message);
