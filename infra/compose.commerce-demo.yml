@@ -88,6 +88,10 @@ services:
       # Off: the simulated owner answers. On: the Provider Portal's topics must exist first.
       COMMERCE_PROVIDER_KAFKA_ENABLED: ${COMMERCE_PROVIDER_KAFKA_ENABLED:-false}
       COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP: ${COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP:-}
+      # Payout account setup for providers. Also needs the Provider Portal link above.
+      COMMERCE_PAYOUT_ACCOUNTS_ENABLED: ${COMMERCE_PAYOUT_ACCOUNTS_ENABLED:-false}
+      COMMERCE_PAYOUT_RETURN_URL: ${COMMERCE_PAYOUT_RETURN_URL:-}
+      COMMERCE_PAYOUT_REFRESH_URL: ${COMMERCE_PAYOUT_REFRESH_URL:-}
       # Off: a simulated partner answers. On: the PMS request topics must exist first.
       COMMERCE_PMS_KAFKA_ENABLED: ${COMMERCE_PMS_KAFKA_ENABLED:-false}
       COMMERCE_PMS_RETURN_ORIGIN: ${COMMERCE_PMS_RETURN_ORIGIN:-}

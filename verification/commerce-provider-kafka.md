@@ -21,6 +21,38 @@ Outbox rows hold the schedule, so a restart continues where it stopped. Two inst
 
 A message Commerce cannot use goes to `<topic>.dlq` at once. While the database is down, the message is retried until it returns, and later messages on that partition wait. Any other failure is retried six times first. Nothing reads the dead-letter topics automatically. Fix the cause, then ask PP to send the outcome again or let the status check recover an open order.
 
+### Payout accounts
+
+A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [merged API Contract #52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at [`75c5bfd`](https://github.com/ISYS3462-Squad10HN/api-contract/commit/75c5bfdb28e735b63c9fe4f31101a60fb3b096dc). Contract CI passed; paired CP–PP runtime verification and activation remain open.
+
+| Commerce reads | Commerce writes |
+| --- | --- |
+| `rs.pp.cp.payout-account.request` | `rs.cp.pp.payout-account.reply` |
+
+- One provider has one Stripe account, and all its properties share it. Commerce saves it in `commerce_hotel_account`, where releases already look.
+- If the local mapping is missing, Commerce searches all pages of both the open and closed Stripe account lists. It restores a unique match before checking the country. Only a confirmed miss starts the country check and, if supported, a new attempt in `commerce_payout_setup`. An unreadable list stops setup.
+- A closed or restricted account stays linked. Status reports `RESTRICTED` and setup returns `ERR_PAYOUT_PROVIDER_UNAVAILABLE` without issuing a link or creating a replacement. Only an operator may change the mapping after the review under [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474). Keep the original account for past transfers and reversals.
+- Before each release, Commerce reads the destination's current capabilities and payout schedule. Both transfers and bank payouts must be active and the schedule must be manual. A failed read or a missing capability or schedule leaves the transfer unsent. A retry checks again.
+- If the answer is lost, the next request looks again and then repeats the same attempt. After 7 days Commerce creates nothing more. It logs `Payout account creation needs a manual check` with the provider ID, and every answer is `ERR_PAYOUT_PROVIDER_UNAVAILABLE`. A person then [resolves it](#resolve-an-unknown-creation).
+- Several Stripe accounts for one provider are never chosen between. Setup answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE` until a person adds the right one to `commerce_hotel_account`.
+- The provider ID is the public UUID that PP sends in search, because bookings store that one. An account under a prefixed key would never be paid, so any other ID is dropped without an answer.
+- Only one instance at a time opens a provider's account. Another one waits up to 5 seconds and then answers `ERR_PAYOUT_PROVIDER_UNAVAILABLE`.
+- Stripe decides which countries can be paid, from the country of Commerce's own Stripe account. An Australian account cannot pay Japan or South Korea. See [the design](../docs/design/Payment-and-Refund-Flows.md#hotel-payout-accounts).
+- Emails and setup links are never logged or stored, and an unusable request is dropped without a dead letter.
+
+#### Resolve an unknown creation
+
+One account list without a match does not prove that Stripe created nothing. Two people check the original attempt. Its Stripe idempotency key is `payout-account-` and then the `attempt` value of the provider's row in `commerce_payout_setup`.
+
+1. In the Stripe sandbox, search every connected account, including restricted and rejected ones, for the provider ID in the metadata.
+2. If exactly one account has it, add it to `commerce_hotel_account` and close the attempt as `LINKED`. If several have it, change nothing and escalate.
+3. If none has it, open [Stripe's request log](https://docs.stripe.com/workbench/overview) and find every `POST` for a new account since `started_at`, including repeats with the same key. Close the attempt as `NOT_CREATED` only when one of these is true:
+   - Each request with this key has a final error response that says Stripe refused it.
+   - Stripe Support confirms in writing that this key created no account.
+4. In every other case keep the hold. That includes a missing or incomplete log, a server error, a timeout or a request without a response.
+
+Close it with [`close-payout-attempt.sql`](../services/commerce-service/src/main/resources/db/operations/close-payout-attempt.sql). It moves the attempt to `commerce_payout_setup_closed` with the outcome, both names, the time and the evidence, such as the Stripe request IDs. Write no email, bank detail or setup link there. It refuses an attempt younger than 7 days, `LINKED` without a linked account and `NOT_CREATED` with one. After `NOT_CREATED`, the provider's next request starts a new attempt with a new key. Never delete a row from either table by hand.
+
 ### A cancellation that never gets an answer
 
 If PP leaves all four cancellation messages undecided and later still reports the booking as active, Commerce does not ask again. The order stays in "cancellation requested", and any payment release waits. Commerce logs `still has no Provider answer` with the order ID every five minutes. Ask PP for its decision on that order. Do not restore the booking by hand, because PP may still accept a cancellation it received earlier.
@@ -33,6 +65,10 @@ The link is off by default. In `commerce-demo` the simulated owner then answers.
 | --- | --- |
 | `COMMERCE_PROVIDER_KAFKA_ENABLED=true` | Use PP's topics for quotes, bookings, cancellations and settlements. |
 | `COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP` | Consumer group for quote replies. Give each running instance its own, starting with `roomscanner.cp.commerce.` |
+| `COMMERCE_PAYOUT_ACCOUNTS_ENABLED=true` | Also answer payout account requests. Off by default. |
+| `COMMERCE_PAYOUT_RETURN_URL`, `COMMERCE_PAYOUT_REFRESH_URL` | The `https` pages in PP where Stripe sends a provider after setup, and after an expired link. |
+
+Payout accounts use Stripe when `STRIPE_SECRET_KEY` holds a test-mode key. In `commerce-demo` without a key, a fixture answers instead: its link leads straight back to PP and the account is then `READY`.
 
 Every Commerce instance must use the same setting, so change it with all of them stopped:
 
@@ -60,7 +96,7 @@ To roll back, follow the same steps with `false`. Work that finished on either t
 
 ## Check it
 
-`ProviderBookingFlowTest`, `ProviderQuoteExchangeTest` and `ProviderKafkaConfigurationTest` run in the normal build with a mocked broker.
+`ProviderBookingFlowTest`, `ProviderQuoteExchangeTest`, `ProviderPayoutAccountsTest` and `ProviderKafkaConfigurationTest` run in the normal build with a mocked broker.
 
 `ProviderKafkaBrokerTest` completes one booking on a real broker. It needs a broker from `infra/compose.dev.yml` that `kafka.sh` has provisioned. It adds a `provider-check` login with its own reply topics, so use a throwaway broker. Run it from a container on the broker's network:
 
@@ -71,6 +107,8 @@ mvn -pl services/commerce-service -Dtest=ProviderKafkaBrokerTest test
 ```
 
 It loses the first quote and the first create on purpose, sends a broken outcome and a repeated one, and expects one confirmed booking, one settlement report and one dead letter. It also checks that Commerce's login cannot write PP's outcome topic.
+
+`ProviderPayoutBrokerTest` runs the same way. It asks for a status, a link for an unsupported country and a real link over the broker, with the fixture in place of Stripe, and checks that Commerce's login cannot write PP's request topic.
 
 PP itself has not taken part in any of these checks.
 
