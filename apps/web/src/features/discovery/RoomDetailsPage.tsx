@@ -24,6 +24,13 @@ const policyPercentage = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 
+function formatPolicyPercentage(percentage: number): string {
+  const formatted = policyPercentage.format(percentage);
+  if (formatted === '0' && percentage > 0) return 'less than 0.01%';
+  if (formatted === '100' && percentage < 100) return 'less than 100%';
+  return `${formatted}%`;
+}
+
 function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
     return (
@@ -141,7 +148,7 @@ export function RoomDetailFeedback({
                 <>
                   <strong>
                     Premium offer:{' '}
-                    {policyPercentage.format(policy.discountPercentage)}% off
+                    {formatPolicyPercentage(policy.discountPercentage)} off
                     for eligible members
                   </strong>
                   {policy.packageName.trim()

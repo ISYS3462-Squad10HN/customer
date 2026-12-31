@@ -411,11 +411,14 @@ test('accepts a complete dated premium policy and preserves whole cents', async 
 });
 
 test.each([
-  { percentage: 12.5, display: '12.5' },
-  { percentage: 100 / 3, display: '33.33' },
-  { percentage: 15, display: '15' },
+  { percentage: 12.5, display: '12.5%' },
+  { percentage: 100 / 3, display: '33.33%' },
+  { percentage: 15, display: '15%' },
+  { percentage: 0.004, display: 'less than 0.01%' },
+  { percentage: 99.999, display: 'less than 100%' },
+  { percentage: 100, display: '100%' },
 ])(
-  'a dated local room displays $display% off without repricing the stay',
+  'a dated local room displays $display off without repricing the stay',
   async ({ percentage, display }) => {
     const reply = {
       ...room,
@@ -434,7 +437,7 @@ test.each([
     expect(result).toEqual({ kind: 'detail', room: reply });
     const text = render(result).replace(/<[^>]+>/g, '');
     expect(text).toContain(
-      `Premium offer: ${display}% off for eligible members`,
+      `Premium offer: ${display} off for eligible members`,
     );
     expect(text).toContain('Summer escape');
     expect(text).toContain(
