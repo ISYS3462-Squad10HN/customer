@@ -200,7 +200,18 @@ class PmsGatewayTest {
     error = "INVALID_CURSOR";
     assertThatThrownBy(() -> gateway.search(CP, Mode.ALL, query))
         .isInstanceOf(InvalidSelection.class);
+  }
+
+  @Test
+  void onlyProviderSearchAcceptsUnknownCity() {
     error = "UNKNOWN_CITY";
-    assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(InvalidSelection.class);
+    assertThatThrownBy(() -> gateway.search(CP, Mode.ALL, query))
+        .isInstanceOf(InvalidSelection.class)
+        .hasMessage("LOCATION");
+    assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, null, 1, null)))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, ROOM, 1, null)))
+        .isInstanceOf(InvalidReply.class);
   }
 }

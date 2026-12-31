@@ -194,7 +194,7 @@ class SharedCatalogueTest {
         .thenReturn(List.of());
     for (int i = 0; i < 2; i++)
       assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
-    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidSelection.class);
+    assertThat(shared.list(selection)).isEmpty();
     verify(api, never()).rooms(any());
   }
 
