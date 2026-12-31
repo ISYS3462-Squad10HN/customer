@@ -29,7 +29,7 @@ done
 
 client_config commerce
 visible=$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" --list)
-for topic in rs.cp.pp.booking-create.request pms.booking.outcome; do
+for topic in rs.cp.pp.booking-create.request rs.cp.pp.payout-account.reply pms.booking.outcome; do
   grep -Fx -- "$topic" <<< "$visible" >/dev/null
 done
 
