@@ -148,8 +148,8 @@ export function RoomDetailFeedback({
                 <>
                   <strong>
                     Premium offer:{' '}
-                    {formatPolicyPercentage(policy.discountPercentage)} off
-                    for eligible members
+                    {formatPolicyPercentage(policy.discountPercentage)} off for
+                    eligible members
                   </strong>
                   {policy.packageName.trim()
                     ? ` (${policy.packageName.trim()})`
