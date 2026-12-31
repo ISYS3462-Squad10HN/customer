@@ -47,6 +47,12 @@ Event suggestions also default to off. Set `FIXTURE_EVENTS=true` in the same
 protected file together with Event's own Kafka exchange, after the setup script
 has created the two event topics.
 
+The same container carries a synthetic PMS with its own login. It is off by
+default and adds no second container. To add it, set a separate
+`FIXTURE_PMS_KAFKA_PASSWORD` in the protected file, pass it to the setup script
+with a second `-e FIXTURE_PMS_KAFKA_PASSWORD`, and set `DISCOVERY_CATALOGUE_PMS=true`.
+Set `FIXTURE_PMS_BOOKINGS=true` together with Commerce's own PMS link.
+
 Testers choose late, lost, repeated and refused replies by hotel, search phrase
 or event name. The [tester guide](provider/README.md) lists every case.
 
@@ -74,9 +80,10 @@ profile are unchanged.
    database has no application tables and that `identity_a` and `identity_b`
    do not exist. Create both databases owned by the existing `identity` role
    and revoke PUBLIC connect on both. As that role apply the reviewed
-   `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`
-   and then `V2__phone_change.sql` to `identity`, then shard V1 through V6 in order to **each** new shard
-   with psql error-stop and a transaction per database. Stop on a partial or
+   `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`,
+   then `V2__phone_change.sql` and `V3__migration_journal.sql` to `identity`, then shard V1 through V7
+   in order to **each** new shard with psql error-stop and a transaction per database. From #97 on,
+   Identity does not start without directory V3 and shard V7. Stop on a partial or
    existing layout and reconcile migration history with the Identity owner.
    Never reinitialize existing data or run the demo account helper on Testing.
    Sign-in needs more connections than the earlier limit of 24. Install the reviewed
@@ -119,6 +126,23 @@ status=$(curl -sS --max-time 15 -o "$reply" -w '%{http_code}' \
 test "$status" = 400
 jq -e '.code == "VALIDATION_FAILED" and any(.details[]; .field == "password")' "$reply"
 ```
+
+### Later Identity migrations
+
+The controller installs a merged Identity image but applies no migrations.
+Before merging a change that needs new migrations, back up PostgreSQL and apply
+them on Testing as in step 2. The version that is still running must work with
+them.
+
+From #97 on, Identity with registration enabled does not start if a database
+answers without a migration it needs. The guest script then restores the images
+that were running, and Testing stays on that revision. Apply the migration, then
+[replay the update](../../scripts/deploy/testing/README.md#replay-a-failed-update).
+This only limits the damage. The version before #97 has no such check, and a
+database that does not answer at the start is not checked.
+
+The account moves of #97 need directory V3 and shard V7 on both shards. The
+version before #97 works with these files.
 
 ## Testing payments and partner links
 

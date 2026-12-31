@@ -90,6 +90,7 @@ class ProfileLoggingTest {
             stores.directory,
             stores.phoneClaims,
             stores.profiles::get,
+            stores.moves(Clock.systemUTC()),
             sealer,
             UUID::randomUUID,
             Clock.systemUTC(),

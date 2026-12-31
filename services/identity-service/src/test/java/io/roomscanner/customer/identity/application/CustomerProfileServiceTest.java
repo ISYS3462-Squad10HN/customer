@@ -132,6 +132,7 @@ class CustomerProfileServiceTest {
             },
             new FailingClaims(),
             FailingStore::new,
+            stores.moves(clock),
             sealer,
             UUID::randomUUID,
             clock,
@@ -367,8 +368,7 @@ class CustomerProfileServiceTest {
     assertThatThrownBy(
             () -> profiles.edit(customer, new Edit(NEW, null, "2030-01-01", false, null)))
         .isInstanceOf(RegistrationPolicy.Invalid.class);
-    // South Korea is on the other shard. Moving an account is #97.
-    assertThatThrownBy(() -> profiles.edit(customer, new Edit(NEW, "KR", null, true, null)))
+    assertThatThrownBy(() -> profiles.edit(customer, new Edit(NEW, "XX", null, true, null)))
         .isInstanceOfSatisfying(
             RegistrationPolicy.Invalid.class,
             invalid ->
@@ -885,6 +885,7 @@ class CustomerProfileServiceTest {
         stored.countryOfResidence(),
         stored.birthday(),
         stored.passportNumberSealed(),
-        stored.version());
+        stored.version(),
+        stored.moving());
   }
 }

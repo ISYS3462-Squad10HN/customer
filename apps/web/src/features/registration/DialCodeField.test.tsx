@@ -6,7 +6,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DialCodeField } from './DialCodeField';
 import { focusFirstError } from './RegisterPage';
-import { countries, dialCountries } from './countries';
+import { countries, dialCountries, dialOption } from './countries';
 import { readRegistration } from './registrationRules';
 
 let host: HTMLFormElement;
@@ -119,6 +119,36 @@ test('a shared code from autofill selects its main country, and every choice sub
 
   await choose('CA');
   expect(readRegistration(new FormData(host)).phone.dialCode).toBe('+1');
+});
+
+test.each([
+  ['+84', 'VN', 'Vietnam (+84)'],
+  // The residence tells apart the countries that share a code.
+  ['+1', 'CA', 'Canada (+1)'],
+  ['+1', 'VN', 'United States (+1)'],
+])('opens with the saved code %s of a customer in %s', async (...row) => {
+  const [saved, residence, option] = row;
+  await act(async () =>
+    root.render(
+      <DialCodeField errors={{}} initial={dialOption(saved, residence)} />,
+    ),
+  );
+  expect(select().selectedOptions[0]?.text).toBe(option);
+  expect(flag()).not.toBeNull();
+  expect(host.querySelector('input')).toBeNull();
+  expect(readRegistration(new FormData(host)).phone.dialCode).toBe(saved);
+});
+
+test('opens with a saved code that is not in the list', async () => {
+  await act(async () =>
+    root.render(
+      <DialCodeField errors={{}} initial={dialOption('+247', 'VN')} />,
+    ),
+  );
+  expect(select().value).toBe('other');
+  expect(flag()).toBeNull();
+  expect(host.querySelector('input')?.value).toBe('+247');
+  expect(new FormData(host).getAll('phone.dialCode')).toEqual(['+247']);
 });
 
 test('shows the flag of a choice the browser restored without a change event', async () => {

@@ -21,6 +21,23 @@ Responsive feature code, tests and production bundle.
 
 Run npm lint, test and build. Exercise desktop, mobile, keyboard and each applicable loading, empty, pending and recoverable error state.
 
+### Provider room detail branch selection (#89)
+
+The browser build omits the detail API `branchId` by default. In a compatible
+build, `VITE_PP_ROOM_DETAIL_BRANCH=true` allows it only on JP/KR room details
+with a branch in the selected link. Legacy links, the room list, party query
+fields, the quote payload and PMS requests do not change. An HTTP 404 is not
+retried without the branch; keep checking the branch on successful detail reads.
+
+[CP #466](https://github.com/ISYS3462-Squad10HN/customer/pull/466) is the
+server-side prerequisite. [API #35](https://github.com/ISYS3462-Squad10HN/api-contract/pull/35)
+merged its contract proposal and does not authorize activation. Keep the
+flag unset in shared builds until compatible readers are adopted and
+[paired CP–PP acceptance](../../docs/api/M2-Partner-Acceptance.md)
+is recorded, including an unchanged market-scoped Provider response and a
+wrong-branch 404 with one owner lookup and no quote. To roll back browser
+sending, rebuild with the flag unset before rolling back compatible handlers.
+
 ### Web version and release history
 
 The footer shows a short version label and a Release history link. The public /releases page
@@ -70,3 +87,22 @@ node --test verification/web-release.test.mjs
 Separately compare the served image digest with the release receipt. Record both
 results with the exact workflow and tag under #380. A matching browser label alone
 cannot prove the deployment digest.
+
+### Discovery calendar and market copy (#91)
+
+The Home heading remains local for an unset or explicitly empty PMS market list.
+With registered partner cities it names the searchable countries in the supporting
+copy, not rooms available to book. The compatibility lookup for older Hanoi links
+does not advertise an active partner or change the lookup or booking gates.
+
+The date picker preserves the native dialog and its keyboard navigation. Its seven
+columns need 308 CSS pixels for seven 44 px day targets; compact layouts spend
+space on the targets before the dialog gutters. At narrower effective widths the
+columns may shrink rather than make the whole page scroll horizontally.
+
+With the web app on loopback port 4329 and Playwright/Chromium available as in the
+[Discovery rehearsal](../../verification/discovery-rehearsal.md), run
+`node verification/discovery-calendar.cjs` from the repository root. The check
+uses no live API: it verifies enabled button rectangles, horizontal fit, arrow
+keys and Escape/focus return at 320, 390, 768 and 1440 CSS px. It does not
+replace a signed Testing or actual device check.

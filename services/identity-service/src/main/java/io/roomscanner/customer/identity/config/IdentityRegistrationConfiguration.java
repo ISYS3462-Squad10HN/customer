@@ -5,6 +5,7 @@ import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.crypto.Argon2PasswordHasher;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountShard;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcMigrations;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcPasswordResets;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
 import io.roomscanner.customer.identity.adapters.out.mail.SmtpAccountMail;
@@ -25,6 +26,7 @@ import io.roomscanner.customer.identity.application.RegistrationPorts.AccountSha
 import io.roomscanner.customer.identity.application.SessionPorts.SessionOpener;
 import io.roomscanner.customer.identity.application.SessionService;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteCache;
 import io.roomscanner.customer.identity.application.SsoPorts.IdentityProvider;
 import io.roomscanner.customer.identity.application.SsoService;
 import io.roomscanner.customer.identity.config.IdentityRegistrationProperties.Database;
@@ -43,14 +45,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.sql.DataSource;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -68,6 +74,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnableConfigurationProperties(IdentityRegistrationProperties.class)
 @EnableScheduling
 class IdentityRegistrationConfiguration {
+  private static final Logger LOG =
+      Logger.getLogger(IdentityRegistrationConfiguration.class.getName());
   // Shorter than an activation link, because this one opens an account that is already in use.
   private static final Duration PASSWORD_RESET_TTL = Duration.ofHours(1);
 
@@ -118,6 +126,24 @@ class IdentityRegistrationConfiguration {
       return database;
     }
 
+    /** A database that does not answer is left alone: the service also runs without one shard. */
+    void requireMigrations() {
+      check("directory", () -> JdbcMigrations.requireDirectory(directory));
+      shards.forEach(
+          (id, source) -> check("shard " + id, () -> JdbcMigrations.requireShard(source)));
+    }
+
+    private static void check(String name, Runnable requirement) {
+      try {
+        requirement.run();
+      } catch (DataAccessException ex) {
+        LOG.log(
+            Level.WARNING,
+            "Migrations of the Identity {0} were not checked: {1}",
+            new Object[] {name, ex.getClass().getSimpleName()});
+      }
+    }
+
     @Override
     public void close() {
       pools.forEach(HikariDataSource::close);
@@ -127,6 +153,15 @@ class IdentityRegistrationConfiguration {
   @Bean
   IdentityDatabases identityDatabases(IdentityRegistrationProperties properties) {
     return new IdentityDatabases(properties);
+  }
+
+  /**
+   * The service becomes ready only after this. If a migration is missing it stops instead, so a
+   * rollout keeps the version that still works.
+   */
+  @Bean
+  ApplicationRunner migrationCheck(IdentityDatabases databases) {
+    return arguments -> databases.requireMigrations();
   }
 
   @Bean
@@ -203,6 +238,12 @@ class IdentityRegistrationConfiguration {
   @Configuration(proxyBeanMethods = false)
   @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
   static class SignIn {
+    /** Also used by an account move (#97), which has to forget the old routes. */
+    @Bean
+    RouteCache routeCache(IdentityRegistrationProperties properties, StringRedisTemplate redis) {
+      return createRouteCache(properties, redis);
+    }
+
     @Bean
     SessionService sessionService(
         IdentityDatabases databases,
@@ -367,6 +408,12 @@ class IdentityRegistrationConfiguration {
     }
   }
 
+  private static RouteCache createRouteCache(
+      IdentityRegistrationProperties properties, StringRedisTemplate redis) {
+    return new RedisRouteCache(
+        redis, properties.session().routeCacheTtl(), routeCacheSecret(properties));
+  }
+
   static LocalSignInService createSignIn(
       DataSource directory,
       Map<ShardId, DataSource> shardSources,
@@ -382,8 +429,7 @@ class IdentityRegistrationConfiguration {
     var directoryBreaker = breaker("directory", System::nanoTime);
     var shards = credentialStores(shardSources, System::nanoTime);
     return new LocalSignInService(
-        new RedisRouteCache(
-            redis, properties.session().routeCacheTtl(), routeCacheSecret(properties)),
+        createRouteCache(properties, redis),
         (type, key) -> directoryBreaker.call(() -> accounts.find(type, key)),
         shards::get,
         hasher::matches,
