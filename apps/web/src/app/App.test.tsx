@@ -23,8 +23,18 @@ test('renders a keyboard skip link and the five shared navigation destinations',
     '<main class="portal-main" id="portal-content" tabindex="-1">',
   );
   expect(markup).toContain('aria-label="Primary"');
-  for (const link of primaryNavigation)
-    expect(markup).toContain(`href="${link.href}"`);
+  const page = new DOMParser().parseFromString(markup, 'text/html');
+  const links = [...page.querySelectorAll('header nav a')];
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(
+    primaryNavigation.map((link) => link.href),
+  );
+  expect(links.map((link) => link.textContent)).toEqual(
+    primaryNavigation.map((link) => link.label),
+  );
+  for (const link of links) {
+    expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(link.querySelector('svg')?.getAttribute('focusable')).toBe('false');
+  }
 });
 
 const customer: PortalSession = {
@@ -347,6 +357,12 @@ test('a published count appears on its nav link and pops when it changes', async
   expect(inbox().textContent).toContain('2 new');
   await act(async () => setBadge('inbox', 3));
   expect(inbox().querySelector('.portal-nav__badge')).not.toBe(first);
+  await act(async () => setBadge('inbox', 123));
+  const badge = inbox().querySelector('.portal-nav__badge')!;
+  expect(badge.querySelector('[aria-hidden]')?.textContent).toBe('99+');
+  expect(badge.querySelector('.rs-visually-hidden')?.textContent).toBe(
+    '123 new',
+  );
   await act(async () => setBadge('inbox', 0));
   expect(inbox().querySelector('.portal-nav__badge')).toBeNull();
   act(() => root.unmount());

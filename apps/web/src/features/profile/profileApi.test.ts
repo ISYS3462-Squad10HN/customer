@@ -10,6 +10,7 @@ const saved = {
   birthday: '1999-04-02',
   passportNumber: null,
   authMethod: 'LOCAL',
+  avatarUrl: null,
 };
 const profile = {
   email: saved.email,
@@ -18,6 +19,7 @@ const profile = {
   birthday: '1999-04-02',
   passportNumber: null,
   authMethod: 'LOCAL',
+  avatarUrl: null,
 };
 const signal = new AbortController().signal;
 const owner = { customerId: saved.customerId, isCurrent: () => true };
@@ -174,6 +176,89 @@ test('a save is not repeated when no new token arrives', async () => {
   });
   expect(sent).toEqual(['PATCH Bearer old', 'GET Bearer old']);
 });
+
+const picture = new File(['synthetic'], 'me.jpg', { type: 'image/jpeg' });
+
+test('CP-PROFILE-M01: sends the picture itself and returns its link', async () => {
+  const avatarUrl = 'https://portal.example/api/customers/avatars/link';
+  const { request, api } = answers(
+    Response.json({ avatarUrl, width: 256, height: 256 }),
+  );
+  expect(await api.upload(picture)).toEqual({ kind: 'uploaded', avatarUrl });
+  expect(request).toHaveBeenCalledWith('/api/customers/me/avatar', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/jpeg' },
+    body: picture,
+  });
+});
+
+test('an expired token is replaced once, and then the picture is sent again', async () => {
+  const avatarUrl = 'https://portal.example/api/customers/avatars/link';
+  const { request, api } = answers(
+    new Response(null, { status: 401 }),
+    Response.json(saved),
+    Response.json({ avatarUrl }),
+  );
+  expect(await api.upload(picture)).toEqual({ kind: 'uploaded', avatarUrl });
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+test.each([
+  [{ kind: 'unreadable' }, new Response(null, { status: 400 })],
+  [{ kind: 'too-large' }, new Response('<html>', { status: 413 })],
+  [
+    { kind: 'limited', retryAfter: 7 },
+    new Response(null, { status: 429, headers: { 'Retry-After': '7' } }),
+  ],
+  [{ kind: 'unknown' }, new Response(null, { status: 503 })],
+  [{ kind: 'unknown' }, new Response('<html>', { status: 200 })],
+  [{ kind: 'unknown' }, new Error('offline')],
+])('an upload can end with %j', async (outcome, response) => {
+  expect(await answers(response).api.upload(picture)).toEqual(outcome);
+});
+
+test.each([
+  ['504', new Response(null, { status: 504 })],
+  ['no answer', new Error('offline')],
+])(
+  'CP-PROFILE-M01: after %s the profile says which picture is saved',
+  async (_name, response) => {
+    const avatarUrl = 'https://portal.example/api/customers/avatars/fresh';
+    const { request, api } = answers(
+      response,
+      Response.json({ ...saved, avatarUrl }),
+    );
+    expect(await api.upload(picture)).toEqual({ kind: 'unknown', avatarUrl });
+    expect(request).toHaveBeenLastCalledWith('/api/customers/me', {});
+    // Another customer's picture is never taken for this one's.
+    const other = answers(
+      new Response(null, { status: 504 }),
+      Response.json({ ...someoneElse, avatarUrl }),
+    );
+    expect(await other.api.upload(picture)).toEqual({ kind: 'unknown' });
+  },
+);
+
+test.each([
+  ['the renewed session reads another customer', someoneElse, true],
+  ['another session has replaced this one', saved, false],
+])(
+  'CP-PROFILE-M01: a refused picture is not sent again when %s',
+  async (_name, body, current) => {
+    const responses = [
+      new Response(null, { status: 401 }),
+      Response.json(body),
+      Response.json({ avatarUrl: 'https://portal.example/wrong-account' }),
+    ];
+    const request = vi.fn(async () => responses.shift()!);
+    const api = createProfileApi(request, {
+      ...owner,
+      isCurrent: () => current,
+    });
+    expect(await api.upload(picture)).toEqual({ kind: 'unknown' });
+    expect(request).toHaveBeenCalledTimes(2);
+  },
+);
 
 test.each([
   ['another customer', someoneElse],

@@ -30,6 +30,8 @@ import type { PortalRoute, PortalSession, RouteId } from './routes';
 import { waitMessage } from '../shared/http';
 import type { Limited } from '../shared/http';
 import { FooterCoast } from '../shared/ui/FooterCoast';
+import { TravelIcon } from '../shared/ui/TravelGraphics';
+import type { TravelSymbol } from '../shared/ui/TravelGraphics';
 import { badgeCount, subscribeBadges } from '../shared/headless/navBadges';
 import { PrivacyPolicy } from './PrivacyPolicy';
 import { TermsOfService } from './TermsOfService';
@@ -437,6 +439,14 @@ const flyTargets: Partial<Record<string, string>> = {
   events: 'favourites',
 };
 
+const navigationIcons = {
+  search: 'compass',
+  trips: 'luggage',
+  events: 'ticket',
+  inbox: 'inbox',
+  account: 'account',
+} satisfies Record<(typeof primaryNavigation)[number]['id'], TravelSymbol>;
+
 function NavBadge({ id }: { id: string }) {
   const count = useSyncExternalStore(
     subscribeBadges,
@@ -447,8 +457,8 @@ function NavBadge({ id }: { id: string }) {
   // A new key restarts the pop each time the count changes.
   return (
     <span key={count} className="portal-nav__badge rs-pop">
-      {count}
-      <span className="rs-visually-hidden"> new</span>
+      <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+      <span className="rs-visually-hidden">{count} new</span>
     </span>
   );
 }
@@ -509,7 +519,8 @@ export function PortalLayout({
               data-fly-target={flyTargets[item.id]}
               onClick={(event) => followPortalLink(event, item.href)}
             >
-              {item.label}
+              <TravelIcon name={navigationIcons[item.id]} />
+              <span className="portal-nav__label">{item.label}</span>
               <NavBadge id={item.id} />
             </a>
           </li>
