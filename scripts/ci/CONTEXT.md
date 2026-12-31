@@ -67,6 +67,30 @@ A pinned base does not make the whole image reproducible. The web images still r
 
 Main validation passes `testing_discovery_fixture: true`, so Discovery and Web build their Testing images. The Discovery fixture refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) rejects the fixture label, classes or data from normal service and web images before upload. Releases use the same jobs without the flag. Pull-request CI also builds a distinct, labelled Testing Web image and checks its exact revision and both PP and PMS catalogue markers with [`check-testing-web-image.sh`](check-testing-web-image.sh); it does not export or publish that separate PR image. These checks establish fixture packaging, not signed Testing or live partner acceptance.
 
+## Public room-media build inputs (#89)
+
+The normal web bundle takes two optional public settings: `VITE_LOCAL_ROOM_MEDIA_SCOPE`
+(one `{origin,pathPrefix}` object) and `VITE_PMS_ROOM_MEDIA_ORIGINS` (owner-keyed
+objects of that shape). Keep the four repository variables unset until the owner
+confirms the actual public HTTPS origin, directory prefix and redirect policy:
+
+| Environment | Local scope variable | Shared scopes variable |
+|---|---|---|
+| Testing | `ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE` | `ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS` |
+| Production | `ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE` | `ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS` |
+
+Only the protected main Testing build receives Testing variables, and only the stable
+release build receives Production variables. Ineligible workflows receive empty values;
+missing settings never fall back to the other environment. The selector rejects
+malformed configuration and sends the selected public strings only to the web
+bundle step. Do not put secrets, private addresses, or signed URLs in these public
+settings. Record owner confirmation, the exact configured scope, tagged/reviewed
+source and built digest before any activation; a later variable change requires
+a new reviewed build and acceptance. See [API #53](https://github.com/ISYS3462-Squad10HN/api-contract/pull/53)
+and [Customer #485](https://github.com/ISYS3462-Squad10HN/customer/pull/485) for the separate reader and paired Testing evidence.
+No actual origin is configured by this change. To revert to fallback, unset the
+relevant variables and rebuild through the ordinary reviewed pipeline.
+
 ## Instruction and project checks
 
 [Documentation CI](../../.github/workflows/documentation.yml) checks the nested context links, contributor workflow and offline Project fixtures. The live [Project check](../../docs/Repository-Standards.md#verify-the-tracking-records) requires a person with read access. It has no deployment or write access requirement. The tests check the presence of review prompts. Humans check the actual evidence and the current head.

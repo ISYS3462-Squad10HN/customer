@@ -237,13 +237,20 @@ jobs:
           REVIEW_TEST_JDBC_URL: ${{ matrix.name == 'review-service' && format('jdbc:postgresql://127.0.0.1:{0}/review_test', job.services.review-postgres.ports['5432']) || '' }}
           REVIEW_TEST_JDBC_USER: ${{ matrix.name == 'review-service' && 'review_test' || '' }}
           REVIEW_TEST_JDBC_PASSWORD: ${{ matrix.name == 'review-service' && format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am install
       - name: Require 90% coverage on changed executable lines
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Verify changed shared registry auth code and runtime
+        if: matrix.registryAuth
+        timeout-minutes: 4
+        run: |
+          module=services/registry-client-security
+          node scripts/ci/coverage.mjs jacoco "$module/target/site/jacoco/jacoco.xml" "$module/src/main/java"
+          python3 scripts/ci/verify-registry-auth.py "$MODULE_PATH/target/api-gateway.jar"
       - name: Package for a runtime-only change
         if: '!matrix.verify'
-        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true package
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true install
       - name: Write resolved dependency SBOM
         run: mvn --batch-mode --no-transfer-progress -f "$MODULE_PATH/pom.xml" org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
       - name: Build and export this module image
@@ -364,6 +371,19 @@ jobs:
                 and (.[1] | type == "string") and .[1] < $cutoff))
               | sort_by(.[1]) | reverse | .[:9]' > "$RUNNER_TEMP/web-releases.json"
           echo "records=$(cat "$RUNNER_TEMP/web-releases.json")" >> "$GITHUB_OUTPUT"
+      - name: Select optional public web media inputs
+        id: web_media
+        if: needs.plan.outputs.web == 'true'
+        env:
+          MEDIA_EVENT: ${{ github.event_name }}
+          MEDIA_REF: ${{ github.ref }}
+          MEDIA_REF_PROTECTED: ${{ github.ref_protected }}
+          MEDIA_TESTING: ${{ inputs.testing_discovery_fixture }}
+          TESTING_LOCAL_MEDIA_SCOPE: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          TESTING_SHARED_MEDIA_SCOPES: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS || '' }}
+          PRODUCTION_LOCAL_MEDIA_SCOPE: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          PRODUCTION_SHARED_MEDIA_SCOPES: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS || '' }}
+        run: node scripts/ci/web-media-inputs.mjs
       - name: Type-check and bundle
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
@@ -373,6 +393,8 @@ jobs:
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
           VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
+          VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
+          VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build
       - name: Build and export the web image
         if: needs.plan.outputs.web == 'true'

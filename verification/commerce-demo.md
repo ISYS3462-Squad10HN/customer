@@ -15,7 +15,7 @@ Use the [checkout OpenAPI](https://github.com/ISYS3462-Squad10HN/api-contract/bl
 - Simulate a restart before the processor send claim. Only an expired, demonstrably unsent attempt can release the intent for a new quote. A sent attempt stays pending on an empty lookup, even after 24 hours. The demo checks up to 50 due attempts every 30 seconds, with at least 60 seconds between lookups. A send marker without a processor record still needs definitive evidence; never resubmit on that basis.
 - For local stays, a verified 14:59:59 capture delivered at 15:05 can dispatch once for a 15:00 expiry. A 15:00 capture cannot. For Premium, missing or future processor time must leave the event retryable and membership unchanged. Verify one activation, no booking command and no additional year on replay.
 
-Run `mvn -B -ntp -pl services/commerce-service verify` and `npm --prefix apps/web run test -- CommercePortal.test.tsx` from the repository root. These exercise the local ledger, embedded PostgreSQL and browser fixtures, not deployed services.
+Run `mvn -B -ntp -pl services/commerce-service -am verify` and `npm --prefix apps/web run test -- CommercePortal.test.tsx` from the repository root. These exercise the local ledger, embedded PostgreSQL and browser fixtures, not deployed services.
 
 ## What to try
 
@@ -70,7 +70,7 @@ To show Stripe's own card fields in Checkout and Premium, also add the matching 
 
 The default Commerce networks are internal. Include the optional overlay below to give Commerce outbound access without publishing a service port. Each Commerce database belongs to one payment processor and account. Commerce refuses to start if you add, remove or change the Stripe account on a database already in use, or if an older demo database holds data. Start a separate Compose project with new volumes instead (`docker compose -p <new-name> …`), and keep the old volumes if you still need their orders.
 
-To receive Stripe's own webhooks, run `stripe listen --events payment_intent.succeeded --forward-to localhost:8080/api/webhooks/payments/stripe` and set `COMMERCE_WEBHOOK_SECRET` to the `whsec_…` value it prints. That value is an endpoint signing secret, not the account key. With the test key exported and `RUN_STRIPE_SANDBOX=true` set explicitly, `mvn -B -ntp -pl services/commerce-service -Dtest=StripeSandboxTest test` checks hold, collection, cancelled hold, decline, completion, refund and idempotency against the sandbox; normal builds skip it. Set `STRIPE_TEST_HOTEL_ACCOUNT=acct_…` too to check the hotel transfer and its reversal.
+To receive Stripe's own webhooks, run `stripe listen --events payment_intent.succeeded --forward-to localhost:8080/api/webhooks/payments/stripe` and set `COMMERCE_WEBHOOK_SECRET` to the `whsec_…` value it prints. That value is an endpoint signing secret, not the account key. With the test key exported and `RUN_STRIPE_SANDBOX=true` set explicitly, `mvn -B -ntp -pl services/commerce-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=StripeSandboxTest test` checks hold, collection, cancelled hold, decline, completion, refund and idempotency against the sandbox; normal builds skip it. Set `STRIPE_TEST_HOTEL_ACCOUNT=acct_…` too to check the hotel transfer and its reversal.
 
 ## Premium payment confirmation
 
