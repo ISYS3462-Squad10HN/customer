@@ -97,7 +97,7 @@ class ProviderRoomsTest {
             "rooms",
             List.of(),
             "error",
-            Map.of("code", "ERR_ROOM_NOT_FOUND", "message", "Provider or room not found.")));
+            Map.of("errorCode", "ERR_ROOM_NOT_FOUND", "message", "Provider or room not found.")));
   }
 
   @Test
