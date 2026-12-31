@@ -583,6 +583,30 @@ final class PostgresReviewPersistenceChecks {
     }
   }
 
+  /** The order a new consumer reads: a leftover, Commerce's resend, then the leftover again. */
+  static void aRebuiltProjectionSettlesOnTheLatestStateWhenAnOlderOneArrivesLast()
+      throws Exception {
+    try (var db = new Fixture()) {
+      UUID cancelled = UUID.randomUUID();
+      var beforeCancellation = evidence(cancelled, 2, ReservationStatus.CONFIRMED);
+      db.projection.apply(beforeCancellation);
+      db.projection.apply(evidence(cancelled, 3, ReservationStatus.CANCELLED_BY_CUSTOMER));
+      var closed = db.projection.apply(beforeCancellation);
+      assertEquals(3L, closed.evidence().appliedRevision());
+      check(!closed.conflictingRevision());
+      fail(Kind.INELIGIBLE, () -> service(db.shard).create(OWNER, cancelled, CONTENT));
+
+      UUID confirmed = UUID.randomUUID();
+      var beforeConfirmation = evidence(confirmed, 1, ReservationStatus.PENDING_APPROVAL);
+      db.projection.apply(beforeConfirmation);
+      db.projection.apply(evidence(confirmed, 2, ReservationStatus.CONFIRMED));
+      var open = db.projection.apply(beforeConfirmation);
+      assertEquals(ReservationStatus.CONFIRMED, open.evidence().reservationStatus());
+      check(!open.conflictingRevision());
+      service(db.shard).create(OWNER, confirmed, CONTENT);
+    }
+  }
+
   static void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
     for (boolean conflict : new boolean[] {false, true}) {
       try (var db = new Fixture(false)) {

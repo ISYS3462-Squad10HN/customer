@@ -36,7 +36,7 @@ Reviews verification provisions a digest-pinned PostgreSQL 17 service on the dis
 
 ## Nginx behaviour
 
-[`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for each of `testing.conf` and `https.conf.template`. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
+[`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for `testing.conf` and for `https.conf.template`. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. For the template it uses the networks of the production web VM: a request from the tunnel is counted for the visitor, and a forged address changes nothing for the published HTTPS port, another container next to web, or another container next to the tunnel. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
 
 ## Container base images
 
@@ -62,6 +62,10 @@ To update a base:
 To revert, restore the previous digest from the Git history of this table in a new PR and repeat steps 2 and 3. A revert can bring back a fixed vulnerability, so scan the image before merging. A running guest keeps its published image digest and is not affected by either change.
 
 A pinned base does not make the whole image reproducible. The web images still run `apk upgrade` during the build. A local Docker cache can keep an old result of that step for as long as the digest stays the same, so build the web image with `--no-cache` before a local scan. Hosted runners start without that cache.
+
+## Testing fixtures
+
+Main validation passes `testing_discovery_fixture: true`, so the Discovery job builds the Testing image with the synthetic partners. It refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every other service image and the web image before upload. It fails on the label `io.roomscanner.fixture`, fixture classes or fixture data. Releases use the same jobs without the flag, so their Discovery image is checked too.
 
 ## Instruction and project checks
 

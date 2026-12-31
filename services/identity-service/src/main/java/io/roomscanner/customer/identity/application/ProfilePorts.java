@@ -35,8 +35,10 @@ public final class ProfilePorts {
      * returns normally, except that after UNAVAILABLE the outcome may be unknown. The same edit can
      * be sent again.
      *
+     * <p>A country that belongs to the other shard moves the whole account there first (#97).
+     *
      * @throws io.roomscanner.customer.identity.domain.RegistrationPolicy.Invalid for a field that
-     *     breaks its rule, or a residence this account cannot move to (400)
+     *     breaks its rule (400)
      * @throws SessionFailure UNAUTHENTICATED (401) when the account no longer exists
      * @throws ProfileFailure PHONE_TAKEN (409) or UNAVAILABLE (503)
      */
@@ -47,6 +49,8 @@ public final class ProfilePorts {
    * One account as its shard stores it.
    *
    * @param version changes with every write to the account
+   * @param moving whether the account is on its way to the other shard. Both shards can have it
+   *     then, and the directory tells which one counts.
    */
   public record StoredProfile(
       UUID customerId,
@@ -56,7 +60,8 @@ public final class ProfilePorts {
       String countryOfResidence,
       LocalDate birthday,
       byte[] passportNumberSealed,
-      int version) {
+      int version,
+      boolean moving) {
     @Override
     public String toString() {
       return "StoredProfile[hidden]";
@@ -71,12 +76,16 @@ public final class ProfilePorts {
      * Saves the editable fields, if the account is still at the version that was read.
      *
      * @return false when it is not, and nothing was saved
+     * @throws AccountMoving when the account is moving to the other shard
      */
     boolean update(StoredProfile edited);
 
     /**
      * Makes every update that has read the account but not saved yet fail, and returns the phone
      * number that stays.
+     *
+     * @throws AccountMoving when the account is moving, because the edit that moves it can bring a
+     *     new number
      */
     Optional<Phone> settle(UUID customerId);
   }
@@ -84,6 +93,19 @@ public final class ProfilePorts {
   @FunctionalInterface
   public interface ProfileStores {
     ProfileStore shard(ShardId id);
+  }
+
+  /** Moves accounts between the shards, implemented by {@link AccountMoveService}. */
+  @FunctionalInterface
+  public interface AccountMoves {
+    /**
+     * Saves the edit by moving the whole account to the other shard.
+     *
+     * @return false when the account has changed since it was read, and nothing was saved
+     * @throws AccountMoving when another move of this account has not ended yet
+     * @throws RuntimeException when a store failed; the outcome may be unknown
+     */
+    boolean move(ShardId from, ShardId to, StoredProfile edited);
   }
 
   /** A change of phone number that was started and not finished. */
@@ -111,7 +133,8 @@ public final class ProfilePorts {
     /**
      * Keeps only the given number and closes the change.
      *
-     * @return false if this is no longer the latest change; nothing changes
+     * @return false if this is no longer the latest change, or while the account is moving, because
+     *     both shards can hold a number then; nothing changes
      */
     boolean finish(UUID customerId, UUID changeId, String phoneKey);
 

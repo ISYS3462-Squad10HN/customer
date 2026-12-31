@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { rememberedSignIn } from '../../app/returnDestination';
+import { signInDestination } from '../../app/routes';
 import { createRegistrationApi } from './registrationApi';
 import { createActivationFlow, createResendFlow } from './registrationFlow';
 import type { ActivationFlow, ResendFlow } from './registrationFlow';
@@ -38,12 +40,45 @@ export function Result({
   );
 }
 
+/** The sign-in link of a finished email step, and the page it leads back to. */
+export function NextSignIn({
+  href,
+  children,
+}: {
+  href: string;
+  children?: ReactNode;
+}) {
+  const destination = signInDestination(href);
+  return (
+    <>
+      <p>
+        {children} You can now <SignInLink href={href}>sign in</SignInLink>
+        {destination && (
+          <>
+            {' '}
+            to open <strong>{destination}</strong>
+          </>
+        )}
+        .
+      </p>
+      {!destination && (
+        <p>
+          Started on another device or in another browser? Sign in there to pick
+          up where you left off.
+        </p>
+      )}
+    </>
+  );
+}
+
 export function ActivationView({
   flow,
   resend,
+  signInHref = '/sign-in',
 }: {
   flow: ActivationFlow;
   resend: ResendFlow;
+  signInHref?: string;
 }) {
   const state = useSyncExternalStore(
     flow.subscribe,
@@ -53,9 +88,7 @@ export function ActivationView({
   if (state.status === 'activated') {
     return (
       <Result title="Account activated">
-        <p>
-          You can now <SignInLink>sign in</SignInLink>.
-        </p>
+        <NextSignIn href={signInHref} />
       </Result>
     );
   }
@@ -64,7 +97,8 @@ export function ActivationView({
       <Result title="Link no longer works">
         <p>
           This activation link has expired or was already used. If you already
-          activated your account, <SignInLink>sign in</SignInLink>.
+          activated your account,{' '}
+          <SignInLink href={signInHref}>sign in</SignInLink>.
         </p>
         <ResendActivation flow={resend} />
       </Result>
@@ -113,7 +147,8 @@ const api = createRegistrationApi();
 function Activation({ token }: { token: string | null }) {
   const [flow] = useState(() => createActivationFlow(api, token));
   const [resend] = useState(() => createResendFlow(api));
-  return <ActivationView flow={flow} resend={resend} />;
+  const [signInHref] = useState(() => rememberedSignIn());
+  return <ActivationView flow={flow} resend={resend} signInHref={signInHref} />;
 }
 
 export function ActivatePage({ href }: { href: string }) {

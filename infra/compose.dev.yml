@@ -289,6 +289,8 @@ services:
     environment:
       <<: *data-env
       ROOMSCANNER_SERVICE_PASSWORD: ${EVENT_PASSWORD:-local-event-password}
+      # Off until Commerce answers Premium questions.
+      ROOMSCANNER_EVENT_ENTITLEMENTS_ENABLED: ${ROOMSCANNER_EVENT_ENTITLEMENTS_ENABLED:-false}
     depends_on:
       service-registry:
         condition: service_started
