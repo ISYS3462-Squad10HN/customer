@@ -157,8 +157,10 @@ public class BookingOutcomeService {
 
   /**
    * A status reply can confirm a revision before the hotel's own confirmation arrives with the
-   * review date. A first date is kept. A different one clears the date, and the booking is sent to
-   * Reviews again, which blocks a stay when one revision has two contents. No money moves here.
+   * review date. A valid earlier date may carry forward; an invalid earlier date is not a decision
+   * for the new revision. A conflicting current-revision date clears the date, and the booking is
+   * sent to Reviews again, which blocks a stay when one revision has two contents. No money moves
+   * here.
    */
   private void reconcileReviewStart(
       UUID bookingId, long revision, UUID providerBookingId, LocalDate date) {
@@ -166,7 +168,7 @@ public class BookingOutcomeService {
         """
         with known as (
           select id,review_eligible_from as date,
-            case when review_eligible_from is null and review_start_revision is distinct from revision
+            case when review_eligible_from is distinct from check_in and review_start_revision is distinct from revision
                 or review_eligible_from=?::date then ?::date end as next
           from commerce_booking
           where id=? and revision=? and provider_booking_id=?

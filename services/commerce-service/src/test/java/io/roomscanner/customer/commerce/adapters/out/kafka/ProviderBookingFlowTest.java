@@ -368,6 +368,23 @@ class ProviderBookingFlowTest extends CommerceDatabaseTest {
     paidTheHotelOnce();
   }
 
+  @Test
+  void anEarlierWrongDateCannotBlockTheNewerAuthoritativeConfirmation() {
+    createAcceptedWith("\"2020-01-01\"");
+    confirmedByStatusReply();
+    assertThat(status()).isEqualTo("CONFIRMED");
+    assertThat(toldReviews()).isEmpty();
+
+    confirmedWith("\"" + CHECK_IN + "\"");
+
+    assertThat(firstReviewDate()).isEqualTo(CHECK_IN);
+    var told = toldReviews();
+    assertThat(told).hasSize(1);
+    assertThat(told.getFirst().get("appliedRevision").asLong()).isEqualTo(2);
+    assertThat(told.getFirst().get("eligibleFrom").asString()).isEqualTo(CHECK_IN.toString());
+    paidTheHotelOnce();
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"null", "\"2020-01-01\"", "\"soon\"", "7"})
   void aLateConfirmationWithoutTheRightDateTellsReviewsThatThereIsNone(String reviewDate) {

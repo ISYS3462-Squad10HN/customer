@@ -46,7 +46,7 @@ Commerce writes the newest hotel revision of each booking to `roomscanner.cp.com
 - The fields match `BookingEligibilityEvidence`. `reservationStatus` is one of its values except `UNKNOWN`.
 - A cancellation request changes nothing until the hotel decides. Until then the message carries the state from before the request.
 - `eligibleFrom` is the `reviewEligibleFrom` date the hotel sent for the booking, and Trips shows the same date. The contract defines it as the first day of the stay. If the hotel's confirmation has no date, an unreadable one, or one that differs from the check-in date, the field is missing and the stay is unavailable for review. Commerce never fills it in from the check-in date.
-- A hotel's status reply has no date in the contract, so it keeps the one from an earlier message. If there is none, Commerce sends nothing for that confirmation until the hotel's own message for the same revision arrives. Until then the stay is unavailable for review.
+- A hotel's status reply has no date in the contract, so it keeps the one from an earlier message. If the earlier date is missing or does not match check-in, Commerce sends nothing for that confirmation until the hotel's own message for the same revision arrives. An invalid date from an earlier revision is not a contradiction in the newer revision. Until then the stay is unavailable for review.
 - One revision never becomes eligible with two different dates. If the hotel's own confirmation repeats a revision with the known date, nothing is sent. If it has another date or none, Commerce clears the date and sends the same revision again without `eligibleFrom`. `ReviewEligibility` marks two contents for one revision as conflicting, so the stay is unavailable until a higher revision. Neither case touches the payment.
 - `propertyTimeZone` comes from the rule that Commerce uses to check booking dates: Japan (`Asia/Tokyo`) and South Korea (`Asia/Seoul`) each have one zone. The hotel does not send a zone. [Hùng supports this limited rule](https://github.com/ISYS3462-Squad10HN/customer/pull/461#pullrequestreview-6555383929) once it is agreed on #100. For any other market the field is missing, and the stay is unavailable for review.
 - Expect repeats and skipped revisions, and ignore a lower revision. If Commerce crashes in the middle of a send, an older revision can land after a newer one. A running consumer ignores it, but compaction then keeps only the older one. A booking that failed before the hotel answered is never sent.
@@ -64,7 +64,7 @@ Do this before any new or emptied Reviews projection reads the topic, because th
      AND CASE status WHEN 'CANCELLATION_REQUESTED' THEN before_cancel ELSE status END
        IN ('PENDING_APPROVAL','CONFIRMED','REJECTED','CANCELLED_BY_CUSTOMER','CANCELLED_BY_PROVIDER')
      AND NOT (CASE status WHEN 'CANCELLATION_REQUESTED' THEN before_cancel ELSE status END='CONFIRMED'
-       AND review_eligible_from IS NULL AND review_start_revision IS DISTINCT FROM revision);
+       AND review_eligible_from IS DISTINCT FROM check_in AND review_start_revision IS DISTINCT FROM revision);
    ```
 
 3. Start the new consumer from the beginning of the topic. If Commerce crashed during step 2, start again at step 1.

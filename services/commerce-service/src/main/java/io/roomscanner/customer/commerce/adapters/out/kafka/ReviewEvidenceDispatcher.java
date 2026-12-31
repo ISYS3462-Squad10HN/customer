@@ -40,7 +40,7 @@ class ReviewEvidenceDispatcher {
         and case status when 'CANCELLATION_REQUESTED' then before_cancel else status end
           in ('PENDING_APPROVAL','CONFIRMED','REJECTED','CANCELLED_BY_CUSTOMER','CANCELLED_BY_PROVIDER')
         and not (case status when 'CANCELLATION_REQUESTED' then before_cancel else status end='CONFIRMED'
-          and review_eligible_from is null and review_start_revision is distinct from revision)
+          and review_eligible_from is distinct from check_in and review_start_revision is distinct from revision)
       order by id limit 1 for update skip locked
       """;
 
