@@ -25,6 +25,34 @@ A dated room list and a price quote carry the same Premium offer. Bunk rooms hav
 
 These cases need `FIXTURE_BOOKINGS=true` and Commerce's own Provider Portal link. The hotel name follows the city's name.
 
+### Quote currency cutover
+
+Both JP and KR now quote **USD cents**: nightly USD rate × nights × rooms, less
+the applicable discount. A customer's refund uses the amount and currency of
+their capture, not a new quote or an exchange rate. Provider-internal prices,
+shared PMS owner-collected payments and real partner topics are not changed.
+
+The stand-in rebuilds bookings from retained **request** records, which have no
+quoted amount. At the first start of the new image it snapshots the end (next)
+offset of each quote partition. It writes this boundary once to its existing
+private compacted recovery topic, under a reserved non-order key, and waits for
+acknowledgement before answering. No new topic, permission or setting is needed.
+The first request below the recorded offset keeps the old policy (including
+Korean won). At or above it, a new order uses USD. Retries of an existing order
+keep the original quote. Restarts read the same boundary, not today's offsets.
+A malformed, conflicting or out-of-range marker stops booking replay; a retained
+capture inconsistent with a reconstructed version also stops instead of issuing
+a spurious refund.
+
+Vinh owns actual signed rollout: pause new fixture checkout, drain pending
+requests and stop the old responder before starting the new one on the same
+broker. Never delete the recovery log, recreate the quote topic, run overlapping
+responders or reuse offsets from another environment. A pre-USD image does not
+understand the private marker and will refuse booking recovery. Do not roll it
+back over USD history. Keep bookings disabled or restore a compatible signed
+image and matched history with the operator's approval. No historical order,
+capture or refund is migrated by this change.
+
 | Hotel in Japan | Hotel in South Korea | What happens |
 | --- | --- | --- |
 | Nami Hostel | Nabi Hostel | The hotel declines after about 15 seconds. The payment is refunded. |

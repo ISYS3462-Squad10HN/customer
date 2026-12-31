@@ -107,7 +107,7 @@ final class FixtureBookingLink implements SmartLifecycle {
       }
       if (Thread.currentThread().isInterrupted()) return;
     }
-    bookings.restore(history);
+    bookings.restore(history, ends, this::send);
     history.clear();
     bookings.replyTopics().forEach(producer::partitionsFor);
     var lateReplies = new ArrayList<LateReply>();

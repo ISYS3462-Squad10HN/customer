@@ -107,8 +107,14 @@ class FixtureBookingLinkTest {
     }
   }
 
+  private List<ProducerRecord<String, byte[]>> replies() {
+    return producer.history().stream()
+        .filter(message -> !FixtureQuoteCutover.KEY.equals(message.key()))
+        .toList();
+  }
+
   private List<String> answered() {
-    return producer.history().stream().map(ProducerRecord::key).toList();
+    return replies().stream().map(ProducerRecord::key).toList();
   }
 
   @Test
@@ -137,7 +143,7 @@ class FixtureBookingLinkTest {
     start();
     await(() -> !answered().isEmpty());
     assertThat(answered()).containsExactly("new");
-    assertThat(producer.history().getFirst().headers().lastHeader("correlationId").value())
+    assertThat(replies().getFirst().headers().lastHeader("correlationId").value())
         .isEqualTo(live.headers().lastHeader("correlationId").value());
   }
 
@@ -153,7 +159,7 @@ class FixtureBookingLinkTest {
     clock = new ManualClock(FixtureBookingScenario.START.plusSeconds(60));
     start();
     await(() -> !decisions().isEmpty());
-    var replies = producer.history();
+    var replies = replies();
     assertThat(replies).hasSize(2);
     assertThat(replies.getFirst().headers().lastHeader("correlationId").value())
         .isEqualTo(live.headers().lastHeader("correlationId").value());
@@ -199,7 +205,7 @@ class FixtureBookingLinkTest {
     clock = new ManualClock(FixtureBookingScenario.START.plusSeconds(60));
     start();
     await(() -> !answered().isEmpty());
-    var status = FixtureBookingScenario.json(producer.history().getFirst());
+    var status = FixtureBookingScenario.json(replies().getFirst());
     assertThat(status.path("result").asString()).isEqualTo("TERMINAL_REJECTION");
     assertThat(status.get("paymentDecision"))
         .isEqualTo(FixtureBookingScenario.json(reply).get("paymentDecision"));
@@ -258,7 +264,10 @@ class FixtureBookingLinkTest {
     clock = new ManualClock(FixtureBookingScenario.START.plusSeconds(20));
     var failures = new AtomicInteger(1);
     beforeSend =
-        message -> failures.getAndDecrement() > 0 ? new TimeoutException("broker lost") : null;
+        message ->
+            !FixtureQuoteCutover.KEY.equals(message.key()) && failures.getAndDecrement() > 0
+                ? new TimeoutException("broker lost")
+                : null;
     start();
     await(() -> !decisions().isEmpty());
     assertThat(consumers.getFirst().closed()).isTrue();
@@ -278,7 +287,7 @@ class FixtureBookingLinkTest {
     var slow = new AtomicInteger(1);
     beforeSend =
         message -> {
-          if (slow.getAndDecrement() > 0) {
+          if (!FixtureQuoteCutover.KEY.equals(message.key()) && slow.getAndDecrement() > 0) {
             customer.later(Duration.ofMillis(14_500));
             consumer.addRecord(
                 customer.request("booking-cancel", customer.cancel(bookingId, "cus-1", null)));
@@ -314,6 +323,27 @@ class FixtureBookingLinkTest {
     manual.now = FixtureBookingScenario.START.plusSeconds(11);
     await(() -> answered().size() == 2);
     assertThat(answered()).containsExactly("another", customer.order);
+  }
+
+  @Test
+  void failedCurrencyBoundaryAcknowledgementExposesNoLiveReply() throws Exception {
+    var first = consumer(0);
+    first.schedulePollTask(() -> first.addRecord(statusRequest(0, "during-cutover")));
+    var next = consumer(0);
+    consumers.add(first);
+    consumers.add(next);
+    var failures = new AtomicInteger(1);
+    beforeSend =
+        message ->
+            FixtureQuoteCutover.KEY.equals(message.key()) && failures.getAndDecrement() > 0
+                ? new TimeoutException("boundary not acknowledged")
+                : null;
+    start();
+    await(() -> first.closed() && !producer.history().isEmpty());
+    assertThat(answered()).isEmpty();
+    next.addRecord(statusRequest(0, "after-cutover"));
+    await(() -> !answered().isEmpty());
+    assertThat(answered()).containsExactly("after-cutover");
   }
 
   @Test

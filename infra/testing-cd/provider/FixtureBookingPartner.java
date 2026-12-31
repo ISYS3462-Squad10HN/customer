@@ -3,13 +3,23 @@ package io.roomscanner.customer.discovery.fixtures;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
 
 /** A stand-in that also keeps bookings, which it learns again from the topics after a restart. */
 interface FixtureBookingPartner extends FixtureResponder {
   List<String> replyTopics();
+
+  /** Install any private replay metadata before serving messages from this broker snapshot. */
+  default void restore(
+      List<ConsumerRecord<String, byte[]>> history,
+      Map<TopicPartition, Long> ends,
+      Consumer<ProducerRecord<String, byte[]>> persist) {
+    restore(history);
+  }
 
   /** Learns from requests that CP no longer waits for, oldest first. */
   default void restore(List<ConsumerRecord<String, byte[]>> history) {

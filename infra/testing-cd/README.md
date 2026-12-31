@@ -43,6 +43,11 @@ needs read and write access to its compacted closure topic before activation.
 Keep this topic across restarts. It preserves paid cancellations even when
 the original requests expire. Use a single provider instance.
 
+New fixture room quotes use the catalogue's USD rate in both countries. Before
+changing the signed Testing image, review the [automatic quote history
+boundary and rollback gate](provider/README.md#quote-currency-cutover).
+This does not enable payment or partner traffic.
+
 Event suggestions also default to off. Set `FIXTURE_EVENTS=true` in the same
 protected file together with Event's own Kafka exchange, after the setup script
 has created the two event topics.

@@ -43,12 +43,12 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   }
 
   @Test
-  void premiumGetsTenPercentOffAndKoreaIsPricedInWholeWon() {
+  void premiumGetsTenPercentOffTheListedSeoulRateInUsdCents() {
     var seoul = room("KR-SEL", "Haneul Suites");
     var tier = "\"PREMIUM\",\"membershipValidUntil\":\"2027-06-01T00:00:00Z\"";
     var quote = ask("booking-quote", "{" + stay(seoul, tier) + "}");
-    long gross = seoul.price() * 1400L * 2;
-    assertThat(quote.path("currency").asString()).isEqualTo("KRW");
+    long gross = seoul.price() * 100L * 2;
+    assertThat(quote.path("currency").asString()).isEqualTo("USD");
     assertThat(quote.path("discountAmountMinor").asLong()).isEqualTo(gross / 10);
     assertThat(quote.path("amountMinor").asLong()).isEqualTo(gross - gross / 10);
     assertThat(quote.path("appliedDiscountId").asString()).isNotBlank();

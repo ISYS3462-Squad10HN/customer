@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
@@ -99,6 +100,19 @@ final class FixtureBookings implements FixtureBookingPartner {
   // Only the Customer Portal squad is served. Reject every other origin before lookup.
   private final Map<String, FixtureBooking> orders = new HashMap<>();
   private final Map<String, Settlement> settlements = new HashMap<>();
+  private List<Long> firstUsdOffsets = List.of();
+
+  @Override
+  public void restore(
+      List<ConsumerRecord<String, byte[]>> history,
+      Map<TopicPartition, Long> ends,
+      java.util.function.Consumer<ProducerRecord<String, byte[]>> persist) {
+    var cutover = FixtureQuoteCutover.read(history, ends);
+    firstUsdOffsets = cutover.firstUsd();
+    restore(history);
+    // Synchronous Kafka acknowledgement before this instance can answer or emit a money decision.
+    if (!cutover.recorded()) persist.accept(cutover.marker());
+  }
 
   /** The newest report about one payment decision, or null. */
   Settlement settlement(String paymentActionId) {
@@ -127,11 +141,14 @@ final class FixtureBookings implements FixtureBookingPartner {
   public void restore(List<ConsumerRecord<String, byte[]>> history) {
     // A cancellation with an existing booking must see its create even if the
     // cancellation partition was read first.
-    for (var record : history) if (record.topic().equals(CLOSURES)) remember(record);
+    for (var record : history)
+      if (record.topic().equals(CLOSURES) && !FixtureQuoteCutover.isMarker(record))
+        remember(record);
     for (var record : history)
       if (!record.topic().equals(CLOSURES) && !record.topic().equals(requestTopic(CANCEL)))
         remember(record);
     for (var record : history) if (record.topic().equals(requestTopic(CANCEL))) remember(record);
+    orders.values().forEach(FixtureBooking::verifyRestoredCurrency);
   }
 
   private void remember(ConsumerRecord<String, byte[]> request) {
@@ -235,7 +252,11 @@ final class FixtureBookings implements FixtureBookingPartner {
     }
     if (!hasReplyHeaders(request)) return null;
     if (topic.equals(requestTopic(QUOTE)))
-      return quote(read(request, FixtureQuote.Request.class), at);
+      return quote(
+          read(request, FixtureQuote.Request.class),
+          at,
+          !firstUsdOffsets.isEmpty()
+              && request.offset() < firstUsdOffsets.get(request.partition()));
     if (topic.equals(requestTopic(CREATE))) return create(read(request, Create.class), at);
     if (topic.equals(requestTopic(CANCEL))) return cancel(read(request, Cancel.class), at);
     return status(read(request, StatusRequest.class), at);
@@ -274,10 +295,13 @@ final class FixtureBookings implements FixtureBookingPartner {
     return orders.computeIfAbsent(orderId, FixtureBooking::new);
   }
 
-  private Map<String, Object> quote(FixtureQuote.Request request, Instant at) {
-    if (request == null || request.orderId() == null || !ORIGIN.equals(request.originSquadId()))
-      return null;
-    var quote = order(request.orderId()).quote(request, at);
+  private Map<String, Object> quote(
+      FixtureQuote.Request request, Instant at, boolean beforeCutover) {
+    if (request == null
+        || request.orderId() == null
+        || FixtureQuoteCutover.KEY.equals(request.orderId())
+        || !ORIGIN.equals(request.originSquadId())) return null;
+    var quote = order(request.orderId()).quote(request, at, beforeCutover);
     var reply = reply(request.orderId());
     if (quote.terms() == null) {
       reply.put("status", "REJECTED");
@@ -296,8 +320,10 @@ final class FixtureBookings implements FixtureBookingPartner {
   }
 
   private Map<String, Object> create(Create request, Instant at) {
-    if (request == null || !request.isUsable() || !ORIGIN.equals(request.originSquadId()))
-      return null;
+    if (request == null
+        || !request.isUsable()
+        || FixtureQuoteCutover.KEY.equals(request.orderId())
+        || !ORIGIN.equals(request.originSquadId())) return null;
     var booking = order(request.orderId());
     var decision = booking.create(request, at);
     if (decision == null) return null;
@@ -317,8 +343,10 @@ final class FixtureBookings implements FixtureBookingPartner {
   }
 
   private Map<String, Object> cancel(Cancel request, Instant at) {
-    if (request == null || !request.isUsable() || !ORIGIN.equals(request.originSquadId()))
-      return null;
+    if (request == null
+        || !request.isUsable()
+        || FixtureQuoteCutover.KEY.equals(request.orderId())
+        || !ORIGIN.equals(request.originSquadId())) return null;
     var booking = order(request.orderId());
     var answer = booking.cancel(request, at);
     var reply = reply(request.orderId());
