@@ -11,7 +11,6 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,15 +40,18 @@ class IdentitySessionGatewayFilterFactoryTest {
   private static final UUID TOKEN_ID = UUID.randomUUID();
 
   private final ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
+  private final AtomicReference<Instant> time = new AtomicReference<>(NOW);
   private final AtomicReference<ServerHttpRequest> forwarded = new AtomicReference<>();
   private IdentitySessionGatewayFilterFactory factory;
 
   @BeforeEach
   void setUp() {
     for (int i = 0; i < KEY.length; i++) KEY[i] = (byte) i;
+    var clock = mock(Clock.class);
+    when(clock.instant()).thenAnswer(invocation -> time.get());
     factory =
         new IdentitySessionGatewayFilterFactory(
-            Base64.getEncoder().encodeToString(KEY), redis, Clock.fixed(NOW, ZoneOffset.UTC));
+            Base64.getEncoder().encodeToString(KEY), redis, clock);
     when(redis.countExistingKeys(anyCollection())).thenReturn(Mono.just(0L));
   }
 
@@ -120,6 +122,46 @@ class IdentitySessionGatewayFilterFactoryTest {
     var justValid = claims();
     justValid.put("exp", NOW.getEpochSecond() + 1);
     run(bearer(token(justValid)));
+    assertThat(forwarded.get()).isNotNull();
+  }
+
+  @Test
+  void refusesToForwardWhenTheSessionExpiresWhileRevocationIsChecked() {
+    Instant expiry = NOW.plusSeconds(1);
+    var expiring = claims();
+    expiring.put("exp", expiry.getEpochSecond());
+    when(redis.countExistingKeys(anyCollection()))
+        .thenReturn(
+            Mono.fromSupplier(
+                () -> {
+                  time.set(expiry);
+                  return 0L;
+                }));
+    var exchange = bearer(token(expiring));
+
+    run(exchange);
+
+    assertRejected(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+    assertThat(forwarded.get()).isNull();
+    verify(redis)
+        .countExistingKeys(List.of("identity:revoked:" + SESSION, "identity:revoked:" + TOKEN_ID));
+  }
+
+  @Test
+  void forwardsWhenTheRevocationCheckFinishesJustBeforeExpiry() {
+    Instant expiry = NOW.plusSeconds(1);
+    var expiring = claims();
+    expiring.put("exp", expiry.getEpochSecond());
+    when(redis.countExistingKeys(anyCollection()))
+        .thenReturn(
+            Mono.fromSupplier(
+                () -> {
+                  time.set(expiry.minusNanos(1));
+                  return 0L;
+                }));
+
+    run(bearer(token(expiring)));
+
     assertThat(forwarded.get()).isNotNull();
   }
 
