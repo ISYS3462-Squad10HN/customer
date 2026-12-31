@@ -117,19 +117,50 @@ group_state() {
   answer=$(groups --list --state)
   awk -v group="$1" '$1 == group { print $NF }' <<< "$answer"
 }
-# Prints "topic partition saved newest" for every partition. A position that was never saved is "-".
+# Prints "topic partition saved newest" only when the broker's latest-offset response matches its complete inventory.
+# A position that was never saved is "-". An incomplete or malformed broker reply is not a missing saved position.
 positions() {
-  local group=$1 state=$2 newest saved=''
+  local group=$1 state=$2 topic described inventory='' partitions newest saved=''
   shift 2
-  newest=$(kafka get-offsets --time latest --topic "$(IFS='|'; echo "$*")")
-  if [[ -n "$state" ]]; then saved=$(groups --describe --offsets --group "$group"); fi
-  awk -v group="$group" -v topics="$*" '
-    NR == FNR { if ($1 == group) saved[$2 " " $3] = $4; next }
-    { split($0, end, ":"); key = end[1] " " end[2]; found[end[1]] = 1
-      print key, (key in saved ? saved[key] : "-"), end[3] }
-    END { count = split(topics, wanted, " ")
-      for (i = 1; i <= count; i++) if (!(wanted[i] in found)) print wanted[i], "?", "-", "?" }
-  ' <(echo "$saved") <(echo "$newest")
+  for topic in "$@"; do
+    described=$(kafka topics --describe --topic "$topic") || return 1
+    partitions=$(awk -v topic="$topic" '
+      $1 == "Topic:" && $2 == topic {
+        for (i = 3; i <= NF; i++) {
+          if ($i == "PartitionCount:") { if (++summaries != 1 || $(i+1) !~ /^[1-9][0-9]*$/) bad=1; count=$(i+1) }
+          if ($i == "Partition:") { part=$(i+1); if (part !~ /^(0|[1-9][0-9]*)$/ || seen[part]++) bad=1; else total++ }
+        }
+      }
+      END {
+        if (bad || summaries != 1 || total != count) exit 1
+        for (part in seen) if (part+0 >= count+0) exit 1
+        for (part in seen) print topic, part
+      }
+    ' <<< "$described") || { echo "Incomplete or invalid partition inventory for $topic" >&2; return 1; }
+    inventory+="$partitions"$'\n'
+  done
+  newest=$(kafka get-offsets --time latest --topic "$(IFS='|'; echo "$*")") || return 1
+  if [[ -n "$state" ]]; then saved=$(groups --describe --offsets --group "$group") || return 1; fi
+  awk -v group="$group" '
+    FILENAME == ARGV[1] { if (NF == 2) expected[$1 " " $2]=1; next }
+    FILENAME == ARGV[2] {
+      if ($1 == group && ($2 " " $3) in expected) {
+        key=$2 " " $3; if (key in saved || $4 !~ /^(-|[0-9]+)$/) bad=1; saved[key]=$4
+      }
+      next
+    }
+    {
+      if (split($0, end, ":") != 3) { bad=1; next }
+      key=end[1] " " end[2]
+      if (!(key in expected) || key in latest || end[3] !~ /^[0-9]+$/) { bad=1; next }
+      latest[key]=end[3]
+    }
+    END {
+      for (key in expected) if (!(key in latest)) bad=1
+      if (bad) { print "Incomplete or invalid partition offsets" > "/dev/stderr"; exit 1 }
+      for (key in expected) print key, (key in saved ? saved[key] : "-"), latest[key]
+    }
+  ' <(printf '%s' "$inventory") <(echo "$saved") <(echo "$newest")
 }
 
 # PP's clients start at the oldest message when a position is missing, and would then answer requests

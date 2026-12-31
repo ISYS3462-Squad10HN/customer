@@ -30,8 +30,13 @@ const broker = `kafka-tool() {
   case "$call" in
     topics*--create*) echo "\${topics[0]}" >> topics ;;
     topics*--list*) cat topics ;;
+    topics*--describe*)
+      count=1
+      if [[ "\${PARTIAL_OFFSETS:-}" == "\${topics[0]}" ]]; then count=2; fi
+      echo "Topic: \${topics[0]} PartitionCount: $count ReplicationFactor: 1"
+      for ((i=0; i<count; i++)); do echo "Topic: \${topics[0]} Partition: $i Leader: 1 Replicas: 1 Isr: 1"; done ;;
     acls*--list*) if [[ -f access ]]; then echo ' (principal=User:provider-portal, host=*)'; fi ;;
-    get-offsets*) sort -u topics | grep -Ex -- "\${topics[0]}" | sed 's/$/:0:7/' ;;
+    get-offsets*) sort -u topics | grep -Ex -- "\${topics[0]}" | sed "s/$/:0:\${INVALID_OFFSET:-7}/" ;;
     *--list*--state*)
       echo 'GROUP STATE'
       cut -d' ' -f1 offsets | sort -u | while read -r name; do echo "$name \${STATE:-Empty}"; done ;;
@@ -110,6 +115,18 @@ test('PP can read only the requests whose starting point was settled', () => {
 
 test('no access is given when a starting point was not saved', () => {
   refused(start({ env: { IGNORE_RESET: '1' } }), /pp-booking.*booking-quote/s);
+});
+
+test('no access is given when the broker omits a partition from a successful offset response', () => {
+  const run = start({ env: { PARTIAL_OFFSETS: booking[0] } });
+  refused(run, /Incomplete or invalid partition offsets/);
+  assert.equal(run.calls.some((call) => call.includes('--reset-offsets')), false);
+});
+
+test('no access is given when the broker returns an invalid latest offset', () => {
+  const run = start({ env: { INVALID_OFFSET: '-1' } });
+  refused(run, /Incomplete or invalid partition offsets/);
+  assert.equal(run.calls.some((call) => call.includes('--reset-offsets')), false);
 });
 
 test('no access is given while new requests still arrive', () => {
