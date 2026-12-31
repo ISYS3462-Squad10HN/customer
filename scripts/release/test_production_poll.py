@@ -131,9 +131,74 @@ class ProductionPoll(unittest.TestCase):
     def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
-        result = poll(api, servers, self.state, Path("key"), sign, **options)
+        result = poll(api, servers, self.state, Path("key"), sign, options.pop("public_check", lambda: None), **options)
         self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
         return result
+
+    def test_public_journey_brackets_each_replica(self):
+        servers = Servers()
+        observed = []
+        self.assertTrue(self.tick(API("identity-service/v0.0.3"), servers,
+                                  public_check=lambda: observed.append(len(servers.applied)))[1])
+        self.assertEqual([0, 1, 1, 2], observed)
+        self.assertFalse((self.state / "public-smoke.halted").exists())
+
+    def test_public_precheck_failure_prevents_every_release_and_does_not_quote_secrets(self):
+        servers = Servers()
+        def fail():
+            raise RuntimeError("private password")
+        messages, healthy = self.tick(API("identity-service/v0.0.3", "web/v0.0.3"),
+                                      servers, public_check=fail)
+        self.assertFalse(healthy)
+        self.assertIn("before deployment", " ".join(messages))
+        self.assertNotIn("private password", str(messages))
+        self.assertEqual([], servers.applied)
+
+    def test_public_postcheck_failure_holds_all_releases_across_later_ticks(self):
+        servers = Servers()
+        api = API("identity-service/v0.0.3", "web/v0.0.3")
+        def fail_after_apply():
+            if servers.applied:
+                raise RuntimeError("private token")
+        messages, healthy = self.tick(api, servers, public_check=fail_after_apply)
+        self.assertFalse(healthy)
+        self.assertIn("after deployment", " ".join(messages))
+        self.assertNotIn("private token", str(messages))
+        self.assertEqual([("backend-a", "identity-service", "v0.0.3")], servers.applied)
+        self.assertTrue((self.state / "public-smoke.halted").is_file())
+        self.assertFalse(self.tick(api, servers)[1])
+        self.assertEqual(1, len(servers.applied))
+
+    def test_guest_rollback_finishes_before_mandatory_public_recovery_check(self):
+        servers = Servers()
+        servers.rejecting = {"backend-a"}
+        observed = []
+        current = servers.current
+        def report(role):
+            observed.append(("current", role))
+            return current(role)
+        servers.current = report
+        def probe():
+            observed.append(("public", len(servers.applied)))
+            if servers.applied:
+                raise RuntimeError("failed public recovery")
+        self.assertFalse(self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"),
+                                   servers, public_check=probe)[1])
+        self.assertEqual([("public", 0), ("current", "backend-a"), ("public", 1)], observed[-3:])
+        self.assertTrue((self.state / "public-smoke.halted").exists())
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_interrupted_apply_cannot_forget_public_check(self):
+        servers = Servers()
+        api = API("web/v0.0.3")
+        def interrupted(*_):
+            self.assertTrue((self.state / "public-smoke.halted").is_file())
+            raise KeyboardInterrupt()
+        servers.apply = interrupted
+        with self.assertRaises(KeyboardInterrupt):
+            self.tick(api, servers)
+        self.assertFalse(self.tick(api, servers)[1])
+        self.assertEqual([], servers.applied)
 
     def test_approved_release_is_deployed(self):
         servers = Servers()
@@ -206,7 +271,7 @@ class ProductionPoll(unittest.TestCase):
                 raise OSError("private signer error")
             signature.write_bytes(b"signed")
 
-        messages, healthy = poll(api, servers, self.state, Path("key"), sign)
+        messages, healthy = poll(api, servers, self.state, Path("key"), sign, lambda: None)
         self.assertFalse(healthy)
         self.assertNotIn("private signer error", str(messages))
         self.assertEqual([("backend-a", "identity-service", "v0.0.3")], servers.applied)
@@ -527,7 +592,7 @@ class Alerts(unittest.TestCase):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
         api = API("commerce-service/v0.0.3")
-        first, second = (poll(api, servers, self.state, Path("key"), sign)[0] for _ in range(2))
+        first, second = (poll(api, servers, self.state, Path("key"), sign, lambda: None)[0] for _ in range(2))
         self.assertEqual(first, second)
 
 

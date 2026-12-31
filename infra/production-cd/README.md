@@ -1,6 +1,6 @@
 # Automatic production delivery
 
-**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), but switching this on takes another reviewed code change, after both signed-in checks have passed on Production. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the intended controller. The customer-facing check and private artifact transfer are not yet implemented and reviewed; do not enable delivery until both meet ADR-004.
+**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), but switching this on takes another reviewed code change, after both signed-in checks have passed on Production. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the intended controller. The public authenticated check has source and fixture tests only; its live acceptance and the private artifact transfer are outstanding. Do not enable delivery until both meet ADR-004.
 
 Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
 
@@ -73,7 +73,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 - **An approval counts for one day.** After that, start the approval workflow by hand on `main` with the ID of the release run, and have it approved again. GitHub does not let the person who starts it approve it, so the publisher starts it and someone else approves. Do not re-run the old one. A release that waits longer than a day, for example for Testing, needs this too, and no alert says so.
 - **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Start the approval workflow by hand for them.
 - **The smoke test proves only what its script does.** The script from [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) signs in and reads a profile. It does not notice a broken feature in another service that still reports healthy. Nothing deploys without a reviewed script.
-- **The customer-facing check is not written yet.** ADR-004 also requires the signed-in journey through the portal's public address.
+- **The customer-facing check still needs live acceptance.** The controller uses [the public check](../../scripts/release/production_public_smoke.py) through the reviewed public HTTPS origin. Test it independently before activation; the local smoke cannot substitute.
 - **Without sign-in, nothing deploys automatically.** The first version with sign-in has to be rolled out by hand under the [separately authorized one-time bootstrap](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8244283518). Reviewed account-free checks apply only to that exception, not automatic delivery acceptance.
 - **The compatibility line is a promise.** Nothing checks that it is true.
 - **An alert needs a working controller.** If the controller itself is down, nobody is told.
@@ -90,9 +90,10 @@ GitHub, before the approval workflow is switched on, because GitHub creates a mi
 
 Controller, with its own keys. Never reuse a Testing key.
 
-1. Copy `production_poll.py` and `testing_poll.py` from reviewed `main` to `/usr/local/lib/roomscanner-production-cd/`, owned by root.
+1. Copy `production_poll.py`, `production_public_smoke.py` and `testing_poll.py` from reviewed `main` to `/usr/local/lib/roomscanner-production-cd/`, owned by root.
 2. Create the system user `roomscanner-production-poll`, without a login shell, Docker or sudo.
 3. In `/etc/roomscanner-production-controller/` (mode 0750, group `roomscanner-production-poll`), put `github-read-token` (a GitHub App token with Contents and Actions read, refreshed by its own timer), `production-signing-key`, `alert-url` (a Discord webhook that the operator reads), and `ssh_config` with its `known_hosts` and transport key. Keep the token, signing key and webhook address owned by root with mode 0600, because systemd passes them on. The poll user needs to read `ssh_config` and `known_hosts`, and must own the transport key with mode 0600.
+   For the public check, prepare `public-smoke-account.json` as another private root-owned credential only after separate approval of the dedicated account and any Cloudflare Access credentials. It contains the exact reviewed public HTTPS `origin` (no path or query), `email`, `password` and `customerId`, optionally both `accessClientId` and `accessClientSecret`. Never include these values in logs or artifacts. The check does not follow redirects or use environment proxies. Before switching on the controller, the authorized operator can independently run the reviewed `production_public_smoke.py --account` command with that private account file; this runs the check only, not a deployment.
 4. In `ssh_config`, define `roomscanner-production-backend-a`, `-backend-b`, `-infra` and `-web`. Pin each host key, and set `BatchMode yes`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`, `ConnectTimeout 10`, `ServerAliveInterval 15` and `ClearAllForwardings yes`.
 5. Install both units. Leave the timer disabled until [a rollback is verified](#before-the-timer-is-enabled).
 
@@ -139,7 +140,7 @@ Run `systemctl disable --now roomscanner-production-poll.timer` and `systemctl s
 
 ## Look into a failure
 
-The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person.
+The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person. An unsuccessful or interrupted public post-check leaves the controller held. The `public-smoke.halted` state-file stays until the operator has reviewed the outcome, made any necessary rollback decision, and verified both authenticated journeys and target health.
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 
