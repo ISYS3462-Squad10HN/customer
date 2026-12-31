@@ -30,6 +30,7 @@ ENTRYPOINT ["java","-cp","fixtures:classes:libs/*","io.roomscanner.customer.disc
 # VM6 uses the local profile (DB/Redis readiness and Eureka). Keep that real
 # infrastructure; replace only the provider catalogue, not service readiness.
 FROM runtime AS testing
+ENV DISCOVERY_CATALOGUE_TESTING_MARKETS=true
 COPY --from=provider-build --chown=10001:10001 /src/services/discovery-service/target/test-classes ./fixtures
 LABEL io.roomscanner.testing.provider="1"
 LABEL io.roomscanner.fixture=true

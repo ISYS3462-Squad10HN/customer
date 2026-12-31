@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import io.roomscanner.customer.discovery.application.RoomLookup;
 import io.roomscanner.customer.discovery.application.RoomLookup.*;
+import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.*;
@@ -19,15 +20,27 @@ class ProviderRoomsTest {
           "JP-TYO", PROVIDER, LocalDate.parse("2027-01-03"), LocalDate.parse("2027-01-06"), 2);
   private static final String RESPONSE =
       """
- {"providerId":"%s","cityCode":"JP-TYO","status":"SUCCESS","providerName":"Lotus","category":"HOTEL",
- "rooms":[{"roomId":"%s","branchId":"%s","roomName":"Twin","roomType":"SINGLE_TWIN_BED","pricePerNight":15.10,
- "availableQuantity":3,"amenities":["FREE_WIFI"],"images":["https://example.org/a.jpg"],
- "discountPolicy":{"policyId":"plan","packageName":"Saver","discountPercentage":15,"eligibleMembership":"PREMIUM"}}]}
- """
+      {"providerId":"%s","cityCode":"JP-TYO","status":"SUCCESS","providerName":"Lotus","category":"HOTEL",
+      "rooms":[{"roomId":"%s","branchId":"%s","roomName":"Twin","roomType":"SINGLE_TWIN_BED","pricePerNight":15.10,
+      "availableQuantity":3,"amenities":["FREE_WIFI"],"images":["https://example.org/a.jpg"],
+      "discountPolicy":{"policyId":"plan","packageName":"Saver","discountPercentage":15,"eligibleMembership":"PREMIUM"}}]}
+      """
           .formatted(PROVIDER, ROOM, BRANCH);
 
   private static ProviderRooms source(String data) {
     return new ProviderRooms(b -> data.getBytes(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void expandedPpMarketsRequireTheTestingPolicy() throws Exception {
+    var city = new Selection("JP-SPK", PROVIDER, null, null, 1);
+    assertThatThrownBy(() -> source(RESPONSE).list(city)).isInstanceOf(InvalidSelection.class);
+    var testing =
+        new ProviderRooms(
+            data -> RESPONSE.replace("JP-TYO", "JP-SPK").getBytes(StandardCharsets.UTF_8), true);
+    assertThat(testing.list(city)).isPresent();
+    var unknown = new Selection("US-NYC", PROVIDER, null, null, 1);
+    assertThatThrownBy(() -> testing.list(unknown)).isInstanceOf(InvalidSelection.class);
   }
 
   @Test
