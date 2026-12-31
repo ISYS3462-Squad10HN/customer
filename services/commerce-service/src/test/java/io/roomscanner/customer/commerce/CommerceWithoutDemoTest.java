@@ -238,6 +238,18 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void recoveryRequiresTheGatewayAndDoesNotCacheOrCharge() throws Exception {
+    var path = "/bookings/recovery?quoteId=" + UUID.randomUUID();
+    send(request(path).GET(), 401);
+    var response = client.send(as(OWNER, path).GET().build(), HttpResponse.BodyHandlers.ofString());
+    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+    assertThat(JSON.readTree(response.body()).get("code").asString()).isEqualTo("QUOTE_NOT_FOUND");
+    send(as(OWNER, "/bookings/recovery?quoteId=invalid").GET(), 400);
+    verify(stripe, never()).capture(any(), any(), any(), anyLong());
+  }
+
+  @Test
   void bookingStaysClosedUntilAProviderCanQuote() throws Exception {
     var refusal = send(as(OWNER, "/booking-quotes").POST(body(stay())), 503);
 

@@ -503,9 +503,12 @@ class Stack:
             run(*DOCKER, "image", "tag", image, tag)
             services[unit] = {"image": tag, "pull_policy": "never", "restart": "unless-stopped"}
         if provider:
+            # Only the payout page needs a browser, so only its switch opens the ingress network.
+            env = self.directory / ".env"
+            payouts = env.exists() and "FIXTURE_PAYOUTS=true" in env.read_text().splitlines()
             # Both containers use the same signed Testing image, with disjoint entry points.
             services[PROVIDER] = {
-                **services[DISCOVERY], "networks": ["data"], "mem_limit": "176m",
+                **services[DISCOVERY], "networks": ["data", "edge"] if payouts else ["data"], "mem_limit": "176m",
                 "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
                 "volumes": ["./.kafka-tls/ca:/etc/roomscanner/kafka-tls:ro"],
                 "entrypoint": ["java", "-cp", "fixtures:classes:libs/*",
@@ -516,6 +519,7 @@ class Stack:
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
                     "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
                     "FIXTURE_EVENTS": "${FIXTURE_EVENTS:-false}",
+                    "FIXTURE_PAYOUTS": str(payouts).lower(),
                     "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",
                     "FIXTURE_PMS_KAFKA_PASSWORD": "${FIXTURE_PMS_KAFKA_PASSWORD:-}",
                     "FIXTURE_PMS_BOOKINGS": "${FIXTURE_PMS_BOOKINGS:-false}",

@@ -153,6 +153,21 @@ class DeploymentTest(unittest.TestCase):
             stack.compose.assert_called_with("rm", "--stop", "--force", deploy.PROVIDER, overlay=True)
             self.assertNotIn(deploy.PROVIDER, json.loads(stack.overlay.read_text())["services"])
 
+    def test_the_payout_page_is_reachable_only_when_switched_on(self):
+        stack = deploy.Stack(self.root, self.root)
+        stack.compose = Mock()
+        stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
+        for env, networks in (("", ["data"]), ("FIXTURE_PAYOUTS=false\n", ["data"]),
+                              ("# FIXTURE_PAYOUTS=true\n", ["data"]),
+                              ("A=b\nFIXTURE_PAYOUTS=true\n", ["data", "edge"])):
+            with self.subTest(env=env), patch.object(deploy, "run"):
+                (self.root / ".env").write_text(env)
+                stack.use_images(self.previous, [], True)
+                fixture = json.loads(stack.overlay.read_text())["services"][deploy.PROVIDER]
+                self.assertEqual(fixture["networks"], networks)
+                self.assertEqual(fixture["environment"]["FIXTURE_PAYOUTS"], str("edge" in networks).lower())
+                self.assertNotIn("ports", fixture)
+
     def test_search_success_does_not_hide_missing_room_route(self):
         search = io.BytesIO(json.dumps({"items": [{"providerName": "Tokyo Bay Hotel",
             "providerId": "01a1f640-bc00-7cf6-bcad-121d5cd73070"}]}).encode())
@@ -552,7 +567,7 @@ class DeploymentTest(unittest.TestCase):
     def test_testing_ingress_keeps_the_https_edge_headers(self):
         nginx = Path(__file__).resolve().parents[3] / "infra" / "nginx"
         headers = [[line.strip() for line in (nginx / name).read_text().splitlines()
-                    if "add_header" in line] for name in ("testing.conf", "https.conf.template")]
+                    if line.strip().startswith("add_header ")] for name in ("testing.conf", "https.conf.template")]
         self.assertTrue(headers[0])
         self.assertEqual(*headers)
 

@@ -23,12 +23,14 @@ import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.MessageListener;
+import org.springframework.kafka.support.ProducerListener;
 
 /** Runs the synthetic provider beside Discovery with its own broker login. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -56,32 +58,51 @@ class FixtureProviderPortalConfiguration {
       String user,
       String password,
       String group) {
-    var producers =
-        new DefaultKafkaProducerFactory<>(
-            withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), user, password),
-            new StringSerializer(),
-            new ByteArraySerializer());
+    var producers = producers(properties, user, password);
     var replies = new KafkaTemplate<>(producers);
+    return listen(
+        partner.requestTopics(),
+        request -> {
+          var reply = partner.answer(request);
+          if (reply == null) return;
+          for (var delay : partner.sendAfter(request)) {
+            // Waiting on another thread keeps the next request from waiting too.
+            CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS)
+                .execute(() -> replies.send(reply));
+          }
+        },
+        producers,
+        properties,
+        user,
+        password,
+        group);
+  }
 
+  private static DefaultKafkaProducerFactory<String, byte[]> producers(
+      KafkaProperties properties, String user, String password) {
+    return new DefaultKafkaProducerFactory<>(
+        withOwnLogin(KafkaConfigBuilder.of(properties).producer().build(), user, password),
+        new StringSerializer(),
+        new ByteArraySerializer());
+  }
+
+  private static ConcurrentMessageListenerContainer<String, byte[]> listen(
+      String[] topics,
+      MessageListener<String, byte[]> listener,
+      DefaultKafkaProducerFactory<String, byte[]> producers,
+      KafkaProperties properties,
+      String user,
+      String password,
+      String group) {
     var consumer =
         withOwnLogin(KafkaConfigBuilder.of(properties).consumer().build(), user, password);
     consumer.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
     // CP has already timed out on a request older than this group.
     consumer.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
-    var container = new ContainerProperties(partner.requestTopics());
+    var container = new ContainerProperties(topics);
     container.setGroupId(group);
     container.setMissingTopicsFatal(true);
-    container.setMessageListener(
-        (MessageListener<String, byte[]>)
-            request -> {
-              var reply = partner.answer(request);
-              if (reply == null) return;
-              for (var delay : partner.sendAfter(request)) {
-                // Waiting on another thread keeps the next request from waiting too.
-                CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS)
-                    .execute(() -> replies.send(reply));
-              }
-            });
+    container.setMessageListener(listener);
     return new ConcurrentMessageListenerContainer<>(
         new DefaultKafkaConsumerFactory<>(
             consumer, new StringDeserializer(), new ByteArrayDeserializer()),
@@ -92,6 +113,50 @@ class FixtureProviderPortalConfiguration {
         producers.destroy();
       }
     };
+  }
+
+  /** Off by default: the hotel owner's page. CP needs its own payout account switch too. */
+  @Configuration(proxyBeanMethods = false)
+  @ConditionalOnProperty(name = "fixture.payouts", havingValue = "true")
+  static class Payouts {
+    private static final Duration CP_LIMIT = Duration.ofSeconds(10);
+
+    @Bean
+    DefaultKafkaProducerFactory<String, byte[]> fixturePayoutProducers(
+        KafkaProperties properties, @Value("${fixture.provider-kafka-password:}") String password) {
+      return producers(properties, USER, password);
+    }
+
+    @Bean
+    FixturePayoutAccounts fixturePayoutAccounts(
+        DefaultKafkaProducerFactory<String, byte[]> fixturePayoutProducers) {
+      var requests = new KafkaTemplate<>(fixturePayoutProducers);
+      // The default listener logs a failed message with its content.
+      requests.setProducerListener(new ProducerListener<>() {});
+      return new FixturePayoutAccounts(requests::send, Clock.systemUTC(), CP_LIMIT);
+    }
+
+    @Bean
+    ConcurrentMessageListenerContainer<String, byte[]> fixturePayoutReplies(
+        FixturePayoutAccounts accounts,
+        DefaultKafkaProducerFactory<String, byte[]> fixturePayoutProducers,
+        KafkaProperties properties,
+        @Value("${fixture.provider-kafka-password:}") String password) {
+      return listen(
+          new String[] {FixturePayoutAccounts.REPLY},
+          accounts::receive,
+          fixturePayoutProducers,
+          properties,
+          USER,
+          password,
+          "roomscanner.pp.fixture.payouts");
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    FixturePayoutPage fixturePayoutPage(
+        FixturePayoutAccounts accounts, @Value("${fixture.payout-port:8090}") int port) {
+      return new FixturePayoutPage(accounts, port);
+    }
   }
 
   /** Off by default: Commerce uses these topics only once its own provider link is switched on. */

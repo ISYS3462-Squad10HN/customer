@@ -129,7 +129,22 @@ The remaining 11 still lack controllers across the reviewed branches. For event 
 
 For #89 and #83, [the agreed public ID mapping](https://github.com/ISYS3462-Squad10HN/api-contract/blob/77f6065/API%20contracts/local-search-id-proposal.md) applies to local listings. PP maps a legacy key permanently before sending it. Keep valid public UUIDs unchanged. A generic Kafka example with a prefix does not authorize Customer to convert IDs. The first quote uses the provider, room, market, dates, room count and party. Keep branchId in browser navigation pending a versioned agreement. Verify a seeded and an existing listing with the actual partner.
 
-**Customer proposal for #96 and #174.** The browser still uses GET /demo/recover by quote ID after reload. For an existing booking or payment, read its authenticated ID. If the response was lost before IDs arrived, recover the original customer-scoped attempt under the POST /bookings replay rules. Never persist card tokens to reconstruct a request. If safe replay is impossible, keep payment pending and agree a read-only recovery operation before enabling that path. Test a lost acknowledgement across reload and a different signed-in customer. Expect one attempt and no cross-account information.
+### Customer checkout recovery
+
+For #96 and #174 the ordinary portal uses the CP-only read below. The demo keeps its existing helper. This is a local extension pending interface review, outside the shared contract count. The [shared checkout rules](https://github.com/ISYS3462-Squad10HN/api-contract/blob/624fa0cfbd6055615619c917325c4de6b5a959f1/API%20contracts/customer-portal.openapi.yaml) still govern capture and replay.
+
+`GET /api/bookings/recovery?quoteId=<uuid>` uses the gateway's verified customer and the existing `/bookings/**` route. Commerce resolves even a superseded handle under the intent lock and reads the current owned booking. The response has `Cache-Control: no-store`. This read never calls the provider or processor, refreshes terms or starts a payment.
+
+| Result | Browser action |
+| --- | --- |
+| 200 with `{"bookingId":"019af234-5100-7000-8d00-000000000001","paymentStatus":"PROCESSING"}` | Open that order in Trips. An unfinished bank check uses the original payment. |
+| 200 with `paymentStatus` of `FAILED` | Keep the order link and offer an explicit new quote. Require fresh acceptance before another attempt. |
+| 404 with `NOT_FOUND` | The owned intent has no booking. Refresh with `refreshOf` under the same intent so a late claim can still win. |
+| 404 with `QUOTE_NOT_FOUND`, missing handler, malformed response or outage | Keep the attempt locked and offer recovery again. Unknown and foreign handles have the same answer. |
+
+Deploy the read before the browser. Keep the read available during a checkout pause or browser rollback. The signed browser saves the opaque handle and display-only last total for that customer and stay in the current tab before submission. Retain the original intent and pending refresh request key through reload after a failed payment, including a lost replacement quote reply. If replacement payment is refused before capture because terms changed or expired, request new terms under the same intent and show the previous total. If branch confirmation is delayed on reload, retain the pending refresh and resume it after Discovery confirms the branch. Never save the card token or accept the new quote automatically; successful retries open the booking ID returned by Commerce and render that booking's verified payment status. The current source uses one CP intent but a new owner-facing order ID when terms are replaced after a definite decline; [Nam confirmed](https://github.com/ISYS3462-Squad10HN/customer/pull/486#pullrequestreview-6570207183) that this fits the pinned contract. The browser recovers `bookingId` and `paymentStatus` and reads that owned booking in Trips; the owned detail supplies `paymentId`. Hùng's independent Trips handoff review and paired acceptance remain open. An unresolved capture or dispatch never permits a replacement. The CP browser and Commerce owners must agree the versioned recovery interface and Hùng must verify the Trips handoff before activation. Verify a lost acknowledgement, reload and a different signed-in customer before activation.
+
+### Card operations
 
 [#290](https://github.com/ISYS3462-Squad10HN/customer/pull/290) adds four card calls outside API 77f6065. The commerce profile now serves them without the demo, and Premium can only be paid through `POST /payments/{paymentId}/card`. Keep the profile off in deployed environments until the Customer browser and Commerce owners agree a versioned interface. These calls do not increase the contract count.
 

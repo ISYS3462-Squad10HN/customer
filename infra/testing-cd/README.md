@@ -5,7 +5,7 @@
 The existing signed Discovery **Testing** image supplies two separate processes. The
 Discovery JVM uses only application classes and libraries. The provider JVM loads
 the synthetic catalogue and booking listeners on the private data network, with
-its own Kafka principal and no published port. Production and local demo builds
+its own Kafka principal and no published port. Only the payout page below adds the ingress network. Production and local demo builds
 do not compile the standalone provider. The source stays in `infra/testing-cd/provider`.
 
 ### One-time setup after independent review and merge
@@ -52,6 +52,18 @@ default and adds no second container. To add it, set a separate
 `FIXTURE_PMS_KAFKA_PASSWORD` in the protected file, pass it to the setup script
 with a second `-e FIXTURE_PMS_KAFKA_PASSWORD`, and set `DISCOVERY_CATALOGUE_PMS=true`.
 Set `FIXTURE_PMS_BOOKINGS=true` together with Commerce's own PMS link.
+
+Payout account setup is off by default. `FIXTURE_PAYOUTS=true` in the protected file starts a
+page for one synthetic hotel owner at `/partner-fixture/payouts`, behind the same tester access
+as the site. The adapter then also joins the container to the ingress network. The line must read
+exactly `FIXTURE_PAYOUTS=true`. Install the reviewed `nginx/testing.conf` and run the setup script
+again first. Commerce needs `COMMERCE_PAYOUT_ACCOUNTS_ENABLED=true` and these two addresses:
+
+- `COMMERCE_PAYOUT_RETURN_URL`: the Testing origin with `/partner-fixture/payouts/return`
+- `COMMERCE_PAYOUT_REFRESH_URL`: the Testing origin with `/partner-fixture/payouts/refresh`
+
+Keep the switch off until Commerce has linked provider `0194e08c-8a21-7bd0-8c15-1e33cb4d1011`
+to the approved sandbox account. Without that link, one click creates another account in Stripe.
 
 Testers choose late, lost, repeated and refused replies by hotel, search phrase
 or event name. The [tester guide](provider/README.md) lists every case.

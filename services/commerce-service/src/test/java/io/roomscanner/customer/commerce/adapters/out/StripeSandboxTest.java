@@ -6,6 +6,7 @@ import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.param.ConfirmationTokenCreateParams;
 import com.stripe.param.PaymentIntentCreateParams;
+import io.roomscanner.customer.commerce.application.HotelAccounts;
 import io.roomscanner.customer.commerce.application.PaymentPort;
 import java.util.Optional;
 import java.util.UUID;
@@ -73,6 +74,22 @@ class StripeSandboxTest {
     assertThat(refund.reference()).startsWith("re_");
     assertThat(stripe.lookupRefund(action, paid.reference()).orElseThrow().reference())
         .isEqualTo(refund.reference());
+  }
+
+  /** Reads only. No account, link or setting is created or changed. */
+  @Test
+  @EnabledIfEnvironmentVariable(named = "STRIPE_TEST_HOTEL_ACCOUNT", matches = "acct_.+")
+  void aHotelAccountsStateAndPayableCountriesAreReadFromStripe() {
+    var accounts =
+        new StripeHotelAccounts(
+            System.getenv("STRIPE_SECRET_KEY"),
+            "https://provider.example/return",
+            "https://provider.example/expired");
+    assertThat(accounts.state(System.getenv("STRIPE_TEST_HOTEL_ACCOUNT")))
+        .isEqualTo(HotelAccounts.State.READY);
+    assertThat(accounts.find(UUID.randomUUID())).isEmpty();
+    assertThat(accounts.canPay("AU")).isTrue();
+    assertThat(accounts.canPay("KR")).isFalse();
   }
 
   @Test
