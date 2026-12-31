@@ -65,7 +65,7 @@ A pinned base does not make the whole image reproducible. The web images still r
 
 ## Testing fixtures
 
-Main validation passes `testing_discovery_fixture: true`, so the Discovery job builds the Testing image with the synthetic partners. It refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every other service image and the web image before upload. It fails on the label `io.roomscanner.fixture`, fixture classes or fixture data. Releases use the same jobs without the flag, so their Discovery image is checked too.
+Main validation passes `testing_discovery_fixture: true`, so Discovery and Web build their Testing images. The Discovery fixture refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) rejects the fixture label, classes or data from normal service and web images before upload. Releases use the same jobs without the flag. Pull-request CI also builds a distinct, labelled Testing Web image and checks its exact revision and both PP and PMS catalogue markers with [`check-testing-web-image.sh`](check-testing-web-image.sh); it does not export or publish that separate PR image. These checks establish fixture packaging, not signed Testing or live partner acceptance.
 
 ## Public room-media build inputs (#89)
 

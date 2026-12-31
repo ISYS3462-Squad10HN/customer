@@ -111,9 +111,9 @@ class FixtureEventSuggestionsTest {
   }
 
   @Test
-  void aCityWithoutRoomPagesGetsNoSuggestions() {
+  void aPreviouslyUnpricedCityGetsSuggestions() {
     var sapporo = request("Snow Festival", "Sapporo", "JP", "JP-SPK", START, START);
-    assertThat(reply(sapporo).path("status").asString()).isEqualTo("INVALID_LOCATION");
+    assertThat(reply(sapporo).path("status").asString()).isEqualTo("SUCCESS");
   }
 
   private void assertStatus(
@@ -138,7 +138,8 @@ class FixtureEventSuggestionsTest {
     return record(
         """
         {"favoriteId":"%s","eventId":"%s","eventName":"%s","eventCity":"%s","eventCountry":"%s",
-        "eventCityCode":"%s","eventStartDate":"%s","eventEndDate":"%s"}"""
+        "eventCityCode":"%s","eventStartDate":"%s","eventEndDate":"%s"}\
+        """
             .formatted(favourite, event, name, city, country, code, start, end));
   }
 

@@ -12,6 +12,11 @@
     <artifactId>discovery-service</artifactId>
     <dependencies>
         <dependency>
+            <groupId>io.roomscanner.customer</groupId>
+            <artifactId>registry-client-security</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>

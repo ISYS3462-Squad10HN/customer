@@ -49,8 +49,11 @@ final class FixtureProviderPortal implements FixtureResponder {
   private static final String INVALID_REQUEST = "ERR_INVALID_REQUEST";
   private static final String INVALID_LOCATION = "ERR_INVALID_LOCATION";
 
-  /** Standalone Testing always routes room lists through the Tokyo/Seoul adapter. */
-  private static final Set<String> ROOM_MARKETS = Set.of("JP-TYO", "KR-SEL");
+  /** Only markets with synthetic inventory can serve PP rooms and suggestions. */
+  private static boolean serves(String code) {
+    var market = FixtureMarkets.get(code);
+    return market != null && (code.startsWith("JP-") || code.startsWith("KR-"));
+  }
 
   private final Catalogue catalogue;
   private final Map<String, Exchange> exchanges = new HashMap<>();
@@ -72,7 +75,8 @@ final class FixtureProviderPortal implements FixtureResponder {
               "rs.pp.cp.event-suggestion.reply",
               body ->
                   FixtureEventSuggestions.reply(
-                      read(body, FixtureEventSuggestions.Request.class), ROOM_MARKETS::contains)));
+                      read(body, FixtureEventSuggestions.Request.class),
+                      FixtureProviderPortal::serves)));
   }
 
   @Override
@@ -95,7 +99,7 @@ final class FixtureProviderPortal implements FixtureResponder {
     }
     var rooms = read(request.value(), RoomsRequest.class);
     if (rooms == null || rooms.providerId() == null) return FixtureDelivery.NORMAL;
-    return FixtureMarkets.all().stream()
+    return TestingCatalogue.marketsForProvider(rooms.providerId()).stream()
         .flatMap(market -> FixtureDiscoveryApplication.providers(market, null, null).stream())
         .filter(provider -> provider.id().equalsIgnoreCase(rooms.providerId()))
         .findFirst()
@@ -140,7 +144,7 @@ final class FixtureProviderPortal implements FixtureResponder {
       return searchFailure(null, INVALID_REQUEST);
     var mode = request.matchMode();
     if (!request.isValid()) return searchFailure(mode, INVALID_REQUEST);
-    if (!ROOM_MARKETS.contains(request.cityCode())) return searchFailure(mode, INVALID_LOCATION);
+    if (!serves(request.cityCode())) return searchFailure(mode, INVALID_LOCATION);
     try {
       var page =
           mode == null
@@ -201,8 +205,8 @@ final class FixtureProviderPortal implements FixtureResponder {
       return roomsFailure(request == null ? null : request.providerId());
     var markets =
         request.cityCode() == null
-            ? FixtureMarkets.all().stream()
-            : Stream.ofNullable(FixtureMarkets.get(request.cityCode()));
+            ? TestingCatalogue.marketsForProvider(request.providerId()).stream()
+            : Stream.ofNullable(TestingCatalogue.market(FixtureMarkets.get(request.cityCode())));
     var offers = markets.flatMap(market -> offers(request, market)).toList();
     var rooms = offers.stream().flatMap(offer -> offer.rooms().stream()).toList();
     if (offers.isEmpty() || (request.roomId() != null && rooms.isEmpty()))

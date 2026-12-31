@@ -38,6 +38,7 @@ npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 Start each command in a separate terminal from the root. Leave `WEB_DISCOVERY_FIXTURE_TARGET` unset so browser requests pass through the gateway.
 
 ```sh
+mvn -pl services/registry-client-security -am -DskipTests install
 mvn -pl services/discovery-service spring-boot:test-run \
   -Dspring-boot.run.main-class=io.roomscanner.customer.discovery.fixtures.FixtureDiscoveryApplication \
   '-Dspring-boot.run.arguments=--server.port=18429 --server.address=127.0.0.1 --eureka.client.enabled=false --fixture.full-text=true --discovery.catalogue.enabled=false --discovery.catalogue.full-text=false --discovery.catalogue.rooms=false --discovery.catalogue.pms=false'
