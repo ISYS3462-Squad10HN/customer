@@ -484,6 +484,10 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     call("/bookings", request, 402, "Idempotency-Key", UUID.randomUUID().toString());
     var failed = call("/bookings/recovery?quoteId=" + original, null, 200);
     assertThat(failed.get("paymentStatus").asString()).isEqualTo("FAILED");
+    var failedDetail = call("/bookings/" + failed.get("bookingId").asString(), null, 200);
+    assertThat(failedDetail.get("paymentStatus").asString()).isEqualTo("FAILED");
+    assertThat(failedDetail.get("paymentId").isString()).isTrue();
+    UUID failedPayment = UUID.fromString(failedDetail.get("paymentId").asString());
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
@@ -514,7 +518,8 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
         jdbc.queryForObject(
             "select order_id from commerce_quote where id=?", UUID.class, replacementId);
     // Record the existing implementation: a replacement quote has a new owner-facing order ID.
-    // The CP/PP owners still need to ratify this relationship; this test does not change it.
+    // Nam confirmed the rule is consistent with the pinned contract; paired acceptance remains
+    // open.
     assertThat(replacementOwnerOrder).isNotEqualTo(firstOwnerOrder);
     assertThat(
             jdbc.queryForObject(
@@ -532,7 +537,8 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     String key = UUID.randomUUID().toString();
     var paid = call("/bookings", request, 202, "Idempotency-Key", key);
     assertThat(paid.get("bookingId")).isNotEqualTo(failed.get("bookingId"));
-    assertThat(paid.get("paymentId")).isNotEqualTo(failed.get("paymentId"));
+    UUID paidPayment = UUID.fromString(paid.get("paymentId").asString());
+    assertThat(paidPayment).isNotEqualTo(failedPayment);
     assertThat(call("/bookings", request, 202, "Idempotency-Key", key)).isEqualTo(paid);
     deliver();
     deliver();
@@ -546,9 +552,27 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
                 UUID.class,
                 UUID.fromString(paid.get("bookingId").asString())))
         .isEqualTo(replacementOwnerOrder);
+    var create =
+        JSON.readTree(
+            jdbc.queryForObject(
+                "select payload::text from commerce_outbox where kind='BOOKING_CREATE'",
+                String.class));
+    assertThat(create.get("orderId").asString()).isEqualTo(replacementOwnerOrder.toString());
+    assertThat(create.get("payment").get("paymentId").asString()).isEqualTo(paidPayment.toString());
+    assertThat(create.get("payment").get("status").asString()).isEqualTo("CAPTURED");
+    UUID paidBooking = UUID.fromString(paid.get("bookingId").asString());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_owner", Integer.class))
+        .isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select status from commerce_demo_owner where booking_id=?",
+                String.class,
+                paidBooking))
+        .isEqualTo("PENDING_APPROVAL");
     var trips = call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items");
     assertThat(trips.size()).isOne();
     assertThat(trips.get(0).get("bookingId")).isEqualTo(paid.get("bookingId"));
+    assertThat(trips.get(0).get("status").asString()).isEqualTo("PENDING_APPROVAL");
   }
 
   @Test
