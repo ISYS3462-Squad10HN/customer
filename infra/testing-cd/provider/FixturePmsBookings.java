@@ -114,12 +114,13 @@ final class FixturePmsBookings implements FixtureBookingPartner {
     var refusal = booking.quote(request, attempt, at);
     if (refusal != null) return refusedPrice(refusal);
     var stay = booking.stay();
+    var owner = booking.listing().hotel().city().owner();
     var total = FixturePms.money(booking.total());
     var price = new LinkedHashMap<String, Object>();
     price.put("quoteId", booking.quoteId());
     price.put("pmsBookingId", booking.pmsBookingId());
     price.put("roomId", stay.roomId());
-    price.put("squadCode", booking.listing().hotel().city().owner());
+    price.put("squadCode", owner);
     price.put("checkIn", stay.checkIn());
     price.put("checkOut", stay.checkOut());
     price.put("nights", stay.nights());
@@ -131,10 +132,16 @@ final class FixturePmsBookings implements FixtureBookingPartner {
     price.put("expiresAt", booking.expiresAt());
     price.put("payment", Map.of("mode", "OWNER_COLLECTED"));
     price.put("paymentSessionId", booking.paymentSessionId());
-    // The contract's address. PayPal does not know this order, so nobody can pay there.
+    // Match the owner's contract host, but use a fixture-only token. No payment page or
+    // processor session is created; this address is for simulated replies, not navigation.
+    var token = "TEST-" + booking.paymentSessionId();
     price.put(
         "paymentUrl",
-        "https://www.sandbox.paypal.com/checkoutnow?token=TEST-" + booking.paymentSessionId());
+        switch (owner) {
+          case "SQUAD-4" -> "https://checkout.stripe.com/c/pay/" + token;
+          case "SQUAD-9" -> "https://www.sandbox.paypal.com/checkoutnow?token=" + token;
+          default -> throw new IllegalStateException("Unknown fixture payment owner");
+        });
     price.put(
         "cancellationPolicy",
         "Free cancellation before the check-in day. No cancellation from that day on.");
