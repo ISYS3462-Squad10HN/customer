@@ -1,6 +1,9 @@
 package io.roomscanner.customer.identity.adapters.out.jdbc;
 
+import io.roomscanner.customer.identity.adapters.out.image.WebpAvatarConverter;
 import io.roomscanner.customer.identity.application.AccountMoveService;
+import io.roomscanner.customer.identity.application.AvatarService;
+import io.roomscanner.customer.identity.application.RegistrationPorts.SecretSealer;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.time.Clock;
 import java.time.Duration;
@@ -36,7 +39,8 @@ public final class H2Stores {
           "db/shard/V4__refresh_session.sql",
           "db/shard/V5__sso_identity.sql",
           "db/shard/V6__account_mail_claim.sql",
-          "db/shard/V7__account_move.sql");
+          "db/shard/V7__account_move.sql",
+          "db/shard/V8__avatar.sql");
 
   public final DataSource directorySource;
   public final Map<ShardId, DataSource> shardSources = new EnumMap<>(ShardId.class);
@@ -44,6 +48,7 @@ public final class H2Stores {
   public final Map<ShardId, JdbcAccountShard> shards = new EnumMap<>(ShardId.class);
   public final JdbcPhoneClaims phoneClaims;
   public final Map<ShardId, JdbcProfiles> profiles = new EnumMap<>(ShardId.class);
+  public final Map<ShardId, JdbcAvatars> avatars = new EnumMap<>(ShardId.class);
   public final JdbcMoveJournal moveJournal;
   public final Map<ShardId, JdbcMovableAccounts> movable = new EnumMap<>(ShardId.class);
 
@@ -72,6 +77,7 @@ public final class H2Stores {
       this.shardSources.put(shard, source);
       shards.put(shard, new JdbcAccountShard(JdbcClient.create(source), transactions(source)));
       profiles.put(shard, new JdbcProfiles(JdbcClient.create(source), transactions(source)));
+      avatars.put(shard, new JdbcAvatars(JdbcClient.create(source), transactions(source)));
       movable.put(shard, new JdbcMovableAccounts(new JdbcTemplate(source), transactions(source)));
     }
   }
@@ -98,6 +104,18 @@ public final class H2Stores {
         UUID::randomUUID,
         clock,
         Duration.ofSeconds(30));
+  }
+
+  /** Pictures in these shards, with the real converter. */
+  public AvatarService avatarService(SecretSealer sealer, Clock clock) {
+    return new AvatarService(
+        directory,
+        avatars::get,
+        new WebpAvatarConverter(),
+        sealer,
+        clock,
+        "https://portal.example",
+        Duration.ofMinutes(5));
   }
 
   /** Whether the shard has the account, open or frozen. */
