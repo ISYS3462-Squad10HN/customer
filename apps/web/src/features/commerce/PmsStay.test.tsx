@@ -966,7 +966,7 @@ test('a partial refund is followed to the full amount, and a later failure still
   ).toBe(true);
 });
 
-test('a failed refund follows an operator-confirmed owner refund on the same stay', async () => {
+test('an owner-confirmed refund follows a failed refund on the same stay', async () => {
   current = {
     ...confirmed,
     status: 'CANCELLED',
