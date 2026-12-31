@@ -119,6 +119,8 @@ profile are unchanged.
    Verify separate client allowances through the real ingress. Mail delivery
    and SSO require their own setup. Release the lock and resume the controller.
 
+The Identity environment template includes independent, default-off `TESTING_IDENTITY_MAIL_*` settings. Use only the approved Testing sender, DNS client name, HTTPS portal origin and STARTTLS relay configuration, not Production values. In the protected installed Identity file, include both optional SMTP credential lines only for an authenticated Testing relay; omit both otherwise. The isolated stack does not gain a mail connection from these settings. A separately approved relay path and test-mailbox acceptance are prerequisites, and mail stays off without them. Keep activation/reset mail with the Identity outbox, not the shared Inbox, and do not log the link or secrets.
+
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
 databases for recovery. Do not delete accounts or roll back schema in place.
