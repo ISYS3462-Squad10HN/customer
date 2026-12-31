@@ -435,14 +435,17 @@ async function instanceOutage(a, b, down, up) {
     }
   });
   const lostAddress = address('identity-1');
-  const served = () =>
-    reads()['shard-b'].filter((client) => client === lostAddress).length;
+  // Both shards: the gateway takes turns, so one instance can get every customer of one shard.
+  const served = () => {
+    const { 'shard-a': shardA, 'shard-b': shardB } = reads();
+    return [...shardA, ...shardB].filter((client) => client === lostAddress)
+      .length;
+  };
   const earlier = served();
-  await sleep(1500);
-  assert.ok(
-    served() > earlier,
-    'the instance must serve customers when it is lost',
-  );
+  while (served() === earlier || Date.now() - start < 1500) {
+    assert.ok(Date.now() - start < 30_000, 'the instance serves no customers');
+    await sleep(100);
+  }
   const lost = Date.now() - start;
   change(down, 'identity-1');
   await sleep(18_000);

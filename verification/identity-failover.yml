@@ -12,8 +12,8 @@ x-postgres: &postgres
     timeout: 3s
     retries: 30
 
+# Only images that were built here, never one with the same name from a public registry.
 x-java: &java
-  # Only images that were built here, never one with the same name from a public registry.
   pull_policy: never
   mem_limit: 512m
   security_opt: [no-new-privileges:true]
