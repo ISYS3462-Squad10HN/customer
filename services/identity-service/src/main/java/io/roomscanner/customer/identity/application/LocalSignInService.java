@@ -28,7 +28,7 @@ import java.util.logging.Logger;
  * <ul>
  *   <li>Routing: the identifier is looked up in the route cache, then in the directory on a miss.
  *       Only the routed shard is queried, and the shard's own identifier must match, so a route
- *       never grants access.
+ *       never grants access. An account that has moved (#97) is found through the directory.
  *   <li>Lockout: five failures within 60 seconds lock the account for 15 minutes, counted per
  *       account across email and phone. A lock blocks even the right password, including one that
  *       starts while the password is being verified. It ends on its own.
@@ -151,23 +151,41 @@ public final class LocalSignInService implements LocalSignIn {
   /** The account for the identifier, read from its routed shard only. */
   private Optional<Located> locate(Identifier type, String key) {
     Optional<Route> cached = cachedRoute(type, key);
-    if (cached.isPresent()) {
-      Optional<Located> account = read(cached.get(), type, key);
-      if (account.isPresent()) {
+    SignInFailure outage = null;
+    try {
+      Optional<Located> account = cached.flatMap(route -> read(route, type, key));
+      if (account.isPresent() && !account.get().account().moving()) {
         return account;
       }
-      // A stale entry: the directory is authoritative.
+    } catch (SignInFailure ex) {
+      // The account may have moved away from the shard that is down (#97).
+      outage = ex;
+    }
+    if (cached.isPresent()) {
+      // A stale entry, or an account that is moving: the directory is authoritative.
       forgetQuietly(type, key);
     }
-    Optional<Route> route = guarded(() -> directory.find(type, key));
-    if (route.isEmpty()) {
+    Supplier<Optional<Route>> lookup = () -> guarded(() -> directory.find(type, key));
+    Optional<Route> first = lookup.get();
+    if (first.isEmpty()) {
       return Optional.empty();
     }
-    if (cached.isEmpty() || !cached.get().equals(route.get())) {
-      rememberQuietly(type, key, route.get());
-      return read(route.get(), type, key);
+    if (outage != null && first.equals(cached)) {
+      // The account is still there, and a second try would only wait for the same shard again.
+      throw outage;
     }
-    return Optional.empty();
+    try {
+      return MovingAccounts.follow(
+          first.get(),
+          lookup,
+          route -> {
+            rememberQuietly(type, key, route);
+            return read(route, type, key);
+          },
+          Optional::isEmpty);
+    } catch (AccountMoving ex) {
+      throw SignInFailure.unavailable(ex);
+    }
   }
 
   private Optional<Located> read(Route route, Identifier type, String key) {

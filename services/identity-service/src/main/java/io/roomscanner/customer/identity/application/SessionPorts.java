@@ -80,12 +80,15 @@ public final class SessionPorts {
     }
   }
 
-  /** Refresh sessions in one account shard. Each method is a single local transaction. */
+  /**
+   * Refresh sessions in one account shard. Each method is a single local transaction. The ones that
+   * change something throw {@link AccountMoving} while the account moves to the other shard (#97).
+   */
   public interface RefreshSessions {
     /**
      * Stores a new session, unless the account's password hash is no longer the verified one.
      *
-     * @return false when nothing was stored
+     * @return false when nothing was stored, also because the account is not in this shard
      */
     boolean open(RefreshSession session, String passwordHash, Instant now);
 
@@ -107,8 +110,12 @@ public final class SessionPorts {
         Clock clock,
         Duration grace);
 
-    /** Revokes every token of the family. Idempotent; takes turns with {@link #rotate}. */
-    void revokeFamily(UUID customerId, UUID familyId, Instant now);
+    /**
+     * Revokes every token of the family. Idempotent; takes turns with {@link #rotate}.
+     *
+     * @return false when the account is not in this shard
+     */
+    boolean revokeFamily(UUID customerId, UUID familyId, Instant now);
   }
 
   @FunctionalInterface
