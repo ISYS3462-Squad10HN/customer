@@ -46,7 +46,7 @@ class AutomaticEntryPointTest(unittest.TestCase):
                          patch("sys.stdin") as request, \
                          patch("sys.stderr", new_callable=io.StringIO) as errors:
                         self.assertEqual(apply.main(), 1)
-                        self.assertIn("policy not accepted", errors.getvalue())
+                        self.assertIn("is switched off", errors.getvalue())
                         configured.assert_not_called()
                         locked.assert_not_called()
                         serve.assert_not_called()

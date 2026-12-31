@@ -294,8 +294,19 @@ public class BookingCheckoutService {
   }
 
   public Result recover(UUID customer, UUID handle) {
-    UUID bookingId = tx.execute(transaction -> repository.lockQuote(customer, handle).bookingId());
-    return result(repository.find(customer, bookingId));
+    return result(recoverBooking(customer, handle));
+  }
+
+  /** Read the intent's current booking, including a failed payment, without replaying checkout. */
+  public Booking recoverBooking(UUID customer, UUID handle) {
+    return tx.execute(
+        transaction -> {
+          UUID bookingId = repository.lockQuote(customer, handle).bookingId();
+          if (bookingId == null)
+            throw new CommerceError(
+                404, "NOT_FOUND", "No booking has been submitted for this quote.");
+          return repository.find(customer, bookingId);
+        });
   }
 
   public Booking detail(UUID customer, UUID bookingId) {
@@ -338,15 +349,22 @@ public class BookingCheckoutService {
     }
   }
 
+  /** Each country where a stay can be booked has one time zone. */
+  public static Optional<ZoneId> marketZone(String cityCode) {
+    return switch (cityCode.substring(0, 2)) {
+      case "JP" -> Optional.of(TOKYO);
+      case "KR" -> Optional.of(SEOUL);
+      default -> Optional.empty();
+    };
+  }
+
   private void checkMarketAndDates(Stay stay) {
     ZoneId zone =
-        switch (stay.cityCode().substring(0, 2)) {
-          case "JP" -> TOKYO;
-          case "KR" -> SEOUL;
-          default ->
-              throw new CommerceError(
-                  503, "SERVICE_UNAVAILABLE", "Partner checkout is unavailable.");
-        };
+        marketZone(stay.cityCode())
+            .orElseThrow(
+                () ->
+                    new CommerceError(
+                        503, "SERVICE_UNAVAILABLE", "Partner checkout is unavailable."));
     LocalDate today = LocalDate.now(clock.withZone(zone));
     if (stay.checkInDate().isBefore(today) || stay.checkOutDate().isAfter(today.plusYears(1))) {
       throw new CommerceError(400, "VALIDATION_FAILED", "Select a stay within the next year.");

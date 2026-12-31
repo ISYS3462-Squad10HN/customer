@@ -278,6 +278,7 @@ public class CommerceRepository implements CommerceStore {
   private static Booking booking(ResultSet row, int n) throws SQLException {
     var stay = stay(row);
     String status = row.getString("status");
+    var fromHotel = row.getObject("review_eligible_from", LocalDate.class);
     return new Booking(
         row.getObject("id", UUID.class),
         row.getObject("payment_id", UUID.class),
@@ -298,7 +299,7 @@ public class CommerceRepository implements CommerceStore {
         row.getString("currency"),
         row.getLong("amount_minor"),
         row.getLong("discount_amount_minor"),
-        "CONFIRMED".equals(status) ? stay.checkInDate() : null,
+        "CONFIRMED".equals(status) && stay.checkInDate().equals(fromHotel) ? fromHotel : null,
         row.getObject("review_id", UUID.class));
   }
 }

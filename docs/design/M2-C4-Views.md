@@ -174,7 +174,8 @@ flowchart TB
 
 | Topic | Producer | Consumers | Why |
 |---|---|---|---|
-| `cp.commerce.booking-events` | Commerce | Reviews, Engagement (existing baseline) | Reviews learns eligibility. Under the M2 split, Notification owns delivery; confirm the delivery-intent contract before changing consumers. |
+| `roomscanner.cp.commerce.booking` | Commerce | Reviews | Newest hotel state of each booking, for review eligibility. The consumer is not built yet. |
+| `cp.commerce.booking-events` | Commerce | Engagement (existing baseline) | Under the M2 split, Notification owns delivery; confirm the delivery-intent contract before changing consumers. |
 | `roomscanner.cp.event.entitlement.request` / `roomscanner.cp.commerce.entitlement.reply` | Engagement (request); Commerce (reply) | Commerce (request); Engagement (reply) | Current Premium period, asked for each protected event or favourite request |
 | `cp.commerce.membership-events` | Commerce | Identity | Premium started or expired, for the profile view. Not implemented; Engagement asks Commerce instead. |
 | `cp.identity.contact.request` / `.reply` | Engagement (existing request publisher); Identity (reply publisher) | Identity (requests); Engagement (replies) | Baseline contact lookup; not implemented by #33. Any move to Notification requires versioned contract and narrow PII access. |
