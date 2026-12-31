@@ -152,7 +152,7 @@ test.each(['JP-TYO', 'KR-SEL'])(
     expect(roomPhotos(listing, cityCode)).toEqual([cover, second]);
     expect(roomPhotos(listing, 'VN-HAN')).toEqual([shared]);
     expect(roomPhotos(listing, 'JP-XXX')).toEqual([]);
-    expect(roomPhotos(listing)).toEqual([]);
+    expect(roomPhotos(listing, '')).toEqual([]);
   },
 );
 

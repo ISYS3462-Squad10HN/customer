@@ -60,8 +60,8 @@ function readMediaScope(
   }
 }
 
-export function roomPhotos(room: Room, cityCode?: string) {
-  const market = marketFor(cityCode ?? '');
+export function roomPhotos(room: Room, cityCode: string) {
+  const market = marketFor(cityCode);
   if (!market) return [];
   const local = market.country === 'JP' || market.country === 'KR';
   const fixtureFlag: unknown = import.meta.env.DISCOVERY_FIXTURES;
@@ -106,7 +106,7 @@ export function RoomGallery({
   thumbnail = false,
 }: {
   room: Room;
-  cityCode?: string;
+  cityCode: string;
   thumbnail?: boolean;
 }) {
   const { dialogProps, titleId, openDialog, closeDialog } = useDialog();

@@ -197,6 +197,7 @@ afterEach(() => {
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -1482,6 +1483,74 @@ test('one-page checkout shows stay, quoted savings and payment in reading order 
   ).toContain('Accept the total');
   expect(button('Simulate price change').closest('details')?.open).toBe(false);
   expect(calls('bookings')).toHaveLength(0);
+});
+
+const checkoutMedia = {
+  origin: 'https://local-provider.example',
+  pathPrefix: '/api/catalogue-media/',
+};
+const checkoutCover =
+  checkoutMedia.origin + checkoutMedia.pathPrefix + 'cover.webp';
+
+test.each([
+  {
+    name: 'built-in demo image',
+    fixture: true,
+    scope: undefined,
+    images: [],
+    expected: '/src/features/discovery/fixtures/double.webp',
+  },
+  {
+    name: 'configured local image',
+    fixture: false,
+    scope: JSON.stringify(checkoutMedia),
+    images: [checkoutCover],
+    expected: checkoutCover,
+  },
+  {
+    name: 'fallback when no scope is configured',
+    fixture: false,
+    scope: undefined,
+    images: [checkoutCover],
+    expected: null,
+  },
+])('checkout shows the $name for the loaded room', async (scenario) => {
+  vi.stubEnv('DISCOVERY_FIXTURES', scenario.fixture ? 'true' : undefined);
+  vi.stubEnv('VITE_LOCAL_ROOM_MEDIA_SCOPE', scenario.scope);
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) =>
+    url.startsWith('/api/providers/') && url.includes('/rooms/')
+      ? json({
+          roomId: stay.roomId,
+          roomName: 'Tokyo Double Room',
+          roomType: 'DOUBLE_BED',
+          stockBasis: 'STAY_AVAILABILITY',
+          amenities: [],
+          pricePerNight: 95,
+          availableQuantity: 3,
+          discountPolicy: null,
+          images: scenario.images,
+        })
+      : base(url, init),
+  );
+
+  await mount(checkout);
+
+  const property = host.querySelector('.checkout-property')!;
+  expect(property.textContent).toContain('Tokyo Double Room');
+  const image = property.querySelector('img');
+  if (scenario.expected === null) {
+    expect(image).toBeNull();
+  } else {
+    expect(image?.getAttribute('src')).toBe(scenario.expected);
+    expect(image?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(image?.getAttribute('alt')).toBe('');
+    await act(() => {
+      image!.dispatchEvent(new Event('error'));
+    });
+    expect(property.querySelector('img')).toBeNull();
+  }
+  expect(property.querySelector('svg')).not.toBeNull();
 });
 
 test('one night in KRW keeps the quoted whole amount and omits a zero discount', async () => {
