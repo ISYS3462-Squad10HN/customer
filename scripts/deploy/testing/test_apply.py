@@ -315,7 +315,10 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(self.stack.use_images.call_args_list,
                          [unittest.mock.call(candidate, ["web"], False),
                           unittest.mock.call(self.previous, ["web"], False)])
-        self.stack.verify.assert_any_call(candidate, self.config)
+        self.assertEqual(self.stack.verify.call_args_list,
+                         [unittest.mock.call(self.previous, self.config),
+                          unittest.mock.call(candidate, self.config),
+                          unittest.mock.call(self.previous, self.config)])
         self.stack.verify_restored_mode.assert_called_once_with(self.previous, False)
         self.assertEqual(self.fixture_probe.call_count, 2)
         self.assertEqual(self.state.read_bytes(), before)
