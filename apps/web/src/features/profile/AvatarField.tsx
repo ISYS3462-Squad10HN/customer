@@ -16,7 +16,9 @@ function problemOf(outcome: Exclude<UploadOutcome, { kind: 'uploaded' }>) {
     case 'limited':
       return waitMessage(outcome.retryAfter);
     case 'unknown':
-      return 'We could not confirm that your picture was saved. Try again shortly.';
+      return outcome.avatarUrl
+        ? 'We could not confirm that your picture was saved. This is the picture saved now. If it is not the new one, try again.'
+        : 'We could not confirm that your picture was saved. Try again shortly.';
   }
 }
 
@@ -64,7 +66,11 @@ export function AvatarField({
       if (outcome.kind === 'uploaded') {
         setUploaded(outcome.avatarUrl);
         setState({ notice: 'Your picture is saved.' });
-      } else setState({ problem: problemOf(outcome) });
+      } else {
+        if (outcome.kind === 'unknown' && outcome.avatarUrl)
+          setUploaded(outcome.avatarUrl);
+        setState({ problem: problemOf(outcome) });
+      }
     }
     // The same file can be chosen again after a problem.
     input.value = '';

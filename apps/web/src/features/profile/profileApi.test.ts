@@ -218,6 +218,28 @@ test.each([
 });
 
 test.each([
+  ['504', new Response(null, { status: 504 })],
+  ['no answer', new Error('offline')],
+])(
+  'CP-PROFILE-M01: after %s the profile says which picture is saved',
+  async (_name, response) => {
+    const avatarUrl = 'https://portal.example/api/customers/avatars/fresh';
+    const { request, api } = answers(
+      response,
+      Response.json({ ...saved, avatarUrl }),
+    );
+    expect(await api.upload(picture)).toEqual({ kind: 'unknown', avatarUrl });
+    expect(request).toHaveBeenLastCalledWith('/api/customers/me', {});
+    // Another customer's picture is never taken for this one's.
+    const other = answers(
+      new Response(null, { status: 504 }),
+      Response.json({ ...someoneElse, avatarUrl }),
+    );
+    expect(await other.api.upload(picture)).toEqual({ kind: 'unknown' });
+  },
+);
+
+test.each([
   ['the renewed session reads another customer', someoneElse, true],
   ['another session has replaced this one', saved, false],
 ])(

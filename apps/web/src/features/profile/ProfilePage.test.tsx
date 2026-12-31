@@ -320,6 +320,27 @@ test.each([
   expect(picture()?.getAttribute('src')).toBe(avatars + 'old');
 });
 
+test('CP-PROFILE-M01: after a 504 the page shows the picture that is saved', async () => {
+  let link = avatars + 'old';
+  const request = vi.fn(async (_path: string, options?: RequestInit) => {
+    if (options?.method !== 'PUT')
+      return Response.json({ ...saved, avatarUrl: link });
+    // Identity saved it, but the gateway stopped waiting.
+    link = avatars + 'fresh';
+    return new Response(null, { status: 504 });
+  });
+  await act(async () =>
+    root.render(
+      <ProfilePage request={request} owner={owner} membership="standard" />,
+    ),
+  );
+  await choose(photo());
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'fresh');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    'We could not confirm that your picture was saved. This is the picture saved now. If it is not the new one, try again.',
+  );
+});
+
 test.each([
   [400, 'JPEG or PNG'],
   [413, 'larger than 5 MB'],

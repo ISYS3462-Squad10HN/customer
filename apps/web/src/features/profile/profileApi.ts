@@ -33,7 +33,9 @@ export type SaveOutcome =
 export type UploadOutcome =
   | { kind: 'uploaded'; avatarUrl: string }
   | { kind: 'limited'; retryAfter?: number }
-  | { kind: 'too-large' | 'unreadable' | 'unknown' };
+  | { kind: 'too-large' | 'unreadable' }
+  /** The link opens the picture that is saved now, whichever that is. */
+  | { kind: 'unknown'; avatarUrl?: string };
 
 /** CP-PROFILE-M01, and the server checks both again. */
 export const avatarTypes = ['image/jpeg', 'image/png'];
@@ -162,10 +164,18 @@ export function createProfileApi(
         if (response.status === 400) return { kind: 'unreadable' };
         if (response.status === 413) return { kind: 'too-large' };
         if (response.status === 429) return limited(response);
+        // Refused before anything was saved.
+        if (response.status === 401) return { kind: 'unknown' };
       } catch {
         // No answer arrived.
       }
-      return { kind: 'unknown' };
+      // The picture can be saved without its answer reaching the browser, so ask which one is.
+      try {
+        const own = await profileIn(await request(path, {}));
+        return { kind: 'unknown', avatarUrl: own?.avatarUrl ?? undefined };
+      } catch {
+        return { kind: 'unknown' };
+      }
     },
   };
 }
