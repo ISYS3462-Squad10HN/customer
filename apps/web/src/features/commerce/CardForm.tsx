@@ -14,7 +14,7 @@ export type PaymentConfig = {
  * Only an explicit answer from the server selects the simulator. An outage leaves payment
  * unavailable, so a customer can never pay a card-mode order with a simulated choice.
  */
-export function usePaymentConfig(): PaymentConfig {
+export function usePaymentConfig(allowSimulator = true): PaymentConfig {
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -22,7 +22,7 @@ export function usePaymentConfig(): PaymentConfig {
     const request = new AbortController();
     api<{ publishableKey?: unknown }>('payments/config', request.signal)
       .then(({ publishableKey }) => {
-        if (publishableKey === null) return setKey(null);
+        if (allowSimulator && publishableKey === null) return setKey(null);
         if (
           typeof publishableKey !== 'string' ||
           !publishableKey.startsWith('pk_test_')
@@ -34,7 +34,7 @@ export function usePaymentConfig(): PaymentConfig {
         if (!request.signal.aborted) setFailed(true);
       });
     return () => request.abort();
-  }, [attempt]);
+  }, [attempt, allowSimulator]);
   const retry = useCallback(() => {
     setFailed(false);
     setAttempt((n) => n + 1);
