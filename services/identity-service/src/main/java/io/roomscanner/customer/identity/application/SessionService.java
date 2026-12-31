@@ -7,8 +7,10 @@ import io.roomscanner.customer.identity.application.SessionPorts.AccountLocator;
 import io.roomscanner.customer.identity.application.SessionPorts.CustomerAuthenticator;
 import io.roomscanner.customer.identity.application.SessionPorts.RefreshSession;
 import io.roomscanner.customer.identity.application.SessionPorts.RefreshSessionStores;
+import io.roomscanner.customer.identity.application.SessionPorts.RefreshSessions;
 import io.roomscanner.customer.identity.application.SessionPorts.RevokedIds;
 import io.roomscanner.customer.identity.application.SessionPorts.Rotation;
+import io.roomscanner.customer.identity.application.SessionPorts.RotationOutcome;
 import io.roomscanner.customer.identity.application.SessionPorts.SessionOpener;
 import io.roomscanner.customer.identity.application.SessionPorts.Sessions;
 import io.roomscanner.customer.identity.application.SignInPorts.AccessTokens;
@@ -25,6 +27,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -43,6 +47,8 @@ import java.util.regex.Pattern;
  *       the customer out.
  *   <li>Sign-out revokes the refresh tokens first and the access tokens second. If either store
  *       does not answer the result is UNAVAILABLE, and the same request can be repeated.
+ *   <li>Sessions move with their account (#97). A request that meets the move follows the account
+ *       to its new shard, so the move never signs anyone out.
  * </ul>
  */
 public final class SessionService implements SessionOpener, Sessions, CustomerAuthenticator {
@@ -102,18 +108,15 @@ public final class SessionService implements SessionOpener, Sessions, CustomerAu
     String token = refreshToken(identity.customerId());
     // A whole second, like the exp claim, so both can end at exactly the same time.
     Instant expiresAt = now.plus(settings.refreshTtl()).truncatedTo(ChronoUnit.SECONDS);
+    var session =
+        new RefreshSession(
+            ids.get(), identity.customerId(), ActivationTokens.hash(token), family, expiresAt);
     boolean opened =
-        shards
-            .shard(shard)
-            .open(
-                new RefreshSession(
-                    ids.get(),
-                    identity.customerId(),
-                    ActivationTokens.hash(token),
-                    family,
-                    expiresAt),
-                passwordHash,
-                now);
+        follow(
+            identity.customerId(),
+            shard,
+            store -> store.open(session, passwordHash, now),
+            stored -> !stored);
     if (!opened) {
       throw unauthenticated();
     }
@@ -130,7 +133,13 @@ public final class SessionService implements SessionOpener, Sessions, CustomerAu
     ShardId shard =
         guarded(() -> directory.shardOf(customerId)).orElseThrow(SessionService::unauthenticated);
     UUID family =
-        guarded(() -> shards.shard(shard).familyOf(customerId, hash))
+        guarded(
+                () ->
+                    follow(
+                        customerId,
+                        shard,
+                        store -> store.familyOf(customerId, hash),
+                        Optional::isEmpty))
             .orElseThrow(SessionService::unauthenticated);
     // Asked before rotating, so an outage of the revocation store never uses up the token.
     if (guarded(() -> revoked.anyRevoked(List.of(family)))) {
@@ -141,15 +150,18 @@ public final class SessionService implements SessionOpener, Sessions, CustomerAu
     Rotation rotation =
         guarded(
             () ->
-                shards
-                    .shard(shard)
-                    .rotate(
-                        customerId,
-                        hash,
-                        ids.get(),
-                        ActivationTokens.hash(successor),
-                        clock,
-                        settings.reuseGrace()));
+                follow(
+                    customerId,
+                    shard,
+                    store ->
+                        store.rotate(
+                            customerId,
+                            hash,
+                            ids.get(),
+                            ActivationTokens.hash(successor),
+                            clock,
+                            settings.reuseGrace()),
+                    answer -> answer.outcome() == RotationOutcome.REJECTED));
     return switch (rotation.outcome()) {
       case ROTATED ->
           new SignedIn(
@@ -177,16 +189,28 @@ public final class SessionService implements SessionOpener, Sessions, CustomerAu
     shard.ifPresent(
         id ->
             guarded(
-                () -> {
-                  shards.shard(id).revokeFamily(claims.customerId(), claims.sessionId(), now);
-                  return true;
-                }));
+                () ->
+                    follow(
+                        claims.customerId(),
+                        id,
+                        store -> store.revokeFamily(claims.customerId(), claims.sessionId(), now),
+                        found -> !found)));
     revokeAccess(revocable(claims));
   }
 
   @Override
   public UUID authenticate(String accessToken) {
     return live(accessToken, clock.instant()).customerId();
+  }
+
+  /** Asks the shard that holds the customer's sessions, also while the account moves. */
+  private <T> T follow(
+      UUID customerId, ShardId first, Function<RefreshSessions, T> ask, Predicate<T> missed) {
+    return MovingAccounts.follow(
+        first,
+        () -> directory.shardOf(customerId),
+        shard -> ask.apply(shards.shard(shard)),
+        missed);
   }
 
   /** The claims of an access token that is intact, unexpired and not revoked. */

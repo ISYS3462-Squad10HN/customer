@@ -3,11 +3,8 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createSessionStore } from '../sign-in/session';
-import {
-  CompleteSignIn,
-  providerReply,
-  readProfile,
-} from './CompleteSignInPage';
+import { readProfile } from '../registration/registrationRules';
+import { CompleteSignIn, providerReply } from './CompleteSignInPage';
 import { GoogleSignIn, returnToOf, ssoReturnKey } from './GoogleSignIn';
 import { createSsoApi } from './ssoApi';
 import type { SsoApi, SsoCompletion, SsoRegistrationOutcome } from './ssoApi';
@@ -190,6 +187,26 @@ test.each([
   expect(page.api.complete).toHaveBeenCalledTimes(1);
   expect(page.host.querySelector('h1')!.textContent).toContain(title);
   expect(page.host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(page.session.signIn).not.toHaveBeenCalled();
+});
+
+test('an email that already has an account leads to every way to sign in', async () => {
+  window.sessionStorage.setItem(ssoReturnKey, '/trips');
+  const page = await mount({ kind: 'email-taken' });
+  const heading = page.host.querySelector('h1')!;
+  expect(heading.textContent).toBe('This email already has an account');
+  expect(document.activeElement).toBe(heading);
+  expect(page.host.querySelector('[role="alert"]')!.textContent).toContain(
+    'using your existing method',
+  );
+  // That account may have no password, and the same Google account would be refused again.
+  expect(page.host.textContent).not.toContain('password');
+  expect(page.host.querySelector('.sso__google')).toBeNull();
+  expect(page.host.querySelector('form')).toBeNull();
+  const links = [...page.host.querySelectorAll('a')];
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/sign-in?returnTo=%2Ftrips',
+  ]);
   expect(page.session.signIn).not.toHaveBeenCalled();
 });
 
@@ -382,6 +399,8 @@ test('registration answers keep the form and never join accounts', async () => {
 
   await page.submit();
   expect(page.host.textContent).toContain('never joined automatically');
+  expect(page.host.textContent).toContain('using your existing method');
+  expect(page.host.textContent).not.toContain('sign in with your password');
   await page.submit();
   expect(page.host.textContent).toContain(
     'This phone number already has an account',

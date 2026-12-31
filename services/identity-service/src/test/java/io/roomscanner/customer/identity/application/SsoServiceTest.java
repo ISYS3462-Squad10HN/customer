@@ -9,6 +9,7 @@ import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
 import io.roomscanner.customer.identity.application.LocalRegistrationServiceTest.MutableClock;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignedIn;
+import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
 import io.roomscanner.customer.identity.application.SessionServiceTest.MapRevokedIds;
 import io.roomscanner.customer.identity.application.SsoPorts.IdentityProvider;
@@ -36,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -239,6 +241,61 @@ class SsoServiceTest {
     assertThat(revoked.anyRevoked(List.of(claims.sessionId(), claims.tokenId()))).isTrue();
   }
 
+  /** The customer has moved to a country that belongs to the other shard (#97). */
+  void moveToKorea(UUID id) {
+    var stored = stores.profiles.get(ShardId.A).find(id).orElseThrow();
+    var edited =
+        new StoredProfile(
+            id,
+            stored.email(),
+            stored.authMethod(),
+            stored.phone(),
+            "KR",
+            stored.birthday(),
+            stored.passportNumberSealed(),
+            stored.version(),
+            stored.moving());
+    assertThat(stores.moves(clock).move(ShardId.A, ShardId.B, edited)).isTrue();
+    assertThat(stores.directory.shardOf(id)).contains(ShardId.B);
+  }
+
+  @Test
+  void anAccountInItsNewShardKeepsItsGoogleSignInAndItsSessions() {
+    SignedIn before = registerMinh();
+    UUID id = before.identity().customerId();
+
+    moveToKorea(id);
+
+    var completion = (Authenticated) signInWithGoogle();
+    assertThat(completion.session().identity().customerId()).isEqualTo(id);
+    SignedIn refreshed = sessions.refresh(before.refreshToken().value());
+    assertThat(tokens.open(refreshed.accessToken().value(), clock.instant()).orElseThrow())
+        .containsEntry("amr", "sso")
+        .containsKey("idp");
+  }
+
+  /** Otherwise the customer would be asked to register again. */
+  @Test
+  void aSignInFollowsAnAccountThatLeavesAfterItsRouteWasRead() {
+    UUID id = registerMinh().identity().customerId();
+    var here = new AtomicBoolean(true);
+    sso =
+        service(
+            List.of(google),
+            shard -> {
+              if (here.getAndSet(false)) {
+                moveToKorea(id);
+              }
+              return stores.shards.get(shard);
+            },
+            sessions);
+
+    var completion = signInWithGoogle();
+
+    assertThat(completion).isInstanceOf(Authenticated.class);
+    assertThat(((Authenticated) completion).session().identity().customerId()).isEqualTo(id);
+  }
+
   @Test
   void theFlowUsesPkceS256AndTheNonceFromItsOwnStart() {
     signInWithGoogle();
@@ -359,9 +416,9 @@ class SsoServiceTest {
 
   @Test
   void anExistingEmailOrPhoneIsAConflictAndNeverLinked() {
-    UUID local = registerLocal("minh_nguyen@example.com", "+84", "900000001");
-
+    // The email is taken after the callback answered, so the registration has to find out.
     var required = (RegistrationRequired) signInWithGoogle();
+    UUID local = registerLocal("minh_nguyen@example.com", "+84", "900000001");
     assertThatThrownBy(() -> sso.register(form(required.registrationToken())))
         .isInstanceOfSatisfying(
             RegistrationFailure.class,
@@ -376,6 +433,87 @@ class SsoServiceTest {
         .isInstanceOfSatisfying(
             RegistrationFailure.class,
             ex -> assertThat(ex.kind()).isEqualTo(RegistrationFailure.Kind.PHONE_TAKEN));
+  }
+
+  @Test
+  void aCallbackRefusesAnEmailThatAPasswordAccountHas() {
+    UUID local = registerLocal("minh_nguyen@example.com", "+84", "900000001");
+    // Google may write the same address differently.
+    google.identity = new ProviderIdentity(MINH.issuer(), "2", "Minh_Nguyen@Example.com", null);
+
+    expect(this::signInWithGoogle, SsoFailure.Kind.EMAIL_TAKEN);
+    assertThat(stores.directory.find(Identifier.SSO, google.identity.directoryKey())).isEmpty();
+    assertThat(stores.shards.get(ShardId.A).credentials(local)).isPresent();
+    assertThat(sessionCount()).isZero();
+    // The attempt is used up like any other.
+    assertThat(used).hasSize(1);
+  }
+
+  @Test
+  void aCallbackRefusesAnEmailThatAnotherGoogleAccountHas() {
+    UUID first = registerMinh().identity().customerId();
+    long before = sessionCount();
+    google.identity = new ProviderIdentity(MINH.issuer(), "2", MINH.email(), null);
+
+    expect(this::signInWithGoogle, SsoFailure.Kind.EMAIL_TAKEN);
+    assertThat(sessionCount()).isEqualTo(before);
+
+    google.identity = MINH;
+    assertThat(((Authenticated) signInWithGoogle()).session().identity().customerId())
+        .isEqualTo(first);
+  }
+
+  @Test
+  void aReturningCustomerKeepsTheirAccountWhenTheirNewEmailIsTaken() {
+    UUID minh = registerMinh().identity().customerId();
+    registerLocal("someone@example.com", "+84", "900000002");
+    google.identity =
+        new ProviderIdentity(MINH.issuer(), MINH.subject(), "someone@example.com", null);
+
+    assertThat(((Authenticated) signInWithGoogle()).session().identity().customerId())
+        .isEqualTo(minh);
+  }
+
+  @Test
+  void aSignUpThatWasLeftHalfwayCanStillBeFinished() {
+    Map<Identifier, String> keys = new java.util.LinkedHashMap<>();
+    keys.put(Identifier.SSO, MINH.directoryKey());
+    keys.put(Identifier.EMAIL, "minh_nguyen@example.com");
+    keys.put(Identifier.PHONE, "+84912345678");
+    stores.directory.reserve(UUID.randomUUID(), ShardId.A, keys, clock.instant());
+    assertThat(signInWithGoogle()).isInstanceOf(RegistrationRequired.class);
+
+    // Another customer's claim on the email does not count either until it has an account.
+    google.identity = new ProviderIdentity(MINH.issuer(), "2", MINH.email(), null);
+    clock.advance(Duration.ofMinutes(11));
+    var required = (RegistrationRequired) signInWithGoogle();
+    assertThat(sso.register(form(required.registrationToken())).identity().email())
+        .isEqualTo("minh_nguyen@example.com");
+  }
+
+  @Test
+  void aCallbackFailsClosedWhenTheAccountOfTheEmailCannotBeRead() {
+    registerLocal("minh_nguyen@example.com", "+84", "900000001");
+    sso =
+        service(
+            List.of(google),
+            shard -> {
+              throw new IllegalStateException("synthetic shard outage");
+            },
+            sessions);
+    expect(this::signInWithGoogle, SsoFailure.Kind.UNAVAILABLE);
+  }
+
+  private long sessionCount() {
+    return stores.shardSources.keySet().stream()
+        .mapToLong(
+            shard ->
+                stores
+                    .shardSql(shard)
+                    .sql("SELECT COUNT(*) FROM refresh_session")
+                    .query(Long.class)
+                    .single())
+        .sum();
   }
 
   @Test
@@ -463,6 +601,11 @@ class SsoServiceTest {
           @Override
           public RegistrationPorts.Fate settle(UUID customerId, Instant now) {
             return real.settle(customerId, now);
+          }
+
+          @Override
+          public boolean exists(UUID customerId) {
+            return real.exists(customerId);
           }
 
           @Override

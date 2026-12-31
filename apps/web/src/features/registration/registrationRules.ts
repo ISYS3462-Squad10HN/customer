@@ -11,6 +11,12 @@ export type LocalRegistration = {
   repeatPassword: string;
 };
 
+/** What an SSO registration adds (CP-REG-U02) and what a customer can change later (#102). */
+export type ProfileDetails = Pick<
+  LocalRegistration,
+  'phone' | 'countryOfResidence' | 'birthday' | 'passportNumber'
+>;
+
 // The same names the API uses in ApiError details, in the order the form shows them.
 export const registrationFields = [
   'email',
@@ -36,9 +42,8 @@ function text(form: FormData, name: RegistrationField) {
   return typeof value === 'string' ? value : '';
 }
 
-export function readRegistration(form: FormData): LocalRegistration {
+export function readProfile(form: FormData): ProfileDetails {
   return {
-    email: text(form, 'email').trim(),
     phone: {
       dialCode: toDialCode(text(form, 'phone.dialCode')),
       // People often group digits. Only spaces are dropped; anything else is an error.
@@ -47,6 +52,13 @@ export function readRegistration(form: FormData): LocalRegistration {
     countryOfResidence: text(form, 'countryOfResidence'),
     birthday: text(form, 'birthday'),
     passportNumber: text(form, 'passportNumber').trim() || null,
+  };
+}
+
+export function readRegistration(form: FormData): LocalRegistration {
+  return {
+    email: text(form, 'email').trim(),
+    ...readProfile(form),
     // Passwords are sent exactly as typed.
     password: text(form, 'password'),
     repeatPassword: text(form, 'repeatPassword'),
@@ -91,15 +103,9 @@ export function newPasswordErrors(password: string, repeatPassword: string) {
   return errors;
 }
 
-/**
- * Phone, residence, birthday and passport: the fields an SSO registration adds as well
- * (CP-REG-U02).
- */
+/** The same rules wherever these fields appear. */
 export function validateProfile(
-  input: Pick<
-    LocalRegistration,
-    'phone' | 'countryOfResidence' | 'birthday' | 'passportNumber'
-  >,
+  input: ProfileDetails,
   today = localToday(),
 ): FieldErrors {
   const errors: FieldErrors = {};

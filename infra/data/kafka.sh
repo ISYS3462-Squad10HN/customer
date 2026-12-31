@@ -43,6 +43,28 @@ for service in identity discovery commerce event notification review; do
     --operation Read --operation Describe --group "$prefix"
 done
 
+# Commerce tells the Reviews Service the newest state of each booking. Compaction keeps one per booking.
+# It waits a day, so a consumer that is being rebuilt still reads the newest state if an older one lands last.
+topic=roomscanner.cp.commerce.booking
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+  --config cleanup.policy=compact --config min.compaction.lag.ms=86400000
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:review --operation Read --operation Describe --topic "$topic"
+
+# The Event Service asks Commerce for a customer's Premium period. Each side writes its own prefix.
+question=roomscanner.cp.event.entitlement.request
+answer=roomscanner.cp.commerce.entitlement.reply
+for topic in "$question" "$answer"; do
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+    --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=3600000
+done
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe --topic "$question"
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:event --operation Read --operation Describe --topic "$answer"
+
 # Customer notices from Commerce to the Notification Service. Each side writes only its own prefix.
 for topic in roomscanner.cp.commerce.notice roomscanner.cp.notification.notice.dlq; do
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
@@ -70,6 +92,19 @@ done
   --add --allow-principal User:commerce --operation Read --operation Describe "${reads[@]/#/--topic=}"
 /opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
   --add --allow-principal User:commerce --operation Read --operation Describe --group cp-commerce
+
+# Payout account setup (API contract PR 52). A request carries an email and a reply can carry a
+# single-use link, so both live for ten minutes and neither has a dead-letter topic. The Provider
+# Portal provisions the request topic with the same limits.
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --create --if-not-exists --topic rs.cp.pp.payout-account.reply --partitions 3 \
+  --replication-factor 1 --config retention.ms=600000 --config segment.ms=600000
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Write --operation Describe \
+  --topic rs.cp.pp.payout-account.reply
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe \
+  --topic rs.pp.cp.payout-account.request
 
 # Commerce's exchanges with the PMS (PMS contract parts 2 and 4). The reader provisions a topic, so
 # Commerce owns the answers and outcomes. The PMS, or its Testing stand-in, provisions the requests.
