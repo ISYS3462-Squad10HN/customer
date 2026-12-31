@@ -231,6 +231,9 @@ test.each([
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     try {
       history.replaceState(null, '', href);
+      const scroll = vi.fn();
+      vi.stubGlobal('scrollY', 400);
+      vi.stubGlobal('scrollTo', scroll);
       const session = href === '/account' ? customer : undefined;
       await act(() => root.render(<App session={session} />));
       const brand = host.querySelector<HTMLAnchorElement>(
@@ -246,6 +249,10 @@ test.each([
       await act(() => logo.click());
       expect(location.pathname).toBe('/');
       expect(document.activeElement).toBe(host.querySelector('main'));
+      expect(scroll).toHaveBeenCalledExactlyOnceWith({
+        top: 0,
+        behavior: 'instant',
+      });
 
       const next = host.querySelector<HTMLAnchorElement>(
         session ? 'footer a[href="/trips"]' : 'footer a[href="/sign-in"]',

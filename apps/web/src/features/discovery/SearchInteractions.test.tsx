@@ -512,6 +512,46 @@ test('country and region choices drive room suggestions while a getaway switches
   expect(navigate.mock.calls.at(-1)?.[0]).not.toContain('roomTypes');
 });
 
+test('the destination list keeps focus on scrollbar use and scrolls only its own options', async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    frames.push(callback),
+  );
+  await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
+  const combo = host.querySelector<HTMLInputElement>('[role=combobox]')!;
+  await act(() => combo.focus());
+  const list = host.querySelector<HTMLUListElement>('.destination-menu ul')!;
+  const first = list.querySelector('li')!;
+  const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+  list.getBoundingClientRect = () => rect(100, 200);
+  first.getBoundingClientRect = () => rect(195, 240);
+  const down = () =>
+    combo.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+    );
+  act(down);
+  frames.splice(0).forEach((callback) => callback(0));
+  expect(list.scrollTop).toBe(40);
+  first.getBoundingClientRect = () => rect(80, 115);
+  act(() =>
+    combo.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
+    ),
+  );
+  frames.splice(0).forEach((callback) => callback(16));
+  expect(list.scrollTop).toBe(20);
+
+  act(() => {
+    list.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    list.focus();
+  });
+  expect(combo.getAttribute('aria-expanded')).toBe('true');
+  act(() =>
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+  );
+  expect(combo.getAttribute('aria-expanded')).toBe('false');
+});
+
 test('a failed page keeps its providers, shows a safe reference and retries the same cursor', async () => {
   const page = (id: number) =>
     Response.json({
