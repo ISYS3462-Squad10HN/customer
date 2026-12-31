@@ -338,15 +338,22 @@ public class BookingCheckoutService {
     }
   }
 
+  /** Each country where a stay can be booked has one time zone. */
+  public static Optional<ZoneId> marketZone(String cityCode) {
+    return switch (cityCode.substring(0, 2)) {
+      case "JP" -> Optional.of(TOKYO);
+      case "KR" -> Optional.of(SEOUL);
+      default -> Optional.empty();
+    };
+  }
+
   private void checkMarketAndDates(Stay stay) {
     ZoneId zone =
-        switch (stay.cityCode().substring(0, 2)) {
-          case "JP" -> TOKYO;
-          case "KR" -> SEOUL;
-          default ->
-              throw new CommerceError(
-                  503, "SERVICE_UNAVAILABLE", "Partner checkout is unavailable.");
-        };
+        marketZone(stay.cityCode())
+            .orElseThrow(
+                () ->
+                    new CommerceError(
+                        503, "SERVICE_UNAVAILABLE", "Partner checkout is unavailable."));
     LocalDate today = LocalDate.now(clock.withZone(zone));
     if (stay.checkInDate().isBefore(today) || stay.checkOutDate().isAfter(today.plusYears(1))) {
       throw new CommerceError(400, "VALIDATION_FAILED", "Select a stay within the next year.");

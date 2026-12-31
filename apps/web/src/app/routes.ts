@@ -311,8 +311,11 @@ function requestedPage(href: string) {
   };
 }
 
-/** Carry only a recognised protected destination between the two account forms. */
-export function authSwitchHref(path: '/sign-in' | '/register', href: string) {
+/** Carry only a recognised protected destination between the account forms. */
+export function authSwitchHref(
+  path: '/sign-in' | '/register' | '/forgot-password',
+  href: string,
+) {
   const { requested, route } = requestedPage(href);
   if (!requested || !route || route.access === 'public') return path;
   return (
@@ -337,10 +340,10 @@ export function afterSignIn(href: string, session: PortalSession) {
     requested &&
     route &&
     route.access !== 'public' &&
+    // Without Premium, that page explains what it needs. Account would not.
     (access === 'allowed' ||
       access === 'membership-check' ||
-      (access === 'premium-required' &&
-        (route.id === 'favourites' || route.id === 'event')))
+      access === 'premium-required')
   ) {
     return requested.pathname + requested.search + requested.hash;
   }

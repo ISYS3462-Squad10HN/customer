@@ -27,6 +27,10 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 Runnable JAR, code for the issue, and acceptance evidence. The local port is 8083.
 
+`commerce.review-evidence.enabled=true` sends each booking's newest hotel state to Reviews. The message and its rules are in the [booking topic](../review-service/FOUNDATION.md#booking-topic).
+
+`commerce.entitlements.enabled=true` answers the Event Service's Premium questions over Kafka. Topics, messages and the order for turning it on are in [Premium from Commerce](../event-service/CONTEXT.md#premium-from-commerce-90-105).
+
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.
@@ -65,7 +69,9 @@ Each request is sent once. After a lost reply Commerce only looks the action up 
 
 A lookup reads the hotel's complete Stripe history, page by page. Exactly one match settles the action. None, several, or an unreadable page leave it pending. A payout whose Stripe ID is already saved is read directly. Before a step counts as done, the amount, currency and hotel account that Stripe reports must match the original charge or transfer. They are saved in the `moved_*` columns of `commerce_settlement`. A mismatch stays pending for a person.
 
-Each hotel needs a **test-mode** connected account with the `transfers` capability active, in the currency the platform's charges settle in, and with a **manual payout schedule**. With an automatic schedule Stripe empties the balance first. An Australian Stripe account settles US dollar charges in Australian dollars, so Stripe transfers, reverses and pays out the converted amount. Each Stripe object keeps the order's own amount and currency as metadata. The customer's refund stays in the order's currency, so an exchange rate change between payment and refund falls on the platform. After Commerce has started once on a new database, an operator adds the account:
+Each hotel needs a **test-mode** connected account with the `transfers` capability active, in the currency the platform's charges settle in, and with a **manual payout schedule**. With an automatic schedule Stripe empties the balance first. An Australian Stripe account settles US dollar charges in Australian dollars, so Stripe transfers, reverses and pays out the converted amount. Each Stripe object keeps the order's own amount and currency as metadata. The customer's refund stays in the order's currency, so an exchange rate change between payment and refund falls on the platform.
+
+Commerce checks both transfer and bank payout capabilities and the manual schedule before each release. A provider normally gets its account through [payout setup in the Provider Portal](../../verification/commerce-provider-kafka.md#payout-accounts). Only an operator may replace a closed or restricted account after the review under [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474). An operator can link an account by hand after Commerce has started once on a new database:
 
 ```sql
 insert into commerce_hotel_account (provider_id, connected_account)

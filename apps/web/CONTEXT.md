@@ -95,3 +95,22 @@ node --test verification/web-release.test.mjs
 Separately compare the served image digest with the release receipt. Record both
 results with the exact workflow and tag under #380. A matching browser label alone
 cannot prove the deployment digest.
+
+### Discovery calendar and market copy (#91)
+
+The Home heading remains local for an unset or explicitly empty PMS market list.
+With registered partner cities it names the searchable countries in the supporting
+copy, not rooms available to book. The compatibility lookup for older Hanoi links
+does not advertise an active partner or change the lookup or booking gates.
+
+The date picker preserves the native dialog and its keyboard navigation. Its seven
+columns need 308 CSS pixels for seven 44 px day targets; compact layouts spend
+space on the targets before the dialog gutters. At narrower effective widths the
+columns may shrink rather than make the whole page scroll horizontally.
+
+With the web app on loopback port 4329 and Playwright/Chromium available as in the
+[Discovery rehearsal](../../verification/discovery-rehearsal.md), run
+`node verification/discovery-calendar.cjs` from the repository root. The check
+uses no live API: it verifies enabled button rectangles, horizontal fit, arrow
+keys and Escape/focus return at 320, 390, 768 and 1440 CSS px. It does not
+replace a signed Testing or actual device check.

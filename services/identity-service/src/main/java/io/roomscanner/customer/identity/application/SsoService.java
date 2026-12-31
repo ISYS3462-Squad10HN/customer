@@ -56,8 +56,8 @@ import tools.jackson.databind.json.JsonMapper;
  *       the browser that started the flow can finish it.
  *   <li>Callback: the state must match the cookie and work for the first time, the provider must
  *       accept the code, and the identity must pass the provider adapter's checks. A known identity
- *       gets a session; a new one gets a sealed registration token for the fields the provider does
- *       not supply.
+ *       gets a session. A new one whose email already has an account is refused; any other gets a
+ *       sealed registration token for the fields the provider does not supply.
  *   <li>Registration: the same reserve, fence and commit workflow as local registration, with the
  *       provider identity as a third login identifier. The account is active, has no password and
  *       is never linked to an existing account: a taken email or phone is a conflict.
@@ -182,7 +182,8 @@ public final class SsoService implements SsoPorts.SsoFlow {
    * Finishes the provider flow for the browser that holds the state cookie. An attempt works once:
    * whatever the answer, a second callback with the same state is INVALID_STATE.
    *
-   * @throws SsoFailure UNSUPPORTED_PROVIDER or INVALID_STATE (400), DENIED (401), UNAVAILABLE (503)
+   * @throws SsoFailure UNSUPPORTED_PROVIDER or INVALID_STATE (400), DENIED (401), EMAIL_TAKEN
+   *     (409), UNAVAILABLE (503)
    */
   @Override
   public Completion complete(String providerKey, String code, String state, String stateCookie) {
@@ -204,19 +205,31 @@ public final class SsoService implements SsoPorts.SsoFlow {
     ProviderIdentity identity =
         configured(provider).exchange(code, text(cookie, "v"), text(cookie, "n"));
 
-    Optional<Route> route = guarded(() -> directory.find(Identifier.SSO, identity.directoryKey()));
+    Supplier<Optional<Route>> lookup =
+        () -> directory.find(Identifier.SSO, identity.directoryKey());
+    Optional<Route> route = guarded(lookup);
     if (route.isPresent()) {
+      UUID customerId = route.get().customerId();
+      // An account that moves right now (#97) must not look like a missing one.
       Optional<SsoAccount> account =
           guarded(
               () ->
-                  shards
-                      .shard(route.get().shard())
-                      .ssoAccount(route.get().customerId(), identity.issuer(), identity.subject()));
+                  MovingAccounts.follow(
+                      route.get().shard(),
+                      () -> lookup.get().map(Route::shard),
+                      shard ->
+                          shards
+                              .shard(shard)
+                              .ssoAccount(customerId, identity.issuer(), identity.subject()),
+                      Optional::isEmpty));
       if (account.isPresent()) {
         return new Authenticated(open(route.get().shard(), account.get(), identity));
       }
       // A registration of this identity is still in progress or was abandoned. Registering again
       // settles it through the same stale-reservation recovery as local registration.
+    }
+    if (guarded(() -> emailTaken(identity, route))) {
+      throw new SsoFailure(SsoFailure.Kind.EMAIL_TAKEN);
     }
     Map<String, Object> token = new LinkedHashMap<>();
     token.put("p", provider.key());
@@ -226,6 +239,18 @@ public final class SsoService implements SsoPorts.SsoFlow {
     token.put("name", identity.name());
     token.put("e", clock.instant().plus(settings.registrationTtl()).getEpochSecond());
     return new RegistrationRequired(seal(token), MISSING_FIELDS);
+  }
+
+  /**
+   * Whether another customer's account has this email. A claim without an account does not count:
+   * its registration is unfinished, and registering settles it.
+   */
+  private boolean emailTaken(ProviderIdentity identity, Optional<Route> own) {
+    return directory
+        .find(Identifier.EMAIL, RegistrationPolicy.normalizeEmail(identity.email()))
+        .filter(holder -> own.isEmpty() || !holder.customerId().equals(own.get().customerId()))
+        .filter(holder -> shards.shard(holder.shard()).exists(holder.customerId()))
+        .isPresent();
   }
 
   /**

@@ -13,6 +13,7 @@ import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcRefreshSessions;
 import io.roomscanner.customer.identity.adapters.out.token.JweAccessTokens;
+import io.roomscanner.customer.identity.application.AccountMovePorts.Move;
 import io.roomscanner.customer.identity.application.ActivationTokens;
 import io.roomscanner.customer.identity.application.CustomerProfileService;
 import io.roomscanner.customer.identity.application.LocalRegistrationService;
@@ -25,6 +26,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -142,6 +144,7 @@ class ProfileContractTest {
             stores.directory,
             stores.phoneClaims,
             stores.profiles::get,
+            stores.moves(Clock.systemUTC()),
             sealer,
             UUID::randomUUID,
             Clock.systemUTC(),
@@ -177,6 +180,40 @@ class ProfileContractTest {
     assertThat(saved.get("passportNumber").stringValue()).isEqualTo("P1234567");
     assertThat(read(200)).isEqualTo(saved);
     assertThat(edit(200, "{\"passportNumber\":null}").get("passportNumber").isNull()).isTrue();
+  }
+
+  /** The same access token goes on, because it does not name a shard. */
+  @Test
+  void aCountryOnTheOtherShardAnswersAsTheContractSays() throws Exception {
+    var saved =
+        edit(
+            200,
+            """
+            {"phone":{"dialCode":"+82","number":"1012340002"},"countryOfResidence":"KR"}
+            """);
+
+    assertThat(saved.get("countryOfResidence").stringValue()).isEqualTo("KR");
+    assertThat(stores.directory.shardOf(customer)).contains(ShardId.B);
+    assertThat(read(200)).isEqualTo(saved);
+    assertThat(edit(200, "{\"birthday\":\"1991-02-03\"}").get("birthday").stringValue())
+        .isEqualTo("1991-02-03");
+  }
+
+  /** A move that stopped halfway asks to try again until recovery has ended it. */
+  @Test
+  void aStoppedMoveAnswersAsTheContractSays() throws Exception {
+    var before = read(200);
+    var move = new Move(UUID.randomUUID(), customer, ShardId.A, ShardId.B);
+    stores.moveJournal.start(move, Instant.EPOCH);
+    int version = stores.profiles.get(ShardId.A).find(customer).orElseThrow().version();
+    assertThat(stores.movable.get(ShardId.A).freeze(move, version)).isPresent();
+
+    assertThat(edit(503, "{\"countryOfResidence\":\"KR\"}").get("code").stringValue())
+        .isEqualTo("SERVICE_UNAVAILABLE");
+    assertThat(read(200)).isEqualTo(before);
+
+    assertThat(stores.moves(Clock.systemUTC()).settleUnfinished(50)).isOne();
+    edit(200, "{\"countryOfResidence\":\"KR\"}");
   }
 
   @Test

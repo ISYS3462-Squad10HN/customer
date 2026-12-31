@@ -38,6 +38,45 @@ test('Home renders the submitted values from its history entry', () => {
   expect(markup).toContain('name="roomQuantity" value="2"');
 });
 
+test.each([
+  [
+    '[]',
+    'Find a stay in Japan or South Korea',
+    'Browse stays now and choose your dates later.',
+  ],
+  [
+    JSON.stringify([
+      {
+        cityCode: 'FR-PAR',
+        countryCode: 'FR',
+        name: 'Paris',
+        squadCode: 'SQUAD-4',
+        timeZone: 'Europe/Paris',
+      },
+    ]),
+    'Find a stay for your next trip',
+    'look up shared listings in France',
+  ],
+])(
+  'Home describes the registered destination mix instead of promising booking availability',
+  async (markets, heading, copy) => {
+    vi.stubEnv('VITE_PMS_MARKETS', markets);
+    vi.resetModules();
+    try {
+      const { DiscoveryHome: Home } = await import('./SearchPages');
+      const text = renderToStaticMarkup(
+        <Home href="/" navigate={vi.fn()} />,
+      ).replace(/<[^>]+>/g, '');
+      expect(text).toContain(heading);
+      expect(text).toContain(copy);
+      expect(text).not.toContain('shared listings in Vietnam');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  },
+);
+
 test('Search restores valid details and offers recovery for a mismatched market', () => {
   const render = (href: string) =>
     renderToStaticMarkup(<DiscoverySearch href={href} navigate={vi.fn()} />);

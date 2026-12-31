@@ -8,16 +8,21 @@ import static org.awaitility.Awaitility.await;
 
 import io.roomscanner.customer.identity.adapters.in.http.ProfileController;
 import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
+import io.roomscanner.customer.identity.application.AccountMovePorts.Move;
 import io.roomscanner.customer.identity.application.CustomerProfileService;
-import io.roomscanner.customer.identity.config.CustomerProfileConfiguration.PhoneChangeRecovery;
+import io.roomscanner.customer.identity.application.SignInPorts.RouteCache;
+import io.roomscanner.customer.identity.config.CustomerProfileConfiguration.ProfileRecovery;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Phone;
 import io.roomscanner.customer.identity.domain.RegistrationForm;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
@@ -48,7 +53,7 @@ public class CustomerProfileConfigurationTest {
             context -> {
               assertThat(context).hasNotFailed();
               assertThat(context).doesNotHaveBean(ProfileController.class);
-              assertThat(context).hasSingleBean(PhoneChangeRecovery.class);
+              assertThat(context).hasSingleBean(ProfileRecovery.class);
               await().untilAsserted(() -> assertThat(openChanges(stores)).isZero());
             });
   }
@@ -71,6 +76,14 @@ public class CustomerProfileConfigurationTest {
     return stores
         .directorySql()
         .sql("SELECT COUNT(*) FROM phone_change")
+        .query(Integer.class)
+        .single();
+  }
+
+  private static int openMoves(H2Stores stores) {
+    return stores
+        .directorySql()
+        .sql("SELECT COUNT(*) FROM migration_journal")
         .query(Integer.class)
         .single();
   }
@@ -99,7 +112,7 @@ public class CustomerProfileConfigurationTest {
               assertThat(context).hasNotFailed();
               assertThat(context).doesNotHaveBean(ProfileController.class);
               assertThat(context).doesNotHaveBean(CustomerProfileService.class);
-              assertThat(context).doesNotHaveBean(PhoneChangeRecovery.class);
+              assertThat(context).doesNotHaveBean(ProfileRecovery.class);
             });
   }
 
@@ -130,7 +143,9 @@ public class CustomerProfileConfigurationTest {
             context -> {
               assertThat(context).hasNotFailed();
               assertThat(context).hasSingleBean(ProfileController.class);
-              assertThatCode(context.getBean(PhoneChangeRecovery.class)::settle)
+              // Shared with account moves, so a move forgets the routes that sign-in has cached.
+              assertThat(context).hasSingleBean(RouteCache.class);
+              assertThatCode(context.getBean(ProfileRecovery.class)::settle)
                   .doesNotThrowAnyException();
             });
   }
@@ -154,7 +169,7 @@ public class CustomerProfileConfigurationTest {
             context -> {
               assertThat(context).hasNotFailed();
               var jobs = context.getBean(ScheduledTaskHolder.class);
-              await().until(() -> last(jobs, "PhoneChangeRecovery").status() == Status.STARTED);
+              await().until(() -> last(jobs, "ProfileRecovery").status() == Status.STARTED);
               Instant waiting = Instant.now();
 
               await()
@@ -165,7 +180,7 @@ public class CustomerProfileConfigurationTest {
                             && mail.executionTime().isAfter(waiting);
                       });
 
-              assertThat(last(jobs, "PhoneChangeRecovery").status()).isEqualTo(Status.STARTED);
+              assertThat(last(jobs, "ProfileRecovery").status()).isEqualTo(Status.STARTED);
               assertThat(openChanges(stores)).isOne();
               transactions.rollback(lock);
               await().untilAsserted(() -> assertThat(openChanges(stores)).isZero());
@@ -181,13 +196,72 @@ public class CustomerProfileConfigurationTest {
         .getLastExecutionOutcome();
   }
 
+  /** The rollback of README.md: with the profile off, a stopped move still has to end. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aStoppedMoveEndsWithTheProfileOff(boolean switched) {
+    var stores = new H2Stores();
+    UUID id = register(stores);
+    var stored = stores.profiles.get(ShardId.A).find(id).orElseThrow();
+    var move = new Move(UUID.randomUUID(), id, ShardId.A, ShardId.B);
+    stores.moveJournal.start(move, Instant.EPOCH);
+    var account = stores.movable.get(ShardId.A).freeze(move, stored.version()).orElseThrow();
+    assertThat(stores.movable.get(ShardId.B).copy(move, account, stored, Instant.EPOCH)).isTrue();
+    if (switched) {
+      assertThat(stores.moveJournal.switchRoute(move, Instant.EPOCH)).isTrue();
+    }
+
+    withProfileOff(stores)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).doesNotHaveBean(ProfileController.class);
+              await().untilAsserted(() -> assertThat(openMoves(stores)).isZero());
+            });
+
+    assertThat(stores.directory.shardOf(id)).contains(switched ? ShardId.B : ShardId.A);
+    assertThat(stores.has(ShardId.A, id)).isEqualTo(!switched);
+    assertThat(stores.has(ShardId.B, id)).isEqualTo(switched);
+    // It takes changes again, wherever it is.
+    var saved = stores.profiles.get(switched ? ShardId.B : ShardId.A).find(id).orElseThrow();
+    assertThat(saved.moving()).isFalse();
+  }
+
+  @Test
+  void theWiredServiceMovesAnAccountAndForgetsItsRoutes() {
+    var stores = new H2Stores();
+    var id = register(stores);
+    var forgotten = new ArrayList<String>();
+    var profiles =
+        CustomerProfileConfiguration.create(
+            stores.directorySource,
+            stores.shardSources,
+            properties(KEY),
+            CustomerProfileConfiguration.createMoves(
+                stores.directorySource,
+                stores.shardSources,
+                (type, key) -> forgotten.add(type + " " + key)));
+
+    profiles.edit(id, new Edit(null, "KR", null, false, null));
+
+    assertThat(profiles.read(id).details().countryOfResidence()).isEqualTo("KR");
+    assertThat(profiles.read(id).details().passportNumber()).isEqualTo("P1234567");
+    assertThat(stores.directory.shardOf(id)).contains(ShardId.B);
+    assertThat(openMoves(stores)).isZero();
+    assertThat(forgotten).containsExactlyInAnyOrder("EMAIL a@example.com", "PHONE +81312345678");
+  }
+
   @Test
   void theWiredServiceEditsARegisteredAccount() {
     var stores = new H2Stores();
     var id = register(stores);
     var profiles =
         CustomerProfileConfiguration.create(
-            stores.directorySource, stores.shardSources, properties(KEY));
+            stores.directorySource,
+            stores.shardSources,
+            properties(KEY),
+            CustomerProfileConfiguration.createMoves(
+                stores.directorySource, stores.shardSources, (type, key) -> {}));
     var phone = new Phone("+81", "387654321");
 
     profiles.edit(id, new Edit(phone, null, null, false, null));
