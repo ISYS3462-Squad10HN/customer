@@ -130,7 +130,11 @@ export function RoomListFeedback({
                         className="room-option"
                         key={room.roomId}
                       >
-                        <RoomGallery room={room} thumbnail />
+                        <RoomGallery
+                          room={room}
+                          cityCode={criteria.cityCode}
+                          thumbnail
+                        />
                         <div>
                           {match && (
                             <span className="room-match">
