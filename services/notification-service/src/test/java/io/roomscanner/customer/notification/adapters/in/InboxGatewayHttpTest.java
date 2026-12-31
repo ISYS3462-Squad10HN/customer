@@ -30,6 +30,7 @@ import reactor.core.publisher.Mono;
       "notification.gateway-session.enabled=true",
       "GATEWAY_NOTIFICATION_SECRET=notification-fixture",
       "spring.data.redis.username=fixture-reader",
+      "spring.data.redis.password=fixture-password",
       "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
     })
 class InboxGatewayHttpTest {

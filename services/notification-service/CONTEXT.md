@@ -2,6 +2,10 @@
 
 ### Inbox session (#281)
 
+[Phong confirmed the Identity handoff](https://github.com/ISYS3462-Squad10HN/customer/issues/105#issuecomment-8253179206).
+The adapter rejects cookies, authorization headers and the other service's
+private credential even when the expected credential is present.
+
 Keep `notification.gateway-session.enabled`, Inbox and delivery off until
 Vinh confirms the private header names and the gateway replaces browser
 headers and strips the bearer. The #454 bearer alone cannot authenticate here.
@@ -10,7 +14,10 @@ with CUSTOMER only. Replace the Event credential with `X-Notification-Gateway`
 matching the separate `GATEWAY_NOTIFICATION_SECRET`. Do not share keys.
 
 Point the Notification Redis client at the Identity revocation store with
-its own named read-only ACL user (`spring.data.redis.username`), limited to
+its own named read-only ACL user (`spring.data.redis.username`) and a separate
+`spring.data.redis.password`. Specify host and port separately. A nonempty
+`spring.data.redis.url` could override the credentials and prevents adapter
+startup. Limit the reader to connection commands and
 EXISTS on `identity:revoked:*`. Verify the ACL and endpoint with Phong before
 activation. The adapter checks session and token together, including after
 storage reads and before SSE hints. Expired or revoked sessions return 401.

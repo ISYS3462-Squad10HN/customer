@@ -80,7 +80,9 @@ class EventGatewaySessionTest {
     "X-Customer-Role,OTHER",
     "X-Customer-Id,1-2-3-4-5",
     "X-Token-Id,invalid",
-    "Authorization,Bearer"
+    "Authorization,Bearer",
+    "Cookie,refresh=fixture",
+    "X-Notification-Gateway,fixture"
   })
   void rejectsInvalidHop(String name, String value) throws Exception {
     replace(name, value);

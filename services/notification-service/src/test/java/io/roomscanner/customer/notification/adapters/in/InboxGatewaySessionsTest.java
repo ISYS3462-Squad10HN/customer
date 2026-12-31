@@ -26,6 +26,22 @@ class InboxGatewaySessionsTest {
         runner.withPropertyValues(
             "notification.gateway-session.enabled=true", "GATEWAY_NOTIFICATION_SECRET=fixture");
     enabled
+        .withPropertyValues(
+            "spring.data.redis.username=notification-reader", "spring.data.redis.password=")
+        .run(
+            ctx ->
+                assertThat(ctx.getStartupFailure())
+                    .hasRootCauseInstanceOf(IllegalStateException.class));
+    enabled = enabled.withPropertyValues("spring.data.redis.password=fixture-password");
+    enabled
+        .withPropertyValues(
+            "spring.data.redis.username=notification-reader",
+            "spring.data.redis.url=redis://localhost")
+        .run(
+            ctx ->
+                assertThat(ctx.getStartupFailure())
+                    .hasRootCauseInstanceOf(IllegalStateException.class));
+    enabled
         .withPropertyValues("spring.data.redis.username=default")
         .run(
             ctx ->
@@ -46,7 +62,8 @@ class InboxGatewaySessionsTest {
         .thenReturn(reactor.core.publisher.Mono.just(1L))
         .thenReturn(reactor.core.publisher.Mono.empty());
     var adapter =
-        new InboxGatewaySessions.Registration().inboxSessions(request, redis, "fixture", "reader");
+        new InboxGatewaySessions.Registration()
+            .inboxSessions(request, redis, "fixture", "reader", "fixture-password", "");
     var session = adapter.current();
     assertThat(session.get()).isEqualTo(USER);
     assertThat(session.get()).isNull();
@@ -147,7 +164,9 @@ class InboxGatewaySessionsTest {
     "X-Session-Id,invalid",
     "X-Token-Id,invalid",
     "X-Session-Expires-At,1.1",
-    "Authorization,Bearer"
+    "Authorization,Bearer",
+    "Cookie,refresh=fixture",
+    "X-Event-Gateway,fixture"
   })
   void invalidHop(String name, String value) {
     replace(name, value);

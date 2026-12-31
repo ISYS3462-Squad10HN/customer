@@ -30,8 +30,13 @@ final class InboxGatewaySessions implements NotificationController.Sessions {
         HttpServletRequest request,
         ReactiveStringRedisTemplate redis,
         @Value("${GATEWAY_NOTIFICATION_SECRET}") String secret,
-        @Value("${spring.data.redis.username}") String reader) {
-      if (reader.isBlank() || "default".equals(reader))
+        @Value("${spring.data.redis.username:}") String reader,
+        @Value("${spring.data.redis.password:}") String password,
+        @Value("${spring.data.redis.url:}") String url) {
+      if (reader.isBlank()
+          || "default".equals(reader.strip())
+          || password.isBlank()
+          || !url.isBlank())
         throw new IllegalStateException("Dedicated revocation reader required");
       return new InboxGatewaySessions(
           request,
@@ -66,6 +71,8 @@ final class InboxGatewaySessions implements NotificationController.Sessions {
   @Override
   public Supplier<UUID> current() {
     if (request.getHeader("Authorization") != null
+        || request.getHeader("Cookie") != null
+        || request.getHeader("X-Event-Gateway") != null
         || !MessageDigest.isEqual(
             key, header("X-Notification-Gateway").getBytes(StandardCharsets.UTF_8))
         || !"CUSTOMER".equals(header("X-Customer-Role"))) throw unauthorized();

@@ -49,6 +49,8 @@ final class EventGatewaySession extends OncePerRequestFilter {
     String customer = header(request, "X-Customer-Id");
     String expires = header(request, "X-Session-Expires-At");
     if (request.getHeader("Authorization") != null
+        || request.getHeader("Cookie") != null
+        || request.getHeader("X-Notification-Gateway") != null
         || !MessageDigest.isEqual(
             key, header(request, "X-Event-Gateway").getBytes(StandardCharsets.UTF_8))
         || !("CUSTOMER".equals(role) || "ADMIN".equals(role))

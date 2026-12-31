@@ -2,6 +2,10 @@
 
 ### Private gateway session (#105)
 
+[Phong confirmed the Identity handoff](https://github.com/ISYS3462-Squad10HN/customer/issues/105#issuecomment-8253179206).
+The adapter rejects cookies, authorization headers and the other service's
+private credential even when the expected credential is present.
+
 Keep `roomscanner.event.gateway-session.enabled` off. This opt-in filter on
 `/events/*` supplies the servlet principal and CUSTOMER or ADMIN role. It does
 not enable customer or admin endpoints. Before any rollout Vinh must confirm
