@@ -23,7 +23,7 @@ A message Commerce cannot use goes to `<topic>.dlq` at once. While the database 
 
 ### Payout accounts
 
-A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [api-contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at `0682065e`, which is not merged yet.
+A provider sets up its payouts in PP. PP asks Commerce for a setup link or the current state, and Commerce answers from Stripe. The messages are in [merged API Contract #52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at [`75c5bfd`](https://github.com/ISYS3462-Squad10HN/api-contract/commit/75c5bfdb28e735b63c9fe4f31101a60fb3b096dc). Contract CI passed; paired CP–PP runtime verification and activation remain open.
 
 | Commerce reads | Commerce writes |
 | --- | --- |
