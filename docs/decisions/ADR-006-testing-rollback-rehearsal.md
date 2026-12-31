@@ -1,0 +1,61 @@
+# ADR-006: Operator-approved Testing rollback rehearsal
+
+- **Status:** proposed; neither implementation nor operational approval is recorded by this document
+- **Date:** 2026-12-31
+- **Deciders:** Testing/deployment owner and independent deployment reviewers; decisions pending
+- **Tracking issues:** [#229](https://github.com/ISYS3462-Squad10HN/customer/issues/229), [#388](https://github.com/ISYS3462-Squad10HN/customer/issues/388)
+
+## Context
+
+[Testing CD](../../scripts/deploy/testing/README.md) applies signed protected-main candidates to the isolated VM6. It automatically restores the previous images when a new candidate fails, and holds unresolved recovery in the journal. It has no supported rollback of an already accepted release. [Production CD](../../infra/production-cd/README.md) has the same failure-recovery principle and a deliberately operator-approved, one-shot rollback rehearsal before a new release is committed. Production remains governed by [ADR-004](ADR-004-automatic-production-delivery.md).
+
+The team wants the same rehearsal semantics in Testing without copying Production topology, accounts, signing trust or deployment configuration. This is a proposal for review, not an authorization to change the current operational setup.
+
+## Options considered
+
+| Option | Trade-off |
+| --- | --- |
+| Keep the existing failed-update recovery only | No new source or authority, but cannot intentionally demonstrate a healthy candidate returning to the prior checkpoint. |
+| Add one operator-approved, one-shot rehearsal to Testing before committing a normal signed candidate | Exercises the existing recovery checks without adding another release lane or weakening proof of provenance. Proposed. |
+| Add general rollback of an already accepted release | Requires a distinct scope, history and recovery-state design. Not proposed as part of future parity. |
+
+## Proposed decision
+
+Keep the existing normal Testing release and rollback behavior. Add only an optional rehearsal that the authorized Testing operator explicitly approves for one exact signed, image-changing normal candidate and its verified active baseline. It is off by default. The normal unattended path cannot authorize a rehearsal. Retrying the same candidate, restarting or processing a newer candidate must never trigger it a second time from the same authorization.
+
+Keep the existing target identity, isolation, protected-main CI proof, signature, provenance, exact base, image, readiness, ingress, registration and fixture checks. No new signing lane, stale replay, state-pointer edit, network or permission change, database rollback, or Production behavior change is in scope. Release authorization and migration compatibility checks remain unchanged. An unverified or unhealthy baseline, incompatible configuration or data, a zero-image candidate, or a mismatched/expired approval must not start a rehearsal.
+
+The rehearsal is complete only after the new candidate has passed the existing verification, the unchanged prior checkpoint is restored through the existing recovery semantics, and the existing recovery checks establish its exact image state and health. It does not publish the candidate as the active release. A later ordinary signed apply is a distinct deployment; a rehearsal receipt is not a deployment receipt. An unsuccessful rehearsal or uncertain outcome must remain visibly unsuccessful or held, never silently turn into a normal successful deployment.
+
+The reviewed implementation must make authorization consumption and recovery intent durable before the affected state transition; a storage failure prevents that transition. Interruption or failure at any boundary must be recoverable through the existing verified recovery path or remain explicitly held for the operator. A fresh candidate, worker restart, retention job or failed report cannot clear a hold. A completion record must be durable and attributable to the actual verified result; missing or ambiguous evidence fails closed. Ordinary replay protections remain in force.
+
+## Verification plan (not executed)
+
+Use only synthetic manifests, state and fixtures in PR tests; do not contact a real guest or change configuration. Hosted CI and independent review are required before considering installation on Testing.
+
+| Case | Required result |
+| --- | --- |
+| Normal valid candidate without rehearsal approval | Existing release success and existing failure rollback unchanged. |
+| Correct single-use approval, matching healthy baseline and verified image-changing candidate | Candidate passes all required verification; previous checkpoint is verified after recovery; no candidate activation or false deployment receipt; exactly one rehearsal receipt. |
+| Absent, stale, reused, mismatched or unauthorized approval; zero-image candidate | No rehearsal. No approval may be inferred from ordinary signed release metadata. Invalid explicit rehearsal requests fail closed. |
+| Invalid release signature, base or image identity; unhealthy baseline or incompatible migration | Reject before replacement; ordinary boundaries unchanged. |
+| Candidate verification or previous-image recovery fails | Never record rehearsal success; preserve truthful recovery/hold status and require operator reconciliation. |
+| State persistence fails or process interruption before/during/after replacement or recovery, including before completion record | No unrecorded transition or repeated rehearsal; next reconciliation verifies the actual state or retains a hold; no false success. |
+| Simultaneous/duplicate invocation, retention or new candidate during unresolved recovery | Existing exclusivity and retention safety hold; no later release supersedes unresolved state. |
+| Subsequent ordinary valid signed release after completed rehearsal | Same approved release path and authenticated boundaries as before; no reuse of rehearsal approval. |
+
+An eventual separately authorized Testing rehearsal must record its exact candidate and baseline revisions, sanitized nonsecret image identity/verification summary, candidate and recovery health/registration/route results, operator disposition and terminal state under #229. Until those real records exist, synthetic CI is implementation evidence only. Keep private logs and secrets out of the issue and no raw diagnostic dumps in repository evidence.
+
+## Separate decision for the historical #389 hold
+
+[PR #501](https://github.com/ISYS3462-Squad10HN/customer/pull/501) integrated the backward-compatible image-only Stage 1. The actual accepted signed Stage 1 deployment and its healthy route evidence are recorded under #388/#229. That proves the deployed checkpoint, not a successful rollback of it. A rehearsal against the **next** candidate only proves recovery to its then-active baseline; it cannot fulfill the specific historical hold.
+
+The owner and the reviewers retaining [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) must separately agree how to establish the actual Stage 1 retained-checkpoint evidence. Require verified active and previous signed identities and their matching compatible configuration, all affected service and dependency health, expected registry registrations, dependent browser-facing routes, recovery after the rollback and verified restoration of the active Stage 1 state. Record exact nonsecret evidence and actual reviewer disposition in #388/#229. If the required checkpoints/configuration are no longer available, or there is no supported and approved way to recover and verify them, keep #389 held and seek an explicit reviewed alternative. A rebuilt older source revision, a synthetic artifact, health without rollback, or a future rehearsal is not equivalent evidence. Do not edit checkpoint pointers, replay stale bundles or weaken the checks.
+
+This is a separate acceptance decision, not approval of a new historical rollback mechanism or an operational procedure. Until the recorded review and actual evidence satisfy the hold, #389 remains unmerged, the existing log protection remains in place, and [#477](https://github.com/ISYS3462-Squad10HN/customer/issues/477) remains deferred.
+
+## Consequences and affected requirements
+
+- Testing would demonstrate the same pre-commit recovery behavior as Production, while its isolated VM6 topology, separate synthetic data, signing trust and release lane stay intact. Production is unchanged and its acceptance gates in ADR-004 still apply.
+- The rehearsal adds no ongoing timer or separate deployment lane. It requires independent review, then explicit operator approval and actual Testing evidence. It does not turn Production delivery on.
+- Supports DEP-M02 and DEP-U01 to U05 through #229 and #388/#389, with no Customer, Provider or PMS contract change. Verification remains local/synthetic until a separately authorized actual rehearsal. The requirements references are taken from the existing deployment ADR; no new assignment requirement is asserted.
