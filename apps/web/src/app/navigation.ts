@@ -71,6 +71,7 @@ export function followPortalLink(event: LinkActivation, href: string) {
   if (!isPlainActivation(event)) return;
   if (href === '/' && browserHref() === '/') {
     event.preventDefault();
+    document.getElementById('portal-content')?.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
     return;
   }

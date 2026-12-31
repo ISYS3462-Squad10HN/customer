@@ -124,8 +124,10 @@ test('a current-page footer link returns focus to content without adding history
   expect(replaceState).not.toHaveBeenCalled();
 });
 
-test('the Home link scrolls to the top when Home is already open', () => {
+test('the Home link focuses main and scrolls to the top when Home is already open', () => {
   const scrollTo = vi.fn();
+  const focus = vi.fn();
+  vi.stubGlobal('document', { getElementById: () => ({ focus }) });
   vi.stubGlobal('window', {
     history: { pushState, replaceState },
     location,
@@ -134,6 +136,7 @@ test('the Home link scrolls to the top when Home is already open', () => {
   const event = linkEvent();
   followPortalLink(event, '/');
   expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
     top: 0,
     behavior: 'instant',
