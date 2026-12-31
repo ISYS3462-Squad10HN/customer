@@ -86,7 +86,7 @@ class Workflow(unittest.TestCase):
         jobs = self.text.partition("\njobs:\n")[2]
         self.jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", jobs))
 
-    def test_only_a_successful_release_or_a_person_starts_it_once_the_policy_is_accepted(self):
+    def test_only_a_successful_release_or_a_person_starts_it_once_it_is_switched_on(self):
         self.assertEqual(["workflow_run", "workflow_dispatch"],
                          re.findall(r"(?m)^  (\w+):$", self.text.partition("\npermissions:")[0]))
         self.assertIn("""    if: >-

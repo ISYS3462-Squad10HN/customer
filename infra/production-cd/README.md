@@ -1,12 +1,12 @@
 # Automatic production delivery
 
-**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. That takes a reviewed code change after the team accepts ADR-004. [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md) proposes this and the team has not accepted it. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the controller once it is enabled.
+**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), but switching this on takes another reviewed code change, after both signed-in checks have passed on Production. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the intended controller. The customer-facing check and private artifact transfer are not yet implemented and reviewed; do not enable delivery until both meet ADR-004.
 
 Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
 
 ## What happens to a release
 
-1. `release.yml` checks that the commit is on protected `main`, builds a new image from it, runs that service's CI and image scan, and publishes and attests the image. Testing runs its own build of `main`, so nothing here proves that Testing ran this commit or this image. [`production-approval.yml`](../../.github/workflows/production-approval.yml) then shows the commit, digest, compatibility line, build attempt and publishers on the page of its run, and waits for a reviewer of the `production` environment. After the approval it checks that nothing of this changed, signs the approval for this exact service, version, commit and digest, and uploads the registry image with both signatures as an artifact for one day. Anyone with a GitHub account can download that artifact, as they can the images that every build of this public repository already uploads.
+1. `release.yml` checks that the commit is on protected `main`, builds a new image from it, runs that service's CI and image scan, and publishes and attests the image. Testing runs its own build of `main`, so nothing here proves that Testing ran this commit or this image. [`production-approval.yml`](../../.github/workflows/production-approval.yml) then shows the commit, digest, compatibility line, build attempt and publishers on the page of its run, and waits for a reviewer of the `production` environment. After the approval it checks that nothing of this changed, signs the approval for this exact service, version, commit and digest, and must make the registry image and both signatures available only through the agreed private artifact boundary. The disabled workflow does not establish this access restriction yet: a separate reviewed change must demonstrate private transfer before activation. No broader artifact visibility is authorized without explicit team agreement.
 2. The release notes must contain the line `Compatibility: rolling-compatible`, once. It says that this version works with the running versions of the other services.
 3. The [controller](../../scripts/release/production_poll.py) finds that artifact. It must come from a successful run of the approval workflow on `main`. The release commit must be on protected `main` and include the commit that is deployed now.
 4. The controller signs a request for one service on one server and sends it over SSH. The controller opens every connection, so no port is forwarded and no public port is added.
@@ -19,10 +19,10 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
    - the hash of every image part against the attested manifest;
    - that the services it depends on accept connections.
 6. It checks the running build again, then replaces that one container by exact digest. The service is down while it restarts.
-7. The new version must be healthy, registered with the other services (the web app must reach the gateway), running from the attested digest and passing the smoke test. If not, the server starts the previous digest again, checks it the same way and remembers the failed version.
-8. If that rollback cannot be verified, the server stops. The controller then deploys nothing to any server until a person clears it.
+7. The new version must be healthy, registered with the other services (the web app must reach the gateway), running from the attested digest and passing the local authenticated smoke test. If the local post-check fails, the server restores the previous verified digest automatically. If the public customer-facing post-check fails, stop all releases, alert the operator and require an explicit rollback decision instead of automatically rolling back on that failure alone.
+8. After any rollback, both authenticated checks must pass to verify recovery. Until then, the controller deploys nothing to any server. A failed or unverified rollback leaves delivery halted.
 
-The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and must not write data. Until sign-in works on Production, ADR-004 proposes a check without an account. After that, it has to use the service through its real route, signed in. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards.
+The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and signs in with a test account each time, as ADR-004 requires. It writes nothing except that account's session, which it ends. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards. The separate customer-facing authenticated journey through the public portal is also mandatory before deployment, after deployment and after rollback. Either pre-check failing prevents deployment.
 
 A release that needs a changed setting, Compose file or login on the server is never rolling-compatible, because only the image is replaced. [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) is an example: its images and settings have to change together, in a reviewed order, with a rollback for both. Do not give such a release the compatibility line, and do not approve it.
 
@@ -43,7 +43,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | The `production` environment is missing, has no named reviewers, allows self-review or lets administrators bypass it | The approval workflow fails without signing anything. |
 | The release notes have no compatibility line, or say `coordinated` | Refused. People roll it out by hand in a reviewed order. A newer release cannot skip over it. |
 | A service succeeds on its first server and fails on the second | The second server rolls back. No other service deploys until both run the same version again, which a newer release of that service achieves. |
-| The new version is healthy but fails the smoke test | Rolled back, like an unhealthy version. |
+| The new version is healthy but fails the local authenticated post-check | Automatically rolled back, like an unhealthy version; recovery requires both checks. |
+| The public customer-facing check fails | Before deployment, refuse. After deployment, halt all releases, alert the operator and require an explicit rollback decision. After rollback, remain halted until both checks verify recovery. |
 | The smoke script is missing or is not the reviewed one | Refused. |
 | An alert cannot be sent | The check fails, and the next check sends it again. |
 | A release arrives during a deployment | The next check deploys it. |
@@ -71,11 +72,13 @@ Services deploy one at a time in this order: registry, backend services, gateway
 - **Compose files and `.env.vm` are not updated.** A release that needs a new variable, port or mount runs with the old settings. Update them on the server before you publish it.
 - **An approval counts for one day.** After that, start the approval workflow by hand on `main` with the ID of the release run, and have it approved again. GitHub does not let the person who starts it approve it, so the publisher starts it and someone else approves. Do not re-run the old one. A release that waits longer than a day, for example for Testing, needs this too, and no alert says so.
 - **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Start the approval workflow by hand for them.
-- **The smoke test proves only what its script does.** The script proposed in [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) does not notice a broken feature in a service that still reports healthy. Nothing deploys without a reviewed script.
+- **The smoke test proves only what its script does.** The script from [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) signs in and reads a profile. It does not notice a broken feature in another service that still reports healthy. Nothing deploys without a reviewed script.
+- **The customer-facing check is not written yet.** ADR-004 also requires the signed-in journey through the portal's public address.
+- **Without sign-in, nothing deploys automatically.** The first version with sign-in has to be rolled out by hand under the [separately authorized one-time bootstrap](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8244283518). Reviewed account-free checks apply only to that exception, not automatic delivery acceptance.
 - **The compatibility line is a promise.** Nothing checks that it is true.
 - **An alert needs a working controller.** If the controller itself is down, nobody is told.
 - **The stop only binds automatic deployments.** `deploy.sh` still works by hand, so that a person can repair a server. The two cannot replace the same service at the same time, because they share its lock.
-- **The controller holds both the GitHub token and the keys to the servers.** Someone who controls it can choose when to deploy, but each server still refuses an image that `release.yml` did not attest for that tag and commit, that nobody approved, or that Testing did not accept. The server cannot check that the commit is on `main` or includes the deployed one. Only the controller does that.
+- **The controller holds both the GitHub token and the keys to the servers.** Each server still refuses an image that `release.yml` did not attest for that tag, commit and exact approved digest, or that lacks independent approval. Stable releases rebuild from tagged protected `main`, with fresh component CI and scanning; exact Testing-digest reuse is only for future canary promotion under #300, not stable-release approval. The server cannot check that the commit is on `main` or includes the deployed one. Only the controller does that.
 - **The approval is as strong as the environment's settings.** An administrator of this repository can change its reviewers.
 
 ## Installation
@@ -100,7 +103,7 @@ Each server:
 3. Check that `production-trust/roots.jsonl` and `production-evidence/` exist in the deployment root, as described in [the release guide](../../scripts/release/CONTEXT.md). They, `.env.vm` and `vm-role` must be owned by root, because the scripts only accept files owned by the user who runs them. Run `deploy.sh` as root on this server too. Docker must use the containerd image store, on the same disk as `/var/lib`, because the free space check looks there.
 4. Create the user `roomscanner-production-ingest` with the shell `/bin/sh` and no password. A `nologin` shell would also block the forced command. Allow it one command in sudoers: `roomscanner-production-ingest ALL=(root) NOPASSWD: /usr/local/sbin/roomscanner-apply-production ""`.
 5. In a root-owned `authorized_keys`, add the controller's transport key with `restrict,command="/usr/bin/sudo -n /usr/local/sbin/roomscanner-apply-production"`.
-6. Put the public signing key at `/etc/roomscanner-production/handoff.pub`. Install the reviewed smoke script as [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) describes, owned by root. Then create `/etc/roomscanner-production/target.json`:
+6. Put the public signing key at `/etc/roomscanner-production/handoff.pub`. Install the reviewed smoke script and its test account as [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) describes, owned by root. Then create `/etc/roomscanner-production/target.json`:
 
    ```json
    {
@@ -120,7 +123,7 @@ Each server:
 
 ## Before the timer is enabled
 
-The team accepts ADR-004 first. The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
+A reviewed change switches the code on first. The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
 
 1. Send `current` to each server.
 2. Choose a service that runs on one server and has a release waiting. On the controller, write `ONLY=--only=COMPONENT` to `/etc/roomscanner-production-controller/rehearsal`, so that no other service deploys.
@@ -136,7 +139,7 @@ Run `systemctl disable --now roomscanner-production-poll.timer` and `systemctl s
 
 ## Look into a failure
 
-The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 proposes who that is.
+The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person.
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 
