@@ -82,7 +82,8 @@ public final class JdbcPhoneClaims implements PhoneClaims {
                   sql.sql(
                               """
                               DELETE FROM phone_change
-                              WHERE customer_id = :id AND change_id = :change
+                              WHERE customer_id = :id AND change_id = :change AND NOT EXISTS (
+                                  SELECT 1 FROM migration_journal WHERE customer_id = :id)
                               """)
                           .param("id", customerId)
                           .param("change", changeId)
@@ -111,7 +112,8 @@ public final class JdbcPhoneClaims implements PhoneClaims {
             """
             SELECT c.customer_id, c.change_id, c.started_at FROM phone_change c
             JOIN account_route r ON r.customer_id = c.customer_id
-            WHERE r.shard_id = :shard AND c.started_at <= :startedBy
+            WHERE r.shard_id = :shard AND c.started_at <= :startedBy AND NOT EXISTS (
+                SELECT 1 FROM migration_journal m WHERE m.customer_id = c.customer_id)
             ORDER BY (c.started_at, c.customer_id) <= (:placeTime, :placeCustomer),
                 c.started_at, c.customer_id
             LIMIT :limit
