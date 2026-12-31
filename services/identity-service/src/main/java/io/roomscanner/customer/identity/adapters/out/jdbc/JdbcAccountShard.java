@@ -136,6 +136,15 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore, Ss
   }
 
   @Override
+  public boolean exists(UUID customerId) {
+    return sql.sql("SELECT COUNT(*) FROM customer_account WHERE customer_id = :id")
+            .param("id", customerId)
+            .query(Integer.class)
+            .single()
+        > 0;
+  }
+
+  @Override
   public Optional<SsoAccount> ssoAccount(UUID customerId, String issuer, String subject) {
     return sql.sql(
             """
@@ -382,7 +391,8 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore, Ss
   public Optional<Credentials> credentials(UUID customerId) {
     return sql.sql(
             """
-            SELECT customer_id, email, dial_code, phone_number, password_hash, status, role
+            SELECT customer_id, email, dial_code, phone_number, password_hash, status, role,
+                migration_id
             FROM customer_account WHERE customer_id = :id AND auth_method = 'LOCAL'
             """)
         .param("id", customerId)
@@ -395,7 +405,8 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore, Ss
                         row.getString("dial_code"), row.getString("phone_number")),
                     row.getString("password_hash"),
                     AccountStatus.valueOf(row.getString("status")),
-                    row.getString("role")))
+                    row.getString("role"),
+                    row.getObject("migration_id") != null))
         .optional();
   }
 
