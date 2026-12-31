@@ -96,6 +96,14 @@ To roll back, follow the same steps with `false`. Work that finished on either t
 
 ## Give PP its login
 
+**For a remote paired Testing session, do not run the onboarding steps below by default.**
+The [shared Testing broker proposal](https://github.com/ISYS3462-Squad10HN/api-contract/pull/53#issuecomment-8262760103) needs two decisions before anyone shares connection details:
+
+- CP and PP agree who hosts the broker, which client connects, and the test window. The Docker network below is for containers on one host. A remote client needs an approved Kafka-only private route to both the bootstrap and advertised broker addresses, with TLS hostname verification. The public website address is not a Kafka endpoint.
+- Agree the exchanges and consumer groups. A catalogue-only session needs the `room-search` and `provider-rooms` requests and replies, not booking or settlement access. The login below also covers bookings, settlements, ratings, reviews and all `pp-` groups. Do not issue it for that narrower session; use a separately reviewed, scope-limited Testing identity.
+
+Until those decisions are recorded and the scoped route and identity are ready, leave the current Testing setup unchanged. Exchange connection details privately; neither Production nor public media delivery is part of this Kafka handoff.
+
 `infra/data/provider-portal.sh` creates one broker login, `provider-portal`, and the topics the two portals share for rooms, bookings, settlements, ratings and reviews, with the dead-letter topics PP writes. PP can read what CP sends, write its answers and use consumer groups whose names start with `pp-`. It cannot see CP's internal topics.
 
 Event suggestions are not included. PP has no consumer for `rs.cp.pp.event-suggestion.request` yet, and a new group would start with the oldest requests, including ones the fixture answered. Once PP names that group, add both topics to the script together with a `settle` line for it. [Provider #19](https://github.com/ISYS3462-Squad10HN/provider/issues/19) tracks PP's side. Until then, nobody answers event suggestions while the fixture provider is stopped.
