@@ -86,6 +86,22 @@ class TestingProviderTest {
   }
 
   @Test
+  void payoutAccountsHaveTheirOwnSwitchAndServeNothingByDefault() {
+    runner.run(context -> assertThat(context).doesNotHaveBean(FixturePayoutPage.class));
+    runner
+        .withPropertyValues("fixture.payouts=true", "fixture.payout-port=0")
+        .run(
+            context -> {
+              assertThat(context).hasSingleBean(FixturePayoutPage.class);
+              var container =
+                  context.getBean("fixturePayoutReplies", ConcurrentMessageListenerContainer.class);
+              assertThat(container.getContainerProperties().getTopics())
+                  .containsExactly("rs.cp.pp.payout-account.reply");
+              assertLogin(container, "pp-fixture");
+            });
+  }
+
+  @Test
   void refusesToStartWithoutItsOwnPassword() {
     runner
         .withPropertyValues("fixture.provider-kafka-password=")
