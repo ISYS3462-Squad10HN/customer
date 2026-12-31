@@ -49,21 +49,41 @@ A frozen part accepts connections and never answers. That takes longer to notice
 
 ## Result on 31 December 2026
 
-All twelve scenarios passed on `main` at `d55d72fd`, on one Windows PC with Docker Desktop. The gateway and Identity were built from that commit and ran on Java 25. The registry image was from 29 December.
+All twelve scenarios passed on one Windows PC with synthetic customers, as two runs at the same time. "Back" lists identity-1, identity-2 and the gateway.
 
-| Lost part | While it was down | After it returned |
+| Lost part | While it was down | Back after |
 | --- | --- | --- |
-| Shard A, frozen | 503 in 4.0 s, then in 11-14 ms; 16 of 16 sign-ins on shard B worked | steady after 11.2 s |
-| Shard A, stopped | 503 in 3.0 s, then in 11-13 ms; 12 of 12 sign-ins on shard B worked | steady after 10.3 s |
-| Directory, frozen, no route in Redis | 503 in 4.0 s | steady after 1.2 s |
-| Redis, stopped | 503 in at most 6.0 s | steady after 1.5 s |
-| One Identity instance, stopped | 4 of 190 sign-ins got 503, the last one sent 1.8 s after the loss | serving again after 15.0 s |
-| One Identity instance, frozen | 4 of 84 sign-ins got 504, the last one sent 1.0 s after the loss | serving again after 28.5 s |
-| Both Identity instances, stopped | 503 in 2.0 s | steady after 6.1 s |
+| Shard A, frozen | 503 in 4.0 s, then in 12-16 ms; 16 of 16 sign-ins on shard B worked | 9.9 s, 9.9 s, 10.0 s |
+| Shard A, stopped | 503 in 3.0 s, then in 10-13 ms; 12 of 12 sign-ins on shard B worked | 9.0 s, 9.0 s, 9.1 s |
+| Directory, frozen, no route in Redis | 503 in 4.0 s | 0.3 s, 0.4 s, 0.4 s |
+| Redis, stopped | 503 in at most 6.0 s | 0.5 s, 0.6 s, 0.5 s |
+| Both Identity instances, stopped | 503 in 2.0 s | 4.6 s, 5.5 s, 6.9 s |
+
+| Lost instance | Failed sign-ins | Serving through the gateway again |
+| --- | --- | --- |
+| Stopped | 3 of 184 got 503, the last one sent 2.1 s after the loss | after 13.3 s |
+| Frozen | 3 of 88 got 504, the last one sent 1.2 s after the loss | after 18.1 s |
 
 The number of failed sign-ins depends on when the gateway next checks its instances, which it does every 5 seconds. Other runs of the stopped instance lost between 0 and 7 sign-ins, the last one sent 4.4 s after the loss.
 
 As a control, the stopped instance was also lost with the gateway's health check switched off. The gateway still used it after 18 seconds, and the script failed as it should.
+
+### What was tested
+
+| Part | Version |
+| --- | --- |
+| Script | `386b53c7692942bcfabca433656dda9d7dddf226`, no local changes |
+| Tools | Node 26.15.1, Docker 29.10.1 linux/amd64, Compose 5.8.1 |
+| Identity | built from `e9a5a5fd31adcd7839584069569cb81ad58959b3`, image `sha256:70bc63fad47b` |
+| Gateway | built from `e9a5a5fd31adcd7839584069569cb81ad58959b3`, image `sha256:dd54e2110845` |
+| Registry | built on 29 December, revision not recorded, image `sha256:79cc225e8985` |
+| PostgreSQL | `postgres:17-alpine`, `sha256:cc4e2396139b` |
+| Redis | `redis:7.4-alpine`, `sha256:7f7d30b7fdd0` |
+
+The code of both services at `e9a5a5fd` is the same as on `main` at `80e07728`. These images were not built with the commands above, because the PC worked without the Maven repository:
+
+- Maven 3.8.5 and JDK 23 compiled the jars for Java 23. They ran on Java 25.
+- Identity had `lz4-java` 1.16.0 and `snappy-java` 1.1.10.12, each one version older than on `main`.
 
 ## What this does not show
 
