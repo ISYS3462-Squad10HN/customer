@@ -310,7 +310,7 @@ function Inbox() {
   );
 }
 
-function RegionalEvents({ href }: PortalPageProps) {
+function RegionalEvents({ href, requestFocus }: PortalPageProps) {
   const login = useContext(LoginContext);
   if (!login?.request)
     return <p role="status">Events are currently unavailable.</p>;
@@ -324,6 +324,7 @@ function RegionalEvents({ href }: PortalPageProps) {
       request={login.request}
       premium={premium}
       admin={login.admin}
+      requestFocus={requestFocus}
     />
   );
 }

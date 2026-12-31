@@ -87,3 +87,13 @@ test('reads the browser href without changing search criteria', () => {
   expect(readPortalUrl(href)?.search).toBe('?city=Seoul&cityCode=KR-SEL');
   expect(afterSignIn('/sign-in', customer)).toBe('/account');
 });
+
+test.each(['/events/favourites', '/events/festival'])(
+  'returns Standard customers to the membership explanation for %s',
+  (path) => {
+    expect(afterSignIn(signInHref(path), customer)).toBe(path);
+    expect(routeAccess(matchPortalRoute(path)!, customer)).toBe(
+      'premium-required',
+    );
+  },
+);

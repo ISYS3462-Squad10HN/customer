@@ -38,6 +38,8 @@ Reviews verification provisions a digest-pinned PostgreSQL 17 service on the dis
 
 [`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for `testing.conf` and for `https.conf.template`. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. For the template it uses the networks of the production web VM: a request from the tunnel is counted for the visitor, and a forged address changes nothing for the published HTTPS port, another container next to web, or another container next to the tunnel. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
 
+[`nginx-picture.test.mjs`](nginx-picture.test.mjs) puts each of the three proxies in front of two servers that hang up. The upload of a profile picture must reach them once, and no log of the proxy may contain the link of a picture. `CI=1` runs all of it here too.
+
 ## Container base images
 
 Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the digest of its multi-platform index, as `image:tag@sha256:...`. Docker uses the digest, so a rebuild starts from the reviewed base even if the tag moves. [`base-images.test.mjs`](base-images.test.mjs) runs with the planner tests on every PR. It fails when an external base has no tag or digest, or when two Dockerfiles pin different digests for one tag. It does not read `COPY --from` or Compose files.
@@ -65,7 +67,31 @@ A pinned base does not make the whole image reproducible. The web images still r
 
 ## Testing fixtures
 
-Main validation passes `testing_discovery_fixture: true`, so the Discovery job builds the Testing image with the synthetic partners. It refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every other service image and the web image before upload. It fails on the label `io.roomscanner.fixture`, fixture classes or fixture data. Releases use the same jobs without the flag, so their Discovery image is checked too.
+Main validation passes `testing_discovery_fixture: true`, so Discovery and Web build their Testing images. The Discovery fixture refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) rejects the fixture label, classes or data from normal service and web images before upload. Releases use the same jobs without the flag. Pull-request CI also builds a distinct, labelled Testing Web image and checks its exact revision and both PP and PMS catalogue markers with [`check-testing-web-image.sh`](check-testing-web-image.sh); it does not export or publish that separate PR image. These checks establish fixture packaging, not signed Testing or live partner acceptance.
+
+## Public room-media build inputs (#89)
+
+The normal web bundle takes two optional public settings: `VITE_LOCAL_ROOM_MEDIA_SCOPE`
+(one `{origin,pathPrefix}` object) and `VITE_PMS_ROOM_MEDIA_ORIGINS` (owner-keyed
+objects of that shape). Keep the four repository variables unset until the owner
+confirms the actual public HTTPS origin, directory prefix and redirect policy:
+
+| Environment | Local scope variable | Shared scopes variable |
+|---|---|---|
+| Testing | `ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE` | `ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS` |
+| Production | `ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE` | `ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS` |
+
+Only the protected main Testing build receives Testing variables, and only the stable
+release build receives Production variables. Ineligible workflows receive empty values;
+missing settings never fall back to the other environment. The selector rejects
+malformed configuration and sends the selected public strings only to the web
+bundle step. Do not put secrets, private addresses, or signed URLs in these public
+settings. Record owner confirmation, the exact configured scope, tagged/reviewed
+source and built digest before any activation; a later variable change requires
+a new reviewed build and acceptance. See [API #53](https://github.com/ISYS3462-Squad10HN/api-contract/pull/53)
+and [Customer #485](https://github.com/ISYS3462-Squad10HN/customer/pull/485) for the separate reader and paired Testing evidence.
+No actual origin is configured by this change. To revert to fallback, unset the
+relevant variables and rebuild through the ordinary reviewed pipeline.
 
 ## Instruction and project checks
 

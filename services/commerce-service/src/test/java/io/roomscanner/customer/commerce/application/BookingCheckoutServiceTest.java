@@ -87,6 +87,7 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
         () -> service.quote(customer, KEY, new QuoteRequest(stay, null, price.quoteId(), false)));
     error("QUOTE_NOT_FOUND", () -> service.checkout(Ids.next(), KEY, charge(price)));
     error("NOT_FOUND", () -> service.recover(customer, price.quoteId()));
+    error("NOT_FOUND", () -> service.recoverBooking(customer, price.quoteId()));
     error("VALIDATION_FAILED", () -> service.quote(customer, "short", request));
     error(
         "VALIDATION_FAILED",
@@ -334,6 +335,9 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
     error("PRICE_CHANGED", () -> service.checkout(customer, KEY, charge(lost)));
     var order = service.checkout(customer, SECOND, charge(next));
     assertThat(service.recover(customer, latest.quoteId())).isEqualTo(order);
+    assertThat(service.recoverBooking(customer, lost.quoteId()).bookingId())
+        .isEqualTo(order.bookingId());
+    error("QUOTE_NOT_FOUND", () -> service.recoverBooking(Ids.next(), lost.quoteId()));
     error("CHECKOUT_IN_PROGRESS", () -> service.quote(customer, "blocked-old-refresh", refresh));
     verify(payments).capture(order.paymentId(), "demo_success");
   }
@@ -556,6 +560,10 @@ class BookingCheckoutServiceTest extends CommerceDatabaseTest {
         .when(payments)
         .capture(any(), anyString());
     error("PAYMENT_DECLINED", () -> service.checkout(customer, KEY, charge(price)));
+    var failed = service.recoverBooking(customer, price.quoteId());
+    assertThat(failed.paymentStatus()).isEqualTo("FAILED");
+    assertThat(service.recoverBooking(customer, price.quoteId())).isEqualTo(failed);
+    verify(payments).capture(any(), anyString());
     // The replay repeats the stored reason and wording; it never calls the processor again.
     assertThatThrownBy(() -> service.checkout(customer, KEY, charge(price)))
         .isInstanceOfSatisfying(

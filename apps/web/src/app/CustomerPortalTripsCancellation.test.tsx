@@ -3,6 +3,8 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CustomerPortal } from './CustomerPortal';
+import { PortalRoot } from './PortalRoot';
+import { portalSession } from '../features/sign-in/session';
 import type { ApiRequest } from '../shared/http';
 import { createBookingService } from '../features/trips/services/bookingService';
 import type { Booking } from '../features/trips/model/booking.types';
@@ -138,6 +140,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.useRealTimers();
+  portalSession.signOut();
   vi.unstubAllGlobals();
   host.remove();
   history.replaceState(null, '', '/');
@@ -303,4 +306,57 @@ test('the fallback polls only the owned read and stops after four attempts', asy
   await act(async () => vi.advanceTimersByTime(10000));
   expect(reads()).toBe(before + 4);
   expect(writes()).toHaveLength(1);
+});
+
+test('PortalRoot preserves payment recovery and lets a confirmed stay request cancellation', async () => {
+  detail = () =>
+    Response.json({
+      ...original,
+      status: 'RECONCILING_PAYMENT',
+      paymentStatus: 'PROCESSING',
+      paymentId: other,
+    });
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path === orderPath || path === cancelPath)
+        return request(path, {
+          headers: init?.headers,
+          body: init?.body,
+          signal: init?.signal ?? undefined,
+          method: init?.method === 'POST' ? 'POST' : 'GET',
+        });
+      return new Response(null, { status: 503 });
+    }),
+  );
+  portalSession.signIn({
+    accessToken: 'synthetic-trips-session',
+    expiresInSeconds: 900,
+    customerId: customer,
+    role: 'CUSTOMER',
+  });
+  await act(async () => root.render(<PortalRoot />));
+  const paymentRecovery = host.querySelector(
+    'main a[href="/checkout?reconcile=' + id + '"]',
+  );
+  expect(paymentRecovery?.textContent).toBe('Check payment in Checkout');
+  expect(button('Request cancellation')).toBeUndefined();
+
+  detail = () => Response.json(original);
+  await click('Refresh order status');
+  expect(paymentRecovery?.isConnected).toBe(false);
+  await click('Request cancellation');
+  await click('Send request');
+  expect(writes()).toEqual([{ body: '{}', key: expect.any(String) }]);
+  const [, init] = request.mock.calls.find(([path]) => path === cancelPath)!;
+  expect(new Headers(init.headers).get('Authorization')).toBe(
+    'Bearer synthetic-trips-session',
+  );
+  expect(host.textContent).toContain('Cancellation requested.');
 });

@@ -73,3 +73,9 @@
 .event-favourites .rs-status + button {
   margin-block-start: var(--rs-space-3);
 }
+
+.event-favourites > .rs-stay-panel > .rs-button {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+}

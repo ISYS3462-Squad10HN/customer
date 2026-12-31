@@ -30,6 +30,10 @@ export const TripActions = createContext<ComponentType<TripActionProps> | null>(
   null,
 );
 
+// A normal portal supplies payment recovery separately; demo actions replace both.
+export const TripPaymentAction =
+  createContext<ComponentType<TripActionProps> | null>(null);
+
 // Focus the persistent heading before the read removes a refresh or retry button.
 export function focusBeforeRefresh(
   heading: Pick<HTMLHeadingElement, 'focus'> | null,
@@ -185,18 +189,33 @@ export function TripDetails({
         {(Actions) =>
           Actions ? (
             <Actions booking={booking} refresh={refresh} retry={retry} />
-          ) : cancellation ? (
-            <TripCancellation
-              id={id}
-              access={cancellation}
-              booking={booking}
-              retained={retainedValue}
-              blocked={Boolean(error && !retainedValue)}
-              refresh={refresh}
-              retry={retry}
-              focusHeading={() => heading.current?.focus()}
-            />
-          ) : null
+          ) : (
+            <>
+              <TripPaymentAction.Consumer>
+                {(PaymentAction) =>
+                  PaymentAction && (
+                    <PaymentAction
+                      booking={booking}
+                      refresh={refresh}
+                      retry={retry}
+                    />
+                  )
+                }
+              </TripPaymentAction.Consumer>
+              {cancellation && (
+                <TripCancellation
+                  id={id}
+                  access={cancellation}
+                  booking={booking}
+                  retained={retainedValue}
+                  blocked={Boolean(error && !retainedValue)}
+                  refresh={refresh}
+                  retry={retry}
+                  focusHeading={() => heading.current?.focus()}
+                />
+              )}
+            </>
+          )
         }
       </TripActions.Consumer>
       {booking && (

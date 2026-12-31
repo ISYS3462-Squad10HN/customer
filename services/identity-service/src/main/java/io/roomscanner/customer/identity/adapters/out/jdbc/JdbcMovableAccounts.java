@@ -28,7 +28,8 @@ public final class JdbcMovableAccounts implements MovableAccounts {
    * What moves, in the order of the foreign keys. Every column moves with its row, so a new column
    * needs no change here. A new table does.
    */
-  static final List<String> MOVES = List.of("customer_account", "sso_identity", "refresh_session");
+  static final List<String> MOVES =
+      List.of("customer_account", "sso_identity", "refresh_session", "avatar");
 
   /**
    * What stays behind. A reset link names the shard that issued it, so it ends with the move, and

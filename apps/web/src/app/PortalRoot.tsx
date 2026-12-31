@@ -19,6 +19,9 @@ import {
 } from '../features/sign-in/sessionKeeper';
 import { createBookingService } from '../features/trips/services/bookingService';
 import { createReviewService } from '../features/reviews/service';
+import { CheckoutRoute } from '../features/commerce/CheckoutRoute';
+import { PaymentAction } from '../features/commerce/PaymentAction';
+import { TripPaymentAction } from '../features/trips/components/TripDetails';
 import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 import type { PortalPages } from './App';
@@ -112,11 +115,13 @@ export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
   }, [session, href]);
 
   return (
-    <CustomerPortal
-      pages={pages}
-      session={login}
-      retrySession={restore}
-      signOut={signOut}
-    />
+    <TripPaymentAction.Provider value={PaymentAction}>
+      <CustomerPortal
+        pages={{ checkout: CheckoutRoute, ...pages }}
+        session={login}
+        retrySession={restore}
+        signOut={signOut}
+      />
+    </TripPaymentAction.Provider>
   );
 }
