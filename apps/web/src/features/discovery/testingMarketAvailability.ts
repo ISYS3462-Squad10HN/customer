@@ -1,3 +1,5 @@
+import { resourceId } from './discoveryRequest';
+
 // Testing builds advertise the expanded catalogue only after the matching backend answers.
 let ready = import.meta.env.MODE === 'test';
 
@@ -39,11 +41,40 @@ export async function initializeTestingMarkets(fetcher: typeof fetch = fetch) {
         )
           return false;
         const item = page.items[0];
+        if (
+          !item ||
+          item.cityCode !== cityCode ||
+          typeof item.providerId !== 'string' ||
+          !resourceId.test(item.providerId) ||
+          (owner && item.sourceSquadId !== owner)
+        )
+          return false;
+
+        // A search result is not a usable stay unless the same provider's read-only room
+        // list and representative room detail work in this market as well.
+        const path = '/api/providers/' + item.providerId + '/rooms';
+        const market = '?' + new URLSearchParams({ cityCode });
+        const list = await fetcher(path + market, {
+          signal: controller.signal,
+        });
+        if (!list.ok) return false;
+        const catalogue = await list.json();
+        if (
+          catalogue?.providerId !== item.providerId ||
+          !Array.isArray(catalogue.rooms)
+        )
+          return false;
+        const room = catalogue.rooms[0];
+        if (!isCatalogueRoom(room)) return false;
+        const detail = await fetcher(path + '/' + room.roomId + market, {
+          signal: controller.signal,
+        });
+        if (!detail.ok) return false;
+        const found = await detail.json();
         return (
-          !!item &&
-          item.cityCode === cityCode &&
-          typeof item.providerId === 'string' &&
-          (!owner || item.sourceSquadId === owner)
+          isCatalogueRoom(found) &&
+          found.roomId === room.roomId &&
+          found.branchId === room.branchId
         );
       }),
     );
@@ -54,4 +85,27 @@ export async function initializeTestingMarkets(fetcher: typeof fetch = fetch) {
     clearTimeout(timeout);
     controller.abort();
   }
+}
+
+// These readiness requests carry no dates or booking intent: they must receive a catalogue room,
+// not dated stock or an unrelated success response. The customer's normal route still validates
+// the complete room payload before presenting any stay.
+function isCatalogueRoom(
+  room: unknown,
+): room is { roomId: string; branchId?: string } {
+  if (!room || typeof room !== 'object') return false;
+  const value = room as Record<string, unknown>;
+  return (
+    typeof value.roomId === 'string' &&
+    resourceId.test(value.roomId) &&
+    (value.branchId === undefined ||
+      (typeof value.branchId === 'string' &&
+        resourceId.test(value.branchId))) &&
+    value.stockBasis === 'CATALOGUE' &&
+    typeof value.roomName === 'string' &&
+    value.roomName.trim() !== '' &&
+    typeof value.listedQuantity === 'number' &&
+    Number.isInteger(value.listedQuantity) &&
+    value.listedQuantity >= 0
+  );
 }

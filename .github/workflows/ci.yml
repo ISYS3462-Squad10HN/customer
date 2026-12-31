@@ -396,10 +396,7 @@ jobs:
         run: bash scripts/ci/check-fixture-boundary.sh "roomscanner/web:ci-$GITHUB_SHA"
       - name: Verify the Testing web fixture label and catalogue
         if: needs.plan.outputs.web == 'true' && inputs.testing_discovery_fixture
-        run: |
-          image="roomscanner/web:ci-$GITHUB_SHA"
-          test "$(docker image inspect --format '{{index .Config.Labels "io.roomscanner.fixture"}}' "$image")" = true
-          docker run --rm --entrypoint sh "$image" -c 'grep -R -q FR-PAR /usr/share/nginx/html'
+        run: bash scripts/ci/check-testing-web-image.sh "roomscanner/web:ci-$GITHUB_SHA" "$GITHUB_SHA"
       - name: Smoke the web image in isolation
         if: needs.plan.outputs.web == 'true'
         run: |
@@ -416,15 +413,21 @@ jobs:
             test "$(id -u)" = 101
             test -z "$(find /usr/share/nginx/html -type f \( -name "*.png" -o -name "*.webp" \) ! -perm -004 -print -quit)"
           '
-      - name: Verify Testing web build alongside the normal image
+      - name: Build and verify the candidate Testing web image alongside the normal image
         if: github.event_name == 'pull_request' && needs.plan.outputs.web == 'true'
-        working-directory: apps/web
         env:
           VITE_TESTING_MARKETS: 'true'
+          WEB_REVISION: ${{ github.sha }}
         run: |
-          npm run build
-          grep -R -q FR-LYS dist/assets
-          grep -R -q JP-SPK dist/assets
+          npm --prefix apps/web run build
+          # The normal artifact was already built, scanned and checked. Never export or upload this
+          # separate PR-only fixture image under the normal release name.
+          image="roomscanner/web-testing:pr-$GITHUB_SHA"
+          docker build --file infra/docker/web.Dockerfile \
+            --label "io.roomscanner.fixture=true" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          bash scripts/ci/check-testing-web-image.sh "$image" "$GITHUB_SHA"
       - name: Generate and verify the locked web SBOM
         if: needs.plan.outputs.web == 'true'
         run: |

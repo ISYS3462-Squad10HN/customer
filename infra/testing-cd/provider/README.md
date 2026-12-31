@@ -109,6 +109,18 @@ Search Hanoi, then type a phrase as the hotel name or open a hotel:
 
 The stand-in ignores `ANY` searches, because the Customer Portal does not send them.
 
+At startup the Testing picker needs a representative search, read-only room
+list and room detail in Japan, South Korea, Vietnam, Thailand, France and
+Germany. The provider and room IDs must agree across those reads. If any
+fixture source has search but no usable room path, the expanded fixture
+choices stay hidden. This is a startup check, not a promise that every room
+will remain available. Record the signed Testing images and matching
+configuration, the paired search-to-detail journeys across the fixture
+sources, recovery/rollback and the operator's acceptance under
+[#497](https://github.com/ISYS3462-Squad10HN/customer/issues/497) and
+[#229](https://github.com/ISYS3462-Squad10HN/customer/issues/229) separately.
+
+
 ## Partner bookings through the PMS
 
 With `FIXTURE_PMS_BOOKINGS=true` the synthetic PMS also gives prices, books, cancels and sends the outcomes of [PMS Parts 2 and 4](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479c/technical-documents/pms-contract). It needs Commerce's own PMS link.
