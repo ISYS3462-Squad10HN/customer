@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import snapshot from './fixtures/markets.tsv?raw';
 import testingPmsMarkets from './fixtures/pms-markets.json';
+import { testingMarketsReady } from './testingMarketAvailability';
 
 export type Destination = {
   cityCode: string;
@@ -30,9 +31,12 @@ const registered: Destination[] = [
   },
 ];
 
+const testingMarkets =
+  import.meta.env.VITE_TESTING_MARKETS === 'true' && testingMarketsReady();
+
 // The extended codes are a local CP proposal pending joint registration.
 export const localCities: Destination[] =
-  import.meta.env.VITE_TESTING_MARKETS === 'true' ||
+  testingMarkets ||
   import.meta.env.DISCOVERY_FIXTURES ||
   import.meta.env.MODE === 'test'
     ? snapshot
@@ -55,9 +59,7 @@ export const localCities: Destination[] =
             region,
             native,
             nativeRegion,
-            hasSampleStays:
-              import.meta.env.VITE_TESTING_MARKETS === 'true' ||
-              Boolean(nightlyRate),
+            hasSampleStays: testingMarkets || Boolean(nightlyRate),
           };
         })
     : registered;
@@ -111,7 +113,6 @@ export function readSharedMarkets(raw: string): Destination[] {
   });
 }
 const configured: string | undefined = import.meta.env.VITE_PMS_MARKETS;
-const testingMarkets = import.meta.env.VITE_TESTING_MARKETS === 'true';
 const registeredShared =
   configured !== undefined
     ? readSharedMarkets(configured)
@@ -125,7 +126,11 @@ const registeredShared =
       : [];
 export const searchableCities = [
   ...localCities,
-  ...(configured === undefined && !testingMarkets ? [hanoi] : registeredShared),
+  ...(configured === undefined && !testingMarkets
+    ? import.meta.env.VITE_TESTING_MARKETS === 'true'
+      ? []
+      : [hanoi]
+    : registeredShared),
 ];
 export const countryChoices = [
   ...new Set(

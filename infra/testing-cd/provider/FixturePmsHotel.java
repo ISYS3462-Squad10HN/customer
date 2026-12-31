@@ -16,7 +16,7 @@ record FixturePmsHotel(City city, String name, Category category, List<Room> roo
     BERLIN("DE-BER", "Berlin", "Europe/Berlin"),
     PARIS("FR-PAR", "Paris", "Europe/Paris"),
     FR_MAR("FR-MAR", "Marseille", "Europe/Paris"),
-    FR_LYO("FR-LYO", "Lyon", "Europe/Paris"),
+    FR_LYS("FR-LYS", "Lyon", "Europe/Paris"),
     FR_TOU("FR-TOU", "Toulouse", "Europe/Paris"),
     FR_NIC("FR-NIC", "Nice", "Europe/Paris"),
     FR_NAN("FR-NAN", "Nantes", "Europe/Paris"),

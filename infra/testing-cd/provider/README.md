@@ -83,12 +83,12 @@ When Commerce does not answer within 10 seconds, the page says so and shows no o
 
 ## Partner cities through the PMS
 
-The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for the Testing cities. The Testing market list includes all 12 Squad 9 regions from the
+The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for the Testing cities. The Testing market list includes 12 regions from the proposed
 [geography model](https://github.com/RMIT-Squad-9-System-Architecture/pps-provider-portal-master/blob/main/design-rationales/geography-design-rationales/03-administrative-division-model.md).
 For Squad 4 it includes 116 French and 77 German synthetic city entries.
 The [PMS questionnaire](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/main/technical-documents/external-systems/phase-1-squad-4-joins-pms/answers/03-squad-4-answers.md)
-gives counts and Paris as an example, and does not publish the full list.
-Except for Paris, the French and German city selection and codes are synthetic.
+gives counts and examples including Paris (PAR) and Lyon (LYS), and does not publish the full list.
+Except for Paris and Lyon, the French and German city selection and codes are synthetic.
 Names are drawn from [GeoNames](https://www.geonames.org/export/) (CC BY).
 Replace them with the partner's published city list when available.
 These entries and their hotels are for Testing only.
@@ -166,7 +166,9 @@ The PMS has the same limits after a restart as the [bookings](#bookings) above, 
 The main validation web build enables `VITE_TESTING_MARKETS` alongside the
 Testing Discovery image. Normal release builds leave it disabled. The local
 picker preview can be opened with `VITE_TESTING_MARKETS=true` in the web
-development environment. It requires the Testing backend for searches to work.
+development environment. The picker first probes the matching PP and PMS
+search routes. If any probe fails it hides the expanded markets until a reload
+succeeds. The probe does not prove room detail, booking or live partner acceptance.
 
 To activate the complete Kafka flow on Testing, provision the existing
 fixture principals and ACLs, then set `DISCOVERY_CATALOGUE_PMS=true`,

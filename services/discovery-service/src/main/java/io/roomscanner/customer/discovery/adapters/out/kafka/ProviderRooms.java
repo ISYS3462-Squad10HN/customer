@@ -12,9 +12,15 @@ import java.util.concurrent.TimeoutException;
 final class ProviderRooms
     implements io.roomscanner.customer.discovery.application.RoomLookup.Catalogue {
   private final ProviderCatalogue.Exchange exchange;
+  private final boolean testingMarkets;
 
   ProviderRooms(ProviderCatalogue.Exchange exchange) {
+    this(exchange, false);
+  }
+
+  ProviderRooms(ProviderCatalogue.Exchange exchange, boolean testingMarkets) {
     this.exchange = exchange;
+    this.testingMarkets = testingMarkets;
   }
 
   @Override
@@ -28,8 +34,8 @@ final class ProviderRooms
   }
 
   private Optional<Listing> lookup(Selection q, UUID id) throws TimeoutException {
-    if (q.cityCode() == null || !q.cityCode().matches("(JP|KR)-[A-Z]{3}"))
-      throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+    if (!io.roomscanner.customer.discovery.application.ProviderMarkets.allows(
+        q.cityCode(), testingMarkets)) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
     var request = new LinkedHashMap<String, Object>();
     request.put("cityCode", q.cityCode());
     request.put("providerId", q.providerId());
