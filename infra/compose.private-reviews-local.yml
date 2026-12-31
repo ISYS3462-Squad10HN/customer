@@ -1,0 +1,33 @@
+# Disposable local opt-in only, layered onto an already configured signed-in development stack.
+# Do not include this file in Testing or Production delivery.
+services:
+  web:
+    image: roomscanner/web-private-reviews:local
+    build:
+      args:
+        VITE_COMMERCE_DEMO: "false"
+        VITE_PRIVATE_REVIEWS: "true"
+  api-gateway:
+    environment:
+      GATEWAY_PRIVATE_REVIEWS_ENABLED: "true"
+      ROOMSCANNER_REVIEWS_GATEWAY_SECRET: ${ROOMSCANNER_REVIEWS_GATEWAY_SECRET:?set a dedicated local Reviews gateway credential}
+      ROOMSCANNER_GATEWAY_ACCESS_KEY: ${ROOMSCANNER_IDENTITY_ACCESS_KEY:?set the local Identity access token key}
+      SPRING_DATA_REDIS_HOST: redis-identity
+      SPRING_DATA_REDIS_USERNAME: gateway
+      SPRING_DATA_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set the local gateway Redis ACL password}
+      SPRING_DATA_REDIS_TIMEOUT: 2s
+      SPRING_DATA_REDIS_CONNECT_TIMEOUT: 2s
+    networks:
+      cache-identity:
+        interface_name: eth2
+  redis-identity:
+    # Match the read-only revocation access used by the existing private Commerce routes.
+    command: [sh, -ec, 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD" --user gateway on ">$$GATEWAY_REDIS_PASSWORD" "~identity:revoked:*" resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"']
+    environment:
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set the local gateway Redis ACL password}
+  review-service:
+    environment:
+      REVIEWS_STORAGE_SINGLE_PRIMARY_ENABLED: "true"
+      REVIEWS_PRIVATE_HTTP_ENABLED: "true"
+      ROOMSCANNER_REVIEWS_GATEWAY_SECRET: ${ROOMSCANNER_REVIEWS_GATEWAY_SECRET:?set a dedicated local Reviews gateway credential}
+      ROOMSCANNER_REVIEWS_CURSOR_KEY: ${ROOMSCANNER_REVIEWS_CURSOR_KEY:?set a separate local Reviews cursor key}

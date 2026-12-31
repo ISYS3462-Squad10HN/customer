@@ -280,8 +280,7 @@ public final class ReviewPersistenceChecks {
     }
   }
 
-  private static final class FakeShard
-      implements ReviewShardRepository, ReviewShardRepository.Session {
+  static final class FakeShard implements ReviewShardRepository, ReviewShardRepository.Session {
     private final Map<UUID, ReviewEligibility> evidence = new HashMap<>();
     private final Map<UUID, Review> active = new HashMap<>();
     private final Map<UUID, Review> archived = new HashMap<>();

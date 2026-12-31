@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { get as httpGet } from 'node:http';
-import { get as httpsGet } from 'node:https';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -15,6 +15,21 @@ const infra = new URL('../../infra/', import.meta.url);
 const path = name => fileURLToPath(new URL(name, infra));
 const read = name => readFileSync(new URL(name, infra), 'utf8');
 const ingresses = { 'nginx/testing.conf': 8080, 'nginx/https.conf.template': 8443 };
+
+test('the review collection and item inherit proxy headers but never retry', () => {
+  for (const name of ['docker/web.conf', ...Object.keys(ingresses)]) {
+    const text = read(name);
+    const [, upstream] = text.match(/proxy_pass (\S+);\s[^{}]*proxy_next_upstream error/) ?? [];
+    assert.ok(upstream, name);
+    for (const [, location] of [
+      text.match(/location = \/api\/reviews \{([^{}]*)\}/) ?? [],
+      text.match(/location \/api\/reviews\/ \{([^{}]*)\}/) ?? [],
+    ]) {
+      assert.deepEqual(location?.split('\n').map(line => line.trim()).filter(Boolean),
+        [`proxy_pass ${upstream};`, 'proxy_next_upstream off;'], name);
+    }
+  }
+});
 
 test('every proxy that retries a request leaves /api/auth/ out', () => {
   for (const name of ['docker/web.conf', ...Object.keys(ingresses)]) {
@@ -95,15 +110,16 @@ server {
     if (secure) await docker('network', 'connect', '--alias', 'nginx', tunnelNetwork, front);
     const port = (await docker('port', front, String(ingresses[ingress]))).match(/:(\d+)$/m)[1];
 
-    const send = (uri, headers = {}) => new Promise((resolve, reject) => {
+    const send = (uri, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
       // The certificate was made a moment ago for this container.
-      const options = { host: '127.0.0.1', port, path: uri, headers, timeout: 15_000, rejectUnauthorized: false };
-      const request = (secure ? httpsGet : httpGet)(options, response => {
+      const options = { host: '127.0.0.1', port, path: uri, headers, method, timeout: 15_000, rejectUnauthorized: false };
+      const request = (secure ? httpsRequest : httpRequest)(options, response => {
         response.resume();
         response.on('end', () => resolve(response.statusCode));
       });
       request.on('timeout', () => request.destroy(new Error(`no answer for ${uri}`)));
       request.on('error', reject);
+      request.end();
     });
     const seen = async uri => (await Promise.all(gateways.map(name => docker('logs', name)))).join('\n').split('\n')
       .filter(line => line.startsWith('seen ') && line.split(' ')[2] === uri);
@@ -145,7 +161,12 @@ describe('a lost answer', { concurrency: true, skip: !process.env.CI && 'needs D
         assert.equal(await send(`${callback}?code=synthetic&state=synthetic`, visitor), 502);
         // An ordinary read is tried again, so this stack would have shown a second callback.
         assert.equal(await send('/api/hotels'), 502);
+        const review = '/api/reviews/019af234-5100-7000-8d00-000000000003';
+        assert.equal(await send(review, visitor, 'DELETE'), 502);
         await wait(1_000);
+        const archives = await seen(review);
+        assert.equal(archives.length, 1, archives.join('\n'));
+        assert.match(archives[0], /^seen DELETE /);
 
         const callbacks = await seen(callback);
         assert.equal(callbacks.length, 1, callbacks.join('\n'));

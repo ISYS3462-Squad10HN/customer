@@ -74,6 +74,7 @@ export const failureMessages: Record<FailureKind, string> = {
     'This review is too large to send. Your draft is still here. Shorten the comment and try again.',
   validation:
     'The review was not accepted. Check your scores, feedback and booking eligibility. Your draft is retained.',
+  ineligible: 'This stay is not eligible for a review. Your draft is retained.',
   'not-yet-allowed':
     'It is too early to review this stay. Your draft is retained. Check current eligibility before publishing.',
   conflict:
@@ -118,7 +119,7 @@ export function ReviewEntryLink({
   reviewId,
 }: {
   bookingId: string;
-  eligibility: 'eligible' | 'ineligible' | 'unavailable';
+  eligibility: 'eligible' | 'ineligible' | 'unavailable' | 'check-on-publish';
   reviewId?: string | null;
 }) {
   if (!isId(bookingId)) return null;
@@ -128,10 +129,12 @@ export function ReviewEntryLink({
         View your review
       </ReviewLink>
     );
-  if (eligibility === 'eligible')
+  if (eligibility === 'eligible' || eligibility === 'check-on-publish')
     return (
       <ReviewLink href={`/trips/${bookingId.toLowerCase()}/review`}>
-        Review your stay
+        {eligibility === 'check-on-publish'
+          ? 'Draft a review'
+          : 'Review your stay'}
       </ReviewLink>
     );
   return (
@@ -261,7 +264,8 @@ export function ReviewForm({
   bookingId: string;
   original?: Review;
   options: FeedbackOptions;
-  eligibility: 'checking' | 'eligible' | 'ineligible' | 'unavailable';
+  eligibility:
+    'checking' | 'eligible' | 'ineligible' | 'unavailable' | 'check-on-publish';
   retryEligibility: () => void;
   navigate: (href: string) => void;
 }) {
@@ -289,6 +293,8 @@ export function ReviewForm({
     action.error === 'not-found' ||
     action.error === 'conflict';
   const tooEarly = action.error === 'not-yet-allowed';
+  const checkOnPublish = eligibility === 'check-on-publish';
+  const canSubmit = eligibility === 'eligible' || checkOnPublish;
   const size = commentSize(draft.comment);
   const commentPolicy = service.commentPolicy ?? 'pinned';
   useEffect(() => {
@@ -301,7 +307,7 @@ export function ReviewForm({
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!online || blocked || tooEarly || eligibility !== 'eligible') return;
+    if (!online || blocked || tooEarly || !canSubmit) return;
     const errors = validateDraft(
       draft,
       options,
@@ -354,7 +360,9 @@ export function ReviewForm({
                 ? 'Booking eligibility is temporarily unavailable. Your draft is kept.'
                 : original
                   ? 'Ready to edit your review.'
-                  : 'Ready to review this stay.'}
+                  : checkOnPublish
+                    ? 'Reviews checks booking eligibility when you submit. Drafting does not confirm eligibility.'
+                    : 'Ready to review this stay.'}
       </p>
       {(eligibility === 'unavailable' ||
         tooEarly ||
@@ -365,12 +373,14 @@ export function ReviewForm({
           onClick={() => {
             eligibilityStatus.current?.focus();
             action.clearError();
-            retryEligibility();
+            if (!checkOnPublish) retryEligibility();
           }}
         >
-          {tooEarly || eligibility === 'ineligible'
-            ? 'Check review eligibility'
-            : 'Retry eligibility check'}
+          {checkOnPublish
+            ? 'Recheck on next submission'
+            : tooEarly || eligibility === 'ineligible'
+              ? 'Check review eligibility'
+              : 'Retry eligibility check'}
         </button>
       )}
       {action.error && (
@@ -478,13 +488,17 @@ export function ReviewForm({
         <button
           className="rs-button rs-button--primary"
           type="submit"
-          disabled={
-            !online || blocked || tooEarly || eligibility !== 'eligible'
-          }
+          disabled={!online || blocked || tooEarly || !canSubmit}
         >
           <Morph
             busy={action.state === 'pending'}
-            idle={original ? 'Save changes' : 'Publish review'}
+            idle={
+              original
+                ? 'Save changes'
+                : checkOnPublish
+                  ? 'Check and publish review'
+                  : 'Publish review'
+            }
             working="Saving…"
           />
         </button>

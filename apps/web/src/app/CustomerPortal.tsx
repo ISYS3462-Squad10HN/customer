@@ -160,7 +160,14 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
     <ReviewEntryLink
       bookingId={booking.bookingId}
       reviewId={booking.reviewId}
-      eligibility={result.error ? 'unavailable' : result.value!}
+      eligibility={
+        result.error
+          ? 'unavailable'
+          : result.value === 'check-on-publish' &&
+              booking.status !== 'CONFIRMED'
+            ? 'ineligible'
+            : result.value!
+      }
     />
   );
 }

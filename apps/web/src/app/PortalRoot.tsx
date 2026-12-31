@@ -18,6 +18,7 @@ import {
   portalRequest as request,
 } from '../features/sign-in/sessionKeeper';
 import { createBookingService } from '../features/trips/services/bookingService';
+import { createReviewService } from '../features/reviews/service';
 import { CustomerPortal } from './CustomerPortal';
 import type { Session } from './CustomerPortal';
 import type { PortalPages } from './App';
@@ -26,6 +27,10 @@ import { browserHref, navigate, subscribeToNavigation } from './navigation';
 const inboxSource = createInboxSource(request);
 const get = createAuthenticatedGet(portalSession, portalKeeper.refresh);
 const bookings = createBookingService(get);
+const signedInReviews = {
+  service: createReviewService(request),
+  eligibility: async () => 'check-on-publish' as const,
+};
 const restore = () => void portalKeeper.restore();
 
 /** Connects the in-memory session to the portal shell and restores it after a page load. */
@@ -57,6 +62,10 @@ export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
           request,
           inboxSource,
           bookings,
+          reviews:
+            import.meta.env.VITE_PRIVATE_REVIEWS === 'true'
+              ? signedInReviews
+              : undefined,
           membership: waiting
             ? { ...membership, account: { status: 'loading' } }
             : membership,
