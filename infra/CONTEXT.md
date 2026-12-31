@@ -53,3 +53,30 @@ Validated local container or infrastructure changes with bounded health and netw
 ## Check
 
 Build and run the Compose stack. The [manual PR E2E](../scripts/ci/CONTEXT.md#pull-requests-and-releases) starts disposable Nginx HTTPS with a short-lived certificate. It checks the web page and resolves Commerce through Eureka, then stops one Commerce replica and verifies the HTTPS route still responds. It also checks the data boundaries. The [stress suite](../performance/CONTEXT.md) adds k6.
+
+### Eureka client authentication (image bridge, stage 1)
+
+This stage updates the images of all seven registering clients, but does not
+change any installed Compose file, environment setting or #390 log protection.
+Their existing registry address still contains the login. The new image takes
+the login out before Eureka reads or logs the address. The dedicated registry
+transport authenticates only to the configured registry endpoint and follows
+no redirects. Do not enable HTTP wire or authorization-header debug logging.
+
+The new images also support the future credential-free address and separate
+password, but these settings must not be installed during stage 1. An old
+image cannot authenticate using the future configuration. The original #389
+configuration-transition work stays on hold, and #477 remains deferred.
+
+Under [#388](https://github.com/ISYS3462-Squad10HN/customer/issues/388) and
+[#229](https://github.com/ISYS3462-Squad10HN/customer/issues/229), separately
+review and record the signed Testing delivery and matched rollback of all
+seven images with the existing configuration and log protection unchanged.
+Record exact image and configuration revisions, readiness, dependent routes,
+registration, outage recovery and sanitized logs; fixture evidence is not
+operator acceptance. The later configuration transition needs its own review
+and paired rollback evidence.
+
+To exercise the packaged Gateway without accessing a real registry, run
+`python3 scripts/ci/verify-registry-auth.py infra/api-gateway/target/api-gateway.jar`
+with Java 25 after packaging. This uses synthetic credentials and two loopback servers.

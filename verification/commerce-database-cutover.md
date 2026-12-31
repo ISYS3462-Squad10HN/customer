@@ -101,7 +101,7 @@ If startup, provenance, backup, webhook, recovery, entitlement or routing checks
 Run in a network-isolated container with only public cached Maven dependencies, Java 25, and the repository checkout. No real Stripe or Provider account or broker is used:
 
 ```sh
-mvn -pl services/commerce-service -Dtest=CommerceModeIsolationTest test
+mvn -pl services/commerce-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=CommerceModeIsolationTest test
 ```
 
 The added `cutoverKeepsOriginalRecoveryAndVerifiesDisposableBackupRestore` test uses embedded PostgreSQL, a synthetic processor and local HTTP. It verifies a same-cluster database-copy backup and restore, marks no existing store, rejects marked-mismatch and synthetic legacy copies before serving, starts a clean closed candidate, aborts while the original remains available, and delivers the held signed event to the original twice. Counts and callback/entitlement outcomes are checked; a restored copy never receives the original payment callbacks. The legacy clone is synthesized from fixture data in this test only. The original runtime in this fixture is the current binary with the original account; it is not proof of the actual legacy binary or live gateway routes.

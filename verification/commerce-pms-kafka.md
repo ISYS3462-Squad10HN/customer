@@ -89,7 +89,7 @@ To roll back, set `COMMERCE_CHECKOUT_ENABLED=false` and wait until both queries 
 
 `PmsBookingFlowTest` and `PmsKafkaConfigurationTest` run in the normal build with a mocked broker.
 
-`PmsKafkaBrokerTest` completes one stay on a real broker. Set it up as described for the [Provider Portal check](commerce-provider-kafka.md#check-it), then run `mvn -pl services/commerce-service -Dtest=PmsKafkaBrokerTest test` with the same variables. It adds a `pms-check` login, so use a throwaway broker.
+`PmsKafkaBrokerTest` completes one stay on a real broker. Set it up as described for the [Provider Portal check](commerce-provider-kafka.md#check-it), then run `mvn -pl services/commerce-service -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=PmsKafkaBrokerTest test` with the same variables. It adds a `pms-check` login, so use a throwaway broker.
 
 It loses the first price request on purpose, restarts Commerce between the price and the payment, sends a broken outcome and a repeated one, then cancels and refunds the stay. It also checks that Commerce's login cannot write the outcome topic.
 
