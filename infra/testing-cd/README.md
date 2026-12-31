@@ -74,6 +74,24 @@ the Commerce provider flag. Those require separate application acceptance.
 Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
 `testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
 
+### Paired PP fixture mode (source prerequisite only)
+
+The standalone fixture-process property `fixture.provider.mode` defaults to
+`offline`. Its separate `paired` source guard excludes the PP catalogue,
+bookings, event suggestions and payout fixture beans; contradictory PP-only feature switches fail startup.
+PMS fixtures keep their existing independent setting and their own broker
+identity. There is no fallback to PP fixtures in paired mode.
+
+The current signed guest apply still manages the offline provider and checks the
+synthetic Tokyo Bay results. This guard does not authorize a mode change in
+Testing, alter Kafka permissions or process retained requests. Before a separate
+reviewed cutover, CP and PP owners must agree the restricted authenticated
+Testing connection, permitted exchange scope, maintenance window, mutually
+exclusive responders and backlog disposition. The paired verification must
+distinguish real PP records from prior fixture traffic. Restore and verify the
+signed offline baseline before normal automated delivery resumes. Production and
+public media delivery are separate.
+
 ## Testing sign-in
 
 The normal gateway needs the Identity routes from #395. Identity itself also needs

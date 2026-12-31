@@ -3,6 +3,8 @@ package io.roomscanner.customer.discovery.fixtures;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
@@ -35,6 +37,83 @@ class TestingProviderTest {
                   "rs.cp.pp.room-search.request", "rs.cp.pp.provider-rooms.request");
           assertLogin(container, "pp-fixture");
         });
+  }
+
+  @Test
+  void explicitOfflineModeRetainsProviderFixture() {
+    runner
+        .withPropertyValues("fixture.provider.mode=offline")
+        .run(context -> assertThat(context).hasBean("fixtureProviderPortal"));
+  }
+
+  @Test
+  void pairedModeCreatesNoProviderFixtureAndLeavesPmsIndependent() {
+    var paired =
+        runner.withPropertyValues(
+            "fixture.provider.mode=paired", "fixture.provider-kafka-password=");
+    paired.run(
+        context -> {
+          assertThat(context).hasNotFailed();
+          assertNoProviderFixture(context);
+          assertThat(context).doesNotHaveBean(FixturePms.class);
+        });
+    paired
+        .withPropertyValues(
+            "discovery.catalogue.pms=true", "fixture.pms-kafka-password=" + PASSWORD)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertNoProviderFixture(context);
+              var pms =
+                  context.getBean("fixturePmsListener", ConcurrentMessageListenerContainer.class);
+              assertThat(pms.getContainerProperties().getTopics())
+                  .containsExactlyInAnyOrder(
+                      "pms.search.cities.request",
+                      "pms.search.providers.request",
+                      "pms.search.rooms.request");
+              assertLogin(pms, "pms-fixture");
+            });
+  }
+
+  @Test
+  void pairedGuardLeavesPmsBookingSwitchIndependent() {
+    var env =
+        new org.springframework.mock.env.MockEnvironment()
+            .withProperty("fixture.provider.mode", "paired")
+            .withProperty("fixture.pms-bookings", "true");
+    TestingProvider.providerModeGuard(env)
+        .postProcessBeanFactory(
+            new org.springframework.beans.factory.support.DefaultListableBeanFactory());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"fixture.bookings", "fixture.events", "fixture.payouts"})
+  void pairedModeRefusesConflictingProviderFeature(String flag) {
+    runner
+        .withPropertyValues("fixture.provider.mode=paired", flag + "=true")
+        .run(
+            context ->
+                assertThat(context)
+                    .getFailure()
+                    .hasMessageContaining("Paired PP mode cannot enable a PP fixture feature"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "unknown", "PAIRED", "off"})
+  void invalidModeFailsBeforeListenersStart(String mode) {
+    runner
+        .withPropertyValues("fixture.provider.mode=" + mode)
+        .run(
+            context ->
+                assertThat(context).getFailure().hasMessageContaining("Invalid PP fixture mode"));
+  }
+
+  private static void assertNoProviderFixture(
+      org.springframework.context.ApplicationContext context) {
+    assertThat(context.containsBean("fixtureProviderPortal")).isFalse();
+    assertThat(context.containsBean("fixtureBookings")).isFalse();
+    assertThat(context.containsBean("fixturePayoutReplies")).isFalse();
+    assertThat(context.getBeansOfType(FixturePayoutPage.class)).isEmpty();
   }
 
   @Test
