@@ -64,7 +64,7 @@ final class FixtureEventSuggestions {
   /** Returns null for an unusable request, because the contract has no error reply for it. */
   static Map<String, Object> reply(Request request, Predicate<String> serves) {
     if (request == null || !request.isValid()) return null;
-    var market = FixtureMarkets.get(request.eventCityCode());
+    var market = TestingCatalogue.market(FixtureMarkets.get(request.eventCityCode()));
     if (request.isNamed("test unknown location")
         || market == null
         || !serves.test(market.code())

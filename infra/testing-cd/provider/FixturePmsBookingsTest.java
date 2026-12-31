@@ -46,6 +46,40 @@ class FixturePmsBookingsTest extends FixturePmsScenario {
   }
 
   @Test
+  void aFrenchRoomRejectsTheWrongOwner() {
+    var hotel = FixturePmsHotel.in(FixturePmsHotel.City.PARIS).findFirst().orElseThrow();
+    var room = hotel.roomId(hotel.rooms().getFirst());
+    var price =
+        json(pms.answer(request("quote", quote().replace(FixturePmsBookings.ROOM_ID, room), 1)));
+    assertRefused(price, "ROOM_NOT_FOUND");
+  }
+
+  @Test
+  void aFrenchRoomKeepsItsOwnerThroughQuoteAndBooking() {
+    var hotel = FixturePmsHotel.in(FixturePmsHotel.City.PARIS).findFirst().orElseThrow();
+    var room = hotel.roomId(hotel.rooms().getFirst());
+    var price =
+        json(
+            pms.answer(
+                request(
+                    "quote",
+                    quote().replace(FixturePmsBookings.ROOM_ID, room).replace("SQUAD-9", "SQUAD-4"),
+                    1)));
+    assertThat(price.path("status").asString()).isEqualTo("OK");
+    assertThat(price.at("/payload/squadCode").asString()).isEqualTo("SQUAD-4");
+    var created =
+        json(
+            pms.answer(
+                request(
+                    "create",
+                    create(price.path("payload"))
+                        .replace(FixturePmsBookings.ROOM_ID, room)
+                        .replace("SQUAD-9", "SQUAD-4"),
+                    1)));
+    assertThat(created.path("status").asString()).isEqualTo("OK");
+  }
+
+  @Test
   void aPriceKeepsCommercesRules() {
     nights = 20;
     rooms = 4;

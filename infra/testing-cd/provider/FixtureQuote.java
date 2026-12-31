@@ -88,7 +88,7 @@ record FixtureQuote(Hotel hotel, Terms terms, String errorCode) {
   }
 
   private static Offer find(Request request) {
-    for (var market : FixtureMarkets.all()) {
+    for (var market : TestingCatalogue.marketsForProvider(request.providerId())) {
       for (var provider :
           FixtureDiscoveryApplication.providers(
               market, request.checkInDate(), request.checkOutDate())) {

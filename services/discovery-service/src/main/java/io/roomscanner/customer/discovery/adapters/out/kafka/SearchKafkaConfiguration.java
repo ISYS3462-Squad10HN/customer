@@ -25,7 +25,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 @Configuration(proxyBeanMethods = false)
 @EnableKafka
 @ConditionalOnExpression(
-    "${discovery.catalogue.enabled:false} or ${discovery.catalogue.pms:false} or ${discovery.catalogue.rooms:false} or ${discovery.catalogue.full-text:false}")
+    "${discovery.catalogue.enabled:false} or ${discovery.catalogue.pms:false} or"
+        + " ${discovery.catalogue.rooms:false} or ${discovery.catalogue.full-text:false}")
 class SearchKafkaConfiguration {
   @Bean
   ReplyAssignment replyAssignment() {
@@ -99,8 +100,10 @@ class SearchKafkaConfiguration {
 
   @Bean
   @ConditionalOnProperty(name = "discovery.catalogue.rooms", havingValue = "true")
-  ProviderRooms providerRooms(SearchExchange exchange) {
-    return new ProviderRooms(exchange::rooms);
+  ProviderRooms providerRooms(
+      SearchExchange exchange,
+      @Value("${discovery.catalogue.testing-markets:false}") boolean testingMarkets) {
+    return new ProviderRooms(exchange::rooms, testingMarkets);
   }
 
   @Bean
