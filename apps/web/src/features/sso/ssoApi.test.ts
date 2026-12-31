@@ -67,6 +67,9 @@ test('a new Google customer must add the missing fields', async () => {
 test.each([
   [400, { code: 'VALIDATION_FAILED' }, 'expired'],
   [401, { code: 'UNAUTHENTICATED' }, 'denied'],
+  [409, { code: 'EMAIL_TAKEN' }, 'email-taken'],
+  // The contract has no other conflict here, so this page does not guess what it means.
+  [409, { code: 'ACCOUNT_EXISTS' }, 'unavailable'],
   [503, { code: 'SERVICE_UNAVAILABLE' }, 'unavailable'],
   // Identity used the code, or may have.
   [200, { status: 'AUTHENTICATED' }, 'unknown'],

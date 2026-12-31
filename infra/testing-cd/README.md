@@ -43,6 +43,19 @@ needs read and write access to its compacted closure topic before activation.
 Keep this topic across restarts. It preserves paid cancellations even when
 the original requests expire. Use a single provider instance.
 
+Event suggestions also default to off. Set `FIXTURE_EVENTS=true` in the same
+protected file together with Event's own Kafka exchange, after the setup script
+has created the two event topics.
+
+The same container carries a synthetic PMS with its own login. It is off by
+default and adds no second container. To add it, set a separate
+`FIXTURE_PMS_KAFKA_PASSWORD` in the protected file, pass it to the setup script
+with a second `-e FIXTURE_PMS_KAFKA_PASSWORD`, and set `DISCOVERY_CATALOGUE_PMS=true`.
+Set `FIXTURE_PMS_BOOKINGS=true` together with Commerce's own PMS link.
+
+Testers choose late, lost, repeated and refused replies by hotel, search phrase
+or event name. The [tester guide](provider/README.md) lists every case.
+
 Verify the booking listener reports ready when enabled and correlate synthetic requests with
 their replies. The fixture cannot enable customer login, payment credentials or
 the Commerce provider flag. Those require separate application acceptance.
