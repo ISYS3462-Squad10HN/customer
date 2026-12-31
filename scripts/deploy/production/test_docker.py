@@ -177,7 +177,7 @@ class RealDocker(unittest.TestCase):
                   "compose_files": {"web": [str(self.compose)]}}
         target.write_text(json.dumps(config))
         with patch.multiple(apply, CONFIG=target, KEY=self.root / "pub", STATE=self.root / "state"), \
-                patch.object(apply, "require_accepted_policy"), \
+                patch.object(apply, "require_switched_on"), \
                 patch("sys.stderr", new_callable=io.StringIO) as errors, \
                 patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stdin") as request:
             request.buffer = io.BytesIO(b"current\n")

@@ -90,9 +90,63 @@ Every Commerce instance must use the same setting, so change it with all of them
 2. Stop every instance. An instance from before migration V14 must not run after it, because its new orders would not get the ID it sends to PP.
 3. Change the setting and start them again.
 
-`infra/data/kafka.sh` creates the topics Commerce writes, its dead-letter topics and its permissions. PP creates the topics it writes. Commerce refuses to start if a topic is missing, if the reply group is blank, or if the broker connection is not `SASL_SSL` with hostname checks.
+`infra/data/kafka.sh` creates the topics Commerce writes, its dead-letter topics and its permissions. [PP's login script](#give-pp-its-login) creates the topics PP writes. Commerce refuses to start if a topic is missing, if the reply group is blank, or if the broker connection is not `SASL_SSL` with hostname checks.
 
 To roll back, follow the same steps with `false`. Work that finished on either transport stays finished.
+
+## Give PP its login
+
+`infra/data/provider-portal.sh` creates one broker login, `provider-portal`, and the topics the two portals share for rooms, bookings, settlements, ratings and reviews, with the dead-letter topics PP writes. PP can read what CP sends, write its answers and use consumer groups whose names start with `pp-`. It cannot see CP's internal topics.
+
+Event suggestions are not included. PP has no consumer for `rs.cp.pp.event-suggestion.request` yet, and a new group would start with the oldest requests, including ones the fixture answered. Once PP names that group, add both topics to the script together with a `settle` line for it. [Provider #19](https://github.com/ISYS3462-Squad10HN/provider/issues/19) tracks PP's side. Until then, nobody answers event suggestions while the fixture provider is stopped.
+
+1. Run `kafka.sh` first. Then stop everything that sends or answers these requests: PP's Booking and Property services, the fixture provider on Testing, and new searches and bookings. Keep them stopped until step 2 has finished.
+2. Put a new password of at least 16 letters, digits, `-` or `_` in `PROVIDER_PORTAL_KAFKA_PASSWORD` in your shell. Then run the script. It ends with `The Provider Portal login is ready.`
+
+   ```text
+   docker compose --env-file infra/.env.dev -f infra/compose.dev.yml run --rm --no-deps -e PROVIDER_PORTAL_KAFKA_PASSWORD --entrypoint bash kafka-init /bootstrap/provider-portal.sh
+   ```
+
+   On Testing, copy the script to the server and use the project, files and `.env` from its [setup guide](../scripts/deploy/testing/README.md) instead.
+
+3. Give PP the password through a private channel and the public `ca.crt`. PP's services read the certificate from a password-protected store:
+
+   ```text
+   keytool -importcert -noprompt -alias cp -file ca.crt -keystore cp-kafka.p12 -storepass <store password>
+   ```
+
+4. PP sets these values in its Booking and Property services:
+
+   | Setting | Value |
+   | --- | --- |
+   | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` |
+   | `KAFKA_SECURITY_PROTOCOL` | `SASL_SSL` |
+   | `KAFKA_SASL_MECHANISM` | `SCRAM-SHA-512` |
+   | `KAFKA_SASL_JAAS_CONFIG` | `org.apache.kafka.common.security.scram.ScramLoginModule required username="provider-portal" password="<password>";` |
+   | `KAFKA_SSL_TRUSTSTORE_LOCATION`, `KAFKA_SSL_TRUSTSTORE_PASSWORD` | The store from step 3 |
+   | `BOOKING_KAFKA_ENABLED` | `true`, Booking only. Without it Booking never answers. |
+
+The broker announces itself as `kafka:9092` on a private network, so PP's containers must resolve that name. Do not put them on CP's `data` network, which also holds the databases. Make a network for Kafka and PP only:
+
+```text
+docker network create --internal cp-pp-kafka
+docker network connect --alias kafka cp-pp-kafka <Kafka container>
+```
+
+Connect it again after the Kafka container is recreated. Opening Kafka to another machine is a separate change.
+
+PP starts with new messages, not with the ones from before it joined. The script gives access last. Before that, it saves a starting position at the newest message for every partition that `pp-booking` and `pp-property` read, and checks each one. If one is missing or requests still arrive, it stops and PP has no access.
+
+It never moves a group that already exists without a decision. If such a group has requests waiting or lacks a position, the script lists them and stops. Check which requests they are, then run it again with one more `-e`:
+
+| Setting | Meaning |
+| --- | --- |
+| `PROVIDER_PORTAL_BACKLOG=skip` | PP never sees the requests that wait. Use it for old fixture bookings. |
+| `PROVIDER_PORTAL_BACKLOG=keep` | PP answers them. Positions that are missing start at the newest message. |
+
+A group that is in use must be stopped first. Only a login with the complete expected permissions, the existing SCRAM credential and every position saved can run the script again while PP is connected, for example for a new password. If the initial onboarding was interrupted, any incomplete or unexpected permission or credential state is refused before offsets or access are changed. Reconcile that state through the reviewed removal and onboarding procedure before retrying; do not treat a partial setup as routine password maintenance.
+
+To remove access, run the same command with `remove` at the end. It also stops a client that is connected. Access is gone only when it ends with `The Provider Portal login is removed.` If Kafka cannot be reached or refuses the admin login, the script fails and says that access may remain. Run the script again to change the password. An open connection survives a password change, so restart Kafka too if the old password leaked.
 
 ## Check it
 
