@@ -2,7 +2,11 @@
 
 The standalone provider answers over Kafka with invented hotels. Testers choose a case by what they search, open or book. The [setup guide](../README.md) explains how to turn it on. It runs on Testing only, and Production never contains it.
 
-Searches and rooms cover Tokyo and Seoul. The provider refuses any other city with `ERR_INVALID_LOCATION`. An `EXACT` search needs every criterion to match. A search without `matchMode` gets the older matching, where one matching criterion is enough. `FULL_TEXT_V1` is not supported.
+Searches and rooms cover every Japanese and Korean city in the
+[market snapshot](../../../apps/web/src/features/discovery/fixtures/markets.tsv).
+The 29 priced markets retain their sample rates. Other known cities receive
+deterministic synthetic rates and rooms without an address. Unknown codes return
+`ERR_INVALID_LOCATION`. An `EXACT` search needs every criterion to match. A search without `matchMode` gets the older matching, where one matching criterion is enough. `FULL_TEXT_V1` is not supported.
 
 ## Search and rooms
 
@@ -51,7 +55,7 @@ After a restart the provider reads the request topics again and reaches the same
 
 ## Event suggestions
 
-With `FIXTURE_EVENTS=true` the provider suggests the two best rated sample hotels with free rooms for a saved event in Tokyo or Seoul. The ratings are invented. Put a phrase anywhere in the event's name:
+With `FIXTURE_EVENTS=true` the provider suggests the two best rated sample hotels with free rooms for a saved event in any known Japanese or Korean city. The ratings are invented. Put a phrase anywhere in the event's name:
 
 | Phrase in the event name | What happens |
 | --- | --- |
@@ -79,7 +83,15 @@ When Commerce does not answer within 10 seconds, the page says so and shows no o
 
 ## Partner cities through the PMS
 
-The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for Hanoi, Da Nang and Bangkok. The website offers Hanoi. The API reaches all three.
+The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for the Testing cities. The Testing market list includes all 12 Squad 9 regions from the
+[geography model](https://github.com/RMIT-Squad-9-System-Architecture/pps-provider-portal-master/blob/main/design-rationales/geography-design-rationales/03-administrative-division-model.md).
+For Squad 4 it includes 116 French and 77 German synthetic city entries.
+The [PMS questionnaire](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/main/technical-documents/external-systems/phase-1-squad-4-joins-pms/answers/03-squad-4-answers.md)
+gives counts and Paris as an example, and does not publish the full list.
+Except for Paris, the French and German city selection and codes are synthetic.
+Names are drawn from [GeoNames](https://www.geonames.org/export/) (CC BY).
+Replace them with the partner's published city list when available.
+These entries and their hotels are for Testing only.
 
 Search Hanoi, then type a phrase as the hotel name or open a hotel:
 
@@ -148,3 +160,18 @@ The partner page books one fixed hotel room, so testers choose the case by the n
 No payment page exists. PayPal does not know the test order, so go back to the site yourself. A booking request at or before the price's expiry counts as paid. A later one counts as not paid (`PAYMENT_NOT_COMPLETED`, no refund). Only the case of 2 rooms for 9 nights simulates money taken after expiry (`QUOTE_EXPIRED`, full refund).
 
 The PMS has the same limits after a restart as the [bookings](#bookings) above, but it does not keep a cancellation longer than its messages.
+
+## Expanded Testing discovery
+
+The main validation web build enables `VITE_TESTING_MARKETS` alongside the
+Testing Discovery image. Normal release builds leave it disabled. The local
+picker preview can be opened with `VITE_TESTING_MARKETS=true` in the web
+development environment. It requires the Testing backend for searches to work.
+
+To activate the complete Kafka flow on Testing, provision the existing
+fixture principals and ACLs, then set `DISCOVERY_CATALOGUE_PMS=true`,
+`FIXTURE_BOOKINGS=true`, `FIXTURE_PMS_BOOKINGS=true` and
+`FIXTURE_EVENTS=true` in the protected Testing environment. Enable the
+corresponding Commerce PP/PMS and Event Kafka links. See the
+[Testing setup](../README.md) for credential and deployment requirements.
+Payout setup remains separately gated because it creates sandbox accounts.

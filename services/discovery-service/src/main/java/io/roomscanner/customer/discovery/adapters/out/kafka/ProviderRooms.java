@@ -28,7 +28,7 @@ final class ProviderRooms
   }
 
   private Optional<Listing> lookup(Selection q, UUID id) throws TimeoutException {
-    if (!Set.of("JP-TYO", "KR-SEL").contains(q.cityCode()))
+    if (q.cityCode() == null || !q.cityCode().matches("(JP|KR)-[A-Z]{3}"))
       throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
     var request = new LinkedHashMap<String, Object>();
     request.put("cityCode", q.cityCode());

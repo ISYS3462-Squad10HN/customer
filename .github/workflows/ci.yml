@@ -363,13 +363,18 @@ jobs:
           WEB_RELEASE_TAG: ${{ github.event.release.tag_name }}
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
+          VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
         run: npm run build
       - name: Build and export the web image
         if: needs.plan.outputs.web == 'true'
+        env:
+          TESTING_FIXTURE: ${{ inputs.testing_discovery_fixture }}
         run: |
           mkdir -p ci-images
           image="roomscanner/web:ci-$GITHUB_SHA"
-          docker build --file infra/docker/web.Dockerfile \
+          labels=()
+          if [[ "$TESTING_FIXTURE" == "true" ]]; then labels+=(--label "io.roomscanner.fixture=true"); fi
+          docker build --file infra/docker/web.Dockerfile "${labels[@]}" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
@@ -377,9 +382,15 @@ jobs:
       - name: Block credentials before publishing the web image artifact
         if: needs.plan.outputs.web == 'true'
         run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz
-      - name: Keep fixtures out of the web image
-        if: needs.plan.outputs.web == 'true'
+      - name: Keep fixtures out of the production web image
+        if: needs.plan.outputs.web == 'true' && !inputs.testing_discovery_fixture
         run: bash scripts/ci/check-fixture-boundary.sh "roomscanner/web:ci-$GITHUB_SHA"
+      - name: Verify the Testing web fixture label and catalogue
+        if: needs.plan.outputs.web == 'true' && inputs.testing_discovery_fixture
+        run: |
+          image="roomscanner/web:ci-$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "io.roomscanner.fixture"}}' "$image")" = true
+          docker run --rm --entrypoint sh "$image" -c 'grep -R -q FR-PAR /usr/share/nginx/html'
       - name: Smoke the web image in isolation
         if: needs.plan.outputs.web == 'true'
         run: |

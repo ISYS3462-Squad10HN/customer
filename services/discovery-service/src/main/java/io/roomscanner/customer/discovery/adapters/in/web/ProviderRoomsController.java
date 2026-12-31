@@ -29,7 +29,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ProviderRoomsController {
-  private static final Set<String> MARKETS = Set.of("JP-TYO", "KR-SEL");
   private static final Set<String> FIELDS = Set.of("cityCode", "checkInDate", "checkOutDate");
   private final ObjectProvider<Catalogue> source;
 
@@ -57,7 +56,8 @@ class ProviderRoomsController {
                           && !key.equals(roomId == null ? "roomQuantity" : "branchId"))
           || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
       var city = params.getFirst("cityCode");
-      if (city == null || (!MARKETS.contains(city) && SharedCatalogue.owner(city) == null))
+      if (city == null
+          || (!city.matches("(JP|KR)-[A-Z]{3}") && SharedCatalogue.owner(city) == null))
         return invalid();
       var arrival = date(params.getFirst("checkInDate"));
       var departure = date(params.getFirst("checkOutDate"));

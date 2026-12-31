@@ -47,6 +47,37 @@ class FixtureProviderPortalTest {
   }
 
   @Test
+  void everySampleMarketSupportsSearchAndRoomLookup() {
+    var markets = FixtureMarkets.all();
+    assertThat(markets).hasSizeGreaterThan(1700);
+    for (var market : markets) {
+      var request =
+          """
+          {"matchMode":"EXACT","city":"%s","country":"%s","cityCode":"%s","limit":10}
+          """
+              .formatted(market.city(), market.code().substring(0, 2), market.code());
+      var page =
+          body(
+              answer(
+                  new FixtureProviderPortal(TestingCatalogue.syntheticCatalogue("", "")),
+                  SEARCH,
+                  SEARCH_REPLY,
+                  request));
+      assertThat(page.path("status").asString()).as(market.code()).isEqualTo("SUCCESS");
+      assertThat(page.path("items").size()).as(market.code()).isPositive();
+      var provider = page.path("items").get(0).path("providerId").asString();
+      var rooms =
+          """
+          {"providerId":"%s","cityCode":"%s"}
+          """
+              .formatted(provider, market.code());
+      var listing = body(answer(ROOMS, ROOMS_REPLY, rooms));
+      assertThat(listing.path("status").asString()).as(market.code()).isEqualTo("SUCCESS");
+      assertThat(listing.path("rooms").size()).as(market.code()).isPositive();
+    }
+  }
+
+  @Test
   void emptyMarketIsASuccessWithAnExplicitNullCursor() {
     var page = body(answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"q\":\"none\",\"limit\":10}"));
     assertThat(page.path("status").asString()).isEqualTo("SUCCESS");
@@ -103,7 +134,8 @@ class FixtureProviderPortalTest {
         """
         ,"q":"Single Bed Free WiFi Homestay","roomTypes":["SINGLE_TWIN_BED"],
         "categories":["HOMESTAY"],"amenities":["FREE_WIFI"],"checkInDate":"2027-01-12",
-        "checkOutDate":"2027-01-15","roomQuantity":1,"adults":2,"children":0,"cursor":null}""";
+        "checkOutDate":"2027-01-15","roomQuantity":1,"adults":2,"children":0,"cursor":null}\
+        """;
     var exact = body(answer(SEARCH, SEARCH_REPLY, "{" + TOKYO + ",\"limit\":10" + criteria));
     assertThat(exact.path("items").isEmpty()).isTrue();
 
@@ -172,19 +204,9 @@ class FixtureProviderPortalTest {
   }
 
   @Test
-  void searchRefusesMarketsWithoutRoomLists() {
-    for (var code : new String[] {"JP-SPK", "KR-PUS"}) {
-      for (var query : new String[] {TOKYO, LEGACY}) {
-        var criteria =
-            query
-                .replace("Tokyo", FixtureMarkets.get(code).city())
-                .replace("\"JP\"", "\"" + code.substring(0, 2) + "\"")
-                .replace("JP-TYO", code);
-        var result = page(criteria, null);
-        assertFailureBody(result, "ERR_INVALID_LOCATION");
-        assertThat(result.has("matchMode")).isEqualTo(query.equals(TOKYO));
-      }
-    }
+  void searchRejectsUnknownMarkets() {
+    var criteria = TOKYO.replace("Tokyo", "Unknown").replace("JP-TYO", "JP-XXX");
+    assertFailureBody(page(criteria, null), "ERR_INVALID_LOCATION");
   }
 
   @Test
@@ -331,10 +353,15 @@ class FixtureProviderPortalTest {
   }
 
   private ProducerRecord<String, byte[]> answer(String topic, String replyTo, String request) {
+    return answer(portal, topic, replyTo, request);
+  }
+
+  private ProducerRecord<String, byte[]> answer(
+      FixtureProviderPortal target, String topic, String replyTo, String request) {
     var record = new ConsumerRecord<String, byte[]>(topic, 0, 0, id, request.getBytes(UTF_8));
     record.headers().add("correlationId", id.getBytes(UTF_8));
     record.headers().add("replyTo", replyTo.getBytes(UTF_8));
-    return portal.answer(record);
+    return target.answer(record);
   }
 
   private static JsonNode body(ProducerRecord<String, byte[]> reply) {
