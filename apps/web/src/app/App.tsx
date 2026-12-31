@@ -15,6 +15,7 @@ import {
   skipToContent,
   subscribeToNavigation,
 } from './navigation';
+import { forgetDestination } from './returnDestination';
 import {
   afterSignIn,
   matchPortalRoute,
@@ -549,6 +550,7 @@ export function App({
 
   useEffect(() => {
     if (session.status === 'signed-in' && route?.id === 'signIn') {
+      forgetDestination();
       navigate(afterSignIn(href, session), true);
     }
   }, [href, route?.id, session]);

@@ -19,11 +19,19 @@ export function PrivacyPolicy() {
         charging a card. It saves a demo checkout reference in this browser so
         you can recover an unfinished attempt.
       </p>
+      <h2>Returning to your page</h2>
+      <p>
+        When you create an account or reset your password, RoomScanner saves the
+        page you came from in this browser, with details such as your stay
+        dates. It can take you back there for one hour, and removes the saved
+        page when you sign in. It does not save your password or payment details
+        for this.
+      </p>
       <h2>Clearing browser data</h2>
       <p>
-        To remove the demo checkout reference, clear RoomScanner’s site data in
-        your browser settings. Clear your browsing history separately to remove
-        saved search links from your history.
+        To remove the demo checkout reference or a saved page, clear
+        RoomScanner’s site data in your browser settings. Clear your browsing
+        history separately to remove saved search links from your history.
       </p>
     </article>
   );

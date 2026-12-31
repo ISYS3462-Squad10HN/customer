@@ -206,23 +206,33 @@ function isRoom(value: unknown, hasStayDates: boolean): value is Room {
 }
 
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
-  return roomLookupUrl(`/api/providers/${providerId}/rooms`, stay, lookupKeys);
+  const params = roomLookupParams(stay, lookupKeys);
+  return `/api/providers/${providerId}/rooms?${params}`;
 }
 
 export function roomDetailApiUrl(
   providerId: string,
   roomId: string,
   stay: StayCriteria,
+  branchId?: string,
 ) {
-  return roomLookupUrl(`/api/providers/${providerId}/rooms/${roomId}`, stay, [
+  const params = roomLookupParams(stay, [
     'cityCode',
     'checkInDate',
     'checkOutDate',
   ]);
+  const country = marketFor(stay.cityCode)?.country;
+  // API #35: keep the local PP browser field off until paired acceptance.
+  if (
+    import.meta.env.VITE_PP_ROOM_DETAIL_BRANCH === 'true' &&
+    (country === 'JP' || country === 'KR') &&
+    branchId
+  )
+    params.set('branchId', branchId);
+  return `/api/providers/${providerId}/rooms/${roomId}?${params}`;
 }
 
-function roomLookupUrl(
-  path: string,
+function roomLookupParams(
   stay: StayCriteria,
   keys: readonly (keyof StayCriteria)[],
 ) {
@@ -230,7 +240,7 @@ function roomLookupUrl(
   for (const key of keys) {
     if (stay[key] !== undefined) params.set(key, String(stay[key]));
   }
-  return `${path}?${params}`;
+  return params;
 }
 
 async function fetchRoomResource<T>(
@@ -393,7 +403,7 @@ export function watchRoomSelection(
   const stopDetail = watchDiscovery(
     (signal) =>
       fetchRoomDetail(
-        roomDetailApiUrl(providerId, roomId, criteria),
+        roomDetailApiUrl(providerId, roomId, criteria, branchId),
         roomId,
         signal,
       ),

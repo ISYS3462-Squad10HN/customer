@@ -115,6 +115,7 @@ export function SignInForm({
   onSubmit,
   defaultMethod = 'email',
   registerHref = '/register',
+  forgotHref = '/forgot-password',
   destination,
   sso,
 }: {
@@ -122,6 +123,7 @@ export function SignInForm({
   onSubmit: (form: HTMLFormElement) => void;
   defaultMethod?: SignInMethod;
   registerHref?: string;
+  forgotHref?: string;
   /** Title of the page that asked for this sign-in. */
   destination?: string;
   /** Continue with Google, when the build enables it. */
@@ -197,7 +199,7 @@ export function SignInForm({
           errors={errors}
           after={
             passwordResetEnabled() && (
-              <PortalAnchor href="/forgot-password" className="auth__link">
+              <PortalAnchor href={forgotHref} className="auth__link">
                 Forgot your password?
               </PortalAnchor>
             )
@@ -240,11 +242,13 @@ export function SignInForm({
 export function SignInView({
   flow,
   registerHref,
+  forgotHref,
   destination,
   sso,
 }: {
   flow: SignInFlow;
   registerHref?: string;
+  forgotHref?: string;
   destination?: string;
   sso?: ReactNode;
 }) {
@@ -273,6 +277,7 @@ export function SignInView({
       onSubmit={(form) => void flow.submit(readSignIn(new FormData(form)))}
       destination={destination}
       registerHref={registerHref}
+      forgotHref={forgotHref}
       sso={sso}
     />
   );
@@ -292,6 +297,7 @@ export function SignInPage({ href = '/sign-in' }: { href?: string }) {
       flow={flow}
       destination={signInDestination(address)}
       registerHref={authSwitchHref('/register', address)}
+      forgotHref={authSwitchHref('/forgot-password', address)}
       sso={googleSignInEnabled() ? <GoogleSignIn href={href} /> : undefined}
     />
   );

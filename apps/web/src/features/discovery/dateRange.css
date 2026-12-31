@@ -89,7 +89,7 @@
 }
 .range-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   text-align: center;
   row-gap: 0.22rem;
 }
@@ -106,7 +106,7 @@
   border: 0;
   font: 550 0.95rem var(--rs-font);
   border-radius: 0.7rem;
-  min-height: clamp(2.3rem, 10vw, 2.9rem);
+  min-block-size: max(44px, 2.75rem);
 }
 .month-nav button {
   font-size: 1.65rem;
@@ -144,7 +144,7 @@
   display: grid;
 }
 .range-bottom .clear-range {
-  min-height: 2rem;
+  min-inline-size: 44px;
   color: var(--rs-color-brand);
   text-decoration: underline;
   text-align: left;
@@ -173,6 +173,17 @@
   }
   .rs-stay .range-dialog .rs-button {
     padding-inline: 0.7rem;
+  }
+}
+/* Seven 44px targets need 308px. Give narrow calendars room before
+   reducing a cell's width; do not force overflow below that size. */
+@media (max-width: 23rem) {
+  .range-dialog {
+    width: 100%;
+    padding-inline: 0;
+  }
+  .range-dialog > * {
+    margin-inline: clamp(0px, calc(50% - 154px), 0.75rem);
   }
 }
 @media (prefers-reduced-motion: no-preference) {

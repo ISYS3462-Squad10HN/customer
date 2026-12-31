@@ -9,6 +9,7 @@ import {
 } from '../features/sign-in/session';
 import { ssoReturnKey } from '../features/sso/GoogleSignIn';
 import { browserHref, navigate } from './navigation';
+import { availablePages } from './CustomerPortal';
 import { PortalRoot } from './PortalRoot';
 
 // Fixture transport only: no Identity service, gateway or live session is involved.
@@ -42,6 +43,7 @@ afterEach(() => {
   send.mockReset();
   vi.unstubAllEnvs();
   localStorage.removeItem('roomscanner:premium:a');
+  localStorage.removeItem('roomscanner:return');
   vi.unstubAllGlobals();
 });
 
@@ -78,6 +80,175 @@ test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
     expect(browserHref()).toBe(target);
   },
 );
+
+/** Opens an address in a build with password reset, without the card's movement. */
+async function openPage(href: string) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('reduced-motion'),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubEnv('VITE_PASSWORD_RESET', 'true');
+  history.replaceState(null, '', href);
+  await act(async () =>
+    root.render(<PortalRoot pages={availablePages(true)} />),
+  );
+}
+/** The link in an email opens a tab that shares only localStorage with the first one. */
+async function openInNewTab(href: string) {
+  await act(async () => root.unmount());
+  sessionStorage.clear();
+  root = createRoot(host);
+  await openPage(href);
+}
+async function fillAndSubmit(values: Record<string, string>) {
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  await act(async () => {
+    for (const [name, value] of Object.entries(values)) {
+      const field = form.elements.namedItem(name) as HTMLInputElement;
+      const type =
+        field instanceof HTMLSelectElement
+          ? HTMLSelectElement
+          : HTMLInputElement;
+      Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(
+        field,
+        value,
+      );
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await act(async () => form.requestSubmit());
+}
+async function follow(text: string) {
+  const link = [...host.querySelectorAll<HTMLAnchorElement>('main a')].find(
+    (a) => a.textContent?.trim() === text,
+  );
+  expect(link, host.textContent ?? '').toBeTruthy();
+  await act(async () => link!.click());
+}
+/** Answers the account pages; everything after sign-in keeps the shared fixture. */
+function mailedAccount() {
+  const others = send.getMockImplementation()!;
+  send.mockImplementation(async (input, init) => {
+    switch (String(input)) {
+      case '/api/auth/registrations':
+        return Response.json(
+          { status: 'PENDING_ACTIVATION', activationEmailSent: true },
+          { status: 201 },
+        );
+      case '/api/auth/activations':
+        return Response.json({ status: 'ACTIVE' });
+      case '/api/auth/password-resets':
+        return new Response(null, { status: 202 });
+      case '/api/auth/password-resets/confirm':
+        return Response.json({});
+      default:
+        return others(input, init);
+    }
+  });
+}
+const orderPage = '/trips/ab004e2e-8a21-7bd0-8c15-1e33cb4d1002';
+const checkoutPage =
+  '/checkout?' +
+  new URLSearchParams({
+    cityCode: 'JP-TYO',
+    checkInDate: '2099-01-12',
+    checkOutDate: '2099-01-14',
+    roomQuantity: '1',
+    adults: '2',
+    children: '0',
+    providerId: 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1003',
+    roomId: 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1004',
+  });
+async function registerFrom(target: string) {
+  mailedAccount();
+  await openPage(target);
+  await follow('Create an account');
+  await fillAndSubmit({
+    email: 'synthetic_user@example.com',
+    'phone.number': '912345678',
+    birthday: '1999-04-02',
+    password: 'Synthetic1!',
+    repeatPassword: 'Synthetic1!',
+    'phone.dialCode': '+84',
+    countryOfResidence: 'VN',
+  });
+  expect(host.querySelector('main h1')?.textContent).toBe('Check your email');
+}
+
+test.each([
+  [orderPage, 'Order details'],
+  [checkoutPage, 'Checkout'],
+  ['/inbox', 'Inbox'],
+])(
+  'CP-REG-S03: activation in a new tab leads back to %s',
+  async (target, title) => {
+    await registerFrom(target);
+    await openInNewTab('/activate#token=A.synthetic');
+    await press('Activate account');
+    expect(host.querySelector('main')?.textContent).toContain(
+      `sign in to open ${title}.`,
+    );
+    await follow('sign in');
+    expect(host.querySelector('.auth__lead strong')?.textContent).toBe(title);
+    await signIn();
+    expect(browserHref()).toBe(target);
+    expect(localStorage.getItem('roomscanner:return')).toBeNull();
+  },
+);
+
+test('CP-REG-S03: the page that asked for the email leads back as well', async () => {
+  await registerFrom(orderPage);
+  await follow('sign in');
+  await signIn();
+  expect(browserHref()).toBe(orderPage);
+});
+
+test('CP-REG-S03: another device explains where to continue and promises nothing', async () => {
+  await registerFrom(checkoutPage);
+  localStorage.removeItem('roomscanner:return');
+  await openInNewTab('/activate#token=A.synthetic');
+  await press('Activate account');
+  expect(host.textContent).toContain('Started on another device');
+  expect(host.textContent).not.toContain('to open Checkout');
+  await follow('sign in');
+  await signIn();
+  expect(browserHref()).toBe('/account');
+});
+
+test.each([orderPage, checkoutPage])(
+  'CP-LOGIN: a password reset in a new tab leads back to %s',
+  async (target) => {
+    mailedAccount();
+    await openPage(target);
+    await follow('Forgot your password?');
+    expect(browserHref()).toBe(
+      '/forgot-password?' + new URLSearchParams({ returnTo: target }),
+    );
+    await fillAndSubmit({ email: 'synthetic_user@example.com' });
+    await openInNewTab('/reset-password#token=A.synthetic');
+    await fillAndSubmit({
+      password: 'Synthetic2!',
+      repeatPassword: 'Synthetic2!',
+    });
+    expect(host.querySelector('main h1')?.textContent).toBe('Password changed');
+    await follow('sign in');
+    await signIn();
+    expect(browserHref()).toBe(target);
+  },
+);
+
+test('CP-LOGIN: a used reset link keeps the destination for the next one', async () => {
+  mailedAccount();
+  await openPage(orderPage);
+  await follow('Forgot your password?');
+  await fillAndSubmit({ email: 'synthetic_user@example.com' });
+  await openInNewTab('/reset-password');
+  await follow('Get a new link');
+  expect(browserHref()).toBe(
+    '/forgot-password?' + new URLSearchParams({ returnTo: orderPage }),
+  );
+});
 
 for (const [from, to] of [
   ['/sign-in', '/register'],
@@ -1117,6 +1288,7 @@ test.each([
   'CP-PROFILE-S01, U01: %s can read and edit the profile',
   async (_name, membership, label) => {
     let stored = {
+      customerId: 'a',
       email: 'synthetic@example.test',
       phone: { dialCode: '+1', number: '4165550123' },
       countryOfResidence: 'CA',
@@ -1147,3 +1319,101 @@ test.each([
     expect(passport().value).toBe('B1234567');
   },
 );
+
+/** Identity with two customers: the bearer token decides whose profile it reads or changes. */
+function twoCustomers() {
+  const person = (customerId: string, number: string) => ({
+    customerId,
+    email: customerId + '@example.test',
+    phone: { dialCode: '+1', number },
+    countryOfResidence: 'CA',
+    birthday: '1999-04-02',
+    passportNumber: null as string | null,
+    authMethod: 'LOCAL',
+  });
+  const stored: Record<string, ReturnType<typeof person>> = {
+    a: person('a', '4165550123'),
+    b: person('b', '4165550199'),
+  };
+  const expiredTokens = new Set<string>();
+  const patches: string[] = [];
+  let hold: Promise<void> | undefined;
+  send.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/memberships/me') return Response.json(standard);
+    // The tabs share one refresh cookie, and another tab has signed in as b.
+    if (path === '/api/auth/tokens/refresh')
+      return Response.json({
+        accessToken: 'synthetic-b',
+        tokenType: 'Bearer',
+        expiresInSeconds: 900,
+        customer: { customerId: 'b', role: 'CUSTOMER', email: null },
+      });
+    const token = new Headers(init?.headers)
+      .get('Authorization')!
+      .replace('Bearer synthetic-', '');
+    if (init?.method === 'PATCH') patches.push(token);
+    if (expiredTokens.has(token)) return new Response(null, { status: 401 });
+    if (init?.method === 'PATCH') {
+      stored[token] = {
+        ...stored[token]!,
+        ...JSON.parse(init.body as string),
+      };
+      await hold;
+    }
+    return Response.json(stored[token]);
+  });
+  return {
+    stored,
+    patches,
+    expire: (id: string) => expiredTokens.add(id),
+    holdSaves() {
+      let release!: () => void;
+      hold = new Promise((resolve) => (release = resolve));
+      return release;
+    },
+  };
+}
+async function editPassportAsA() {
+  history.replaceState(null, '', '/account/profile');
+  portalSession.signIn(customer('a'));
+  await act(async () => root.render(<PortalRoot />));
+  expect(host.textContent).toContain('a@example.test');
+  profileField('passportNumber').value = 'A-ONLY-1';
+}
+const profileField = (name: string) =>
+  host
+    .querySelector('.profile form')!
+    .querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+function expectUntouchedB() {
+  expect(host.textContent).toContain('b@example.test');
+  expect(host.textContent).not.toContain('a@example.test');
+  expect(host.textContent).not.toContain('Your changes are saved');
+  expect(profileField('phone.number').value).toBe('4165550199');
+  expect(profileField('passportNumber').value).toBe('');
+}
+
+test('CP-PROFILE-U01: an edit is never repeated for the customer who signed in from another tab', async () => {
+  const identity = twoCustomers();
+  await editPassportAsA();
+  identity.expire('a');
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  expect(identity.patches).toEqual(['a']);
+  expect(identity.stored.a!.passportNumber).toBeNull();
+  expect(identity.stored.b!.passportNumber).toBeNull();
+  expectUntouchedB();
+});
+
+test('CP-PROFILE-S01: a late answer to the former customer changes nothing on the next profile', async () => {
+  const identity = twoCustomers();
+  await editPassportAsA();
+  const release = identity.holdSaves();
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  await act(async () => portalSession.signIn(customer('b')));
+  expectUntouchedB();
+  await act(async () => release());
+  expect(identity.patches).toEqual(['a']);
+  expect(identity.stored.a!.passportNumber).toBe('A-ONLY-1');
+  expect(identity.stored.b!.passportNumber).toBeNull();
+  expectUntouchedB();
+});

@@ -13,7 +13,7 @@ import { readProfile } from '../registration/registrationRules';
 import '../registration/registration.css';
 import { AvatarField } from './AvatarField';
 import { createProfileApi } from './profileApi';
-import type { ProfileApi } from './profileApi';
+import type { ProfileApi, ProfileOwner } from './profileApi';
 import { createProfileFlow } from './profileFlow';
 import type { ProfileFlow, ProfileState } from './profileFlow';
 import './profile.css';
@@ -191,12 +191,15 @@ export function ProfileView({
 /** The signed-in customer's details (CP-PROFILE-S01, U01; #102). */
 export function ProfilePage({
   request,
+  owner,
   membership,
 }: {
   request: ApiRequest;
+  /** Give the page a new key when this changes. */
+  owner: ProfileOwner;
   membership: MembershipLabel;
 }) {
-  const [api] = useState(() => createProfileApi(request));
+  const [api] = useState(() => createProfileApi(request, owner));
   const [flow] = useState(() => createProfileFlow(api));
   return (
     <ProfileView flow={flow} upload={api.upload} membership={membership} />

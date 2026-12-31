@@ -34,6 +34,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 /** The SSO wire contract (#20). The service is replaced by scripted answers. */
 class SsoControllerTest {
   static final UUID ID = UUID.fromString("0194e07e-8a21-7bd0-8c15-1e33cb4d0021");
+  static final String EMAIL_TAKEN =
+      "This email already has an account. Sign in using your existing method.";
   static final String STATE_COOKIE =
       "rs_sso=sealed-state; Path=/api/auth/sso; Max-Age=600; Expires=[^;]+; Secure; HttpOnly;"
           + " SameSite=Lax";
@@ -207,6 +209,30 @@ class SsoControllerTest {
   }
 
   @Test
+  void aCallbackWithATakenEmailIsAConflictWithoutASession() throws Exception {
+    failure = new SsoFailure(SsoFailure.Kind.EMAIL_TAKEN);
+    var response =
+        mvc.perform(
+                get("/auth/sso/google/callback")
+                    .param("code", "c")
+                    .param("state", "s")
+                    .cookie(new Cookie("rs_sso", "sealed")))
+            .andExpect(status().isConflict())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.code").value("EMAIL_TAKEN"))
+            .andExpect(jsonPath("$.message").value(EMAIL_TAKEN))
+            .andExpect(jsonPath("$.registrationToken").doesNotExist())
+            .andExpect(jsonPath("$.accessToken").doesNotExist())
+            .andReturn()
+            .getResponse();
+    // Only the attempt is cleared; no refresh cookie is set.
+    org.assertj.core.api.Assertions.assertThat(response.getHeaders("Set-Cookie"))
+        .singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+        .startsWith("rs_sso=;")
+        .contains("Max-Age=0");
+  }
+
+  @Test
   void registrationRefusesUnknownFieldsAndMapsConflicts() throws Exception {
     mvc.perform(
             post("/auth/sso/registrations")
@@ -221,7 +247,8 @@ class SsoControllerTest {
     failure = new RegistrationFailure(RegistrationFailure.Kind.EMAIL_TAKEN);
     register(body)
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("EMAIL_TAKEN"));
+        .andExpect(jsonPath("$.code").value("EMAIL_TAKEN"))
+        .andExpect(jsonPath("$.message").value(EMAIL_TAKEN));
     failure = new RegistrationFailure(RegistrationFailure.Kind.PHONE_TAKEN);
     register(body)
         .andExpect(status().isConflict())

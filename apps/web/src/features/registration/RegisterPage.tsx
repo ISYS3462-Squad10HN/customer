@@ -7,6 +7,7 @@ import {
 } from 'react';
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
 import { followPortalLink } from '../../app/navigation';
+import { rememberDestination } from '../../app/returnDestination';
 import { DialCodeField } from './DialCodeField';
 import { FieldShell, describedBy } from './FieldShell';
 import { countries, dialOption } from './countries';
@@ -29,13 +30,19 @@ import './registration.css';
 
 export function SignInLink({
   href = '/sign-in',
+  className,
   children,
 }: {
   href?: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <a href={href} onClick={(event) => followPortalLink(event, href)}>
+    <a
+      className={className}
+      href={href}
+      onClick={(event) => followPortalLink(event, href)}
+    >
       {children}
     </a>
   );
@@ -274,9 +281,11 @@ export function RegistrationForm({
 export function RegistrationCreated({
   email,
   emailSent,
+  signInHref,
 }: {
   email: string;
   emailSent: boolean;
+  signInHref?: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -298,7 +307,10 @@ export function RegistrationCreated({
           yet. We’ll keep trying, so you don’t need to register again.
         </p>
       )}
-      <p>You can sign in after activating your account.</p>
+      <p>
+        You can <SignInLink href={signInHref}>sign in</SignInLink> after
+        activating your account.
+      </p>
     </section>
   );
 }
@@ -319,7 +331,11 @@ export function RegistrationView({
   );
   if (state.status === 'created') {
     return (
-      <RegistrationCreated email={state.email} emailSent={state.emailSent} />
+      <RegistrationCreated
+        email={state.email}
+        emailSent={state.emailSent}
+        signInHref={signInHref}
+      />
     );
   }
   return (
@@ -327,6 +343,8 @@ export function RegistrationView({
       state={state}
       onSubmit={(event) => {
         event.preventDefault();
+        // Before the answer, which can get lost after the account was created.
+        rememberDestination(signInHref ?? '/sign-in');
         void flow.submit(readRegistration(new FormData(event.currentTarget)));
       }}
       sso={sso}

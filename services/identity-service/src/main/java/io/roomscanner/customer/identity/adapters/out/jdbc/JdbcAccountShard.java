@@ -136,6 +136,15 @@ public final class JdbcAccountShard implements AccountShard, CredentialStore, Ss
   }
 
   @Override
+  public boolean exists(UUID customerId) {
+    return sql.sql("SELECT COUNT(*) FROM customer_account WHERE customer_id = :id")
+            .param("id", customerId)
+            .query(Integer.class)
+            .single()
+        > 0;
+  }
+
+  @Override
   public Optional<SsoAccount> ssoAccount(UUID customerId, String issuer, String subject) {
     return sql.sql(
             """
