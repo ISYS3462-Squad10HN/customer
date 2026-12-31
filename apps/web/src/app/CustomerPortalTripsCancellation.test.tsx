@@ -177,11 +177,16 @@ test('normal signed-in Trips confirms one intent, then a stale detail and reload
   expect(button('Retry cancellation request')).toBeUndefined();
 });
 
-test.each(['lost', 'wrong order', 'conflict'] as const)(
+test.each(['lost', 'wrong order', 'conflict', 'redirected'] as const)(
   'a %s response recovers through an owned read and explicit same-key retry',
   async (failure) => {
     post = () => {
       if (failure === 'lost') throw new TypeError('Failed to fetch');
+      if (failure === 'redirected') {
+        const response = ack();
+        Object.defineProperty(response, 'redirected', { value: true });
+        return response;
+      }
       if (failure === 'wrong order') return ack(other);
       return new Response(null, { status: 409 });
     };

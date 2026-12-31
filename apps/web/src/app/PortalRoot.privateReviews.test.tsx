@@ -195,3 +195,83 @@ test('feature disabled does not fetch private Reviews from the standard portal',
     sent.mock.calls.some(([path]) => String(path).startsWith('/api/reviews')),
   ).toBe(false);
 });
+
+const paymentId = '019af234-5100-7000-8d00-000000000009';
+const trip = {
+  bookingId,
+  providerId: owner,
+  roomId: reviewId,
+  paymentId,
+  checkInDate: '2027-01-01',
+  checkOutDate: '2027-01-02',
+  roomQuantity: 1,
+  adults: 1,
+  children: 0,
+  currency: 'JPY',
+  amountMinor: 7000,
+};
+
+test.each([
+  ['CONFIRMED', 'CAPTURED', true, true, false],
+  ['CANCELLATION_REQUESTED', 'CAPTURED', false, true, false],
+  ['CANCELLED_BY_PROVIDER', 'REFUND_PENDING', false, false, false],
+  ['RECONCILING_PAYMENT', 'PROCESSING', false, false, true],
+] as const)(
+  'normal Trips keeps the right cancellation, review and Checkout actions for %s',
+  async (status, paymentStatus, cancel, draft, checkout) => {
+    sent.mockImplementation(async (path) =>
+      String(path) === '/api/bookings/' + bookingId
+        ? Response.json({ ...trip, status, paymentStatus })
+        : new Response(null, { status: 503 }),
+    );
+    await open('/trips/' + bookingId);
+    const buttons = [...host.querySelectorAll('button')];
+    expect(buttons.some((b) => b.textContent === 'Request cancellation')).toBe(
+      cancel,
+    );
+    expect(
+      host.querySelector('a[href="/trips/' + bookingId + '/review"]') !== null,
+    ).toBe(draft);
+    expect(
+      host.querySelector('a[href="/checkout?reconcile=' + bookingId + '"]') !==
+        null,
+    ).toBe(checkout);
+  },
+);
+
+test.each(['REFUND_PENDING', 'REFUND_FAILED', 'REFUNDED', 'foreign'] as const)(
+  'reads a cancelled booking and its owned payment independently: %s',
+  async (outcome) => {
+    sent.mockImplementation(async (path, init) => {
+      if (String(path) === '/api/bookings/' + bookingId)
+        return Response.json({
+          ...trip,
+          status: 'CANCELLED_BY_CUSTOMER',
+          paymentStatus: 'CAPTURED',
+        });
+      if (String(path) === '/api/payments/' + paymentId) {
+        expect(new Headers(init?.headers).get('Authorization')).toBe(
+          'Bearer synthetic-review-session',
+        );
+        return Response.json({
+          ...trip,
+          bookingId: outcome === 'foreign' ? owner : bookingId,
+          purpose: 'BOOKING',
+          status: outcome === 'foreign' ? 'REFUNDED' : outcome,
+        });
+      }
+      return new Response(null, { status: 503 });
+    });
+    await open('/trips/' + bookingId);
+    expect(host.textContent).toContain('Cancelled by customer');
+    const label = {
+      REFUND_PENDING: 'Refund pending',
+      REFUND_FAILED: 'Refund failed',
+      REFUNDED: 'Refunded',
+      foreign: 'Latest payment status unavailable',
+    }[outcome];
+    expect(
+      host.querySelector('.trips-states dd[aria-live]')?.textContent,
+    ).toContain(label);
+  },
+);

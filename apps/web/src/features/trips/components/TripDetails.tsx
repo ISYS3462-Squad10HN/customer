@@ -1,3 +1,4 @@
+import { PaymentAction } from '../../commerce/PaymentAction';
 import {
   createContext,
   useCallback,
@@ -13,6 +14,7 @@ import type { BookingService } from '../services/bookingService';
 import { useBookingRead } from '../hooks/useBookingRead';
 import { formatBookingMoney } from '../model/bookingMoney';
 import { reviewStatus } from '../model/bookingStatus';
+import { OwnedBookingStates } from './OwnedBookingStates';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
 import { TripCancellation, TripCancellationContext } from './TripCancellation';
@@ -74,6 +76,7 @@ export function TripDetails({
     booking.providerBookingId == null;
   const heading = useRef<HTMLHeadingElement>(null);
   const cancellation = useContext(TripCancellationContext);
+  const hasActionOverride = useContext(TripActions) !== null;
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   // Celebrate only a confirmation a read has just shown, never a click or a receipt.
   const lastStatus = useRef<Booking['status']>(undefined);
@@ -127,7 +130,10 @@ export function TripDetails({
       {booking && (
         <>
           <h3>{booking.providerName || 'Accommodation'}</h3>
-          <BookingStates booking={booking} />
+          <OwnedBookingStates
+            booking={booking}
+            request={hasActionOverride ? undefined : cancellation?.request}
+          />
           <dl className="trips-detail-grid">
             <div>
               <dt>CP order ID</dt>
@@ -185,18 +191,23 @@ export function TripDetails({
         {(Actions) =>
           Actions ? (
             <Actions booking={booking} refresh={refresh} retry={retry} />
-          ) : cancellation ? (
-            <TripCancellation
-              id={id}
-              access={cancellation}
-              booking={booking}
-              retained={retainedValue}
-              blocked={Boolean(error && !retainedValue)}
-              refresh={refresh}
-              retry={retry}
-              focusHeading={() => heading.current?.focus()}
-            />
-          ) : null
+          ) : (
+            <>
+              <PaymentAction booking={booking} />
+              {cancellation && (
+                <TripCancellation
+                  id={id}
+                  access={cancellation}
+                  booking={booking}
+                  retained={retainedValue}
+                  blocked={Boolean(error && !retainedValue)}
+                  refresh={refresh}
+                  retry={retry}
+                  focusHeading={() => heading.current?.focus()}
+                />
+              )}
+            </>
+          )
         }
       </TripActions.Consumer>
       {booking && (

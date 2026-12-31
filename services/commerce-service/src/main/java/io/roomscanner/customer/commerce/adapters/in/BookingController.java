@@ -72,6 +72,15 @@ public class BookingController {
         new CheckoutRequest(stay, discount(body), id(body, "acceptedQuoteId"), token));
   }
 
+  public record Recovery(UUID bookingId, String paymentStatus) {}
+
+  @GetMapping("/bookings/recovery")
+  public Recovery recovery(
+      @RequestAttribute("customerId") UUID customer, @RequestParam UUID quoteId) {
+    var booking = bookings.recoverBooking(customer, quoteId);
+    return new Recovery(booking.bookingId(), booking.paymentStatus());
+  }
+
   @GetMapping("/bookings/{bookingId}")
   public Booking detail(
       @RequestAttribute("customerId") UUID customer, @PathVariable UUID bookingId) {

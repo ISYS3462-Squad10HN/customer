@@ -95,6 +95,7 @@ export async function postCancellation(
     if (response.status === 429)
       return waitMessage(limited(response).retryAfter);
     if (
+      response.redirected ||
       response.status !== 202 ||
       response.headers
         .get('Content-Type')

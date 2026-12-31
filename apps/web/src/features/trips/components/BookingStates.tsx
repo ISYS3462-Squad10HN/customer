@@ -1,7 +1,13 @@
 import type { Booking } from '../model/booking.types';
 import { paymentLabels, reservationLabel } from '../model/bookingStatus';
 
-export function BookingStates({ booking }: { booking: Booking }) {
+export function BookingStates({
+  booking,
+  paymentLabel,
+}: {
+  booking: Booking;
+  paymentLabel?: string;
+}) {
   return (
     <dl className="trips-states">
       <div>
@@ -10,7 +16,9 @@ export function BookingStates({ booking }: { booking: Booking }) {
       </div>
       <div>
         <dt>Payment</dt>
-        <dd>{paymentLabels[booking.paymentStatus]}</dd>
+        <dd aria-live={paymentLabel ? 'polite' : undefined}>
+          {paymentLabel ?? paymentLabels[booking.paymentStatus]}
+        </dd>
       </div>
     </dl>
   );

@@ -164,7 +164,8 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
         result.error
           ? 'unavailable'
           : result.value === 'check-on-publish' &&
-              booking.status !== 'CONFIRMED'
+              booking.status !== 'CONFIRMED' &&
+              booking.status !== 'CANCELLATION_REQUESTED'
             ? 'ineligible'
             : result.value!
       }
