@@ -240,7 +240,7 @@ final class FixturePmsBooking {
 
   private static PriceRefusal priceRefusal(QuoteRequest stay) {
     var listing = Listing.find(stay.roomId());
-    if (listing == null || !FixturePms.OWNER.equals(stay.squadCode()))
+    if (listing == null || !listing.hotel().city().owner().equals(stay.squadCode()))
       return new PriceRefusal("ROOM_NOT_FOUND");
     if (stay.nights() < 1) return new PriceRefusal("INVALID_DATE_RANGE");
     if (stay.quantity() < 1) return new PriceRefusal("INVALID_QUANTITY");

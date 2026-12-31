@@ -29,6 +29,7 @@ export function select(paths, mode = 'diff') {
   let web = false;
   let webTests = false;
   let audit = false;
+  let registryAuth = false;
 
   function selectJava(unit, verify) {
     java.set(unit.name, { ...unit, verify: verify || java.get(unit.name)?.verify === true });
@@ -41,13 +42,27 @@ export function select(paths, mode = 'diff') {
     audit = true;
   }
 
-  if (mode === 'full') selectAll();
-  if (mode !== 'diff') return { java: [...java.values()], web, webTests, audit };
+  const result = () => ({
+    java: [...java.values()].map(unit => registryAuth && unit.name === 'api-gateway'
+      ? { ...unit, registryAuth: true } : unit), web, webTests, audit,
+  });
+  if (mode === 'full') {
+    selectAll();
+    registryAuth = true;
+    return result();
+  }
 
   for (const file of paths) {
+    if (file.startsWith('services/registry-client-security/')
+      || file === 'scripts/ci/verify-registry-auth.py'
+      || file === 'scripts/ci/registry-password-log.test.mjs') registryAuth = true;
     if (notes.test(file) || /^(docs|architecture|verification)\//.test(file)) continue;
     if (rootInputs.has(file) || /^(scripts\/ci\/|\.github\/(?:workflows|actions)\/|contracts\/|api-contract\/)/.test(file)) {
       selectAll();
+      continue;
+    }
+    if (file.startsWith('services/registry-client-security/')) {
+      for (const unit of javaModules) if (unit.name !== 'service-registry') selectJava(unit, true);
       continue;
     }
     if (mavenInputs.has(file) || file.startsWith('.mvn/')) {
@@ -85,7 +100,7 @@ export function select(paths, mode = 'diff') {
     selectAll();
   }
 
-  return { java: [...java.values()], web, webTests, audit };
+  return result();
 }
 
 export function selectComponent(component) {

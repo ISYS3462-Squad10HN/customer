@@ -94,6 +94,11 @@ class PostgresReviewPersistenceTest {
   }
 
   @Test
+  void primaryRefusesIncompleteStorageUntilTheMigrationsArePresent() throws Exception {
+    PostgresReviewPersistenceChecks.primaryRefusesIncompleteStorageUntilTheMigrationsArePresent();
+  }
+
+  @Test
   void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
     PostgresReviewPersistenceChecks.commentMigrationPreservesRowsAndLongFeedbackThroughArchive();
   }

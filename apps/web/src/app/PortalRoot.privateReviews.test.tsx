@@ -108,7 +108,13 @@ test('normal signed-in portal lists, gets, patches and archives using bearer req
     if (path === detail && active) return Response.json(review);
     return new Response(null, { status: 503 });
   });
-  await open('/account/reviews');
+  await open('/account');
+  const reviews = host.querySelector<HTMLAnchorElement>(
+    'main a[href="/account/reviews"]',
+  );
+  expect(reviews?.textContent?.trim()).toBe('My reviews');
+  await act(async () => reviews!.click());
+  expect(browserHref()).toBe('/account/reviews');
   expect(host.textContent).toContain(sampleReview.comment);
   await act(async () => navigate(screen));
   expect(host.textContent).toContain('My review');

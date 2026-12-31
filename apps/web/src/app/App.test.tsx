@@ -23,8 +23,18 @@ test('renders a keyboard skip link and the five shared navigation destinations',
     '<main class="portal-main" id="portal-content" tabindex="-1">',
   );
   expect(markup).toContain('aria-label="Primary"');
-  for (const link of primaryNavigation)
-    expect(markup).toContain(`href="${link.href}"`);
+  const page = new DOMParser().parseFromString(markup, 'text/html');
+  const links = [...page.querySelectorAll('header nav a')];
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(
+    primaryNavigation.map((link) => link.href),
+  );
+  expect(links.map((link) => link.textContent)).toEqual(
+    primaryNavigation.map((link) => link.label),
+  );
+  for (const link of links) {
+    expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(link.querySelector('svg')?.getAttribute('focusable')).toBe('false');
+  }
 });
 
 const customer: PortalSession = {
@@ -285,6 +295,33 @@ test('shows admin destinations and content only to authorized accounts', () => {
   ).toContain('href="/admin/events"');
 });
 
+test('groups the existing Account actions by purpose', () => {
+  const href = '/account';
+  const markup = renderPage(href, {
+    href,
+    session: admin,
+    signOut: async () => true,
+  });
+  const page = new DOMParser().parseFromString(markup, 'text/html');
+  const groups = [...page.querySelectorAll('main section[aria-labelledby]')];
+  expect(groups.map((group) => group.querySelector('h2')?.textContent)).toEqual(
+    ['Membership', 'Profile and security', 'Reviews', 'Administration'],
+  );
+  expect(groups[0]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/account/premium',
+  );
+  expect(groups[1]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/account/profile',
+  );
+  expect(groups[1]?.querySelector('button')?.textContent).toBe('Sign out');
+  expect(groups[2]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/account/reviews',
+  );
+  expect(groups[3]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/admin/events',
+  );
+});
+
 test('links from a locked event page to membership without blocking regular Inbox access', () => {
   const href = '/events/event-2';
   expect(renderPage(href, { href, session: customer })).toContain(
@@ -320,6 +357,12 @@ test('a published count appears on its nav link and pops when it changes', async
   expect(inbox().textContent).toContain('2 new');
   await act(async () => setBadge('inbox', 3));
   expect(inbox().querySelector('.portal-nav__badge')).not.toBe(first);
+  await act(async () => setBadge('inbox', 123));
+  const badge = inbox().querySelector('.portal-nav__badge')!;
+  expect(badge.querySelector('[aria-hidden]')?.textContent).toBe('99+');
+  expect(badge.querySelector('.rs-visually-hidden')?.textContent).toBe(
+    '123 new',
+  );
   await act(async () => setBadge('inbox', 0));
   expect(inbox().querySelector('.portal-nav__badge')).toBeNull();
   act(() => root.unmount());

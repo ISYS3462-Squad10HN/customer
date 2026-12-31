@@ -27,7 +27,7 @@ The C4 names are the design's. The folder names are the code's. This table is th
 | Regional Engagement | [services/event-service](../services/event-service/CONTEXT.md) | [Regional Engagement](../docs/design/M2-C4-Views.md#backend-2-regional-engagement-service) |
 | Reviews | [services/review-service](../services/review-service/CONTEXT.md) | none |
 | Kafka broker | [infra/data/kafka.sh](../infra/data/kafka.sh), `kafka` in [compose.dev.yml](../infra/compose.dev.yml) | none |
-| PostgreSQL, Redis, MinIO stores | [infra/data/postgres.sql](../infra/data/postgres.sql), [compose.dev.yml](../infra/compose.dev.yml) | none |
+| PostgreSQL and Redis stores | [infra/data/postgres.sql](../infra/data/postgres.sql), [compose.dev.yml](../infra/compose.dev.yml) | none |
 
 Deployment: the [five-machine table](../docs/design/M2-C4-Views.md#deployment-ultimo-five-machines) is mapped to the deployment template in [five-vm-layout.md](../infra/five-vm-layout.md) and [compose.vm.yml](../infra/compose.vm.yml). External systems (level 1) are in the [system context](../docs/design/M2-C4-Views.md#system-context-supporting-view) and are reached only through the adapters of the owning service.
 
@@ -37,7 +37,7 @@ The agreed design is in [PR #42](https://github.com/ISYS3462-Squad10HN/customer/
 
 - Gateway rate limits for signed-in customers and for anonymous requests outside `/auth`: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19). The `/auth` limit and the revocation check are in the [gateway](../infra/api-gateway/CONTEXT.md).
 - Identity's separate route Redis for email-to-shard lookups: [#19](https://github.com/ISYS3462-Squad10HN/customer/issues/19).
-- MinIO avatar storage with short-lived signed links: [#21](https://github.com/ISYS3462-Squad10HN/customer/issues/21).
+- Avatars in the account shards with short-lived sealed links ([ADR-005](../docs/decisions/ADR-005-profile-pictures-in-account-shards.md)): [#102](https://github.com/ISYS3462-Squad10HN/customer/issues/102).
 
 ## Process
 

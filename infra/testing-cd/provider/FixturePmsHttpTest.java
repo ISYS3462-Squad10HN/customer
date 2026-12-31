@@ -90,7 +90,9 @@ class FixturePmsHttpTest {
     assertUnavailable(search("test unavailable"));
     assertUnavailable(search("test no answer"));
     assertUnavailable(search("test late answer"));
-    get("/providers/search?city=Hue&country=VN&cityCode=VN-HUI", 400);
+    assertThat(get("/providers/search?city=Hue&country=VN&cityCode=VN-HUI", 200).path("items"))
+        .isNotEmpty();
+    get("/providers/search?city=Unknown&country=VN&cityCode=VN-XXX", 400);
     get(search("Lake") + "&cursor=old", 400);
   }
 

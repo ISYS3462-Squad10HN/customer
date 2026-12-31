@@ -178,7 +178,13 @@ final class FixturePms implements FixtureResponder {
 
   private static Map<String, Object> result(String topic, JsonNode payload) {
     if (!topic.equals(PROVIDERS) && !topic.equals(ROOMS)) {
-      var cities = Stream.of(City.values()).map(city -> cityOf(city, true)).toList();
+      var cities =
+          Stream.of(City.values())
+              .sorted(
+                  Comparator.comparing((City c) -> c.code.substring(0, 2))
+                      .thenComparing(c -> c.label))
+              .map(city -> cityOf(city, true))
+              .toList();
       return Map.of("items", cities);
     }
     var code = payload.path("cityCode").asString("");
@@ -326,7 +332,7 @@ final class FixturePms implements FixtureResponder {
             Instant.now().toString(),
             "missingSources",
             List.of()));
-    provider.put("squadCode", OWNER);
+    provider.put("squadCode", hotel.city().owner());
     return provider;
   }
 
@@ -343,7 +349,7 @@ final class FixturePms implements FixtureResponder {
     listing.put("premiumDiscount", null);
     // No photo exists here, so the website shows its missing-photo state.
     listing.put("imageUrls", List.of("https://example.com/rooms/" + hotel.roomId(room) + ".webp"));
-    listing.put("squadCode", OWNER);
+    listing.put("squadCode", hotel.city().owner());
     return listing;
   }
 
@@ -362,7 +368,7 @@ final class FixturePms implements FixtureResponder {
     result.put("name", city.label);
     result.put("countryCode", city.code.substring(0, 2));
     result.put("timeZone", city.timeZone);
-    if (withOwner) result.put("squadCode", OWNER);
+    if (withOwner) result.put("squadCode", city.owner());
     return result;
   }
 

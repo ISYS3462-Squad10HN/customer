@@ -95,6 +95,20 @@ class ReviewEvidenceKafkaConfigurationTest {
     assertFalse(config.containsKey("group.instance.id"));
   }
 
+  @Test
+  void constructsAnUnavailableWorkerFromACompleteRecentReceipt() {
+    var consumer =
+        new ReviewEvidenceKafkaConfiguration()
+            .reviewEvidenceConsumer(
+                mock(ReviewShardRepository.class),
+                secure(),
+                Instant.now().minusSeconds(10).toString(),
+                "0:0,1:1,2:2",
+                "0:3,1:4,2:5");
+    assertFalse(consumer.isRunning());
+    assertFalse(consumer.available());
+  }
+
   private static KafkaProperties secure() {
     var properties = new KafkaProperties();
     properties.getProperties().put("security.protocol", "SASL_SSL");

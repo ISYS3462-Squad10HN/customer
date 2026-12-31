@@ -3,8 +3,11 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CustomerPortal } from './CustomerPortal';
+import { PortalRoot } from './PortalRoot';
+import { portalSession } from '../features/sign-in/session';
 import type { ApiRequest } from '../shared/http';
 import { createBookingService } from '../features/trips/services/bookingService';
+import { cancellationKey } from '../features/trips/services/cancellation';
 import type { Booking } from '../features/trips/model/booking.types';
 import type { SuggestionSource } from '../features/event-suggestions/SuggestionHistory';
 
@@ -138,6 +141,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.useRealTimers();
+  portalSession.signOut();
   vi.unstubAllGlobals();
   host.remove();
   history.replaceState(null, '', '/');
@@ -309,3 +313,101 @@ test('the fallback polls only the owned read and stops after four attempts', asy
   expect(reads()).toBe(before + 4);
   expect(writes()).toHaveLength(1);
 });
+
+test('PortalRoot preserves payment recovery and lets a confirmed stay request cancellation', async () => {
+  detail = () =>
+    Response.json({
+      ...original,
+      status: 'RECONCILING_PAYMENT',
+      paymentStatus: 'PROCESSING',
+      paymentId: other,
+    });
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path === orderPath || path === cancelPath)
+        return request(path, {
+          headers: init?.headers,
+          body: init?.body,
+          signal: init?.signal ?? undefined,
+          method: init?.method === 'POST' ? 'POST' : 'GET',
+        });
+      return new Response(null, { status: 503 });
+    }),
+  );
+  portalSession.signIn({
+    accessToken: 'synthetic-trips-session',
+    expiresInSeconds: 900,
+    customerId: customer,
+    role: 'CUSTOMER',
+  });
+  await act(async () => root.render(<PortalRoot />));
+  const paymentRecovery = host.querySelector(
+    'main a[href="/checkout?reconcile=' + id + '"]',
+  );
+  expect(paymentRecovery?.textContent).toBe('Check payment in Checkout');
+  expect(button('Request cancellation')).toBeUndefined();
+
+  detail = () => Response.json(original);
+  await click('Refresh order status');
+  expect(paymentRecovery?.isConnected).toBe(false);
+  await click('Request cancellation');
+  await click('Send request');
+  expect(writes()).toEqual([{ body: '{}', key: expect.any(String) }]);
+  const [, init] = request.mock.calls.find(([path]) => path === cancelPath)!;
+  expect(new Headers(init.headers).get('Authorization')).toBe(
+    'Bearer synthetic-trips-session',
+  );
+  expect(host.textContent).toContain('Cancellation requested.');
+});
+
+test('a notice that removes cancellation eligibility dismisses the dialog and restores focus', async () => {
+  vi.useFakeTimers();
+  await render();
+  await click('Request cancellation');
+  expect(host.querySelector('dialog')?.open).toBe(true);
+
+  detail = () =>
+    Response.json({ ...original, status: 'CANCELLED_BY_PROVIDER' });
+  invalidate!();
+  await act(async () => vi.advanceTimersByTime(500));
+
+  expect(host.querySelector('dialog')?.open).toBe(false);
+  expect(host.ownerDocument.activeElement?.textContent).toBe('Order details');
+  expect(button('Request cancellation')).toBeUndefined();
+  expect(writes()).toHaveLength(0);
+});
+
+test.each(['damaged', 'blocked'] as const)(
+  'a %s intent store after opening the dialog refuses to dispatch a cancellation',
+  async (failure) => {
+    await render();
+    await click('Request cancellation');
+    const storage =
+      failure === 'blocked'
+        ? vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+            throw new DOMException(
+              'Storage is unavailable',
+              'QuotaExceededError',
+            );
+          })
+        : undefined;
+    if (!storage) sessionStorage.setItem(cancellationKey(customer, id), '{');
+    try {
+      await click('Send request');
+      expect(writes()).toHaveLength(0);
+      expect(host.textContent).toContain(
+        'This browser could not keep a safe cancellation retry.',
+      );
+      expect(button('Request cancellation')).toBeUndefined();
+    } finally {
+      storage?.mockRestore();
+    }
+  },
+);

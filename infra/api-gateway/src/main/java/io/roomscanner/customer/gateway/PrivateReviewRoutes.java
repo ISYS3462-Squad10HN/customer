@@ -86,7 +86,7 @@ class PrivateReviewRoutes {
         .uri("lb://review-service");
   }
 
-  private static Mono<Void> withoutAnswer(ServerWebExchange exchange, Throwable failure) {
+  static Mono<Void> withoutAnswer(ServerWebExchange exchange, Throwable failure) {
     if (exchange.getResponse().isCommitted()) return Mono.error(failure);
     if (failure instanceof ConnectException || hasStatus(failure, HttpStatus.SERVICE_UNAVAILABLE)) {
       return ApiErrors.answer(

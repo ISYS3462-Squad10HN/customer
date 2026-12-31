@@ -205,6 +205,21 @@ final class PostgresReviewPersistenceChecks {
 
   private static final String COMMENT_MIGRATION = "/db/migration/V3__review_comment_word_limit.sql";
 
+  static void primaryRefusesIncompleteStorageUntilTheMigrationsArePresent() throws Exception {
+    try (var db = new Fixture(false)) {
+      var config = new ReviewPrimaryConfiguration();
+      assertThrows(IllegalArgumentException.class, () -> config.reviewPrimary(db.shardSource, ""));
+      String url = System.getenv("REVIEW_TEST_JDBC_URL");
+      assertEquals(
+          "Apply Reviews migrations V1 through V3 before enabling the primary",
+          assertThrows(IllegalStateException.class, () -> config.reviewPrimary(db.shardSource, url))
+              .getMessage());
+      db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+      db.shardSource.migrate(COMMENT_MIGRATION);
+      check(config.reviewPrimary(db.shardSource, url) instanceof JdbcReviewShardRepository);
+    }
+  }
+
   static void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
     try (var db = new Fixture(false)) {
       db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");

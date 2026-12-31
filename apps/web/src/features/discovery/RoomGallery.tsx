@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { useState } from 'react';
 import { useDialog } from '../../shared/headless/useDialog';
+import { marketFor, sharedMarketOwner } from './destinations';
 import type { Room } from './roomList';
 
 const demoPhotos = {
@@ -9,40 +10,125 @@ const demoPhotos = {
   BUNK_BED: ['bunk'],
 };
 
-export function roomPhotos(room: Room) {
-  if (import.meta.env.DISCOVERY_FIXTURES && !room.images?.length) {
+type RoomMediaScope = { origin: string; pathPrefix: string };
+
+function readMediaScope(
+  raw: string | undefined,
+  owner?: string,
+): RoomMediaScope | undefined {
+  if (!raw) return undefined;
+  try {
+    const configured: unknown = JSON.parse(raw);
+    if (
+      !configured ||
+      typeof configured !== 'object' ||
+      Array.isArray(configured)
+    )
+      return undefined;
+    const scope =
+      owner === undefined
+        ? configured
+        : Object.hasOwn(configured, owner)
+          ? (configured as Record<string, unknown>)[owner]
+          : undefined;
+    if (!scope || typeof scope !== 'object' || Array.isArray(scope))
+      return undefined;
+    const { origin, pathPrefix } = scope as Record<string, unknown>;
+    if (
+      typeof origin !== 'string' ||
+      !URL.canParse(origin) ||
+      typeof pathPrefix !== 'string' ||
+      !pathPrefix.startsWith('/') ||
+      !pathPrefix.endsWith('/')
+    )
+      return undefined;
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' || origin !== parsed.origin)
+      return undefined;
+    const path = new URL(pathPrefix, origin);
+    if (
+      path.origin !== origin ||
+      path.pathname !== pathPrefix ||
+      path.search ||
+      path.hash ||
+      /%2f|%5c/i.test(path.pathname)
+    )
+      return undefined;
+    return { origin, pathPrefix };
+  } catch {
+    return undefined;
+  }
+}
+
+export function roomPhotos(room: Room, cityCode: string) {
+  const market = marketFor(cityCode);
+  if (!market) return [];
+  const local = market.country === 'JP' || market.country === 'KR';
+  const fixtureFlag: unknown = import.meta.env.DISCOVERY_FIXTURES;
+  const fixtureMode = fixtureFlag === true || fixtureFlag === 'true';
+  if (local && fixtureMode && !room.images?.length) {
     return demoPhotos[room.roomType].map(
       (file) => '/src/features/discovery/fixtures/' + file + '.webp',
     );
   }
+  const owner = sharedMarketOwner(market.cityCode);
+  const localSetting: string | undefined = import.meta.env
+    .VITE_LOCAL_ROOM_MEDIA_SCOPE;
+  let scope: RoomMediaScope | undefined;
+  if (local) {
+    scope =
+      localSetting === undefined && fixtureMode
+        ? { origin: 'https://cdn.roomscanner.local', pathPrefix: '/rooms/' }
+        : readMediaScope(localSetting);
+  } else if (owner) {
+    scope = readMediaScope(import.meta.env.VITE_PMS_ROOM_MEDIA_ORIGINS, owner);
+  }
+  if (!scope) return [];
   return (
     room.images?.filter((url) => {
       if (!URL.canParse(url)) return false;
       const image = new URL(url);
       return (
-        image.origin === 'https://cdn.roomscanner.local' &&
+        image.protocol === 'https:' &&
+        image.origin === scope.origin &&
         !image.username &&
         !image.password &&
-        image.pathname.startsWith('/rooms/') &&
+        image.pathname.startsWith(scope.pathPrefix) &&
         !/%2f|%5c/i.test(image.pathname)
       );
     }) ?? []
   );
 }
 
+function coverPhoto(room: Room, photos: readonly string[]) {
+  const cover = room.images?.[0];
+  // A later approved photo stays in the gallery, but is not the room's cover.
+  return cover === undefined
+    ? photos[0]
+    : photos.find((photo) => photo === cover);
+}
+
+export function roomCover(room: Room, cityCode: string) {
+  return coverPhoto(room, roomPhotos(room, cityCode));
+}
+
 export function RoomGallery({
   room,
+  cityCode,
   thumbnail = false,
 }: {
   room: Room;
+  cityCode: string;
   thumbnail?: boolean;
 }) {
   const { dialogProps, titleId, openDialog, closeDialog } = useDialog();
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
-  const photos = roomPhotos(room).filter((url) => !failed.includes(url));
+  const photos = roomPhotos(room, cityCode).filter(
+    (url) => !failed.includes(url),
+  );
   const active = index % Math.max(photos.length, 1);
-  const src = photos[active];
+  const src = thumbnail ? coverPhoto(room, photos) : photos[active];
   const [direction, setDirection] = useState('next');
   function move(step: number) {
     setDirection(step < 0 ? 'previous' : 'next');
@@ -55,6 +141,7 @@ export function RoomGallery({
           <img
             key={src}
             src={src}
+            referrerPolicy="no-referrer"
             loading={thumbnail ? 'lazy' : 'eager'}
             alt={room.roomName + ' · ' + (active + 1) + ' of ' + photos.length}
             onError={() => setFailed((previous) => [...previous, src])}
@@ -122,7 +209,12 @@ export function RoomGallery({
                 Close
               </button>
             </div>
-            <img key={src} src={src} alt={room.roomName} />
+            <img
+              key={src}
+              src={src}
+              alt={room.roomName}
+              referrerPolicy="no-referrer"
+            />
             <div className="viewer-footer">
               {photos.length > 1 && (
                 <button

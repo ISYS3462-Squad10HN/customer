@@ -54,7 +54,12 @@ function returningTo(href: string) {
   history.replaceState(null, '', href);
 }
 
-test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
+test.each([
+  '/trips',
+  '/account',
+  '/trips?source=inbox#latest',
+  '/trips/019af234-5100-7000-8d00-000000000002',
+])(
   'registration round trip retains the protected destination %s',
   async (target) => {
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -74,7 +79,11 @@ test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
     await act(async () => switchForm().click());
     expect(browserHref()).toBe('/sign-in' + query);
     expect(host.querySelector('.auth__lead strong')?.textContent).toBe(
-      target === '/account' ? 'Account' : 'My trips',
+      target === '/account'
+        ? 'Account'
+        : target.startsWith('/trips/')
+          ? 'Order details'
+          : 'My trips',
     );
     await signIn();
     expect(browserHref()).toBe(target);
@@ -1264,6 +1273,219 @@ test.each([false, true])(
     );
   },
 );
+
+test('Event details remain available while the independent saved status loads and retries', async () => {
+  let finish!: (response: Response) => void;
+  send
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(Response.json(festival))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  await openEvents('/events/' + eventId);
+  expect(host.textContent).toContain('Festival');
+  expect(host.textContent).toContain('Checking saved status');
+  await act(async () => finish(new Response(null, { status: 503 })));
+  expect(host.textContent).toContain('Spring');
+  expect(host.textContent).toContain('Saved status unavailable');
+  expect(host.querySelector('main button:disabled')?.textContent).toBe(
+    'Favourite',
+  );
+  await press('Retry saved status');
+  expect(host.textContent).toContain('Save to favourites');
+  expect(
+    send.mock.calls.filter(([url]) => url === '/api/events/' + eventId),
+  ).toHaveLength(1);
+  expect(
+    send.mock.calls.filter(([url]) => url === '/api/events/favorites'),
+  ).toHaveLength(2);
+});
+
+test.each([401, 403])(
+  'saved status %i hides privileged event details',
+  async (status) => {
+    send
+      .mockResolvedValueOnce(Response.json(member))
+      .mockResolvedValueOnce(Response.json(festival))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    if (status === 401)
+      send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await openEvents('/events/' + eventId);
+    expect(host.textContent).not.toContain('Festival');
+    expect(host.textContent).not.toContain('Retry saved status');
+    expect(host.textContent).toContain(
+      status === 403 ? 'View membership' : 'Sign in',
+    );
+  },
+);
+
+test('missing event never asks for saved status', async () => {
+  send
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await openEvents('/events/' + eventId);
+  expect(host.textContent).toContain('no longer available');
+  expect(send.mock.calls.some(([url]) => url === '/api/events/favorites')).toBe(
+    false,
+  );
+});
+
+test.each([403, 404, 503])(
+  'admin read %i offers the right recovery and stays in management',
+  async (status) => {
+    const path =
+      status === 404 ? '/admin/events/' + eventId + '/edit' : '/admin/events';
+    send.mockResolvedValueOnce(new Response(null, { status }));
+    await openEvents(path, true);
+    const main = host.querySelector('main')!;
+
+    if (status === 403)
+      expect(main.textContent).toContain('administrator account');
+    if (status === 404)
+      expect(main.querySelector('a')?.getAttribute('href')).toBe(
+        '/admin/events',
+      );
+    if (status === 503) {
+      await press('Retry');
+      expect(host.querySelector('main h1')?.textContent).toBe(
+        'Manage regional events',
+      );
+      expect(main.textContent).toContain('Festival');
+    }
+  },
+);
+
+test('admin navigation puts focus on the contextual heading without losing it on load', async () => {
+  await openEvents('/account', true);
+  const activeHeading = (title: string) => {
+    const headings = [...host.querySelectorAll('main h1')];
+    expect(headings.map((heading) => heading.textContent)).toEqual([title]);
+    expect(document.activeElement).toBe(headings[0]);
+    return headings[0];
+  };
+
+  await follow('Manage regional events');
+  activeHeading('Manage regional events');
+  await follow('Create event');
+  activeHeading('Create regional event');
+  await follow('Manage regional events');
+  activeHeading('Manage regional events');
+
+  const detail = pendingResponse();
+  send.mockReturnValueOnce(detail.promise);
+  await follow('Edit');
+  const heading = activeHeading('Edit regional event');
+  expect(host.querySelector('main form')).toBeNull();
+  await act(async () => detail.resolve(Response.json(festival)));
+  expect(activeHeading('Edit regional event')).toBe(heading);
+  expect(host.querySelector('main form')).not.toBeNull();
+});
+
+test.each([
+  ['/admin/events', 'Manage regional events'],
+  ['/admin/events/' + eventId + '/edit', 'Edit regional event'],
+])(
+  'keyboard retry keeps focus through another 503 and recovery on %s',
+  async (path, title) => {
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await openEvents(path, true);
+    const main = host.querySelector('main')!;
+    let finish!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    async function activateRetry() {
+      const button = main.querySelector('button')!;
+      expect(button.textContent).toBe('Retry');
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      // jsdom does not synthesize the native click from Enter.
+      await act(async () => button.click());
+    }
+
+    await activateRetry();
+    expect(main.textContent).toContain('Loading events');
+    const target = document.activeElement!;
+    expect(main.contains(target)).toBe(true);
+    expect(target.getAttribute('aria-labelledby')).toBe(
+      main.querySelector('h1')?.id,
+    );
+    await act(async () => finish(new Response(null, { status: 503 })));
+    expect(main.textContent).toContain('Could not load');
+    expect(document.activeElement).toBe(target);
+    await activateRetry();
+    expect(main.querySelector('h1')?.textContent).toBe(title);
+    expect(main.querySelector('form, ul')).not.toBeNull();
+    expect(document.activeElement).toBe(target);
+  },
+);
+
+async function draftEvent() {
+  await openEvents('/admin/events/new', true);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  for (const key of [
+    'name',
+    'description',
+    'cityCode',
+    'startDate',
+    'endDate',
+  ] as const)
+    (form.elements.namedItem(key) as HTMLInputElement).value = festival[key];
+  act(() =>
+    form
+      .querySelector('select')!
+      .dispatchEvent(new Event('change', { bubbles: true })),
+  );
+  return form;
+}
+test.each(['lost', 'bad-body', '503'])(
+  'uncertain create (%s) retains draft and cannot send another POST',
+  async (outcome) => {
+    const form = await draftEvent();
+    if (outcome === 'lost')
+      send.mockRejectedValueOnce(new TypeError('connection lost'));
+    else
+      send.mockResolvedValueOnce(
+        outcome === '503'
+          ? new Response(null, { status: 503 })
+          : Response.json({}, { status: 201 }),
+      );
+    await act(async () => form.requestSubmit());
+    expect(form.querySelector<HTMLInputElement>('[name=name]')?.value).toBe(
+      'Festival',
+    );
+    expect(
+      form.querySelector<HTMLButtonElement>('[type=submit]')?.disabled,
+    ).toBe(true);
+    await act(async () => form.requestSubmit());
+    const link = form.querySelector<HTMLAnchorElement>(
+      'a[href="/admin/events"]',
+    )!;
+    expect(link.textContent).toBe('Check event list');
+    await act(async () => link.click());
+    expect(location.pathname).toBe('/admin/events');
+    expect(
+      send.mock.calls.filter(([, init]) => init?.method === 'POST'),
+    ).toHaveLength(1);
+  },
+);
+test('a definitive validation rejection allows a corrected creation', async () => {
+  const form = await draftEvent();
+  send.mockResolvedValueOnce(new Response(null, { status: 422 }));
+  await act(async () => form.requestSubmit());
+  expect(form.querySelector<HTMLButtonElement>('[type=submit]')?.disabled).toBe(
+    false,
+  );
+  (form.elements.namedItem('name') as HTMLInputElement).value = 'Updated';
+  await act(async () => form.requestSubmit());
+  expect(location.pathname).toBe('/admin/events');
+});
 
 const expired = {
   ...member,

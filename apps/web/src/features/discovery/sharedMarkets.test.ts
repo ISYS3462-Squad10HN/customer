@@ -58,3 +58,35 @@ test('allow only registered public PMS cities and known owners', () => {
     expect(() => readSharedMarkets(JSON.stringify(data))).toThrow();
   }
 });
+
+test('Testing exposes PP and PMS cities with their countries and regions', async () => {
+  vi.stubEnv('VITE_TESTING_MARKETS', 'true');
+  vi.resetModules();
+  try {
+    const { marketFor, countryChoices, suggestions } =
+      await import('./destinations');
+    expect(countryChoices).toEqual(
+      expect.arrayContaining(['JP', 'KR', 'VN', 'TH', 'FR', 'DE']),
+    );
+    expect(marketFor('JP-SPK')).toMatchObject({
+      city: 'Sapporo',
+      region: 'Hokkaido',
+      hasSampleStays: true,
+    });
+    expect(marketFor('VN-DLI')).toMatchObject({
+      city: 'Da Lat (Lam Dong)',
+      region: 'Lam Dong',
+    });
+    expect(marketFor('FR-PAR')).toMatchObject({ city: 'Paris', country: 'FR' });
+    expect(marketFor('DE-BER')).toMatchObject({
+      city: 'Berlin',
+      country: 'DE',
+    });
+    expect(
+      suggestions('Thailand').some((city) => city.cityCode === 'TH-HKT'),
+    ).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
