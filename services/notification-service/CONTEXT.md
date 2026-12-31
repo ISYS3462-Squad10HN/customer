@@ -1,5 +1,23 @@
 # Notification Service
 
+### Inbox session (#281)
+
+Keep `notification.gateway-session.enabled`, Inbox and delivery off until
+Vinh confirms the private header names and the gateway replaces browser
+headers and strips the bearer. The #454 bearer alone cannot authenticate here.
+Use the [Event identity fields](../event-service/CONTEXT.md#private-gateway-session-105)
+with CUSTOMER only. Replace the Event credential with `X-Notification-Gateway`
+matching the separate `GATEWAY_NOTIFICATION_SECRET`. Do not share keys.
+
+Point the Notification Redis client at the Identity revocation store with
+its own named read-only ACL user (`spring.data.redis.username`), limited to
+EXISTS on `identity:revoked:*`. Verify the ACL and endpoint with Phong before
+activation. The adapter checks session and token together, including after
+storage reads and before SSE hints. Expired or revoked sessions return 401.
+An unavailable lookup returns 503 before streaming or closes an existing
+stream. The lookup budget is two seconds. No request object is read on the
+stream worker. Disable Inbox before removing the adapter.
+
 Delivery for authorised in-app inbox entries, SSE and transactional email. See the [agreed M2 boundary](../../architecture/notification-boundary.md). Identity, Commerce and Regional Engagement retain policy and event ownership.
 
 ## Inputs
