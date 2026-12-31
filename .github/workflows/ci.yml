@@ -363,10 +363,10 @@ jobs:
           MEDIA_REF: ${{ github.ref }}
           MEDIA_REF_PROTECTED: ${{ github.ref_protected }}
           MEDIA_TESTING: ${{ inputs.testing_discovery_fixture }}
-          TESTING_LOCAL_MEDIA_SCOPE: ${{ vars.ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE }}
-          TESTING_SHARED_MEDIA_SCOPES: ${{ vars.ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS }}
-          PRODUCTION_LOCAL_MEDIA_SCOPE: ${{ vars.ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE }}
-          PRODUCTION_SHARED_MEDIA_SCOPES: ${{ vars.ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS }}
+          TESTING_LOCAL_MEDIA_SCOPE: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          TESTING_SHARED_MEDIA_SCOPES: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS || '' }}
+          PRODUCTION_LOCAL_MEDIA_SCOPE: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          PRODUCTION_SHARED_MEDIA_SCOPES: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS || '' }}
         run: node scripts/ci/web-media-inputs.mjs
       - name: Type-check and bundle
         if: needs.plan.outputs.web == 'true'

@@ -60,6 +60,18 @@ test('CI passes outputs only to the existing web bundle step; release reuses com
   const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const step = ci.split('      - name: Type-check and bundle')[1].split('      - name:')[0];
   assert.ok(ci.includes('run: node scripts/ci/web-media-inputs.mjs'));
+  const selector = ci.split('      - name: Select optional public web media inputs')[1].split('      - name:')[0];
+  const testingGuard = "inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
+  const productionGuard = "github.event_name == 'release' && inputs.testing_discovery_fixture != true";
+  for (const [name, variable, guard] of [
+    ['TESTING_LOCAL_MEDIA_SCOPE', 'ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE', testingGuard],
+    ['TESTING_SHARED_MEDIA_SCOPES', 'ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS', testingGuard],
+    ['PRODUCTION_LOCAL_MEDIA_SCOPE', 'ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE', productionGuard],
+    ['PRODUCTION_SHARED_MEDIA_SCOPES', 'ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS', productionGuard],
+  ]) {
+    const expression = '${{ ' + guard + ' && vars.' + variable + " || '' }}";
+    assert.ok(selector.includes(`${name}: ${expression}`));
+  }
   assert.match(step, /VITE_LOCAL_ROOM_MEDIA_SCOPE: \$\{\{ steps\.web_media\.outputs\.local \}\}/);
   assert.match(step, /VITE_PMS_ROOM_MEDIA_ORIGINS: \$\{\{ steps\.web_media\.outputs\.shared \}\}/);
   assert.match(step, /run: npm run build/);

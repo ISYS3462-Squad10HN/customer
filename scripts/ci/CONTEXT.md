@@ -79,8 +79,8 @@ confirms the actual public HTTPS origin, directory prefix and redirect policy:
 | Testing | `ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE` | `ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS` |
 | Production | `ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE` | `ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS` |
 
-Only the protected main Testing build selects Testing values, and only the stable
-release build selects Production values. PR bundles and other contexts are unset;
+Only the protected main Testing build receives Testing variables, and only the stable
+release build receives Production variables. Ineligible workflows receive empty values;
 missing settings never fall back to the other environment. The selector rejects
 malformed configuration and sends the selected public strings only to the web
 bundle step. Do not put secrets, private addresses, or signed URLs in these public
