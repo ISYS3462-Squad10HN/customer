@@ -1,29 +1,34 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { followPortalLink } from '../../app/navigation';
-import { Result, linkToken } from '../registration/ActivatePage';
-import {
-  SignInLink,
-  TextField,
-  focusFirstError,
-} from '../registration/RegisterPage';
+import { rememberedSignIn } from '../../app/returnDestination';
+import { authSwitchHref } from '../../app/routes';
+import { NextSignIn, Result, linkToken } from '../registration/ActivatePage';
+import { TextField, focusFirstError } from '../registration/RegisterPage';
 import { portalSession } from '../sign-in/session';
 import { createPasswordResetApi } from './passwordResetApi';
 import { createResetFlow } from './passwordResetFlow';
 import type { ResetFlow } from './passwordResetFlow';
 
-function NewLink() {
+function NewLink({ signInHref }: { signInHref: string }) {
+  const href = authSwitchHref('/forgot-password', signInHref);
   return (
     <a
       className="rs-button rs-button--primary"
-      href="/forgot-password"
-      onClick={(event) => followPortalLink(event, '/forgot-password')}
+      href={href}
+      onClick={(event) => followPortalLink(event, href)}
     >
       Get a new link
     </a>
   );
 }
 
-export function ResetPasswordView({ flow }: { flow: ResetFlow }) {
+export function ResetPasswordView({
+  flow,
+  signInHref = '/sign-in',
+}: {
+  flow: ResetFlow;
+  signInHref?: string;
+}) {
   const state = useSyncExternalStore(
     flow.subscribe,
     flow.getState,
@@ -37,10 +42,9 @@ export function ResetPasswordView({ flow }: { flow: ResetFlow }) {
   if (state.status === 'changed') {
     return (
       <Result title="Password changed">
-        <p>
-          We signed you out on every device. You can now{' '}
-          <SignInLink>sign in</SignInLink> with your new password.
-        </p>
+        <NextSignIn href={signInHref}>
+          Your new password is saved, and we signed you out on every device.
+        </NextSignIn>
       </Result>
     );
   }
@@ -48,7 +52,7 @@ export function ResetPasswordView({ flow }: { flow: ResetFlow }) {
     return (
       <Result title="Link no longer works">
         <p>This reset link has expired or was already used.</p>
-        <NewLink />
+        <NewLink signInHref={signInHref} />
       </Result>
     );
   }
@@ -59,7 +63,7 @@ export function ResetPasswordView({ flow }: { flow: ResetFlow }) {
           This reset link is incomplete. Open the full link from your email, or
           ask for a new one.
         </p>
-        <NewLink />
+        <NewLink signInHref={signInHref} />
       </Result>
     );
   }
@@ -131,7 +135,8 @@ function ResetPassword({ token }: { token: string | null }) {
   const [flow] = useState(() =>
     createResetFlow(api, token, portalSession.signOut),
   );
-  return <ResetPasswordView flow={flow} />;
+  const [signInHref] = useState(() => rememberedSignIn());
+  return <ResetPasswordView flow={flow} signInHref={signInHref} />;
 }
 
 export function ResetPasswordPage({ href }: { href: string }) {

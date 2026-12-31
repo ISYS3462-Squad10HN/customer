@@ -1,0 +1,145 @@
+#!/usr/bin/python3 -IB
+"""Health check of one running Production service. PRODUCTION-BOOTSTRAP.md describes the arguments and the answer.
+
+It passes only if the service is healthy and a test account can sign in and read its own profile. It ends that session
+and changes nothing else. It does not prove that a customer can search or book.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service": 8083, "event-service": 8084,
+         "review-service": 8085, "notification-service": 8086, "service-registry": 8761, "api-gateway": 8080,
+         "web": 8080}
+PAGE_MARKER = b"<title>RoomScanner | Customer Portal</title>"
+WATCH_SECONDS = 10
+ACCOUNT = Path(__file__).with_name("release-smoke-account.json")
+
+
+def need(value, reason):
+    if not value:
+        raise RuntimeError(reason)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect must not carry the access token to another address."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def fetch(url, method="GET", body=None, token=None):
+    """Return the status and body of any answer, also of an error page."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    headers = {"Content-Type": "application/json"} if body else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, json.dumps(body).encode() if body else None, headers, method=method)
+    try:
+        with opener.open(request, timeout=5) as reply:
+            return reply.status, reply.read(65536)
+    except urllib.error.HTTPError as error:
+        return error.code, error.read(65536)
+
+
+def container(identifier):
+    return json.loads(subprocess.run(["docker", "inspect", "--type", "container", identifier], check=True,
+                                     capture_output=True, timeout=5).stdout)[0]
+
+
+def same_run(state):
+    return state["State"]["StartedAt"], state["RestartCount"]
+
+
+def read_account():
+    file = ACCOUNT.lstat()
+    need(stat.S_ISREG(file.st_mode) and file.st_uid == os.geteuid() and not file.st_mode & 0o077,
+         "the account file is not a private file of this user")
+    account = json.loads(ACCOUNT.read_text())
+    try:
+        uuid.UUID(account["customerId"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise RuntimeError("the account file has no valid customer ID") from None
+    return account
+
+
+def customer_id(body):
+    return body.get("customerId") if isinstance(body, dict) else None
+
+
+def sign_in(component, base):
+    """Sign in with the test account, read its profile and end the session. Reasons never quote an answer."""
+    account = read_account()
+    # These three are part of every sign-in, so the new container itself has to handle it.
+    entry = {"identity-service": base, "api-gateway": base + "/api", "web": base + "/api"}.get(component)
+    entry = entry or account["url"]
+    status, body = fetch(entry + "/auth/sessions", "POST",
+                         {"email": account["email"], "password": account["password"]})
+    need(status == 200, f"sign-in answered {status}")
+    session = json.loads(body)
+    token = session.get("accessToken")
+    need(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", token), "sign-in gave no usable access token")
+    try:
+        need(customer_id(session.get("customer")) == account["customerId"], "sign-in answered for another customer")
+        status, body = fetch(entry + "/customers/me", token=token)
+        need(status == 200 and customer_id(json.loads(body)) == account["customerId"],
+             f"the profile is not the test account's, it answered {status}")
+    finally:
+        ended, _ = fetch(entry + "/auth/sessions/current", "DELETE", token=token)
+    need(ended == 204, f"sign-out answered {ended}")
+
+
+def use(component, base):
+    """Use the service without an account. This is never enough on its own."""
+    if component != "web":
+        # Covers everything that the service connects to and has a health check for, such as its database and Redis.
+        status, body = fetch(base + "/actuator/health")
+        need(status == 200 and json.loads(body).get("status") == "UP", f"health answered {status}")
+        return
+    status, body = fetch(base + "/")
+    need(status == 200 and PAGE_MARKER in body, f"the start page is not RoomScanner's, it answered {status}")
+    # Only the gateway answers an unknown path with that path and a request ID. The other services send no request ID,
+    # and the proxy answers 502 or 504 if it reaches nothing.
+    unknown = "/api/release-smoke"
+    status, body = fetch(base + unknown)
+    answer = json.loads(body)
+    need(status == 404 and isinstance(answer, dict) and answer.get("path") == unknown and answer.get("requestId"),
+         f"the proxy did not reach the gateway, it answered {status}")
+
+
+def check(component, identifier, digest):
+    first = container(identifier)
+    need(first["Config"]["Labels"].get("com.docker.compose.service") == component, "another service is running")
+    need(first["Config"]["Image"].endswith("@" + digest), "another image is running")
+    need(first["State"]["Running"] and not first["State"]["OOMKilled"], "the container is not running")
+    address = next(net["IPAddress"] for net in first["NetworkSettings"]["Networks"].values() if net["IPAddress"])
+    base = f"http://{address}:{PORTS[component]}"
+    use(component, base)
+    time.sleep(WATCH_SECONDS)
+    use(component, base)
+    sign_in(component, base)
+    need(same_run(container(identifier)) == same_run(first), "the container restarted")
+
+
+def main(arguments):
+    phase, component, identifier, digest, _commit, _version, scope = arguments
+    try:
+        check(component, identifier, digest)
+    except Exception as error:
+        print(f"{component} failed the {phase} check: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps({"phase": phase, "component": component, "container": identifier, "digest": digest,
+                      "scope": scope, "status": "passed"}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
