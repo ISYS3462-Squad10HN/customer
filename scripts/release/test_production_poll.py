@@ -146,19 +146,35 @@ class ProductionPoll(unittest.TestCase):
         observed = []
         self.assertTrue(self.tick(API("identity-service/v0.0.3"), servers,
                                   public_check=lambda: observed.append(len(servers.applied)))[1])
-        self.assertEqual([0, 1, 1, 2], observed)
+        self.assertEqual([0, 0, 1, 1, 2], observed)
         self.assertFalse((self.state / "public-smoke.halted").exists())
 
-    def test_public_precheck_failure_prevents_every_release_and_does_not_quote_secrets(self):
-        servers = Servers()
+    def test_public_precheck_failure_prevents_every_download_and_release_and_hides_secrets(self):
+        api, servers = API("identity-service/v0.0.3", "web/v0.0.3"), Servers()
         def fail():
             raise RuntimeError("private password")
-        messages, healthy = self.tick(API("identity-service/v0.0.3", "web/v0.0.3"),
-                                      servers, public_check=fail)
+        for _ in range(5):
+            messages, healthy = self.tick(api, servers, public_check=fail)
+            self.assertFalse(healthy)
+            self.assertIn("before deployment candidate download", " ".join(messages))
+            self.assertNotIn("private password", str(messages))
+        self.assertEqual([], api.downloads)
+        self.assertEqual([], servers.applied)
+        self.assertFalse((self.state / "public-smoke.halted").exists())
+
+    def test_public_precheck_after_download_still_prevents_the_apply(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        inspected = []
+        def fail_after_download():
+            inspected.append(len(api.downloads))
+            if api.downloads:
+                raise RuntimeError("portal became unavailable")
+        messages, healthy = self.tick(api, servers, public_check=fail_after_download)
         self.assertFalse(healthy)
         self.assertIn("before deployment", " ".join(messages))
-        self.assertNotIn("private password", str(messages))
+        self.assertEqual([0, 1], inspected)
         self.assertEqual([], servers.applied)
+        self.assertFalse((self.state / "public-smoke.halted").exists())
 
     def test_public_postcheck_failure_holds_all_releases_across_later_ticks(self):
         servers = Servers()
@@ -283,7 +299,7 @@ class ProductionPoll(unittest.TestCase):
                                       public_check=lambda: observed.append(True))
         self.assertFalse(healthy)
         self.assertIn("guest recovery is unverified", str(messages))
-        self.assertEqual([True], observed)
+        self.assertEqual([True, True], observed)
         self.assertTrue((self.state / "public-smoke.halted").exists())
 
     def test_interrupted_apply_cannot_forget_public_check(self):
@@ -579,13 +595,13 @@ class ProductionPoll(unittest.TestCase):
         messages, healthy = self.tick(api, servers, public_check=lambda: observed.append(True))
         self.assertFalse(healthy)
         self.assertIn("local recovery needs operator verification", str(messages))
-        self.assertEqual([True, True], observed)
+        self.assertEqual([True, True, True], observed)
         self.assertEqual(DEPLOYED, servers.service("backend-a", "commerce-service")["commit"])
         self.assertIsNone(servers.state["backend-a"]["halted"])
         self.assertTrue((self.state / "public-smoke.halted").is_file())
         self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
         self.assertFalse(self.tick(api, servers, public_check=lambda: observed.append(True))[1])
-        self.assertEqual([True, True], observed)
+        self.assertEqual([True, True, True], observed)
         self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
 
     def test_failed_apply_holds_without_retries_even_for_a_newer_release(self):

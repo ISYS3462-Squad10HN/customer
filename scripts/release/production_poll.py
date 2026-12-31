@@ -206,10 +206,14 @@ def deploy(api, servers, target, state, current, sign, public_check):
         deployed = current[role][component]["commit"]
         insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
                f"its commit does not include the one deployed on {role}")
+    artifact = candidate(api, run)
+    # Avoid repeatedly downloading a large approved candidate while the public prerequisite
+    # is unavailable. The per-replica check immediately before sending the request still applies.
+    check_public(public_check, "before deployment candidate download", component, roles[0])
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
         path = temp / "candidate.zip"
-        api.download(candidate(api, run), path)
+        api.download(artifact, path)
         with ZipFile(path) as archive:
             record = candidate_record(archive, run, (component, version))
             image = image_parts(archive, record["digest"])

@@ -47,7 +47,8 @@ def config(path):
 
 
 def fetch(opener, origin, path, headers, method="GET", body=None, token=None):
-    headers = dict(headers)
+    # Identify this reviewed client honestly. The normal gateway/Access policies still apply.
+    headers = {"User-Agent": "roomscanner-production-public-smoke/1", **headers}
     if body is not None:
         headers["Content-Type"] = "application/json"
     if token:

@@ -59,6 +59,7 @@ class PortalCheck(unittest.TestCase):
         self.assertEqual("Bearer synthetic.session", end.get_header("Authorization"))
         for request in self.requests:
             headers = {key.lower(): value for key, value in request.headers.items()}
+            self.assertEqual("roomscanner-production-public-smoke/1", headers["user-agent"])
             self.assertEqual("fake-id", headers["cf-access-client-id"])
             self.assertEqual("fake-secret", headers["cf-access-client-secret"])
 
