@@ -117,7 +117,16 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
               q.limit(),
               new Stay(null, null, null, null, null),
               cursor);
-      var batch = gateway.search(REQUESTER, mode, request);
+      Batch<Match> batch;
+      try {
+        batch = gateway.search(REQUESTER, mode, request);
+      } catch (InvalidSelection invalid) {
+        // Only the original caller cursor identifies a browser paging error.
+        // A refused cursor obtained while skipping withdrawn pages is upstream.
+        if (invalid.reason() == InvalidSelection.Reason.CURSOR && (i != 0 || q.cursor() == null))
+          throw new InvalidReply();
+        throw invalid;
+      }
       cursor = advance(seen, batch, q.limit());
       // Defensive only: skip an empty advancing page, but never publish a partial
       // ANY snapshot as if it were a full page. PMS owns snapshot order and refill.
