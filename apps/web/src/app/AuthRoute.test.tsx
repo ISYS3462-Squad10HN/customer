@@ -9,6 +9,10 @@ import { navigate } from './navigation';
 
 // Read from disk (tests run from apps/web): the runner does not serve CSS source to imports.
 const layoutCss = readFileSync('src/shared/ui/auth-layout.css', 'utf8');
+const formCss = readFileSync(
+  'src/features/registration/registration.css',
+  'utf8',
+);
 const host = document.createElement('div');
 let root: ReturnType<typeof createRoot>;
 let frames: FrameRequestCallback[] = [];
@@ -63,6 +67,7 @@ afterEach(() => {
   host.remove();
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 test('both addresses open directly with their own form on the matching side', async () => {
@@ -161,6 +166,29 @@ test('the scene settles: no decorative loop runs past five seconds', () => {
   for (const [, seconds, count] of loops) {
     expect(Number(seconds) * Number(count)).toBeLessThanOrEqual(5);
   }
+});
+
+test.each([
+  ['/sign-in', 3],
+  ['/register', 1],
+])('every link under the form on %s has a 44px target', async (path, count) => {
+  motion(true);
+  vi.stubEnv('VITE_PASSWORD_RESET', 'true');
+  const style = document.createElement('style');
+  style.textContent = formCss;
+  document.head.append(style);
+  history.replaceState(null, '', path);
+  await act(async () => root.render(<CustomerPortal />));
+  const links = [...host.querySelectorAll('main .auth a')];
+  expect(links).toHaveLength(count);
+  for (const link of links) {
+    const { display, minHeight, minWidth } = getComputedStyle(link);
+    // Inline boxes ignore a minimum size.
+    expect(display).not.toBe('inline');
+    expect(parseFloat(minHeight)).toBeGreaterThanOrEqual(44);
+    expect(parseFloat(minWidth)).toBeGreaterThanOrEqual(44);
+  }
+  style.remove();
 });
 
 test('reduced motion switches at once and keeps every form control', async () => {

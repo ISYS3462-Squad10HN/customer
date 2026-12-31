@@ -355,6 +355,19 @@ jobs:
                 and (.[1] | type == "string") and .[1] < $cutoff))
               | sort_by(.[1]) | reverse | .[:9]' > "$RUNNER_TEMP/web-releases.json"
           echo "records=$(cat "$RUNNER_TEMP/web-releases.json")" >> "$GITHUB_OUTPUT"
+      - name: Select optional public web media inputs
+        id: web_media
+        if: needs.plan.outputs.web == 'true'
+        env:
+          MEDIA_EVENT: ${{ github.event_name }}
+          MEDIA_REF: ${{ github.ref }}
+          MEDIA_REF_PROTECTED: ${{ github.ref_protected }}
+          MEDIA_TESTING: ${{ inputs.testing_discovery_fixture }}
+          TESTING_LOCAL_MEDIA_SCOPE: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          TESTING_SHARED_MEDIA_SCOPES: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS || '' }}
+          PRODUCTION_LOCAL_MEDIA_SCOPE: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          PRODUCTION_SHARED_MEDIA_SCOPES: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS || '' }}
+        run: node scripts/ci/web-media-inputs.mjs
       - name: Type-check and bundle
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
@@ -363,6 +376,8 @@ jobs:
           WEB_RELEASE_TAG: ${{ github.event.release.tag_name }}
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
+          VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
+          VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build
       - name: Build and export the web image
         if: needs.plan.outputs.web == 'true'

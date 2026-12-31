@@ -496,3 +496,73 @@ test('failed history hides private results, offers retry and stops on loss of Pr
   expect(host.textContent).not.toContain('Seoul festival');
   expect(stop).toHaveBeenCalledTimes(2);
 });
+
+test('Inbox opens the exact order and falls back for unsupported references', async () => {
+  history.replaceState(null, '', '/inbox');
+  const ids = ['01', '02', '99'].map(
+    (end) => '019af234-5100-7000-8d00-0000000000' + end,
+  );
+  ids.push('029af234-5100-7000-8d00-000000000099');
+  const inboxSource = {
+    load: async () =>
+      [...ids, '../account', undefined].map((bookingId, i) => ({
+        notificationId: String(i),
+        bookingId,
+        type: i === 1 ? 'REFUND_COMPLETED' : 'BOOKING_CONFIRMED',
+      })),
+    subscribe: () => () => {},
+  };
+  await act(async () =>
+    root.render(<CustomerPortal session={{ ...login, inboxSource }} />),
+  );
+  const links = Array.from(
+    host.querySelectorAll<HTMLAnchorElement>('article a'),
+  );
+  expect(links.map((a) => a.pathname)).toEqual([
+    ...ids.map((id) => '/trips/' + id),
+    '/trips',
+    '/trips',
+  ]);
+  expect(links[0]!.textContent).toContain(ids[0]!.slice(-8));
+  expect(links[1]!.textContent).toContain(ids[1]!.slice(-8));
+  expect(links[2]!.textContent).toContain(ids[2]);
+  expect(links[3]!.textContent).toContain(ids[3]);
+  await act(async () => links[1]!.click());
+  expect(host.textContent).toContain('Seoul Central Hotel');
+  await act(async () => navigate('/trips/' + ids[2]));
+  expect(host.textContent).toContain(
+    'This order is not available to your account',
+  );
+  expect(host.textContent).not.toContain('Seoul Central Hotel');
+});
+
+test.each([
+  '/admin/events',
+  '/admin/events/019af234-5100-7000-8d00-000000000002/edit',
+])('a final 401 returns admins to %s after sign-in', async (path) => {
+  history.replaceState(null, '', path);
+  const request = async () => new Response(null, { status: 401 });
+  await act(async () =>
+    root.render(
+      <CustomerPortal session={{ ...login, admin: true, request }} />,
+    ),
+  );
+  expect(host.querySelector('main a')?.getAttribute('href')).toBe(
+    '/sign-in?' + new URLSearchParams({ returnTo: path }),
+  );
+  expect(host.textContent).not.toContain('administrator account');
+});
+test.each(['loading', 'unavailable'] as const)(
+  'membership %s blocks private event reads',
+  async (membershipCheck) => {
+    history.replaceState(null, '', '/events/favourites');
+    const request = vi.fn();
+    await act(async () =>
+      root.render(
+        <CustomerPortal session={{ ...login, membershipCheck, request }} />,
+      ),
+    );
+    expect(request).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('No events saved yet');
+  },
+);
