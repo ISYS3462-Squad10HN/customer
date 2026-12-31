@@ -97,13 +97,16 @@ test.each([undefined, roomId])(
   },
 );
 
-test('gallery uses approved room photos, wraps and recovers from missing files', async () => {
+test('fixture gallery wraps and recovers from missing files', async () => {
+  vi.stubEnv('DISCOVERY_FIXTURES', 'true');
   const images = [
     'https://cdn.roomscanner.local/rooms/a.webp',
     'https://cdn.roomscanner.local/rooms/b.webp',
     'https://example.org/other.webp',
   ];
-  await act(() => root.render(<RoomGallery room={{ ...room, images }} />));
+  await act(() =>
+    root.render(<RoomGallery room={{ ...room, images }} cityCode="JP-TYO" />),
+  );
   const photo = () => host.querySelector('img')!;
   const buttons = host.querySelectorAll('button');
   await act(() => buttons[0]!.click());
@@ -115,6 +118,113 @@ test('gallery uses approved room photos, wraps and recovers from missing files',
       photo().dispatchEvent(new Event('error'));
     });
   expect(host.textContent).toContain('Photo unavailable');
+});
+
+const localMedia = {
+  origin: 'https://local-provider.example',
+  pathPrefix: '/api/catalogue-media/',
+};
+
+test.each(['JP-TYO', 'KR-SEL'])(
+  'local gallery uses only its configured scope for %s',
+  (cityCode) => {
+    vi.stubEnv('VITE_LOCAL_ROOM_MEDIA_SCOPE', JSON.stringify(localMedia));
+    vi.stubEnv(
+      'VITE_PMS_ROOM_MEDIA_ORIGINS',
+      JSON.stringify({
+        'SQUAD-9': {
+          origin: 'https://shared.example',
+          pathPrefix: '/catalogue/',
+        },
+      }),
+    );
+    const cover =
+      localMedia.origin +
+      localMedia.pathPrefix +
+      cityCode.slice(0, 2) +
+      '/cover.webp';
+    const second = cover.replace('cover', 'detail');
+    const shared = 'https://shared.example/catalogue/shared.webp';
+    const listing = {
+      ...room,
+      images: [cover, shared, localMedia.origin + '/rooms/photo.webp', second],
+    };
+    expect(roomPhotos(listing, cityCode)).toEqual([cover, second]);
+    expect(roomPhotos(listing, 'VN-HAN')).toEqual([shared]);
+    expect(roomPhotos(listing, 'JP-XXX')).toEqual([]);
+    expect(roomPhotos(listing)).toEqual([]);
+  },
+);
+
+test.each([
+  undefined,
+  '',
+  'broken',
+  '{}',
+  '{"origin":"https://local-provider.example"}',
+  '{"origin":"http://local-provider.example","pathPrefix":"/api/catalogue-media/"}',
+])(
+  'an absent or invalid local scope leaves real and fixture URLs off (%s)',
+  (setting) => {
+    vi.stubEnv('VITE_LOCAL_ROOM_MEDIA_SCOPE', setting);
+    expect(
+      roomPhotos(
+        {
+          ...room,
+          images: [
+            'https://local-provider.example/api/catalogue-media/JP/cover.webp',
+            'https://cdn.roomscanner.local/rooms/a.webp',
+          ],
+        },
+        'JP-TYO',
+      ),
+    ).toEqual([]);
+  },
+);
+
+test('local room list and cold detail preserve cover identity and gallery order', async () => {
+  vi.stubEnv('VITE_LOCAL_ROOM_MEDIA_SCOPE', JSON.stringify(localMedia));
+  const first = localMedia.origin + localMedia.pathPrefix + 'JP/first.webp';
+  const second = localMedia.origin + localMedia.pathPrefix + 'JP/second.webp';
+  const listing = { ...room, images: [first, second] };
+  const list = {
+    providerId,
+    category: 'HOTEL',
+    providerName: 'Local fixture hotel',
+    rooms: [listing],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(url.includes(roomId) ? listing : list),
+    ),
+  );
+  const navigate = vi.fn();
+  await act(() =>
+    root.render(
+      <ProviderRoomsPage
+        navigate={navigate}
+        href={path + '?cityCode=JP-TYO'}
+      />,
+    ),
+  );
+  const photo = () => host.querySelector<HTMLImageElement>('.room-photo img');
+  expect(photo()?.src).toBe(first);
+  await act(() => photo()!.dispatchEvent(new Event('error')));
+  expect(photo()).toBeNull();
+  expect(host.textContent).toContain('Photo unavailable');
+  const href = host
+    .querySelector<HTMLAnchorElement>('.room-rate a')!
+    .getAttribute('href')!;
+  expect(href).toBe(path + '/' + roomId + '?cityCode=JP-TYO');
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await act(() =>
+    root.render(<RoomDetailsPage navigate={navigate} href={href} />),
+  );
+  expect(photo()?.src).toBe(first);
+  await act(() => photo()!.dispatchEvent(new Event('error')));
+  expect(photo()?.src).toBe(second);
 });
 
 test('the shared room cover keeps its place when that photo fails', async () => {
@@ -209,12 +319,15 @@ test.each([
   },
 );
 
-test('the enlarged viewer shares its selected photo with the room gallery', async () => {
+test('the enlarged viewer shares its selected photo with the fixture gallery', async () => {
+  vi.stubEnv('DISCOVERY_FIXTURES', 'true');
   const images = [
     'https://cdn.roomscanner.local/rooms/a.webp',
     'https://cdn.roomscanner.local/rooms/b.webp',
   ];
-  await act(() => root.render(<RoomGallery room={{ ...room, images }} />));
+  await act(() =>
+    root.render(<RoomGallery room={{ ...room, images }} cityCode="JP-TYO" />),
+  );
   const viewer = host.querySelector('dialog')!;
   viewer.showModal = () => {
     viewer.open = true;
@@ -606,10 +719,12 @@ test.each(['JP-TYO', 'KR-SEL'])(
     );
   },
 );
-test('unapproved image paths keep the fallback', async () => {
+test('unapproved image paths keep the fallback in fixture mode', async () => {
+  vi.stubEnv('DISCOVERY_FIXTURES', 'true');
   await act(() =>
     root.render(
       <RoomGallery
+        cityCode="JP-TYO"
         room={{
           ...room,
           images: [

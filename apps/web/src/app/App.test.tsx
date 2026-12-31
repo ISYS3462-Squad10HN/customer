@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { App, PortalLayout } from './App';
+import { navigate } from './navigation';
 import { matchPortalRoute, primaryNavigation } from './routes';
 import type { PortalSession } from './routes';
 
@@ -147,6 +148,35 @@ test.each([
     }
   },
 );
+
+test('a tall page opened from the footer starts at its top', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    history.replaceState(null, '', '/account');
+    await act(() => root.render(<App session={customer} />));
+    const main = host.querySelector('main')!;
+    const scroll = vi.fn();
+    main.scrollIntoView = scroll;
+    for (const href of ['/account/profile', '/releases']) {
+      await act(() => navigate(href));
+      expect(location.pathname).toBe(href);
+      expect(document.activeElement).toBe(main);
+      expect(scroll).toHaveBeenCalledExactlyOnceWith({
+        block: 'start',
+        behavior: 'instant',
+      });
+      scroll.mockClear();
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    history.replaceState(null, '', '/');
+    vi.unstubAllGlobals();
+  }
+});
 
 test.each([
   ['header', '/search'],

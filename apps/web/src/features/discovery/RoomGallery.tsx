@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { useState } from 'react';
 import { useDialog } from '../../shared/headless/useDialog';
-import { sharedMarketOwner } from './destinations';
+import { marketFor, sharedMarketOwner } from './destinations';
 import type { Room } from './roomList';
 
 const demoPhotos = {
@@ -12,8 +12,10 @@ const demoPhotos = {
 
 type RoomMediaScope = { origin: string; pathPrefix: string };
 
-function sharedRoomMediaScope(owner: string): RoomMediaScope | undefined {
-  const raw: string | undefined = import.meta.env.VITE_PMS_ROOM_MEDIA_ORIGINS;
+function readMediaScope(
+  raw: string | undefined,
+  owner?: string,
+): RoomMediaScope | undefined {
   if (!raw) return undefined;
   try {
     const configured: unknown = JSON.parse(raw);
@@ -23,9 +25,12 @@ function sharedRoomMediaScope(owner: string): RoomMediaScope | undefined {
       Array.isArray(configured)
     )
       return undefined;
-    const scope = Object.hasOwn(configured, owner)
-      ? (configured as Record<string, unknown>)[owner]
-      : undefined;
+    const scope =
+      owner === undefined
+        ? configured
+        : Object.hasOwn(configured, owner)
+          ? (configured as Record<string, unknown>)[owner]
+          : undefined;
     if (!scope || typeof scope !== 'object' || Array.isArray(scope))
       return undefined;
     const { origin, pathPrefix } = scope as Record<string, unknown>;
@@ -56,16 +61,28 @@ function sharedRoomMediaScope(owner: string): RoomMediaScope | undefined {
 }
 
 export function roomPhotos(room: Room, cityCode?: string) {
-  if (import.meta.env.DISCOVERY_FIXTURES && !room.images?.length) {
+  const market = marketFor(cityCode ?? '');
+  if (!market) return [];
+  const local = market.country === 'JP' || market.country === 'KR';
+  const fixtureFlag: unknown = import.meta.env.DISCOVERY_FIXTURES;
+  const fixtureMode = fixtureFlag === true || fixtureFlag === 'true';
+  if (local && fixtureMode && !room.images?.length) {
     return demoPhotos[room.roomType].map(
       (file) => '/src/features/discovery/fixtures/' + file + '.webp',
     );
   }
-  const owner =
-    cityCode === undefined ? undefined : sharedMarketOwner(cityCode);
-  const scope = owner
-    ? sharedRoomMediaScope(owner)
-    : { origin: 'https://cdn.roomscanner.local', pathPrefix: '/rooms/' };
+  const owner = sharedMarketOwner(market.cityCode);
+  const localSetting: string | undefined = import.meta.env
+    .VITE_LOCAL_ROOM_MEDIA_SCOPE;
+  let scope: RoomMediaScope | undefined;
+  if (local) {
+    scope =
+      localSetting === undefined && fixtureMode
+        ? { origin: 'https://cdn.roomscanner.local', pathPrefix: '/rooms/' }
+        : readMediaScope(localSetting);
+  } else if (owner) {
+    scope = readMediaScope(import.meta.env.VITE_PMS_ROOM_MEDIA_ORIGINS, owner);
+  }
   if (!scope) return [];
   return (
     room.images?.filter((url) => {

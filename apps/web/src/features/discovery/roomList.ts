@@ -107,11 +107,18 @@ function parseRoomStay(search: URLSearchParams) {
   return parsed.kind === 'valid' ? parsed.criteria : undefined;
 }
 
+type RoomDiscountPolicy = {
+  policyId: string;
+  packageName: string;
+  discountPercentage: number;
+  eligibleMembership: 'PREMIUM';
+};
+
 export type Room = {
   roomId: string;
   roomName: string;
   images?: string[];
-  discountPolicy?: unknown;
+  discountPolicy?: RoomDiscountPolicy | null;
   branchId?: string;
   branchAddress?: string;
   roomType: (typeof roomTypes)[number];
@@ -146,7 +153,7 @@ function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function validPolicy(value: unknown) {
+function validPolicy(value: unknown): value is RoomDiscountPolicy | null {
   if (value === null) return true;
   if (!value || typeof value !== 'object') return false;
   const p = value as Record<string, unknown>;

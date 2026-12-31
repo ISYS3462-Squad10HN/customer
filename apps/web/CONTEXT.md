@@ -40,7 +40,14 @@ sending, rebuild with the flag unset before rolling back compatible handlers.
 
 ### Shared room photos (#89)
 
-The room list and detail use the existing ordered `images` array. For a
+The room list and detail use the existing ordered `images` array. Registered
+local JP/KR cities use the optional public build setting `VITE_LOCAL_ROOM_MEDIA_SCOPE`,
+one JSON object with `origin` and `pathPrefix`. For example,
+`{"origin":"https://local-provider.example","pathPrefix":"/api/catalogue-media/"}`
+is a synthetic example, not a Testing value. Unset or invalid configuration
+uses the photo fallback in a normal build. Only the explicit local demo/fixture
+mode retains its built-in images and legacy `/rooms/` fixture scope. Unknown
+markets do not inherit the local scope. For a
 registered shared market, set the optional web build argument
 `VITE_PMS_ROOM_MEDIA_ORIGINS` to a JSON object keyed by squad ID. For example,
 `{"SQUAD-9":{"origin":"https://media.squad9.example","pathPrefix":"/catalogue/"}}`

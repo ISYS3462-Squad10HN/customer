@@ -20,6 +20,17 @@ import { searchHref } from './searchCriteria';
 import './searchPages.css';
 import { MoreStays } from './MoreStays';
 
+const policyPercentage = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
+function formatPolicyPercentage(percentage: number): string {
+  const formatted = policyPercentage.format(percentage);
+  if (formatted === '0' && percentage > 0) return 'less than 0.01%';
+  if (formatted === '100' && percentage < 100) return 'less than 100%';
+  return `${formatted}%`;
+}
+
 function Availability({ room, requested }: { room: Room; requested: number }) {
   if (room.stockBasis === 'CATALOGUE') {
     return (
@@ -92,6 +103,12 @@ export function RoomDetailFeedback({
       const canContinue =
         room.stockBasis === 'STAY_AVAILABILITY' &&
         room.availableQuantity >= requested;
+      const policy =
+        canContinue &&
+        (selection.criteria.country === 'JP' ||
+          selection.criteria.country === 'KR')
+          ? room.discountPolicy
+          : null;
       return (
         <div className="room-detail">
           <RoomGallery room={room} cityCode={selection.criteria.cityCode} />
@@ -126,7 +143,23 @@ export function RoomDetailFeedback({
                 />
               )}
             <Availability room={room} requested={requested} />
-            <p>Final price and availability are confirmed at checkout.</p>
+            <p>
+              {policy ? (
+                <>
+                  <strong>
+                    Premium offer:{' '}
+                    {formatPolicyPercentage(policy.discountPercentage)} off for
+                    eligible members
+                  </strong>
+                  {policy.packageName.trim()
+                    ? ` (${policy.packageName.trim()})`
+                    : ''}
+                  . The quote confirms eligibility and the final price.
+                </>
+              ) : (
+                'Final price and availability are confirmed at checkout.'
+              )}
+            </p>
             <StayDates
               stay={selection.criteria}
               providerId={selection.providerId}

@@ -1,6 +1,7 @@
 package io.roomscanner.customer.identity.application;
 
 import io.roomscanner.customer.identity.application.PasswordResetPorts.ConfirmFailure;
+import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordChange;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordReset;
 import io.roomscanner.customer.identity.application.PasswordResetPorts.PasswordResetStores;
 import io.roomscanner.customer.identity.application.RegistrationFailure.Kind;
@@ -129,24 +130,7 @@ public final class PasswordResetService implements PasswordReset {
     String passwordHash = hasher.hash(password);
     boolean changed;
     try {
-      changed =
-          shards
-              .shard(shard.get())
-              .complete(
-                  ActivationTokens.hash(token),
-                  passwordHash,
-                  clock,
-                  change -> {
-                    // Both before the commit: if Redis is down the link is not used up, and the
-                    // customer is never told that old sessions ended while they still work. A
-                    // failure after either write keeps its effect; neither write is undone.
-                    if (!change.sessions().isEmpty()) {
-                      revoked.revoke(
-                          change.sessions(),
-                          settings.accessTtl().plus(SessionService.REVOCATION_MARGIN));
-                    }
-                    attempts.clear(change.customerId());
-                  });
+      changed = complete(shard.get(), ActivationTokens.hash(token), passwordHash);
     } catch (ConfirmFailure ex) {
       LOG.log(Level.WARNING, "Password reset failed in shard " + shard.get(), ex);
       throw ex;
@@ -154,5 +138,33 @@ public final class PasswordResetService implements PasswordReset {
     if (!changed) {
       throw new RegistrationFailure(Kind.TOKEN_GONE);
     }
+  }
+
+  /**
+   * A link always belongs to the shard that issued it. If the account is leaving that shard (#97),
+   * this waits a moment to see whether the link ends with the move.
+   */
+  private boolean complete(ShardId shard, String tokenHash, String passwordHash) {
+    try {
+      return MovingAccounts.follow(
+          shard,
+          () -> Optional.of(shard),
+          id -> shards.shard(id).complete(tokenHash, passwordHash, clock, this::beforeCommit),
+          changed -> !changed);
+    } catch (AccountMoving ex) {
+      // The link was valid each time, and nothing was changed.
+      throw new ConfirmFailure(true, ex);
+    }
+  }
+
+  private void beforeCommit(PasswordChange change) {
+    // Both before the commit: if Redis is down the link is not used up, and the customer is never
+    // told that old sessions ended while they still work. A failure after either write keeps its
+    // effect; neither write is undone.
+    if (!change.sessions().isEmpty()) {
+      revoked.revoke(
+          change.sessions(), settings.accessTtl().plus(SessionService.REVOCATION_MARGIN));
+    }
+    attempts.clear(change.customerId());
   }
 }
