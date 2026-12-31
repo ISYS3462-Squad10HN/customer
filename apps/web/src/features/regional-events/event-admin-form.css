@@ -5,6 +5,15 @@
   margin-inline: auto;
 }
 
+.event-admin-form__navigation {
+  margin-block-end: var(--rs-space-4);
+}
+
+.event-admin-form__navigation .rs-button {
+  display: inline-flex;
+  align-items: center;
+}
+
 .event-admin-form fieldset {
   display: grid;
   gap: var(--rs-space-4);
