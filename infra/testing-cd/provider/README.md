@@ -64,7 +64,7 @@ With `FIXTURE_EVENTS=true` the provider suggests the two best rated sample hotel
 
 ## Payout account setup
 
-With `FIXTURE_PAYOUTS=true`, open `/partner-fixture/payouts` on the Testing site and act as the owner of one invented hotel in Australia. The page follows [API contract PR 52](https://github.com/ISYS3462-Squad10HN/api-contract/pull/52) at `044c9896`: a provider has one payout account and one main country, even with hotels in several countries. It needs Commerce's own payout account setup. Never enter real personal or bank details.
+With `FIXTURE_PAYOUTS=true`, open `/partner-fixture/payouts` on the Testing site and act as the owner of one invented hotel in Australia. The page follows [merged API contract #52](https://github.com/ISYS3462-Squad10HN/api-contract/commit/75c5bfdb28e735b63c9fe4f31101a60fb3b096dc) at `75c5bfdb`: a provider uses its permanent public UUID, has one payout account and one legal main country, even with hotels in several countries. It needs Commerce's own payout account setup. Never enter real personal or bank details.
 
 | Action | What happens |
 | --- | --- |
