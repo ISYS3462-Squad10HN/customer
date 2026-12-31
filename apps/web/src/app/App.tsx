@@ -2,6 +2,7 @@ import { WebReleases, webLabel } from './WebReleases';
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -60,16 +61,19 @@ type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 function PortalLink({
   href,
   label,
+  className,
   children,
 }: {
   href: string;
   label?: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <a
       href={href}
       aria-label={label}
+      className={className}
       onClick={(event) => followPortalLink(event, href)}
     >
       {children}
@@ -121,6 +125,27 @@ function SignOut({ signOut }: { signOut: SignOutRequest }) {
   );
 }
 
+function AccountActionGroup({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  const heading = useId();
+  return (
+    <section className="portal-account-group" aria-labelledby={heading}>
+      <div>
+        <h2 id={heading}>{title}</h2>
+        <p>{description}</p>
+      </div>
+      <div className="portal-account-group__actions">{children}</div>
+    </section>
+  );
+}
+
 function AccountLinks({
   admin,
   signOut,
@@ -129,25 +154,45 @@ function AccountLinks({
   signOut?: SignOutRequest;
 }) {
   return (
-    <section className="portal-page">
+    <section className="portal-page portal-account">
       <h1>Account</h1>
-      <ul className="portal-account-links">
-        <li>
-          <PortalLink href="/account/profile">Profile</PortalLink>
-        </li>
-        <li>
-          <PortalLink href="/account/premium">Premium membership</PortalLink>
-        </li>
-        <li>
-          <PortalLink href="/account/reviews">My reviews</PortalLink>
-        </li>
+      <div className="portal-account__groups">
+        <AccountActionGroup
+          title="Membership"
+          description="View your plan and Premium benefits."
+        >
+          <PortalLink href="/account/premium" className="rs-button">
+            Premium membership
+          </PortalLink>
+        </AccountActionGroup>
+        <AccountActionGroup
+          title="Profile and security"
+          description="Edit your details or end this sign-in session."
+        >
+          <PortalLink href="/account/profile" className="rs-button">
+            Profile
+          </PortalLink>
+          {signOut && <SignOut signOut={signOut} />}
+        </AccountActionGroup>
+        <AccountActionGroup
+          title="Reviews"
+          description="Find reviews you have written for past stays."
+        >
+          <PortalLink href="/account/reviews" className="rs-button">
+            My reviews
+          </PortalLink>
+        </AccountActionGroup>
         {admin && (
-          <li>
-            <PortalLink href="/admin/events">Manage regional events</PortalLink>
-          </li>
+          <AccountActionGroup
+            title="Administration"
+            description="Manage the events shown in the portal."
+          >
+            <PortalLink href="/admin/events" className="rs-button">
+              Manage regional events
+            </PortalLink>
+          </AccountActionGroup>
         )}
-      </ul>
-      {signOut && <SignOut signOut={signOut} />}
+      </div>
     </section>
   );
 }
