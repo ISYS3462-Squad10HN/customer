@@ -103,6 +103,28 @@ class LedgerTests(unittest.TestCase):
             self.ledger.consume(A, PAIR, int(time.time()) - 1)
         self.new().require_settled()
 
+    def test_valid_but_different_configuration_pair_is_unsupported_before_consumption(self):
+        changed_config = deepcopy(PAIR)
+        changed_config["candidate"]["configuration_revision"] = "e" * 40
+        with self.assertRaisesRegex(store.Held, "configuration-changing rehearsal pair"):
+            self.consume(pair=changed_config)
+        self.assertIsNone(self.new().record(A))
+        self.new().require_settled()
+        # Refusal did not consume the ID for the supported same-configuration pair.
+        self.consume()
+        self.assert_hold("consumed")
+
+    def test_stored_configuration_mismatch_cannot_be_reopened_as_valid(self):
+        self.consume()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            records = json.loads(db.execute("SELECT records FROM rehearsal").fetchone()[0])
+            records[0]["pair"]["candidate"]["configuration_revision"] = "e" * 40
+            db.execute("UPDATE rehearsal SET records = ?", (json.dumps(records),))
+        with self.assertRaisesRegex(store.Held, "configuration-changing rehearsal pair"):
+            self.new().require_settled()
+        with self.assertRaisesRegex(store.Held, "configuration-changing rehearsal pair"):
+            self.new().candidate_verified(A, PAIR["candidate"])
+
     def test_reopen_each_stage_and_hold_retention_until_exact_disposition(self):
         self.consume()
         self.assert_hold("consumed")
@@ -118,6 +140,7 @@ class LedgerTests(unittest.TestCase):
                 self.new().dispose(decision, PAIR, outcome, C)
         wrong_pair = deepcopy(PAIR)
         wrong_pair["baseline"]["configuration_revision"] = "a" * 40
+        wrong_pair["candidate"]["configuration_revision"] = "a" * 40
         with self.assertRaises(store.Held):
             self.new().dispose(A, wrong_pair, "restored", C)
         self.new().dispose(A, PAIR, "restored", C)
@@ -288,6 +311,7 @@ class LedgerTests(unittest.TestCase):
 
         wrong_pair = deepcopy(PAIR)
         wrong_pair["baseline"]["configuration_revision"] = "a" * 40
+        wrong_pair["candidate"]["configuration_revision"] = "a" * 40
         for decision, pair, stage, disposition in (
             (B, PAIR, "restored", C), (A, wrong_pair, "restored", C),
             (A, PAIR, "unsuccessful", C), (A, PAIR, "restored", B),

@@ -68,6 +68,9 @@ def replacements(pair):
     baseline, candidate = pair["baseline"], pair["candidate"]
     checkpoint(baseline)
     checkpoint(candidate)
+    # This rehearsal only replaces images under one unchanged configuration.
+    need(baseline["configuration_revision"] == candidate["configuration_revision"],
+         "configuration-changing rehearsal pair is unsupported")
     changed = {unit for unit in UNITS if baseline["images"][unit] != candidate["images"][unit]}
     need(baseline["revision"] != candidate["revision"] and
          baseline["manifest_sha256"] != candidate["manifest_sha256"] and changed,
