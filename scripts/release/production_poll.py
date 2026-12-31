@@ -355,8 +355,9 @@ def alert(state, address, messages, healthy):
 
 
 def require_automatic_authorization():
-    # No file, variable or release can switch this on. Remove it in a reviewed change once ADR-004 is accepted.
-    raise Refused("automatic delivery is not authorized: ADR-004 proposed, not accepted by the team")
+    # No file, variable or release can switch this on. Remove it in a reviewed change once the signed-in checks of
+    # ADR-004 pass on Production.
+    raise Refused("automatic delivery is switched off: the signed-in checks of ADR-004 have not passed on Production")
 
 
 def main():
