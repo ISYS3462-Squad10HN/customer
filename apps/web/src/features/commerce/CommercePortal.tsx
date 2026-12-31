@@ -1,10 +1,10 @@
 import type { PortalPages, PortalPageProps } from '../../app/App';
-import { Trips as PortalTrips, useLogin } from '../../app/CustomerPortal';
+import { Trips as PortalTrips } from '../../app/CustomerPortal';
 import { PortalRoot } from '../../app/PortalRoot';
 import { TripActions } from '../trips/components/TripDetails';
 import { OrderActions } from './OrderActions';
 import { isId } from './commerceService';
-import { CheckoutPage, PaymentRecovery } from './CheckoutPage';
+import { CheckoutRoute } from './CheckoutRoute';
 import { PremiumPage } from './PremiumPage';
 import {
   PartnerHistoryPage,
@@ -47,17 +47,13 @@ function SignInFirst() {
   );
 }
 
-function Checkout({ href }: PortalPageProps) {
+function DemoCheckout(props: PortalPageProps) {
   const commerce = useCommerce();
-  const login = useLogin();
-  if (!commerce || !login) return <SignInFirst />;
-  const url = new URL(href, location.origin);
-  if (url.searchParams.get('partner') === 'hanoi')
-    return <PartnerQuotePage search={url.searchParams} />;
-  const id = url.searchParams.get('reconcile');
-  if (isId(id))
-    return <PaymentRecovery key={id} bookingId={id} service={login.bookings} />;
-  return <CheckoutPage key={href} href={href} customer={commerce.customerId} />;
+  if (!commerce) return <SignInFirst />;
+  const search = new URL(props.href, location.origin).searchParams;
+  if (search.get('partner') === 'hanoi')
+    return <PartnerQuotePage search={search} />;
+  return <CheckoutRoute {...props} demo />;
 }
 
 function Premium(props: PortalPageProps) {
@@ -65,7 +61,7 @@ function Premium(props: PortalPageProps) {
 }
 
 const commercePages: PortalPages = {
-  checkout: Checkout,
+  checkout: DemoCheckout,
   trips: Trips,
   premium: Premium,
 };
