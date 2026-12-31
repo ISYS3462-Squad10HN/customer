@@ -40,6 +40,12 @@ eureka:
       defaultZone: ${EUREKA_DEFAULT_ZONE:http://127.0.0.1:8761/eureka/}
 
 reviews:
+  eligibility:
+    kafka:
+      enabled: ${REVIEWS_ELIGIBILITY_KAFKA_ENABLED:false}
+      resend-started-at: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_STARTED_AT:}
+      resend-start-offsets: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_START_OFFSETS:}
+      resend-end-offsets: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_END_OFFSETS:}
   storage:
     single-primary:
       enabled: ${REVIEWS_STORAGE_SINGLE_PRIMARY_ENABLED:false}

@@ -13,7 +13,16 @@ Use a disposable local stack with Identity registration/sign-in already configur
 
 Provide separate random local values of at least 32 bytes for `ROOMSCANNER_REVIEWS_GATEWAY_SECRET` and `ROOMSCANNER_REVIEWS_CURSOR_KEY`, plus the existing local `ROOMSCANNER_IDENTITY_ACCESS_KEY` and `GATEWAY_REDIS_PASSWORD`. Do not put these in source or in the web build. Add [the local override](../../infra/compose.private-reviews-local.yml) last to the Compose files of the disposable signed-in stack, and rebuild web, gateway and Reviews. The override selects the standard portal, not the demo browser. For a Vite development server in an otherwise configured stack set `VITE_PRIVATE_REVIEWS=true` before startup. The equivalent private-route flags are `GATEWAY_PRIVATE_REVIEWS_ENABLED=true`, `REVIEWS_PRIVATE_HTTP_ENABLED=true` and `REVIEWS_STORAGE_SINGLE_PRIMARY_ENABLED=true`.
 
-Without a caught-up trusted Kafka consumer, existing active reviews can be listed, read, edited and archived, but create fails closed. Use only an authoritative synthetic Commerce resend for a disposable create run and follow [the eligibility topic and catch-up rules](FOUNDATION.md). A manual database row or a fixture can verify application code, not real eligibility delivery.
+Without a caught-up trusted Kafka consumer, existing active reviews can be listed, read, edited and archived, but create fails closed. Only for an authorized disposable create run, apply the Commerce V20 migration in the existing `commerce` profile, enable the local `COMMERCE_REVIEW_EVIDENCE_ENABLED=true` producer and keep the consumer off. Follow [the eligibility topic and catch-up rules](FOUNDATION.md#consumer-startup-and-recovery-100): capture every partition's committed offset before the resend, run the authoritative synthetic Commerce resend, confirm the zero-pending query and capture the offsets again. The Compose overlay passes these process environment settings to Reviews:
+
+| Setting | Value for a disposable replay |
+| --- | --- |
+| `REVIEWS_ELIGIBILITY_KAFKA_ENABLED` | `true` only after recording the other three settings; defaults to `false`. |
+| `REVIEWS_ELIGIBILITY_KAFKA_RESEND_STARTED_AT` | Recorded UTC resend start instant; blank by default. |
+| `REVIEWS_ELIGIBILITY_KAFKA_RESEND_START_OFFSETS` | Complete pre-resend committed end offsets, `0:<offset>,1:<offset>,2:<offset>`; blank by default. |
+| `REVIEWS_ELIGIBILITY_KAFKA_RESEND_END_OFFSETS` | Complete post-resend committed end offsets, same format; blank by default. |
+
+Recreate only the local review-service with those settings in the same Compose stack. The separate `/actuator/health/reviewEligibility` probe must become 200 before testing create; 503 means eligibility is unavailable, not a failed ownership check. Do not invent an offset vector, reuse a stale receipt or enable either flag in Testing or Production. A manual database row or a fixture can verify application code, not real eligibility delivery.
 
 ## Acceptance and rollback
 

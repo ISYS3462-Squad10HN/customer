@@ -7,7 +7,9 @@ import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
 
 class ReviewEvidenceKafkaConfigurationTest {
   private final ApplicationContextRunner runner =
@@ -29,6 +31,44 @@ class ReviewEvidenceKafkaConfigurationTest {
         .withBean(ReviewShardRepository.class, () -> mock(ReviewShardRepository.class))
         .withPropertyValues("reviews.eligibility.kafka.enabled=true")
         .run(context -> assertNotNull(context.getStartupFailure()));
+  }
+
+  @Test
+  void localComposeEnvironmentNamesBindTheDefaultOffReplayProperties() {
+    var config =
+        new ApplicationContextRunner()
+            .withInitializer(
+                context -> {
+                  context
+                      .getEnvironment()
+                      .getPropertySources()
+                      .remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+                  new ConfigDataApplicationContextInitializer().initialize(context);
+                });
+    String prefix = "reviews.eligibility.kafka.";
+    config.run(
+        context -> {
+          var properties = context.getEnvironment();
+          assertEquals("false", properties.getProperty(prefix + "enabled"));
+          assertEquals("", properties.getProperty(prefix + "resend-started-at"));
+          assertEquals("", properties.getProperty(prefix + "resend-start-offsets"));
+          assertEquals("", properties.getProperty(prefix + "resend-end-offsets"));
+        });
+    config
+        .withPropertyValues(
+            "REVIEWS_ELIGIBILITY_KAFKA_ENABLED=true",
+            "REVIEWS_ELIGIBILITY_KAFKA_RESEND_STARTED_AT=2026-12-31T00:00:00Z",
+            "REVIEWS_ELIGIBILITY_KAFKA_RESEND_START_OFFSETS=0:3,1:4,2:5",
+            "REVIEWS_ELIGIBILITY_KAFKA_RESEND_END_OFFSETS=0:6,1:7,2:8")
+        .run(
+            context -> {
+              var properties = context.getEnvironment();
+              assertEquals("true", properties.getProperty(prefix + "enabled"));
+              assertEquals(
+                  "2026-12-31T00:00:00Z", properties.getProperty(prefix + "resend-started-at"));
+              assertEquals("0:3,1:4,2:5", properties.getProperty(prefix + "resend-start-offsets"));
+              assertEquals("0:6,1:7,2:8", properties.getProperty(prefix + "resend-end-offsets"));
+            });
   }
 
   @Test

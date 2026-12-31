@@ -25,8 +25,15 @@ services:
     command: [sh, -ec, 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD" --user gateway on ">$$GATEWAY_REDIS_PASSWORD" "~identity:revoked:*" resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"']
     environment:
       GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?set the local gateway Redis ACL password}
+  commerce-service:
+    environment:
+      COMMERCE_REVIEW_EVIDENCE_ENABLED: ${COMMERCE_REVIEW_EVIDENCE_ENABLED:-false}
   review-service:
     environment:
+      REVIEWS_ELIGIBILITY_KAFKA_ENABLED: ${REVIEWS_ELIGIBILITY_KAFKA_ENABLED:-false}
+      REVIEWS_ELIGIBILITY_KAFKA_RESEND_STARTED_AT: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_STARTED_AT:-}
+      REVIEWS_ELIGIBILITY_KAFKA_RESEND_START_OFFSETS: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_START_OFFSETS:-}
+      REVIEWS_ELIGIBILITY_KAFKA_RESEND_END_OFFSETS: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_END_OFFSETS:-}
       REVIEWS_STORAGE_SINGLE_PRIMARY_ENABLED: "true"
       REVIEWS_PRIVATE_HTTP_ENABLED: "true"
       ROOMSCANNER_REVIEWS_GATEWAY_SECRET: ${ROOMSCANNER_REVIEWS_GATEWAY_SECRET:?set a dedicated local Reviews gateway credential}
