@@ -13,9 +13,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,7 +26,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -39,6 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
       "roomscanner.gateway.auth.response-timeout=700ms",
       "roomscanner.gateway.trusted-peers=127.0.0.1,10.0.0.2"
     })
+@ExtendWith(OutputCaptureExtension.class)
 class IdentityRoutesTest {
   private static final String REFRESH_COOKIE =
       "rs_refresh=synthetic; Path=/api/auth; Secure; HttpOnly; SameSite=Strict";
@@ -356,6 +362,51 @@ class IdentityRoutesTest {
     }
   }
 
+  /** The first upload may have been saved, so the page reads the profile again instead. */
+  @Test
+  void sendsAPictureWhoseAnswerIsLostToIdentityOnlyOnce() throws Exception {
+    for (String behaviour : List.of("drop", "stall")) {
+      int before = SEEN.get();
+      assertThat(profile("GET", "me", "").statusCode()).isEqualTo(200);
+
+      var lost = profile("PUT", "me/avatar", behaviour);
+
+      assertThat(lost.statusCode()).as(behaviour).isEqualTo(504);
+      assertThat(lost.body()).contains("GATEWAY_TIMEOUT", "may still have gone through");
+      Thread.sleep(200);
+      assertThat(SEEN).as(behaviour).hasValue(before + 2);
+    }
+  }
+
+  /** Whoever has the link can open the picture for five minutes. */
+  @Test
+  void keepsThePictureLinkOutOfTheLogWhenIdentityFails(CapturedOutput log) {
+    Map<String, Integer> answers = Map.of("cut", 0, "garbled", 500, "drop", 504, "stall", 504);
+    for (String failure : answers.keySet()) {
+      String link = failure + "-synthetic-link";
+      var picture =
+          HttpRequest.newBuilder(
+                  URI.create("http://127.0.0.1:" + port + "/api/customers/avatars/" + link))
+              .timeout(Duration.ofSeconds(3))
+              .build();
+      int status;
+      try {
+        status = client.send(picture, HttpResponse.BodyHandlers.ofString()).statusCode();
+      } catch (HttpTimeoutException waiting) {
+        throw new AssertionError(failure + " left the browser waiting", waiting);
+      } catch (IOException ended) {
+        status = 0; // Part of a picture must not look like a whole one.
+      } catch (InterruptedException interrupted) {
+        throw new AssertionError(interrupted);
+      }
+
+      assertThat(status).as(failure).isEqualTo(answers.get(failure));
+      await()
+          .during(Duration.ofMillis(300))
+          .untilAsserted(() -> assertThat(log.getAll()).as(failure).doesNotContain(link));
+    }
+  }
+
   private HttpResponse<String> send(String addresses, String method, String path, String body)
       throws Exception {
     return send(addresses, method, "auth/" + path, "application/json", body);
@@ -411,6 +462,19 @@ class IdentityRoutesTest {
       String body = new String(exchange.getRequestBody().readAllBytes());
       if (asked.contains("code=drop")) return;
       if (asked.contains("code=stall")) DONE.await(5, TimeUnit.SECONDS);
+      if (asked.contains("/avatars/drop")) return;
+      if (asked.contains("/avatars/stall")) DONE.await(5, TimeUnit.SECONDS);
+      if (asked.contains("/avatars/cut")) {
+        exchange.sendResponseHeaders(200, 3_000);
+        exchange.getResponseBody().write(new byte[1_000]);
+        exchange.getResponseBody().flush();
+        return;
+      }
+      if (asked.contains("/avatars/garbled")) {
+        exchange.getResponseHeaders().set("X-Bad", "a\u0000b");
+        exchange.sendResponseHeaders(200, -1);
+        return;
+      }
       if (body.equals("drop")) return; // Closes the connection without an answer.
       if (body.equals("stall")) DONE.await(5, TimeUnit.SECONDS);
       var response = exchange.getResponseHeaders();
@@ -424,7 +488,7 @@ class IdentityRoutesTest {
       byte[] seen =
           new JsonMapper()
               .writeValueAsBytes(
-                  java.util.Map.of(
+                  Map.of(
                       "request", exchange.getRequestMethod() + " " + exchange.getRequestURI(),
                       "body", body,
                       "type",

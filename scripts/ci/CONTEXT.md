@@ -38,6 +38,8 @@ Reviews verification provisions a digest-pinned PostgreSQL 17 service on the dis
 
 [`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for each of `testing.conf` and `https.conf.template`. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
 
+[`nginx-picture.test.mjs`](nginx-picture.test.mjs) puts each of the three proxies in front of two servers that hang up. The upload of a profile picture must reach them once, and no log of the proxy may contain the link of a picture. `CI=1` runs all of it here too.
+
 ## Container base images
 
 Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the digest of its multi-platform index, as `image:tag@sha256:...`. Docker uses the digest, so a rebuild starts from the reviewed base even if the tag moves. [`base-images.test.mjs`](base-images.test.mjs) runs with the planner tests on every PR. It fails when an external base has no tag or digest, or when two Dockerfiles pin different digests for one tag. It does not read `COPY --from` or Compose files.
