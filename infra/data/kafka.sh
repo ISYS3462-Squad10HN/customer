@@ -43,6 +43,15 @@ for service in identity discovery commerce event notification review; do
     --operation Read --operation Describe --group "$prefix"
 done
 
+# Commerce tells the Reviews Service the newest state of each booking. Compaction keeps one per booking.
+# It waits a day, so a consumer that is being rebuilt still reads the newest state if an older one lands last.
+topic=roomscanner.cp.commerce.booking
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+  --config cleanup.policy=compact --config min.compaction.lag.ms=86400000
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:review --operation Read --operation Describe --topic "$topic"
+
 # The Event Service asks Commerce for a customer's Premium period. Each side writes its own prefix.
 question=roomscanner.cp.event.entitlement.request
 answer=roomscanner.cp.commerce.entitlement.reply

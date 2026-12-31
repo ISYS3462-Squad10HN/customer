@@ -33,6 +33,10 @@ for topic in rs.cp.pp.booking-create.request pms.booking.outcome; do
   grep -Fx -- "$topic" <<< "$visible" >/dev/null
 done
 
+client_config review
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --list | grep -Fx -- roomscanner.cp.commerce.booking >/dev/null
+
 client_config event
 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
   --list | grep -Fx -- roomscanner.cp.commerce.entitlement.reply >/dev/null

@@ -32,6 +32,12 @@ class PostgresReviewPersistenceTest {
   }
 
   @Test
+  void aRebuiltProjectionSettlesOnTheLatestStateWhenAnOlderOneArrivesLast() throws Exception {
+    PostgresReviewPersistenceChecks
+        .aRebuiltProjectionSettlesOnTheLatestStateWhenAnOlderOneArrivesLast();
+  }
+
+  @Test
   void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
     PostgresReviewPersistenceChecks
         .observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts();

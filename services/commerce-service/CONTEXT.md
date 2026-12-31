@@ -27,6 +27,8 @@ C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diag
 
 Runnable JAR, code for the issue, and acceptance evidence. The local port is 8083.
 
+`commerce.review-evidence.enabled=true` sends each booking's newest hotel state to Reviews. The message and its rules are in the [booking topic](../review-service/FOUNDATION.md#booking-topic).
+
 `commerce.entitlements.enabled=true` answers the Event Service's Premium questions over Kafka. Topics, messages and the order for turning it on are in [Premium from Commerce](../event-service/CONTEXT.md#premium-from-commerce-90-105).
 
 ## Check
