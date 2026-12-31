@@ -966,6 +966,51 @@ test('a partial refund is followed to the full amount, and a later failure still
   ).toBe(true);
 });
 
+test('a failed refund follows an operator-confirmed owner refund on the same stay', async () => {
+  current = {
+    ...confirmed,
+    status: 'CANCELLED',
+    cancelledBy: 'RECEPTIONIST',
+    paymentStatus: 'REFUND_FAILED',
+    refundAmountMinor: 36000,
+  };
+  await mount(page);
+  expect(text()!.replace(/\s/g, ' ')).toContain(
+    'The hotel couldn’t send your refund of USD 360.00',
+  );
+  expect(text()).toContain('The hotel cancelled this stay');
+  expect(control('Cancel stay')).toBeUndefined();
+  const failedChecks = sent('GET', '/' + id).length;
+  const recoveryStartsAt = request.mock.calls.length;
+
+  // The owner records a successful manual refund. The customer only reads that result.
+  current = { ...current, paymentStatus: 'REFUNDED' };
+  await wait(9_999);
+  expect(sent('GET', '/' + id)).toHaveLength(failedChecks);
+  await wait(1);
+  expect(sent('GET', '/' + id)).toHaveLength(failedChecks + 1);
+  expect(text()!.replace(/\s/g, ' ')).toContain(
+    'The hotel refunded USD 360.00',
+  );
+  expect(text()).not.toContain('couldn’t send your refund');
+  expect(text()).toContain('The hotel cancelled this stay');
+  expect(control('Cancel stay')).toBeUndefined();
+  expect(window.location.pathname + window.location.search).toBe(page);
+  expect(leavePortal).not.toHaveBeenCalled();
+
+  const settledChecks = sent('GET', '/' + id).length;
+  await wait(59_999);
+  expect(sent('GET', '/' + id)).toHaveLength(settledChecks);
+  await wait(1);
+  expect(sent('GET', '/' + id)).toHaveLength(settledChecks + 1);
+  expect(
+    request.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET'),
+  ).toBe(true);
+  expect(
+    request.mock.calls.slice(recoveryStartsAt).map(([url]) => url),
+  ).toEqual(['/api/demo/partner/' + id, '/api/demo/partner/' + id]);
+});
+
 test('an expired price is replaceable again only after its payment is fully refunded', async () => {
   current = { ...opened, status: 'EXPIRED', paymentStatus: 'UNVERIFIED' };
   await mount(page);
