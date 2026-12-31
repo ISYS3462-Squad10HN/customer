@@ -100,6 +100,18 @@ export function roomPhotos(room: Room, cityCode: string) {
   );
 }
 
+function coverPhoto(room: Room, photos: readonly string[]) {
+  const cover = room.images?.[0];
+  // A later approved photo stays in the gallery, but is not the room's cover.
+  return cover === undefined
+    ? photos[0]
+    : photos.find((photo) => photo === cover);
+}
+
+export function roomCover(room: Room, cityCode: string) {
+  return coverPhoto(room, roomPhotos(room, cityCode));
+}
+
 export function RoomGallery({
   room,
   cityCode,
@@ -116,11 +128,7 @@ export function RoomGallery({
     (url) => !failed.includes(url),
   );
   const active = index % Math.max(photos.length, 1);
-  const cover = room.images?.[0];
-  const src =
-    thumbnail && cover !== undefined
-      ? photos.find((url) => url === cover)
-      : photos[active];
+  const src = thumbnail ? coverPhoto(room, photos) : photos[active];
   const [direction, setDirection] = useState('next');
   function move(step: number) {
     setDirection(step < 0 ? 'previous' : 'next');

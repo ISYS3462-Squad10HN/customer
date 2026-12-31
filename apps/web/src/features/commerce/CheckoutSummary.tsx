@@ -5,7 +5,7 @@ import {
   destinationLabel,
   marketFor,
 } from '../discovery/destinations';
-import { roomPhotos } from '../discovery/RoomGallery';
+import { roomCover } from '../discovery/RoomGallery';
 import {
   roomDetailHref,
   watchRoomSelection,
@@ -64,7 +64,7 @@ export function StayOverview({
   const { criteria, roomId, providerId, branchId } = selection;
   const market = marketFor(criteria.cityCode);
   const city = market ? destinationLabel(market) : criteria.city;
-  const photo = room && roomPhotos(room, criteria.cityCode)[0];
+  const photo = room && roomCover(room, criteria.cityCode);
   // Checkout only accepts a selection with both calendar dates. UTC keeps DST out of the count.
   const start = criteria.checkInDate!;
   const end = criteria.checkOutDate!;

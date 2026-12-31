@@ -1508,6 +1508,16 @@ test.each([
     expected: checkoutCover,
   },
   {
+    name: 'fallback when only a later image is approved',
+    fixture: false,
+    scope: JSON.stringify(checkoutMedia),
+    images: [
+      'https://other-provider.example/api/catalogue-media/cover.webp',
+      checkoutCover,
+    ],
+    expected: null,
+  },
+  {
     name: 'fallback when no scope is configured',
     fixture: false,
     scope: undefined,
