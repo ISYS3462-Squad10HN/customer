@@ -45,7 +45,7 @@ Look at this again when the stable rollout and its rollback have run on the targ
 
 | Scenario | Today | Required if canaries are approved |
 |---|---|---|
-| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | The accepted digest is promoted under #300. The other gates stay. [ADR-004](ADR-004-automatic-production-delivery.md) decides instead that stable releases keep building a new image. |
+| Stable release, all gates pass | The image is published and attested. The run is verified as a candidate and applying it stays a separate approval. | Stable releases continue to build a new image from the tagged commit; the other gates stay. [ADR-004](ADR-004-automatic-production-delivery.md) reserves exact Testing-accepted digest promotion under #300 for canaries only. |
 | Pre-release | Every release job skips. No image exists and nothing is selected. | The image goes to the canary channel only. Production selection still ignores it. |
 | Failed scan (critical finding with a fix) | The build job fails, so publishing does not run. There is no artifact to verify. | The same for a canary |
 | Missing or wrong attestation | The candidate check and the guest check both refuse the image. | The same for a canary |
