@@ -48,6 +48,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -72,6 +73,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -385,8 +387,40 @@ class PostgresProfileTest {
     assertThat(settle.get(30, TimeUnit.SECONDS)).contains(new Phone("+84", commit ? "501" : "500"));
   }
 
+  /** Ten first uploads at once: the account row makes them take turns, so none fails. */
   @Test
-  void directoryV3AndShardV7KeepExistingAccountsAndLetThemMove() {
+  void uploadsAtTheSameMomentLeaveOneWholePicture() throws Exception {
+    UUID customer = register(900, "JP");
+    var pictures = stores.avatars.get(ShardId.A);
+    var start = new CountDownLatch(1);
+    List<Future<Boolean>> saves = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      byte[] image = new byte[51_200];
+      Arrays.fill(image, (byte) (200 + i));
+      saves.add(
+          pool.submit(
+              () -> {
+                start.await();
+                return pictures.save(customer, image, NOW);
+              }));
+    }
+    start.countDown();
+    for (var save : saves) {
+      assertThat(save.get(30, TimeUnit.SECONDS)).isTrue();
+    }
+
+    byte[] kept = pictures.find(customer).orElseThrow();
+    byte[] whole = new byte[51_200];
+    Arrays.fill(whole, kept[0]);
+    assertThat(kept).isEqualTo(whole);
+    assertThatThrownBy(() -> pictures.save(customer, new byte[51_201], NOW))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThat(pictures.find(customer)).hasValue(kept);
+    assertThat(pictures.save(UUID.randomUUID(), kept, NOW)).isFalse();
+  }
+
+  @Test
+  void directoryV3AndShardV7AndV8KeepExistingAccountsAndLetThemMove() {
     var directory = schema("up_dir_" + UUID.randomUUID().toString().replace("-", ""));
     var shard = schema("up_a_" + UUID.randomUUID().toString().replace("-", ""));
     apply(directory, H2Stores.DIRECTORY_MIGRATIONS.subList(0, 2));
@@ -424,7 +458,7 @@ class PostgresProfileTest {
         .hasMessageContaining("db/directory");
     assertThatThrownBy(() -> JdbcMigrations.requireShard(shard)).hasMessageContaining("db/shard");
     apply(directory, H2Stores.DIRECTORY_MIGRATIONS.subList(2, 3));
-    apply(shard, H2Stores.SHARD_MIGRATIONS.subList(6, 7));
+    apply(shard, H2Stores.SHARD_MIGRATIONS.subList(6, 8));
     JdbcMigrations.requireDirectory(directory);
     JdbcMigrations.requireShard(shard);
 

@@ -93,9 +93,9 @@ profile are unchanged.
    do not exist. Create both databases owned by the existing `identity` role
    and revoke PUBLIC connect on both. As that role apply the reviewed
    `services/identity-service/src/main/resources/db/directory/V1__account_directory.sql`,
-   then `V2__phone_change.sql` and `V3__migration_journal.sql` to `identity`, then shard V1 through V7
+   then `V2__phone_change.sql` and `V3__migration_journal.sql` to `identity`, then shard V1 through V8
    in order to **each** new shard with psql error-stop and a transaction per database. From #97 on,
-   Identity does not start without directory V3 and shard V7. Stop on a partial or
+   Identity does not start without directory V3 and shard V8. Stop on a partial or
    existing layout and reconcile migration history with the Identity owner.
    Never reinitialize existing data or run the demo account helper on Testing.
    Sign-in needs more connections than the earlier limit of 24. Install the reviewed
@@ -154,7 +154,8 @@ This only limits the damage. The version before #97 has no such check, and a
 database that does not answer at the start is not checked.
 
 The account moves of #97 need directory V3 and shard V7 on both shards. The
-version before #97 works with these files.
+avatar of #102 needs shard V8 on both shards. The versions before them work with
+these files.
 
 ## Testing payments and partner links
 
