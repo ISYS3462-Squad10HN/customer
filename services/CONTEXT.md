@@ -7,7 +7,7 @@
 
 | Module | Owner | Data stores (BE-U03) |
 |---|---|---|
-| [identity-service](identity-service/CONTEXT.md) | Accounts, profiles and sessions | Account directory and shards (PostgreSQL), session Redis, route Redis, avatar storage (MinIO) |
+| [identity-service](identity-service/CONTEXT.md) | Accounts, profiles and sessions | Account directory and shards (PostgreSQL), session Redis, route Redis. Avatars are in the shards |
 | [discovery-service](discovery-service/CONTEXT.md) | Provider search and room details | Listing-source map (PostgreSQL), search-page and Kafka reply cache (Redis) |
 | [commerce-service](commerce-service/CONTEXT.md) | Orders, Premium and payment operations | Orders, payments, memberships and outbox (PostgreSQL), Kafka reply cache (Redis) |
 | [event-service](event-service/CONTEXT.md) | Events, favourites and suggestion eligibility | Events, favourites and jobs (PostgreSQL), event-page cache (Redis) |
