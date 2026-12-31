@@ -92,6 +92,11 @@ distinguish real PP records from prior fixture traffic. Restore and verify the
 signed offline baseline before normal automated delivery resumes. Production and
 public media delivery are separate.
 
+Even a signed delivery with no new images probes the offline fixture, so it
+cannot overlap a paired window. The booking fixture rebuilds its state from the
+start of the retained request topics without a consumer group. Changing the
+group ID alone does not isolate bookings from a previous window.
+
 ## Testing sign-in
 
 The normal gateway needs the Identity routes from #395. Identity itself also needs

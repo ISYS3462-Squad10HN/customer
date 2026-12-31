@@ -133,10 +133,14 @@ class DeploymentTest(unittest.TestCase):
         stack = deploy.Stack(self.root, self.root)
         stack.compose = Mock()
         stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
-        with patch.object(deploy, "run"):
+        # An ordinary signed update must stay offline even if the host asks for a partner window.
+        (self.root / ".env").write_text("FIXTURE_PROVIDER_MODE=paired\n")
+        with patch.dict(os.environ, FIXTURE_PROVIDER_MODE="paired"), patch.object(deploy, "run"):
             stack.use_images(self.previous, [], True)
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]
+            self.assertEqual(fixture["environment"].get("FIXTURE_PROVIDER_MODE", "offline"), "offline")
+            self.assertFalse(fixture.get("env_file"))
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")

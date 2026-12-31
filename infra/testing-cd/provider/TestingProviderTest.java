@@ -1,12 +1,23 @@
 package io.roomscanner.customer.discovery.fixtures;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedConstruction;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.LifecycleProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
@@ -17,13 +28,35 @@ import org.springframework.test.util.ReflectionTestUtils;
 /** Which topics the standalone container reads, and with which login. */
 class TestingProviderTest {
   private static final String PASSWORD = "fixture-password-0001";
+  private final List<Map<?, ?>> bookingProducerConfigs = new ArrayList<>();
+  private MockedConstruction<?> bookingProducers;
   private final ApplicationContextRunner runner =
       new ApplicationContextRunner()
-          .withUserConfiguration(NoBroker.class, TestingProvider.class)
+          // The raw booking worker is a SmartLifecycle, not a Spring Kafka container.
+          .withInitializer(
+              ctx ->
+                  ctx.getBeanFactory()
+                      .registerSingleton("lifecycleProcessor", mock(LifecycleProcessor.class)))
+          .withUserConfiguration(TestingProvider.class)
           .withPropertyValues(
               "discovery.catalogue.enabled=true",
               "fixture.provider-kafka-password=" + PASSWORD,
               "spring.kafka.properties.sasl.jaas.config=discovery-login");
+
+  @BeforeEach
+  void keepBookingProducersOffline() {
+    // Booking wiring constructs its producer eagerly, even if its worker never starts.
+    bookingProducers =
+        mockConstruction(
+            KafkaProducer.class,
+            (producer, call) ->
+                bookingProducerConfigs.add((Map<?, ?>) call.arguments().getFirst()));
+  }
+
+  @AfterEach
+  void releaseBookingProducers() {
+    bookingProducers.close();
+  }
 
   @Test
   void answersSearchesAndRoomsWithItsOwnLogin() {
@@ -76,14 +109,49 @@ class TestingProviderTest {
   }
 
   @Test
-  void pairedGuardLeavesPmsBookingSwitchIndependent() {
-    var env =
-        new org.springframework.mock.env.MockEnvironment()
-            .withProperty("fixture.provider.mode", "paired")
-            .withProperty("fixture.pms-bookings", "true");
-    TestingProvider.providerModeGuard(env)
-        .postProcessBeanFactory(
-            new org.springframework.beans.factory.support.DefaultListableBeanFactory());
+  void pairedModeWiresOnlyPmsBookingsWithThePmsLogin() {
+    var paired =
+        runner.withPropertyValues(
+            "fixture.provider.mode=paired",
+            "fixture.provider-kafka-password=",
+            "fixture.pms-bookings=true");
+    paired.run(
+        context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context).doesNotHaveBean(FixtureBookingLink.class);
+          assertThat(bookingProducerConfigs).isEmpty();
+        });
+    paired
+        .withPropertyValues(
+            "discovery.catalogue.pms=true", "fixture.pms-kafka-password=" + PASSWORD)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertNoProviderFixture(context);
+              assertThat(context.getBeansOfType(FixtureBookingLink.class))
+                  .containsOnlyKeys("fixturePmsBookings");
+              var link = context.getBean("fixturePmsBookings", FixtureBookingLink.class);
+              assertThat(link.isRunning()).isFalse();
+              var partners = (Supplier<?>) ReflectionTestUtils.getField(link, "partners");
+              assertThat(partners.get())
+                  .isInstanceOfSatisfying(
+                      FixtureBookingPartner.class,
+                      pms ->
+                          assertThat(pms.requestTopics())
+                              .containsExactlyInAnyOrder(
+                                  "pms.booking.quote.request",
+                                  "pms.booking.create.request",
+                                  "pms.booking.cancel.request"));
+              assertThat(bookingProducerConfigs)
+                  .singleElement()
+                  .satisfies(
+                      config -> {
+                        assertThat(config.get("client.id")).isEqualTo("pms-fixture");
+                        assertThat(config.get("sasl.jaas.config"))
+                            .asString()
+                            .contains("\"pms-fixture\"", PASSWORD);
+                      });
+            });
   }
 
   @ParameterizedTest
