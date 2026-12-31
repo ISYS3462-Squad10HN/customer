@@ -10,8 +10,14 @@ const profile: Profile = {
   birthday: '1999-04-02',
   passportNumber: 'B1234567',
   authMethod: 'LOCAL',
+  avatarUrl: null,
 };
-const { email: _email, authMethod: _method, ...details } = profile;
+const {
+  email: _email,
+  authMethod: _method,
+  avatarUrl: _avatar,
+  ...details
+} = profile;
 const other = { dialCode: '+84', number: '987654321' };
 
 async function opened(...outcomes: (SaveOutcome | Promise<SaveOutcome>)[]) {
