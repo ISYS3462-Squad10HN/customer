@@ -6,6 +6,7 @@ import io.roomscanner.customer.identity.adapters.out.crypto.AesGcmSecretSealer;
 import io.roomscanner.customer.identity.adapters.out.jdbc.H2Stores;
 import io.roomscanner.customer.identity.application.LocalRegistrationServiceTest.MutableClock;
 import io.roomscanner.customer.identity.application.LocalSignInService.SignInRequest;
+import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
 import io.roomscanner.customer.identity.application.SignInFailure.Kind;
 import io.roomscanner.customer.identity.application.SignInPorts.CredentialStore;
@@ -22,14 +23,18 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Local sign-in (#77) on the owned H2 stores. The cache and lockout are in-memory fakes. */
 class LocalSignInServiceTest {
@@ -44,11 +49,15 @@ class LocalSignInServiceTest {
   List<String> verified;
   List<String> activationTokens;
   boolean directoryDown;
-  boolean shardDown;
+  Set<ShardId> shardsDown;
   boolean sessionStoreDown;
   boolean passwordChanged;
   List<ShardId> openedOn;
   Runnable whileVerifying;
+
+  /** Runs instead of finding the account in the shard that was asked. */
+  Runnable whileAway;
+
   LocalRegistrationService registration;
   LocalSignInService signIn;
 
@@ -61,6 +70,7 @@ class LocalSignInServiceTest {
     shardReads = Collections.synchronizedList(new ArrayList<>());
     verified = new ArrayList<>();
     openedOn = new ArrayList<>();
+    shardsDown = EnumSet.noneOf(ShardId.class);
     activationTokens = new ArrayList<>();
     var random = new SecureRandom();
     registration =
@@ -87,8 +97,12 @@ class LocalSignInServiceTest {
                 (CredentialStore)
                     id -> {
                       shardReads.add(shard);
-                      if (shardDown) {
+                      if (shardsDown.contains(shard)) {
                         throw new IllegalStateException("synthetic shard outage");
+                      }
+                      if (whileAway != null) {
+                        whileAway.run();
+                        return Optional.empty();
                       }
                       return stores.shards.get(shard).credentials(id);
                     },
@@ -174,6 +188,97 @@ class LocalSignInServiceTest {
 
     assertThat(signedIn.identity().customerId()).isEqualTo(other);
     assertThat(cache.entries).containsEntry("EMAIL:other@example.com", new Route(other, ShardId.B));
+
+    // An entry for a number that nobody has any more is dropped.
+    cache.entries.put("PHONE:+84333", new Route(victim, ShardId.A));
+    assertFailure(SignInRequest.byPhone("+84", "333", PASSWORD), Kind.REJECTED);
+    assertThat(cache.entries).doesNotContainKey("PHONE:+84333");
+  }
+
+  void move(UUID id, ShardId from, ShardId to) {
+    var stored = stores.profiles.get(from).find(id).orElseThrow();
+    var edited =
+        new StoredProfile(
+            id,
+            stored.email(),
+            stored.authMethod(),
+            stored.phone(),
+            to == ShardId.B ? "KR" : "JP",
+            stored.birthday(),
+            stored.passportNumberSealed(),
+            stored.version(),
+            stored.moving());
+    assertThat(stores.moves(clock).move(from, to, edited)).isTrue();
+  }
+
+  /** The cache still names the shard that the account has left, and that shard is down (#97). */
+  @ParameterizedTest
+  @CsvSource({"JP, A, B", "KR, B, A"})
+  void anAccountThatMovedSignsInWhileItsFormerShardIsDown(
+      String country, ShardId former, ShardId now) {
+    UUID id = registerActive("a@example.com", "111", country);
+    List<SignInRequest> requests =
+        List.of(
+            SignInRequest.byEmail("a@example.com", PASSWORD),
+            SignInRequest.byPhone("+84", "111", PASSWORD));
+    requests.forEach(signIn::signIn);
+    var stale = Map.copyOf(cache.entries);
+    assertThat(stale.values()).containsExactly(new Route(id, former), new Route(id, former));
+    move(id, former, now);
+    shardsDown.add(former);
+    openedOn.clear();
+
+    for (var request : requests) {
+      assertThat(signIn.signIn(request).identity().customerId()).isEqualTo(id);
+    }
+    assertThat(openedOn).containsExactly(now, now);
+    assertThat(cache.entries.values()).containsExactly(new Route(id, now), new Route(id, now));
+
+    // When the shard that has the account is down too, nobody is told that it does not exist.
+    shardsDown.add(now);
+    cache.entries.putAll(stale);
+    requests.forEach(request -> assertFailure(request, Kind.UNAVAILABLE));
+  }
+
+  @Test
+  void aShardThatIsDownIsNotAskedTwiceForAnAccountThatIsStillThere() {
+    registerActive("a@example.com", "111", "JP");
+    signIn.signIn(SignInRequest.byEmail("a@example.com", PASSWORD));
+    shardReads.clear();
+    shardsDown.add(ShardId.A);
+
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
+
+    assertThat(shardReads).containsExactly(ShardId.A);
+  }
+
+  /** For example a registration that has reserved the email address, but stored no account. */
+  @Test
+  void anAccountThatIsNotInItsShardLooksLikeAnUnknownOne() {
+    registerActive("a@example.com", "111", "JP");
+    whileAway = () -> {};
+
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.REJECTED);
+
+    assertThat(verified).containsExactly("decoy-hash");
+    // Asked again after the directory has named it, because an account can be on its way (#97).
+    assertThat(shardReads).containsExactly(ShardId.A, ShardId.A);
+  }
+
+  @Test
+  void anAccountThatIsSomewhereElseEveryTimeIsUnavailableAndNotUnknown() {
+    registerActive("a@example.com", "111", "JP");
+    whileAway =
+        () ->
+            stores
+                .directorySql()
+                .sql(
+                    "UPDATE account_route SET shard_id = CASE shard_id WHEN 'A' THEN 'B' ELSE 'A' END")
+                .update();
+
+    assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
+
+    assertThat(verified).isEmpty();
   }
 
   @Test
@@ -265,9 +370,9 @@ class LocalSignInServiceTest {
     assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
     directoryDown = false;
 
-    shardDown = true;
+    shardsDown.add(ShardId.A);
     assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);
-    shardDown = false;
+    shardsDown.clear();
 
     sessionStoreDown = true;
     assertFailure(SignInRequest.byEmail("a@example.com", PASSWORD), Kind.UNAVAILABLE);

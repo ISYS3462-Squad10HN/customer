@@ -1,6 +1,7 @@
 package io.roomscanner.customer.identity.application;
 
 import io.roomscanner.customer.identity.application.ProfileFailure.Kind;
+import io.roomscanner.customer.identity.application.ProfilePorts.AccountMoves;
 import io.roomscanner.customer.identity.application.ProfilePorts.OpenChange;
 import io.roomscanner.customer.identity.application.ProfilePorts.PhoneClaims;
 import io.roomscanner.customer.identity.application.ProfilePorts.Profile;
@@ -9,19 +10,16 @@ import io.roomscanner.customer.identity.application.ProfilePorts.Profiles;
 import io.roomscanner.customer.identity.application.ProfilePorts.StoredProfile;
 import io.roomscanner.customer.identity.application.RegistrationPorts.SecretSealer;
 import io.roomscanner.customer.identity.application.SessionPorts.AccountLocator;
-import io.roomscanner.customer.identity.domain.FieldIssue;
 import io.roomscanner.customer.identity.domain.ProfilePolicy;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Details;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.Edit;
 import io.roomscanner.customer.identity.domain.ProfilePolicy.ValidEdit;
-import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import io.roomscanner.customer.identity.domain.ShardId;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -33,7 +31,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Reads and edits a customer's own profile (CP-PROFILE-S01, U01; #102).
+ * Reads and edits a customer's own profile (CP-PROFILE-S01, U01, U02; #102, #97).
  *
  * <ul>
  *   <li>An edit is saved in the account's shard before the answer, and only if nobody else changed
@@ -41,7 +39,8 @@ import java.util.logging.Logger;
  *   <li>A new phone number is claimed in the directory, then saved in the shard, then the old
  *       number is dropped. Sign-in compares the number with the shard, so a claimed number signs
  *       nobody in before it is saved. A change that stops halfway is settled later from the shard.
- *   <li>A residence that belongs to the other shard is refused until accounts can move (#97).
+ *   <li>A new country of residence that belongs to the other shard moves the whole account there
+ *       before the answer ({@link AccountMoveService}). Any other edit stays in its shard.
  * </ul>
  */
 public final class CustomerProfileService implements Profiles {
@@ -49,7 +48,8 @@ public final class CustomerProfileService implements Profiles {
   // The first place on Earth to reach a new date, so no customer's real birthday is refused.
   private static final ZoneOffset LATEST_ZONE = ZoneOffset.ofHours(14);
   // Edits of one account at the same moment are rare; each round lets at least one of them through.
-  private static final int ATTEMPTS = 5;
+  // A round that meets a move waits a moment before the next one.
+  private static final int ATTEMPTS = 20;
   // While a store is down every change waits for a timeout, and the other shard waits behind it.
   // After this time, recovery starts no further change in the shard. One that has started still
   // finishes, so a pass can take longer.
@@ -58,12 +58,15 @@ public final class CustomerProfileService implements Profiles {
   private final AccountLocator directory;
   private final PhoneClaims phones;
   private final ProfileStores shards;
+  private final AccountMoves moves;
   private final SecretSealer sealer;
   private final Supplier<UUID> ids;
   private final Clock clock;
   private final Duration settleAfter;
   // The change that recovery tried last in each shard. The next pass goes on behind it.
   private final Map<ShardId, OpenChange> lastTried = new ConcurrentHashMap<>();
+
+  private record Located(ShardId shard, StoredProfile profile) {}
 
   /**
    * @param settleAfter how long a phone change may stay open before {@link #settleUnfinished}
@@ -73,6 +76,7 @@ public final class CustomerProfileService implements Profiles {
       AccountLocator directory,
       PhoneClaims phones,
       ProfileStores shards,
+      AccountMoves moves,
       SecretSealer sealer,
       Supplier<UUID> ids,
       Clock clock,
@@ -80,6 +84,7 @@ public final class CustomerProfileService implements Profiles {
     this.directory = Objects.requireNonNull(directory);
     this.phones = Objects.requireNonNull(phones);
     this.shards = Objects.requireNonNull(shards);
+    this.moves = Objects.requireNonNull(moves);
     this.sealer = Objects.requireNonNull(sealer);
     this.ids = Objects.requireNonNull(ids);
     this.clock = Objects.requireNonNull(clock);
@@ -88,24 +93,23 @@ public final class CustomerProfileService implements Profiles {
 
   @Override
   public Profile read(UUID customerId) {
-    StoredProfile stored = find(shardOf(customerId), customerId);
+    StoredProfile stored = find(customerId).profile();
     return profile(stored, details(stored));
   }
 
   @Override
   public Profile edit(UUID customerId, Edit edit) {
     ValidEdit valid = ProfilePolicy.check(edit, LocalDate.ofInstant(clock.instant(), LATEST_ZONE));
-    ShardId shard = shardOf(customerId);
     UUID openChange = null;
     try {
       for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-        StoredProfile stored = find(shard, customerId);
+        Located account = find(customerId);
+        StoredProfile stored = account.profile();
         Details current = details(stored);
         Details next = valid.applyTo(current);
         if (next.equals(current)) {
           return profile(stored, current);
         }
-        requireSameShard(shard, current, next);
         String phoneKey = next.phone().key();
         if (!phoneKey.equals(current.phone().key())) {
           UUID changeId = ids.get();
@@ -114,7 +118,7 @@ public final class CustomerProfileService implements Profiles {
           }
           openChange = changeId;
         }
-        if (guarded(() -> shards.shard(shard).update(edited(stored, current, next)))) {
+        if (save(account, edited(stored, current, next))) {
           if (openChange != null) {
             UUID saved = openChange;
             openChange = null;
@@ -127,7 +131,7 @@ public final class CustomerProfileService implements Profiles {
     } finally {
       if (openChange != null) {
         UUID unsaved = openChange;
-        quietly(() -> settle(shard, customerId, unsaved));
+        quietly(() -> settle(shardOf(customerId), customerId, unsaved));
       }
     }
   }
@@ -212,13 +216,25 @@ public final class CustomerProfileService implements Profiles {
         : Outcome.REPLACED;
   }
 
-  private static void requireSameShard(ShardId shard, Details current, Details next) {
-    String country = next.countryOfResidence();
-    if (!country.equals(current.countryOfResidence()) && ShardId.forResidence(country) != shard) {
-      throw new RegistrationPolicy.Invalid(
-          List.of(
-              new FieldIssue(
-                  "countryOfResidence", "Your account cannot move to this country yet")));
+  /**
+   * Returns false when the account has changed or is moving, so the edit has to be applied again.
+   */
+  private boolean save(Located account, StoredProfile edited) {
+    ShardId shard = account.shard();
+    String country = edited.countryOfResidence();
+    ShardId home = ShardId.forResidence(country);
+    // Only a new country moves an account.
+    boolean stays = home == shard || country.equals(account.profile().countryOfResidence());
+    try {
+      return stays ? shards.shard(shard).update(edited) : moves.move(shard, home, edited);
+    } catch (AccountMoving ex) {
+      return guarded(
+          () -> {
+            MovingAccounts.pause();
+            return false;
+          });
+    } catch (RuntimeException ex) {
+      throw new ProfileFailure(Kind.UNAVAILABLE, ex);
     }
   }
 
@@ -236,7 +252,8 @@ public final class CustomerProfileService implements Profiles {
         next.countryOfResidence(),
         next.birthday(),
         sealed,
-        stored.version());
+        stored.version(),
+        stored.moving());
   }
 
   private Details details(StoredProfile stored) {
@@ -257,8 +274,20 @@ public final class CustomerProfileService implements Profiles {
         .orElseThrow(CustomerProfileService::unauthenticated);
   }
 
-  private StoredProfile find(ShardId shard, UUID customerId) {
-    return guarded(() -> shards.shard(shard).find(customerId))
+  /** The account in the shard that has it now, also when it moves between the two reads. */
+  private Located find(UUID customerId) {
+    ShardId first = shardOf(customerId);
+    return guarded(
+            () ->
+                MovingAccounts.follow(
+                    first,
+                    () -> directory.shardOf(customerId),
+                    shard ->
+                        shards
+                            .shard(shard)
+                            .find(customerId)
+                            .map(profile -> new Located(shard, profile)),
+                    account -> account.isEmpty() || account.get().profile().moving()))
         .orElseThrow(CustomerProfileService::unauthenticated);
   }
 
