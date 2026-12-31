@@ -25,7 +25,12 @@ public class OwnerDecisionService {
   public record PaymentAction(String id, long amountMinor, String currency) {}
 
   /** The owner's IDs are opaque text. The action is null when no money moves. */
-  public record Decision(long revision, String status, String bookingId, PaymentAction action) {}
+  public record Decision(
+      long revision,
+      String status,
+      String bookingId,
+      PaymentAction action,
+      BookingOutcomeService.ReviewStart reviewStart) {}
 
   private record PaidBooking(UUID id, long amountMinor, String currency) {}
 
@@ -53,6 +58,7 @@ public class OwnerDecisionService {
         decision.status(),
         localId(decision.bookingId()),
         action == null ? null : localId(action.id()),
+        decision.reviewStart(),
         eventId);
   }
 
