@@ -100,9 +100,10 @@ public class FixtureOwnerService {
     var row =
         db.queryForMap(
             """
-        select revision, jsonb_build_object('status',status,'revision',revision,'reservation',reservation_id,
-        'actionId',case when status='PENDING_APPROVAL' then null else gen_random_uuid() end)::text as payload
-        from commerce_demo_owner where booking_id=?""",
+        select o.revision, jsonb_build_object('status',o.status,'revision',o.revision,'reservation',o.reservation_id,
+        'reviewEligibleFrom',b.check_in,
+        'actionId',case when o.status='PENDING_APPROVAL' then null else gen_random_uuid() end)::text as payload
+        from commerce_demo_owner o join commerce_booking b on b.id=o.booking_id where o.booking_id=?""",
             id);
     outbox.enqueue(
         "FIXTURE_OUTCOME", id, id + ":" + row.get("revision"), (String) row.get("payload"));

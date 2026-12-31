@@ -21,6 +21,7 @@ spring:
         - classpath:db/commerce/V16__refund_follow_up.sql
         - classpath:db/commerce/V17__database_identity.sql
         - classpath:db/commerce/V18__escrow.sql
+        - classpath:db/commerce/V20__review_evidence.sql
   kafka:
     producer:
       acks: all

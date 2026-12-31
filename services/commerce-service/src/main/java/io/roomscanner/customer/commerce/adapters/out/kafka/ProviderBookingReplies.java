@@ -2,10 +2,13 @@ package io.roomscanner.customer.commerce.adapters.out.kafka;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import io.roomscanner.customer.commerce.application.BookingOutcomeService.ReviewStart;
 import io.roomscanner.customer.commerce.application.OwnerDecisionService;
 import io.roomscanner.customer.commerce.application.OwnerDecisionService.Decision;
 import io.roomscanner.customer.commerce.application.OwnerDecisionService.PaymentAction;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -115,7 +118,8 @@ class ProviderBookingReplies {
         reply.revision(),
         reply.bookingStatus(),
         reply.bookingId(),
-        reply.paymentDecision());
+        reply.paymentDecision(),
+        reviewStart(command.orderId(), body));
     ProviderBookingDispatcher.complete(jdbc, command.id());
   }
 
@@ -269,14 +273,40 @@ class ProviderBookingReplies {
             outcome.revision(),
             outcome.bookingStatus(),
             outcome.bookingId(),
-            action(outcome.bookingStatus(), outcome.paymentDecision())),
+            action(outcome.bookingStatus(), outcome.paymentDecision()),
+            reviewStart(orderId(outcome.orderId()), body)),
         event);
   }
 
   private void apply(
       UUID orderId, Long revision, String status, String bookingId, PaymentDecision payment) {
+    apply(orderId, revision, status, bookingId, payment, null);
+  }
+
+  private void apply(
+      UUID orderId,
+      Long revision,
+      String status,
+      String bookingId,
+      PaymentDecision payment,
+      ReviewStart reviewStart) {
     if (revision == null || revision < 1 || status == null) throw unusable();
-    decisions.apply(orderId, new Decision(revision, status, bookingId, action(status, payment)));
+    decisions.apply(
+        orderId, new Decision(revision, status, bookingId, action(status, payment), reviewStart));
+  }
+
+  /** A bad review date must not hold up the booking or its money, so it only blocks reviews. */
+  private static ReviewStart reviewStart(UUID orderId, JsonNode body) {
+    var date = body.path("reviewEligibleFrom");
+    if (date.isMissingNode() || date.isNull()) return new ReviewStart(null);
+    // The agreed form has 10 characters. A longer year parses too, but PostgreSQL cannot store it.
+    boolean agreedForm = date.isString() && date.asString().length() == 10;
+    try {
+      return new ReviewStart(LocalDate.parse(agreedForm ? date.asString() : ""));
+    } catch (DateTimeParseException unreadable) {
+      LOG.warn("The hotel sent an unreadable first review date, order {}", orderId);
+      return new ReviewStart(null);
+    }
   }
 
   private static PaymentAction action(String status, PaymentDecision payment) {
