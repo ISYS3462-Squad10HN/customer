@@ -4,65 +4,55 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+  choose,
+  createStack,
+  recovered,
+  runScenarios,
+  sleep,
+} from './identity-failover-stack.mjs';
 
-const gateway = 'http://127.0.0.1:18095/api';
 const password = 'Synthetic1!';
 const instances = ['identity-1', 'identity-2'];
-const env = {
-  ...process.env,
+const values = {
   REGISTRY_PASSWORD: randomBytes(16).toString('hex'),
   IDENTITY_PASSWORD: randomBytes(16).toString('hex'),
   SEALING_KEY: randomBytes(32).toString('base64'),
   ACCESS_KEY: randomBytes(32).toString('base64'),
 };
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function run(command, ...args) {
-  const options = {
-    env,
-    encoding: 'utf8',
-    maxBuffer: 2 ** 28,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  };
-  return execFileSync(command, args, options).trim();
-}
-const file = fileURLToPath(new URL('identity-failover.yml', import.meta.url));
-const compose = (...args) => run('docker', 'compose', '-f', file, ...args);
-const container = (service) => `roomscanner-identity-failover-${service}-1`;
-const docker = (action, service) => run('docker', action, container(service));
+const root = fileURLToPath(new URL('..', import.meta.url));
+const stack = createStack({
+  file: fileURLToPath(new URL('identity-failover.yml', import.meta.url)),
+  values,
+});
+const { docker, container, change } = stack;
+let gateway;
 const sql = (store, query) =>
-  run(
-    'docker',
-    'exec',
-    container(store),
-    'psql',
-    '-U',
-    'identity',
-    '-Atc',
-    query,
-  );
+  docker('exec', container(store), 'psql', '-U', 'identity', '-Atc', query);
 const redis = (...args) =>
-  run(
-    'docker',
+  docker(
     'exec',
     '-e',
-    `REDISCLI_AUTH=${env.IDENTITY_PASSWORD}`,
+    `REDISCLI_AUTH=${values.IDENTITY_PASSWORD}`,
     container('redis'),
     'redis-cli',
     ...args,
   );
 const address = (service) =>
-  run(
-    'docker',
+  docker(
     'inspect',
     '-f',
     '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',
     container(service),
   );
 
-async function call(method, path, body, headers = {}) {
+/** The random host port of a service. A restart gives it another one. */
+const hostPort = (service, port) =>
+  `http://${docker('port', container(service), `${port}/tcp`)}`;
+
+async function call(method, path, body, headers = {}, server = gateway) {
   const start = performance.now();
-  const response = await fetch(gateway + path, {
+  const response = await fetch(server + path, {
     method,
     headers: { 'content-type': 'application/json', ...headers },
     body: body && JSON.stringify(body),
@@ -91,8 +81,8 @@ async function call(method, path, body, headers = {}) {
     cookie: response.headers.get('set-cookie'),
   };
 }
-const signIn = (login, secret = password) =>
-  call('POST', '/auth/sessions', { ...login, password: secret });
+const signIn = (login, secret = password, server = gateway) =>
+  call('POST', '/auth/sessions', { ...login, password: secret }, {}, server);
 const many = (count, work) =>
   Promise.all(Array.from({ length: count }, (_, i) => work(i)));
 
@@ -135,8 +125,8 @@ function reads() {
     /client=(\S+) .*execute .*(?:SELECT customer_id, email, dial_code|SELECT r\.customer_id, r\.shard_id FROM login)/;
   return Object.fromEntries(
     ['directory', 'shard-a', 'shard-b'].map((store) => {
-      const log = run('sh', '-c', `docker logs ${container(store)} 2>&1`);
-      const clients = log.split('\n').map((line) => pattern.exec(line)?.[1]);
+      const lines = stack.logs(store).split('\n');
+      const clients = lines.map((line) => pattern.exec(line)?.[1]);
       return [store, clients.filter(Boolean)];
     }),
   );
@@ -153,12 +143,50 @@ async function countReads(work) {
   };
 }
 
-/** Repeats until the work succeeds several times in a row, so that both instances have answered. */
-async function recovers(work, limit) {
+/**
+ * Asks each instance by itself and also the gateway, until all of them work again. The probe returns
+ * true for a good answer.
+ */
+async function recovers(probe, limit) {
+  const servers = {
+    ...Object.fromEntries(instances.map((i) => [i, hostPort(i, 8081)])),
+    gateway,
+  };
+  const times = await recovered(
+    Object.fromEntries(
+      Object.entries(servers).map(([name, url]) => [name, () => probe(url)]),
+    ),
+    limit,
+  );
+  return Object.entries(times)
+    .map(([name, ms]) => `${name} ${ms} ms`)
+    .join(', ');
+}
+const signsIn = (login) => async (server) =>
+  (await signIn(login, password, server)).status === 200;
+/** An unknown address is never in Redis, so this answer needs the directory. */
+const readsDirectory = async (server) => {
+  const email = `nobody-${randomBytes(6).toString('hex')}@example.test`;
+  return (await signIn({ email }, password, server)).status === 401;
+};
+
+/** Signs in through the gateway until this instance has answered. No sign-in may fail. */
+async function takesPart(instance, b, limit) {
+  const served = () =>
+    reads()['shard-b'].filter((client) => client === address(instance)).length;
   const start = Date.now();
-  for (let inARow = 0; inARow < 8; await sleep(100)) {
-    assert.ok(Date.now() - start < limit, `no recovery within ${limit} ms`);
-    inARow = (await work()).status === 200 ? inARow + 1 : 0;
+  const count = served();
+  while (served() === count) {
+    assert.ok(
+      Date.now() - start < limit,
+      `the gateway did not use ${instance} within ${limit} ms`,
+    );
+    assert.equal(
+      (await signIn(b.byEmail)).status,
+      200,
+      'its return must not fail a sign-in',
+    );
+    await sleep(200);
   }
   return Date.now() - start;
 }
@@ -320,23 +348,23 @@ const scenarios = {
 
   async frozenDirectory(a) {
     redis('FLUSHALL');
-    docker('pause', 'directory');
+    change('pause', 'directory');
     const answers = await many(4, () => signIn(a.byEmail));
-    docker('unpause', 'directory');
+    change('unpause', 'directory');
     all(answers, 503, 'SERVICE_UNAVAILABLE');
     console.log(
-      `  no route: 503 in ${range(answers)}; back after ${await recovers(() => signIn(a.byEmail), 60_000)} ms`,
+      `  no route: 503 in ${range(answers)}; back after ${await recovers(readsDirectory, 60_000)}`,
     );
   },
 
   async stoppedRedis(a) {
-    docker('kill', 'redis');
+    change('kill', 'redis');
     const right = await many(4, () => signIn(a.byEmail));
     const wrong = await many(4, () => signIn(a.byEmail, 'Wrong1!'));
-    docker('start', 'redis');
+    change('start', 'redis');
     all([...right, ...wrong], 503, 'SERVICE_UNAVAILABLE');
     console.log(
-      `  no lockout store: 503 in ${range([...right, ...wrong])}; back after ${await recovers(() => signIn(a.byEmail), 60_000)} ms`,
+      `  no lockout store: 503 in ${range([...right, ...wrong])}; back after ${await recovers(signsIn(a.byEmail), 60_000)}`,
     );
   },
 
@@ -347,21 +375,23 @@ const scenarios = {
     await instanceOutage(a, b, 'pause', 'unpause');
   },
 
-  async noInstance(a) {
-    for (const instance of instances) docker('kill', instance);
+  async noInstance(a, b) {
+    for (const instance of instances) change('kill', instance);
     await sleep(6000);
     const answers = await many(6, () => signIn(a.byEmail));
     all(answers, 503, 'SERVICE_UNAVAILABLE');
-    for (const instance of instances) docker('start', instance);
+    for (const instance of instances) change('start', instance);
+    const back = await recovers(signsIn(a.byEmail), 90_000);
+    for (const instance of instances) await takesPart(instance, b, 60_000);
     console.log(
-      `  no instance: 503 in ${range(answers)}; back after ${await recovers(() => signIn(a.byEmail), 90_000)} ms`,
+      `  no instance: 503 in ${range(answers)}; back after ${back}; the gateway uses both again`,
     );
   },
 };
 
 async function shardOutage(a, b, down, up) {
   await Promise.all([signIn(a.byEmail), signIn(b.byEmail)]);
-  docker(down, 'shard-a');
+  change(down, 'shard-a');
   const others = [];
   let over = false;
   const watch = (async () => {
@@ -374,7 +404,7 @@ async function shardOutage(a, b, down, up) {
   );
   over = true;
   await watch;
-  docker(up, 'shard-a');
+  change(up, 'shard-a');
   all([...slow, ...fast], 503, 'SERVICE_UNAVAILABLE');
   assert.ok(
     slow.every((answer) => answer.ms < 6000),
@@ -388,9 +418,9 @@ async function shardOutage(a, b, down, up) {
     others.length > 3 && others.every((answer) => answer.status === 200),
     'shard B must not notice',
   );
-  const back = await recovers(() => signIn(a.byEmail), 45_000);
+  const back = await recovers(signsIn(a.byEmail), 45_000);
   console.log(
-    `  shard A: 503 in ${range(slow)}, then at once in ${range(fast)}; shard B: ${others.length} of ${others.length} signed in; A back after ${back} ms`,
+    `  shard A: 503 in ${range(slow)}, then at once in ${range(fast)}; shard B: ${others.length} of ${others.length} signed in; A back after ${back}`,
   );
 }
 
@@ -414,11 +444,11 @@ async function instanceOutage(a, b, down, up) {
     'the instance must serve customers when it is lost',
   );
   const lost = Date.now() - start;
-  docker(down, 'identity-1');
+  change(down, 'identity-1');
   await sleep(18_000);
   over = true;
   await customers;
-  docker(up, 'identity-1');
+  change(up, 'identity-1');
   const failed = answers.filter((answer) => answer.status !== 200);
   const last = Math.max(0, ...failed.map((answer) => answer.sent - lost));
   assert.ok(
@@ -430,40 +460,57 @@ async function instanceOutage(a, b, down, up) {
     failed.every((answer) => answer.ms < 13_000),
     'the gateway must answer within 12 seconds',
   );
-  const count = reads()['shard-b'].filter(
-    (client) => client === address('identity-1'),
-  ).length;
-  const again = Date.now();
-  while (
-    reads()['shard-b'].filter((client) => client === address('identity-1'))
-      .length === count
-  ) {
-    assert.ok(Date.now() - again < 90_000, 'the instance never came back');
-    assert.equal(
-      (await signIn(b.byEmail)).status,
-      200,
-      'its return must not fail a sign-in',
-    );
-    await sleep(200);
-  }
+  const again = await takesPart('identity-1', b, 90_000);
   const loss = failed.length
     ? `${failed.length} of ${answers.length} sign-ins failed (${[...new Set(failed.map((answer) => answer.status))].join(' and ')}), the last one sent ${last} ms after the loss`
     : `none of ${answers.length} sign-ins failed`;
-  console.log(
-    `  ${loss}; the instance served again after ${Date.now() - again} ms`,
-  );
+  console.log(`  ${loss}; the instance served again after ${again} ms`);
 }
 
-const chosen = process.argv.slice(2);
-const unknown = chosen.filter((name) => !(name in scenarios));
-if (unknown.length)
-  throw new Error(
-    `Unknown: ${unknown}. Choose from ${Object.keys(scenarios).join(', ')}`,
+/** What exactly was tested. The images carry the revision only if they were built with the label. */
+function printVersions() {
+  const git = (...args) =>
+    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+  const changed = git('status', '--porcelain') ? ' with local changes' : '';
+  console.log(`Repository ${git('rev-parse', 'HEAD')}${changed}`);
+  console.log(
+    `Node ${process.version}, Docker ${docker('version', '--format', '{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}')}, Compose ${docker('compose', 'version', '--short')}`,
   );
-let failures = 0;
+  for (const service of [
+    'identity-1',
+    'api-gateway',
+    'service-registry',
+    'directory',
+    'redis',
+  ]) {
+    const image = docker('inspect', '-f', '{{.Image}}', container(service));
+    const format =
+      '{{.Created}} {{index .Config.Labels "org.opencontainers.image.revision"}}';
+    const [built, revision] = docker(
+      'image',
+      'inspect',
+      '-f',
+      format,
+      image,
+    ).split(' ');
+    console.log(
+      `${service}: ${image}, built ${built}, revision ${revision || 'not recorded'}`,
+    );
+  }
+}
+
+const chosen = choose(process.argv.slice(2), scenarios);
+const close = () => stack.close(process.env.KEEP_STACK === '1');
+for (const signal of ['SIGINT', 'SIGTERM'])
+  process.once(signal, () => {
+    close();
+    process.exit(130);
+  });
+let passed = false;
 try {
-  compose('down', '-v');
-  compose('up', '-d');
+  stack.start();
+  printVersions();
+  gateway = `${hostPort('api-gateway', 8080)}/api`;
   const start = Date.now();
   for (
     let serving = [];
@@ -471,28 +518,17 @@ try {
     await sleep(500)
   ) {
     assert.ok(Date.now() - start < 120_000, 'the stack did not start');
-    const answer = await signIn({ email: 'nobody@example.test' }).catch(
-      () => undefined,
-    );
-    if (answer?.status === 401) serving = reads().directory;
+    if (await readsDirectory(gateway).catch(() => false))
+      serving = reads().directory;
   }
-  const [a, b] = [await customer('JP'), await customer('KR')];
-  for (const name of chosen.length ? chosen : Object.keys(scenarios)) {
-    console.log(name);
-    try {
-      await scenarios[name](a, b);
-    } catch (error) {
-      failures += 1;
-      console.error(`  FAILED: ${error.message}`);
-      break;
-    }
-  }
+  const customers = [await customer('JP'), await customer('KR')];
+  passed = await runScenarios(chosen, scenarios, customers);
 } finally {
-  if (process.env.KEEP_STACK !== '1') compose('down', '-v');
+  close();
 }
 console.log(
-  failures
-    ? 'Failed.'
-    : 'All scenarios passed. Local stack, synthetic customers.',
+  passed
+    ? `${chosen.length} of ${chosen.length} scenarios passed. Local stack, synthetic customers.`
+    : 'Failed.',
 );
-process.exitCode = failures ? 1 : 0;
+process.exitCode = passed ? 0 : 1;

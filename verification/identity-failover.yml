@@ -1,5 +1,5 @@
-# Disposable stack for identity-failover.mjs (#95). The script supplies the random keys and passwords.
-name: roomscanner-identity-failover
+# Disposable stack for identity-failover.mjs (#95). The script supplies the random keys and passwords,
+# and its own project name for every run. Host ports are random, so that runs cannot collide.
 
 x-postgres: &postgres
   image: postgres:17-alpine
@@ -13,6 +13,8 @@ x-postgres: &postgres
     retries: 30
 
 x-java: &java
+  # Only images that were built here, never one with the same name from a public registry.
+  pull_policy: never
   mem_limit: 512m
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
@@ -31,6 +33,8 @@ x-store: &store
 
 x-identity: &identity
   <<: *java
+  # Only the script uses these ports, to ask each instance by itself.
+  ports: ['127.0.0.1::8081']
   image: roomscanner/identity-service:${ROOMSCANNER_IMAGE_TAG:-local}
   depends_on:
     service-registry: { condition: service_started }
@@ -65,20 +69,24 @@ services:
     <<: *postgres
     environment: *store
     volumes:
-      [
-        '../services/identity-service/src/main/resources/db/directory:/docker-entrypoint-initdb.d:ro',
-      ]
-  shard-a: &shard
+      - ../services/identity-service/src/main/resources/db/directory:/docker-entrypoint-initdb.d:ro
+      - directory-data:/var/lib/postgresql/data
+  shard-a:
     <<: *postgres
     environment: *store
     volumes:
-      [
-        '../services/identity-service/src/main/resources/db/shard:/docker-entrypoint-initdb.d:ro',
-      ]
-  shard-b: *shard
+      - ../services/identity-service/src/main/resources/db/shard:/docker-entrypoint-initdb.d:ro
+      - shard-a-data:/var/lib/postgresql/data
+  shard-b:
+    <<: *postgres
+    environment: *store
+    volumes:
+      - ../services/identity-service/src/main/resources/db/shard:/docker-entrypoint-initdb.d:ro
+      - shard-b-data:/var/lib/postgresql/data
   redis:
     image: redis:7.4-alpine
     mem_limit: 64m
+    tmpfs: /data
     command: [redis-server, --save, '', --requirepass, '${IDENTITY_PASSWORD:?}']
   service-registry:
     <<: *java
@@ -97,4 +105,9 @@ services:
       <<: *discovery
       # All requests of the script come from one address.
       GATEWAY_AUTH_REQUESTS_PER_MINUTE: '100000'
-    ports: ['127.0.0.1:18095:8080']
+    ports: ['127.0.0.1::8080']
+
+volumes:
+  directory-data:
+  shard-a-data:
+  shard-b-data:
