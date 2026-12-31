@@ -55,8 +55,13 @@
   text-align: center;
 }
 
+/* An inline link is only as tall as its text, so these take the 44px target of the design guide. */
 .auth__switch a,
 .auth__link {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
   color: var(--rs-color-brand);
   font-weight: 600;
 }
