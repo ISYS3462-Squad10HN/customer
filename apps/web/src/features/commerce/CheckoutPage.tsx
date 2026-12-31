@@ -141,21 +141,29 @@ export function PaymentRecovery({
       )}
       {order &&
         (order.status === 'RECONCILING_PAYMENT' &&
-        order.paymentStatus === 'PROCESSING' &&
-        isId(order.paymentId) ? (
-          <div className="purchase-actions">
-            <PaymentOptionsStatus config={paymentConfig} />
-            {publishableKey !== undefined && (
-              <button
-                type="button"
-                className="rs-button rs-button--primary"
-                aria-disabled={!online || busy}
-                onClick={confirm}
-              >
-                {publishableKey ? 'Finish bank check' : 'Confirm test payment'}
-              </button>
-            )}
-          </div>
+        order.paymentStatus === 'PROCESSING' ? (
+          isId(order.paymentId) ? (
+            <div className="purchase-actions">
+              <PaymentOptionsStatus config={paymentConfig} />
+              {publishableKey !== undefined && (
+                <button
+                  type="button"
+                  className="rs-button rs-button--primary"
+                  aria-disabled={!online || busy}
+                  onClick={confirm}
+                >
+                  {publishableKey
+                    ? 'Finish bank check'
+                    : 'Confirm test payment'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <p role="alert">
+              Payment confirmation details are unavailable. Return to Trips and
+              try again.
+            </p>
+          )
         ) : (
           <p>This order no longer needs payment confirmation.</p>
         ))}
@@ -445,9 +453,9 @@ function QuoteReview({
         }
         // An interrupted request can still claim the intent after a 404. Refresh
         // under the original handle so the server serializes the two operations.
-        const attempt = (quoteRequest.current ??= readRefreshAttempt(
-          refreshStorage,
-        ) ?? {
+        const attempt = (quoteRequest.current ??= (!quote && !retryFailed
+          ? readRefreshAttempt(refreshStorage)
+          : undefined) ?? {
           key: crypto.randomUUID(),
           refreshOf: saved ?? quote?.quoteId,
           reprice,
@@ -482,7 +490,8 @@ function QuoteReview({
           }
           throw cause;
         }
-        if (attempt.refreshOf) sessionStorage.removeItem(refreshStorage);
+        // Signed checkout replays the same replacement terms after reload.
+        if (demo) sessionStorage.removeItem(refreshStorage);
         quoteRequest.current = null;
         setQuoteUnverified(false);
         if (saved) {
@@ -531,6 +540,7 @@ function QuoteReview({
       signal.throwIfAborted();
       // Save only the opaque quote handle before sending. Never persist the payment method.
       sessionStorage.setItem(storage, quote.quoteId);
+      sessionStorage.removeItem(refreshStorage);
       setPending(true);
       setMessage('');
       try {

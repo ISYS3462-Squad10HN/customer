@@ -142,7 +142,7 @@ For #96 and #174 the ordinary portal uses the CP-only read below. The demo keeps
 | 404 with `NOT_FOUND` | The owned intent has no booking. Refresh with `refreshOf` under the same intent so a late claim can still win. |
 | 404 with `QUOTE_NOT_FOUND`, missing handler, malformed response or outage | Keep the attempt locked and offer recovery again. Unknown and foreign handles have the same answer. |
 
-Deploy the read before the browser. Keep the read available during a checkout pause or browser rollback. The signed browser saves only the opaque handle for that customer and stay in the current tab before submission. Never save the card token. Verify a lost acknowledgement, reload and a different signed-in customer before activation.
+Deploy the read before the browser. Keep the read available during a checkout pause or browser rollback. The signed browser saves only the opaque handle for that customer and stay in the current tab before submission. After a failed payment, retain the opaque refresh request key and original quote handle through reload so the customer can review and explicitly accept the replacement terms. Never save the card token. The CP browser and Commerce owners must agree the versioned recovery interface and Hùng must verify the Trips handoff before activation. Verify a lost acknowledgement, reload and a different signed-in customer before activation.
 
 ### Card operations
 

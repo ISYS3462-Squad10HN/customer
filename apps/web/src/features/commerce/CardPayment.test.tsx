@@ -202,12 +202,41 @@ test('signed decline retains the original order until the customer requests and 
   root = createRoot(host);
   await mount(checkout, true);
   expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
-  routes['/api/booking-quotes'] = () =>
-    json({ ...quote, quoteId: crypto.randomUUID(), amountMinor: 27000 });
+  const replacement = {
+    ...quote,
+    quoteId: crypto.randomUUID(),
+    amountMinor: 27000,
+  };
+  routes['/api/booking-quotes'] = () => json(replacement);
   await click('Review a new quote');
   expect(sent('booking-quotes')[1].refreshOf).toBe(quoteId);
   expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
   expect(calls('bookings')).toHaveLength(1);
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await mount(checkout, true);
+  const requests = calls('booking-quotes');
+  expect(requests).toHaveLength(3);
+  expect(sent('booking-quotes')[2].refreshOf).toBe(quoteId);
+  expect(new Headers(requests[2]!.headers).get('Idempotency-Key')).toEqual(
+    expect.any(String),
+  );
+  expect(new Headers(requests[2]!.headers).get('Idempotency-Key')).toBe(
+    new Headers(requests[1]!.headers).get('Idempotency-Key'),
+  );
+  await click('Pay');
+  expect(calls('bookings')).toHaveLength(1);
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('[type=checkbox]')!.click(),
+  );
+  routes['/api/bookings'] = () =>
+    json({ ...receipt, paymentStatus: 'CAPTURED' }, 201);
+  await click('Pay');
+  expect(sent('bookings').map((body) => body.acceptedQuoteId)).toEqual([
+    quoteId,
+    replacement.quoteId,
+  ]);
+  expect(location.pathname).toBe(order);
 });
 
 test.each([
@@ -563,6 +592,40 @@ const awaitBankCheck = () => {
       amountMinor: 25950,
     });
 };
+
+test.each([true, false])(
+  'signed recovery displays a final status only after verified detail (available=%s)',
+  async (available) => {
+    let complete!: (value: Response) => void;
+    const detail = new Promise<Response>((resolve) => {
+      complete = resolve;
+    });
+    const usual = request.getMockImplementation()!;
+    request.mockImplementation((url, init) =>
+      url === '/api/bookings/' + bookingId ? detail : usual(url, init),
+    );
+    await mount('/checkout?reconcile=' + bookingId, true);
+    expect(host.textContent).toContain('Checking your original payment');
+    const final = 'This order no longer needs payment confirmation.';
+    expect(host.textContent).not.toContain(final);
+    await act(async () =>
+      complete(
+        available
+          ? json({
+              ...stay,
+              ...receipt,
+              status: 'CONFIRMED',
+              paymentStatus: 'CAPTURED',
+              currency: 'USD',
+              amountMinor: 25950,
+            })
+          : json({}, 503),
+      ),
+    );
+    expect(host.textContent?.includes(final)).toBe(available);
+    if (!available) expect(host.querySelector('[role=alert]')).not.toBeNull();
+  },
+);
 
 test('signed Trips resumes the bank check for the owned order without a new payment', async () => {
   awaitBankCheck();
