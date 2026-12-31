@@ -29,7 +29,7 @@ tar -tf "$archive" | grep -v '/$' > "$work/files" || {
   exit 2
 }
 # Amakusa exists only in the fixture city list, so it finds that list inside a web bundle.
-if grep -aqE 'discovery/fixtures/|markets\.tsv|branches\.tsv|Amakusa' "$archive"; then
+if grep -aqE 'discovery/fixtures/|markets\.tsv|branches\.tsv|Amakusa|FR-LYS|FixturePmsHotel' "$archive"; then
   echo "Discovery fixtures are present in $target, expected none" >&2
   exit 1
 fi

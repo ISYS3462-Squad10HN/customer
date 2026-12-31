@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
@@ -29,14 +30,17 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ProviderRoomsController {
-  private static final Set<String> MARKETS = Set.of("JP-TYO", "KR-SEL");
   private static final Set<String> FIELDS = Set.of("cityCode", "checkInDate", "checkOutDate");
   private final ObjectProvider<Catalogue> source;
+  private final boolean testingMarkets;
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
 
   ProviderRoomsController(
-      ObjectProvider<Catalogue> source, ObjectProvider<SharedCatalogue.Gateway> partner) {
+      ObjectProvider<Catalogue> source,
+      ObjectProvider<SharedCatalogue.Gateway> partner,
+      @Value("${discovery.catalogue.testing-markets:false}") boolean testingMarkets) {
+    this.testingMarkets = testingMarkets;
     this.partner = partner;
     this.source = source;
   }
@@ -57,8 +61,10 @@ class ProviderRoomsController {
                           && !key.equals(roomId == null ? "roomQuantity" : "branchId"))
           || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
       var city = params.getFirst("cityCode");
-      if (city == null || (!MARKETS.contains(city) && SharedCatalogue.owner(city) == null))
-        return invalid();
+      if (city == null
+          || (!io.roomscanner.customer.discovery.application.ProviderMarkets.allows(
+                  city, testingMarkets)
+              && SharedCatalogue.owner(city) == null)) return invalid();
       var arrival = date(params.getFirst("checkInDate"));
       var departure = date(params.getFirst("checkOutDate"));
       if ((arrival == null) != (departure == null)
