@@ -3,6 +3,9 @@ package io.roomscanner.customer.gateway;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayInputStream;
@@ -27,6 +30,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -378,32 +382,54 @@ class IdentityRoutesTest {
     }
   }
 
-  /** Whoever has the link can open the picture for five minutes. */
+  /**
+   * Whoever has the link can open the picture for five minutes. Every logger writes at TRACE here,
+   * except those that application.yml holds back.
+   */
   @Test
-  void keepsThePictureLinkOutOfTheLogWhenIdentityFails(CapturedOutput log) {
-    Map<String, Integer> answers = Map.of("cut", 0, "garbled", 500, "drop", 504, "stall", 504);
-    for (String failure : answers.keySet()) {
-      String link = failure + "-synthetic-link";
-      var picture =
-          HttpRequest.newBuilder(
-                  URI.create("http://127.0.0.1:" + port + "/api/customers/avatars/" + link))
-              .timeout(Duration.ofSeconds(3))
-              .build();
-      int status;
-      try {
-        status = client.send(picture, HttpResponse.BodyHandlers.ofString()).statusCode();
-      } catch (HttpTimeoutException waiting) {
-        throw new AssertionError(failure + " left the browser waiting", waiting);
-      } catch (IOException ended) {
-        status = 0; // Part of a picture must not look like a whole one.
-      } catch (InterruptedException interrupted) {
-        throw new AssertionError(interrupted);
-      }
+  void keepsThePictureLinkOutOfTheLogAtEveryLevel(CapturedOutput log) {
+    var loggers = (LoggerContext) LoggerFactory.getILoggerFactory();
+    var root = loggers.getLogger(Logger.ROOT_LOGGER_NAME);
+    Level before = root.getLevel();
+    // The stand-in for Identity and the client of this test log their requests as well.
+    var ours = List.of(loggers.getLogger("com.sun.net.httpserver"), loggers.getLogger("jdk"));
+    ours.forEach(logger -> logger.setLevel(Level.OFF));
+    root.setLevel(Level.TRACE);
+    try {
+      Map<String, Integer> answers =
+          Map.of(
+              "shown", 200, "no/route", 404, "cut", 0, "garbled", 500, "drop", 504, "stall", 504);
+      answers.forEach(
+          (picture, status) -> {
+            String link = picture + "-synthetic-link";
+            assertThat(open(link)).as(picture).isEqualTo(status);
+            await()
+                .during(Duration.ofMillis(300))
+                .untilAsserted(() -> assertThat(log.getAll()).as(picture).doesNotContain(link));
+          });
+      // The requests did log at this level.
+      assertThat(log.getAll()).contains("TRACE", "routeId=identity-avatar-image");
+    } finally {
+      root.setLevel(before);
+      ours.forEach(logger -> logger.setLevel(null));
+    }
+  }
 
-      assertThat(status).as(failure).isEqualTo(answers.get(failure));
-      await()
-          .during(Duration.ofMillis(300))
-          .untilAsserted(() -> assertThat(log.getAll()).as(failure).doesNotContain(link));
+  /** The status, or 0 when the answer broke off: part of a picture must not look like all of it. */
+  private int open(String link) {
+    var picture =
+        HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/customers/avatars/" + link))
+            .timeout(Duration.ofSeconds(3))
+            .build();
+    try {
+      return client.send(picture, HttpResponse.BodyHandlers.ofString()).statusCode();
+    } catch (HttpTimeoutException waiting) {
+      throw new AssertionError(link + " left the browser waiting", waiting);
+    } catch (IOException ended) {
+      return 0;
+    } catch (InterruptedException interrupted) {
+      throw new AssertionError(interrupted);
     }
   }
 

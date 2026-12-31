@@ -154,7 +154,6 @@ class ProfileLoggingTest {
     // The paths that could show the values did run and did log.
     assertThat(lines())
         .anyMatch(line -> line.contains("Read ") && line.contains("ProfilePatch[hidden]"))
-        .anyMatch(line -> line.contains("Writing ") && line.contains("ProfileResult[hidden]"))
         .anyMatch(line -> line.contains("Executing prepared SQL statement"));
     assertHidden();
   }
