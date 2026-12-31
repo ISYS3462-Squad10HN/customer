@@ -65,6 +65,18 @@
             <artifactId>bcprov-jdk18on</artifactId>
             <version>1.87</version>
         </dependency>
+        <!-- WebP writer for avatars (CP-PROFILE-M01): libwebp with its native library. Apache-2.0. -->
+        <dependency>
+            <groupId>com.github.usefulness</groupId>
+            <artifactId>webp-imageio</artifactId>
+            <version>0.11.0</version>
+        </dependency>
+        <!-- The version that webp-imageio was built with. -->
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-stdlib</artifactId>
+            <version>2.4.0</version>
+        </dependency>
         <!-- JDBC adapter tests in PostgreSQL mode, as in event-service. Test scope only. -->
         <dependency>
             <groupId>com.h2database</groupId>

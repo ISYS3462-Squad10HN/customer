@@ -18,7 +18,7 @@ public final class JdbcMigrations {
       """
       SELECT outbox.token_hash, outbox.mail_claim, customer_account.migration_id
       FROM customer_account, outbox, registration_fence, refresh_session, sso_identity,
-          account_move_fence
+          account_move_fence, avatar
       WHERE 1 = 0
       """;
 

@@ -54,28 +54,31 @@ Validated local container or infrastructure changes with bounded health and netw
 
 Build and run the Compose stack. The [manual PR E2E](../scripts/ci/CONTEXT.md#pull-requests-and-releases) starts disposable Nginx HTTPS with a short-lived certificate. It checks the web page and resolves Commerce through Eureka, then stops one Commerce replica and verifies the HTTPS route still responds. It also checks the data boundaries. The [stress suite](../performance/CONTEXT.md) adds k6.
 
-### Eureka client authentication
+### Eureka client authentication (configuration transition, stage 2)
 
-Registering clients use an address without a login, and get the registry password separately
-through `EUREKA_AUTH_PASSWORD`. The dedicated Eureka transport sends the password only to a
-configured scheme, host and port under /eureka/, and follows no redirects. Do not turn on HTTP wire
-or authorization-header debug logging.
+The image-only bridge in [#501](https://github.com/ISYS3462-Squad10HN/customer/pull/501)
+accepts both registry address formats. Before installing the new settings,
+record operator acceptance of signed Testing rollout and matched rollback for
+all seven bridge images with the existing configuration in
+[#388](https://github.com/ISYS3462-Squad10HN/customer/issues/388) and
+[#229](https://github.com/ISYS3462-Squad10HN/customer/issues/229). The settings
+transition requires its own review and separate operator authorization.
 
-A new image also accepts the old address, which holds the password. It takes the password out before
-anything reads or logs the address, so automatic updates that replace only images keep working on a
-server with the old Compose files. The start fails, without repeating the address, if the address
-holds two different passwords, a password other than `EUREKA_AUTH_PASSWORD`, or a login that cannot
-be read. [#477](https://github.com/ISYS3462-Squad10HN/customer/issues/477) removes the old form.
+Use a registry address without a login and pass the existing registry password
+separately through `EUREKA_AUTH_PASSWORD`. The dedicated transport authenticates
+only to the configured registry endpoint and follows no redirects. Keep the
+#390 log protection and sanitized log handling enabled. Do not enable HTTP
+wire or authorization-header debug logging. Legacy address support stays in
+place; [#477](https://github.com/ISYS3462-Squad10HN/customer/issues/477) is deferred.
 
-An old image cannot sign in with the new address. Change a server in this order, and undo it in the
-opposite order:
-
-1. Update all images, and check registration and the routes of each service.
-2. Install the new Compose files, and check again.
-
-Until step 2, the container settings still hold the password inside the address. Rehearse the change
-and its rollback, and get the owner's approval, before the first image goes out. The authorized
-operator assesses old logs and any password change. Record only a sanitized result, under #388.
+An old image cannot authenticate with the new settings. Update and verify the
+seven bridge images before changing settings, then verify registration,
+readiness, dependent routes and outage recovery. Roll back in reverse order:
+restore and verify the prior configuration before restoring any older image.
+Record matching image digests and configuration revisions, these checks on
+both rollout and rollback, sanitized logs and operator disposition in #388 and
+#229. An image-only rollback bundle is not proof of restored configuration;
+fixture results are not signed Testing evidence.
 
 To exercise the packaged Gateway without accessing a real registry, run
 `python3 scripts/ci/verify-registry-auth.py infra/api-gateway/target/api-gateway.jar`

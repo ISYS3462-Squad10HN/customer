@@ -42,6 +42,12 @@ record FixtureBranch(UUID id, String address) {
 
   static FixtureBranch forRoom(String market, String provider, RoomType type) {
     var key = new Key(market, provider, type);
-    return Objects.requireNonNull(branches.get(key), () -> "Missing fixture branch " + key);
+    var branch = branches.get(key);
+    if (branch != null) return branch;
+    var source = FixtureMarkets.get(market);
+    if (source == null || source.basePrice() != 0)
+      throw new IllegalStateException("Missing fixture branch " + key);
+    var id = UUID.nameUUIDFromBytes(key.toString().getBytes(StandardCharsets.UTF_8));
+    return new FixtureBranch(id, null);
   }
 }
