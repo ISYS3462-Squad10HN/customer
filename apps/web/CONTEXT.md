@@ -136,3 +136,28 @@ With the web app on loopback port 4329 and Playwright/Chromium available as in t
 uses no live API: it verifies enabled button rectangles, horizontal fit, arrow
 keys and Escape/focus return at 320, 390, 768 and 1440 CSS px. It does not
 replace a signed Testing or actual device check.
+
+### Portal header polish (#233)
+
+The header preserves the five primary destinations, route access, skip link,
+focus handling and notification counts. Visible text accompanies decorative
+travel icons; the active destination has a tinted surface, stronger text and a
+short indicator. The compact grid keeps the source/tab order without a menu or
+sticky overlay. At narrow widths the rail leaves sufficient room for the active
+Account label with a reserved scrollbar; the compact layout extends to 56rem
+to avoid compressing labels when the Inbox count is visible. The Inbox badge displays up to 99+ while retaining the exact
+accessible count. Forced colors retain the text wordmark and current-link
+border; reduced motion disables the existing sliding transition.
+
+The layout follows the [MDN grid minmax guidance](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/minmax)
+and [WAI reflow technique C32](https://www.w3.org/WAI/WCAG21/Techniques/css/C32),
+using the existing design tokens and native links. Run the normal web checks.
+With the disposable local production preview on loopback port 4329 and the
+Playwright setup in [Discovery rehearsal](../../verification/discovery-rehearsal.md),
+run `node verification/portal-header.cjs` from the repository root. The browser
+check uses only synthetic requests and verifies the keyboard sequence, skip
+link, focus, five visible targets, reflow, current destination, forced colors,
+and 123 unread Inbox updates after a 503 retry, including the 320px reserved
+scrollbar and 833/897px layout transition. Also inspect desktop and phone
+screenshots and browser zoom. Signed Testing and physical devices remain
+separate evidence under #117; this does not change registered destinations.
