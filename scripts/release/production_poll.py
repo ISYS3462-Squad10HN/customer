@@ -247,8 +247,14 @@ def deploy(api, servers, target, state, current, sign, public_check):
                             raise PublicSmokeError(f"{component} on {role}: guest recovery is unverified; "
                                                    "public deployment remains held") from None
                         check_public(public_check, "after failed apply or rollback", component, role)
-                        clear_public_hold(hold)
-                        raise
+                        # "current" reports the saved revision, not a positive local smoke result. A
+                        # rejection before any guest journal was created can report that same revision
+                        # while its running digest, service health or authenticated local path is wrong.
+                        # Only a successful apply acknowledgement provides that local proof here.
+                        # Keep the durable hold for the existing authorized recovery procedure.
+                        raise PublicSmokeError(f"{component} on {role}: apply failed; "
+                                               "local recovery needs operator verification; "
+                                               "deployment remains held") from None
                     check_public(public_check, "after deployment", component, role)
                     clear_public_hold(hold)
             except (ApplyFailed, PublicSmokeError):

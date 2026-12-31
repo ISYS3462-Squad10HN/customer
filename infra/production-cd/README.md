@@ -32,8 +32,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 
 | Case | Result |
 |---|---|
-| Several services release together | Each deploys in order. A refused release does not block the others, unless it leaves two servers with different versions. After any failure the controller asks every server for its state, and continues only if none is stopped or silent. |
-| A server refuses a release | The other services continue, unless two servers now run different versions. Every check reports the refusal, and the release is tried again after ten minutes, because each attempt downloads the image. |
+| Several services release together | Each deploys in order. A release refused by the controller before an apply request does not block unrelated releases, unless another safety check stops them. A failed apply request holds all releases pending verified recovery. |
+| A server refuses an apply request | Hold all further releases; the response may be lost, or the server may have refused an already unhealthy baseline. The saved revision and public sign-in cannot prove local health. Follow the authorized recovery procedure before clearing the hold. |
 | Nobody has approved the release, or the approval was rejected | The controller waits, and the other services continue. To approve a rejected release after all, start its approval workflow again as described under the limits. |
 | The approval is older than one day, is for another version or digest, or was not signed by the approval workflow on `main` | Refused before the image is loaded. Start the approval workflow again to ask again. |
 | The approver drafted or published the release, or started its latest build | The approval workflow fails without signing anything, and a server refuses such an approval too. |
@@ -42,7 +42,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | The release notes have no `rolling-compatible` line | The approval workflow fails before it asks anyone. |
 | The `production` environment is missing, has no named reviewers, allows self-review or lets administrators bypass it | The approval workflow fails without signing anything. |
 | The release notes have no compatibility line, or say `coordinated` | Refused. People roll it out by hand in a reviewed order. A newer release cannot skip over it. |
-| A service succeeds on its first server and fails on the second | The second server rolls back. No other service deploys until both run the same version again, which a newer release of that service achieves. |
+| A service succeeds on its first server and fails on the second | If the second server switched, its existing recovery rule restores the previous digest. Verify recovery before clearing the hold. No other service deploys until both run the same version again. |
 | The new version is healthy but fails the local authenticated post-check | Automatically rolled back, like an unhealthy version; recovery requires both checks. |
 | The public customer-facing check fails | Before deployment, refuse. After deployment, halt all releases, alert the operator and require an explicit rollback decision. After rollback, remain halted until both checks verify recovery. |
 | The smoke script is missing or is not the reviewed one | Refused. |
@@ -55,15 +55,15 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | Changed request, image, manifest or attestation, or a request for another server | Refused before the image is loaded. |
 | The release commit does not include the deployed commit | Refused. Publish a release from a later commit on `main`. |
 | GitHub is down or limits requests | Nothing changes. The next check tries again. |
-| The connection drops or stalls during the upload | Nothing changes. The server gives up after 15 minutes, and a later check tries again. |
+| The connection drops or stalls during the upload | The server gives up after 15 minutes. The controller retains the hold because it cannot prove the outcome; verify recovery before resuming. |
 | A server cannot be reached | Nothing deploys to any server, because it might be stopped after a failed rollback. |
-| A server stops answering during a deployment | The controller gives up after 45 minutes. The next check asks every server for its state first. |
-| A restart in the middle of a deployment | The next check keeps the new version if it is healthy, retries if the switch had not happened, and otherwise rolls back. |
+| A server stops answering during a deployment | The controller gives up after 45 minutes. Held checks can reconcile the existing guest operation but cannot authorize another release. |
+| A restart in the middle of a deployment | The existing guest recovery settles the previously authorized operation. The controller's durable hold remains until the operator verifies the outcome. |
 | A restart in the middle of a rollback | The server stops, as after a failed rollback, because nobody knows whether the rollback worked. |
 | The disk is nearly full | Refused before the image is loaded. |
 | The new version is unhealthy | Rolled back. The same version is not tried again, so a broken release cannot restart production every two minutes. Publish a newer release. |
 | The service is already unhealthy, or is not running its recorded build | Refused, because there would be no verified build to roll back to. Recover it by hand first. |
-| A service that it depends on is down | Refused. The next check tries again. |
+| A service that it depends on is down | Refused. If the apply request has already been sent, other releases remain held until recovery is verified. |
 | The rollback is unhealthy, cannot start, or cannot be verified | The server stops and nothing deploys anywhere until a person clears it. A restart does not clear it. |
 
 ## Not covered
@@ -131,7 +131,7 @@ A reviewed change switches the code on first. The timer does not start until `/e
 3. On that server, create `/var/lib/roomscanner-production/rehearse-rollback`.
 4. Start `roomscanner-production-poll.service` once. The new version starts and passes its checks. The server then treats it as failed, restores the previous digest and verifies it. The file on the server is used once.
 5. Confirm that the previous version is running and that `current` reports the new one as failed.
-6. Delete `/var/lib/roomscanner-production/COMPONENT.failed` on the server, and `COMPONENT.refused` in `/var/lib/roomscanner-production-poll` on the controller. Start the service again and confirm that the release stays.
+6. Follow the [held recovery procedure](#look-into-a-failure): positively verify the previous digest and expected revision, readiness and dependent services, and both authenticated checks. Only after the authorized operator records that evidence and clears the public hold, clear the failed version and applicable refusal record as part of the approved rehearsal. Start the service again and confirm that the release stays.
 7. Delete the `rehearsal` file. Create `rollback-verified` with the date and the release in it, then enable the timer. The other waiting releases deploy at the first check.
 
 ## Stop everything
@@ -140,7 +140,7 @@ Run `systemctl disable --now roomscanner-production-poll.timer` and `systemctl s
 
 ## Look into a failure
 
-The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person. An unsuccessful or interrupted public post-check leaves the controller held. The `public-smoke.halted` state-file records the role, component, prior version/commit and candidate version/commit/digest. The controller writes it durably before any replacement request; if it cannot do so, no request is sent. A missing or incomplete recovery record never establishes a deployment outcome.
+The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person. A failed apply request or an unsuccessful or interrupted public post-check leaves the controller held. Even if the guest reports the expected saved revision and public sign-in works, that is not positive proof of its running digest, readiness or local authenticated journey. The guest continues to use its existing automatic rollback on a failed replacement. The `public-smoke.halted` state-file records the role, component, prior version/commit and candidate version/commit/digest. The controller writes it durably before any replacement request; if it cannot do so, no request is sent. A missing or incomplete recovery record never establishes a deployment outcome.
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 

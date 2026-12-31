@@ -378,13 +378,16 @@ class ProductionPoll(unittest.TestCase):
     def test_failure_on_the_second_server_holds_every_other_service(self):
         api, servers = API("identity-service/v0.0.3", "web/v0.0.3"), Servers()
         servers.rejecting = {"backend-b"}
+        marker = self.state / "public-smoke.halted"
         for _ in range(2):
             messages, healthy = self.tick(api, servers)
             self.assertFalse(healthy)
-            self.assertTrue(any("different versions of identity-service" in line for line in messages), messages)
+            self.assertTrue(marker.exists(), messages)
         self.assertNotIn("web", [component for _, component, _ in servers.applied])
         servers.rejecting = set()
         api.releases.append(release("identity-service/v0.0.4"))
+        # Simulate an authorized operator's independent recovery verification and clearance.
+        marker.unlink()
         self.tick(api, servers)
         self.assertTrue(self.tick(api, servers)[1])
         self.assertEqual([("backend-a", "identity-service", "v0.0.4"), ("backend-b", "identity-service", "v0.0.4"),
@@ -566,28 +569,36 @@ class ProductionPoll(unittest.TestCase):
         self.assertFalse(self.tick(API("web/v0.0.3"), servers)[1])
         self.assertEqual([], servers.applied)
 
-    def test_refusal_by_a_server_does_not_block_the_other_services(self):
-        servers = Servers()
+    def test_baseline_rejection_before_a_guest_journal_cannot_clear_hold(self):
+        api, servers = API("commerce-service/v0.0.3", "web/v0.0.3"), Servers()
+        # A failed local digest/readiness/authentication check can reject before a guest journal
+        # is written, leaving the saved prior revision and no guest stop flag. Public sign-in
+        # can still succeed (e.g. the affected service is Commerce). Neither result proves it.
         servers.rejecting = {"backend-a"}
-        messages, healthy = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers)
+        observed = []
+        messages, healthy = self.tick(api, servers, public_check=lambda: observed.append(True))
         self.assertFalse(healthy)
-        self.assertIn("backend-a did not accept it", messages[0])
-        self.assertEqual([("backend-a", "commerce-service", "v0.0.3"), ("web", "web", "v0.0.3")], servers.applied)
+        self.assertIn("local recovery needs operator verification", str(messages))
+        self.assertEqual([True, True], observed)
+        self.assertEqual(DEPLOYED, servers.service("backend-a", "commerce-service")["commit"])
+        self.assertIsNone(servers.state["backend-a"]["halted"])
+        self.assertTrue((self.state / "public-smoke.halted").is_file())
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+        self.assertFalse(self.tick(api, servers, public_check=lambda: observed.append(True))[1])
+        self.assertEqual([True, True], observed)
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
 
-    def test_refused_release_is_reported_but_not_downloaded_at_every_check(self):
-        api, servers = API("commerce-service/v0.0.3"), Servers()
+    def test_failed_apply_holds_without_retries_even_for_a_newer_release(self):
+        api, servers = API("commerce-service/v0.0.3", "web/v0.0.3"), Servers()
         servers.rejecting = {"backend-a"}
         self.tick(api, servers)
-        messages, healthy = self.tick(api, servers)
-        self.assertFalse(healthy)
-        self.assertIn("every 10 minutes", messages[0])
-        self.assertEqual(1, len(api.downloads))
-        with patch.object(production_poll, "RETRY_SECONDS", 0):
-            self.tick(api, servers)
-        self.assertEqual(2, len(api.downloads))
         api.releases.append(release("commerce-service/v0.0.4"))
-        self.tick(api, servers)
-        self.assertEqual("v0.0.4", servers.applied[-1][2], "a newer release does not wait")
+        with patch.object(production_poll, "RETRY_SECONDS", 0):
+            messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("pending operator review", str(messages))
+        self.assertEqual(1, len(api.downloads))
+        self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
 
     def test_only_the_chosen_service_deploys_during_a_rehearsal(self):
         servers = Servers()
@@ -614,12 +625,18 @@ class ProductionPoll(unittest.TestCase):
             self.assertFalse(self.tick(api, servers)[1])
         self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
 
-    def test_verified_rollback_lets_the_next_check_deploy_the_others(self):
+    def test_operator_verified_rollback_lets_the_next_check_deploy_the_others(self):
         servers = Servers()
         servers.rejecting = {"backend-a"}
         api = API("commerce-service/v0.0.3", "web/v0.0.3")
         self.tick(api, servers)
         servers.service("backend-a", "commerce-service")["failed"] = "v0.0.3"
+        marker = self.state / "public-smoke.halted"
+        self.assertFalse(self.tick(api, servers)[1])
+        self.assertTrue(marker.exists())
+        # Fixture stands for the authorized operator's external, positive digest, readiness
+        # and both authenticated checks. A saved failure/rollback revision alone did not clear it.
+        marker.unlink()
         self.tick(api, servers)
         self.assertEqual([("backend-a", "commerce-service", "v0.0.3"), ("web", "web", "v0.0.3")], servers.applied)
 
@@ -703,14 +720,16 @@ class Alerts(unittest.TestCase):
         self.assertTrue(self.alert("refused: x"))
         self.assertEqual(1, len(self.sent))
 
-    def test_repeated_refusal_reads_the_same_every_time(self):
+    def test_persisted_recovery_hold_reports_the_same_on_later_ticks(self):
         servers = Servers()
         servers.rejecting = {"backend-a"}
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
         api = API("commerce-service/v0.0.3")
-        first, second = (poll(api, servers, self.state, Path("key"), sign, lambda: None)[0] for _ in range(2))
-        self.assertEqual(first, second)
+        first, second, third = (poll(api, servers, self.state, Path("key"), sign, lambda: None)[0]
+                                for _ in range(3))
+        self.assertIn("local recovery needs operator verification", str(first))
+        self.assertEqual(second, third)
 
 
 class Command(unittest.TestCase):
