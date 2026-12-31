@@ -467,6 +467,91 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void replacementAfterDefiniteDeclineKeepsIntentAndDispatchesOnlyTheReplacementOrder()
+      throws Exception {
+    login("a");
+    var request = stay();
+    String original = post("/booking-quotes", request, 200).get("quoteId").asString();
+    UUID originalId = UUID.fromString(original);
+    UUID intent =
+        jdbc.queryForObject(
+            "select intent_id from commerce_quote where id=?", UUID.class, originalId);
+    UUID firstOwnerOrder =
+        jdbc.queryForObject(
+            "select order_id from commerce_quote where id=?", UUID.class, originalId);
+    request.put("acceptedQuoteId", original);
+    request.put("paymentMethodToken", "demo_decline");
+    call("/bookings", request, 402, "Idempotency-Key", UUID.randomUUID().toString());
+    var failed = call("/bookings/recovery?quoteId=" + original, null, 200);
+    assertThat(failed.get("paymentStatus").asString()).isEqualTo("FAILED");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isZero();
+
+    var refresh = new HashMap<>(request);
+    refresh.remove("acceptedQuoteId");
+    refresh.remove("paymentMethodToken");
+    refresh.put("refreshOf", original);
+    String replacement =
+        call(
+                "/booking-quotes",
+                refresh,
+                200,
+                "Idempotency-Key",
+                UUID.randomUUID().toString(),
+                "X-Demo-Reprice",
+                "true")
+            .get("quoteId")
+            .asString();
+    UUID replacementId = UUID.fromString(replacement);
+    assertThat(replacementId).isNotEqualTo(originalId);
+    assertThat(
+            jdbc.queryForObject(
+                "select intent_id from commerce_quote where id=?", UUID.class, replacementId))
+        .isEqualTo(intent);
+    UUID replacementOwnerOrder =
+        jdbc.queryForObject(
+            "select order_id from commerce_quote where id=?", UUID.class, replacementId);
+    // Record the existing implementation: a replacement quote has a new owner-facing order ID.
+    // The CP/PP owners still need to ratify this relationship; this test does not change it.
+    assertThat(replacementOwnerOrder).isNotEqualTo(firstOwnerOrder);
+    assertThat(
+            jdbc.queryForObject(
+                "select amount_minor from commerce_quote where id=?", Long.class, replacementId))
+        .isGreaterThan(
+            jdbc.queryForObject(
+                "select amount_minor from commerce_quote where id=?", Long.class, originalId));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isZero();
+
+    request.put("acceptedQuoteId", replacement);
+    request.put("paymentMethodToken", "demo_success");
+    String key = UUID.randomUUID().toString();
+    var paid = call("/bookings", request, 202, "Idempotency-Key", key);
+    assertThat(paid.get("bookingId")).isNotEqualTo(failed.get("bookingId"));
+    assertThat(paid.get("paymentId")).isNotEqualTo(failed.get("paymentId"));
+    assertThat(call("/bookings", request, 202, "Idempotency-Key", key)).isEqualTo(paid);
+    deliver();
+    deliver();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select q.order_id from commerce_booking b join commerce_quote q on b.quote_id=q.id where b.id=?",
+                UUID.class,
+                UUID.fromString(paid.get("bookingId").asString())))
+        .isEqualTo(replacementOwnerOrder);
+    var trips = call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items");
+    assertThat(trips.size()).isOne();
+    assertThat(trips.get(0).get("bookingId")).isEqualTo(paid.get("bookingId"));
+  }
+
+  @Test
   void declinedPremiumCanRetryWithoutActivatingOrCapturingTheFirstAttempt() throws Exception {
     login("a");
     var path = "/memberships/premium/checkout";

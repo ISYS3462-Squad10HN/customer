@@ -244,12 +244,28 @@ test('signed decline retains the original order until the customer requests and 
       },
       202,
     );
+  routes['/api/bookings/' + retryBookingId] = () =>
+    json({
+      ...stay,
+      ...receipt,
+      bookingId: retryBookingId,
+      paymentId: retryPaymentId,
+      status: 'PENDING_APPROVAL',
+      paymentStatus: 'CAPTURED',
+      roomName: 'Replacement Tokyo Double',
+      currency: 'USD',
+      amountMinor: replacement.amountMinor,
+    });
   await click('Pay');
   expect(sent('bookings').map((body) => body.acceptedQuoteId)).toEqual([
     quoteId,
     replacement.quoteId,
   ]);
   expect(location.pathname).toBe('/trips/' + retryBookingId);
+  expect(calls('bookings/' + retryBookingId)).toHaveLength(1);
+  expect(host.textContent).toContain('Replacement Tokyo Double');
+  expect(host.textContent).toContain('Captured');
+  expect(host.textContent).toContain('Awaiting provider approval');
 });
 
 test('reload replays the pending replacement request when recovery still finds the failed booking', async () => {
@@ -282,6 +298,73 @@ test('reload replays the pending replacement request when recovery still finds t
   ).toBe(key);
   expect(host.textContent).toContain('Previous total');
   expect(host.textContent).toContain('259.50');
+  await click('Pay');
+  expect(calls('bookings')).toHaveLength(1);
+});
+
+test('a branch-scoped reload resumes the saved replacement after delayed Discovery', async () => {
+  const branchId = '01a1f640-bc00-7aaa-8aaa-0c2ace5710e9';
+  const path = checkout + '&branchId=' + branchId;
+  const base = request.getMockImplementation()!;
+  const detail = () =>
+    json({
+      roomId: stay.roomId,
+      branchId,
+      roomName: 'Double',
+      roomType: 'DOUBLE_BED',
+      stockBasis: 'STAY_AVAILABILITY',
+      discountPolicy: null,
+      images: [],
+      amenities: [],
+      pricePerNight: 95,
+      availableQuantity: 3,
+    });
+  let deferred = false;
+  let finish!: (response: Response) => void;
+  request.mockImplementation(async (url, init) => {
+    if (url.startsWith('/api/providers/') && url.includes('/rooms/')) {
+      if (deferred)
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      return detail();
+    }
+    return base(url, init);
+  });
+  await mount(path, true);
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('[type=checkbox]')!.click(),
+  );
+  routes['/api/bookings'] = () =>
+    json({ code: 'PAYMENT_DECLINED', message: 'Card declined' }, 402);
+  routes[recovery] = () => json({ bookingId, paymentStatus: 'FAILED' });
+  await click('Pay');
+  routes['/api/booking-quotes'] = () => {
+    throw new Error('quote reply lost');
+  };
+  await click('Review a new quote');
+  const key = new Headers(calls('booking-quotes')[1]!.headers).get(
+    'Idempotency-Key',
+  );
+  const replacement = {
+    ...quote,
+    quoteId: crypto.randomUUID(),
+    amountMinor: 27000,
+  };
+  routes['/api/booking-quotes'] = () => json(replacement);
+  deferred = true;
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await mount(path, true);
+  expect(calls('booking-quotes')).toHaveLength(2);
+  expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(2);
+  await act(async () => finish(detail()));
+  expect(calls('booking-quotes')).toHaveLength(3);
+  expect(sent('booking-quotes')[2].refreshOf).toBe(quoteId);
+  expect(
+    new Headers(calls('booking-quotes')[2]!.headers).get('Idempotency-Key'),
+  ).toBe(key);
+  expect(host.textContent).toContain('Previous total');
   await click('Pay');
   expect(calls('bookings')).toHaveLength(1);
 });

@@ -490,6 +490,7 @@ function QuoteReview({
           setWaitingForBranch(true);
           return;
         }
+        setWaitingForBranch(false);
         // An interrupted request can still claim the intent after a 404. Refresh
         // under the original handle so the server serializes the two operations.
         const attempt = (quoteRequest.current ??= (matchingRefresh ||
@@ -560,7 +561,16 @@ function QuoteReview({
     ],
   );
   useEffect(() => {
-    if (online && !quote && !booking && (!waitingForBranch || canQuote)) load();
+    // A failed recovery can still have a saved replacement request awaiting Discovery.
+    const resumeFailed =
+      waitingForBranch && booking?.paymentStatus === 'FAILED';
+    if (
+      online &&
+      !quote &&
+      (!booking || resumeFailed) &&
+      (!waitingForBranch || canQuote)
+    )
+      load();
   }, [load, online, quote, booking, waitingForBranch, canQuote]);
 
   function submit() {
