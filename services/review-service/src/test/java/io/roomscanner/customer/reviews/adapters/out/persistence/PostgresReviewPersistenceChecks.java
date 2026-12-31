@@ -607,6 +607,40 @@ final class PostgresReviewPersistenceChecks {
     }
   }
 
+  static void conflictingCommerceIdentitySurvivesRestart() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      var trusted = evidence(order, 2, ReservationStatus.CONFIRMED);
+      db.projection.applyTrusted(trusted);
+      var wrongOwner =
+          new BookingEligibilityEvidence(
+              order,
+              UUID.randomUUID(),
+              trusted.providerId(),
+              4,
+              trusted.reservationStatus(),
+              trusted.eligibleFrom(),
+              trusted.propertyTimeZone());
+      var quarantine = db.projection.applyTrusted(wrongOwner);
+      assertEquals(trusted, quarantine.evidence());
+      assertEquals(4, quarantine.highestObservedRevision());
+      check(quarantine.conflictingRevision());
+
+      var reopened = new JdbcReviewShardRepository(db.shardSource);
+      var projection = new ReviewEligibilityProjectionService(reopened);
+      assertEquals(quarantine, projection.applyTrusted(trusted));
+      assertEquals(
+          quarantine, projection.applyTrusted(evidence(order, 4, ReservationStatus.CONFIRMED)));
+      fail(Kind.UNAVAILABLE, () -> service(reopened).create(OWNER, order, CONTENT));
+
+      var corrected = projection.applyTrusted(evidence(order, 5, ReservationStatus.CONFIRMED));
+      check(!corrected.conflictingRevision());
+      var review = service(reopened).create(OWNER, order, CONTENT);
+      assertEquals(OWNER, review.customerId());
+      assertEquals(PROVIDER, review.providerId());
+    }
+  }
+
   static void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
     for (boolean conflict : new boolean[] {false, true}) {
       try (var db = new Fixture(false)) {

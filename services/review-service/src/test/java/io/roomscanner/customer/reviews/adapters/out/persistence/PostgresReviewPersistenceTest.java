@@ -38,6 +38,11 @@ class PostgresReviewPersistenceTest {
   }
 
   @Test
+  void conflictingCommerceIdentitySurvivesRestart() throws Exception {
+    PostgresReviewPersistenceChecks.conflictingCommerceIdentitySurvivesRestart();
+  }
+
+  @Test
   void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
     PostgresReviewPersistenceChecks
         .observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts();

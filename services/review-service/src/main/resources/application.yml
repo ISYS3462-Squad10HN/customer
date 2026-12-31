@@ -22,6 +22,11 @@ management:
       group:
         readiness:
           include: readinessState,ratingKafka,publicReviewFeedKafka
+        reviewEligibility:
+          include: reviewEligibilityKafka
+          status:
+            http-mapping:
+              unknown: 503
 eureka:
   instance:
     instance-id: ${spring.application.name}:${HOSTNAME:${random.uuid}}:${server.port}
