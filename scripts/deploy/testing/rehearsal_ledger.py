@@ -81,7 +81,8 @@ def replacements(pair):
 
 def valid_record(record):
     need(isinstance(record, dict) and set(record) == {
-        "decision", "pair", "replacement_units", "consumed_at", "expires_at", "stage", "disposition"
+        "decision", "pair", "replacement_units", "consumed_at", "expires_at", "stage", "disposition",
+        "reconciled_disposition"
     }, "invalid rehearsal record")
     need(valid_id(record["decision"]) and record["replacement_units"] == replacements(record["pair"]),
          "invalid rehearsal record identity")
@@ -91,6 +92,9 @@ def valid_record(record):
     need(isinstance(stage, str) and stage in PENDING | TERMINAL, "invalid rehearsal stage")
     need(disposition is None or (stage in TERMINAL and valid_id(disposition)),
          "invalid rehearsal disposition")
+    reconciled = record["reconciled_disposition"]
+    need(reconciled is None or (disposition is not None and reconciled == disposition),
+         "invalid reconciled rehearsal disposition")
 
 
 def validate(records):
@@ -102,7 +106,7 @@ def validate(records):
             if identity is not None:
                 need(identity not in identities, "reused rehearsal identity")
                 identities.add(identity)
-    need(all(record["disposition"] is not None for record in records[:-1]),
+    need(all(record["reconciled_disposition"] is not None for record in records[:-1]),
          "rehearsal history overtook an open record")
 
 
@@ -145,7 +149,7 @@ class Ledger:
         return ledger
 
     @contextmanager
-    def _transaction(self):
+    def _transaction(self, *, read_only=False):
         try:
             need(self.path.is_file() and not self.path.is_symlink(), "rehearsal ledger unavailable")
             uri = self.path.as_uri() + "?mode=rw"
@@ -158,7 +162,10 @@ class Ledger:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     yield db
-                    _commit(db)
+                    if read_only:
+                        db.execute("ROLLBACK")  # Read the durable record, never publish another write.
+                    else:
+                        _commit(db)
                 except BaseException:
                     if db.in_transaction:
                         db.execute("ROLLBACK")
@@ -193,21 +200,21 @@ class Ledger:
 
     @staticmethod
     def _held_record(records):
-        return next((record for record in records if record["disposition"] is None), None)
+        return next((record for record in records if record["reconciled_disposition"] is None), None)
 
     def pending(self):
-        """An open record pins both snapshots until a separate disposition."""
-        with self._transaction() as db:
+        """An open record pins both snapshots until its disposition is reconciled."""
+        with self._transaction(read_only=True) as db:
             return self._held_record(self._read(db))
 
     def record(self, decision):
         """Return retained evidence metadata for an exact decision, not a receipt."""
         need(valid_id(decision), "invalid rehearsal decision")
-        with self._transaction() as db:
+        with self._transaction(read_only=True) as db:
             return next((item for item in self._read(db) if item["decision"] == decision), None)
 
     def require_settled(self):
-        """A future ordinary current/apply/retention caller may not ignore a hold."""
+        """An ordinary caller must freshly validate durable reconciliation under its outer lock."""
         need(self.pending() is None, "unresolved rehearsal; ordinary operation held")
 
     def consume(self, decision, pair, expires_at):
@@ -219,7 +226,7 @@ class Ledger:
             need(self._held_record(records) is None, "another rehearsal is held")
             records.append({"decision": decision, "pair": pair, "replacement_units": changed,
                             "consumed_at": int(time.time()), "expires_at": expires_at,
-                            "stage": "consumed", "disposition": None})
+                            "stage": "consumed", "disposition": None, "reconciled_disposition": None})
 
         self._mutate(add)
 
@@ -255,12 +262,44 @@ class Ledger:
             record["stage"] = "restored" if successful else "unsuccessful"
         self._transition(decision, change)
 
+    @staticmethod
+    def _matches_disposition(record, pair, terminal, disposition):
+        replacements(pair)
+        return (record is not None and pair == record["pair"] and
+                isinstance(terminal, str) and terminal in TERMINAL and
+                record["stage"] == terminal and valid_id(disposition))
+
     def dispose(self, decision, pair, terminal, disposition):
-        """Record an independently authorized disposition of exactly this terminal."""
+        """Stage an independently authorized disposition without releasing the hold."""
         def change(record):
-            replacements(pair)
-            need(pair == record["pair"] and record["stage"] in TERMINAL and
-                 record["stage"] == terminal and valid_id(disposition),
-                 "unmatched rehearsal terminal disposition")
+            need(self._matches_disposition(record, pair, terminal, disposition) and
+                 record["disposition"] is None, "unmatched or already recorded rehearsal disposition")
             record["disposition"] = disposition
         self._transition(decision, change)
+
+    def reconcile_disposition(self, decision, pair, terminal, disposition):
+        """Close only after explicitly matching the exact durable staged disposition.
+
+        The committed reconciliation marker is the closure point, not a process
+        return. A lost commit response is resolved only by a fresh authoritative
+        read of that exact marker. No caller should proceed on an error or assume
+        authorization; the existing operator and deployment locks are required.
+        Even a confirmed reconciliation does not establish that no newer hold
+        exists: ordinary callers must check require_settled separately.
+        """
+        def matches(record):
+            return (self._matches_disposition(record, pair, terminal, disposition) and
+                    record["disposition"] == disposition)
+
+        def change(record):
+            need(matches(record), "unmatched staged rehearsal disposition")
+            record["reconciled_disposition"] = disposition
+
+        try:
+            self._transition(decision, change)
+        except Held:
+            # The transaction may have committed before its response was lost.
+            # A new connection must confirm the precise reconciled record.
+            record = self.record(decision)
+            if not (matches(record) and record["reconciled_disposition"] == disposition):
+                raise

@@ -121,9 +121,12 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(store.Held):
             self.new().dispose(A, wrong_pair, "restored", C)
         self.new().dispose(A, PAIR, "restored", C)
+        self.assert_hold("restored")
+        self.new().reconcile_disposition(A, PAIR, "restored", C)
         self.new().require_settled()
         self.assertEqual(self.new().record(A)["stage"], "restored")
         self.assertEqual(self.new().record(A)["disposition"], C)
+        self.assertEqual(self.new().record(A)["reconciled_disposition"], C)
         for spent in (A, C):
             with self.assertRaises(store.Held):
                 self.consume(spent)
@@ -178,6 +181,8 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(store.Held):
             self.new().candidate_verified(A, PAIR["candidate"])
         self.new().dispose(A, PAIR, "unsuccessful", C)
+        self.assert_hold("unsuccessful")
+        self.new().reconcile_disposition(A, PAIR, "unsuccessful", C)
         self.new().require_settled()
 
     def test_candidate_failure_never_becomes_success_on_restart(self):
@@ -255,6 +260,120 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaises(store.Held):
                 self.new().baseline_restored(A, PAIR["baseline"], successful=True)
         self.assert_hold("restored")
+
+    def test_disposition_commit_failures_stay_held_until_explicit_reconciliation(self):
+        self.consume()
+        self.new().candidate_verified(A, PAIR["candidate"])
+        self.new().baseline_restored(A, PAIR["baseline"], successful=True)
+        original = store._commit
+
+        def uncertain(db):
+            original(db)
+            raise OSError("synthetic lost commit response")
+
+        with patch.object(store, "_commit", side_effect=OSError("synthetic failure")):
+            with self.assertRaises(store.Held):
+                self.new().dispose(A, PAIR, "restored", C)
+        self.assert_hold("restored")
+        self.assertIsNone(self.new().pending()["disposition"])
+        with self.assertRaises(store.Held):
+            self.new().reconcile_disposition(A, PAIR, "restored", C)
+
+        with patch.object(store, "_commit", uncertain):
+            with self.assertRaises(store.Held):
+                self.new().dispose(A, PAIR, "restored", C)
+        self.assert_hold("restored")
+        self.assertEqual(self.new().pending()["disposition"], C)
+        self.assertIsNone(self.new().pending()["reconciled_disposition"])
+
+        wrong_pair = deepcopy(PAIR)
+        wrong_pair["baseline"]["configuration_revision"] = "a" * 40
+        for decision, pair, stage, disposition in (
+            (B, PAIR, "restored", C), (A, wrong_pair, "restored", C),
+            (A, PAIR, "unsuccessful", C), (A, PAIR, "restored", B),
+        ):
+            with self.assertRaises(store.Held):
+                self.new().reconcile_disposition(decision, pair, stage, disposition)
+        with self.assertRaises(store.Held):
+            self.new().dispose(A, PAIR, "restored", B)
+
+        with patch.object(store, "_commit", side_effect=OSError("synthetic failure")):
+            with self.assertRaises(store.Held):
+                self.new().reconcile_disposition(A, PAIR, "restored", C)
+        self.assert_hold("restored")
+        self.assertIsNone(self.new().pending()["reconciled_disposition"])
+        with patch.object(store, "_commit", uncertain):
+            # Fresh authoritative read confirms that this exact reconciliation committed.
+            self.new().reconcile_disposition(A, PAIR, "restored", C)
+        self.new().require_settled()
+        self.assertEqual(self.new().record(A)["reconciled_disposition"], C)
+
+    def test_lost_final_ack_and_unreadable_record_must_fail_closed(self):
+        self.consume()
+        self.new().baseline_restored(A, PAIR["baseline"], successful=False)
+        self.new().dispose(A, PAIR, "unsuccessful", C)
+        original = store._commit
+
+        def uncertain(db):
+            original(db)
+            raise OSError("synthetic lost commit response")
+
+        # The initial transaction reads successfully; only its subsequent
+        # authoritative acknowledgement and the ordinary query are unavailable.
+        ledger = self.new()
+        with patch.object(store, "_commit", uncertain), patch.object(
+            ledger, "record", side_effect=store.Held("synthetic unreadable acknowledgement")
+        ):
+            with self.assertRaises(store.Held):
+                ledger.reconcile_disposition(A, PAIR, "unsuccessful", C)
+        with patch.object(store.Ledger, "_read", side_effect=store.Held("synthetic unreadable record")):
+            with self.assertRaises(store.Held):
+                self.new().require_settled()
+        # A later exact, durable read—not the lost response—is authoritative.
+        self.assertEqual(self.new().record(A)["reconciled_disposition"], C)
+        self.new().require_settled()
+
+    def test_mismatched_reconciliation_marker_never_settles(self):
+        self.consume()
+        self.new().baseline_restored(A, PAIR["baseline"], successful=False)
+        self.new().dispose(A, PAIR, "unsuccessful", C)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            records = json.loads(db.execute("SELECT records FROM rehearsal").fetchone()[0])
+            records[0]["reconciled_disposition"] = B
+            db.execute("UPDATE rehearsal SET records = ?", (json.dumps(records),))
+        with self.assertRaises(store.Held):
+            self.new().require_settled()
+
+    def test_process_exit_disposition_and_reconciliation_boundaries(self):
+        self.consume()
+        self.new().baseline_restored(A, PAIR["baseline"], successful=False)
+        command = ("import os,sys,json,rehearsal_ledger as store; "
+                   "original=store._commit\n"
+                   "def die(db):\n"
+                   "    if sys.argv[2]=='commit': original(db)\n"
+                   "    os._exit(37)\n"
+                   "store._commit=die\n"
+                   "ledger=store.Ledger(sys.argv[1])\n"
+                   "action=(ledger.dispose if sys.argv[3]=='dispose' else ledger.reconcile_disposition)\n"
+                   "action(sys.argv[4], json.loads(sys.argv[5]), 'unsuccessful', sys.argv[6])")
+
+        for action, mode, staged, reconciled in (
+            ("dispose", "before", None, None),
+            ("dispose", "commit", C, None),
+            ("reconcile", "before", C, None),
+            ("reconcile", "commit", C, C),
+        ):
+            result = subprocess.run([sys.executable, "-B", "-c", command, str(self.path),
+                                     mode, action, A, json.dumps(PAIR), C],
+                                    timeout=10, cwd=SOURCE, check=False)
+            self.assertEqual(result.returncode, 37)
+            record = self.new().record(A)
+            self.assertEqual(record["disposition"], staged)
+            self.assertEqual(record["reconciled_disposition"], reconciled)
+            if reconciled is None:
+                self.assert_hold("unsuccessful")
+            else:
+                self.new().require_settled()
 
     def test_real_process_exit_before_and_after_sqlite_commit(self):
         self.consume()
