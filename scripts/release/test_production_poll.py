@@ -127,6 +127,12 @@ class ProductionPoll(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
+        # The installed controller runs on Linux. Windows fixture runs still exercise the real
+        # file fsync; only the unsupported directory-descriptor operation is substituted.
+        if sys.platform == "win32":
+            directory_sync = patch.object(production_poll, "sync_directory")
+            directory_sync.start()
+            self.addCleanup(directory_sync.stop)
 
     def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
@@ -187,6 +193,98 @@ class ProductionPoll(unittest.TestCase):
         self.assertEqual([("public", 0), ("current", "backend-a"), ("public", 1)], observed[-3:])
         self.assertTrue((self.state / "public-smoke.halted").exists())
         self.assertEqual([("backend-a", "commerce-service", "v0.0.3")], servers.applied)
+
+    def test_pending_hold_is_durable_before_sending_the_request(self):
+        servers = Servers()
+        marker = self.state / "public-smoke.halted"
+        original = servers.apply
+        seen = []
+        def sync_file(_fd):
+            self.assertTrue(marker.is_file())
+            seen.append("file")
+        def sync_directory(directory):
+            self.assertEqual(self.state, directory)
+            seen.append("directory")
+        def apply(role, parts):
+            self.assertEqual(["file", "directory"], seen)
+            self.assertEqual({"role": role, "component": "web",
+                              "previous": {"version": "v0.0.2", "commit": DEPLOYED},
+                              "candidate": {"version": "v0.0.3", "commit": COMMIT, "digest": DIGEST}},
+                             json.loads(marker.read_text()))
+            original(role, parts)
+        servers.apply = apply
+        with patch.object(production_poll.os, "fsync", side_effect=sync_file), \
+             patch.object(production_poll, "sync_directory", side_effect=sync_directory):
+            self.assertTrue(self.tick(API("web/v0.0.3"), servers)[1])
+        self.assertEqual(["file", "directory", "directory"], seen)
+        self.assertFalse(marker.exists())
+
+    def test_persistence_failure_never_sends_this_or_any_other_release(self):
+        marker = self.state / "public-smoke.halted"
+        api = API("commerce-service/v0.0.3", "web/v0.0.3")
+        for target in ("file", "directory", "creation"):
+            with self.subTest(target=target):
+                marker.unlink(missing_ok=True)
+                servers = Servers()
+                original = Path.open
+                def failing_open(path, *args, **kwargs):
+                    if path == marker:
+                        raise OSError("private detail")
+                    return original(path, *args, **kwargs)
+                context = (patch.object(production_poll.os, "fsync", side_effect=OSError("private detail"))
+                           if target == "file" else
+                           patch.object(production_poll, "sync_directory", side_effect=OSError("private detail"))
+                           if target == "directory" else patch.object(Path, "open", failing_open))
+                with context:
+                    messages, healthy = self.tick(api, servers)
+                self.assertFalse(healthy)
+                self.assertIn("no release sent", str(messages))
+                self.assertNotIn("private detail", str(messages))
+                self.assertEqual([], servers.applied)
+                self.assertEqual(target != "creation", marker.exists())
+
+    def test_held_poll_only_reconciles_previously_authorized_guest_recovery(self):
+        marker = self.state / "public-smoke.halted"
+        marker.write_text("prior pending verification")
+        servers = Servers()
+        api = API("web/v0.0.3")
+        servers.state["backend-a"]["halted"] = "rollback was not verified"
+        observed = []
+        original = servers.current
+        def current(role):
+            observed.append(role)
+            return original(role)
+        servers.current = current
+        with patch.object(api, "data", side_effect=AssertionError("must not inspect releases")):
+            messages, healthy = self.tick(api, servers, public_check=lambda: self.fail("not an authorized clearance"))
+            self.assertFalse(healthy)
+            self.assertIn("rollback was not verified", str(messages))
+            self.assertEqual(list(HOSTS), observed)
+            # Model the operator fixing the guest stop. No controller permission has changed.
+            servers.state["backend-a"]["halted"] = None
+            observed.clear()
+            messages, healthy = self.tick(api, servers, public_check=lambda: self.fail("no automatic clearance"))
+            self.assertFalse(healthy)
+            self.assertIn("pending operator review", str(messages))
+            self.assertEqual(list(HOSTS), observed)
+        self.assertTrue(marker.exists())
+        self.assertEqual([], servers.applied)
+
+    def test_unexpected_recovery_revision_remains_held_even_when_guest_is_not_stopped(self):
+        servers = Servers()
+        original = servers.apply
+        servers.rejecting = {"backend-a"}
+        def replace_with_unexpected_revision(role, parts):
+            servers.service(role, "commerce-service").update(version="v0.0.9", commit="e" * 40)
+            original(role, parts)
+        servers.apply = replace_with_unexpected_revision
+        observed = []
+        messages, healthy = self.tick(API("commerce-service/v0.0.3", "web/v0.0.3"), servers,
+                                      public_check=lambda: observed.append(True))
+        self.assertFalse(healthy)
+        self.assertIn("guest recovery is unverified", str(messages))
+        self.assertEqual([True], observed)
+        self.assertTrue((self.state / "public-smoke.halted").exists())
 
     def test_interrupted_apply_cannot_forget_public_check(self):
         servers = Servers()
@@ -532,6 +630,21 @@ class ProductionPoll(unittest.TestCase):
                          [component for _, component, _ in servers.applied])
 
 
+class DurableDirectory(unittest.TestCase):
+    def test_file_creation_requires_directory_descriptor_sync_and_close(self):
+        with patch.object(production_poll.os, "open", return_value=123) as opened, \
+             patch.object(production_poll.os, "fsync") as synced, patch.object(production_poll.os, "close") as closed:
+            production_poll.sync_directory(Path("state"))
+            opened.assert_called_once_with(Path("state"), production_poll.os.O_RDONLY |
+                                           getattr(production_poll.os, "O_DIRECTORY", 0))
+            synced.assert_called_once_with(123)
+            closed.assert_called_once_with(123)
+            synced.side_effect = OSError("sync failed")
+            with self.assertRaises(OSError):
+                production_poll.sync_directory(Path("state"))
+            self.assertEqual(2, closed.call_count)
+
+
 class Alerts(unittest.TestCase):
     URL = "https://chat.example/secret"
 
@@ -539,6 +652,10 @@ class Alerts(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state, self.sent = Path(temp.name), []
+        if sys.platform == "win32":
+            directory_sync = patch.object(production_poll, "sync_directory")
+            directory_sync.start()
+            self.addCleanup(directory_sync.stop)
 
     def alert(self, *messages, healthy=False):
         def send(request, timeout):
