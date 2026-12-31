@@ -543,7 +543,7 @@ class Command(unittest.TestCase):
             self.alerts = alerts.call_args_list
         return code, " ".join(str(call.args[0]) for call in output.call_args_list)
 
-    def test_proposed_adr_refuses_before_credentials_api_ssh_or_state(self):
+    def test_switched_off_refuses_before_credentials_api_ssh_or_state(self):
         for sample in (None, "invalid", '{"approval": true}', '{"adr": "accepted"}'):
             with self.subTest(sample=sample), TemporaryDirectory() as directory:
                 state = Path(directory)
@@ -557,7 +557,7 @@ class Command(unittest.TestCase):
                         patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
                         patch("production_poll.sign_manifest") as sign:
                     self.assertEqual(production_poll.main(), 1)
-                self.assertIn("ADR-004 proposed", str(output.call_args))
+                self.assertIn("is switched off", str(output.call_args))
                 for mock in (github, ssh, state_lock, sign):
                     mock.assert_not_called()
 
