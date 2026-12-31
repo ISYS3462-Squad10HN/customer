@@ -315,3 +315,24 @@ test('offline, the favourite button is disabled and says why', () => {
   expect(onChangeFavourite).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('You’re offline');
 });
+
+test('three locked entries give one membership action without disclosing identities', () => {
+  const markup = renderToStaticMarkup(
+    <EventListView
+      favourites={false}
+      links={links}
+      retry={vi.fn()}
+      state={{
+        status: 'ready',
+        value: ['hidden-a', 'hidden-b', 'hidden-c'].map((eventId) => ({
+          eventId,
+          isLocked: true,
+        })),
+      }}
+    />,
+  );
+  expect(markup).toContain('3 events locked');
+  expect(markup.match(/View membership/g)).toHaveLength(1);
+  expect(markup).not.toContain('hidden-');
+  expect(markup).not.toContain('View favourites');
+});

@@ -75,3 +75,7 @@
 .event-admin-dialog .rs-stay-actions {
   justify-content: flex-end;
 }
+
+.event-admin-form > [role='alert'] {
+  margin-block-end: var(--rs-space-4);
+}

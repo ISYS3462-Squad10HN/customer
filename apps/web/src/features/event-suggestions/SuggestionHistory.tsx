@@ -34,6 +34,15 @@ const titles = new Map([
   ['MEMBERSHIP_EXPIRED', 'Premium membership expired'],
 ]);
 
+function bookingReference(item: InboxNotification) {
+  const id = item.bookingId;
+  return item.type !== 'MEMBERSHIP_EXPIRED' &&
+    typeof id === 'string' &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
+    ? id
+    : null;
+}
+
 export function SuggestionHistory({
   premium = true,
   source,
@@ -108,6 +117,15 @@ export function SuggestionHistory({
           ).values(),
         )
       : [];
+  // Match Trips' short reference unless two different bookings share a suffix.
+  const references = new Map<string, string | null>();
+  for (const item of updates) {
+    const id = bookingReference(item);
+    if (!id) continue;
+    const suffix = id.slice(-8);
+    if (!references.has(suffix)) references.set(suffix, id);
+    else if (references.get(suffix) !== id) references.set(suffix, null);
+  }
   return (
     <div ref={region} tabIndex={-1} aria-label="Inbox history" role="region">
       {!online && <OfflineState />}
@@ -123,6 +141,7 @@ export function SuggestionHistory({
         <>
           <section
             aria-live="polite"
+            className="inbox-updates"
             aria-label="Booking and membership updates"
           >
             {history.status === 'ready' && !updates.length && !premium && (
@@ -143,7 +162,16 @@ export function SuggestionHistory({
             )}
             {updates.map((item) => {
               const expiry = item.type === 'MEMBERSHIP_EXPIRED';
-              const href = expiry ? '/account/premium' : '/trips';
+              const booking = bookingReference(item);
+              const label =
+                booking && references.get(booking.slice(-8))
+                  ? booking.slice(-8)
+                  : booking;
+              const href = expiry
+                ? '/account/premium'
+                : booking
+                  ? '/trips/' + booking
+                  : '/trips';
               return (
                 <article key={item.notificationId} className="rs-stay-panel">
                   <h2>{titles.get(item.type)}</h2>
@@ -154,8 +182,21 @@ export function SuggestionHistory({
                     </time>
                   )}
                   <p>
-                    <a href={href} onClick={(event) => onSearch?.(event, href)}>
-                      {expiry ? 'View membership' : 'View Trips'}
+                    <a
+                      className="rs-button"
+                      href={href}
+                      title={booking ?? undefined}
+                      onClick={(event) => onSearch?.(event, href)}
+                    >
+                      {expiry ? (
+                        'View membership'
+                      ) : booking ? (
+                        <>
+                          View booking <bdi>{label}</bdi>
+                        </>
+                      ) : (
+                        'View Trips'
+                      )}
                     </a>
                   </p>
                 </article>

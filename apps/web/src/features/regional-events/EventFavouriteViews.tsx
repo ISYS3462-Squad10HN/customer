@@ -29,6 +29,11 @@ export type EventListEntry =
   | { eventId: string; isLocked: true }
   | (RegionalEventView & { isLocked: false; isFavorite: boolean });
 
+export type EventDetail = {
+  event: RegionalEventView;
+  isFavorite: boolean | null | 'loading' | 'unavailable';
+};
+
 export type EventRead<T> =
   | { status: 'loading' | 'unavailable' | 'locked' | 'missing' | 'signed-out' }
   | { status: 'ready'; value: T };
@@ -62,20 +67,43 @@ export function EventListView({
   retry: () => void;
 }) {
   const { heading, retryRead } = useEventRetry(retry);
+  const visible =
+    state.status === 'ready'
+      ? state.value.filter((event) => !event.isLocked)
+      : [];
+  const locked =
+    state.status === 'ready' ? state.value.length - visible.length : 0;
   return (
     <section className="rs-stay rs-stay-content event-favourites">
       <header className="rs-stay-heading" data-scene="seoul">
         <h1 ref={heading} tabIndex={-1}>
           {favourites ? 'Favourites' : 'Regional events'}
         </h1>
-        <EventLink
-          className="rs-button"
-          links={links}
-          href={favourites ? links.events : links.favourites}
-        >
-          {favourites ? 'All events' : 'View favourites'}
-        </EventLink>
+        {(favourites || !locked || visible.length > 0) && (
+          <EventLink
+            className="rs-button"
+            links={links}
+            href={favourites ? links.events : links.favourites}
+          >
+            {favourites ? 'All events' : 'View favourites'}
+          </EventLink>
+        )}
       </header>
+      {locked > 0 && (
+        <div className="rs-stay-panel">
+          <p>
+            {locked} {locked === 1 ? 'event' : 'events'} locked. Event details
+            require active Premium.
+          </p>
+          <EventLink
+            className="rs-button rs-button--primary"
+            links={links}
+            href="/account/premium"
+          >
+            View membership
+          </EventLink>
+        </div>
+      )}
       {state.status !== 'ready' ? (
         <EventReadNotice status={state.status} retry={retryRead} />
       ) : state.value.length === 0 ? (
@@ -107,33 +135,25 @@ export function EventListView({
           </EmptyState>
         )
       ) : (
-        <ul className="event-favourites__list">
-          {state.value.map((event) => (
-            <li key={event.eventId} className="rs-stay-panel">
-              {event.isLocked ? (
-                <p className="rs-status">
-                  Event details require active Premium.
-                </p>
-              ) : (
-                <>
-                  <EventLink
-                    className="rs-stay-title"
-                    links={links}
-                    href={links.event(event.eventId)}
-                  >
-                    {event.name}
-                  </EventLink>
-                  <EventLocation event={event} />
-                  {event.isFavorite ? (
-                    <p className="event-favourites__saved">
-                      Saved to favourites
-                    </p>
-                  ) : null}
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+        visible.length > 0 && (
+          <ul className="event-favourites__list">
+            {visible.map((event) => (
+              <li key={event.eventId} className="rs-stay-panel">
+                <EventLink
+                  className="rs-stay-title"
+                  links={links}
+                  href={links.event(event.eventId)}
+                >
+                  {event.name}
+                </EventLink>
+                <EventLocation event={event} />
+                {event.isFavorite ? (
+                  <p className="event-favourites__saved">Saved to favourites</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )
       )}
     </section>
   );
@@ -144,14 +164,16 @@ export function EventDetailView({
   links,
   write,
   retry,
+  retrySaved,
   onChangeFavourite,
 }: {
   // GET /events/{id} omits favourite state. Only expose a write after the
   // signed-in Premium customer's saved state has also been established.
-  state: EventRead<{ event: RegionalEventView; isFavorite: boolean | null }>;
+  state: EventRead<EventDetail>;
   links: Links;
   write: FavouriteWrite;
   retry: () => void;
+  retrySaved?: () => void;
   onChangeFavourite: (eventId: string, save: boolean) => void;
 }) {
   const { heading, retryRead } = useEventRetry(retry);
@@ -201,6 +223,30 @@ export function EventDetailView({
         <EventLocation event={event} />
         <p>{event.description}</p>
       </div>
+      {(isFavorite === 'loading' || isFavorite === 'unavailable') && (
+        <div className="rs-stay-actions">
+          <button type="button" className="rs-button" disabled>
+            Favourite
+          </button>
+          <p role="status">
+            {isFavorite === 'loading'
+              ? 'Checking saved status…'
+              : 'Saved status unavailable.'}
+          </p>
+          {isFavorite === 'unavailable' && (
+            <button
+              type="button"
+              className="rs-button"
+              onClick={() => {
+                heading.current?.focus();
+                retrySaved?.();
+              }}
+            >
+              Retry saved status
+            </button>
+          )}
+        </div>
+      )}
       {canUpdate && !online && (
         <OfflineState>Reconnect to save or remove this event.</OfflineState>
       )}
