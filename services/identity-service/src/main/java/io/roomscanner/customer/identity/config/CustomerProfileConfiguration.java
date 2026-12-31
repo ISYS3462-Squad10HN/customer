@@ -1,11 +1,14 @@
 package io.roomscanner.customer.identity.config;
 
+import io.roomscanner.customer.identity.adapters.out.image.WebpAvatarConverter;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAccountDirectory;
+import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcAvatars;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcMovableAccounts;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcMoveJournal;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcPhoneClaims;
 import io.roomscanner.customer.identity.adapters.out.jdbc.JdbcProfiles;
 import io.roomscanner.customer.identity.application.AccountMoveService;
+import io.roomscanner.customer.identity.application.AvatarService;
 import io.roomscanner.customer.identity.application.CustomerProfileService;
 import io.roomscanner.customer.identity.application.ProfilePorts.AccountMoves;
 import io.roomscanner.customer.identity.application.RegistrationPorts.Identifier;
@@ -21,6 +24,7 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -40,6 +44,8 @@ class CustomerProfileConfiguration {
   private static final Duration SETTLE_AFTER = Duration.ofMinutes(2);
   // Sooner, because nobody can sign in to an account whose move stopped halfway.
   private static final Duration SETTLE_MOVE_AFTER = Duration.ofSeconds(30);
+  // Long enough for a page to load it. The page asks for the profile again to get a new link.
+  private static final Duration AVATAR_LINK = Duration.ofMinutes(5);
 
   /** Without sign-in no route is cached, so there is nothing to forget either. */
   @Bean
@@ -106,6 +112,35 @@ class CustomerProfileConfiguration {
         UUID::randomUUID,
         Clock.systemUTC(),
         SETTLE_AFTER);
+  }
+
+  /** The portal serves the pictures itself, at the same origin as the links in its mails. */
+  @Bean
+  AvatarService avatarService(
+      IdentityDatabases databases,
+      IdentityRegistrationProperties properties,
+      @Value("${roomscanner.identity.mail.portal-origin:#{null}}") String portalOrigin) {
+    var directory = databases.directory;
+    var accounts =
+        new JdbcAccountDirectory(
+            JdbcClient.create(directory),
+            IdentityRegistrationConfiguration.transactions(directory));
+    Map<ShardId, JdbcAvatars> shards = new EnumMap<>(ShardId.class);
+    databases.shards.forEach(
+        (id, source) ->
+            shards.put(
+                id,
+                new JdbcAvatars(
+                    JdbcClient.create(source),
+                    IdentityRegistrationConfiguration.transactions(source))));
+    return new AvatarService(
+        accounts,
+        shards::get,
+        new WebpAvatarConverter(),
+        IdentityRegistrationConfiguration.sealer(properties, new SecureRandom()),
+        Clock.systemUTC(),
+        portalOrigin == null || portalOrigin.isBlank() ? null : portalOrigin,
+        AVATAR_LINK);
   }
 
   @Bean
