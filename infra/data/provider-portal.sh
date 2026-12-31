@@ -97,6 +97,61 @@ reads=("${requests[@]}" "${answers[@]}")
 dead=("${requests[@]/%/.dlq}")
 writes=(rs.pp.cp.{room-search,provider-rooms,booking-{quote,create,status,cancel}}.reply
   rs.pp.cp.booking-outcome rs.pp.cp.{rating-statistics,public-reviews}.request)
+# Only a fully established login may take the password-only path. An incomplete
+# or unexpected permission/credential state needs an operator to reconcile it;
+# never grant further permissions or move offsets in that state.
+permissions=$(kafka acls --list --principal User:provider-portal 2>&1) || { echo 'Cannot verify Provider Portal permissions.' >&2; exit 1; }
+credentials=$(kafka configs --describe --entity-type users --entity-name provider-portal 2>&1) || { echo 'Cannot verify Provider Portal credential.' >&2; exit 1; }
+expected_permissions=$(
+  for topic in "${reads[@]}"; do printf 'TOPIC %s LITERAL READ\nTOPIC %s LITERAL DESCRIBE\n' "$topic" "$topic"; done
+  for topic in "${dead[@]}" "${writes[@]}"; do printf 'TOPIC %s LITERAL WRITE\nTOPIC %s LITERAL DESCRIBE\n' "$topic" "$topic"; done
+  printf 'GROUP pp- PREFIXED READ\nGROUP pp- PREFIXED DESCRIBE\n'
+)
+actual_permissions=$(awk '
+  /^[[:space:]]*$/ { next }
+  /^Current ACLs for resource `ResourcePattern\(/ {
+    if (key && !entries) exit 1
+    entries=0
+    resource=$0
+    sub(/^Current ACLs for resource `ResourcePattern\(resourceType=/, "", resource)
+    sub(/\)`:[[:space:]]*$/, "", resource)
+    if (split(resource, fields, ", ") != 3 || fields[2] !~ /^name=/ || fields[3] !~ /^patternType=/) exit 1
+    key=fields[1] " " substr(fields[2], 6) " " substr(fields[3], 13)
+    if (seen[key]++) exit 1
+    next
+  }
+  /^[[:space:]]*\(principal=User:provider-portal, host=\*, operation=[A-Z]+, permissionType=ALLOW\)[[:space:]]*$/ {
+    if (!key) exit 1
+    operation=$0
+    sub(/^.*operation=/, "", operation)
+    sub(/, permissionType=ALLOW\)[[:space:]]*$/, "", operation)
+    entries++
+    print key, operation
+    next
+  }
+  { exit 1 }
+  END { if (key && !entries) exit 1 }
+' <<< "$permissions") || { echo 'Cannot verify Provider Portal permissions; stop and reconcile the login.' >&2; exit 1; }
+credential_state=absent
+credential_lines=0
+while IFS= read -r line; do
+  [[ -z "$line" ]] && continue
+  ((++credential_lines == 1)) || { echo 'Cannot verify Provider Portal credential.' >&2; exit 1; }
+  case "$line" in
+    "SCRAM credential configs for user-principal 'provider-portal' are SCRAM-SHA-512=iterations=8192") credential_state=present ;;
+    "Error retrieving SCRAM credential configs for user-principal 'provider-portal': ExecutionException: org.apache.kafka.common.errors.ResourceNotFoundException:"*) ;;
+    *) echo 'Cannot verify Provider Portal credential; stop and reconcile the login.' >&2; exit 1 ;;
+  esac
+done <<< "$credentials"
+has_access=''
+if [[ -n "$actual_permissions" || "$credential_state" == present ]]; then
+  if [[ "$credential_state" != present || "$(sort <<< "$actual_permissions")" != "$(sort <<< "$expected_permissions")" ]]; then
+    echo 'Incomplete or unexpected Provider Portal login; stop and reconcile it before retrying.' >&2
+    exit 1
+  fi
+  has_access=yes
+fi
+
 for topic in "${reads[@]}" "${dead[@]}" "${writes[@]}"; do
   kafka topics --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
     --config retention.ms=604800000
@@ -173,7 +228,11 @@ settle() {
   missing=$(awk '$3 == "-"' <<< "$now")
   waiting=$(awk '$3 != "-" && $3 != $4' <<< "$now")
   # A Provider Portal that already works keeps its place. This run may only change the password.
-  if [[ -n "$has_access" && -z "$missing" ]]; then return 0; fi
+  if [[ -n "$has_access" ]]; then
+    if [[ -z "$missing" ]]; then return 0; fi
+    echo "Stop and reconcile the established group's missing positions before rotating its password: $group" >&2
+    return 1
+  fi
   if [[ -n "$state" && "$state" != Empty && "$state" != Dead ]]; then
     echo "The group $group is in use. Stop the Provider Portal's services and run this again." >&2
     return 1
@@ -204,9 +263,6 @@ settle() {
     return 1
   fi
 }
-permissions=$(kafka acls --list --principal User:provider-portal)
-has_access=''
-if [[ "$permissions" == *"(principal=User:provider-portal,"* ]]; then has_access=yes; fi
 settle pp-booking rs.cp.pp.{booking-{quote,create,status,cancel}.request,payment-settlement}
 settle pp-property rs.cp.pp.{room-search,provider-rooms}.request
 

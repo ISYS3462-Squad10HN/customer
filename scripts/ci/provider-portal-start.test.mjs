@@ -15,6 +15,22 @@ const booking = [
   'rs.cp.pp.payment-settlement',
 ];
 const property = ['rs.cp.pp.room-search.request', 'rs.cp.pp.provider-rooms.request'];
+const readTopics = [...booking, ...property, 'rs.cp.pp.rating-statistics.reply', 'rs.cp.pp.public-reviews.reply'];
+const writeTopics = [
+  ...[...booking, ...property].map((topic) => `${topic}.dlq`),
+  ...[...booking.slice(0, 4), ...property].map((topic) => topic.replace('rs.cp.pp.', 'rs.pp.cp.').replace('.request', '.reply')),
+  'rs.pp.cp.booking-outcome', 'rs.pp.cp.rating-statistics.request', 'rs.pp.cp.public-reviews.request',
+];
+const aclLines = (type, name, pattern, operation) =>
+  `Current ACLs for resource \`ResourcePattern(resourceType=${type}, name=${name}, patternType=${pattern})\`:\n` +
+  [operation, 'DESCRIBE'].map((op) => ` (principal=User:provider-portal, host=*, operation=${op}, permissionType=ALLOW)\n`).join('');
+const completeAcl = [
+  ...readTopics.map((topic) => aclLines('TOPIC', topic, 'LITERAL', 'READ')),
+  ...writeTopics.map((topic) => aclLines('TOPIC', topic, 'LITERAL', 'WRITE')),
+  aclLines('GROUP', 'pp-', 'PREFIXED', 'READ'),
+].join('\n');
+const completeCredential = "SCRAM credential configs for user-principal 'provider-portal' are SCRAM-SHA-512=iterations=8192\n";
+
 
 // A broker with one partition per topic, whose newest offset is 7. "offsets" holds "group topic committed" lines.
 // Like the real tool, consumer-groups prints its errors and still exits with 0.
@@ -35,7 +51,8 @@ const broker = `kafka-tool() {
       if [[ "\${PARTIAL_OFFSETS:-}" == "\${topics[0]}" ]]; then count=2; fi
       echo "Topic: \${topics[0]} PartitionCount: $count ReplicationFactor: 1"
       for ((i=0; i<count; i++)); do echo "Topic: \${topics[0]} Partition: $i Leader: 1 Replicas: 1 Isr: 1"; done ;;
-    acls*--list*) if [[ -f access ]]; then echo ' (principal=User:provider-portal, host=*)'; fi ;;
+    acls*--list*) cat access ;;
+    configs*--describe*) cat credential ;;
     get-offsets*) sort -u topics | grep -Ex -- "\${topics[0]}" | sed "s/$/:0:\${INVALID_OFFSET:-7}/" ;;
     *--list*--state*)
       echo 'GROUP STATE'
@@ -55,11 +72,12 @@ const broker = `kafka-tool() {
 }
 `;
 
-function start({ offsets = [], access = false, env = {} } = {}) {
+function start({ offsets = [], access = false, permissions = access ? completeAcl : '', credential = access ? completeCredential : '', env = {} } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'provider-portal-'));
   try {
     writeFileSync(join(cwd, 'offsets'), offsets.map((line) => `${line}\n`).join(''));
-    if (access) writeFileSync(join(cwd, 'access'), '');
+    writeFileSync(join(cwd, 'access'), permissions);
+    writeFileSync(join(cwd, 'credential'), credential);
     const testable = script.replace('"/opt/kafka/bin/kafka-$tool.sh"', 'kafka-tool "$tool"');
     assert.notEqual(testable, script);
     const run = spawnSync('bash', ['-s'], {
@@ -212,4 +230,29 @@ test('a new password leaves a connected Provider Portal where it is', () => {
 test('a login from before with missing starting points is reported', () => {
   const run = start({ access: true, offsets: at(3, { 'pp-booking': booking.slice(0, 2) }), env: { STATE: 'Stable' } });
   refused(run, /Stop/);
+});
+
+test('an incomplete credential or permission inventory refuses changes and preserves positions', () => {
+  const offsets = at(3);
+  for (const [permissions, credential] of [
+    [aclLines('TOPIC', booking[0], 'LITERAL', 'READ'), ''],
+    [completeAcl, ''],
+    ['', completeCredential],
+    [aclLines('TOPIC', booking[0], 'LITERAL', 'READ'), completeCredential],
+  ]) {
+    const run = start({ offsets, permissions, credential });
+    refused(run, /Incomplete or unexpected Provider Portal login/);
+    assert.deepEqual(run.committed, offsets.sort());
+    assert.equal(run.calls.some((call) => call.includes('--reset-offsets')), false);
+  }
+});
+
+test('credential and permission lookup failures never move positions or add access', () => {
+  for (const call of ['acls*--list*', 'configs*--describe*']) {
+    const offsets = at(3);
+    const run = start({ offsets, env: { FAIL: call } });
+    refused(run, /Cannot verify Provider Portal/);
+    assert.deepEqual(run.committed, offsets.sort());
+    assert.equal(run.calls.some((made) => made.includes('--reset-offsets')), false);
+  }
 });

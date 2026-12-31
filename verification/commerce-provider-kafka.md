@@ -108,7 +108,7 @@ It never moves a group that already exists without a decision. If such a group h
 | `PROVIDER_PORTAL_BACKLOG=skip` | PP never sees the requests that wait. Use it for old fixture bookings. |
 | `PROVIDER_PORTAL_BACKLOG=keep` | PP answers them. Positions that are missing start at the newest message. |
 
-A group that is in use must be stopped first. Only a login that already works, with every position saved, can run the script again while PP is connected, for example for a new password.
+A group that is in use must be stopped first. Only a login with the complete expected permissions, the existing SCRAM credential and every position saved can run the script again while PP is connected, for example for a new password. If the initial onboarding was interrupted, any incomplete or unexpected permission or credential state is refused before offsets or access are changed. Reconcile that state through the reviewed removal and onboarding procedure before retrying; do not treat a partial setup as routine password maintenance.
 
 To remove access, run the same command with `remove` at the end. It also stops a client that is connected. Access is gone only when it ends with `The Provider Portal login is removed.` If Kafka cannot be reached or refuses the admin login, the script fails and says that access may remain. Run the script again to change the password. An open connection survives a password change, so restart Kafka too if the old password leaked.
 
