@@ -159,6 +159,8 @@ Browser checks against the local Docker stack used Chromium at 1280 × 920, 390 
 | Shared catalogue | A browser fixture returned three listed rooms. The page displayed the catalogue warning and offered no local room booking link. |
 | Premium | Two tabs recovered the same payment ID. After decline both showed the verified result. Guest A remained Standard after reload and retry with a new payment ID. Guest B showed the existing active expiry. Successful activation and duplicate callback handling were tested in Commerce. |
 
+The signed Testing stand-in stages a reader-only image before its separately approved [USD cutover](../infra/testing-cd/provider/README.md#quote-currency-cutover); this local Commerce demo needs no broker cutover.
+
 The KRW amounts and screenshots in this historical run predate the USD fixture. They are evidence of that run, not expected prices for new bookings. The portal still understands an already accepted KRW quote and its original refund; no stored transaction is converted.
 
 The 14 Dec 2026 local run used the uncommitted integration worktree based on `ec206be63433e7d5739cda0082990563902a5865`. The build passed 48 Commerce, 31 Discovery and 3 gateway Java tests, and 301 frontend tests in each build mode. Browser checks covered keyboard sign-in, refreshed quote acceptance, history, account change, a room outage, mobile KRW display and Premium activation. The final Checkout recovery run kept CP order `01a273d7-5666-70d4-b734-99a96c238612` through reload and refund. PostgreSQL showed one capture, one booking command, one simulated owner order and one refund. A separate restart and broker pause confirmed the original attempt could be recovered and the queued booking dispatched after Kafka resumed.

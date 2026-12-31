@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -16,6 +17,7 @@ import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,8 +109,18 @@ final class FixtureBookingLink implements SmartLifecycle {
       }
       if (Thread.currentThread().isInterrupted()) return;
     }
-    bookings.restore(history, ends, this::send);
+    // A previous attempt's marker may already have crossed the initial end-offset snapshot.
+    live.stream().filter(FixtureQuoteCutover::isMarker).forEach(history::add);
+    var markerAck = new AtomicReference<RecordMetadata>();
+    bookings.restore(
+        history,
+        ends,
+        record -> {
+          var metadata = send(record);
+          if (isCurrencyMarker(record)) markerAck.set(metadata);
+        });
     history.clear();
+    if (markerAck.get() != null) readBackCurrencyMarker(consumer, bookings, live, markerAck.get());
     bookings.replyTopics().forEach(producer::partitionsFor);
     var lateReplies = new ArrayList<LateReply>();
     answer(bookings, live.stream(), lateReplies);
@@ -125,6 +137,32 @@ final class FixtureBookingLink implements SmartLifecycle {
     }
   }
 
+  /**
+   * A successful send alone is not a read of the authoritative recovery history. Buffer live
+   * requests.
+   */
+  private static void readBackCurrencyMarker(
+      Consumer<String, byte[]> consumer,
+      FixtureBookingPartner bookings,
+      List<ConsumerRecord<String, byte[]>> live,
+      RecordMetadata ack) {
+    if (!ack.hasOffset()) throw new IllegalStateException("Missing currency marker offset");
+    long deadline = System.nanoTime() + LOOKUP_LIMIT.toNanos();
+    while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
+      boolean observed = false;
+      for (var record : consumer.poll(POLL)) {
+        live.add(record);
+        bookings.checkRecoveryRecord(record);
+        observed |=
+            FixtureQuoteCutover.isMarker(record)
+                && record.partition() == ack.partition()
+                && record.offset() >= ack.offset();
+      }
+      if (observed) return;
+    }
+    throw new IllegalStateException("Fixture currency boundary not visible; do not serve bookings");
+  }
+
   private static Stream<TopicPartition> partitions(
       Consumer<String, byte[]> consumer, String topic) {
     var found = consumer.partitionsFor(topic, LOOKUP_LIMIT);
@@ -138,7 +176,9 @@ final class FixtureBookingLink implements SmartLifecycle {
       FixtureBookingPartner bookings,
       Stream<ConsumerRecord<String, byte[]>> records,
       List<LateReply> lateReplies) {
-    records
+    var batch = records.toList();
+    batch.forEach(bookings::checkRecoveryRecord);
+    batch.stream()
         .filter(record -> !record.topic().equals(FixtureBookings.CLOSURES))
         .sorted(Comparator.comparingLong(ConsumerRecord::timestamp))
         .forEach(
@@ -152,9 +192,22 @@ final class FixtureBookingLink implements SmartLifecycle {
             });
   }
 
-  private void send(ProducerRecord<String, byte[]> message) {
+  private static boolean isCurrencyMarker(ProducerRecord<String, byte[]> message) {
+    return FixtureBookings.CLOSURES.equals(message.topic())
+        && FixtureQuoteCutover.KEY.equals(message.key());
+  }
+
+  private RecordMetadata send(ProducerRecord<String, byte[]> message) {
     try {
-      producer.send(message).get(SEND_LIMIT_SECONDS, TimeUnit.SECONDS);
+      var submitted = producer.send(message);
+      while (true) {
+        try {
+          return submitted.get(SEND_LIMIT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException waiting) {
+          // This only timed out waiting locally. The broker may still append this exact send.
+          if (!isCurrencyMarker(message)) throw waiting;
+        }
+      }
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(

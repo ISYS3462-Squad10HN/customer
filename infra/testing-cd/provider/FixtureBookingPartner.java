@@ -13,6 +13,8 @@ import org.apache.kafka.common.TopicPartition;
 interface FixtureBookingPartner extends FixtureResponder {
   List<String> replyTopics();
 
+  default void checkRecoveryRecord(ConsumerRecord<String, byte[]> record) {}
+
   /** Install any private replay metadata before serving messages from this broker snapshot. */
   default void restore(
       List<ConsumerRecord<String, byte[]>> history,

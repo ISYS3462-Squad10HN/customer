@@ -101,17 +101,42 @@ final class FixtureBookings implements FixtureBookingPartner {
   private final Map<String, FixtureBooking> orders = new HashMap<>();
   private final Map<String, Settlement> settlements = new HashMap<>();
   private List<Long> firstUsdOffsets = List.of();
+  private final FixtureQuoteCutover.Session cutoverSession;
+  private final boolean mayInitialize;
+  private boolean legacyUntilCutover;
+
+  FixtureBookings() {
+    this(new FixtureQuoteCutover.Session(), false);
+  }
+
+  FixtureBookings(FixtureQuoteCutover.Session cutoverSession, boolean mayInitialize) {
+    this.cutoverSession = cutoverSession;
+    this.mayInitialize = mayInitialize;
+    this.legacyUntilCutover = !mayInitialize;
+  }
 
   @Override
   public void restore(
       List<ConsumerRecord<String, byte[]>> history,
       Map<TopicPartition, Long> ends,
       java.util.function.Consumer<ProducerRecord<String, byte[]>> persist) {
-    var cutover = FixtureQuoteCutover.read(history, ends);
+    var cutover = cutoverSession.select(history, ends, mayInitialize);
     firstUsdOffsets = cutover.firstUsd();
+    legacyUntilCutover = !mayInitialize && !cutover.recorded();
     restore(history);
     // Synchronous Kafka acknowledgement before this instance can answer or emit a money decision.
-    if (!cutover.recorded()) persist.accept(cutover.marker());
+    if (mayInitialize && !cutover.recorded()) persist.accept(cutover.marker());
+  }
+
+  @Override
+  public void checkRecoveryRecord(ConsumerRecord<String, byte[]> record) {
+    if (FixtureQuoteCutover.isMarker(record)
+        && (legacyUntilCutover
+            || !java.util.Arrays.equals(
+                record.value(), new FixtureQuoteCutover(firstUsdOffsets, true).marker().value()))) {
+      throw new IllegalStateException("Conflicting fixture currency marker; stop before answering");
+    }
+    if (FixtureQuoteCutover.isMarker(record)) cutoverSession.observed();
   }
 
   /** The newest report about one payment decision, or null. */
@@ -255,8 +280,9 @@ final class FixtureBookings implements FixtureBookingPartner {
       return quote(
           read(request, FixtureQuote.Request.class),
           at,
-          !firstUsdOffsets.isEmpty()
-              && request.offset() < firstUsdOffsets.get(request.partition()));
+          legacyUntilCutover
+              || (!firstUsdOffsets.isEmpty()
+                  && request.offset() < firstUsdOffsets.get(request.partition())));
     if (topic.equals(requestTopic(CREATE))) return create(read(request, Create.class), at);
     if (topic.equals(requestTopic(CANCEL))) return cancel(read(request, Cancel.class), at);
     return status(read(request, StatusRequest.class), at);

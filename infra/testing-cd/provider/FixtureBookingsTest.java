@@ -85,7 +85,7 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   }
 
   private void assertRejectedQuote(String body, String code) {
-    bookings = new FixtureBookings();
+    bookings = freshBookings();
     var reply = ask("booking-quote", body);
     assertThat(reply.path("status").asString()).isEqualTo("REJECTED");
     assertThat(reply.path("error").path("errorCode").asString()).isEqualTo(code);
@@ -152,7 +152,7 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   }
 
   private void assertRefundedCreate(JsonNode quote, String body, String code, long amount) {
-    bookings = new FixtureBookings();
+    bookings = freshBookings();
     now = START;
     assertThat(ask("booking-quote", "{" + stay(BAY) + "}").path("quoteId").asString())
         .isEqualTo(quote.path("quoteId").asString());
@@ -184,7 +184,7 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   @Test
   void aCustomerCanCancelBeforeAndAfterTheHotelConfirms() {
     for (var wait : List.of(Duration.ofSeconds(1), LONG_AFTER)) {
-      bookings = new FixtureBookings();
+      bookings = freshBookings();
       history.clear();
       now = START;
       var created = book(BAY);
@@ -282,7 +282,7 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   @Test
   void oneHotelInEachCityDeclinesEveryBooking() {
     for (var hotel : List.of(room("JP-TYO", "Nami Hostel"), room("KR-SEL", "Nabi Hostel"))) {
-      bookings = new FixtureBookings();
+      bookings = freshBookings();
       now = START;
       var bookingId = book(hotel).path("bookingId").asString();
       later(LONG_AFTER);
@@ -302,7 +302,7 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   @Test
   void oneHotelInEachCityConfirmsAndLaterCancels() {
     for (var hotel : List.of(room("JP-TYO", "Tsubaki Villa"), room("KR-SEL", "Haebit Villa"))) {
-      bookings = new FixtureBookings();
+      bookings = freshBookings();
       now = START;
       book(hotel);
       later(LONG_AFTER);
@@ -422,7 +422,7 @@ class FixtureBookingsTest extends FixtureBookingScenario {
   }
 
   private void assertCancelledAt(Choice hotel, int seconds, List<String> decisions) {
-    bookings = new FixtureBookings();
+    bookings = freshBookings();
     now = START;
     var bookingId = book(hotel).path("bookingId").asString();
     later(Duration.ofSeconds(seconds));

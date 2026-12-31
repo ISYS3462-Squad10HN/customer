@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -42,10 +43,31 @@ class FixtureBookingLinkTest {
         @Override
         public synchronized Future<RecordMetadata> send(ProducerRecord<String, byte[]> message) {
           var failure = beforeSend.apply(message);
-          return failure == null ? super.send(message) : CompletableFuture.failedFuture(failure);
+          if (failure != null) return CompletableFuture.failedFuture(failure);
+          var sent = super.send(message);
+          if (!FixtureQuoteCutover.KEY.equals(message.key())) return sent;
+          if (publishMarkers) {
+            var tp = new TopicPartition(FixtureBookings.CLOSURES, 0);
+            var reader =
+                consumers.stream()
+                    .filter(c -> !c.closed() && c.assignment().contains(tp))
+                    .findFirst()
+                    .orElseThrow();
+            reader.addRecord(
+                new ConsumerRecord<>(
+                    tp.topic(),
+                    0,
+                    Math.max(1000L, reader.position(tp)),
+                    message.key(),
+                    message.value()));
+          }
+          return markerFuture.apply(sent);
         }
       };
   private Function<ProducerRecord<String, byte[]>, Exception> beforeSend = message -> null;
+  private Function<Future<RecordMetadata>, Future<RecordMetadata>> markerFuture =
+      Function.identity();
+  private boolean publishMarkers = true;
   private Clock clock = Clock.systemUTC();
   private final List<MockConsumer<String, byte[]>> consumers = new ArrayList<>();
   private FixtureBookingLink link;
@@ -93,9 +115,14 @@ class FixtureBookingLinkTest {
 
   private void start() {
     var next = consumers.iterator();
+    var currencyEpoch = new FixtureQuoteCutover.Session();
     link =
         new FixtureBookingLink(
-            FixtureBookings::new, next::next, producer, clock, Duration.ofMillis(10));
+            () -> new FixtureBookings(currencyEpoch, true),
+            next::next,
+            producer,
+            clock,
+            Duration.ofMillis(10));
     link.start();
   }
 
@@ -111,6 +138,56 @@ class FixtureBookingLinkTest {
     return producer.history().stream()
         .filter(message -> !FixtureQuoteCutover.KEY.equals(message.key()))
         .toList();
+  }
+
+  @Test
+  void anAmbiguousMarkerWaitsForTheSameFutureAndItsDurableRecord() throws Exception {
+    var customer = new FixtureBookingScenario();
+    var seoul = FixtureBookingScenario.room("KR-SEL", "Haneul Suites");
+    var pendingQuote = customer.request("booking-quote", "{" + customer.stay(seoul) + "}");
+    var reader = consumer(0);
+    consumers.add(reader);
+    var localTimeout = new CompletableFuture<Boolean>();
+    var realAck = new CompletableFuture<Future<RecordMetadata>>();
+    var delayed =
+        new CompletableFuture<RecordMetadata>() {
+          @Override
+          public RecordMetadata get(long timeout, TimeUnit unit)
+              throws InterruptedException,
+                  java.util.concurrent.ExecutionException,
+                  TimeoutException {
+            if (localTimeout.complete(true)) throw new TimeoutException("only the wait expired");
+            return super.get(timeout, unit);
+          }
+        };
+    publishMarkers = false;
+    markerFuture =
+        sent -> {
+          realAck.complete(sent);
+          return delayed;
+        };
+    start();
+    localTimeout.get(5, TimeUnit.SECONDS);
+    reader.addRecord(pendingQuote);
+    var ack = realAck.get().get(5, TimeUnit.SECONDS);
+    delayed.complete(ack);
+    // The quote has been consumed after the snapshot, but no reply until broker read-back.
+    var quotes = new TopicPartition(pendingQuote.topic(), 0);
+    await(() -> reader.position(quotes) > pendingQuote.offset());
+    assertThat(replies()).isEmpty();
+    var marker = producer.history().getFirst();
+    reader.addRecord(
+        new ConsumerRecord<>(
+            marker.topic(), ack.partition(), ack.offset(), marker.key(), marker.value()));
+    await(() -> !replies().isEmpty());
+    assertThat(
+            producer.history().stream()
+                .filter(m -> FixtureQuoteCutover.KEY.equals(m.key()))
+                .count())
+        .isEqualTo(1);
+    var quoted = FixtureBookingScenario.json(replies().getFirst());
+    assertThat(quoted.path("currency").asString()).isEqualTo("USD");
+    assertThat(quoted.path("amountMinor").asLong()).isEqualTo(seoul.price() * 100L * 2);
   }
 
   private List<String> answered() {
@@ -256,9 +333,14 @@ class FixtureBookingLinkTest {
   void anUndeliveredDecisionIsSentAgainFromTheRememberedRequests() throws Exception {
     var customer = new FixtureBookingScenario();
     customer.book(FixtureBookingScenario.BAY);
+    // Both simulated broker connections see the same durable epoch. The failing send below
+    // is the booking outcome, not loss of the broker's private compacted history.
+    var marker = new FixtureQuoteCutover(List.of(0L), true).marker();
+    var history = new ArrayList<>(customer.history);
+    history.add(new ConsumerRecord<>(marker.topic(), 0, 0, marker.key(), marker.value()));
     for (int run = 0; run < 2; run++) {
       var consumer = consumer(0);
-      deliver(consumer, customer.history);
+      deliver(consumer, history);
       consumers.add(consumer);
     }
     clock = new ManualClock(FixtureBookingScenario.START.plusSeconds(20));

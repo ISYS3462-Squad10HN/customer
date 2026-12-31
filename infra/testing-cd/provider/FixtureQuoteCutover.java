@@ -18,6 +18,36 @@ record FixtureQuoteCutover(List<Long> firstUsd, boolean recorded) {
   private static final String QUOTES = "rs.cp.pp.booking-quote.request";
   private static final String VERSION = "v1:" + QUOTES + ":";
 
+  /** One candidate per responder lifetime, even when an acknowledgement or consumer is lost. */
+  static final class Session {
+    private List<Long> selected;
+    private boolean witnessed;
+
+    void observed() {
+      witnessed = true;
+    }
+
+    FixtureQuoteCutover select(
+        List<ConsumerRecord<String, byte[]>> history,
+        Map<TopicPartition, Long> ends,
+        boolean mayInitialize) {
+      var snapshot = read(history, ends);
+      if (witnessed && !snapshot.recorded()) throw invalid();
+      if (selected == null && !mayInitialize && !snapshot.recorded()) return snapshot;
+      if (selected == null) selected = snapshot.firstUsd();
+      else if (snapshot.recorded() && !snapshot.firstUsd().equals(selected)) throw invalid();
+      else if (!snapshot.recorded()) {
+        // The second fetch may see fresh quote requests but not the earlier marker yet.
+        if (selected.size() != snapshot.firstUsd().size()) throw invalid();
+        for (int i = 0; i < selected.size(); i++) {
+          if (selected.get(i) > snapshot.firstUsd().get(i)) throw invalid();
+        }
+      }
+      witnessed |= snapshot.recorded();
+      return new FixtureQuoteCutover(selected, snapshot.recorded());
+    }
+  }
+
   static FixtureQuoteCutover read(
       List<ConsumerRecord<String, byte[]>> history, Map<TopicPartition, Long> ends) {
     var partitions = ends.keySet().stream().filter(p -> p.topic().equals(QUOTES)).toList();
