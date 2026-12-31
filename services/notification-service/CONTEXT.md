@@ -18,6 +18,12 @@ An unavailable lookup returns 503 before streaming or closes an existing
 stream. The lookup budget is two seconds. No request object is read on the
 stream worker. Disable Inbox before removing the adapter.
 
+Local fixture acceptance: `mvn -pl services/notification-service -am test`. The
+loopback HTTP test uses the real adapter/controller with synthetic Redis/store
+responses: recipient-scoped history, empty no-store 410, denied and unavailable
+sessions, revocation during history and stream closure before private hints.
+It does not provision or verify the Identity ACL or run signed Testing.
+
 Delivery for authorised in-app inbox entries, SSE and transactional email. See the [agreed M2 boundary](../../architecture/notification-boundary.md). Identity, Commerce and Regional Engagement retain policy and event ownership.
 
 ## Inputs

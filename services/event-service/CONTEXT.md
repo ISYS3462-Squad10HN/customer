@@ -16,6 +16,11 @@ forwarding and Event checks expiry at entry. Missing or ambiguous identity
 returns 401. Premium entitlement and admin authorization stay with their
 existing controllers and services. Disable endpoints before removing the filter.
 
+Local fixture acceptance: `mvn -pl services/event-service -am test`. The
+controller/filter tests exercise customer ownership, Premium access, admin
+read/write authorization and rejection of missing or browser-bearer credentials.
+They prove only the provisional private-hop contract, not signed gateway access.
+
 Regional events, favourites and suggestion policy. The [M2 Notification boundary](../../architecture/notification-boundary.md) moves inbox, SSE and channel delivery out of Regional Engagement without moving eligibility rules.
 
 C4: [Regional Engagement container](../../docs/design/M2-C4-Views.md#backend-container-diagram), opened in the [Regional Engagement component view](../../docs/design/M2-C4-Views.md#backend-2-regional-engagement-service). Partner: Provider Portal. Notification owns channel delivery in the agreed M2 split; this bootstrap adds its scaffold only.
