@@ -7,6 +7,7 @@ import { PortalRoot } from './PortalRoot';
 import { portalSession } from '../features/sign-in/session';
 import type { ApiRequest } from '../shared/http';
 import { createBookingService } from '../features/trips/services/bookingService';
+import { cancellationKey } from '../features/trips/services/cancellation';
 import type { Booking } from '../features/trips/model/booking.types';
 import type { SuggestionSource } from '../features/event-suggestions/SuggestionHistory';
 
@@ -360,3 +361,48 @@ test('PortalRoot preserves payment recovery and lets a confirmed stay request ca
   );
   expect(host.textContent).toContain('Cancellation requested.');
 });
+
+test('a notice that removes cancellation eligibility dismisses the dialog and restores focus', async () => {
+  vi.useFakeTimers();
+  await render();
+  await click('Request cancellation');
+  expect(host.querySelector('dialog')?.open).toBe(true);
+
+  detail = () =>
+    Response.json({ ...original, status: 'CANCELLED_BY_PROVIDER' });
+  invalidate!();
+  await act(async () => vi.advanceTimersByTime(500));
+
+  expect(host.querySelector('dialog')?.open).toBe(false);
+  expect(host.ownerDocument.activeElement?.textContent).toBe('Order details');
+  expect(button('Request cancellation')).toBeUndefined();
+  expect(writes()).toHaveLength(0);
+});
+
+test.each(['damaged', 'blocked'] as const)(
+  'a %s intent store after opening the dialog refuses to dispatch a cancellation',
+  async (failure) => {
+    await render();
+    await click('Request cancellation');
+    const storage =
+      failure === 'blocked'
+        ? vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+            throw new DOMException(
+              'Storage is unavailable',
+              'QuotaExceededError',
+            );
+          })
+        : undefined;
+    if (!storage) sessionStorage.setItem(cancellationKey(customer, id), '{');
+    try {
+      await click('Send request');
+      expect(writes()).toHaveLength(0);
+      expect(host.textContent).toContain(
+        'This browser could not keep a safe cancellation retry.',
+      );
+      expect(button('Request cancellation')).toBeUndefined();
+    } finally {
+      storage?.mockRestore();
+    }
+  },
+);
