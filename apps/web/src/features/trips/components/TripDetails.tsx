@@ -1,6 +1,7 @@
 import {
   createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,6 +15,7 @@ import { formatBookingMoney } from '../model/bookingMoney';
 import { reviewStatus } from '../model/bookingStatus';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
+import { TripCancellation, TripCancellationContext } from './TripCancellation';
 import { LoadingState } from '../../../shared/ui/StateView';
 import { flyTo } from '../../../shared/headless/motion';
 import { setBadge } from '../../../shared/headless/navBadges';
@@ -71,6 +73,7 @@ export function TripDetails({
     booking.pmsBookingId == null &&
     booking.providerBookingId == null;
   const heading = useRef<HTMLHeadingElement>(null);
+  const cancellation = useContext(TripCancellationContext);
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   // Celebrate only a confirmation a read has just shown, never a click or a receipt.
   const lastStatus = useRef<Booking['status']>(undefined);
@@ -180,9 +183,20 @@ export function TripDetails({
       )}
       <TripActions.Consumer>
         {(Actions) =>
-          Actions && (
+          Actions ? (
             <Actions booking={booking} refresh={refresh} retry={retry} />
-          )
+          ) : cancellation ? (
+            <TripCancellation
+              id={id}
+              access={cancellation}
+              booking={booking}
+              retained={retainedValue}
+              blocked={Boolean(error && !retainedValue)}
+              refresh={refresh}
+              retry={retry}
+              focusHeading={() => heading.current?.focus()}
+            />
+          ) : null
         }
       </TripActions.Consumer>
       {booking && (

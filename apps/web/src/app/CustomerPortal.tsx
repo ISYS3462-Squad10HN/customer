@@ -42,6 +42,7 @@ import {
   useTripsMemory,
 } from '../features/trips/pages/TripsProvider';
 import { bookingGroups } from '../features/trips/model/booking.types';
+import { TripCancellationContext } from '../features/trips/components/TripCancellation';
 import type { Booking } from '../features/trips/model/booking.types';
 import { BookingReadError } from '../features/trips/services/bookingService';
 import { ReviewEntryLink } from '../features/reviews/components';
@@ -105,8 +106,29 @@ export function Trips(props: PortalPageProps) {
 
 function Order(props: PortalPageProps) {
   const login = useContext(LoginContext);
+  return login && <SignedInOrder login={login} {...props} />;
+}
+
+function SignedInOrder({
+  login,
+  ...props
+}: PortalPageProps & { login: Login & { reviewRevision: number } }) {
+  const memory = useTripsMemory(login.bookings, login.sessionKey);
+  const invalidateTrips = useCallback(() => {
+    bookingGroups.forEach((group) => memory?.forget(group));
+  }, [memory]);
+  const cancellation =
+    login.request && login.customerId && login.isCurrent
+      ? {
+          request: login.request,
+          customerId: login.customerId,
+          isCurrent: login.isCurrent,
+          subscribe: login.inboxSource?.subscribe,
+          invalidateTrips,
+        }
+      : null;
   return (
-    login && (
+    <TripCancellationContext.Provider value={cancellation}>
       <TripsOrderRoute
         reviewRevision={login.reviewRevision}
         {...props}
@@ -118,7 +140,7 @@ function Order(props: PortalPageProps) {
             : undefined
         }
       />
-    )
+    </TripCancellationContext.Provider>
   );
 }
 
