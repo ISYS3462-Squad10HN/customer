@@ -1,4 +1,5 @@
-import { loadStripe, type Stripe } from '@stripe/stripe-js';
+import type { Stripe } from '@stripe/stripe-js';
+import { loadStripe } from '@stripe/stripe-js/pure';
 
 /** Stripe's hosted card fields. Card numbers stay inside Stripe's frames, never in this app. */
 export type Card = {

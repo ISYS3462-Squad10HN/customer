@@ -78,6 +78,19 @@ allow commerce Read --group cp-commerce
 allow pp-fixture Read "${writes[@]/#/--topic=}"
 allow pp-fixture Write "${reads[@]/#/--topic=}"
 
+# Payout account setup, where PP asks and CP answers. A request has an email and an answer can have a
+# single-use link, so both last ten minutes and neither has a dead-letter topic.
+payout=(rs.pp.cp.payout-account.request rs.cp.pp.payout-account.reply)
+for topic in "${payout[@]}"; do
+  kafka topics --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=600000 --config segment.ms=600000
+done
+allow pp-fixture Write --topic "${payout[0]}"
+allow pp-fixture Read --topic "${payout[1]}"
+allow pp-fixture Read --group roomscanner.pp.fixture.payouts
+allow commerce Read --topic "${payout[0]}"
+allow commerce Write --topic "${payout[1]}"
+
 # A paid cancellation must survive a restart even after the requests expire.
 closure=roomscanner.testing.pp.closures
 kafka topics --create --if-not-exists --topic "$closure" --partitions 1 --replication-factor 1 \

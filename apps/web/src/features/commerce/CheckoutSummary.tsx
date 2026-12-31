@@ -140,7 +140,7 @@ export function PriceSummary({
   children,
 }: {
   quote: Quote;
-  previous?: Quote;
+  previous?: Pick<Quote, 'currency' | 'amountMinor'>;
   heading: Ref<HTMLHeadingElement>;
   children: ReactNode;
 }) {
