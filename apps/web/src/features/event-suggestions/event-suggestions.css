@@ -77,3 +77,27 @@
   text-align: center;
   line-height: 1.4;
 }
+
+.inbox-updates {
+  display: grid;
+  gap: var(--rs-space-4);
+}
+.inbox-updates h2 {
+  margin-block: 0 var(--rs-space-2);
+}
+.inbox-updates article p {
+  margin-block: var(--rs-space-4) 0;
+}
+.inbox-updates .rs-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: var(--rs-space-1);
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+.inbox-updates bdi {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

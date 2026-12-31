@@ -54,6 +54,7 @@ export function EventAdminList({ state, retry, links = adminLinks }: Props) {
       aria-label="Event management"
       className="rs-stay rs-stay-content event-admin-list"
     >
+      <h1>Manage regional events</h1>
       <a
         className="rs-button rs-button--primary"
         href={links.create}

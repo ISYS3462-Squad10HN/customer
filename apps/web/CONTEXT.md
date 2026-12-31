@@ -21,6 +21,14 @@ Responsive feature code, tests and production bundle.
 
 Run npm lint, test and build. Exercise desktop, mobile, keyboard and each applicable loading, empty, pending and recoverable error state.
 
+### Inbox and regional event recovery (#281, #105, #30, #25, #173)
+
+- For transactional booking notices, use only a valid returned booking UUID. The short reference follows Trips and expands when two IDs share a suffix. Open the owned order route for a fresh read. Without a supported ID, offer Trips. An unavailable order never redirects to a different booking.
+- Render authorized event details while the independent favourites lookup runs. If it fails, disable the action and retry only that read. A final 401 or 403 removes privileged content. A Standard customer returning to Favourites sees the membership explanation before any protected read.
+- Retry moves focus to the named management section before the button disappears. Keep that section mounted through loading, repeated failure and recovery for both list and edit reads.
+- After an uncertain create, retain the draft in the current form, disable another submission and focus Check event list. A definitive validation rejection allows correction. Do not replay writes. See [disabled controls](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/disabled) and [alert guidance](https://www.w3.org/WAI/ARIA/apg/patterns/alert/).
+- Verify with the portal tests and synthetic customer/admin responses. Exercise the saved-status retry, unavailable order, locked list and lost create reply at phone and desktop sizes with keyboard navigation. These checks leave signed Testing, real delivery and screen-reader acceptance open.
+
 ### Provider room detail branch selection (#89)
 
 The browser build omits the detail API `branchId` by default. In a compatible
