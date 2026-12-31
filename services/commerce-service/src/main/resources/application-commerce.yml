@@ -22,6 +22,7 @@ spring:
         - classpath:db/commerce/V17__database_identity.sql
         - classpath:db/commerce/V18__escrow.sql
         - classpath:db/commerce/V19__payout_setup.sql
+        - classpath:db/commerce/V20__review_evidence.sql
   kafka:
     producer:
       acks: all
