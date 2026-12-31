@@ -409,3 +409,61 @@ test('accepts a complete dated premium policy and preserves whole cents', async 
     await fetchRoomDetail(api, roomId, new AbortController().signal),
   ).toEqual({ kind: 'detail', room: reply });
 });
+
+test.each([
+  { percentage: 12.5, display: '12.5%' },
+  { percentage: 100 / 3, display: '33.33%' },
+  { percentage: 15, display: '15%' },
+  { percentage: 0.004, display: 'less than 0.01%' },
+  { percentage: 99.999, display: 'less than 100%' },
+  { percentage: 100, display: '100%' },
+])(
+  'a dated local room displays $display off without repricing the stay',
+  async ({ percentage, display }) => {
+    const reply = {
+      ...room,
+      discountPolicy: {
+        ...premium,
+        packageName: 'Summer escape',
+        discountPercentage: percentage,
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(reply)));
+    const result = await fetchRoomDetail(
+      api,
+      roomId,
+      new AbortController().signal,
+    );
+    expect(result).toEqual({ kind: 'detail', room: reply });
+    const text = render(result).replace(/<[^>]+>/g, '');
+    expect(text).toContain(
+      `Premium offer: ${display} off for eligible members`,
+    );
+    expect(text).toContain('Summer escape');
+    expect(text).toContain(
+      'The quote confirms eligibility and the final price.',
+    );
+    expect(text).toMatch(/USD\s+25.00/);
+    expect(text).toMatch(/Est. USD\s+225.00/);
+  },
+);
+
+test('no offer is promised for absent policy, insufficient stock or a shared catalogue room', () => {
+  const local = {
+    ...room,
+    discountPolicy: { ...premium, eligibleMembership: 'PREMIUM' as const },
+  };
+  const shared = parseRoomDetailHref(
+    roomDetailHref(providerId, roomId, { ...stay, cityCode: 'VN-HAN' })!,
+  )!;
+  for (const markup of [
+    render({ kind: 'detail', room }),
+    render({ kind: 'detail', room: { ...local, availableQuantity: 1 } }),
+    render({ kind: 'detail', room: local }, shared),
+    render({
+      kind: 'detail',
+      room: { ...room, stockBasis: 'CATALOGUE', listedQuantity: 3 },
+    }),
+  ])
+    expect(markup).not.toContain('Premium offer:');
+});
