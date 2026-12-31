@@ -69,6 +69,11 @@ function focusContent(main: HTMLElement) {
 
 export function followPortalLink(event: LinkActivation, href: string) {
   if (!isPlainActivation(event)) return;
+  if (href === '/' && browserHref() === '/') {
+    event.preventDefault();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
   // A footer link to the current page doesn't trigger a route change.
   if (href === browserHref()) return skipToContent(event);
   // Clearing the search query does not trigger the shell's pathname effect.

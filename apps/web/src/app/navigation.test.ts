@@ -112,10 +112,11 @@ test('search filters keep their own focus when only the query changes', () => {
 });
 
 test('a current-page footer link returns focus to content without adding history', () => {
+  location.pathname = '/search';
   const main = { focus: vi.fn(), scrollIntoView: vi.fn() };
   vi.stubGlobal('document', { getElementById: () => main });
   const event = linkEvent();
-  followPortalLink(event, '/');
+  followPortalLink(event, '/search');
   expect(event.preventDefault).toHaveBeenCalledOnce();
   expect(main.focus).toHaveBeenCalledWith({ preventScroll: true });
   expect(main.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });

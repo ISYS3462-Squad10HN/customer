@@ -490,7 +490,11 @@ test('country and region choices drive room suggestions while a getaway switches
   await act(() =>
     host.querySelector<HTMLInputElement>('[role=combobox]')!.focus(),
   );
-  await click('.place-tools button:nth-child(2)');
+  const country = host.querySelector<HTMLSelectElement>('.place-tools select')!;
+  await act(() => {
+    country.value = 'JP';
+    country.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   const region = host.querySelector(
     'select[aria-label=Region]',
   ) as HTMLSelectElement;

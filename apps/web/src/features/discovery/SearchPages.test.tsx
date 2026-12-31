@@ -26,9 +26,7 @@ test('Home renders the submitted values from its history entry', () => {
   const markup = renderToStaticMarkup(
     <DiscoveryHome href={`/?${stay}`} navigate={vi.fn()} />,
   );
-  expect(markup.replace(/<[^>]+>/g, '')).toContain(
-    'Find a stay in Japan or South Korea',
-  );
+  expect(markup.replace(/<[^>]+>/g, '')).toContain('Find your next stay.');
   expect(markup).toContain('Search stays');
   expect(markup).toContain('Explore by city</h2>');
   expect(markup).toContain('name="cityCode" value="JP-TYO"');
@@ -39,11 +37,7 @@ test('Home renders the submitted values from its history entry', () => {
 });
 
 test.each([
-  [
-    '[]',
-    'Find a stay in Japan or South Korea',
-    'Browse stays now and choose your dates later.',
-  ],
+  ['[]', 'Browse stays now and choose your dates later.'],
   [
     JSON.stringify([
       {
@@ -53,13 +47,19 @@ test.each([
         squadCode: 'SQUAD-4',
         timeZone: 'Europe/Paris',
       },
+      {
+        cityCode: 'TH-BKK',
+        countryCode: 'TH',
+        name: 'Bangkok',
+        squadCode: 'SQUAD-9',
+        timeZone: 'Asia/Bangkok',
+      },
     ]),
-    'Find a stay for your next trip',
-    'look up shared listings in France',
+    'partner listings in France and Thailand',
   ],
 ])(
   'Home describes the registered destination mix instead of promising booking availability',
-  async (markets, heading, copy) => {
+  async (markets, copy) => {
     vi.stubEnv('VITE_PMS_MARKETS', markets);
     vi.resetModules();
     try {
@@ -67,9 +67,9 @@ test.each([
       const text = renderToStaticMarkup(
         <Home href="/" navigate={vi.fn()} />,
       ).replace(/<[^>]+>/g, '');
-      expect(text).toContain(heading);
+      expect(text).toContain('Find your next stay.');
       expect(text).toContain(copy);
-      expect(text).not.toContain('shared listings in Vietnam');
+      expect(text).not.toContain('Vietnam');
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
