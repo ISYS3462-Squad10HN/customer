@@ -32,6 +32,8 @@ final class EventGatewaySession extends OncePerRequestFilter {
     }
   }
 
+  private static final tools.jackson.databind.json.JsonMapper JSON =
+      new tools.jackson.databind.json.JsonMapper();
   private final byte[] key;
   private final Clock clock;
 
@@ -60,7 +62,12 @@ final class EventGatewaySession extends OncePerRequestFilter {
         || !expires.matches("[1-9][0-9]{0,11}")
         || Long.parseLong(expires) <= clock.instant().getEpochSecond()) {
       response.setHeader("Cache-Control", "no-store");
-      response.setStatus(401);
+      response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+      response.setContentType("application/json");
+      JSON.writeValue(
+          response.getOutputStream(),
+          new EventAdminController.ApiError(
+              "UNAUTHENTICATED", "Sign in to continue.", UUID.randomUUID().toString()));
       return;
     }
     chain.doFilter(

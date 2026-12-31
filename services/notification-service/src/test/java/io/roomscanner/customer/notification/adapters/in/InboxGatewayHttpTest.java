@@ -67,6 +67,38 @@ class InboxGatewayHttpTest {
     verify(store).position(bob, cursor);
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"/notifications", "/notifications/stream"})
+  void refusesWithPrivateJsonBeforeReading(String path) throws Exception {
+    var req = hop(path, alice);
+    if (path.endsWith("/stream")) req.header("Accept", "text/event-stream");
+    error(
+        get(req.copy().setHeader("X-Notification-Gateway", "wrong")),
+        401,
+        "UNAUTHENTICATED",
+        "Sign in to continue.");
+    verifyNoInteractions(redis);
+    when(redis.countExistingKeys(keys())).thenReturn(Mono.just(1L));
+    error(get(req), 401, "UNAUTHENTICATED", "Sign in to continue.");
+    when(redis.countExistingKeys(keys()))
+        .thenReturn(Mono.error(new IllegalStateException("private fixture")));
+    error(get(req), 503, "UNAVAILABLE", "Inbox is temporarily unavailable.");
+    verifyNoInteractions(store);
+  }
+
+  private static void error(HttpResponse<String> result, int status, String code, String message) {
+    assertThat(result.statusCode()).isEqualTo(status);
+    assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
+    assertThat(result.headers().firstValue("Content-Type").orElseThrow())
+        .startsWith("application/json");
+    var json = new tools.jackson.databind.json.JsonMapper().readTree(result.body());
+    assertThat(json.size()).isEqualTo(3);
+    assertThat(json.path("code").asString()).isEqualTo(code);
+    assertThat(json.path("message").asString()).isEqualTo(message);
+    assertThat(UUID.fromString(json.path("traceId").asString())).isNotNull();
+  }
+
   @Test
   void missingOrUnavailableVerificationDeniesBeforeReading() throws Exception {
     assertThat(

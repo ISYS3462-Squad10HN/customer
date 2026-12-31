@@ -112,8 +112,27 @@ public class NotificationController {
   }
 
   @ExceptionHandler(org.springframework.dao.DataAccessException.class)
-  @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
-  void unavailable() {}
+  ResponseEntity<ApiError> unavailable() {
+    return error(
+        HttpStatus.SERVICE_UNAVAILABLE, "UNAVAILABLE", "Inbox is temporarily unavailable.");
+  }
+
+  @ExceptionHandler(ResponseStatusException.class)
+  ResponseEntity<ApiError> sessionFailure(ResponseStatusException failure) {
+    if (failure.getStatusCode().value() == 401)
+      return error(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign in to continue.");
+    if (failure.getStatusCode().value() == 503) return unavailable();
+    throw failure;
+  }
+
+  private record ApiError(String code, String message, String traceId) {}
+
+  private static ResponseEntity<ApiError> error(HttpStatus status, String code, String message) {
+    return ResponseEntity.status(status)
+        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+        .cacheControl(CacheControl.noStore())
+        .body(new ApiError(code, message, UUID.randomUUID().toString()));
+  }
 
   @ExceptionHandler(IllegalArgumentException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)

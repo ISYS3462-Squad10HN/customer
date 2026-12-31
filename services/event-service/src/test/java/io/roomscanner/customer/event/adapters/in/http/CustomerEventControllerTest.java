@@ -101,7 +101,17 @@ class CustomerEventControllerTest {
     UUID other = UUID.randomUUID();
     var gateway = new EventGatewaySession("event-fixture", java.time.Clock.systemUTC());
     var app = MockMvcBuilders.standaloneSetup(controller).addFilters(gateway).build();
-    app.perform(get("/events")).andExpect(status().isUnauthorized());
+    app.perform(get("/events"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                .contentTypeCompatibleWith("application/json"))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                .string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+        .andExpect(jsonPath("$.message").value("Sign in to continue."))
+        .andExpect(jsonPath("$.traceId").isNotEmpty());
     app.perform(hop(put(favorite()), owner, "CUSTOMER")).andExpect(status().isOk());
     app.perform(hop(get("/events/favorites"), owner, "CUSTOMER"))
         .andExpect(status().isOk())
