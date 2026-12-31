@@ -10,7 +10,7 @@ Placement follows the Ultimo allocation (DEP-U01–U05) and the [M1 C4 views](..
 | 4 · Infrastructure | Kafka, Eureka service registry and API gateway (DEP-U04) | Kafka log | Single broker, registry and gateway |
 | 5 · PMS | Shared PMS | PMS stores | Deployed with its own stack and partner configuration |
 
-The account directory, second account and review shards, Identity's route Redis and avatar storage (MinIO) join VM 2 with the features that need them (CP-REG-U03, CP-LOGIN-U04, CP-RATING-U02, CP-PROFILE-M01).
+The account directory, second account and review shards and Identity's route Redis join VM 2 with the features that need them (CP-REG-U03, CP-LOGIN-U04, CP-RATING-U02). Avatars are rows in the account shards and need no store of their own (CP-PROFILE-M01, [ADR-005](../docs/decisions/ADR-005-profile-pictures-in-account-shards.md)).
 
 ## Local replica check
 
