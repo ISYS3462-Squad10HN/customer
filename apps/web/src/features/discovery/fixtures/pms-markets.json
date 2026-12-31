@@ -1,0 +1,1642 @@
+[
+  {
+    "cityCode": "DE-BER",
+    "countryCode": "DE",
+    "name": "Berlin",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "State of Berlin"
+  },
+  {
+    "cityCode": "FR-PAR",
+    "countryCode": "FR",
+    "name": "Paris",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-MAR",
+    "countryCode": "FR",
+    "name": "Marseille",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-LYS",
+    "countryCode": "FR",
+    "name": "Lyon",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-TOU",
+    "countryCode": "FR",
+    "name": "Toulouse",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Occitanie"
+  },
+  {
+    "cityCode": "FR-NIC",
+    "countryCode": "FR",
+    "name": "Nice",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-NAN",
+    "countryCode": "FR",
+    "name": "Nantes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Pays de la Loire"
+  },
+  {
+    "cityCode": "FR-MAN",
+    "countryCode": "FR",
+    "name": "Marne La Vallée",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-STR",
+    "countryCode": "FR",
+    "name": "Strasbourg",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-BOR",
+    "countryCode": "FR",
+    "name": "Bordeaux",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-MON",
+    "countryCode": "FR",
+    "name": "Montpellier",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Occitanie"
+  },
+  {
+    "cityCode": "FR-LIL",
+    "countryCode": "FR",
+    "name": "Lille",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-PAI",
+    "countryCode": "FR",
+    "name": "Paris 15 Vaugirard",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-REN",
+    "countryCode": "FR",
+    "name": "Rennes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Brittany"
+  },
+  {
+    "cityCode": "FR-REI",
+    "countryCode": "FR",
+    "name": "Reims",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-LEH",
+    "countryCode": "FR",
+    "name": "Le Havre",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Normandy"
+  },
+  {
+    "cityCode": "FR-PAS",
+    "countryCode": "FR",
+    "name": "Paris 20 Ménilmontant",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-CER",
+    "countryCode": "FR",
+    "name": "Cergy-Pontoise",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAB",
+    "countryCode": "FR",
+    "name": "Paris 18 Buttes-Montmartre",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAG",
+    "countryCode": "FR",
+    "name": "Paris 13 Gobelins",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAU",
+    "countryCode": "FR",
+    "name": "Paris 19 Buttes-Chaumont",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAE",
+    "countryCode": "FR",
+    "name": "Paris 13e Arrondissement",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-SAI",
+    "countryCode": "FR",
+    "name": "Saint-Étienne",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-TOL",
+    "countryCode": "FR",
+    "name": "Toulon",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-ANG",
+    "countryCode": "FR",
+    "name": "Angers",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Pays de la Loire"
+  },
+  {
+    "cityCode": "FR-DIJ",
+    "countryCode": "FR",
+    "name": "Dijon",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Bourgogne-Franche-Comté"
+  },
+  {
+    "cityCode": "FR-PAP",
+    "countryCode": "FR",
+    "name": "Paris 16 Passy",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAA",
+    "countryCode": "FR",
+    "name": "Paris 17 Batignolles-Monceau",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-GRE",
+    "countryCode": "FR",
+    "name": "Grenoble",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-NIM",
+    "countryCode": "FR",
+    "name": "Nîmes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Occitanie"
+  },
+  {
+    "cityCode": "FR-CLE",
+    "countryCode": "FR",
+    "name": "Clermont-Ferrand",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-AIX",
+    "countryCode": "FR",
+    "name": "Aix-en-Provence",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-SAN",
+    "countryCode": "FR",
+    "name": "Saint-Quentin-en-Yvelines",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-BRE",
+    "countryCode": "FR",
+    "name": "Brest",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Brittany"
+  },
+  {
+    "cityCode": "FR-LEM",
+    "countryCode": "FR",
+    "name": "Le Mans",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Pays de la Loire"
+  },
+  {
+    "cityCode": "FR-PAO",
+    "countryCode": "FR",
+    "name": "Paris 11e Arrondissement",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-AMI",
+    "countryCode": "FR",
+    "name": "Amiens",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-TOR",
+    "countryCode": "FR",
+    "name": "Tours",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Centre-Val de Loire"
+  },
+  {
+    "cityCode": "FR-LIM",
+    "countryCode": "FR",
+    "name": "Limoges",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-PAN",
+    "countryCode": "FR",
+    "name": "Paris 12e Arrondissement",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAC",
+    "countryCode": "FR",
+    "name": "Paris 11 Popincourt",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAL",
+    "countryCode": "FR",
+    "name": "Paris 12 Reuilly",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAV",
+    "countryCode": "FR",
+    "name": "Paris 14 Observatoire",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-VIL",
+    "countryCode": "FR",
+    "name": "Villeurbanne",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-BES",
+    "countryCode": "FR",
+    "name": "Besançon",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Bourgogne-Franche-Comté"
+  },
+  {
+    "cityCode": "FR-MET",
+    "countryCode": "FR",
+    "name": "Metz",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-ORL",
+    "countryCode": "FR",
+    "name": "Orléans",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Centre-Val de Loire"
+  },
+  {
+    "cityCode": "FR-ROU",
+    "countryCode": "FR",
+    "name": "Rouen",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Normandy"
+  },
+  {
+    "cityCode": "FR-MUL",
+    "countryCode": "FR",
+    "name": "Mulhouse",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-MOT",
+    "countryCode": "FR",
+    "name": "Montreuil",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PER",
+    "countryCode": "FR",
+    "name": "Perpignan",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Occitanie"
+  },
+  {
+    "cityCode": "FR-CAE",
+    "countryCode": "FR",
+    "name": "Caen",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Normandy"
+  },
+  {
+    "cityCode": "FR-BOU",
+    "countryCode": "FR",
+    "name": "Boulogne-Billancourt",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-NAC",
+    "countryCode": "FR",
+    "name": "Nancy",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-LYN",
+    "countryCode": "FR",
+    "name": "Lyon 03",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-ARG",
+    "countryCode": "FR",
+    "name": "Argenteuil",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-ROB",
+    "countryCode": "FR",
+    "name": "Roubaix",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-TOC",
+    "countryCode": "FR",
+    "name": "Tourcoing",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-SAT",
+    "countryCode": "FR",
+    "name": "Saint-Denis",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-AVI",
+    "countryCode": "FR",
+    "name": "Avignon",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-MAS",
+    "countryCode": "FR",
+    "name": "Marseille 13",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-ASN",
+    "countryCode": "FR",
+    "name": "Asnières-sur-Seine",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-NAT",
+    "countryCode": "FR",
+    "name": "Nanterre",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-DUN",
+    "countryCode": "FR",
+    "name": "Dunkirk",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-LON",
+    "countryCode": "FR",
+    "name": "Lyon 08",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-POI",
+    "countryCode": "FR",
+    "name": "Poitiers",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-VER",
+    "countryCode": "FR",
+    "name": "Versailles",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-COU",
+    "countryCode": "FR",
+    "name": "Courbevoie",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-CRE",
+    "countryCode": "FR",
+    "name": "Créteil",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAT",
+    "countryCode": "FR",
+    "name": "Paris 10 Entrepôt",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAD",
+    "countryCode": "FR",
+    "name": "Paris 10e Arrondissement",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PAF",
+    "countryCode": "FR",
+    "name": "Pau",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-LAA",
+    "countryCode": "FR",
+    "name": "Lyon 07",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-COL",
+    "countryCode": "FR",
+    "name": "Colombes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-VIT",
+    "countryCode": "FR",
+    "name": "Vitry-sur-Seine",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-AUL",
+    "countryCode": "FR",
+    "name": "Aulnay-sous-Bois",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-MAE",
+    "countryCode": "FR",
+    "name": "Marseille 08",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-MAI",
+    "countryCode": "FR",
+    "name": "Marseille 15",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-MAL",
+    "countryCode": "FR",
+    "name": "Marseille 09",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-LAR",
+    "countryCode": "FR",
+    "name": "La Rochelle",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-CHA",
+    "countryCode": "FR",
+    "name": "Champigny-sur-Marne",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-RUE",
+    "countryCode": "FR",
+    "name": "Rueil-Malmaison",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-ANT",
+    "countryCode": "FR",
+    "name": "Antibes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-GAR",
+    "countryCode": "FR",
+    "name": "Gare",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-SAM",
+    "countryCode": "FR",
+    "name": "Saint-Maur-des-Fossés",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-CAN",
+    "countryCode": "FR",
+    "name": "Cannes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-CAL",
+    "countryCode": "FR",
+    "name": "Calais",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-BEZ",
+    "countryCode": "FR",
+    "name": "Béziers",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Occitanie"
+  },
+  {
+    "cityCode": "FR-AUB",
+    "countryCode": "FR",
+    "name": "Aubervilliers",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-MER",
+    "countryCode": "FR",
+    "name": "Mérignac",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-BOG",
+    "countryCode": "FR",
+    "name": "Bourges",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Centre-Val de Loire"
+  },
+  {
+    "cityCode": "FR-SAA",
+    "countryCode": "FR",
+    "name": "Saint-Nazaire",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Pays de la Loire"
+  },
+  {
+    "cityCode": "FR-COM",
+    "countryCode": "FR",
+    "name": "Colmar",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-MAO",
+    "countryCode": "FR",
+    "name": "Maison Blanche",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-VAL",
+    "countryCode": "FR",
+    "name": "Valence",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-QUI",
+    "countryCode": "FR",
+    "name": "Quimper",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Brittany"
+  },
+  {
+    "cityCode": "FR-DRA",
+    "countryCode": "FR",
+    "name": "Drancy",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-NOI",
+    "countryCode": "FR",
+    "name": "Noisy-le-Grand",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-VIE",
+    "countryCode": "FR",
+    "name": "Villeneuve-d'Ascq",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Hauts-de-France"
+  },
+  {
+    "cityCode": "FR-LAS",
+    "countryCode": "FR",
+    "name": "La Seyne-sur-Mer",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-LEV",
+    "countryCode": "FR",
+    "name": "Levallois-Perret",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PIC",
+    "countryCode": "FR",
+    "name": "Picpus",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-MRS",
+    "countryCode": "FR",
+    "name": "Marseille 14",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-CHM",
+    "countryCode": "FR",
+    "name": "Chambéry",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "FR-ISS",
+    "countryCode": "FR",
+    "name": "Issy-les-Moulineaux",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-NEU",
+    "countryCode": "FR",
+    "name": "Neuilly-sur-Seine",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-TRO",
+    "countryCode": "FR",
+    "name": "Troyes",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Grand Est"
+  },
+  {
+    "cityCode": "FR-JUA",
+    "countryCode": "FR",
+    "name": "Juan-les-Pins",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-ANO",
+    "countryCode": "FR",
+    "name": "Antony",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-LAO",
+    "countryCode": "FR",
+    "name": "La Roche-sur-Yon",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Pays de la Loire"
+  },
+  {
+    "cityCode": "FR-MRE",
+    "countryCode": "FR",
+    "name": "Marseille 12",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Provence-Alpes-Côte d'Azur"
+  },
+  {
+    "cityCode": "FR-LOR",
+    "countryCode": "FR",
+    "name": "Lorient",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Brittany"
+  },
+  {
+    "cityCode": "FR-SAR",
+    "countryCode": "FR",
+    "name": "Sarcelles",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-PES",
+    "countryCode": "FR",
+    "name": "Pessac",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "New Aquitaine"
+  },
+  {
+    "cityCode": "FR-IVR",
+    "countryCode": "FR",
+    "name": "Ivry-sur-Seine",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Île-de-France"
+  },
+  {
+    "cityCode": "FR-EVR",
+    "countryCode": "FR",
+    "name": "Évreux",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Normandy"
+  },
+  {
+    "cityCode": "FR-VEN",
+    "countryCode": "FR",
+    "name": "Vénissieux",
+    "timeZone": "Europe/Paris",
+    "squadCode": "SQUAD-4",
+    "region": "Auvergne-Rhône-Alpes"
+  },
+  {
+    "cityCode": "DE-HAM",
+    "countryCode": "DE",
+    "name": "Hamburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-MUN",
+    "countryCode": "DE",
+    "name": "Munich",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-KOE",
+    "countryCode": "DE",
+    "name": "Köln",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-FRA",
+    "countryCode": "DE",
+    "name": "Frankfurt am Main",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hesse"
+  },
+  {
+    "cityCode": "DE-DUE",
+    "countryCode": "DE",
+    "name": "Düsseldorf",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-STU",
+    "countryCode": "DE",
+    "name": "Stuttgart",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "DE-ESS",
+    "countryCode": "DE",
+    "name": "Essen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-DOR",
+    "countryCode": "DE",
+    "name": "Dortmund",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-DRE",
+    "countryCode": "DE",
+    "name": "Dresden",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saxony"
+  },
+  {
+    "cityCode": "DE-BRE",
+    "countryCode": "DE",
+    "name": "Bremen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bremen"
+  },
+  {
+    "cityCode": "DE-NUR",
+    "countryCode": "DE",
+    "name": "Nuremberg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-HAN",
+    "countryCode": "DE",
+    "name": "Hannover",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Lower Saxony"
+  },
+  {
+    "cityCode": "DE-LEI",
+    "countryCode": "DE",
+    "name": "Leipzig",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saxony"
+  },
+  {
+    "cityCode": "DE-DUI",
+    "countryCode": "DE",
+    "name": "Duisburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-WAN",
+    "countryCode": "DE",
+    "name": "Wandsbek",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-BOC",
+    "countryCode": "DE",
+    "name": "Bochum",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-WUP",
+    "countryCode": "DE",
+    "name": "Wuppertal",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-BIE",
+    "countryCode": "DE",
+    "name": "Bielefeld",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-BON",
+    "countryCode": "DE",
+    "name": "Bonn",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-HAB",
+    "countryCode": "DE",
+    "name": "Hamburg-Nord",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-MUE",
+    "countryCode": "DE",
+    "name": "Münster",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-MAN",
+    "countryCode": "DE",
+    "name": "Mannheim",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "DE-HAU",
+    "countryCode": "DE",
+    "name": "Hamburg-Mitte",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-AUG",
+    "countryCode": "DE",
+    "name": "Augsburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-WIE",
+    "countryCode": "DE",
+    "name": "Wiesbaden",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hesse"
+  },
+  {
+    "cityCode": "DE-MAR",
+    "countryCode": "DE",
+    "name": "Marienthal",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-KAR",
+    "countryCode": "DE",
+    "name": "Karlsruhe",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "DE-GEL",
+    "countryCode": "DE",
+    "name": "Gelsenkirchen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-EIM",
+    "countryCode": "DE",
+    "name": "Eimsbüttel",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-AAC",
+    "countryCode": "DE",
+    "name": "Aachen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-MOE",
+    "countryCode": "DE",
+    "name": "Mönchengladbach",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-KIE",
+    "countryCode": "DE",
+    "name": "Kiel",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Schleswig-Holstein"
+  },
+  {
+    "cityCode": "DE-ALT",
+    "countryCode": "DE",
+    "name": "Altona",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-CHE",
+    "countryCode": "DE",
+    "name": "Chemnitz",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saxony"
+  },
+  {
+    "cityCode": "DE-BRA",
+    "countryCode": "DE",
+    "name": "Braunschweig",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Lower Saxony"
+  },
+  {
+    "cityCode": "DE-MAG",
+    "countryCode": "DE",
+    "name": "Magdeburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saxony-Anhalt"
+  },
+  {
+    "cityCode": "DE-KRE",
+    "countryCode": "DE",
+    "name": "Krefeld",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-HAL",
+    "countryCode": "DE",
+    "name": "Halle (Saale)",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saxony-Anhalt"
+  },
+  {
+    "cityCode": "DE-FRE",
+    "countryCode": "DE",
+    "name": "Freiburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "DE-NEU",
+    "countryCode": "DE",
+    "name": "Neue Neustadt",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saxony-Anhalt"
+  },
+  {
+    "cityCode": "DE-MAI",
+    "countryCode": "DE",
+    "name": "Mainz",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Rheinland-Pfalz"
+  },
+  {
+    "cityCode": "DE-OBE",
+    "countryCode": "DE",
+    "name": "Oberhausen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-ERF",
+    "countryCode": "DE",
+    "name": "Erfurt",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Thuringia"
+  },
+  {
+    "cityCode": "DE-LUE",
+    "countryCode": "DE",
+    "name": "Lübeck",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Schleswig-Holstein"
+  },
+  {
+    "cityCode": "DE-HAG",
+    "countryCode": "DE",
+    "name": "Hagen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-ROS",
+    "countryCode": "DE",
+    "name": "Rostock",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Mecklenburg-Vorpommern"
+  },
+  {
+    "cityCode": "DE-KAS",
+    "countryCode": "DE",
+    "name": "Kassel",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hesse"
+  },
+  {
+    "cityCode": "DE-POT",
+    "countryCode": "DE",
+    "name": "Potsdam",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Brandenburg"
+  },
+  {
+    "cityCode": "DE-SAA",
+    "countryCode": "DE",
+    "name": "Saarbrücken",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Saarland"
+  },
+  {
+    "cityCode": "DE-HMM",
+    "countryCode": "DE",
+    "name": "Hamm",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-MUL",
+    "countryCode": "DE",
+    "name": "Mülheim",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-HER",
+    "countryCode": "DE",
+    "name": "Herne",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-HAR",
+    "countryCode": "DE",
+    "name": "Harburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hamburg"
+  },
+  {
+    "cityCode": "DE-DAR",
+    "countryCode": "DE",
+    "name": "Darmstadt",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Hesse"
+  },
+  {
+    "cityCode": "DE-OSN",
+    "countryCode": "DE",
+    "name": "Osnabrück",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Lower Saxony"
+  },
+  {
+    "cityCode": "DE-NEK",
+    "countryCode": "DE",
+    "name": "Neukölln",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "State of Berlin"
+  },
+  {
+    "cityCode": "DE-SOL",
+    "countryCode": "DE",
+    "name": "Solingen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-LUD",
+    "countryCode": "DE",
+    "name": "Ludwigshafen am Rhein",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Rheinland-Pfalz"
+  },
+  {
+    "cityCode": "DE-LEV",
+    "countryCode": "DE",
+    "name": "Leverkusen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-OLD",
+    "countryCode": "DE",
+    "name": "Oldenburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Lower Saxony"
+  },
+  {
+    "cityCode": "DE-KRU",
+    "countryCode": "DE",
+    "name": "Kreuzberg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "State of Berlin"
+  },
+  {
+    "cityCode": "DE-NES",
+    "countryCode": "DE",
+    "name": "Neuss",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-REG",
+    "countryCode": "DE",
+    "name": "Regensburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-PRE",
+    "countryCode": "DE",
+    "name": "Prenzlauer Berg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "State of Berlin"
+  },
+  {
+    "cityCode": "DE-HEI",
+    "countryCode": "DE",
+    "name": "Heidelberg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "DE-PAD",
+    "countryCode": "DE",
+    "name": "Paderborn",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-WUE",
+    "countryCode": "DE",
+    "name": "Würzburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-FUE",
+    "countryCode": "DE",
+    "name": "Fürth",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-CHA",
+    "countryCode": "DE",
+    "name": "Charlottenburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "State of Berlin"
+  },
+  {
+    "cityCode": "DE-WOL",
+    "countryCode": "DE",
+    "name": "Wolfsburg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Lower Saxony"
+  },
+  {
+    "cityCode": "DE-SCH",
+    "countryCode": "DE",
+    "name": "Schöneberg",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "State of Berlin"
+  },
+  {
+    "cityCode": "DE-REC",
+    "countryCode": "DE",
+    "name": "Recklinghausen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "North Rhine-Westphalia"
+  },
+  {
+    "cityCode": "DE-GOE",
+    "countryCode": "DE",
+    "name": "Göttingen",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Lower Saxony"
+  },
+  {
+    "cityCode": "DE-HEL",
+    "countryCode": "DE",
+    "name": "Heilbronn",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "DE-ING",
+    "countryCode": "DE",
+    "name": "Ingolstadt",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Bavaria"
+  },
+  {
+    "cityCode": "DE-ULM",
+    "countryCode": "DE",
+    "name": "Ulm",
+    "timeZone": "Europe/Berlin",
+    "squadCode": "SQUAD-4",
+    "region": "Baden-Wurttemberg"
+  },
+  {
+    "cityCode": "TH-BKK",
+    "countryCode": "TH",
+    "name": "Bangkok",
+    "timeZone": "Asia/Bangkok",
+    "squadCode": "SQUAD-9",
+    "region": "Bangkok"
+  },
+  {
+    "cityCode": "TH-CNX",
+    "countryCode": "TH",
+    "name": "Chiang Mai",
+    "timeZone": "Asia/Bangkok",
+    "squadCode": "SQUAD-9",
+    "region": "Chiang Mai"
+  },
+  {
+    "cityCode": "TH-CBI",
+    "countryCode": "TH",
+    "name": "Chon Buri (Pattaya)",
+    "timeZone": "Asia/Bangkok",
+    "squadCode": "SQUAD-9",
+    "region": "Chon Buri"
+  },
+  {
+    "cityCode": "TH-KBV",
+    "countryCode": "TH",
+    "name": "Krabi",
+    "timeZone": "Asia/Bangkok",
+    "squadCode": "SQUAD-9",
+    "region": "Krabi"
+  },
+  {
+    "cityCode": "TH-HKT",
+    "countryCode": "TH",
+    "name": "Phuket",
+    "timeZone": "Asia/Bangkok",
+    "squadCode": "SQUAD-9",
+    "region": "Phuket"
+  },
+  {
+    "cityCode": "TH-URT",
+    "countryCode": "TH",
+    "name": "Surat Thani (Koh Samui)",
+    "timeZone": "Asia/Bangkok",
+    "squadCode": "SQUAD-9",
+    "region": "Surat Thani"
+  },
+  {
+    "cityCode": "VN-DLI",
+    "countryCode": "VN",
+    "name": "Da Lat (Lam Dong)",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "squadCode": "SQUAD-9",
+    "region": "Lam Dong"
+  },
+  {
+    "cityCode": "VN-DAD",
+    "countryCode": "VN",
+    "name": "Da Nang",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "squadCode": "SQUAD-9",
+    "region": "Da Nang"
+  },
+  {
+    "cityCode": "VN-HAN",
+    "countryCode": "VN",
+    "name": "Hanoi",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "squadCode": "SQUAD-9",
+    "region": "Hanoi"
+  },
+  {
+    "cityCode": "VN-SGN",
+    "countryCode": "VN",
+    "name": "Ho Chi Minh City",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "squadCode": "SQUAD-9",
+    "region": "Ho Chi Minh City"
+  },
+  {
+    "cityCode": "VN-HUI",
+    "countryCode": "VN",
+    "name": "Hue",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "squadCode": "SQUAD-9",
+    "region": "Hue"
+  },
+  {
+    "cityCode": "VN-PTO",
+    "countryCode": "VN",
+    "name": "Phu Tho",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "squadCode": "SQUAD-9",
+    "region": "Phu Tho"
+  }
+]
