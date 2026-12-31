@@ -29,6 +29,8 @@ Runnable JAR, code for the issue, and acceptance evidence. The local port is 808
 
 `commerce.review-evidence.enabled=true` sends each booking's newest hotel state to Reviews. The message and its rules are in the [booking topic](../review-service/FOUNDATION.md#booking-topic).
 
+`commerce.entitlements.enabled=true` answers the Event Service's Premium questions over Kafka. Topics, messages and the order for turning it on are in [Premium from Commerce](../event-service/CONTEXT.md#premium-from-commerce-90-105).
+
 ## Check
 
 Run the module with the root Maven reactor, then verify the feature and abnormal path. Use an idempotent order and separate payment attempts. Prove PP authorisation, reconciliation, and independent refund and provider reversal outcomes.

@@ -178,7 +178,8 @@ flowchart TB
 |---|---|---|---|
 | `roomscanner.cp.commerce.booking` | Commerce | Reviews | Newest hotel state of each booking, for review eligibility. The consumer is not built yet. |
 | `cp.commerce.booking-events` | Commerce | Engagement (existing baseline) | Under the M2 split, Notification owns delivery; confirm the delivery-intent contract before changing consumers. |
-| `cp.commerce.membership-events` | Commerce | Engagement, Identity | Premium started or expired, for event access and the profile view |
+| `roomscanner.cp.event.entitlement.request` / `roomscanner.cp.commerce.entitlement.reply` | Engagement (request); Commerce (reply) | Commerce (request); Engagement (reply) | Current Premium period, asked for each protected event or favourite request |
+| `cp.commerce.membership-events` | Commerce | Identity | Premium started or expired, for the profile view. Not implemented; Engagement asks Commerce instead. |
 | `cp.identity.contact.request` / `.reply` | Engagement (existing request publisher); Identity (reply publisher) | Identity (requests); Engagement (replies) | Baseline contact lookup; not implemented by #33. Any move to Notification requires versioned contract and narrow PII access. |
 | Proposed delivery intents (topic names and schemas pending review) | Identity, Commerce, Regional Engagement | Notification | Transactional and in-app delivery after the originator has applied its own policy. Not part of the existing contract. |
 
@@ -405,7 +406,7 @@ flowchart TB
   OB -->|"Dispatch committed local booking command"| PPA
   OB -->|"Dispatch authorised partner relay command, never CP payment"| PMA
   OB -->|"Publish booking/membership events and proposed delivery intents · Kafka"| K
-  K -->|"Deliver existing booking and membership events · Kafka"| EN
+  K -->|"Deliver booking events and Premium answers · Kafka"| EN
   K -->|"Proposed delivery intent for confirmed booking or expiry · Kafka"| NO
 ```
 
@@ -452,8 +453,7 @@ flowchart TB
     OUT["SuggestionOutboxKafkaAdapter"]
     SC["ProviderSuggestionKafkaAdapter · reply listener"]
     SS["ProviderSuggestionEligibilityService · application"]
-    ML["MembershipEventKafkaAdapter"]
-    MP["EngagementMembershipProjectionService · application"]
+    PE["KafkaPremiumEntitlements · question and answer"]
     REPO["EngagementRepository"]
     CA["EventPageCacheAdapter"]
   end
@@ -462,7 +462,7 @@ flowchart TB
   EC -->|"List or maintain events"| ES
   FC -->|"Add/remove favourite"| FS
   ES & FS -->|"Validate role or Premium policy"| EP
-  EP -->|"Read local entitlement snapshot"| REPO
+  EP -->|"Ask for the current Premium period"| PE
   ES -->|"Persist event and update page cache"| REPO & CA
   FS -->|"Persist favourite; schedule or supersede permitted job"| REPO & JS
   ES -->|"Reschedule on relevant event edits"| JS
@@ -476,11 +476,9 @@ flowchart TB
   SS -->|"Record permitted delivery intent in outbox"| REPO
   OUT -->|"Proposed notification intent · Kafka"| K
   K -->|"Proposed intent consumption · Kafka"| NO
-  CO -->|"Publish membership changes · Kafka"| K
-  K -->|"Receive membership changes · Kafka"| ML
-  ML -->|"Apply versioned event to local projection"| MP
-  MP -->|"Persist entitlement projection"| REPO
-  REPO -->|"Persist events, favourites, jobs, projections and producer outbox · JDBC"| DB
+  PE <-->|"Premium question and answer · Kafka"| K
+  K <-->|"Premium question and answer · Kafka"| CO
+  REPO -->|"Persist events, favourites, jobs and producer outbox · JDBC"| DB
   CA -->|"Cache event pages · Redis"| CACHE
 ```
 
@@ -490,7 +488,7 @@ flowchart TB
 | RegionalEventManagementService, EventFavouriteService | Apply role and Premium policy, persist events and favourites, and coordinate changes to jobs/cache. |
 | FavouriteSuggestionScheduler, FavouriteSuggestionSchedulingService | Trigger and coordinate due jobs, persist requests before publication, retain stable retry keys. |
 | ProviderSuggestionKafkaAdapter, ProviderSuggestionEligibilityService | Correlate replies, recheck current eligibility and emit a proposed delivery intent only when still allowed. |
-| MembershipEventKafkaAdapter, EngagementMembershipProjectionService | Handle Commerce's membership events and maintain a local projection without owning entitlement. |
+| KafkaPremiumEntitlements | Ask Commerce for the customer's current Premium period and refuse access when no certain answer arrives. Keep no copy. |
 | SuggestionOutboxKafkaAdapter, EngagementRepository, EventPageCacheAdapter | Publish durable requests/intents and keep data and caches within Regional Engagement's boundary. |
 
 ## Backend supporting: Identity and Profile

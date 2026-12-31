@@ -37,6 +37,10 @@ client_config review
 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
   --list | grep -Fx -- roomscanner.cp.commerce.booking >/dev/null
 
+client_config event
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --list | grep -Fx -- roomscanner.cp.commerce.entitlement.reply >/dev/null
+
 client_config notification
 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
   --list | grep -Fx -- roomscanner.cp.commerce.notice >/dev/null
