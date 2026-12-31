@@ -25,6 +25,24 @@ The five customer operations in [OpenAPI 77f6065](https://github.com/ISYS3462-Sq
 
 Run `CustomerEventControllerTest` for CP-EVENT-S01 and M01. Standard and expired customers receive only locked IDs in the list and 403 on details. An entitlement outage returns 503 on protected customer reads and saves. Removal remains available. The literal `/events/favorites` route lists only the current customer’s active favourites. A queued save returns `SCHEDULED` with the future cutoff or a null `notifyAt` when already due. Only the current sent job with a stored publication time returns `REQUESTED`. A dispatcher must reserve a unique correlation before sending and call `confirmPublication` only after a broker acknowledgement. V003 leaves historical timestamps unknown. Do not infer publication from a due time. Verify actual dispatch, replay and Inbox delivery separately under #109, #114 and #111.
 
+## Premium from Commerce (#90, #105)
+
+`roomscanner.event.entitlements.enabled=true` supplies the current Commerce entitlement reader. For each protected request, Event asks Commerce over Kafka and waits up to 3 seconds in total. It keeps no copy, because a copy cannot prove that it is current.
+
+| Topic | Writer | Message |
+| --- | --- | --- |
+| `roomscanner.cp.event.entitlement.request` | Event | `{"version":1,"customerId":"<uuid>"}` |
+| `roomscanner.cp.commerce.entitlement.reply` | Commerce | `{"version":1,"customerId":"<uuid>","startsAt":"<instant>","validUntil":"<instant>"}` |
+
+- Both messages carry the same `kafka_correlationId` header. The key is random, not the customer ID.
+- An answer without dates means the customer never had Premium. An expired period keeps its dates.
+- No answer, or an answer that is invalid or for another customer, is an entitlement outage. Event then returns 503 and never grants or denies Premium on a guess.
+- Both services start without the broker. If Kafka refuses a login or a permission, the listener stops until a restart.
+
+Turn it on in this order: run `infra/data/kafka.sh`, set `COMMERCE_ENTITLEMENTS_ENABLED=true` on Commerce, then `ROOMSCANNER_EVENT_ENTITLEMENTS_ENABLED=true` on Event. Turn it off in the opposite order. With the switch off, Event still starts and serves everything that needs no Premium. Requests that need it get 503, never a guess. Production does not pass these settings to the containers yet.
+
+`EntitlementKafkaBrokerTest` in both services checks the exchange and permissions on a real broker. It runs only with `RUN_ENTITLEMENT_KAFKA=true`, `KAFKA_BOOTSTRAP`, `KAFKA_CA`, `COMMERCE_PASSWORD` and `EVENT_PASSWORD`.
+
 ## Favourite planning (#114, CP-EVENT-U03)
 
 After applying Event migrations V001 through V003, set `roomscanner.event.planning.enabled=true` to run the planner. It is off by default. Each pass handles up to 25 events, one transaction per event, with a default delay of 1000 ms between passes (`roomscanner.event.planning.delay-ms`). Stop the worker by disabling the setting and restarting. Pending work remains in PostgreSQL.

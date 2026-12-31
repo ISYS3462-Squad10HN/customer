@@ -68,6 +68,16 @@ export const dialCountries = countries.flatMap((country) => {
   return dial ? [{ ...country, ...dial }] : [];
 });
 
+/**
+ * The option value of a saved code, or the code itself when no option has it. Countries can share a
+ * code, so the residence decides first.
+ */
+export function dialOption(dialCode: string, residence: string) {
+  const matches = dialCountries.filter((entry) => entry.dialCode === dialCode);
+  const own = matches.find(({ code }) => code === residence);
+  return own?.optionValue ?? dialCode;
+}
+
 /** The dial code in an option value or a typed code. */
 export function toDialCode(value: string) {
   return value.trim().replace(/ [A-Z]{2}$/, '');

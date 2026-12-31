@@ -20,7 +20,7 @@ export type SsoProfile = {
 export type SsoCompletion =
   | { kind: 'signed-in'; session: SignedInSession }
   | { kind: 'registration'; registrationToken: string; missingFields: string[] }
-  | { kind: 'expired' | 'denied' | 'unavailable' }
+  | { kind: 'expired' | 'denied' | 'email-taken' | 'unavailable' }
   /**
    * Refused before Identity saw it, so this attempt did not use up the code. It can still expire
    * during the wait, and then the answer is expired or denied.
@@ -148,6 +148,9 @@ export function createSsoApi(
         }
         if (response.status === 400) return { kind: 'expired' };
         if (response.status === 401) return { kind: 'denied' };
+        if (response.status === 409 && body.code === 'EMAIL_TAKEN') {
+          return { kind: 'email-taken' };
+        }
         return { kind: response.status === 200 ? 'unknown' : 'unavailable' };
       }).catch(() => ({ kind: 'unavailable' }) as const),
 

@@ -81,6 +81,10 @@ services:
       COMMERCE_RELAY_ENABLED: "true"
       # Set false to stop new checkouts while open payments finish.
       COMMERCE_CHECKOUT_ENABLED: ${COMMERCE_CHECKOUT_ENABLED:-true}
+      # On: Commerce tells the Reviews Service about confirmed and cancelled stays.
+      COMMERCE_REVIEW_EVIDENCE_ENABLED: ${COMMERCE_REVIEW_EVIDENCE_ENABLED:-false}
+      # On: Commerce tells the Event Service whether a customer has Premium.
+      COMMERCE_ENTITLEMENTS_ENABLED: ${COMMERCE_ENTITLEMENTS_ENABLED:-false}
       # Off: the simulated owner answers. On: the Provider Portal's topics must exist first.
       COMMERCE_PROVIDER_KAFKA_ENABLED: ${COMMERCE_PROVIDER_KAFKA_ENABLED:-false}
       COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP: ${COMMERCE_PROVIDER_KAFKA_QUOTE_REPLY_GROUP:-}

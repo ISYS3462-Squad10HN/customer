@@ -43,6 +43,28 @@ for service in identity discovery commerce event notification review; do
     --operation Read --operation Describe --group "$prefix"
 done
 
+# Commerce tells the Reviews Service the newest state of each booking. Compaction keeps one per booking.
+# It waits a day, so a consumer that is being rebuilt still reads the newest state if an older one lands last.
+topic=roomscanner.cp.commerce.booking
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+  --config cleanup.policy=compact --config min.compaction.lag.ms=86400000
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:review --operation Read --operation Describe --topic "$topic"
+
+# The Event Service asks Commerce for a customer's Premium period. Each side writes its own prefix.
+question=roomscanner.cp.event.entitlement.request
+answer=roomscanner.cp.commerce.entitlement.reply
+for topic in "$question" "$answer"; do
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
+    --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
+    --config retention.ms=3600000
+done
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:commerce --operation Read --operation Describe --topic "$question"
+/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9092 --command-config "$config" \
+  --add --allow-principal User:event --operation Read --operation Describe --topic "$answer"
+
 # Customer notices from Commerce to the Notification Service. Each side writes only its own prefix.
 for topic in roomscanner.cp.commerce.notice roomscanner.cp.notification.notice.dlq; do
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config "$config" \
