@@ -1,6 +1,6 @@
 # M2 C4 views of the Customer Portal
 
-The [reviewed M1 views](C4-Views.md) remain unchanged. For M2 the team agreed to a separate Notification Service. PR #33 provides its scaffold only; inbox/SSE, email delivery and production event contracts are not implemented or verified here. The [M2 Notification decision](../../architecture/notification-boundary.md) extends the historical [M1 service boundaries](../decisions/ADR-002-customer-service-boundaries.md).
+The [reviewed M1 views](C4-Views.md) remain unchanged, so they still show MinIO. M2 does not use it ([ADR-005](../decisions/ADR-005-profile-pictures-in-account-shards.md)). For M2 the team agreed to a separate Notification Service. PR #33 provides its scaffold only; inbox/SSE, email delivery and production event contracts are not implemented or verified here. The [M2 Notification decision](../../architecture/notification-boundary.md) extends the historical [M1 service boundaries](../decisions/ADR-002-customer-service-boundaries.md).
 
 The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment view records machine placement separately. Application behaviour is target design unless marked **bootstrap** or **scaffold**. **Proposed** or **unresolved** marks a decision or interface still to be agreed. No view is evidence of a live deployment.
 
@@ -99,7 +99,6 @@ flowchart TB
     NDB[("Notification DB<br/>PostgreSQL, inbox and delivery attempts")]
     NRED[("Notification Redis<br/>evicting cache only")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
-    OBJ[("Avatar storage<br/>MinIO")]
   end
   PP["Local Provider Portal"]
   PMS["Shared PMS<br/>Listing Search, Booking Relay<br/>and proposed Rating Sharing"]
@@ -124,7 +123,6 @@ flowchart TB
   ID -->|"Route and persist accounts · JDBC"| IDDB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
   ID -->|"Cache shard routes · Redis"| IDR
-  ID -->|"Store processed avatars · S3 API"| OBJ
   DS -->|"Cache search pages and Kafka replies · Redis"| DSR
   DS -->|"Record listing origin for cross-squad booking · JDBC"| DSD
   CO -->|"Cache Kafka replies · Redis"| COR
@@ -228,7 +226,7 @@ flowchart TB
 | Static web server | Serves the bundle, falls back to `index.html` for client routes, forwards `/api` to the gateway and retries an eligible request once when the gateway is unreachable | nginx (unprivileged) |
 | Single-page app | All screens. Each feature package keeps UI, hooks and services in separate files. The session (access token, customer, role) lives in a Zustand store in memory, never in localStorage; the refresh token is an HttpOnly cookie the app cannot read. Server data is cached by TanStack Query | React, TypeScript, Vite, Zustand, TanStack Query |
 
-Avatars stay in a private bucket. The profile response's `avatarUrl` is designed as a short-lived signed link for the customer's own image. The serving route must keep the MinIO endpoint private; the bootstrap does not expose avatar reads. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
+Avatars stay in the account shards, as rows of about 3 KB ([ADR-005](../decisions/ADR-005-profile-pictures-in-account-shards.md)). The profile response's `avatarUrl` is a short-lived sealed link for the customer's own image, which Identity serves through the gateway. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
 
 ## Deployment (Ultimo, five machines)
 
@@ -263,10 +261,10 @@ flowchart LR
   end
   subgraph VM2["VM 2 · Backend B"]
     B["Identity 2, Regional Engagement, Reviews 2"]
-    BD[("PostgreSQL, service caches and MinIO")]
+    BD[("PostgreSQL and service caches")]
     N["Notification Service scaffold · private 8086"]
     ND[("Notification database and cache")]
-    B -->|"Read and write service-owned stores · JDBC, Redis or S3 API"| BD
+    B -->|"Read and write service-owned stores · JDBC or Redis"| BD
     N -->|"Planned persistence and fan-out"| ND
   end
   subgraph VM5["VM 5 · Shared PMS"]
@@ -295,7 +293,7 @@ flowchart LR
 | Machine | Runs |
 |---|---|
 | 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, Discovery DB, session Redis, Discovery, Commerce and Reviews Redis |
-| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO; M2 Notification Service scaffold (8086), own PostgreSQL database and Redis cache |
+| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis; M2 Notification Service scaffold (8086), own PostgreSQL database and Redis cache |
 | 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
@@ -505,7 +503,6 @@ flowchart TB
   DIR[("Directory and account shards")]
   SESSION[("Identity session Redis")]
   ROUTE[("Identity route cache")]
-  OBJ[("Private avatar object store")]
   subgraph I["Identity and Profile service"]
     AC["AccountController · REST"]
     AU["AuthenticationController · REST and OIDC callback"]
@@ -521,7 +518,7 @@ flowchart TB
     ADB["AccountShardRepository"]
     SRED["SessionRedisAdapter"]
     RRED["AccountRouteCacheAdapter"]
-    STORE["AvatarStorageAdapter"]
+    STORE["JdbcAvatars"]
   end
   GW -->|"Registration and activation · REST"| AC
   GW -->|"Login, session and forwarded OIDC callback · REST"| AU
@@ -546,7 +543,7 @@ flowchart TB
   ADB -->|"Read directory/shards · JDBC"| DIR
   SRED -->|"Persist session state · Redis"| SESSION
   RRED -->|"Cache shard routes · Redis"| ROUTE
-  STORE -->|"Private avatar traffic · S3 API"| OBJ
+  STORE -->|"Read and write converted avatars · JDBC"| DIR
 ```
 
 ## Backend supporting: Discovery

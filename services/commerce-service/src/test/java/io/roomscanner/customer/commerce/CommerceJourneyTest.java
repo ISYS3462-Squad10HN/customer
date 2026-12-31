@@ -344,6 +344,10 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     String payment = order.get("paymentId").asString();
     assertThat(call("/bookings", request, 202, "Idempotency-Key", key)).isEqualTo(order);
     assertThat(call("/demo/recover?quoteId=" + handle, null, 200)).isEqualTo(order);
+    var recovery = call("/bookings/recovery?quoteId=" + handle, null, 200);
+    assertThat(recovery.size()).isEqualTo(2);
+    assertThat(recovery.get("bookingId").asString()).isEqualTo(id);
+    assertThat(recovery.get("paymentStatus").asString()).isEqualTo("CAPTURED");
     assertThat(call("/bookings/" + id, null, 200).get("status").asString())
         .isEqualTo("RECONCILING_DISPATCH");
     deliver();
@@ -374,6 +378,7 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     post("/demo/payments/" + payment + "/confirm", Map.of("purpose", "BOOKING"), 404);
     post(endpoint, Map.of("outcome", "CONFIRMED"), 404);
     call("/demo/recover?quoteId=" + handle, null, 404);
+    call("/bookings/recovery?quoteId=" + handle, null, 404);
   }
 
   @Test
@@ -391,6 +396,9 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
     var failedKey = UUID.randomUUID().toString();
     call("/bookings", request, 402, "Idempotency-Key", failedKey);
     call("/bookings", request, 402, "Idempotency-Key", failedKey);
+    var declined = call("/bookings/recovery?quoteId=" + handle, null, 200);
+    assertThat(declined.get("paymentStatus").asString()).isEqualTo("FAILED");
+    assertThat(declined.get("bookingId").asString()).isEqualTo(ownerOrder.toString());
     assertThat(call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items").size()).isZero();
     var first =
         jdbc.queryForMap(
@@ -456,6 +464,115 @@ class CommerceJourneyTest extends CommerceDatabaseTest {
             jdbc.queryForObject(
                 "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
         .isOne();
+  }
+
+  @Test
+  void replacementAfterDefiniteDeclineKeepsIntentAndDispatchesOnlyTheReplacementOrder()
+      throws Exception {
+    login("a");
+    var request = stay();
+    String original = post("/booking-quotes", request, 200).get("quoteId").asString();
+    UUID originalId = UUID.fromString(original);
+    UUID intent =
+        jdbc.queryForObject(
+            "select intent_id from commerce_quote where id=?", UUID.class, originalId);
+    UUID firstOwnerOrder =
+        jdbc.queryForObject(
+            "select order_id from commerce_quote where id=?", UUID.class, originalId);
+    request.put("acceptedQuoteId", original);
+    request.put("paymentMethodToken", "demo_decline");
+    call("/bookings", request, 402, "Idempotency-Key", UUID.randomUUID().toString());
+    var failed = call("/bookings/recovery?quoteId=" + original, null, 200);
+    assertThat(failed.get("paymentStatus").asString()).isEqualTo("FAILED");
+    var failedDetail = call("/bookings/" + failed.get("bookingId").asString(), null, 200);
+    assertThat(failedDetail.get("paymentStatus").asString()).isEqualTo("FAILED");
+    assertThat(failedDetail.get("paymentId").isString()).isTrue();
+    UUID failedPayment = UUID.fromString(failedDetail.get("paymentId").asString());
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isZero();
+
+    var refresh = new HashMap<>(request);
+    refresh.remove("acceptedQuoteId");
+    refresh.remove("paymentMethodToken");
+    refresh.put("refreshOf", original);
+    String replacement =
+        call(
+                "/booking-quotes",
+                refresh,
+                200,
+                "Idempotency-Key",
+                UUID.randomUUID().toString(),
+                "X-Demo-Reprice",
+                "true")
+            .get("quoteId")
+            .asString();
+    UUID replacementId = UUID.fromString(replacement);
+    assertThat(replacementId).isNotEqualTo(originalId);
+    assertThat(
+            jdbc.queryForObject(
+                "select intent_id from commerce_quote where id=?", UUID.class, replacementId))
+        .isEqualTo(intent);
+    UUID replacementOwnerOrder =
+        jdbc.queryForObject(
+            "select order_id from commerce_quote where id=?", UUID.class, replacementId);
+    // Record the existing implementation: a replacement quote has a new owner-facing order ID.
+    // Nam confirmed the rule is consistent with the pinned contract; paired acceptance remains
+    // open.
+    assertThat(replacementOwnerOrder).isNotEqualTo(firstOwnerOrder);
+    assertThat(
+            jdbc.queryForObject(
+                "select amount_minor from commerce_quote where id=?", Long.class, replacementId))
+        .isGreaterThan(
+            jdbc.queryForObject(
+                "select amount_minor from commerce_quote where id=?", Long.class, originalId));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isZero();
+
+    request.put("acceptedQuoteId", replacement);
+    request.put("paymentMethodToken", "demo_success");
+    String key = UUID.randomUUID().toString();
+    var paid = call("/bookings", request, 202, "Idempotency-Key", key);
+    assertThat(paid.get("bookingId")).isNotEqualTo(failed.get("bookingId"));
+    UUID paidPayment = UUID.fromString(paid.get("paymentId").asString());
+    assertThat(paidPayment).isNotEqualTo(failedPayment);
+    assertThat(call("/bookings", request, 202, "Idempotency-Key", key)).isEqualTo(paid);
+    deliver();
+    deliver();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_outbox where kind='BOOKING_CREATE'", Integer.class))
+        .isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select q.order_id from commerce_booking b join commerce_quote q on b.quote_id=q.id where b.id=?",
+                UUID.class,
+                UUID.fromString(paid.get("bookingId").asString())))
+        .isEqualTo(replacementOwnerOrder);
+    var create =
+        JSON.readTree(
+            jdbc.queryForObject(
+                "select payload::text from commerce_outbox where kind='BOOKING_CREATE'",
+                String.class));
+    assertThat(create.get("orderId").asString()).isEqualTo(replacementOwnerOrder.toString());
+    assertThat(create.get("payment").get("paymentId").asString()).isEqualTo(paidPayment.toString());
+    assertThat(create.get("payment").get("status").asString()).isEqualTo("CAPTURED");
+    UUID paidBooking = UUID.fromString(paid.get("bookingId").asString());
+    assertThat(jdbc.queryForObject("select count(*) from commerce_demo_owner", Integer.class))
+        .isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select status from commerce_demo_owner where booking_id=?",
+                String.class,
+                paidBooking))
+        .isEqualTo("PENDING_APPROVAL");
+    var trips = call("/bookings?group=PENDING_AND_ACTIVE", null, 200).get("items");
+    assertThat(trips.size()).isOne();
+    assertThat(trips.get(0).get("bookingId")).isEqualTo(paid.get("bookingId"));
+    assertThat(trips.get(0).get("status").asString()).isEqualTo("PENDING_APPROVAL");
   }
 
   @Test

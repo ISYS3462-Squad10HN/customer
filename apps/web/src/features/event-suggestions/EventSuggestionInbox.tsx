@@ -23,6 +23,7 @@ type SuggestedProvider = {
 export type InboxNotification = {
   createdAt?: string;
   notificationId: string;
+  bookingId?: string | null;
   read?: boolean;
   type: string;
   event?: {

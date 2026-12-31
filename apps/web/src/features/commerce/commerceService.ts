@@ -1,3 +1,7 @@
+import {
+  paymentStatuses,
+  type PaymentStatus,
+} from '../trips/model/booking.types';
 import type { RoomSelection } from '../discovery/roomList';
 import { waitMessage } from '../../shared/http';
 import { portalSession } from '../sign-in/session';
@@ -93,6 +97,19 @@ export type Result = {
 export const isId = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+
+export async function recoverOrder(quoteId: string, signal: AbortSignal) {
+  const result = await api<{ bookingId: string; paymentStatus: PaymentStatus }>(
+    'bookings/recovery?quoteId=' + encodeURIComponent(quoteId),
+    signal,
+  );
+  if (
+    !isId(result.bookingId) ||
+    !paymentStatuses.includes(result.paymentStatus)
+  )
+    throw new Error('We could not verify your original order yet.');
+  return result;
+}
 
 export function stayRequest({ providerId, roomId, criteria }: RoomSelection) {
   const {

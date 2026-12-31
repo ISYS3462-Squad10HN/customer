@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { followPortalLink } from '../../app/navigation';
+import { PaymentAction } from './PaymentAction';
 import { useDialog } from '../../shared/headless/useDialog';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { useOnline } from './session';
@@ -110,7 +110,6 @@ function OwnedActions({
       if (!signal.aborted) refresh();
     });
   }
-  const checkout = '/checkout?reconcile=' + bookingId;
   const canCancel = [
     'PENDING_APPROVAL',
     'CONFIRMED',
@@ -263,14 +262,7 @@ function OwnedActions({
       {pending && (
         <p role="status">Waiting for the provider. Refresh to check again.</p>
       )}
-      {status === 'RECONCILING_PAYMENT' && paymentId && (
-        <a
-          href={checkout}
-          onClick={(event) => followPortalLink(event, checkout)}
-        >
-          Check payment in Checkout
-        </a>
-      )}
+      <PaymentAction booking={booking} />
       {panel &&
         (status === 'PENDING_APPROVAL' || status === 'CONFIRMED') &&
         createPortal(
