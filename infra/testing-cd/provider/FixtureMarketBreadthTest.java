@@ -146,7 +146,10 @@ class FixtureMarketBreadthTest {
       assertThat(quote.path("status").asString()).as(market.code()).isEqualTo("QUOTED");
       assertThat(quote.path("quoteId").asString()).as(market.code()).isNotBlank();
       assertThat(quote.path("amountMinor").asLong()).as(market.code()).isPositive();
-      assertThat(quote.path("discountAmountMinor").asLong()).as(market.code()).isZero();
+      var discount = quote.path("discountAmountMinor");
+      assertThat(discount.isIntegralNumber()).as(market.code()).isTrue();
+      assertThat(discount.canConvertToLong()).as(market.code()).isTrue();
+      assertThat(discount.asLong()).as(market.code()).isZero();
     }
     assertThat(previewMarkets).isPositive().isLessThan(ppMarkets().size());
   }
