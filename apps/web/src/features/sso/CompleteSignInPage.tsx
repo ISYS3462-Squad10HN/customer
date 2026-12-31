@@ -4,14 +4,14 @@ import { navigate as portalNavigate } from '../../app/navigation';
 import { afterSignIn, signInHref } from '../../app/routes';
 import {
   AuthSwitch,
-  CountryField,
+  ProfileFields,
   SignInLink,
-  TextField,
   focusFirstError,
 } from '../registration/RegisterPage';
-import { DialCodeField } from '../registration/DialCodeField';
-import { toDialCode } from '../registration/countries';
-import { localToday, validateProfile } from '../registration/registrationRules';
+import {
+  readProfile,
+  validateProfile,
+} from '../registration/registrationRules';
 import type { FieldErrors } from '../registration/registrationRules';
 import '../registration/registration.css';
 import { portalSession } from '../sign-in/session';
@@ -23,7 +23,7 @@ import type { Limited } from '../../shared/http';
 import { GoogleSignIn, ssoReturnKey } from './GoogleSignIn';
 import { googleSignInEnabled } from './availability';
 import { createSsoApi } from './ssoApi';
-import type { SsoApi, SsoProfile } from './ssoApi';
+import type { SsoApi } from './ssoApi';
 
 export type CompleteState =
   | { status: 'checking' | 'signed-in' }
@@ -71,23 +71,6 @@ export function firstState(
     return { status: reply.error === 'access_denied' ? 'cancelled' : 'failed' };
   }
   return { status: reply.code && reply.state ? 'checking' : 'expired' };
-}
-
-function text(form: FormData, name: string) {
-  const value = form.get(name);
-  return typeof value === 'string' ? value : '';
-}
-
-export function readProfile(form: FormData): SsoProfile {
-  return {
-    phone: {
-      dialCode: toDialCode(text(form, 'phone.dialCode')),
-      number: text(form, 'phone.number').replace(/\s/g, ''),
-    },
-    countryOfResidence: text(form, 'countryOfResidence'),
-    birthday: text(form, 'birthday'),
-    passportNumber: text(form, 'passportNumber').trim() || null,
-  };
 }
 
 /** The sign-in address that still leads back to the page the customer came from. */
@@ -216,7 +199,7 @@ export function CompleteSignIn({
     event.preventDefault();
     if (state.status !== 'details' || state.submitting) return;
     const profile = readProfile(new FormData(event.currentTarget));
-    const errors = validateProfile(profile, localToday());
+    const errors = validateProfile(profile);
     if (Object.keys(errors).length) {
       setState({ ...state, errors, message: undefined, emailTaken: false });
       return;
@@ -416,36 +399,7 @@ export function CompleteSignIn({
         <p className="registration__hint">
           All fields are required except passport number.
         </p>
-        <fieldset className="registration__group">
-          <legend>Phone</legend>
-          <div className="registration__phone">
-            <DialCodeField errors={state.errors} />
-            <TextField
-              name="phone.number"
-              label="Phone number"
-              type="tel"
-              autoComplete="tel-national"
-              required
-              errors={state.errors}
-            />
-          </div>
-        </fieldset>
-        <CountryField errors={state.errors} />
-        <TextField
-          name="birthday"
-          label="Date of birth"
-          type="date"
-          autoComplete="bday"
-          max={localToday()}
-          required
-          errors={state.errors}
-        />
-        <TextField
-          name="passportNumber"
-          label="Passport number (optional)"
-          autoComplete="off"
-          errors={state.errors}
-        />
+        <ProfileFields errors={state.errors} />
         {state.emailTaken && (
           <p className="rs-status rs-status--error" role="alert">
             This email already has an account. Accounts are never joined

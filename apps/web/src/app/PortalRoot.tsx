@@ -53,6 +53,7 @@ export function PortalRoot({ pages }: { pages?: PortalPages } = {}) {
           ...session,
           sessionKey: key,
           customerId: portalSession.getCustomerId(),
+          isCurrent: () => portalSession.getSessionKey() === key,
           request,
           inboxSource,
           bookings,
