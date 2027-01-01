@@ -59,6 +59,22 @@ default and adds no second container. To add it, set a separate
 with a second `-e FIXTURE_PMS_KAFKA_PASSWORD`, and set `DISCOVERY_CATALOGUE_PMS=true`.
 Set `FIXTURE_PMS_BOOKINGS=true` together with Commerce's own PMS link.
 
+The proposed PMS Part 5 requester exchanges can be tested with
+`FIXTURE_PMS_RATINGS=true`. Before enabling it, provision the four Testing-only
+topics and the separate `review` and `pms-fixture` ACLs using
+[`pms-ratings-topics.sh`](pms-ratings-topics.sh) in the isolated Testing Kafka
+init container. Set `ROOMSCANNER_TESTING_RATINGS_SETUP=approved-testing` and
+provide the existing protected Testing `DATA_ADMIN_PASSWORD`. The setup creates
+only the four named topics and scoped ACLs. Retention is one hour.
+
+The stand-in answers partner summaries and reviews for synthetic shared
+providers. It distinguishes missing sources, zero reviews and populated
+summaries, and binds review cursors to the provider and source. The
+[proposed Part 5](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/05-rating-operations.md)
+also defines the source-portal leg. That leg belongs to Review Service and is
+not implemented by this PMS stand-in. Partner agreement and Production
+activation remain separate.
+
 Payout account setup is off by default. `FIXTURE_PAYOUTS=true` in the protected file starts a
 page for one synthetic hotel owner at `/partner-fixture/payouts`, behind the same tester access
 as the site. The adapter then also joins the container to the ingress network. The line must read

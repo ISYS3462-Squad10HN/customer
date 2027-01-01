@@ -148,6 +148,7 @@ class DeploymentTest(unittest.TestCase):
             self.assertNotIn("FIXTURE_PP_USD_QUOTE_CUTOVER", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PMS_RATINGS"], "${FIXTURE_PMS_RATINGS:-false}")
             for unit in (deploy.PROVIDER, deploy.DISCOVERY):
                 self.assertEqual(services[unit]["environment"]["DISCOVERY_CATALOGUE_PMS"],
                                  "${DISCOVERY_CATALOGUE_PMS:-false}")
