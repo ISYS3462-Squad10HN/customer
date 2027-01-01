@@ -571,6 +571,19 @@ test('CP-SUB-S02: a restored Premium page cannot rely on an old entitlement duri
   expect(host.textContent).toContain('Standard membership');
 });
 
+test('sandbox Premium falls back when the signed payment configuration is unavailable', async () => {
+  vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+  send.mockImplementation(async (input) =>
+    String(input) === '/api/memberships/me'
+      ? Response.json(standard)
+      : new Response(null, { status: 503 }),
+  );
+  await openMembership();
+  expect(send).toHaveBeenCalledWith('/api/payments/config', expect.any(Object));
+  expect(host.textContent).toContain('Standard membership');
+  expect(host.textContent).not.toContain('Buy Premium');
+});
+
 test('CP-SUB-S01: reads the authenticated membership without exposing a mock payment', async () => {
   send.mockResolvedValueOnce(Response.json(standard));
   await openMembership();

@@ -24,12 +24,15 @@ public class SandboxRegistrationGuard implements HandlerInterceptor, WebMvcConfi
 
   @Override
   public void addInterceptors(InterceptorRegistry registry) {
-    registry.addInterceptor(this).addPathPatterns(
-        "/auth/registrations", "/auth/activations/resend", "/auth/password-resets");
+    registry
+        .addInterceptor(this)
+        .addPathPatterns(
+            "/auth/registrations", "/auth/activations/resend", "/auth/password-resets");
   }
 
   @Override
-  public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+  public boolean preHandle(
+      HttpServletRequest request, HttpServletResponse response, Object handler) {
     var headers = request.getHeaders("X-RoomScanner-Sandbox");
     String supplied = headers.hasMoreElements() ? headers.nextElement() : "";
     if (headers.hasMoreElements()

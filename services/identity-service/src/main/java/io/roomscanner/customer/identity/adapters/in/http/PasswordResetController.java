@@ -33,7 +33,8 @@ public final class PasswordResetController {
 
   @Autowired
   public PasswordResetController(
-      PasswordReset resets, @Value("${roomscanner.identity.sandbox-only:false}") boolean sandboxOnly) {
+      PasswordReset resets,
+      @Value("${roomscanner.identity.sandbox-only:false}") boolean sandboxOnly) {
     this.resets = resets;
     this.sandboxOnly = sandboxOnly;
   }

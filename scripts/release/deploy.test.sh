@@ -103,8 +103,10 @@ STRIPE_SECRET_KEY=sk_test_fixture
 STRIPE_PUBLISHABLE_KEY=pk_test_fixture
 COMMERCE_WEBHOOK_SECRET=whsec_fixture
 COMMERCE_CHECKOUT_ENABLED=true
+ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL=jdbc:postgresql://10.0.0.2:5432/commerce_sandbox
 ENV
 printf 'GATEWAY_COMMERCE_SECRET=%048d\n' 9 >> .env.vm
+printf 'ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD=%064d\n' 10 >> .env.vm
 cp .env.vm sandbox-env
 bash "$deploy" --check-prerequisites manifest.json "$approved" "$tag" > check.log
 grep -Fxq 'native prerequisites passed' check.log

@@ -18,6 +18,18 @@ services:
       JAVA_TOOL_OPTIONS: "-Xmx256m -Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12"
       roomscanner.identity.sandbox-only: "true"
       roomscanner.identity.sandbox-key: "${ROOMSCANNER_SANDBOX_REGISTRATION_KEY:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL:-}"
+      SPRING_DATASOURCE_USERNAME: identity_sandbox
+      SPRING_DATASOURCE_PASSWORD: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.directory.url: "${ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL:-}"
+      roomscanner.identity.directory.username: identity_sandbox
+      roomscanner.identity.directory.password: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.shards.a.url: "${ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL:-}"
+      roomscanner.identity.shards.a.username: identity_sandbox
+      roomscanner.identity.shards.a.password: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.shards.b.url: "${ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL:-}"
+      roomscanner.identity.shards.b.username: identity_sandbox
+      roomscanner.identity.shards.b.password: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
       roomscanner.identity.mail.enabled: "${ROOMSCANNER_SANDBOX_MAIL_ENABLED:-false}"
       roomscanner.identity.mail.host: "172.31.251.1"
       roomscanner.identity.mail.port: "1587"
@@ -46,6 +58,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: local,commerce
       SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: SET default_transaction_read_only = off
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL:-}"
+      SPRING_DATASOURCE_USERNAME: commerce_sandbox
+      SPRING_DATASOURCE_PASSWORD: "${ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD:-}"
       STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}"
       STRIPE_PUBLISHABLE_KEY: "${STRIPE_PUBLISHABLE_KEY:-}"
       COMMERCE_WEBHOOK_SECRET: "${COMMERCE_WEBHOOK_SECRET:-}"

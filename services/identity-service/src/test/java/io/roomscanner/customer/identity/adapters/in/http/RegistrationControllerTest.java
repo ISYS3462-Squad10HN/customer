@@ -77,7 +77,8 @@ class RegistrationControllerTest {
     mvc = MockMvcBuilders.standaloneSetup(new RegistrationController(service, true)).build();
     register(VALID).andExpect(status().isBadRequest());
     assertThat(tokens).isEmpty();
-    var sandbox = VALID.replace("minh_nguyen@example.com", "roomscanner-508-production@example.invalid");
+    var sandbox =
+        VALID.replace("minh_nguyen@example.com", "roomscanner-508-production@example.invalid");
     register(sandbox).andExpect(status().isCreated());
     assertThat(tokens).hasSize(1);
     resend("{\"email\":\"minh_nguyen@example.com\"}").andExpect(status().isAccepted());

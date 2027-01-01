@@ -22,8 +22,11 @@ Room booking requires an independently approved partner connection.
    the private subnets 172.31.251.0/29 and 172.31.252.0/29. Back up the affected databases and
    record the current release digests, configuration and rollback plan.
    Stop on an unexpected existing schema. Apply the reviewed Identity directory
-   V1–V3 and shard V1–V8 to their respective databases, and Commerce V1–V20 in
-   numeric order as its owner. Revoke public database access. Preserve existing
+   V1–V3 and shard V1–V8 to the dedicated `identity_sandbox`,
+   `identity_sandbox_a` and `identity_sandbox_b` databases. Apply Commerce
+   V1–V20 to `commerce_sandbox` in numeric order as its owner. Create separate
+   `identity_sandbox` and `commerce_sandbox` roles with independent random
+   passwords, and revoke public database access. Preserve existing
    data and reconcile migration history before any partial installation.
 3. On each backend, create the dedicated `rs508-prod-mail` system user with
    no login. Install the reviewed sink, readiness script, units and nft file
@@ -41,8 +44,10 @@ Room booking requires an independently approved partner connection.
    `ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true` on backend A, backend B and
    infrastructure only. Keep `ROOMSCANNER_SANDBOX_MAIL_ENABLED=false` and
    registration and sign-in disabled initially. Set the Identity sealing and
-   access keys, a distinct 32-byte hex `ROOMSCANNER_SANDBOX_REGISTRATION_KEY`
-   and the directory and shard JDBC URLs on both backends.
+   access keys, a distinct 32-byte hex `ROOMSCANNER_SANDBOX_REGISTRATION_KEY`,
+   the Identity sandbox database password and the directory and shard JDBC
+   URLs on both backends. Set the Commerce sandbox database URL and password
+   on backend A only.
    Configure the distinct gateway credential on Commerce and the gateway, the
    gateway's read-only Redis credential, and the private Identity Redis host.
    Only backend A receives `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` and

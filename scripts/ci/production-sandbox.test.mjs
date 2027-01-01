@@ -24,6 +24,12 @@ writeFileSync(
     "ROOMSCANNER_IDENTITY_ACCESS_KEY=fixture-access",
     "ROOMSCANNER_IDENTITY_REDIS_HOST=10.0.0.2",
     "COMMERCE_CHECKOUT_ENABLED=false",
+    "ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL=jdbc:postgresql://10.0.0.2:5432/commerce_sandbox",
+    "ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD=fixture-commerce-db",
+    "ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD=fixture-identity-db",
+    "ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL=jdbc:postgresql://10.0.0.3:5432/identity_sandbox",
+    "ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL=jdbc:postgresql://10.0.0.2:5432/identity_sandbox_a",
+    "ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL=jdbc:postgresql://10.0.0.3:5432/identity_sandbox_b",
   ].join("\n") + "\n",
 );
 after(() => rmSync(temporary, { recursive: true, force: true }));
@@ -78,6 +84,8 @@ test("The opt-in confines Stripe credentials and the private mail network", () =
   assert.equal(networks["rs508-stripe"].external, true);
   assert.equal(networks["rs508-stripe"].name, "roomscanner-prod-stripe");
   assert.equal(commerce.environment.COMMERCE_CHECKOUT_ENABLED, "false");
+  assert.equal(commerce.environment.SPRING_DATASOURCE_USERNAME, "commerce_sandbox");
+  assert.equal(identity.environment["roomscanner.identity.directory.username"], "identity_sandbox");
   assert.equal(gateway.environment.SPRING_PROFILES_ACTIVE, "commerce");
   assert.equal(gateway.environment.STRIPE_SECRET_KEY, undefined);
   assert.equal(

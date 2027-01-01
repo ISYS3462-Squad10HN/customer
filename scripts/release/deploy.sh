@@ -69,6 +69,9 @@ if (( sandbox_enabled )) && [[ "$role" == backend-a || "$role" == backend-b || "
   unset STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY COMMERCE_WEBHOOK_SECRET GATEWAY_COMMERCE_SECRET \
     GATEWAY_REDIS_PASSWORD ROOMSCANNER_IDENTITY_ACCESS_KEY ROOMSCANNER_IDENTITY_SEALING_KEY \
     ROOMSCANNER_SANDBOX_REGISTRATION_KEY \
+    ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL \
+    ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD \
+    ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD \
     ROOMSCANNER_IDENTITY_REDIS_HOST ROOMSCANNER_SANDBOX_MAIL_ENABLED COMMERCE_CHECKOUT_ENABLED
 fi
 for overlay in "${overlays[@]}"; do
@@ -179,6 +182,10 @@ native_required_credentials() {
         sandbox_setting ROOMSCANNER_IDENTITY_ACCESS_KEY '[A-Za-z0-9+/]{43}='
         sandbox_setting ROOMSCANNER_IDENTITY_SEALING_KEY '[A-Za-z0-9+/]{43}='
         sandbox_setting ROOMSCANNER_SANDBOX_REGISTRATION_KEY '[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD '[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/identity_sandbox'
+        sandbox_setting ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/identity_sandbox_a'
+        sandbox_setting ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/identity_sandbox_b'
         sandbox_setting ROOMSCANNER_SANDBOX_MAIL_ENABLED 'true|false'
         if grep -qx 'ROOMSCANNER_SANDBOX_MAIL_ENABLED=true' "$env_file"; then
           sandbox_helper /usr/local/libexec/rs508-prod-mail-ready.py --preflight
@@ -195,6 +202,8 @@ native_required_credentials() {
         sandbox_setting COMMERCE_WEBHOOK_SECRET 'whsec_[A-Za-z0-9_]+'
         sandbox_setting GATEWAY_COMMERCE_SECRET '[a-f0-9]{48}|[a-f0-9]{64}'
         sandbox_setting COMMERCE_CHECKOUT_ENABLED 'true|false'
+        sandbox_setting ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD '[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/commerce_sandbox'
         ;;
       api-gateway)
         sandbox_setting GATEWAY_COMMERCE_SECRET '[a-f0-9]{48}|[a-f0-9]{64}'
