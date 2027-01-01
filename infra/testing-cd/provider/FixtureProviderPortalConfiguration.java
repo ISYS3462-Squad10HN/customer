@@ -35,6 +35,10 @@ import org.springframework.kafka.support.ProducerListener;
 /** Runs the synthetic provider beside Discovery with its own broker login. */
 @TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "discovery.catalogue.enabled", havingValue = "true")
+@ConditionalOnProperty(
+    name = "fixture.provider.mode",
+    havingValue = "offline",
+    matchIfMissing = true)
 class FixtureProviderPortalConfiguration {
   static final String USER = "pp-fixture";
 
