@@ -1,0 +1,102 @@
+# Testing private Event suggestions
+
+This optional overlay enables the signed Event, Commerce, Gateway and
+Notification services on the isolated Testing stack. It uses the existing
+PP suggestion topics, the Commerce entitlement exchange and a dedicated
+mutual TLS network. Production has no corresponding overlay.
+
+## Prerequisites
+
+- Merge and independently review #505, #537 and #538. Deploy their signed
+  main images through the Testing controller. The provider fixture must have
+  `FIXTURE_EVENTS=true` and the approved event topic ACLs from
+  `provider-fixture.sh`.
+- Confirm Event migrations V001–V004 and Notification migrations V1–V2 in
+  their own databases. Apply missing migrations only to the isolated
+  Testing database as its owning role. Stop on partial or unexpected schema.
+- Check the signed gateway and Commerce images, the existing Testing
+  session and Stripe sandbox checkout, and the dedicated Redis and TLS
+  network boundaries. Do not enable Notification mail or external traffic.
+
+## Prepare
+
+On the authorized Testing guest, run `engagement-certs.sh` as root. It
+creates a new root-only staging directory and refuses to replace an existing
+one. It generates a short-lived CA and distinct workload certificates and
+removes the CA private key after signing. Keep all staged environment files
+private. Check the certificate expiry and workload URI and DNS names.
+
+Install the reviewed `compose.engagement.yml` as
+`/srv/roomscanner-feature-test/compose.engagement.yml`. Install the staged
+`gateway.env`, `event.env`, `notification.env` and `redis.env` as
+`.env.testing-engagement-gateway`, `.env.testing-engagement-event`,
+`.env.testing-engagement-notification` and `.env.testing-engagement-redis`
+in that stack directory. Preserve existing environment files. Use root
+ownership and mode 0640 with the deployment group for these files.
+
+Install the staged `event.p12` and `notification.p12` under
+`/etc/roomscanner-testing/engagement` with root ownership, group 10001 and
+mode 0440. Install `ca.crt` there as a root-owned public certificate.
+Keep the directory root-owned with mode 0755 so the deployment user can
+inspect file metadata. The two workloads receive only their
+own key. Install the reviewed Testing controller under its existing
+deployment lock before installing the overlay. The controller verifies
+the exact mounts and private network.
+
+Install the environment and certificate files before the overlay. Add the
+read-only Redis account with `engagement-redis-acl.py --apply` and verify it
+without arguments. The script refuses to replace an existing account.
+Under the exclusive deployment lock, create
+`engagement-config.pending` in the state directory as the deployment user
+with the JSON value `{"action":"armed"}` and mode 0600. Install the
+root-owned overlay last. The marker blocks ordinary deployments until the
+configuration change is verified.
+
+## Activate
+
+1. Validate the Compose configuration without printing it. Verify that
+   `engagement-private` is internal and contains only Event and Notification.
+   Both listeners bind to their private network aliases and publish no ports.
+2. Run the reviewed controller as the deployment user with
+   `--engagement-config apply`. It takes the exclusive deployment lock,
+   checks the accepted signed image IDs, and recreates only Commerce, Event,
+   Notification and Gateway. It verifies live network membership, read-only
+   mounts, listener settings and service health. It never recreates Redis.
+3. Verify the signed session before testing the suggestion journey. Do not print expanded Compose configuration.
+4. As the `event` role in the Testing `event` database, run
+   `engagement-seoul-fixture.sql` in a transaction. It inserts only the
+   named synthetic event and refuses an identifier collision.
+5. With an isolated Premium customer, favourite the fixture through
+   `PUT /api/events/50800000-0000-4000-8000-000000000001/favorite`.
+   Check the correlated request and PP reply, then poll `GET /api/notifications`.
+   Confirm one `EVENT_ROOMS_SUGGESTED` item with the Seoul event and ranked
+   providers. Replay the same reply and confirm no duplicate.
+6. Check a different customer and a revoked session. Remove the favourite
+   and verify the old item is no longer visible in history or the stream.
+   Verify an unavailable eligibility service hides the item and retries
+   delivery. Record only synthetic IDs and status evidence.
+
+The overlay replaces the default Redis readiness check with the opt-in
+`revocationStore` check. It issues only `EXISTS` on a synthetic revocation
+key, with a two-second timeout. A missing response or Redis error makes
+readiness fail. The reader keeps its restricted ACL and cannot run `INFO`.
+
+## Rollback
+
+Under the deployment lock, mark the configuration pending and remove the
+overlay. Run the reviewed controller as the deployment user with
+`--engagement-config revert`. It recreates only the four affected services
+with their accepted signed images and clears the marker after verification.
+A failed activation restores the base configuration and leaves the marker
+in place until this revert completes. Remove the dedicated Redis reader after
+Notification is stopped. Preserve Event and Notification records and broker offsets.
+Keep the certificate material private until no running workload uses it.
+The synthetic fixture may remain for later verification.
+
+## Transport deadlines
+
+The Testing overlay sets JDK HTTPS request and response deadlines at JVM
+startup. The private listener refuses to start without bounded deadlines.
+Clients bound the entire response body and verify both the certificate chain
+and the peer workload URI during the TLS handshake. Hostname verification
+remains enabled. Restarting a service without these settings fails closed.

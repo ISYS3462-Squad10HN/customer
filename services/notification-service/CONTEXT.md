@@ -1,5 +1,41 @@
 # Notification Service
 
+### Inbox session (#281)
+
+[Phong confirmed the Identity handoff](https://github.com/ISYS3462-Squad10HN/customer/issues/105#issuecomment-8253179206).
+The adapter rejects cookies, authorization headers and the other service's
+private credential even when the expected credential is present.
+
+Keep `notification.gateway-session.enabled`, Inbox and delivery off until
+Vinh confirms the private header names and the gateway replaces browser
+headers and strips the bearer. The #454 bearer alone cannot authenticate here.
+Use the [Event identity fields](../event-service/CONTEXT.md#private-gateway-session-105)
+with CUSTOMER only. Replace the Event credential with `X-Notification-Gateway`
+matching the separate `GATEWAY_NOTIFICATION_SECRET`. Do not share keys.
+
+Point the Notification Redis client at the Identity revocation store with
+its own named read-only ACL user (`spring.data.redis.username`) and a separate
+`spring.data.redis.password`. Specify host and port separately. A nonempty
+`spring.data.redis.url` could override the credentials and prevents adapter
+startup. Limit the reader to connection commands and
+EXISTS on `identity:revoked:*`. Verify the ACL and endpoint with Phong before
+activation. The adapter checks session and token together, including after
+storage reads and before SSE hints. Expired or revoked sessions return 401.
+An unavailable lookup returns 503 before streaming or closes an existing
+stream. The lookup budget is two seconds. No request object is read on the
+stream worker. Disable Inbox before removing the adapter.
+
+The isolated Testing overlay enables the `revocationStore` readiness
+indicator and disables the default Redis indicator. The check uses the same
+restricted `EXISTS` permission as session verification and fails closed
+after two seconds. The indicator is off by default.
+
+Local fixture acceptance: `mvn -pl services/notification-service -am test`. The
+loopback HTTP test uses the real adapter/controller with synthetic Redis/store
+responses: recipient-scoped history, empty no-store 410, denied and unavailable
+sessions, revocation during history and stream closure before private hints.
+It does not provision or verify the Identity ACL or run signed Testing.
+
 Delivery for authorised in-app inbox entries, SSE and transactional email. See the [agreed M2 boundary](../../architecture/notification-boundary.md). Identity, Commerce and Regional Engagement retain policy and event ownership.
 
 ## Inputs

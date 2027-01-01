@@ -63,6 +63,9 @@ jobs:
           python3 -B scripts/release/test_testing_poll.py
           python3 -B scripts/release/test_testing_signed_handoff.py -v
           python3 -B scripts/deploy/testing/test_apply.py
+          python3 -B infra/testing-cd/test_mail_sink.py
+          python3 -B infra/testing-cd/test_mail_truststore.py
+          python3 -B infra/testing-cd/test_engagement_redis_acl.py
           python3 -B scripts/deploy/testing/test_rehearsal_ledger.py -v
           python3 -B verification/test_testing_rehearsal_observations.py -v
           python3 -B verification/test_testing_rehearsal_model.py -v
@@ -74,8 +77,11 @@ jobs:
           python3 -B scripts/release/test_production_approval.py
           python3 -B scripts/deploy/production/test_apply.py
           python3 -B scripts/deploy/production/test_docker.py
+          python3 -B infra/production-cd/test_sandbox_mail.py
+          python3 -B infra/production-cd/test_sandbox_stripe.py
           python3 -B scripts/release/test_native_prerequisite.py -v
           python3 -B scripts/release/test_release_smoke.py
+          python3 -B scripts/release/test_production_public_smoke.py
           bash scripts/release/deploy.test.sh
           bash scripts/release/deploy-infra-policy.test.sh
           python3 -B scripts/release/test-verify-bootstrap-set.py -v
@@ -244,6 +250,11 @@ jobs:
       - name: Require 90% coverage on changed executable lines
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Require coverage on changed private engagement transport
+        if: matrix.verify && matrix.name == 'event-service'
+        run: |
+          module=services/engagement-mtls
+          node scripts/ci/coverage.mjs jacoco "$module/target/site/jacoco/jacoco.xml" "$module/src/main/java"
       - name: Verify changed shared registry auth code and runtime
         if: matrix.registryAuth
         timeout-minutes: 4
@@ -396,6 +407,8 @@ jobs:
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
           VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
+          # Off until Google sign-in is ready on Testing (#20). Releases keep the button hidden.
+          VITE_SSO_GOOGLE: ${{ inputs.testing_discovery_fixture == true && vars.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN == 'true' && 'true' || 'false' }}
           VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
           VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build

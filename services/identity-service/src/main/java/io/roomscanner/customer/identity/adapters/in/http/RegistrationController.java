@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -47,14 +49,29 @@ public final class RegistrationController {
   private static final Set<String> PHONE_FIELDS = Set.of("dialCode", "number");
   private static final SecureRandom TRACE_IDS = new SecureRandom();
   private final LocalRegistrationService registration;
+  private final SandboxAccount sandbox;
 
-  public RegistrationController(LocalRegistrationService registration) {
+  @Autowired
+  public RegistrationController(
+      LocalRegistrationService registration,
+      @Value("${roomscanner.identity.sandbox-only:false}") boolean sandboxOnly,
+      @Value("${roomscanner.identity.sandbox-emails:}") String emails) {
     this.registration = registration;
+    this.sandbox = new SandboxAccount(sandboxOnly, emails);
+  }
+
+  RegistrationController(LocalRegistrationService registration) {
+    this(registration, false, "");
   }
 
   @PostMapping(path = "/registrations", consumes = "application/json")
   public ResponseEntity<RegistrationResult> register(@RequestBody JsonNode body) {
-    var registered = registration.register(form(body));
+    var form = form(body);
+    if (!sandbox.allows(form.email())) {
+      throw new RegistrationPolicy.Invalid(
+          List.of(new FieldIssue("email", "Registration is unavailable.")));
+    }
+    var registered = registration.register(form);
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(
             new RegistrationResult(
@@ -83,7 +100,10 @@ public final class RegistrationController {
       }
     }
     JsonNode email = body.get("email");
-    registration.resendActivation(email != null && email.isTextual() ? email.stringValue() : null);
+    String address = email != null && email.isTextual() ? email.stringValue() : null;
+    if (sandbox.allows(address)) {
+      registration.resendActivation(address);
+    }
     return ResponseEntity.accepted()
         .body(
             new MessageResult(

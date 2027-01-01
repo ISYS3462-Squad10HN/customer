@@ -11,6 +11,7 @@ StateDirectory=roomscanner-production-poll
 StateDirectoryMode=0700
 LoadCredential=github-read-token:/etc/roomscanner-production-controller/github-read-token
 LoadCredential=production-signing-key:/etc/roomscanner-production-controller/production-signing-key
+LoadCredential=public-smoke-account:/etc/roomscanner-production-controller/public-smoke-account.json
 LoadCredential=alert-url:/etc/roomscanner-production-controller/alert-url
 # Only for a rehearsal: limits the check to one service. See README.md.
 EnvironmentFile=-/etc/roomscanner-production-controller/rehearsal

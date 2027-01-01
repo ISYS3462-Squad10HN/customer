@@ -1,0 +1,8 @@
+destroy table inet rs508_prod_stripe
+table inet rs508_prod_stripe {
+  chain input {
+    type filter hook input priority -20; policy accept;
+    iifname "br-rs508-stripe" ip saddr 172.31.252.2 ip daddr 172.31.252.1 tcp dport 443 ct state { new, established } accept
+    ip daddr 172.31.252.1 tcp dport 443 drop
+  }
+}

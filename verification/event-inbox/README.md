@@ -7,7 +7,7 @@
 Use Java 25 and Maven from the repository root. Use only a disposable PostgreSQL database called `notification_test` on IPv4 loopback. Set `NOTIFICATION_TEST_JDBC_URL` to `jdbc:postgresql://127.0.0.1:PORT/notification_test` with the actual port. Supply `NOTIFICATION_TEST_JDBC_USER` and `NOTIFICATION_TEST_JDBC_PASSWORD` through the local environment. The test role needs schema creation in that database. Never use a shared target.
 
 ```sh
-mvn -pl services/event-service,services/notification-service -am verify
+mvn -pl services/event-service,services/notification-service -am install
 mvn -f verification/event-inbox/pom.xml test
 ```
 

@@ -1,0 +1,17 @@
+# Merge this fragment into the Testing ingress overlay after installing the sink.
+services:
+  identity-service:
+    networks:
+      rs508-mail:
+        interface_name: eth3
+        ipv4_address: 172.31.250.2
+    volumes:
+      - ./data/rs508-mail-ca.p12:/etc/roomscanner/mail/ca.p12:ro
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms24m -Xmx256m -XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12"
+networks:
+  rs508-mail:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.250.0/29

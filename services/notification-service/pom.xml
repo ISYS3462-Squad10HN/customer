@@ -13,6 +13,11 @@
     <dependencies>
         <dependency>
             <groupId>io.roomscanner.customer</groupId>
+            <artifactId>engagement-mtls</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.roomscanner.customer</groupId>
             <artifactId>registry-client-security</artifactId>
             <version>${project.version}</version>
         </dependency>

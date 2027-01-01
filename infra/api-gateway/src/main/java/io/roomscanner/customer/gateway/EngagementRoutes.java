@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.net.ConnectException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
+import org.springframework.cloud.gateway.filter.factory.RequestSizeGatewayFilterFactory;
+import org.springframework.cloud.gateway.filter.factory.RequestSizeGatewayFilterFactory.RequestSizeConfig;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.BooleanSpec;
@@ -17,6 +19,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -29,7 +32,17 @@ class EngagementRoutes {
 
   @Bean
   RouteLocator engagementOperations(
-      RouteLocatorBuilder routes, IdentitySessionGatewayFilterFactory sessions) {
+      RouteLocatorBuilder routes,
+      IdentitySessionGatewayFilterFactory sessions,
+      @Value("${GATEWAY_EVENT_SECRET:}") String eventSecret,
+      @Value("${GATEWAY_NOTIFICATION_SECRET:}") String inboxSecret) {
+    // A shared credential disables only these hops, leaving unrelated gateway routes available.
+    boolean shared = !eventSecret.isBlank() && eventSecret.equals(inboxSecret);
+    var event = sessions.verifiedPrivate(true, "X-Event-Gateway", shared ? "" : eventSecret);
+    var customerEvent =
+        sessions.verifiedPrivate(false, "X-Event-Gateway", shared ? "" : eventSecret);
+    var inbox =
+        sessions.verifiedPrivate(false, "X-Notification-Gateway", shared ? "" : inboxSecret);
     return routes
         .routes()
         .route(
@@ -37,7 +50,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/events", "/api/events/" + EVENT_ID).and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(true),
+                    event,
                     "event-service",
                     5000))
         .route(
@@ -45,7 +58,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/events/favorites").and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(false),
+                    customerEvent,
                     "event-service",
                     5000))
         .route(
@@ -55,7 +68,7 @@ class EngagementRoutes {
                     r.path("/api/events/" + EVENT_ID + "/favorite")
                         .and()
                         .method(HttpMethod.PUT, HttpMethod.DELETE),
-                    sessions.verifiedBearer(false),
+                    customerEvent,
                     "event-service",
                     5000))
         .route(
@@ -63,7 +76,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/notifications").and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(false),
+                    inbox,
                     "notification-service",
                     5000))
         .route(
@@ -71,9 +84,75 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/notifications/stream").and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(false),
+                    inbox,
                     "notification-service",
                     65000))
+        .build();
+  }
+
+  /** The Testing fixture uses the PMS controller without enabling the simulated partner. */
+  @Bean
+  @Profile("testing-partner")
+  RouteLocator testingPartnerOperations(
+      RouteLocatorBuilder routes,
+      IdentitySessionGatewayFilterFactory sessions,
+      @Value("${GATEWAY_COMMERCE_SECRET:}") String commerceSecret) {
+    var root = "/api/demo/partner";
+    var id = "{orderId:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}}";
+    var order = root + "/" + id;
+    GatewayFilter credential =
+        (exchange, chain) ->
+            commerceSecret.isBlank()
+                ? unavailable(exchange)
+                : chain.filter(
+                    exchange
+                        .mutate()
+                        .request(
+                            request ->
+                                request.headers(
+                                    headers -> headers.set("X-Commerce-Gateway", commerceSecret)))
+                        .build());
+    // RequestSize checks Content-Length. Require it for chunked request safety.
+    GatewayFilter lengthRequired =
+        (exchange, chain) -> {
+          if (exchange.getRequest().getHeaders().getContentLength() >= 0)
+            return chain.filter(exchange);
+          exchange.getResponse().setStatusCode(HttpStatus.LENGTH_REQUIRED);
+          exchange.getResponse().getHeaders().setCacheControl("no-store");
+          return exchange.getResponse().setComplete();
+        };
+    var sizeLimit =
+        new RequestSizeGatewayFilterFactory()
+            .apply(new RequestSizeConfig().setMaxSize(DataSize.ofKilobytes(64)));
+    return routes
+        .routes()
+        .route(
+            "testing-pms-read",
+            r ->
+                forward(
+                    r.path(root, root + "/link", order).and().method(HttpMethod.GET),
+                    sessions.membershipSession(),
+                    "commerce-service",
+                    15000,
+                    credential))
+        .route(
+            "testing-pms-write",
+            r ->
+                forward(
+                    r.path(
+                            root,
+                            order + "/quote",
+                            order + "/payment",
+                            order + "/payment-return",
+                            order + "/cancellation")
+                        .and()
+                        .method(HttpMethod.POST),
+                    sessions.membershipSession(),
+                    "commerce-service",
+                    15000,
+                    credential,
+                    lengthRequired,
+                    sizeLimit))
         .build();
   }
 

@@ -719,16 +719,24 @@ test('going offline before the return is recorded keeps the warning', async () =
   );
 });
 
-test('once the payment page was opened, no new price is offered until the hotel has checked', async () => {
+test('returning through the cancel URL neither cancels the stay nor verifies payment automatically', async () => {
   current = opened;
   replies['POST /' + id + '/payment-return'] = () => json((current = waiting));
+  // The owner receives this plain Trips URL as cancelUrl; successUrl adds payment=returned.
   await mount(page);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(0);
+  expect(sent('POST', '/' + id + '/cancellation')).toHaveLength(0);
+  expect(sent('POST', '/' + id + '/payment')).toHaveLength(0);
+  expect(leavePortal).not.toHaveBeenCalled();
   expect(control('Get a new price')).toBeUndefined();
   await wait(600_000);
   expect(text()).toContain('Don’t pay again');
   expect(control('Continue to payment')).toBeUndefined();
   expect(control('Get a new price')).toBeUndefined();
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(0);
+  expect(sent('POST', '/' + id + '/cancellation')).toHaveLength(0);
   await click('I’ve paid');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
   expect(heading()).toBe('Checking your payment');
 });
 

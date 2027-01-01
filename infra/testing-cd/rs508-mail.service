@@ -1,0 +1,30 @@
+[Unit]
+Description=RoomScanner Testing synthetic activation mail sink
+After=docker.service rs508-mail-firewall.service
+Requires=docker.service rs508-mail-firewall.service
+
+[Service]
+Type=simple
+User=rs508-mail
+Group=rs508-mail
+RuntimeDirectory=rs508-mail
+RuntimeDirectoryMode=0700
+LoadCredential=server.crt:/etc/roomscanner-testing/rs508-mail/server.crt
+LoadCredential=server.key:/etc/roomscanner-testing/rs508-mail/server.key
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/rs508-mail.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=172.31.250.2/32
+MemoryMax=48M
+TasksMax=8
+
+[Install]
+WantedBy=multi-user.target
