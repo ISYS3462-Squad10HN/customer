@@ -118,8 +118,11 @@ unset DOCKER_HOST COMPOSE_ENV_FILES
 export DOCKER_CONTEXT=default
 data_credentials=(DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMMERCE_PASSWORD EVENT_PASSWORD NOTIFICATION_PASSWORD REVIEW_PASSWORD)
 unset REGISTRY_PASSWORD "${data_credentials[@]}"
-# Compose prefers the shell over .env.vm. Identity's switches and its Google client must come from the protected file.
+# Compose prefers the shell over .env.vm. Discard inherited Identity settings,
+# then pin the effective SSO switch off for every ordinary release and rollback.
+# The raw protected-file check above is not the effective-setting authority.
 unset "${!ROOMSCANNER_IDENTITY_@}"
+export ROOMSCANNER_IDENTITY_SSO_ENABLED=false
 
 require_credentials() {
   local credential assignment prior

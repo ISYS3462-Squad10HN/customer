@@ -20,6 +20,9 @@ set -euo pipefail
 [[ "$1" == compose ]]
 names=("${!ROOMSCANNER_PRODUCTION_GOOGLE_@}")
 (( ${#names[@]} == 0 )) || { touch inherited-google; exit 1; }
+identity=("${!ROOMSCANNER_IDENTITY_@}")
+[[ ${#identity[@]} == 1 && ${identity[0]} == ROOMSCANNER_IDENTITY_SSO_ENABLED &&
+   "$ROOMSCANNER_IDENTITY_SSO_ENABLED" == false ]] || { touch inherited-google; exit 1; }
 operation= google=0 sandbox=0
 for arg in "$@"; do
   case "$arg" in
@@ -49,6 +52,8 @@ run() {
   ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=10.99.0.2 \
   ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=10.99.0.1 \
   ROOMSCANNER_IDENTITY_SSO_ENABLED=true \
+  ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID=inherited-fixture \
+  ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET=inherited-fixture \
   EXPECT_SANDBOX="${1:-0}" bash "$deploy" init-stores > check.log 2>&1
 }
 reject_before_compose() {
@@ -65,7 +70,12 @@ for role in backend-a backend-b; do
   prepare "$role" ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true ROOMSCANNER_IDENTITY_SSO_ENABLED=true
   run 1
   [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
-  prepare "$role" ROOMSCANNER_IDENTITY_SSO_ENABLED=true
+  for raw in 'ROOMSCANNER_IDENTITY_SSO_ENABLED=true' 'export ROOMSCANNER_IDENTITY_SSO_ENABLED=true' \
+      'ROOMSCANNER_IDENTITY_SSO_ENABLED = "true"' 'ROOMSCANNER_IDENTITY_SSO_ENABLED: true'; do
+    prepare "$role" "$raw"
+    reject_before_compose
+  done
+  prepare "$role" ROOMSCANNER_IDENTITY_SSO_ENABLED=false ROOMSCANNER_IDENTITY_SSO_ENABLED=true
   reject_before_compose
   prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true
   reject_before_compose

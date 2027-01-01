@@ -28,12 +28,12 @@ const settings = {
   ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP: '10.44.0.2',
   ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP: '10.44.0.1',
 };
-function render(files, values = settings) {
+function render(files, values = settings, raw = '', overrides = {}) {
   const envFile = join(fixture, 'vm.env');
-  writeFileSync(envFile, Object.entries(values).map(([key, value]) => `${key}=${value}\n`).join(''));
+  writeFileSync(envFile, Object.entries(values).map(([key, value]) => `${key}=${value}\n`).join('') + raw);
   return spawnSync('docker', ['compose', '--env-file', 'infra/.env.dev.example', '--env-file', envFile,
     ...files.flatMap(file => ['-f', file]), 'config', '--format', 'json'],
-  { cwd: root, encoding: 'utf8', env: { ...os, DOCKER_CONFIG: fixture } });
+  { cwd: root, encoding: 'utf8', env: { ...os, DOCKER_CONFIG: fixture, ...overrides } });
 }
 function model(files, values) {
   const result = render(files, values);
@@ -86,6 +86,35 @@ test('temporary Production sandbox does not receive a staged normal-mode Google 
   for (const key of ['client-id', 'client-secret', 'redirect-uri']) assert.equal(env[`roomscanner.identity.sso.google.${key}`], '');
   assert.equal(sandbox.networks['google-oauth-production'], undefined);
   assert.equal(sandbox.services['identity-service'].extra_hosts, undefined);
+});
+
+// The native shell fixture separately proves that every actual Compose call receives this sole
+// forced Identity setting. Here exercise Compose's actual dotenv precedence, without reporting
+// the rendered environment or any protected values, for both backend models and the sandbox.
+test('native forced SSO remains false in effective normal and sandbox Compose despite alternate dotenv spellings', () => {
+  const candidates = [
+    'ROOMSCANNER_IDENTITY_SSO_ENABLED=true\n',
+    'export ROOMSCANNER_IDENTITY_SSO_ENABLED=true\n',
+    'ROOMSCANNER_IDENTITY_SSO_ENABLED = "true"\n',
+    'ROOMSCANNER_IDENTITY_SSO_ENABLED=false\nROOMSCANNER_IDENTITY_SSO_ENABLED=true\n',
+  ];
+  const key = 'roomscanner.identity.sso.enabled';
+  const forceOff = { ROOMSCANNER_IDENTITY_SSO_ENABLED: 'false' };
+  for (const [index, raw] of candidates.entries()) {
+    // Prove the fixture would actually enable the normal model in the absence of native enforcement.
+    const unforced = render(base, settings, raw);
+    assert.equal(unforced.status, 0, `synthetic dotenv fixture ${index} must render`);
+    assert.equal(JSON.parse(unforced.stdout).services['identity-service'].environment[key], 'true');
+    for (const ip of ['192.0.2.11', '192.0.2.12']) {
+      const vm = { ...settings, ROOMSCANNER_VM_PRIVATE_IP: ip };
+      for (const files of [base, [...base, 'infra/compose.production-sandbox.yml']]) {
+        const protectedRender = render(files, vm, raw, forceOff);
+        assert.equal(protectedRender.status, 0, 'synthetic protected Compose must render');
+        const identity = JSON.parse(protectedRender.stdout).services['identity-service'];
+        assert.equal(identity.environment[key], 'false', 'effective Identity SSO must stay disabled');
+      }
+    }
+  }
 });
 
 test('the optional overlay cannot render with an absent required bridge setting', () => {
