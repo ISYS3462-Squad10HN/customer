@@ -14,7 +14,7 @@ Bootstrap for [issue #32](https://github.com/ISYS3462-Squad10HN/customer/issues/
 | [infra/api-gateway](infra/api-gateway/CONTEXT.md) | Browser ingress | 8080 |
 | [infra/service-registry](infra/service-registry/CONTEXT.md) | Eureka registry | 8761 |
 
-The modules expose readiness and can run independently. Implement business endpoints, persistence, and Kafka bindings in their owning feature issues using the [architecture and contract references](architecture/CONTEXT.md). The gateway has no domain routes at scaffold stage. The [M2 Notification Service](architecture/notification-boundary.md) extends the M1 baseline without enabling email or public inbox/SSE routes.
+The modules expose readiness and can run independently. Implement business endpoints, persistence, and Kafka bindings in their owning feature issues using the [architecture and contract references](architecture/CONTEXT.md). The gateway has no domain routes at scaffold stage. The [M2 Notification Service](architecture/notification-boundary.md) extends the M1 baseline without enabling email delivery or live Inbox/SSE service access. Protected gateway route definitions are not proof of a deployed or authenticated service.
 
 ## Build and check
 
