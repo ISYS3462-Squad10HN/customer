@@ -94,18 +94,24 @@ Room booking requires an independently approved partner connection.
    verifies STARTTLS against that CA and rejection of another recipient.
    Before enabling mail, preflight rechecks the same truststore and readiness
    proof. Stop on failure.
-2. Enable the mail flag, Identity registration, sign-in and profile on both
+2. Before enabling Identity's profile, deploy the approved gateway release
+   containing [#527](https://github.com/ISYS3462-Squad10HN/customer/pull/527)
+   through #207. Verify the approved ingress peer configuration
+   (`GATEWAY_TRUSTED_PEERS`) and signed-in customer limits under #84. Keep the
+   profile off until the gateway checks and #102/#97 Testing acceptance meet the
+   [Identity profile prerequisites](../../services/identity-service/README.md).
+3. Enable the mail flag, Identity registration, sign-in and profile on both
    backends through the approved release path. Registration and activation mail
    are restricted to the four configured synthetic addresses. Password-reset
-   mail and SSO remain disabled. The isolated
-   sink keeps one private activation token per address for 15 minutes and cannot relay mail.
-3. Deploy the approved Commerce, gateway and web releases. Verify the existing
+   mail and SSO remain disabled. The isolated sink keeps one private activation
+   token per address for 15 minutes and cannot relay mail.
+4. Deploy the approved Commerce and web releases. Verify the existing
    ingress returns 401 for a request with an invalid `Stripe-Signature` at the exact webhook path,
    and no new public route or Cloudflare access exception was added.
    Configure the Stripe **test-mode** destination for
    `payment_intent.succeeded` at that path. Check its signing secret matches
    the protected Commerce setting. Keep live mode disabled.
-4. Register and activate only the synthetic accounts, one per Production host.
+5. Register and activate only the synthetic accounts, one per Production host.
    Keep each host's smoke credentials private. The sink names each activation
    record with the SHA-256 of its address. Supply the operator key
    in `X-RoomScanner-Sandbox` on registration or resend requests over the
@@ -123,6 +129,23 @@ reconciled. Follow the approved rollback for each component. Disable sandbox
 mail and registration before stopping its sink and firewall. Preserve account,
 payment, database and release records. Do not switch to live keys or remove
 the relay while reconciliation remains outstanding.
+
+## End the temporary sandbox
+
+After #508's signed sandbox evidence is accepted and outstanding sandbox
+payments are reconciled, record the separate return to normal Identity under
+[#207](https://github.com/ISYS3462-Squad10HN/customer/issues/207) and
+[#110](https://github.com/ISYS3462-Squad10HN/customer/issues/110), reviewed
+with Phong before ordinary registration is enabled. Use the approved component
+transition to restore the normal Identity profile and the previously recorded
+normal directory/shard database configuration on both backends. Preserve both
+normal and sandbox data and release records; do not copy synthetic accounts
+into the normal databases. Verify the restored Identity baseline and the
+authenticated local and public journeys required by #207. Ordinary registration,
+profile and password reset remain subject to #110's separate Identity owner
+review and acceptance; Google sign-in remains subject to
+[#20](https://github.com/ISYS3462-Squad10HN/customer/issues/20).
+This is a restoration checkpoint, not authorization to activate those features.
 
 Run the offline checks with `python3 -B infra/production-cd/test_sandbox_mail.py`,
 `python3 -B infra/production-cd/test_sandbox_stripe.py`,
