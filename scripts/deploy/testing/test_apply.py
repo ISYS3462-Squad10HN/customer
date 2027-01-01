@@ -1329,6 +1329,64 @@ class GoogleOAuthBoundaryTest(unittest.TestCase):
                     self.assertEqual(stack.compose.call_count, 2)
                     fixture.assert_called_once_with(False)
 
+    def test_inspection_absence_is_narrow_to_zero_identity_containers(self):
+        stack = deploy.Stack(Path("/fixture"), Path("/fixture"))
+        stack.compose = Mock(return_value="")
+        with patch.object(deploy, "run") as docker:
+            self.assertIsNone(stack.inspect("identity-service", allow_absent=True))
+            with self.assertRaisesRegex(RuntimeError, "expected one test container"):
+                stack.inspect("identity-service")
+            with self.assertRaisesRegex(RuntimeError, "expected one test container"):
+                stack.inspect("api-gateway", allow_absent=True)
+            for result in ("malformed-id", "a" * 64 + "\n" + "b" * 64):
+                stack.compose.return_value = result
+                with self.assertRaisesRegex(RuntimeError, "expected one test container"):
+                    stack.inspect("identity-service", allow_absent=True)
+            docker.assert_not_called()
+
+    def test_pending_recovery_recreates_missing_identity_from_accepted_tag(self):
+        for recovery in ("reconcile", "revert"):
+            with self.subTest(recovery=recovery), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stack, images = self.config_transition(root)
+                before = (root / "active.json").read_bytes()
+                marker = root / "google-oauth-config.pending"
+                marker.write_text(json.dumps({"action": "apply", "revision": A}))
+                stack.google_oauth = recovery != "revert"
+                stack.inspect.side_effect = lambda unit, **kwargs: None if unit == "identity-service" else {"Image": OLD}
+                with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD) as docker, \
+                        patch.object(deploy, "verify_testing_fixture") as fixture:
+                    deploy.google_oauth_config(stack, root, recovery)
+                stack.inspect.assert_any_call("identity-service", allow_absent=True)
+                docker.assert_any_call(*deploy.DOCKER, "image", "inspect", "--format", "{{.Id}}",
+                                       f"roomscanner/identity-service:testing-{OLD[7:]}")
+                self.assertEqual(docker.call_count, len(deploy.PORTS))
+                stack.compose.assert_called_once_with("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                                                      "--force-recreate", "identity-service", overlay=True, timeout=180)
+                stack.verify.assert_called_once_with(images, stack.config.return_value)
+                fixture.assert_called_once_with(False)
+                self.assertFalse(marker.exists())
+                self.assertEqual((root / "active.json").read_bytes(), before)
+
+    def test_recovery_refuses_unheld_absence_other_missing_units_and_wrong_tag(self):
+        for pending, missing, tag, expected in (
+                (False, "identity-service", OLD, "runtime image drift: identity-service"),
+                (True, "api-gateway", OLD, "runtime image drift: api-gateway"),
+                (True, "identity-service", NEW, "unexpected accepted image overlay")):
+            with self.subTest(pending=pending, missing=missing, tag=tag), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stack, _ = self.config_transition(root)
+                marker = root / "google-oauth-config.pending"
+                if pending:
+                    marker.write_text(json.dumps({"action": "apply", "revision": A}))
+                stack.inspect.side_effect = lambda unit, **kwargs: None if unit == missing else {"Image": OLD}
+                with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=tag), \
+                        patch.object(deploy, "verify_testing_fixture"):
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        deploy.google_oauth_config(stack, root, "reconcile" if pending else "apply")
+                stack.compose.assert_not_called()
+                self.assertEqual(marker.exists(), pending)
+
     def test_fixture_failure_after_recreation_retains_hold_and_old_receipt(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

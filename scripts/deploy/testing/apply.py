@@ -509,8 +509,10 @@ class Stack:
         guard_ingress(config, self.directory)
         return config
 
-    def inspect(self, unit):
+    def inspect(self, unit, *, allow_absent=False):
         ids = self.compose("ps", "--all", "--quiet", unit, overlay=unit == PROVIDER).splitlines()
+        if allow_absent and unit == "identity-service" and not ids:
+            return None
         need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{12,64}", ids[0]),
              f"expected one test container: {unit}")
         data = json.loads(run(*DOCKER, "container", "inspect", ids[0]))[0]
@@ -919,7 +921,12 @@ def google_oauth_config(stack, state_dir, action):
     overlay = json.loads((state_dir / "images.json").read_text())["services"]
     for unit in PORTS:
         image = state["images"][unit]
-        need(ID.fullmatch(image) and stack.inspect(unit)["Image"] == image, f"runtime image drift: {unit}")
+        # An interrupted Compose recreate may have removed Identity before
+        # replacing it. Only the validated pending recovery permits absence.
+        recovering_identity = pending and unit == "identity-service"
+        current = stack.inspect(unit, allow_absent=True) if recovering_identity else stack.inspect(unit)
+        need(ID.fullmatch(image) and ((recovering_identity and current is None) or
+             (current is not None and current["Image"] == image)), f"runtime image drift: {unit}")
         tag = f"roomscanner/{unit}:testing-{image[7:]}"
         spec = overlay[unit]
         need(spec.get("image") == tag and spec.get("pull_policy") == "never"
