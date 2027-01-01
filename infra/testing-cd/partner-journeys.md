@@ -46,7 +46,8 @@ customer-visible suggestion delivery.
 
 ## Rollback
 
-Remove the two Testing profiles and recreate only those services with the
-verified image overlay. Restore the previous signed Discovery image if the
-provider fixture must also be rolled back. Preserve the Commerce orders and outbox so in-flight
+Remove `testing-partner` from the gateway and `commerce-testing-partner`
+from Commerce, and recreate only those services with the verified image
+overlay. Restore the previous signed Discovery image if the provider fixture
+must also be rolled back. Preserve the Commerce orders and outbox so in-flight
 fixture messages can be reconciled. Do not change Production or broker ACLs.
