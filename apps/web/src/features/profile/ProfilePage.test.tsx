@@ -107,11 +107,27 @@ test('CP-PROFILE-S01: shows the saved details, with the flag of the phone number
   expect(flag()).toBe('/flags/ca.svg');
   expect(field('phone.number').value).toBe('4165550123');
   expect(field('countryOfResidence').value).toBe('CA');
+  expect(
+    host.querySelector('.residence-country > img')?.getAttribute('src'),
+  ).toBe('/flags/ca.svg');
   expect(field('birthday').value).toBe('1999-04-02');
   expect(field('passportNumber').value).toBe('B1234567');
   // Email and password are not part of this form (contract CustomerProfilePatch).
   expect(field('email')).toBeNull();
   expect(host.querySelector('input[type="password"]')).toBeNull();
+});
+
+test('changing the country of residence changes only its flag', async () => {
+  await open();
+  const residence = field('countryOfResidence');
+  await act(() => {
+    residence.value = 'VN';
+    residence.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(
+    host.querySelector('.residence-country > img')?.getAttribute('src'),
+  ).toBe('/flags/vn.svg');
+  expect(flag()).toBe('/flags/ca.svg');
 });
 
 test('a Google account shows how it signs in and no password control', async () => {

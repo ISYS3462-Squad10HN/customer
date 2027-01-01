@@ -112,15 +112,36 @@ test('search filters keep their own focus when only the query changes', () => {
 });
 
 test('a current-page footer link returns focus to content without adding history', () => {
+  location.pathname = '/search';
   const main = { focus: vi.fn(), scrollIntoView: vi.fn() };
   vi.stubGlobal('document', { getElementById: () => main });
   const event = linkEvent();
-  followPortalLink(event, '/');
+  followPortalLink(event, '/search');
   expect(event.preventDefault).toHaveBeenCalledOnce();
   expect(main.focus).toHaveBeenCalledWith({ preventScroll: true });
   expect(main.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
   expect(pushState).not.toHaveBeenCalled();
   expect(replaceState).not.toHaveBeenCalled();
+});
+
+test('the Home link focuses main and scrolls to the top when Home is already open', () => {
+  const scrollTo = vi.fn();
+  const focus = vi.fn();
+  vi.stubGlobal('document', { getElementById: () => ({ focus }) });
+  vi.stubGlobal('window', {
+    history: { pushState, replaceState },
+    location,
+    scrollTo,
+  });
+  const event = linkEvent();
+  followPortalLink(event, '/');
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
+    top: 0,
+    behavior: 'instant',
+  });
+  expect(pushState).not.toHaveBeenCalled();
 });
 
 test.each([
