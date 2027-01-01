@@ -103,12 +103,18 @@ async def session(reader, writer, context, output=OUTPUT):
                     if token is None:
                         await reply("550 Message rejected")
                         continue
-                    candidate = stage_token(output, token)
+                    candidate = None
                     try:
-                        await reply("250 Accepted")
+                        candidate = stage_token(output, token)
                         candidate.replace(output)
+                    except OSError:
+                        await reply("451 Temporary storage failure")
+                        continue
                     finally:
-                        candidate.unlink(missing_ok=True)
+                        if candidate is not None:
+                            candidate.unlink(missing_ok=True)
+                    # A lost reply after the commit is safe to retry.
+                    await reply("250 Accepted")
                 elif upper == "RSET":
                     sender = recipient = False
                     await reply("250 OK")

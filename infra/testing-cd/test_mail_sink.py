@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 def load(name, filename):
@@ -83,13 +84,26 @@ class MailTransactionTest(unittest.IsolatedAsyncioTestCase):
         await self.transact(TLS + ENVELOPE + message(OTHER) + b".\r\n")
         self.assertEqual(self.output.read_text(), OTHER)
 
-    async def test_incomplete_or_failed_delivery_preserves_record(self):
+    async def test_incomplete_delivery_preserves_record(self):
         for data, fail in ((TLS + ENVELOPE + message(), False),
-                           (TLS + ENVELOPE + message() + b".\r\n", True),
                            (TLS + ENVELOPE + b"x" * (sink.MAX_MESSAGE + 1), False)):
             with self.subTest(fail=fail, size=len(data)):
                 await self.transact(data, fail)
                 self.assertEqual(self.output.read_text(), "previous")
+
+    async def test_failed_replace_is_not_acknowledged(self):
+        with patch.object(Path, "replace", side_effect=OSError("storage unavailable")):
+            writer = await self.transact(TLS + ENVELOPE + message() + b".\r\n")
+        self.assertIn(b"451 Temporary storage failure\r\n", writer.lines)
+        self.assertNotIn(b"250 Accepted\r\n", writer.lines)
+        self.assertEqual(self.output.read_text(), "previous")
+
+    async def test_lost_reply_after_commit_can_be_retried(self):
+        await self.transact(TLS + ENVELOPE + message() + b".\r\n", fail=True)
+        self.assertEqual(self.output.read_text(), TOKEN)
+        writer = await self.transact(TLS + ENVELOPE + message() + b".\r\n")
+        self.assertIn(b"250 Accepted\r\n", writer.lines)
+        self.assertEqual(self.output.read_text(), TOKEN)
 
     async def test_rejects_untrusted_envelopes_headers_and_links(self):
         for mail in (message(sender="other@example.invalid"),
