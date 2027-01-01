@@ -10,7 +10,11 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,6 +22,8 @@ import java.util.stream.IntStream;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -53,6 +59,154 @@ class EnabledPmsDeadlineHttpTest {
             .GET()
             .build(),
         HttpResponse.BodyHandlers.ofString());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "search-browser,400",
+    "search-first,503",
+    "search-internal,503",
+    "provider-detail,503",
+    "room-detail,503",
+    "room-list-first,503",
+    "room-list-internal,503"
+  })
+  @SuppressWarnings("unchecked")
+  void onlyBrowserCursorRefusalIsAClientError(String scenario, int expected) throws Exception {
+    var provider = UUID.randomUUID().toString();
+    var branch = UUID.randomUUID().toString();
+    var room = UUID.randomUUID().toString();
+    var topics = new CopyOnWriteArrayList<String>();
+    var json = ProviderCatalogue.JSON;
+    when(assignment.ready(anyString())).thenReturn(true);
+    when(kafka.send(any(ProducerRecord.class)))
+        .thenAnswer(
+            invocation -> {
+              ProducerRecord<String, byte[]> request = invocation.getArgument(0);
+              topics.add(request.topic());
+              var req = json.readTree(request.value());
+              var args = req.path("payload");
+              var payload = json.createObjectNode();
+              var items = payload.putArray("items");
+              boolean refusal = false;
+              if (request.topic().equals("pms.search.cities.request")) {
+                items
+                    .addObject()
+                    .put("cityCode", "VN-HAN")
+                    .put("countryCode", "VN")
+                    .put("name", "Hanoi")
+                    .put("squadCode", "SQUAD-9")
+                    .put("timeZone", "Asia/Ho_Chi_Minh");
+              } else if (request.topic().equals("pms.search.providers.request")) {
+                if (scenario.startsWith("search-")) {
+                  assertThat(args.has("providerId")).isFalse();
+                  refusal = !scenario.equals("search-internal") || args.has("cursor");
+                  payload.put("nextCursor", "internal-cursor");
+                } else {
+                  assertThat(args.path("providerId").asString()).isEqualTo(provider);
+                  refusal = scenario.equals("provider-detail");
+                  payload.putNull("nextCursor");
+                  items
+                      .addObject()
+                      .put("providerId", provider)
+                      .put("squadCode", "SQUAD-9")
+                      .put("name", "Hotel")
+                      .put("category", "HOTEL")
+                      .putArray("branches")
+                      .addObject()
+                      .put("branchId", branch)
+                      .putObject("city")
+                      .put("cityCode", "VN-HAN");
+                }
+              } else {
+                assertThat(request.topic()).isEqualTo("pms.search.rooms.request");
+                assertThat(args.path("providerId").asString()).isEqualTo(provider);
+                assertThat(args.has("roomId")).isEqualTo(scenario.equals("room-detail"));
+                refusal = !scenario.equals("room-list-internal") || args.has("cursor");
+                payload.put("nextCursor", "internal-cursor");
+                var item =
+                    items
+                        .addObject()
+                        .put("roomId", room)
+                        .put("squadCode", "SQUAD-9")
+                        .put("name", "Room")
+                        .put("roomType", "DOUBLE_BED")
+                        .put("availableQuantity", 2)
+                        .putNull("premiumDiscount");
+                item.putArray("amenities");
+                item.putArray("imageUrls").add("https://example.org/cover");
+                item.putObject("pricePerNight").put("currency", "USD").put("value", "54.80");
+                item.putObject("branch")
+                    .put("branchId", branch)
+                    .putObject("city")
+                    .put("cityCode", "VN-HAN");
+              }
+              var reply =
+                  json.createObjectNode()
+                      .put("source", "PMS")
+                      .put("status", refusal ? "ERROR" : "OK")
+                      .put("version", 1)
+                      .put("type", req.path("type").asString().replace("Request", "Response"))
+                      .put("correlationId", req.path("correlationId").asString())
+                      .put("messageId", UUID.randomUUID().toString())
+                      .put("squadCode", "SQUAD-10")
+                      .put("sentAt", Instant.now().toString());
+              if (refusal) {
+                reply.putNull("payload");
+                reply
+                    .putObject("error")
+                    .put("code", "INVALID_CURSOR")
+                    .put("message", "Refused")
+                    .put("retryable", false);
+              } else reply.set("payload", payload);
+              exchange.receive(
+                  new ConsumerRecord<>(
+                      req.path("replyTo").asString(),
+                      0,
+                      0,
+                      request.key(),
+                      json.writeValueAsBytes(reply)));
+              return CompletableFuture.completedFuture(null);
+            });
+    var path =
+        scenario.startsWith("search-")
+            ? "/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN"
+                + (scenario.equals("search-browser") ? "&cursor=browser-cursor" : "")
+            : "/providers/"
+                + provider
+                + "/rooms"
+                + (scenario.equals("room-detail") ? "/" + room : "")
+                + "?cityCode=VN-HAN";
+    try (var client = HttpClient.newHttpClient()) {
+      var response =
+          client.send(
+              HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                  .timeout(Duration.ofSeconds(10))
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(response.statusCode()).isEqualTo(expected);
+      var body = json.readTree(response.body());
+      assertThat(body.path("code").asString())
+          .isEqualTo(
+              expected == 400
+                  ? "VALIDATION_FAILED"
+                  : scenario.startsWith("search-") ? "SEARCH_UNAVAILABLE" : "SERVICE_UNAVAILABLE");
+      if (expected == 400) assertThat(response.body()).contains("ERR_INVALID_CURSOR");
+      else assertThat(response.body()).doesNotContain("ERR_INVALID_CURSOR", "54.80");
+    }
+    String cityTopic = "pms.search.cities.request";
+    String providerTopic = "pms.search.providers.request";
+    String roomTopic = "pms.search.rooms.request";
+    List<String> expectedTopics =
+        switch (scenario) {
+          case "search-internal" -> List.of(cityTopic, providerTopic, providerTopic);
+          case "room-detail", "room-list-first" -> List.of(cityTopic, providerTopic, roomTopic);
+          case "room-list-internal" -> List.of(cityTopic, providerTopic, roomTopic, roomTopic);
+          default -> List.of(cityTopic, providerTopic);
+        };
+    assertThat(topics).containsExactlyElementsOf(expectedTopics);
+    verify(kafka, times(expectedTopics.size())).send(any(ProducerRecord.class));
   }
 
   @Test
