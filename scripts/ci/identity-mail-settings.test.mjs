@@ -17,6 +17,7 @@ const os = Object.fromEntries([
   'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'TMPDIR',
 ].map(name => [name, process.env[name]]).filter(([, value]) => value !== undefined));
 const prefix = 'roomscanner.identity.mail.';
+const sso = 'roomscanner.identity.sso.';
 const vm = {
   ROOMSCANNER_VM_PRIVATE_IP: '192.0.2.11',
   ROOMSCANNER_EUREKA_URLS: 'http://192.0.2.14:8761/eureka/',
@@ -38,7 +39,7 @@ function render(overlays, args, env) {
   for (const [name, service] of Object.entries(services)) {
     if (name !== 'identity-service') {
       assert.equal(Object.keys(service.environment ?? {}).some(key =>
-        key.startsWith(prefix) || key.startsWith('ROOMSCANNER_IDENTITY_MAIL_')), false, name);
+        key.startsWith(prefix) || key.startsWith('ROOMSCANNER_IDENTITY_MAIL_') || key.startsWith(sso)), false, name);
     }
   }
   return services['identity-service'].environment;
@@ -120,4 +121,33 @@ test('Testing can stage its own mail origin, client and paired authentication wi
     'testing@example.test', '587');
   assert.equal(env[prefix + 'username'], 'testing-fixture-username');
   assert.equal(env[prefix + 'password'], 'testing-fixture-not-a-password');
+});
+
+function expectedGoogle(env, enabled, id, secret, redirect) {
+  assert.deepEqual(['enabled', 'google.client-id', 'google.client-secret', 'google.redirect-uri']
+    .map(key => env[sso + key]), [enabled, id, secret, redirect]);
+}
+const google = environment => ({
+  [`${environment}_IDENTITY_SSO_ENABLED`]: 'true',
+  [`${environment}_IDENTITY_GOOGLE_CLIENT_ID`]: `${environment}-fixture-id`,
+  [`${environment}_IDENTITY_GOOGLE_CLIENT_SECRET`]: `${environment}-fixture-not-a-secret`,
+  [`${environment}_IDENTITY_GOOGLE_REDIRECT_URI`]: `https://${environment}.example/sign-in/complete`,
+});
+const googleValues = environment => ['true', `${environment}-fixture-id`, `${environment}-fixture-not-a-secret`,
+  `https://${environment}.example/sign-in/complete`];
+
+test('Google sign-in is off by default and neither environment takes the client of the other', () => {
+  expectedGoogle(production({ ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED: 'true' }, google('TESTING')), 'false', '', '', '');
+  expectedGoogle(testIdentity(google('ROOMSCANNER')), 'false', '', '', '');
+});
+
+test('each environment gives its own Google client to Identity alone, with sign-in on', () => {
+  for (const [env, environment] of [
+    [production({ ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED: 'true', ...google('ROOMSCANNER') }), 'ROOMSCANNER'],
+    [testIdentity(google('TESTING')), 'TESTING'],
+  ]) {
+    // Identity does not start with Google on and sign-in off.
+    assert.equal(env['roomscanner.identity.sign-in.enabled'], 'true');
+    expectedGoogle(env, ...googleValues(environment));
+  }
 });

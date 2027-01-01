@@ -48,7 +48,17 @@ Customers cannot activate an account until Identity can send mail. These servers
 
 The VM overlay passes the default-off `ROOMSCANNER_IDENTITY_MAIL_*` settings from its existing protected `.env.vm` to Identity only. Keep mail disabled on both backend VMs until an approved relay and its STARTTLS server identity, sender, sending client's DNS name and this environment's HTTPS portal origin are verified. Configure both replicas with the same accepted Production settings, not Testing settings. For an authenticated relay provide both optional credentials in the protected file; for an unauthenticated relay omit both entries entirely. The portal origin has no path and also supplies customer avatar links when the profile is enabled, even if mail is off. It is not a relay or OAuth setting. See [Identity's mail requirements](../services/identity-service/README.md#local-registration-18). Verify receipt of a private one-time activation link and the existing resend/recovery behavior with an approved test mailbox before opening registration to customers. Do not put links or secrets in evidence. SMTP acceptance alone is not mailbox receipt. No network or relay changes are authorized by this configuration template.
 
-To go back, set both switches to `false` and recreate Identity on both VMs. Keep the databases and the keys.
+Google sign-in (#20) has its own settings in the same `.env.vm`: `ROOMSCANNER_IDENTITY_SSO_ENABLED` and `ROOMSCANNER_IDENTITY_GOOGLE_*`. Only Identity gets them, and they are off by default. Use the Production client and the same values on both backend VMs. Turn it on only when:
+
+- sign-in is on;
+- both VMs reach `oauth2.googleapis.com` on port 443, because Identity exchanges Google's code there;
+- the redirect address in Google is exactly `ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI`;
+- the same journey passed on Testing with the Testing client.
+
+To go back, choose what to turn off. Then recreate Identity on both VMs. Keep the databases and the keys.
+
+- **Only Google sign-in:** set `ROOMSCANNER_IDENTITY_SSO_ENABLED=false`. Customers with a password are not affected. Google customers have no password, so they cannot sign in until it is on again.
+- **All sign-in and the profile:** set `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED`, `ROOMSCANNER_IDENTITY_PROFILE_ENABLED` and `ROOMSCANNER_IDENTITY_SSO_ENABLED` to `false` in the same change. Identity does not start with Google sign-in on and sign-in off.
 
 ### Replace the saved Compose files
 

@@ -89,6 +89,8 @@ unset DOCKER_HOST COMPOSE_ENV_FILES
 export DOCKER_CONTEXT=default
 data_credentials=(DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMMERCE_PASSWORD EVENT_PASSWORD NOTIFICATION_PASSWORD REVIEW_PASSWORD)
 unset REGISTRY_PASSWORD "${data_credentials[@]}"
+# Compose prefers the shell over .env.vm. Identity's switches and its Google client must come from the protected file.
+unset "${!ROOMSCANNER_IDENTITY_@}"
 
 require_credentials() {
   local credential assignment prior
