@@ -30,6 +30,154 @@ A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
 
+class RegistryReadinessTest(unittest.TestCase):
+    def setUp(self):
+        self.stack = deploy.Stack(Path("unused"), Path("unused"), engagement=False)
+        self.stack.assert_data_services = Mock()
+        self.stack.verify_ingress = Mock()
+        self.clients = [unit for unit in deploy.PORTS if unit not in ("web", "service-registry")]
+        self.containers = {
+            unit: {"Id": f"{index + 1:064x}", "Image": OLD,
+                   "State": {"Running": True, "OOMKilled": False}, "RestartCount": 0,
+                   "Config": {"Hostname": f"{index:012x}"}, "NetworkSettings": {"Networks": {
+                       f"{deploy.PROJECT}_app": {"IPAddress": f"172.22.0.{index + 2}"}}}}
+            for index, unit in enumerate(deploy.PORTS)
+        }
+        self.stack.inspect = Mock(side_effect=self.containers.__getitem__)
+        self.expected = dict.fromkeys(deploy.PORTS, OLD)
+        self.config = {"services": {"service-registry": {"environment": {
+            "REGISTRY_PASSWORD": "synthetic-only"}}}}
+        self.registrations = {unit: [self.entry(unit)] for unit in self.clients}
+        self.registry_reads = []
+        self.readiness_reads = []
+
+    def entry(self, unit, **overrides):
+        container = self.containers[unit]
+        hostname = container["Config"]["Hostname"]
+        address = container["NetworkSettings"]["Networks"][f"{deploy.PROJECT}_app"]["IPAddress"]
+        port = str(deploy.PORTS[unit])
+        return {"instanceId": f"{unit}:{hostname}:{port}", "status": "UP",
+                "ipAddr": address, "port": port, "portEnabled": "true"} | overrides
+
+    def http(self, request, timeout=4):
+        if isinstance(request, urllib.request.Request):
+            unit = request.full_url.rsplit("/", 1)[1].lower()
+            self.registry_reads.append(unit)
+            document = deploy.ET.Element("application")
+            for entry in self.registrations[unit]:
+                instance = deploy.ET.SubElement(document, "instance")
+                for field, value in entry.items():
+                    if field in ("portEnabled", "duplicatePort"):
+                        continue
+                    node = deploy.ET.SubElement(instance, field)
+                    node.text = value
+                    if field == "port" and entry.get("portEnabled") is not None:
+                        node.set("enabled", entry["portEnabled"])
+                if entry.get("duplicatePort"):
+                    deploy.ET.SubElement(instance, "port", {"enabled": "true"}).text = entry["port"]
+            return io.BytesIO(deploy.ET.tostring(document))
+        if request.endswith("/actuator/health/readiness"):
+            self.readiness_reads.append(request)
+            return io.BytesIO(b'{"status":"UP"}')
+        if request.endswith("/healthz"):
+            return io.BytesIO(b"ok\n")
+        if request == "http://127.0.0.1:3000/":
+            return io.BytesIO(b"RoomScanner")
+        raise AssertionError("unexpected synthetic HTTP request")
+
+    def verify(self):
+        with patch.object(deploy.OPEN, "open", side_effect=self.http), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 151]):
+            self.stack.verify(self.expected, self.config)
+
+    def test_registry_readiness_requires_current_registration_for_all_seven_clients(self):
+        self.assertEqual(len(self.clients), 7)
+        self.verify()
+        self.assertEqual(self.registry_reads, self.clients)
+
+    def test_stale_up_with_reused_app_ip_cannot_pass_for_any_client(self):
+        for unit in self.clients:
+            with self.subTest(unit=unit):
+                current = self.registrations[unit]
+                self.registrations[unit] = [self.entry(
+                    unit, instanceId=f"{unit}:old-container:{deploy.PORTS[unit]}")]
+                with self.assertRaisesRegex(RuntimeError, f"registry has no current ready instance: {unit}"):
+                    self.verify()
+                self.registrations[unit] = current
+
+    def test_matching_instance_id_also_needs_current_ip_port_and_up_status(self):
+        unit = "commerce-service"
+        stale = self.entry(unit, instanceId=f"{unit}:old-container:{deploy.PORTS[unit]}")
+        for changes in ({"ipAddr": "172.22.0.99"}, {"port": "8999"}, {"status": "DOWN"},
+                        {"port": None}, {"portEnabled": "false"}, {"portEnabled": None},
+                        {"portEnabled": "TRUE"}, {"duplicatePort": True},
+                        {"instanceId": self.entry(unit)["instanceId"] + "-stale"}):
+            with self.subTest(changes=changes):
+                self.registrations[unit] = [self.entry(unit, **changes), stale]
+                with self.assertRaisesRegex(RuntimeError, f"registry has no current ready instance: {unit}"):
+                    self.verify()
+        self.registrations[unit] = [self.entry(unit), self.entry(unit)]
+        with self.assertRaisesRegex(RuntimeError, f"registry has no current ready instance: {unit}"):
+            self.verify()
+        self.registrations[unit] = [stale, self.entry(unit)]
+        self.verify()  # A separate stale entry cannot replace or invalidate the current one.
+
+    def test_registry_check_rejects_instance_drift_even_with_a_matching_new_registration(self):
+        unit = "api-gateway"
+        different_network = {"Networks": {f"{deploy.PROJECT}_app": {"IPAddress": "172.22.0.99"}}}
+        for change in ({"Id": "f" * 64}, {"Config": {"Hostname": "replacement"}},
+                       {"Id": "f" * 64, "Config": {"Hostname": "replacement"}},
+                       {"NetworkSettings": different_network}, {"Image": NEW}):
+            with self.subTest(change=change):
+                current = self.containers[unit].copy()
+                initial_registration = self.registrations[unit]
+                def http(request, timeout=4):
+                    if isinstance(request, urllib.request.Request) and request.full_url.endswith(unit.upper()):
+                        self.containers[unit].update(change)
+                        self.registrations[unit] = [self.entry(unit)]
+                    return self.http(request, timeout)
+                with patch.object(deploy.OPEN, "open", side_effect=http), \
+                        patch.object(deploy.time, "monotonic", side_effect=[0, 151]), \
+                        self.assertRaisesRegex(RuntimeError, f"(registry client changed during verification|unexpected runtime state): {unit}"):
+                    self.stack.verify(self.expected, self.config)
+                self.containers[unit] = current
+                self.registrations[unit] = initial_registration
+
+    def test_same_image_replacement_requires_repeating_direct_readiness(self):
+        unit = self.clients[0]
+        changed = False
+        def http(request, timeout=4):
+            nonlocal changed
+            if isinstance(request, urllib.request.Request) and request.full_url.endswith(unit.upper()) and not changed:
+                self.containers[unit].update({"Id": "f" * 64, "Config": {"Hostname": "replacement"}})
+                self.registrations[unit] = [self.entry(unit)]
+                changed = True
+            return self.http(request, timeout)
+        with patch.object(deploy.OPEN, "open", side_effect=http), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 1]), \
+                patch.object(deploy.time, "sleep") as sleep:
+            self.stack.verify(self.expected, self.config)
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.registry_reads, [unit, *self.clients])
+        self.assertEqual(len(self.readiness_reads), 2 * len(self.clients))
+
+    def test_registry_readiness_retries_until_the_current_instance_is_present(self):
+        unit = self.clients[0]
+        correct = self.registrations[unit]
+        self.registrations[unit] = [self.entry(unit, instanceId=f"{unit}:old-container:{deploy.PORTS[unit]}")]
+        def http(request, timeout=4):
+            response = self.http(request, timeout)
+            if isinstance(request, urllib.request.Request) and request.full_url.endswith(unit.upper()):
+                self.registrations[unit] = correct
+            return response
+        with patch.object(deploy.OPEN, "open", side_effect=http), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 1]), \
+                patch.object(deploy.time, "sleep") as sleep:
+            self.stack.verify(self.expected, self.config)
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.registry_reads, [unit, *self.clients])
+
+
 class DeploymentTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -521,16 +669,18 @@ class DeploymentTest(unittest.TestCase):
         stack = deploy.Stack(self.root, self.root)
         stack.assert_data_services = Mock()
         stack.verify_ingress = Mock()
-        stack.address = Mock(return_value="172.22.0.6")
+        stack.inspect = Mock(return_value={"Id": "a" * 64, "Image": OLD, "RestartCount": 0,
+            "State": {"Running": True, "OOMKilled": False}, "Config": {"Hostname": "gateway"},
+            "NetworkSettings": {"Networks": {f"{deploy.PROJECT}_app": {"IPAddress": "172.22.0.6"}}}})
         response = io.BytesIO(b'{"status":"UP"}')
         with patch.dict(deploy.PORTS, {"api-gateway": 8080}, clear=True), \
                 patch.object(deploy.OPEN, "open", side_effect=[response, RuntimeError("stop")]) as request, \
                 patch.object(deploy.time, "monotonic", side_effect=[0, 151]), \
                 self.assertRaisesRegex(RuntimeError, "stop"):
-            stack.verify({}, {"services": {}})
+            stack.verify({"api-gateway": OLD}, {"services": {}})
         self.assertEqual(request.call_args_list[0].args[0],
                          "http://172.22.0.6:8080/actuator/health/readiness")
-        stack.address.assert_called_with("api-gateway")
+        stack.inspect.assert_called_once_with("api-gateway")
 
     def test_web_may_not_bypass_the_ingress(self):
         config = self.ingress_config(ports=[
