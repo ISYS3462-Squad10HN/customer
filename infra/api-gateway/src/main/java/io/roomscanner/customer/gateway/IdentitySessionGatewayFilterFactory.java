@@ -1,7 +1,9 @@
 package io.roomscanner.customer.gateway;
 
+import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +24,8 @@ import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Route filter {@code IdentitySession}: admits a request only with a valid Identity access token
@@ -42,10 +46,12 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
   private final IdentityAccessTokens tokens;
   private final ReactiveStringRedisTemplate revocations;
   private final Clock clock;
+  private final Scheduler redisLookups;
 
   @Autowired
   public IdentitySessionGatewayFilterFactory(
-      @Value("${roomscanner.gateway.access-key:}") String accessKey,
+      @Value("${roomscanner.gateway.access-key:${ROOMSCANNER_IDENTITY_ACCESS_KEY:}}")
+          String accessKey,
       ReactiveStringRedisTemplate revocations) {
     this(accessKey, revocations, Clock.systemUTC());
   }
@@ -59,6 +65,14 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
             : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
     this.revocations = revocations;
     this.clock = clock;
+    // Inbox streams reconnect together on restart. Bound the backlog without rejecting a
+    // healthy reconnect burst. The deadline below still includes time waiting in this queue.
+    this.redisLookups = Schedulers.newBoundedElastic(4, 1_000, "session-redis", 60, true);
+  }
+
+  @PreDestroy
+  void closeLookups() {
+    redisLookups.dispose();
   }
 
   @Override
@@ -67,16 +81,46 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
       throw new IllegalStateException(
           "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
     }
+    return verifiedSession(false, false);
+  }
+
+  /**
+   * For engagement services that must independently recheck the original bearer, including on every
+   * Inbox stream poll. Never replace their identity input with a client-supplied header.
+   */
+  GatewayFilter verifiedBearer(boolean allowAdmin) {
+    return verifiedSession(true, allowAdmin);
+  }
+
+  /**
+   * A default-profile membership route can reject anonymous traffic before secrets are installed.
+   */
+  GatewayFilter membershipSession() {
+    return verifiedSession(false, false);
+  }
+
+  private GatewayFilter verifiedSession(boolean keepBearer, boolean allowAdmin) {
     return (exchange, chain) -> {
-      var claims =
-          bearer(exchange.getRequest()).flatMap(token -> tokens.open(token, clock.instant()));
+      var credential = bearer(exchange.getRequest());
+      if (credential.isPresent() && tokens == null) {
+        return reject(
+            exchange,
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Sign-in cannot be checked yet.");
+      }
+      var claims = credential.flatMap(token -> tokens.open(token, clock.instant()));
       if (claims.isEmpty()) {
         return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.");
       }
       var session = claims.get();
-      if (!CUSTOMER_ROLE.equals(session.role())) {
+      if (!CUSTOMER_ROLE.equals(session.role())
+          && !(allowAdmin && "ADMIN".equals(session.role()))) {
         return reject(
-            exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "This account cannot use bookings.");
+            exchange,
+            HttpStatus.FORBIDDEN,
+            "FORBIDDEN",
+            "This operation requires a customer account.");
       }
       return isRevoked(session)
           .flatMap(
@@ -90,14 +134,19 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
                       : revoked.get() || session.isExpiredAt(clock.instant())
                           ? reject(
                               exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
-                          : chain.filter(asCustomer(exchange, session.customerId())));
+                          : chain.filter(
+                              keepBearer ? exchange : asCustomer(exchange, session.customerId())));
     };
   }
 
   /** Present when the store answered; empty when it could not be read. */
   private Mono<Optional<Boolean>> isRevoked(IdentityAccessTokens.Claims session) {
-    return revocations
-        .countExistingKeys(List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId())))
+    // Lettuce may wait for the initial connection during subscription. Keep both connection
+    // acquisition and subscription off the gateway event loop, and include queue time in the limit.
+    var keys = List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId()));
+    return Mono.defer(() -> revocations.countExistingKeys(keys))
+        .subscribeOn(redisLookups)
+        .timeout(Duration.ofSeconds(2))
         .map(found -> Optional.of(found > 0))
         .defaultIfEmpty(Optional.empty())
         .onErrorResume(
