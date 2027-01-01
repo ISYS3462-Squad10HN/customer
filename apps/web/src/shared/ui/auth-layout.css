@@ -69,7 +69,7 @@
   position: relative;
   z-index: 2;
   display: grid;
-  align-items: center;
+  align-items: start;
   min-inline-size: 0;
   padding: clamp(2rem, 4vw, 3.5rem) clamp(1.5rem, 5vw, 4.5rem);
   color: var(--auth-on-teal);
@@ -80,6 +80,18 @@
   margin-inline: auto;
   opacity: var(--auth-form-opacity, 1);
   transform: translateY(var(--auth-form-shift, 0));
+}
+
+.auth-layout__card[data-side='register'] .auth-layout__form-inner {
+  inline-size: min(100%, 29rem);
+}
+
+.auth-layout .signup-group {
+  border-block-start-color: rgb(242 250 247 / 0.24);
+}
+
+.auth-layout .signup-group legend {
+  color: var(--auth-mint);
 }
 
 /* The forms bring their own card look for standalone pages; inside the layout the panel is the card. */
@@ -149,28 +161,34 @@
 }
 
 /* The country list opens on white, where the ring for teal is too faint. */
-.auth-layout .rs-stay .dial-code option:focus-visible {
+.auth-layout .rs-stay :is(.dial-code, .residence-country) option:focus-visible {
   outline-color: var(--rs-color-focus);
 }
 
-.auth-layout .auth__methods {
-  padding: 0.25rem;
-  background: rgb(3 38 36 / 0.35);
-  border-radius: var(--rs-radius-control);
+.auth-layout .auth__method-options {
+  background: rgb(2 30 28 / 0.36);
 }
 
-.auth-layout .auth__method {
-  border-color: transparent;
+.auth-layout .auth__method-options::before {
+  background: var(--auth-mint);
 }
 
 .auth-layout .auth__method:has(input:checked) {
-  background: rgb(242 250 247 / 0.14);
-  border-color: rgb(180 234 214 / 0.5);
-  box-shadow: none;
+  color: var(--auth-teal-deep);
 }
 
-.auth-layout .auth__method input {
-  accent-color: var(--auth-mint);
+.auth-layout .auth__switch + .auth__switch a {
+  color: var(--auth-on-teal-muted);
+  font-weight: 500;
+}
+
+.auth-layout .auth__lead {
+  max-inline-size: 36ch;
+  margin-block-end: 1.35rem;
+}
+
+.auth-layout .auth__divider {
+  margin-block: 1.25rem 0.35rem;
 }
 
 .auth-layout .rs-stay .rs-button--primary {
@@ -189,20 +207,10 @@
   inset-block-start: 0;
   block-size: min(100%, max(30rem, calc(100svh - 9rem)));
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: 1fr auto;
   justify-items: center;
   gap: var(--rs-space-4);
   color: var(--rs-color-ink);
-}
-
-.auth-art__brand {
-  justify-self: start;
-  inline-size: auto;
-  block-size: 2rem;
-}
-
-.auth-layout__card[data-side='register'] .auth-art__brand {
-  justify-self: end;
 }
 
 .auth-art__scene {
@@ -388,7 +396,7 @@
   }
 
   .auth-layout__art {
-    padding: var(--rs-space-4) var(--rs-space-4) 2.25rem;
+    padding: 1rem 1.25rem;
   }
 
   .auth-art {
@@ -401,15 +409,8 @@
     gap: var(--rs-space-4);
   }
 
-  .auth-art__brand,
-  .auth-layout__card[data-side='register'] .auth-art__brand {
-    grid-column: 1 / -1;
-    justify-self: start;
-    block-size: 1.75rem;
-  }
-
   .auth-art__scene {
-    inline-size: 6.5rem;
+    inline-size: 3.75rem;
   }
 
   .auth-art__ring {
@@ -417,13 +418,12 @@
   }
 
   .auth-art__caption {
-    font-size: 1.5rem;
+    font-size: 1.35rem;
     text-align: start;
   }
 
   .auth-layout__form {
-    margin-block-start: -1.25rem;
-    padding: 2rem var(--rs-space-4) 2.25rem;
+    padding: 1.5rem var(--rs-space-4) 2rem;
     background: linear-gradient(
       170deg,
       var(--auth-teal),

@@ -153,6 +153,11 @@ body {
   text-underline-offset: 0.2em;
 }
 
+.portal-nav a.portal-nav__signup {
+  color: var(--rs-color-brand);
+  border-color: currentColor;
+}
+
 .portal-header .portal-nav [aria-current] {
   color: var(--rs-color-brand);
   background: var(--rs-color-selected);
@@ -307,6 +312,16 @@ body {
   .portal-nav {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .portal-nav[data-guest='true'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .portal-nav[data-guest='true'] a {
+    display: flex;
+    min-block-size: 2.75rem;
+    padding: 0.25rem;
   }
 
   .portal-nav a {

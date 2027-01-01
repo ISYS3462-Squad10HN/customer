@@ -22,7 +22,7 @@ const releases = [
     version: 'v0.0.1',
     date: '2026-12-19',
     title: 'First published web build',
-    note: 'Browse stays in Japan and South Korea.',
+    note: 'At launch, stay search covered Japan and South Korea.',
   },
 ];
 const dates = new Intl.DateTimeFormat('en-GB', {
