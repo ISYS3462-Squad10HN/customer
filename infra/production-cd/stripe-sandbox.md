@@ -22,9 +22,9 @@ Room booking requires an independently approved partner connection.
    the private subnets 172.31.251.0/29 and 172.31.252.0/29. Back up the affected databases and
    record the current release digests, configuration and rollback plan.
    Stop on an unexpected existing schema. Apply the reviewed Identity directory
-   V1–V3 and shard V1–V8 to the dedicated `identity_sandbox`,
+   V1Ã¢â‚¬â€œV3 and shard V1Ã¢â‚¬â€œV8 to the dedicated `identity_sandbox`,
    `identity_sandbox_a` and `identity_sandbox_b` databases. Apply Commerce
-   V1–V20 to `commerce_sandbox` in numeric order as its owner. Create separate
+   V1Ã¢â‚¬â€œV20 to `commerce_sandbox` in numeric order as its owner. Create separate
    `identity_sandbox` and `commerce_sandbox` roles with independent random
    passwords, and revoke public database access. Preserve existing
    data and reconcile migration history before any partial installation.
@@ -35,7 +35,9 @@ Room booking requires an independently approved partner connection.
    `/etc/roomscanner-production/rs508-prod-mail`. Add only the CA to a copy of
    the deployed Identity JVM truststore, export PKCS12 as `ca.p12` with public
    password `changeit`, root ownership and mode 0644. Keep the CA private key
-   off the guest. The truststore and all parent directories must be
+   off the guest. Install the same four comma-separated random sandbox addresses
+   as a root-only 0600 `recipients` file and in the protected Identity
+   configuration. The truststore and all parent directories must be
    root-controlled and not writable by other users. Make the directory
    traversable with mode 0755 and keep `server.key` at 0600. Install the reviewed
    `sandbox-mail-ready.py` at `/usr/local/libexec/rs508-prod-mail-ready.py`
@@ -45,6 +47,7 @@ Room booking requires an independently approved partner connection.
    infrastructure only. Keep `ROOMSCANNER_SANDBOX_MAIL_ENABLED=false` and
    registration and sign-in disabled initially. Set the Identity sealing and
    access keys, a distinct 32-byte hex `ROOMSCANNER_SANDBOX_REGISTRATION_KEY`,
+   four distinct random `roomscanner-508-<32 hex>@example.invalid` addresses in `ROOMSCANNER_SANDBOX_EMAILS`,
    the Identity sandbox database password and the directory and shard JDBC
    URLs on both backends. Set the Commerce sandbox database URL and password
    on backend A only.
@@ -85,16 +88,19 @@ Room booking requires an independently approved partner connection.
    as root on each host. It checks the network, root-owned truststore, active
    units, trusted STARTTLS and rejection of another recipient. Stop on failure.
 2. Enable the mail flag, Identity registration, sign-in and profile on both
-   backends through the approved release path. Registration and reset mail are
-   restricted to `roomscanner-508-production@example.invalid`. The isolated
-   sink keeps one private activation token for 15 minutes and cannot relay mail.
+   backends through the approved release path. Registration and activation mail
+   are restricted to the four configured synthetic addresses. Password-reset
+   mail and SSO remain disabled. The isolated
+   sink keeps one private activation token per address for 15 minutes and cannot relay mail.
 3. Deploy the approved Commerce, gateway and web releases. Verify the existing
    ingress returns 401 for a request with an invalid `Stripe-Signature` at the exact webhook path,
    and no new public route or Cloudflare access exception was added.
    Configure the Stripe **test-mode** destination for
    `payment_intent.succeeded` at that path. Check its signing secret matches
    the protected Commerce setting. Keep live mode disabled.
-4. Register and activate only the synthetic account. Supply the operator key
+4. Register and activate only the synthetic accounts, one per Production host.
+   Keep each host's smoke credentials private. The sink names each activation
+   record with the SHA-256 of its address. Supply the operator key
    in `X-RoomScanner-Sandbox` on registration or resend requests over the
    private operator connection. Never log the key or activation token.
    Sign in through the portal, open Premium

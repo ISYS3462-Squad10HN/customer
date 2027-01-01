@@ -7,6 +7,14 @@ NETWORK = "roomscanner-prod-stripe"
 PROJECT = "roomscanner-customer-deploy"
 
 
+
+def safe_bridge_options(options, bridge):
+    expected = {"com.docker.network.bridge.name": bridge,
+                "com.docker.network.enable_ipv4": "true",
+                "com.docker.network.enable_ipv6": "false"}
+    return (isinstance(options, dict) and options.get("com.docker.network.bridge.name") == bridge
+            and all(key in expected and value == expected[key] for key, value in options.items()))
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -15,7 +23,7 @@ def require(condition, message):
 def check_network(network, inspect_container):
     require(network.get("Name") == NETWORK and network.get("Internal") is True
             and network.get("Driver") == "bridge"
-            and network.get("Options") == {"com.docker.network.bridge.name": "br-rs508-stripe"}
+            and safe_bridge_options(network.get("Options"), "br-rs508-stripe")
             and (network.get("Labels") or {}).get("io.roomscanner.scope") == "production-stripe-sandbox"
             and network.get("IPAM", {}).get("Config") == [
                 {"Subnet": "172.31.252.0/29", "Gateway": "172.31.252.1"}],

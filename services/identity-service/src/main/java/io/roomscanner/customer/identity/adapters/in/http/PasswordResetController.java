@@ -29,18 +29,19 @@ import tools.jackson.databind.JsonNode;
 @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
 public final class PasswordResetController {
   private final PasswordReset resets;
-  private final boolean sandboxOnly;
+  private final SandboxAccount sandbox;
 
   @Autowired
   public PasswordResetController(
       PasswordReset resets,
-      @Value("${roomscanner.identity.sandbox-only:false}") boolean sandboxOnly) {
+      @Value("${roomscanner.identity.sandbox-only:false}") boolean sandboxOnly,
+      @Value("${roomscanner.identity.sandbox-emails:}") String emails) {
     this.resets = resets;
-    this.sandboxOnly = sandboxOnly;
+    this.sandbox = new SandboxAccount(sandboxOnly, emails);
   }
 
   PasswordResetController(PasswordReset resets) {
-    this(resets, false);
+    this(resets, false, "");
   }
 
   /** The answer is the same whether or not the email has an account. */
@@ -48,7 +49,7 @@ public final class PasswordResetController {
   public ResponseEntity<MessageResult> request(@RequestBody JsonNode body) {
     requireOnly(body, Set.of("email"));
     String email = text(body, "email");
-    if (SandboxAccount.allows(sandboxOnly, email)) resets.request(email);
+    if (sandbox.allowsPasswordReset()) resets.request(email);
     return ResponseEntity.accepted()
         .body(new MessageResult("ACCEPTED", "If the account exists, an email is on its way"));
   }

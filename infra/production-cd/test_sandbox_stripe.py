@@ -31,6 +31,18 @@ class StripeBridgeTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 ready.check_network(network, self.container)
 
+    def test_docker_default_options_are_allowed_but_other_values_are_not(self):
+        network = self.network()
+        network["Options"].update({"com.docker.network.enable_ipv4": "true",
+                                   "com.docker.network.enable_ipv6": "false"})
+        ready.check_network(network, self.container)
+        for key, value in (("com.docker.network.enable_ipv4", "false"),
+                           ("com.docker.network.enable_ipv6", "true"), ("other", "true")):
+            changed = self.network()
+            changed["Options"][key] = value
+            with self.assertRaises(RuntimeError):
+                ready.check_network(changed, self.container)
+
     def test_rejects_a_foreign_container_or_address(self):
         network = self.network()
         with self.assertRaises(RuntimeError):

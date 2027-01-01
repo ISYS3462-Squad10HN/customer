@@ -65,13 +65,16 @@ class PasswordResetControllerTest {
   }
 
   @Test
-  void sandboxDoesNotRequestMailForOtherAccounts() throws Exception {
-    mvc = MockMvcBuilders.standaloneSetup(new PasswordResetController(scripted, true)).build();
+  void sandboxDoesNotRequestPasswordResetMail() throws Exception {
+    mvc =
+        MockMvcBuilders.standaloneSetup(
+                new PasswordResetController(scripted, true, SandboxAccountTest.emails()))
+            .build();
     send("", REQUEST).andExpect(status().isAccepted());
     assertThat(calls).isEmpty();
-    send("", "{\"email\":\"roomscanner-508-production@example.invalid\"}")
+    send("", "{\"email\":\"" + SandboxAccountTest.email(0) + "\"}")
         .andExpect(status().isAccepted());
-    assertThat(calls).containsExactly(List.of("roomscanner-508-production@example.invalid"));
+    assertThat(calls).isEmpty();
   }
 
   @Test

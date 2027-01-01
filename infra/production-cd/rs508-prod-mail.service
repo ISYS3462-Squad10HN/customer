@@ -11,6 +11,7 @@ RuntimeDirectory=rs508-prod-mail
 RuntimeDirectoryMode=0700
 LoadCredential=server.crt:/etc/roomscanner-production/rs508-prod-mail/server.crt
 LoadCredential=server.key:/etc/roomscanner-production/rs508-prod-mail/server.key
+LoadCredential=recipients:/etc/roomscanner-production/rs508-prod-mail/recipients
 ExecStart=/usr/bin/python3 -IB /usr/local/libexec/rs508-prod-mail.py
 Restart=on-failure
 RestartSec=5

@@ -17,7 +17,9 @@ services:
     environment:
       JAVA_TOOL_OPTIONS: "-Xmx256m -Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12"
       roomscanner.identity.sandbox-only: "true"
+      roomscanner.identity.sso.enabled: "false"
       roomscanner.identity.sandbox-key: "${ROOMSCANNER_SANDBOX_REGISTRATION_KEY:-}"
+      roomscanner.identity.sandbox-emails: "${ROOMSCANNER_SANDBOX_EMAILS:-}"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL:-}"
       SPRING_DATASOURCE_USERNAME: identity_sandbox
       SPRING_DATASOURCE_PASSWORD: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
