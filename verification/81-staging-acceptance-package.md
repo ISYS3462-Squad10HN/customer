@@ -2,6 +2,8 @@
 
 Related #81
 
+See the [separate Production partner readiness checklist](81-production-partner-readiness.md) before planning Production enablement.
+
 **Run owner** Hùng (`s4045608`). **Proposed peer reviewer** Phong (`mpe1903`). **Planning target** 10 January 2027 ICT. **Baseline refreshed** 24 December 2026 ICT. Start each new run with acceptance cases marked **Not run**. Record earlier fixture and CI evidence against its own revision.
 
 [Staging task #81](https://github.com/ISYS3462-Squad10HN/customer/issues/81) · [M2 delivery plan #13](https://github.com/ISYS3462-Squad10HN/customer/issues/13) · [Demo and ZIP handoff #87](https://github.com/ISYS3462-Squad10HN/customer/issues/87)
