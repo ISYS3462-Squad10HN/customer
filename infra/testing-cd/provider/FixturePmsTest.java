@@ -19,7 +19,7 @@ class FixturePmsTest {
   // PmsGateway shares one budget between the city list, the hotel and its rooms.
   private static final Duration PMS_WAIT = Duration.ofMillis(1_850);
   private static final JsonMapper JSON = new JsonMapper();
-  private final FixturePms pms = new FixturePms();
+  private FixturePms pms = new FixturePms();
 
   @Test
   void citiesBelongToTheOtherSquadAndAreSorted() {
@@ -86,6 +86,91 @@ class FixturePmsTest {
     assertThat(names(second)).isNotEmpty();
     assertThat(second.at("/payload/nextCursor").isNull()).isTrue();
     assertError(search("\"limit\":5,\"cursor\":\"" + cursor + "\""), "INVALID_CURSOR", false);
+  }
+
+  @Test
+  void anySearchScoresTermsAndFiltersAndTreatsSynonymsAsOneTerm() {
+    var result =
+        search(
+            "\"matchMode\":\"ANY\",\"q\":\"bunk bed\","
+                + "\"roomTypes\":[\"SINGLE_TWIN_BED\"],\"amenities\":[\"KITCHEN\"],\"limit\":50");
+    assertThat(result.path("status").asString()).isEqualTo("OK");
+    var items = result.at("/payload/items").valueStream().toList();
+    assertThat(items).isNotEmpty();
+    var scores = items.stream().map(item -> item.path("matchScore").asInt()).toList();
+    assertThat(scores).contains(2, 1);
+    assertThat(scores).isSortedAccordingTo(java.util.Comparator.reverseOrder());
+    assertThat(items.stream().map(item -> item.path("name").asString()).toList())
+        .contains("Hanoi Backpackers Hostel", "Hanoi Lake Hotel");
+  }
+
+  @Test
+  void anyWithoutFiltersReturnsAllHotelsInNameOrderWithZeroScore() {
+    var result = search("\"matchMode\":\"ANY\",\"limit\":50");
+    assertThat(result.path("status").asString()).isEqualTo("OK");
+    assertThat(names(result)).isSorted();
+    assertThat(result.at("/payload/items").valueStream())
+        .allSatisfy(item -> assertThat(item.path("matchScore").asInt()).isZero());
+  }
+
+  @Test
+  void anyPagesKeepTheirOrderAndRejectAnotherSearchCursor() {
+    var first = search("\"matchMode\":\"ANY\",\"limit\":2");
+    var cursor = first.at("/payload/nextCursor").asString();
+    var second = search("\"matchMode\":\"ANY\",\"limit\":2,\"cursor\":\"" + cursor + "\"");
+    assertThat(names(first)).hasSize(2).doesNotContainAnyElementsOf(names(second));
+    assertThat(names(second)).isNotEmpty();
+    assertError(
+        search("\"matchMode\":\"ANY\",\"q\":\"hotel\",\"limit\":2,\"cursor\":\"" + cursor + "\""),
+        "INVALID_CURSOR",
+        false);
+  }
+
+  @Test
+  void anySynonymsMatchOneTermAndAllSearchHasStableNameOrder() {
+    var single = search("\"matchMode\":\"ANY\",\"q\":\"single bed\",\"limit\":50");
+    var twin = search("\"matchMode\":\"ANY\",\"q\":\"twin bed\",\"limit\":50");
+    assertThat(names(single)).isNotEmpty().isEqualTo(names(twin));
+    assertThat(single.at("/payload/items").valueStream())
+        .allSatisfy(item -> assertThat(item.path("matchScore").asInt()).isEqualTo(1));
+    assertThat(names(search("\"matchMode\":\"ALL\",\"limit\":50"))).isSorted();
+  }
+
+  @Test
+  void anySearchMatchesWordsRatherThanInteriorSubstrings() {
+    assertThat(names(search("\"matchMode\":\"ANY\",\"q\":\"anoi\""))).isEmpty();
+    assertThat(names(search("\"matchMode\":\"ANY\",\"q\":\"Hanoi\""))).isNotEmpty();
+  }
+
+  @Test
+  void anyCursorExpiresAfterTenMinutes() {
+    var now =
+        new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2027-01-01T00:00:00Z"));
+    pms =
+        new FixturePms(
+            new java.time.Clock() {
+              @Override
+              public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+              }
+
+              @Override
+              public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+              }
+
+              @Override
+              public Instant instant() {
+                return now.get();
+              }
+            });
+    var first = search("\"matchMode\":\"ANY\",\"limit\":2");
+    var cursor = first.at("/payload/nextCursor").asString();
+    now.set(now.get().plus(Duration.ofMinutes(10)));
+    assertError(
+        search("\"matchMode\":\"ANY\",\"limit\":2,\"cursor\":\"" + cursor + "\""),
+        "INVALID_CURSOR",
+        false);
   }
 
   @Test
