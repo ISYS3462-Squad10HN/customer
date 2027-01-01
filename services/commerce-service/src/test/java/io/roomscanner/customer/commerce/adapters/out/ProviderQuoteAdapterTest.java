@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import io.roomscanner.customer.commerce.CommerceError;
 import io.roomscanner.customer.commerce.application.OwnerQuotes.Ask;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerPrice;
+import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.OwnerTerms;
 import io.roomscanner.customer.commerce.domain.booking.BookingQuotePolicy.Stay;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -14,12 +15,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Currency;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProviderQuoteAdapterTest {
   private static final Clock CLOCK =
@@ -92,17 +96,30 @@ class ProviderQuoteAdapterTest {
         1);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"JP-TYO", "KR-SEL"})
+  void freshQuotesUseTheListedUsdNightlyRateInEitherMarket(String city) {
+    // $45.50 x three nights x two rooms; Premium means 10% off, not a new currency.
+    var full = price(city, false, false);
+    assertThat(full).isEqualTo(new OwnerPrice(Currency.getInstance("USD"), 27300, 0));
+    var discounted = price(city, true, false);
+    assertThat(discounted).isEqualTo(new OwnerPrice(Currency.getInstance("USD"), 24570, 2730));
+    assertThat(price(city, false, true))
+        .isEqualTo(new OwnerPrice(Currency.getInstance("USD"), 28800, 0));
+  }
+
   @Test
-  void computesFinalPriceOnceAtTheCurrencyScale() {
-    var usd = price("JP-TYO", true, false);
-    assertThat(usd.currency().getCurrencyCode()).isEqualTo("USD");
-    assertThat(usd.amountMinor()).isEqualTo(24570);
-    assertThat(usd.discountAmountMinor()).isEqualTo(2730);
-    assertThat(price("JP-TYO", false, true).amountMinor()).isEqualTo(28800);
-    var won = price("KR-SEL", false, true);
-    assertThat(won.currency().getCurrencyCode()).isEqualTo("KRW");
-    assertThat(won.amountMinor()).isEqualTo(402200);
-    assertThat(won.discountAmountMinor()).isZero();
+  void confirmsAnExistingSeoulQuoteInItsOriginalWonWithoutChangingNewQuotes() {
+    var legacy =
+        new OwnerTerms(
+            "already-accepted",
+            new OwnerPrice(Currency.getInstance("KRW"), 382200, 0),
+            CLOCK.instant().plusSeconds(60));
+    var confirmed =
+        adapter.quote(new Ask(UUID.randomUUID(), stay("KR-SEL"), null, false, legacy)).terms();
+    assertThat(confirmed).isEqualTo(legacy);
+    assertThat(price("KR-SEL", false, false))
+        .isEqualTo(new OwnerPrice(Currency.getInstance("USD"), 27300, 0));
   }
 
   @Test

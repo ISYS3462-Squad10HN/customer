@@ -4,6 +4,15 @@ import type { BookingGroup } from '../../src/features/trips/model/booking.types'
 const signal = new AbortController().signal;
 const list = (service: ReturnType<typeof fixtureService>, group: BookingGroup, cursor: string | null = null) => service.list({ group, cursor, limit: 20, signal });
 
+test('the example Seoul receipt and refund records use USD cents', async () => {
+  const service = fixtureService('normal');
+  const rows = await service.recent?.(signal);
+  expect(rows?.find(row => row.paymentStatus === 'REFUND_PENDING')).toMatchObject({ currency: 'USD', amountMinor: 7000 });
+  expect(rows?.find(row => row.paymentStatus === 'REFUND_FAILED')).toMatchObject({ currency: 'USD', amountMinor: 9000 });
+  const receipt = await service.detail('019af234-5100-7000-8d00-000000000002', signal);
+  expect(receipt).toMatchObject({ currency: 'USD', amountMinor: 14900 });
+});
+
 // Bound the traversal independently of the test runner's timeout. A broken
 // fixture must fail immediately instead of spinning in resolved promises.
 async function collectIds(service: ReturnType<typeof fixtureService>, group: BookingGroup) {

@@ -130,6 +130,8 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_not_called()
 
     def test_provider_overlay_reuses_the_verified_image_and_is_removed_on_rollback(self):
+        # A protected file or ambient value alone must never initialize the new fixture epoch.
+        (self.root / ".env").write_text("FIXTURE_PP_USD_QUOTE_CUTOVER=true\n")
         stack = deploy.Stack(self.root, self.root)
         stack.compose = Mock()
         stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
@@ -138,6 +140,8 @@ class DeploymentTest(unittest.TestCase):
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PP_USD_QUOTE_CUTOVER"], "false")
+            self.assertNotIn("FIXTURE_PP_USD_QUOTE_CUTOVER", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
             for unit in (deploy.PROVIDER, deploy.DISCOVERY):
