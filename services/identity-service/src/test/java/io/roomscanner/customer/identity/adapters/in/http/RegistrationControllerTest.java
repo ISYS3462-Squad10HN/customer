@@ -1,5 +1,6 @@
 package io.roomscanner.customer.identity.adapters.in.http;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -37,13 +38,14 @@ class RegistrationControllerTest {
   MockMvc mvc;
   List<String> tokens;
   H2Stores stores;
+  LocalRegistrationService service;
 
   @BeforeEach
   void setUp() {
     stores = new H2Stores();
     tokens = new ArrayList<>();
     var random = new SecureRandom();
-    var service =
+    service =
         new LocalRegistrationService(
             stores.directory,
             stores.shards::get,
@@ -68,6 +70,18 @@ class RegistrationControllerTest {
   ResultActions resend(String body) throws Exception {
     return mvc.perform(
         post("/auth/activations/resend").contentType("application/json").content(body));
+  }
+
+  @Test
+  void sandboxRegistrationAcceptsOnlyTheSyntheticAccount() throws Exception {
+    mvc = MockMvcBuilders.standaloneSetup(new RegistrationController(service, true)).build();
+    register(VALID).andExpect(status().isBadRequest());
+    assertThat(tokens).isEmpty();
+    var sandbox = VALID.replace("minh_nguyen@example.com", "roomscanner-508-production@example.invalid");
+    register(sandbox).andExpect(status().isCreated());
+    assertThat(tokens).hasSize(1);
+    resend("{\"email\":\"minh_nguyen@example.com\"}").andExpect(status().isAccepted());
+    assertThat(tokens).hasSize(1);
   }
 
   @Test

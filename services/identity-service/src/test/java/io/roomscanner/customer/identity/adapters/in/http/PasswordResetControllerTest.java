@@ -31,12 +31,13 @@ class PasswordResetControllerTest {
   MockMvc mvc;
   List<List<String>> calls;
   RuntimeException failure;
+  PasswordReset scripted;
 
   @BeforeEach
   void setUp() {
     calls = new ArrayList<>();
     failure = null;
-    PasswordReset scripted =
+    scripted =
         new PasswordReset() {
           @Override
           public void request(String email) {
@@ -61,6 +62,16 @@ class PasswordResetControllerTest {
   ResultActions send(String path, String body) throws Exception {
     return mvc.perform(
         post("/auth/password-resets" + path).contentType("application/json").content(body));
+  }
+
+  @Test
+  void sandboxDoesNotRequestMailForOtherAccounts() throws Exception {
+    mvc = MockMvcBuilders.standaloneSetup(new PasswordResetController(scripted, true)).build();
+    send("", REQUEST).andExpect(status().isAccepted());
+    assertThat(calls).isEmpty();
+    send("", "{\"email\":\"roomscanner-508-production@example.invalid\"}")
+        .andExpect(status().isAccepted());
+    assertThat(calls).containsExactly(List.of("roomscanner-508-production@example.invalid"));
   }
 
   @Test

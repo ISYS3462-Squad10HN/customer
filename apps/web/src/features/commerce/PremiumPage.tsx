@@ -21,8 +21,14 @@ import { api, CheckoutError, isId } from './commerceService';
 import { bankCheck, type Card } from './stripeCard';
 import { useCommerce, useOnline } from './session';
 
-export function PremiumPage(props: PortalPageProps) {
-  const storageKey = 'roomscanner:demo:premium:' + useCommerce()!.customerId;
+export function PremiumPage({
+  sandboxOnly = false,
+  ...props
+}: PortalPageProps & { sandboxOnly?: boolean }) {
+  const storageKey =
+    (sandboxOnly
+      ? 'roomscanner:sandbox:premium:'
+      : 'roomscanner:demo:premium:') + useCommerce()!.customerId;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     // Discard stale requests and verify the payment again when another tab changes attempts.
@@ -37,6 +43,7 @@ export function PremiumPage(props: PortalPageProps) {
     <PremiumPurchase
       key={props.href + ':' + revision}
       storageKey={storageKey}
+      sandboxOnly={sandboxOnly}
       {...props}
     />
   );
@@ -46,7 +53,8 @@ function PremiumPurchase({
   href,
   navigate,
   storageKey: key,
-}: PortalPageProps & { storageKey: string }) {
+  sandboxOnly,
+}: PortalPageProps & { storageKey: string; sandboxOnly: boolean }) {
   const { refreshSession } = useCommerce()!;
   const order = new URL(href, location.origin).searchParams.get('paymentId');
   const [membership, setMembership] = useState<Membership>();
@@ -57,7 +65,7 @@ function PremiumPurchase({
   const verified = paymentState === 'ready';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
-  const paymentConfig = usePaymentConfig();
+  const paymentConfig = usePaymentConfig(!sandboxOnly);
   const publishableKey = paymentConfig.key;
   const [card, setCard] = useState<Card>();
   const buyButton = useRef<HTMLButtonElement>(null);
@@ -301,7 +309,7 @@ function PremiumPurchase({
           )}
         </div>
       )}
-      {verified && isId(order) && publishableKey === null && (
+      {!sandboxOnly && verified && isId(order) && publishableKey === null && (
         <div className="purchase-actions">
           <button
             className="rs-button rs-button--primary"

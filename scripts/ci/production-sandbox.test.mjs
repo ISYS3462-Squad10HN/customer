@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const temporary = mkdtempSync(join(tmpdir(), "roomscanner-prod-sandbox-"));
+const envFile = join(temporary, "test.env");
+writeFileSync(
+  envFile,
+  [
+    "REGISTRY_PASSWORD=fixture",
+    "ROOMSCANNER_VM_PRIVATE_IP=10.0.0.2",
+    "ROOMSCANNER_EUREKA_URLS=http://registry.example.invalid/eureka/",
+    "ROOMSCANNER_KAFKA_ADVERTISED_HOST=kafka.example.invalid",
+    "STRIPE_SECRET_KEY=sk_test_fixture",
+    "STRIPE_PUBLISHABLE_KEY=pk_test_fixture",
+    "COMMERCE_WEBHOOK_SECRET=whsec_fixture",
+    "GATEWAY_COMMERCE_SECRET=fixture-gateway",
+    "GATEWAY_REDIS_PASSWORD=fixture-redis",
+    "ROOMSCANNER_IDENTITY_ACCESS_KEY=fixture-access",
+    "ROOMSCANNER_IDENTITY_REDIS_HOST=10.0.0.2",
+    "COMMERCE_CHECKOUT_ENABLED=false",
+  ].join("\n") + "\n",
+);
+after(() => rmSync(temporary, { recursive: true, force: true }));
+
+function render(sandbox) {
+  const files = ["compose.dev.yml", "compose.deploy.yml", "compose.vm.yml"];
+  if (sandbox) files.push("compose.production-sandbox.yml");
+  const args = [
+    "compose",
+    "--project-name",
+    "roomscanner-customer-deploy",
+    "--env-file",
+    envFile,
+    ...files.flatMap((file) => ["-f", "infra/" + file]),
+    "config",
+    "--format",
+    "json",
+  ];
+  const result = spawnSync("docker", args, { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test("Production defaults keep payment and sandbox mail off", () => {
+  const { services, networks } = render(false);
+  assert.equal(
+    services["commerce-service"].environment.COMMERCE_RELAY_ENABLED,
+    "false",
+  );
+  assert.equal(
+    services["commerce-service"].environment.SPRING_PROFILES_ACTIVE,
+    "local",
+  );
+  assert.equal(
+    services["api-gateway"].environment.SPRING_PROFILES_ACTIVE,
+    undefined,
+  );
+  assert.equal(networks["rs508-prod-mail"], undefined);
+});
+
+test("The opt-in confines Stripe credentials and the private mail network", () => {
+  const { services, networks } = render(true);
+  const commerce = services["commerce-service"];
+  const gateway = services["api-gateway"];
+  const identity = services["identity-service"];
+  assert.equal(commerce.environment.SPRING_PROFILES_ACTIVE, "local,commerce");
+  assert.equal(commerce.environment.STRIPE_SECRET_KEY, "sk_test_fixture");
+  assert.equal(commerce.environment.COMMERCE_WEBHOOK_SECRET, "whsec_fixture");
+  assert.equal(commerce.environment.COMMERCE_PROVIDER_KAFKA_ENABLED, "false");
+  assert.equal(commerce.environment.COMMERCE_PMS_KAFKA_ENABLED, "false");
+  assert.equal(commerce.networks["rs508-stripe"].ipv4_address, "172.31.252.2");
+  assert.equal(networks["rs508-stripe"].external, true);
+  assert.equal(networks["rs508-stripe"].name, "roomscanner-prod-stripe");
+  assert.equal(commerce.environment.COMMERCE_CHECKOUT_ENABLED, "false");
+  assert.equal(gateway.environment.SPRING_PROFILES_ACTIVE, "commerce");
+  assert.equal(gateway.environment.STRIPE_SECRET_KEY, undefined);
+  assert.equal(
+    identity.environment["roomscanner.identity.sandbox-only"],
+    "true",
+  );
+  assert.equal(
+    identity.environment["roomscanner.identity.mail.enabled"],
+    "false",
+  );
+  assert.equal(
+    identity.networks["rs508-prod-mail"].ipv4_address,
+    "172.31.251.2",
+  );
+  assert.equal(networks["rs508-prod-mail"].internal, true);
+  assert.equal(
+    identity.volumes.find((v) => v.target === "/etc/roomscanner/mail/ca.p12")
+      .read_only,
+    true,
+  );
+  for (const [name, service] of Object.entries(services)) {
+    if (name !== "identity-service")
+      assert.equal(service.networks?.["rs508-prod-mail"], undefined);
+    if (name !== "commerce-service")
+      assert.equal(service.environment?.STRIPE_SECRET_KEY, undefined);
+  }
+  const routes = readFileSync(
+    join(root, "infra/api-gateway/src/main/resources/application-commerce.yml"),
+    "utf8",
+  );
+  assert.match(
+    routes,
+    /Path=\/api\/webhooks\/payments\/stripe\s*\n\s*- Method=POST/,
+  );
+});

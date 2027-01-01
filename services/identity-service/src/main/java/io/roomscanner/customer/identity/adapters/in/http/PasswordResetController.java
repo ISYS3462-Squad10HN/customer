@@ -10,6 +10,8 @@ import io.roomscanner.customer.identity.domain.FieldIssue;
 import io.roomscanner.customer.identity.domain.RegistrationPolicy;
 import java.util.List;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,16 +29,25 @@ import tools.jackson.databind.JsonNode;
 @ConditionalOnProperty(name = "roomscanner.identity.sign-in.enabled", havingValue = "true")
 public final class PasswordResetController {
   private final PasswordReset resets;
+  private final boolean sandboxOnly;
 
-  public PasswordResetController(PasswordReset resets) {
+  @Autowired
+  public PasswordResetController(
+      PasswordReset resets, @Value("${roomscanner.identity.sandbox-only:false}") boolean sandboxOnly) {
     this.resets = resets;
+    this.sandboxOnly = sandboxOnly;
+  }
+
+  PasswordResetController(PasswordReset resets) {
+    this(resets, false);
   }
 
   /** The answer is the same whether or not the email has an account. */
   @PostMapping(consumes = "application/json")
   public ResponseEntity<MessageResult> request(@RequestBody JsonNode body) {
     requireOnly(body, Set.of("email"));
-    resets.request(text(body, "email"));
+    String email = text(body, "email");
+    if (SandboxAccount.allows(sandboxOnly, email)) resets.request(email);
     return ResponseEntity.accepted()
         .body(new MessageResult("ACCEPTED", "If the account exists, an email is on its way"));
   }

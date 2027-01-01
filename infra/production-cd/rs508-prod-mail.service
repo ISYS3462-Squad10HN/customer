@@ -1,0 +1,30 @@
+[Unit]
+Description=RoomScanner Production sandbox synthetic activation mail sink
+After=docker.service rs508-prod-mail-firewall.service
+Requires=docker.service rs508-prod-mail-firewall.service
+
+[Service]
+Type=simple
+User=rs508-prod-mail
+Group=rs508-prod-mail
+RuntimeDirectory=rs508-prod-mail
+RuntimeDirectoryMode=0700
+LoadCredential=server.crt:/etc/roomscanner-production/rs508-prod-mail/server.crt
+LoadCredential=server.key:/etc/roomscanner-production/rs508-prod-mail/server.key
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/rs508-prod-mail.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=172.31.251.2/32
+MemoryMax=48M
+TasksMax=8
+
+[Install]
+WantedBy=multi-user.target

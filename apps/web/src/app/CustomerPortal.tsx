@@ -4,6 +4,7 @@ import { EventRoute } from '../features/regional-events/EventRoutes';
 import type { ApiRequest } from '../shared/http';
 import { HostedMembership } from '../features/premium/HostedMembership';
 import { PremiumMembership } from '../features/premium/PremiumMembership';
+import { SandboxMembership } from '../features/premium/SandboxMembership';
 import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import {
@@ -62,7 +63,7 @@ import {
   type PortalPages,
   type SignOutRequest,
 } from './App';
-import { followPortalLink } from './navigation';
+import { followPortalLink, navigate } from './navigation';
 import type { PortalSession } from './routes';
 
 // A verified login supplies its own transport and current inbox snapshot.
@@ -197,13 +198,27 @@ function MembershipPage() {
         origin={origin}
       />
     );
-  return (
+  const fallback = (
     <PremiumMembership
       account={membership.account}
       checkout="idle"
       onRefreshMembership={membership.refresh}
     />
   );
+  if (
+    import.meta.env.VITE_STRIPE_SANDBOX_CHECKOUT === 'true' &&
+    location.pathname === '/account/premium' &&
+    login.request &&
+    login.customerId
+  )
+    return (
+      <SandboxMembership
+        href={location.pathname + location.search}
+        navigate={navigate}
+        fallback={fallback}
+      />
+    );
+  return fallback;
 }
 
 function Profile() {
