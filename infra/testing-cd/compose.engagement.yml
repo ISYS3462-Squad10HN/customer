@@ -1,0 +1,80 @@
+# Testing only. Install this as compose.engagement.yml after signed source approval.
+services:
+  api-gateway:
+    env_file:
+      - path: ./.env.testing-engagement-gateway
+        required: true
+  commerce-service:
+    environment:
+      COMMERCE_ENTITLEMENTS_ENABLED: "true"
+  event-service:
+    env_file:
+      - path: ./.env.testing-engagement-event
+        required: true
+    environment:
+      JDK_JAVA_OPTIONS: -Dsun.net.httpserver.maxReqTime=10 -Dsun.net.httpserver.maxRspTime=15
+      SPRING_PROFILES_ACTIVE: local,testing-fixtures
+      ROOMSCANNER_EVENT_GATEWAY_SESSION_ENABLED: "true"
+      ROOMSCANNER_EVENT_CUSTOMER_HTTP_ENABLED: "true"
+      ROOMSCANNER_EVENT_ENTITLEMENTS_ENABLED: "true"
+      ROOMSCANNER_EVENT_PLANNING_ENABLED: "true"
+      ROOMSCANNER_EVENT_EXCHANGE_ENABLED: "true"
+      ROOMSCANNER_EVENT_EXCHANGE_INBOX_ENABLED: "true"
+      ROOMSCANNER_EVENT_PRIVATE_ENGAGEMENT_ENABLED: "true"
+      ENGAGEMENT_TLS_KEY_STORE: /run/roomscanner/engagement/workload.p12
+      ENGAGEMENT_TLS_TRUST_BUNDLE: /run/roomscanner/engagement/ca.crt
+    networks:
+      engagement-private:
+        interface_name: eth3
+        aliases: [event-suggestion-private]
+    volumes:
+      - /etc/roomscanner-testing/engagement/event.p12:/run/roomscanner/engagement/workload.p12:ro
+      - /etc/roomscanner-testing/engagement/ca.crt:/run/roomscanner/engagement/ca.crt:ro
+  notification-service:
+    env_file:
+      - path: ./.env.testing-engagement-notification
+        required: true
+    environment:
+      JDK_JAVA_OPTIONS: -Dsun.net.httpserver.maxReqTime=10 -Dsun.net.httpserver.maxRspTime=15
+      SPRING_DATA_REDIS_HOST: redis-identity
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_USERNAME: notification-reader
+      NOTIFICATION_GATEWAY_SESSION_ENABLED: "true"
+      NOTIFICATION_INBOX_ENABLED: "true"
+      NOTIFICATION_DELIVERY_ENABLED: "true"
+      NOTIFICATION_NOTICES_ENABLED: "false"
+      NOTIFICATION_MAIL_ENABLED: "false"
+      NOTIFICATION_PRIVATE_ENGAGEMENT_ENABLED: "true"
+      ENGAGEMENT_TLS_KEY_STORE: /run/roomscanner/engagement/workload.p12
+      ENGAGEMENT_TLS_TRUST_BUNDLE: /run/roomscanner/engagement/ca.crt
+    networks:
+      cache-identity:
+        interface_name: eth3
+      engagement-private:
+        interface_name: eth4
+        aliases: [notification-suggestion-private]
+    volumes:
+      - /etc/roomscanner-testing/engagement/notification.p12:/run/roomscanner/engagement/workload.p12:ro
+      - /etc/roomscanner-testing/engagement/ca.crt:/run/roomscanner/engagement/ca.crt:ro
+  redis-identity:
+    env_file:
+      - path: ./.env.testing-engagement-redis
+        required: true
+    command:
+      - sh
+      - -ec
+      - |
+        set -- --appendonly yes --appendfsync everysec \
+          --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction \
+          --requirepass "$$REDIS_PASSWORD"
+        if [ -n "$$GATEWAY_REDIS_PASSWORD" ]; then
+          set -- "$$@" --user gateway on ">$$GATEWAY_REDIS_PASSWORD" "~identity:revoked:*" \
+            resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"
+        fi
+        set -- "$$@" --user notification-reader on ">$$NOTIFICATION_REDIS_PASSWORD" "~identity:revoked:*" \
+          resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"
+        exec redis-server "$$@"
+
+networks:
+  engagement-private:
+    internal: true

@@ -111,6 +111,11 @@ public class NotificationController {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(stream);
   }
 
+  @ExceptionHandler(
+      io.roomscanner.customer.notification.application.Delivery.EligibilityUnavailable.class)
+  @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+  void eligibilityUnavailable() {}
+
   @ExceptionHandler(org.springframework.dao.DataAccessException.class)
   ResponseEntity<ApiError> unavailable() {
     return error(

@@ -91,8 +91,13 @@ class NotificationPostgresTest {
   static class Fixtures {
     static final UUID recoveryUser = UUID.randomUUID();
     static final UUID reconnectUser = UUID.randomUUID();
+    static final UUID slowUser = UUID.randomUUID();
+    static final UUID streamUser = UUID.randomUUID();
+    static final AtomicInteger outageChecks = new AtomicInteger();
+    static volatile boolean streamUnavailable;
     static final Map<UUID, UUID> current = new ConcurrentHashMap<>();
     static volatile boolean unavailable;
+    static volatile boolean slow;
 
     @Bean
     io.roomscanner.customer.notification.adapters.in.SuggestionReceiver.EventSource eventSource() {
@@ -122,8 +127,27 @@ class NotificationPostgresTest {
     @Bean
     Eligibility eligibility() {
       return (recipient, event, correlation) -> {
-        if (recipient.equals(recoveryUser)) {
+        if (recipient.equals(recoveryUser)
+            || recipient.equals(slowUser)
+            || recipient.equals(streamUser)) {
           if (unavailable) throw new EligibilityUnavailable();
+          if (streamUnavailable && recipient.equals(streamUser)) {
+            outageChecks.incrementAndGet();
+            try {
+              Thread.sleep(800);
+            } catch (InterruptedException interrupted) {
+              Thread.currentThread().interrupt();
+            }
+            throw new EligibilityUnavailable();
+          }
+          if (slow && recipient.equals(slowUser)) {
+            try {
+              Thread.sleep(800);
+            } catch (InterruptedException interrupted) {
+              Thread.currentThread().interrupt();
+              throw new EligibilityUnavailable();
+            }
+          }
           return correlation.equals(current.get(event));
         }
         return event.equals(FESTIVAL)
@@ -140,6 +164,8 @@ class NotificationPostgresTest {
               case "Bearer test-seoul" -> SEOUL_USER;
               case "Bearer test-live" -> LIVE;
               case "Bearer test-recovery" -> recoveryUser;
+              case "Bearer test-slow" -> slowUser;
+              case "Bearer test-stream" -> streamUser;
               case "Bearer test-reconnect" -> reconnectUser;
               case "Bearer test-bob" -> BOB;
               case null, default -> null;
@@ -539,12 +565,16 @@ class NotificationPostgresTest {
   }
 
   private UUID recoverySuggestion(UUID event) {
+    return recoverySuggestion(event, Fixtures.recoveryUser);
+  }
+
+  private UUID recoverySuggestion(UUID event, UUID recipient) {
     var correlation = UUID.randomUUID();
     Fixtures.current.put(event, correlation);
     return store
         .accept(
             new Intent(
-                Fixtures.recoveryUser,
+                recipient,
                 correlation,
                 Kind.EVENT_ROOMS_SUGGESTED,
                 null,
@@ -560,10 +590,14 @@ class NotificationPostgresTest {
   }
 
   private UUID cancellation() {
+    return saveCancellation(Fixtures.recoveryUser);
+  }
+
+  private UUID saveCancellation(UUID recipient) {
     return store
         .accept(
             new Intent(
-                Fixtures.recoveryUser,
+                recipient,
                 UUID.randomUUID(),
                 Kind.BOOKING_CANCELLED,
                 UUID.randomUUID(),
@@ -582,6 +616,70 @@ class NotificationPostgresTest {
             recoveryRequest("?limit=1" + suffix).build(), HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(200);
     return JsonMapper.builder().build().readValue(response.body(), Page.class);
+  }
+
+  @Test
+  @Timeout(15)
+  void manyUnverifiedSuggestionsCannotBlockABookingStream() throws Exception {
+    var before = saveCancellation(Fixtures.streamUser);
+    for (int i = 0; i < 60; i++) recoverySuggestion(UUID.randomUUID(), Fixtures.streamUser);
+    var newer = saveCancellation(Fixtures.streamUser);
+    Fixtures.outageChecks.set(0);
+    Fixtures.streamUnavailable = true;
+    try {
+      long start = System.nanoTime();
+      var response =
+          client.send(
+              request("/stream")
+                  .header("Authorization", "Bearer test-stream")
+                  .header("Last-Event-ID", before.toString())
+                  .build(),
+              HttpResponse.BodyHandlers.ofLines());
+      try (var lines = response.body()) {
+        assertThat(response.statusCode()).isEqualTo(200);
+        var frame = lines.takeWhile(line -> !line.isBlank()).toList();
+        assertThat(frame).contains("id:" + newer);
+        assertThat(String.join(" ", frame))
+            .contains("BOOKING_CANCELLED")
+            .doesNotContain("EVENT_ROOMS_SUGGESTED");
+      }
+      assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+      assertThat(Fixtures.outageChecks.get()).isEqualTo(1);
+    } finally {
+      Fixtures.streamUnavailable = false;
+    }
+  }
+
+  @Test
+  @Timeout(20)
+  void slowEligibilityKeepsHttpHistoryWithinTheGatewayBudget() throws Exception {
+    var expected = new HashSet<UUID>();
+    for (int i = 0; i < 4; i++)
+      expected.add(recoverySuggestion(UUID.randomUUID(), Fixtures.slowUser));
+    expected.add(saveCancellation(Fixtures.slowUser));
+    Fixtures.slow = true;
+    try {
+      var found = new HashSet<UUID>();
+      UUID cursor = null;
+      int pages = 0;
+      do {
+        long start = System.nanoTime();
+        var request =
+            request("?limit=50" + (cursor == null ? "" : "&cursor=" + cursor))
+                .header("Authorization", "Bearer test-slow");
+        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        var elapsed = Duration.ofNanos(System.nanoTime() - start);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(elapsed).isLessThan(Duration.ofSeconds(5));
+        var page = JsonMapper.builder().build().readValue(response.body(), Page.class);
+        page.items().forEach(item -> found.add(item.notificationId()));
+        cursor = page.nextCursor();
+        assertThat(++pages).isLessThanOrEqualTo(5);
+      } while (cursor != null);
+      assertThat(found).containsExactlyInAnyOrderElementsOf(expected);
+    } finally {
+      Fixtures.slow = false;
+    }
   }
 
   @Test

@@ -12,6 +12,11 @@
     <artifactId>event-inbox-verification</artifactId>
     <dependencies>
         <dependency>
+            <groupId>io.roomscanner.customer</groupId>
+            <artifactId>engagement-mtls</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.kafka</groupId>
             <artifactId>spring-kafka-test</artifactId>
             <scope>test</scope>
