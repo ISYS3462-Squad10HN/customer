@@ -10,6 +10,7 @@ import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { PremiumMembership } from '../premium/PremiumMembership';
 import { createPremiumCheckout } from '../premium/premiumCheckout';
 import { membershipView, type Membership } from '../premium/membership';
+import { useMembershipTime } from '../premium/useMembershipTime';
 import {
   CardForm,
   PaymentOptionsStatus,
@@ -103,8 +104,15 @@ function PremiumPurchase({
   const verified = paymentState === 'ready';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
-  const localConfig = usePaymentConfig(demo, !config);
+  const localConfig = usePaymentConfig(demo, !config, !demo);
   const paymentConfig = config ?? localConfig;
+  const membershipTime = useMembershipTime(
+    Date.parse(membership?.validUntil ?? ''),
+    Date.parse(membership?.startedAt ?? ''),
+  );
+  const standard =
+    membership &&
+    membershipView(membership, membershipTime)?.tier === 'Standard';
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -421,13 +429,11 @@ function PremiumPurchase({
           Check original payment
         </a>
       )}
-      {((!demo && !mayStart) ||
-        ((verified || paymentState === 'pending') && isId(order))) && (
-        <PaymentOptionsStatus
-          config={paymentConfig}
-          unavailable={!demo && !mayStart && paymentConfig.key !== undefined}
-        />
-      )}
+      {(demo || standard) &&
+        ((!demo && !mayStart) ||
+          ((verified || paymentState === 'pending') && isId(order))) && (
+          <PaymentOptionsStatus config={paymentConfig} />
+        )}
       {paymentState === 'pending' && isId(order) && publishableKey && (
         <button
           ref={paymentButton}

@@ -9,6 +9,7 @@ import {
   usePaymentConfig,
 } from '../features/commerce/CardForm';
 import { PremiumMembership } from '../features/premium/PremiumMembership';
+import { membershipView } from '../features/premium/membership';
 import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import {
@@ -165,7 +166,18 @@ function MembershipPage(page: Partial<PortalPageProps> = {}) {
     location.protocol === 'https:' &&
     navigator.locks,
   );
-  const cardConfig = usePaymentConfig(false, normalCheckoutEligible);
+  const cardConfig = usePaymentConfig(false, normalCheckoutEligible, true);
+  const verifiedMembership =
+    membership?.account.status === 'ready'
+      ? membership.account.membership
+      : undefined;
+  const membershipTime = useMembershipTime(
+    Date.parse(verifiedMembership?.validUntil ?? ''),
+    Date.parse(verifiedMembership?.startedAt ?? ''),
+  );
+  const standard =
+    verifiedMembership &&
+    membershipView(verifiedMembership, membershipTime)?.tier === 'Standard';
   useEffect(() => {
     if (!refresh) return;
     // A checkout on another device produces no local storage event. Re-read
@@ -254,11 +266,8 @@ function MembershipPage(page: Partial<PortalPageProps> = {}) {
         checkout="idle"
         onRefreshMembership={membership.refresh}
       />
-      {normalCheckoutEligible && (
-        <PaymentOptionsStatus
-          config={cardConfig}
-          unavailable={cardConfig.key !== undefined}
-        />
+      {normalCheckoutEligible && standard && (
+        <PaymentOptionsStatus config={cardConfig} />
       )}
     </>
   );

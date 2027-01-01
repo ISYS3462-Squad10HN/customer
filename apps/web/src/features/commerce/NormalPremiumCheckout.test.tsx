@@ -58,6 +58,7 @@ let config: {
 let cardResult: string;
 let locks: boolean;
 let configStatus: number;
+let configNetworkFailure: boolean;
 let checkoutFailure: { status: number; code: string } | undefined;
 let verifyFailure: { status: number; code: string } | undefined;
 let beforeLock: () => void;
@@ -70,6 +71,14 @@ const noSimulator = () =>
   expect(request.mock.calls.some(([url]) => url.includes('/demo/'))).toBe(
     false,
   );
+function expectNoPaymentOptionsAlert() {
+  expect(host.textContent).not.toContain('Retry payment options');
+  expect(
+    [...host.querySelectorAll('[role="alert"]')].some((alert) =>
+      alert.textContent?.includes('Payment options'),
+    ),
+  ).toBe(false);
+}
 function button(label: string) {
   const found = [...host.querySelectorAll('button')].find(
     (b) => b.textContent?.trim() === label,
@@ -124,6 +133,7 @@ beforeEach(() => {
   cardResult = 'REQUIRES_ACTION';
   locks = true;
   configStatus = 200;
+  configNetworkFailure = false;
   checkoutFailure = undefined;
   verifyFailure = undefined;
   beforeLock = () => {};
@@ -140,7 +150,10 @@ beforeEach(() => {
   vi.mocked(bankCheck).mockReset().mockResolvedValue();
   request.mockReset().mockImplementation(async (url) => {
     if (url === '/api/memberships/me') return json(member);
-    if (url === '/api/payments/config') return json(config, configStatus);
+    if (url === '/api/payments/config') {
+      if (configNetworkFailure) throw new TypeError('synthetic config outage');
+      return json(config, configStatus);
+    }
     if (url === '/api/memberships/premium/checkout') {
       if (checkoutFailure) return json(checkoutFailure, checkoutFailure.status);
       return json(answer, 201);
@@ -215,39 +228,97 @@ test.each([
     config = value;
     await mount();
     expect(host.textContent).not.toContain('Buy Premium');
-    expect(button('Retry payment options').disabled).toBe(false);
+    expect(host.textContent).toContain('Checkout is currently unavailable.');
+    expectNoPaymentOptionsAlert();
     expect(post('memberships/premium/checkout')).toHaveLength(0);
     noSimulator();
   },
 );
 
-test('an explicit accessible config retry restores checkout without submitting anything', async () => {
+test.each([
+  { account: standard, status: 404 },
+  { account: active, status: 404 },
+  { account: active, status: 200 },
+])(
+  'an intentionally off configuration is quiet for $account.tier with HTTP $status',
+  async ({ account, status }) => {
+    member = account;
+    configStatus = status;
+    config = { publishableKey: 'pk_test_room', premiumCheckoutOrigin: null };
+    await mount();
+    expect(host.textContent).toContain(
+      account.tier === 'STANDARD'
+        ? 'Checkout is currently unavailable.'
+        : 'Premium is active',
+    );
+    expectNoPaymentOptionsAlert();
+    expect(host.textContent).not.toContain('Buy Premium');
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+    noSimulator();
+  },
+);
+
+test.each([503, 'network'])(
+  'an explicit config retry after %s restores checkout without submitting anything',
+  async (failure) => {
+    configStatus = typeof failure === 'number' ? failure : 200;
+    configNetworkFailure = failure === 'network';
+    await mount();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      'Payment options',
+    );
+    expect(host.textContent).not.toContain('Buy Premium');
+    expect(button('Retry payment options').disabled).toBe(false);
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    expect(localStorage.getItem(key)).toBeNull();
+
+    configStatus = 200;
+    configNetworkFailure = false;
+    config = { publishableKey: 'pk_test_room', premiumCheckoutOrigin: origin };
+    await click('Retry payment options');
+    expect(calls('payments/config')).toHaveLength(2);
+    expectNoPaymentOptionsAlert();
+    expect(button('Buy Premium').disabled).toBe(false);
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+    await click('Buy Premium');
+    expect(post('memberships/premium/checkout')).toHaveLength(1);
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+    noSimulator();
+  },
+);
+
+test('a retry that finds checkout intentionally off removes the outage alert', async () => {
   configStatus = 503;
   await mount();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    'Payment options',
-  );
-  expect(host.textContent).not.toContain('Buy Premium');
-  expect(post('memberships/premium/checkout')).toHaveLength(0);
-  expect(localStorage.getItem(key)).toBeNull();
+  expect(button('Retry payment options').disabled).toBe(false);
 
   configStatus = 200;
   config = { publishableKey: 'pk_test_room', premiumCheckoutOrigin: null };
   await click('Retry payment options');
+  expect(calls('payments/config')).toHaveLength(2);
+  expect(host.textContent).toContain('Checkout is currently unavailable.');
   expect(host.textContent).not.toContain('Buy Premium');
-  expect(button('Retry payment options').disabled).toBe(false);
-
-  config = { publishableKey: 'pk_test_room', premiumCheckoutOrigin: origin };
-  await click('Retry payment options');
-  expect(calls('payments/config')).toHaveLength(3);
-  expect(button('Buy Premium').disabled).toBe(false);
+  expectNoPaymentOptionsAlert();
   expect(post('memberships/premium/checkout')).toHaveLength(0);
-  expect(post('payments/' + id + '/card')).toHaveLength(0);
-  await click('Buy Premium');
-  expect(post('memberships/premium/checkout')).toHaveLength(1);
-  expect(post('payments/' + id + '/card')).toHaveLength(0);
-  noSimulator();
+  expect(localStorage.getItem(key)).toBeNull();
 });
+
+test.each([503, 'network'])(
+  'verified active Premium does not present an irrelevant purchase retry after %s',
+  async (failure) => {
+    member = active;
+    configStatus = typeof failure === 'number' ? failure : 200;
+    configNetworkFailure = failure === 'network';
+    await mount();
+    expect(host.textContent).toContain('Premium is active');
+    expectNoPaymentOptionsAlert();
+    expect(host.textContent).not.toContain('Buy Premium');
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+  },
+);
 
 test.each([
   page + '?paymentId=' + id,
@@ -377,7 +448,7 @@ test('losing payment config keeps owner-bound pending verification but offers no
   await click('Buy Premium');
   await click('Pay USD 100');
   const prior = localStorage.getItem(key);
-  config = { publishableKey: null, premiumCheckoutOrigin: null };
+  configStatus = 503;
   await reload();
   expect(host.textContent).not.toContain('Pay USD 100');
   expect(host.textContent).not.toContain('Buy Premium');
@@ -388,6 +459,7 @@ test('losing payment config keeps owner-bound pending verification but offers no
   expect(post('payments/' + id + '/verify')).toHaveLength(before + 1);
   expect(localStorage.getItem(key)).toBe(prior);
   verifyFailure = undefined;
+  configStatus = 200;
   config = { publishableKey: 'pk_test_room', premiumCheckoutOrigin: origin };
   await click('Retry payment options');
   expect(button('Buy Premium').disabled).toBe(true);
@@ -431,9 +503,16 @@ test('a known payment can be revisited from membership without starting while co
     'a[href="' + page + '?paymentId=' + id + '"]',
   );
   expect(link?.textContent).toContain('Check original payment');
+  expectNoPaymentOptionsAlert();
   await act(async () => link!.click());
   expect(location.search).toBe('?paymentId=' + id);
   expect(host.textContent).not.toContain('Pay USD 100');
+  expectNoPaymentOptionsAlert();
+  const before = post('payments/' + id + '/verify').length;
+  await click('Check membership status');
+  expect(post('payments/' + id + '/verify')).toHaveLength(before + 1);
+  expect(localStorage.getItem(key)).toBe('known-attempt');
   expect(post('memberships/premium/checkout')).toHaveLength(0);
+  expect(post('payments/' + id + '/card')).toHaveLength(0);
   noSimulator();
 });
