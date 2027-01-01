@@ -4,6 +4,10 @@ Orders, memberships, payment attempts, settlement and refund execution.
 
 C4: [Commerce container](../../docs/design/M2-C4-Views.md#backend-container-diagram), opened in the [Commerce component view](../../docs/design/M2-C4-Views.md#backend-1-commerce-service). External system: Stripe. Partner: Provider Portal.
 
+## Normal Premium sandbox checkout
+
+The optional `COMMERCE_PREMIUM_CHECKOUT_ORIGIN` is the reviewed, canonical HTTPS portal origin without a path. It is blank by default. The regular checkout returns an absolute URL on this origin; it never derives an origin from the browser request, and the separate local demo retains its relative fixture link. The sandbox card configuration advertises this nonsecret origin only when card input is available in the normal profile. New normal Premium checkout requires both this origin and sandbox card input before creating an unpaid order. With an origin still configured, a known idempotent checkout reply remains available when card input is off; existing payment verification and signed callbacks remain available independently. Keep the configured origin while an attempt may need recovery. Use distinct approved environment settings, leave it blank until review, and do not use real-payment keys or enable demo simulation in normal deployment.
+
 ## Inputs
 
 - [Backend service contract](../CONTEXT.md) and [architecture and API references](../../architecture/CONTEXT.md).
