@@ -60,37 +60,33 @@ if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_STRIPE_SANDBOX_ENABLE
   sandbox_setting ROOMSCANNER_STRIPE_SANDBOX_ENABLED 'true|false'
   if grep -qx 'ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true' "$env_file"; then sandbox_enabled=1; fi
 fi
-# Normal Production Google transport is independent of the SSO switch, so a
-# separately reviewed path can be staged with SSO still off. Only the protected
-# file selects it; a temporary Stripe sandbox must never carry this path.
+# The normal Production Google overlay is source-only staging. Ordinary native
+# release rollback restores an image, not the preceding Compose configuration.
+# Refuse this new configuration path until a separately reviewed lifecycle can
+# verify and reconcile both the running image and network configuration.
 google_setting() {
   local name=$1 pattern=$2
   [[ $(grep -Ec "^[[:blank:]]*(export[[:blank:]]+)?$name([[:blank:]]*[=:]|[[:blank:]]*$)" "$env_file" || true) == 1 ]] &&
     grep -Eq "^$name=($pattern)$" "$env_file" ||
     { printf 'Invalid Production Google setting: %s.\n' "$name" >&2; return 1; }
 }
-google_enabled=0
 if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
   google_setting ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED 'true|false'
-  if grep -qx 'ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true' "$env_file"; then google_enabled=1; fi
-fi
-if (( google_enabled )); then
-  [[ "$role" == backend-a || "$role" == backend-b ]] && (( ! sandbox_enabled )) ||
-    { echo 'Production Google egress requires a normal Identity backend.' >&2; exit 1; }
-  google_setting ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET '[0-9.]+/29'
-  google_setting ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP '[0-9.]+'
-  google_setting ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP '[0-9.]+'
+  if grep -qx 'ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true' "$env_file"; then
+    echo 'Production Google egress requires a separately reviewed configuration transition and rollback.' >&2
+    exit 1
+  fi
 fi
 if [[ "$role" == backend-a || "$role" == backend-b ]] && (( ! sandbox_enabled )) &&
    grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_IDENTITY_SSO_ENABLED([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
   google_setting ROOMSCANNER_IDENTITY_SSO_ENABLED 'true|false'
   if grep -qx 'ROOMSCANNER_IDENTITY_SSO_ENABLED=true' "$env_file"; then
-    (( google_enabled )) || { echo 'Google sign-in requires the reviewed Production Google egress path.' >&2; exit 1; }
-    google_setting ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED 'true'
+    echo 'Production Google sign-in is held until the reviewed configuration transition and rollback.' >&2
+    exit 1
   fi
 fi
-# Compose must take both the transport selection and bridge settings from the
-# protected file, not an inherited shell. The Identity settings are scrubbed below.
+# Staged transport settings cannot leak from an inherited shell. The Identity
+# settings are scrubbed below; the temporary sandbox forces SSO off separately.
 unset "${!ROOMSCANNER_PRODUCTION_GOOGLE_@}"
 
 # The optional Premium origin must come only from the protected file, including
@@ -103,7 +99,6 @@ unset COMMERCE_PREMIUM_CHECKOUT_ORIGIN
 compose=(docker compose --project-name roomscanner-customer-deploy --env-file "$env_file")
 overlays=(compose.dev.yml compose.deploy.yml compose.vm.yml)
 if [[ "$role" == web ]]; then overlays+=(compose.ingress.yml); fi
-if (( google_enabled )); then overlays+=(compose.production-google-oauth.yml); fi
 if (( sandbox_enabled )) && [[ "$role" == backend-a || "$role" == backend-b || "$role" == infra ]]; then
   overlays+=(compose.production-sandbox.yml)
   # Compose must use the protected file for sandbox settings.
@@ -125,22 +120,6 @@ data_credentials=(DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMME
 unset REGISTRY_PASSWORD "${data_credentials[@]}"
 # Compose prefers the shell over .env.vm. Identity's switches and its Google client must come from the protected file.
 unset "${!ROOMSCANNER_IDENTITY_@}"
-
-# Rendering does not start containers. The independently reviewed, root-owned
-# validator must accept this exact optional configuration before any native apply.
-# Keep rendered settings and error detail out of the deployment log.
-validate_google_config() {
-  (( google_enabled )) || return 0
-  local subnet workload adapter
-  subnet=$(sed -n 's/^ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET=//p' "$env_file")
-  workload=$(sed -n 's/^ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=//p' "$env_file")
-  adapter=$(sed -n 's/^ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=//p' "$env_file")
-  if ! "${compose[@]}" config --format json 2>/dev/null | sandbox_helper \
-      "$source_root/scripts/release/production_google_oauth_config.py" "$subnet" "$workload" "$adapter"; then
-    echo 'Production Google OAuth configuration did not pass its reviewed guard.' >&2
-    return 1
-  fi
-}
 
 require_credentials() {
   local credential assignment prior
@@ -183,7 +162,6 @@ if [[ "$1" == init-stores ]]; then
     *) echo 'This VM role has no Customer Portal stores.' >&2; exit 1 ;;
   esac
   require_credentials REGISTRY_PASSWORD "${data_credentials[@]}"
-  validate_google_config
   "${compose[@]}" up --detach --no-build "${stores[@]}"
   if [[ "$role" == infra ]]; then "${compose[@]}" wait kafka-init; fi
   exit 0
@@ -236,7 +214,6 @@ native_required_credentials() {
     required+=("${service^^}_PASSWORD")
   fi
   require_credentials "${required[@]}"
-  validate_google_config
   if (( sandbox_enabled )); then
     case "$COMPONENT" in
       identity-service)

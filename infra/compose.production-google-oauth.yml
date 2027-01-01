@@ -1,4 +1,5 @@
-# Reviewed normal-mode opt-in overlay for the two Identity backend VMs only.
+# Staged normal-mode overlay for the two Identity backend VMs only.
+# Ordinary native releases deliberately cannot select it.
 # No default addresses, published ports, or service-wide provider access.
 services:
   identity-service:

@@ -29,7 +29,7 @@ for arg in "$@"; do
   esac
 done
 case "$operation" in
-  config) [[ "$google" == 1 && "$sandbox" == 0 ]]; touch config-contacted; printf '%s\n' '{}' ;;
+  config) touch config-contacted; exit 1 ;;
   up|wait) [[ "$google" == 0 && "$sandbox" == "$EXPECT_SANDBOX" ]]; touch up-contacted ;;
   *) exit 1 ;;
 esac
@@ -76,13 +76,25 @@ for role in backend-a backend-b; do
   prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET=10.44.0.0/29 ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=10.44.0.2 ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=10.44.0.1 ROOMSCANNER_IDENTITY_SSO_ENABLED=true ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED=false
   reject_before_compose
   prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET=10.44.0.0/29 ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=10.44.0.2 ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=10.44.0.1
-  if run; then echo 'Unverified helper permitted native apply.' >&2; exit 1; fi
-  # Optional path selection never reaches a mutation without the reviewed helper.
-  [[ -e config-contacted && ! -e up-contacted && ! -e inherited-google ]]
-  grep -Fq 'Production Google OAuth configuration did not pass its reviewed guard.' check.log
+  # Valid, complete staged values still cannot select the overlay in any ordinary native path.
+  reject_before_compose
+  grep -Fq 'Production Google egress requires a separately reviewed configuration transition and rollback.' check.log
+  for action in apply prerequisites; do
+    args=()
+    if [[ "$action" == prerequisites ]]; then args+=(--check-prerequisites); fi
+    if bash "$deploy" "${args[@]}" not-a-release.json "$(printf '%040d' 1)" identity-service/v0.0.1 > check.log 2>&1; then
+      echo 'Staged Production Google configuration permitted ordinary native release.' >&2; exit 1
+    fi
+    grep -Fq 'Production Google egress requires a separately reviewed configuration transition and rollback.' check.log
+    [[ ! -e config-contacted && ! -e up-contacted && ! -e inherited-google && ! -e deployed ]]
+  done
+  # The normal SSO flag alone cannot evade the missing configuration lifecycle.
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=false ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED=true ROOMSCANNER_IDENTITY_SSO_ENABLED=true
+  reject_before_compose
+  grep -Fq 'Production Google sign-in is held until the reviewed configuration transition and rollback.' check.log
 done
 for role in infra web; do
   prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true
   reject_before_compose
 done
-printf '%s\n' 'Production Google selection is protected, backend-only, incompatible with sandbox, and fails closed without reviewed readiness.'
+printf '%s\n' 'Production Google overlay and SSO are staged only; ordinary native release cannot select them before reviewed configuration recovery.'
