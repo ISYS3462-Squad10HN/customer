@@ -5,6 +5,7 @@ import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.CheckoutAdmission;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
+import io.roomscanner.customer.commerce.application.PremiumCheckoutDestination;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +26,7 @@ public class CardPaymentController {
   private final BookingPaymentService payments;
   private final JdbcTemplate db;
   private final String publishableKey;
+  private final PremiumCheckoutDestination premiumCheckout;
 
   @Value("${commerce.checkout.enabled:true}")
   private boolean checkoutEnabled = true;
@@ -33,11 +35,13 @@ public class CardPaymentController {
       DemoPaymentProcessor processor,
       BookingPaymentService payments,
       JdbcTemplate db,
-      @Value("${commerce.stripe.publishable-key:}") String publishableKey) {
+      @Value("${commerce.stripe.publishable-key:}") String publishableKey,
+      PremiumCheckoutDestination premiumCheckout) {
     this.processor = processor;
     this.payments = payments;
     this.db = db;
     this.publishableKey = publishableKey;
+    this.premiumCheckout = premiumCheckout;
   }
 
   private boolean cardInputAvailable() {
@@ -52,6 +56,7 @@ public class CardPaymentController {
     var usable = cardInputAvailable();
     var config = new HashMap<String, Object>();
     config.put("publishableKey", usable ? publishableKey : null);
+    config.put("premiumCheckoutOrigin", usable ? premiumCheckout.normalOrigin() : null);
     return config;
   }
 
@@ -67,6 +72,7 @@ public class CardPaymentController {
     var order = premiumOrder(customer, id);
     if (!"REQUIRES_ACTION".equals(order.get("status")))
       return Map.of("status", order.get("status"));
+    if (order.get("capture_started_at") == null) premiumCheckout.requireAvailable();
     if (!cardInputAvailable() && order.get("capture_started_at") == null)
       throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
     try {

@@ -7,6 +7,7 @@ export type PaymentConfig = {
   /** The test-mode publishable key; null only when the server says it has no card processor. */
   key: string | null | undefined;
   failed: boolean;
+  premiumCheckoutOrigin: string | null;
   retry: () => void;
 };
 
@@ -14,14 +15,30 @@ export type PaymentConfig = {
  * Only an explicit answer from the server selects the simulator. An outage leaves payment
  * unavailable, so a customer can never pay a card-mode order with a simulated choice.
  */
-export function usePaymentConfig(allowSimulator = true): PaymentConfig {
+export function usePaymentConfig(
+  allowSimulator = true,
+  enabled = true,
+): PaymentConfig {
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
+  const [premiumCheckoutOrigin, setPremiumCheckoutOrigin] = useState<
+    string | null
+  >(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const request = new AbortController();
-    api<{ publishableKey?: unknown }>('payments/config', request.signal)
-      .then(({ publishableKey }) => {
+    api<{ publishableKey?: unknown; premiumCheckoutOrigin?: unknown }>(
+      'payments/config',
+      request.signal,
+    )
+      .then(({ publishableKey, premiumCheckoutOrigin }) => {
+        if (request.signal.aborted) return;
+        setPremiumCheckoutOrigin(
+          typeof premiumCheckoutOrigin === 'string'
+            ? premiumCheckoutOrigin
+            : null,
+        );
         if (allowSimulator && publishableKey === null) return setKey(null);
         if (
           typeof publishableKey !== 'string' ||
@@ -34,12 +51,14 @@ export function usePaymentConfig(allowSimulator = true): PaymentConfig {
         if (!request.signal.aborted) setFailed(true);
       });
     return () => request.abort();
-  }, [attempt, allowSimulator]);
+  }, [attempt, allowSimulator, enabled]);
   const retry = useCallback(() => {
     setFailed(false);
+    setPremiumCheckoutOrigin(null);
+    setKey(undefined);
     setAttempt((n) => n + 1);
   }, []);
-  return { key, failed, retry };
+  return { key, failed, retry, premiumCheckoutOrigin };
 }
 
 /** Loading and outage states shared by every page that takes a payment. */

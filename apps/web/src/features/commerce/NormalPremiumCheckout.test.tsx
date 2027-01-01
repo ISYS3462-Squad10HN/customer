@@ -1,0 +1,332 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://portal.example/"}
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { PortalRoot } from '../../app/PortalRoot';
+import { portalSession } from '../sign-in/session';
+import { mountCard, bankCheck, type Card } from './stripeCard';
+
+vi.mock('./stripeCard', () => ({ mountCard: vi.fn(), bankCheck: vi.fn() }));
+
+const origin = 'https://portal.example';
+const page = '/account/premium';
+const id = '019af234-5100-7000-8d00-000000000002';
+const other = '019af234-5100-7000-8d00-000000000003';
+const key = 'roomscanner:premium:customer-a';
+const standard = {
+  tier: 'STANDARD',
+  status: 'ACTIVE',
+  startedAt: null,
+  validUntil: null,
+};
+const active = {
+  tier: 'PREMIUM',
+  status: 'ACTIVE',
+  startedAt: '2026-12-14T02:30:00Z',
+  validUntil: '2027-12-14T02:30:00Z',
+};
+const payment = {
+  paymentId: id,
+  purpose: 'PREMIUM',
+  amountMinor: 10000,
+  amountUsd: 100,
+  currency: 'USD',
+  status: 'REQUIRES_ACTION',
+  cardAttemptPending: false,
+};
+const host = document.createElement('div');
+let root: ReturnType<typeof createRoot>;
+const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const card = {
+  token: vi.fn<Card['token']>(),
+  challenge: vi.fn<Card['challenge']>(),
+  destroy: vi.fn(),
+};
+let member: typeof standard | typeof active;
+let current: typeof payment;
+let answer: {
+  paymentId: string;
+  status: string;
+  amountUsd: number;
+  checkoutUrl: string;
+};
+let config: {
+  publishableKey: string | null;
+  premiumCheckoutOrigin: string | null;
+};
+let cardResult: string;
+let locks: boolean;
+const json = (data: unknown, status = 200) => Response.json(data, { status });
+const calls = (path: string) =>
+  request.mock.calls.filter(([url]) => url === '/api/' + path);
+const post = (path: string) =>
+  calls(path).filter(([, init]) => init?.method === 'POST');
+const noSimulator = () =>
+  expect(request.mock.calls.some(([url]) => url.includes('/demo/'))).toBe(
+    false,
+  );
+function button(label: string) {
+  const found = [...host.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === label,
+  );
+  if (!found) throw new Error(label + ' not found: ' + host.textContent);
+  return found;
+}
+const click = (label: string) =>
+  act(async () => {
+    button(label).click();
+  });
+async function mount(path = page) {
+  history.replaceState(null, '', path);
+  await act(async () => root.render(<PortalRoot />));
+}
+async function reload() {
+  const href = location.pathname + location.search;
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await mount(href);
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-14T03:00:00Z'));
+  vi.stubGlobal('navigator', {
+    onLine: true,
+    locks: {
+      request: async (
+        _name: string,
+        _options: unknown,
+        fn: (lock: object | null) => Promise<void>,
+      ) => fn(locks ? {} : null),
+    },
+  });
+  vi.stubGlobal('fetch', request);
+  document.body.append(host);
+  root = createRoot(host);
+  member = standard;
+  current = { ...payment };
+  config = { publishableKey: 'pk_test_room', premiumCheckoutOrigin: origin };
+  answer = {
+    paymentId: id,
+    status: 'REQUIRES_ACTION',
+    amountUsd: 100,
+    checkoutUrl: origin + page + '?paymentId=' + id,
+  };
+  cardResult = 'REQUIRES_ACTION';
+  locks = true;
+  portalSession.signIn({
+    accessToken: 'synthetic',
+    expiresInSeconds: 3600,
+    customerId: 'customer-a',
+    role: 'CUSTOMER',
+  });
+  card.token.mockReset().mockResolvedValue('ctoken_fixture');
+  card.challenge.mockReset().mockResolvedValue();
+  card.destroy.mockReset();
+  vi.mocked(mountCard).mockReset().mockResolvedValue(card);
+  vi.mocked(bankCheck).mockReset().mockResolvedValue();
+  request.mockReset().mockImplementation(async (url) => {
+    if (url === '/api/memberships/me') return json(member);
+    if (url === '/api/payments/config') return json(config);
+    if (url === '/api/memberships/premium/checkout') return json(answer, 201);
+    if (url === '/api/payments/' + id) return json(current);
+    if (url === '/api/payments/' + id + '/card') {
+      current = {
+        ...current,
+        status: cardResult,
+        cardAttemptPending: cardResult === 'REQUIRES_ACTION',
+      };
+      return json({ status: cardResult });
+    }
+    if (url === '/api/payments/' + id + '/next-action') return json({});
+    if (url === '/api/payments/' + id + '/verify')
+      return json({ status: current.status });
+    return json({ code: 'UNAVAILABLE' }, 503);
+  });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  portalSession.signOut();
+  localStorage.removeItem(key);
+  localStorage.removeItem(key + ':payment');
+  sessionStorage.clear();
+  history.replaceState(null, '', '/');
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+test('the normal HTTPS portal sends one sandbox card and waits for verified membership after reload', async () => {
+  expect(location.origin).toBe(origin);
+  await mount();
+  await click('Buy Premium');
+  expect(location.pathname + location.search).toBe(page + '?paymentId=' + id);
+  expect(localStorage.getItem(key + ':payment')).toBe(id);
+  expect(post('memberships/premium/checkout')).toHaveLength(1);
+  expect(host.textContent).toContain('Pay USD 100');
+  await click('Pay USD 100');
+  expect(post('payments/' + id + '/card')).toHaveLength(1);
+  expect(host.textContent).not.toContain('Premium is active');
+  expect(host.textContent).not.toContain('Pay USD 100');
+  await reload();
+  expect(post('memberships/premium/checkout')).toHaveLength(1);
+  expect(post('payments/' + id + '/card')).toHaveLength(1);
+  expect(host.textContent).not.toContain('Premium is active');
+  member = active;
+  await click('Check membership status');
+  expect(host.textContent).toContain('Premium is active');
+  expect(location.search).toBe('');
+  expect(localStorage.getItem(key)).toBeNull();
+  noSimulator();
+});
+
+test.each([
+  { publishableKey: 'pk_test_room', premiumCheckoutOrigin: null },
+  { publishableKey: null, premiumCheckoutOrigin: origin },
+  { publishableKey: 'pk_live_fake', premiumCheckoutOrigin: origin },
+  {
+    publishableKey: 'pk_test_room',
+    premiumCheckoutOrigin: 'https://other.example',
+  },
+])(
+  'normal checkout stays off with unusable payment configuration %o',
+  async (value) => {
+    config = value;
+    await mount();
+    expect(host.textContent).not.toContain('Buy Premium');
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    noSimulator();
+  },
+);
+
+test.each([
+  page + '?paymentId=' + id,
+  'https://other.example' + page + '?paymentId=' + id,
+  origin + page + '?paymentId=' + other,
+  origin + '/different?paymentId=' + id,
+])(
+  'an invalid or mismatched checkout link keeps the original attempt %s',
+  async (checkoutUrl) => {
+    answer.checkoutUrl = checkoutUrl;
+    await mount();
+    await click('Buy Premium');
+    expect(location.search).toBe('');
+    const saved = localStorage.getItem(key);
+    expect(saved).toBeTruthy();
+    expect(localStorage.getItem(key + ':payment')).toBeNull();
+    expect(host.textContent).toContain('Recover original checkout');
+    answer.checkoutUrl = origin + page + '?paymentId=' + id;
+    await click('Recover original checkout');
+    const requests = post('memberships/premium/checkout');
+    expect(requests).toHaveLength(2);
+    expect(
+      requests.map(([, init]) =>
+        new Headers(init.headers).get('Idempotency-Key'),
+      ),
+    ).toEqual([saved, saved]);
+    expect(location.search).toBe('?paymentId=' + id);
+    noSimulator();
+  },
+);
+
+test('a foreign return URL cannot open payment details or buy or simulate', async () => {
+  localStorage.setItem(key, 'own-attempt');
+  localStorage.setItem(key + ':payment', id);
+  await mount(page + '?paymentId=' + other);
+  expect(host.textContent).toContain(
+    'This Premium payment could not be verified',
+  );
+  expect(host.textContent).not.toContain('Pay USD 100');
+  expect(host.textContent).not.toContain('Buy Premium');
+  expect(calls('payments/' + other)).toHaveLength(0);
+  expect(post('memberships/premium/checkout')).toHaveLength(0);
+  noSimulator();
+});
+
+test('a denied Web Lock cannot submit a second checkout', async () => {
+  await mount();
+  locks = false;
+  await click('Buy Premium');
+  expect(post('memberships/premium/checkout')).toHaveLength(0);
+  noSimulator();
+});
+
+test('a terminal declined card leaves membership Standard and permits a new attempt only after reading it', async () => {
+  await mount();
+  await click('Buy Premium');
+  const previous = localStorage.getItem(key);
+  cardResult = 'FAILED';
+  await click('Pay USD 100');
+  expect(host.textContent).toContain('payment was declined');
+  expect(host.textContent).not.toContain('Premium is active');
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(post('payments/' + id + '/card')).toHaveLength(1);
+  expect(button('Buy Premium').disabled).toBe(false);
+  await click('Buy Premium');
+  const requests = post('memberships/premium/checkout');
+  expect(requests).toHaveLength(2);
+  expect(new Headers(requests[1]![1].headers).get('Idempotency-Key')).not.toBe(
+    previous,
+  );
+  noSimulator();
+});
+
+test('losing payment config keeps owner-bound pending verification but offers no new card', async () => {
+  await mount();
+  await click('Buy Premium');
+  await click('Pay USD 100');
+  const prior = localStorage.getItem(key);
+  config = { publishableKey: null, premiumCheckoutOrigin: null };
+  await reload();
+  expect(host.textContent).not.toContain('Pay USD 100');
+  expect(host.textContent).not.toContain('Buy Premium');
+  const before = post('payments/' + id + '/verify').length;
+  await click('Check membership status');
+  expect(post('payments/' + id + '/verify')).toHaveLength(before + 1);
+  expect(post('payments/' + id + '/card')).toHaveLength(1);
+  expect(post('memberships/premium/checkout')).toHaveLength(1);
+  expect(localStorage.getItem(key)).toBe(prior);
+  noSimulator();
+});
+
+test.each([
+  { purpose: 'BOOKING' },
+  { amountMinor: 9999 },
+  { currency: 'KRW' },
+  { paymentId: other },
+])(
+  'an inconsistent stored payment never shows the normal card %o',
+  async (wrong) => {
+    await mount();
+    current = { ...payment, ...wrong };
+    await click('Buy Premium');
+    expect(host.textContent).toContain(
+      'This Premium payment could not be verified',
+    );
+    expect(host.textContent).not.toContain('Pay USD 100');
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+    expect(post('payments/' + id + '/verify')).toHaveLength(0);
+    noSimulator();
+  },
+);
+
+test('a known payment can be revisited from membership without starting while config is off', async () => {
+  config = { publishableKey: null, premiumCheckoutOrigin: null };
+  localStorage.setItem(key, 'known-attempt');
+  localStorage.setItem(key + ':payment', id);
+  current = { ...payment, cardAttemptPending: true };
+  await mount();
+  const link = host.querySelector<HTMLAnchorElement>(
+    'a[href="' + page + '?paymentId=' + id + '"]',
+  );
+  expect(link?.textContent).toContain('Check original payment');
+  await act(async () => link!.click());
+  expect(location.search).toBe('?paymentId=' + id);
+  expect(host.textContent).not.toContain('Pay USD 100');
+  expect(post('memberships/premium/checkout')).toHaveLength(0);
+  noSimulator();
+});

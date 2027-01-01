@@ -489,6 +489,7 @@ class CommerceModeIsolationTest {
         "--commerce.stripe.secret-key=",
         "--commerce.stripe.publishable-key=pk_test_fixture",
         "--commerce.checkout.enabled=" + accepting,
+        "--commerce.premium.checkout-origin=https://portal.example",
         "--commerce.relay.enabled=false",
         "--spring.data.redis.repositories.enabled=false");
   }

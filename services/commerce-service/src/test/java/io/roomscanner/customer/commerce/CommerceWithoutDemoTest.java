@@ -68,6 +68,7 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
     properties.add("spring.datasource.url", CommerceWithoutDemoTest::databaseUrl);
     properties.add("spring.datasource.username", () -> "postgres");
     properties.add("commerce.webhook.secret", () -> SECRET);
+    properties.add("commerce.premium.checkout-origin", () -> "https://portal.example");
     properties.add("GATEWAY_COMMERCE_SECRET", () -> GATEWAY_KEY);
   }
 
@@ -112,7 +113,10 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
             as(OWNER, "/memberships/premium/checkout")
                 .POST(body(Map.of("returnPath", "/account/premium"))),
             201);
-    return checkout.get("paymentId").asString();
+    var id = checkout.get("paymentId").asString();
+    assertThat(checkout.get("checkoutUrl").asString())
+        .isEqualTo("https://portal.example/account/premium?paymentId=" + id);
+    return id;
   }
 
   private void deliver(String payment, String eventId, int status) throws Exception {

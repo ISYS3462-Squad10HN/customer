@@ -12,6 +12,7 @@ import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.CommerceOutbox;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
+import io.roomscanner.customer.commerce.application.PremiumCheckoutDestination;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -52,7 +53,13 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
     when(processor.acceptsCardTokens()).thenReturn(true);
     payments =
         new BookingPaymentService(jdbc, tx, processor, outbox, Clock.fixed(now, ZoneOffset.UTC));
-    controller = new CardPaymentController(processor, payments, jdbc, "pk_test_public");
+    controller =
+        new CardPaymentController(
+            processor,
+            payments,
+            jdbc,
+            "pk_test_public",
+            new PremiumCheckoutDestination("https://portal.example", false));
     jdbc.update(
         """
         insert into commerce_payment(id,customer_id,purpose,status,currency,amount_minor)
@@ -135,26 +142,65 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
 
   @Test
   void pageGetsThePublishableKeyOnlyWhenPaymentsGoToStripe() {
-    assertThat(controller.config()).containsEntry("publishableKey", "pk_test_public");
+    assertThat(controller.config())
+        .containsEntry("publishableKey", "pk_test_public")
+        .containsEntry("premiumCheckoutOrigin", "https://portal.example");
 
     when(processor.acceptsCardTokens()).thenReturn(false);
-    assertThat(controller.config()).containsEntry("publishableKey", null);
+    assertThat(controller.config())
+        .containsEntry("publishableKey", null)
+        .containsEntry("premiumCheckoutOrigin", null);
 
-    var unset = new CardPaymentController(processor, null, jdbc, " ");
+    var unset =
+        new CardPaymentController(
+            processor,
+            null,
+            jdbc,
+            " ",
+            new PremiumCheckoutDestination("https://portal.example", false));
     when(processor.acceptsCardTokens()).thenReturn(true);
     assertThat(unset.config()).containsEntry("publishableKey", null);
   }
 
   @Test
+  void configuredCardInputWithoutPremiumOriginCannotStartThePremiumCard() {
+    var closed =
+        new CardPaymentController(
+            processor, payments, jdbc, "pk_test_public", new PremiumCheckoutDestination("", false));
+    assertThat(closed.config())
+        .containsEntry("publishableKey", "pk_test_public")
+        .containsEntry("premiumCheckoutOrigin", null);
+    assertThatThrownBy(
+            () ->
+                closed.payPremium(
+                    customer, premium, Map.of("paymentMethodToken", "ctoken_fixture")))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.status()).isEqualTo(503));
+    verify(processor, never()).capture(any(), any(), any(), anyLong(), anyInt());
+  }
+
+  @Test
   void aLivePublishableKeyIsNeverServed() {
-    var live = new CardPaymentController(processor, null, jdbc, "pk_live_public");
+    var live =
+        new CardPaymentController(
+            processor,
+            null,
+            jdbc,
+            "pk_live_public",
+            new PremiumCheckoutDestination("https://portal.example", false));
     assertThat(live.config()).containsEntry("publishableKey", null);
   }
 
   @Test
   void absentMalformedOrLivePublishableKeyCannotClaimANewCardAttempt() {
     for (String key : new String[] {"", " ", "pk_test_", "pk_live_public", "pk_test_bad key"}) {
-      var closed = new CardPaymentController(processor, payments, jdbc, key);
+      var closed =
+          new CardPaymentController(
+              processor,
+              payments,
+              jdbc,
+              key,
+              new PremiumCheckoutDestination("https://portal.example", false));
       assertThat(closed.config()).containsEntry("publishableKey", null);
       assertThatThrownBy(
               () -> closed.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_ok")))
@@ -172,7 +218,13 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
   @Test
   void missingPublishableKeyStillAllowsOriginalAttemptRecoveryOnly() {
     jdbc.update("update commerce_payment set capture_started_at=now() where id=?", premium);
-    var closed = new CardPaymentController(processor, payments, jdbc, "");
+    var closed =
+        new CardPaymentController(
+            processor,
+            payments,
+            jdbc,
+            "",
+            new PremiumCheckoutDestination("https://portal.example", false));
     when(processor.lookup(premium, null))
         .thenReturn(Optional.of(result("SUCCESS", "pi_recovered")));
     assertThat(closed.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_retry")))

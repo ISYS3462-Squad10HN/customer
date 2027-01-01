@@ -46,7 +46,14 @@ class PremiumRacesTest extends CommerceDatabaseTest {
   @BeforeEach
   void fixture() {
     when(port.account()).thenReturn("platform");
-    premium = new PremiumMembershipService(jdbc, tx, new CommerceRepository(jdbc), outbox, clock);
+    premium =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            new CommerceRepository(jdbc),
+            outbox,
+            clock,
+            new PremiumCheckoutDestination("https://portal.example", false));
     payments = new BookingPaymentService(jdbc, tx, port, outbox, clock);
   }
 
@@ -82,6 +89,27 @@ class PremiumRacesTest extends CommerceDatabaseTest {
             + statuses
             + ")",
         Integer.class);
+  }
+
+  @Test
+  void noOriginRefusesBeforeCreatingAPremiumPayment() {
+    var unavailable =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            new CommerceRepository(jdbc),
+            outbox,
+            clock,
+            new PremiumCheckoutDestination("", false));
+    assertThatThrownBy(() -> unavailable.checkout(customer, "closed-key-0000000000", RETURN))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.status()).isEqualTo(503));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_payment where customer_id=?",
+                Integer.class,
+                customer))
+        .isZero();
   }
 
   @Test

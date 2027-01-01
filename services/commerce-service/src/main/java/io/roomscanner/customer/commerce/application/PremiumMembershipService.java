@@ -25,6 +25,7 @@ public class PremiumMembershipService {
   private final CommerceStore repository;
   private final CommerceOutbox outbox;
   private final Clock clock;
+  private final PremiumCheckoutDestination destination;
 
   @Value("${commerce.checkout.enabled:true}")
   private boolean checkoutEnabled = true;
@@ -34,12 +35,14 @@ public class PremiumMembershipService {
       TransactionTemplate tx,
       CommerceStore repository,
       CommerceOutbox outbox,
-      Clock clock) {
+      Clock clock,
+      PremiumCheckoutDestination destination) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.repository = repository;
     this.outbox = outbox;
     this.clock = clock;
+    this.destination = destination;
   }
 
   public Membership read(UUID customer) {
@@ -76,6 +79,7 @@ public class PremiumMembershipService {
   public Checkout checkout(UUID customer, String key, String returnPath) {
     if (returnPath == null || !returnPath.matches("/[a-zA-Z0-9][a-zA-Z0-9/_-]{0,255}"))
       throw new CommerceError(400, "VALIDATION_FAILED", "Use an internal return path.");
+    destination.requireAvailable();
     UUID payment =
         tx.execute(
             ignored -> {
@@ -108,7 +112,7 @@ public class PremiumMembershipService {
               repository.bindKey(customer, "PREMIUM", key, candidate);
               return candidate;
             });
-    return new Checkout(payment, "REQUIRES_ACTION", 100, "/account/premium?paymentId=" + payment);
+    return new Checkout(payment, "REQUIRES_ACTION", 100, destination.checkoutUrl(payment));
   }
 
   @Scheduled(fixedDelay = 60000)
