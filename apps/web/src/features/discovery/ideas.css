@@ -129,9 +129,9 @@
   opacity: 0;
   background: radial-gradient(
     ellipse at 90% 87%,
-    #167d71ed 0%,
-    #063831ad 40%,
-    transparent 78%
+    #08756eb5 0%,
+    #06383145 32%,
+    transparent 66%
   );
 }
 .room-ideas button::after {

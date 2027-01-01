@@ -209,15 +209,18 @@ test('Home shortcuts browse the city immediately and preserve entered stay detai
   );
 });
 
-test('choosing Seoul updates the scene and party controls respect the minimums', async () => {
+test('choosing Seoul updates room suggestions without replacing the Home hero', async () => {
   await act(() => root.render(<DiscoveryHome href="/" navigate={navigate} />));
   await act(() =>
     host.querySelector<HTMLInputElement>('[role=combobox]')!.focus(),
   );
   await click('[role=option]:nth-child(2)');
-  expect(host.querySelector('picture img')?.getAttribute('src')).toContain(
-    'seoul',
+  expect(host.querySelector('picture img')?.getAttribute('src')).toBe(
+    '/discovery/home/next-stay-1280.webp',
   );
+  expect(
+    host.querySelector('.room-ideas')?.previousElementSibling?.textContent,
+  ).toContain('Search in Seoul');
   await click('[aria-label="Decrease adults"]');
   expect(
     host.querySelector<HTMLButtonElement>('[aria-label="Decrease adults"]')
@@ -508,7 +511,7 @@ test('country and region choices drive room suggestions while a getaway switches
   expect(navigate.mock.calls.at(-1)?.[0]).toContain('roomTypes=DOUBLE_BED');
   await click('.idea-tabs button:nth-child(2)');
   await click('.idea-scene button');
-  expect(navigate.mock.calls.at(-1)?.[0]).toContain('JP-KYO');
+  expect(navigate.mock.calls.at(-1)?.[0]).toContain('KR-SEL');
   expect(navigate.mock.calls.at(-1)?.[0]).not.toContain('roomTypes');
 });
 

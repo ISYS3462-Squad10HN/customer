@@ -21,12 +21,12 @@ import {
   type DestinationShortcut,
 } from './DestinationPicker';
 import {
-  featuredCities,
   countryName,
   destinationLabel,
+  homeCities,
   marketFor,
-  sharedSearchRegions,
 } from './destinations';
+import { destinationPhoto } from './destinationPhotos';
 
 import { DateRange, localToday } from './DateRange';
 const pastStay = 'Choose a check-in date of today or later.';
@@ -223,7 +223,6 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
   const [selected, setSelected] = useState(
     parsed.kind === 'valid' ? parsed.criteria.cityCode : '',
   );
-  const scene = selected.startsWith('KR-') ? 'seoul' : 'fuji';
   return (
     <section className="discovery-home rs-stay">
       <div className="discovery-hero">
@@ -240,8 +239,8 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
             </em>
           </h1>
           <p>
-            {sharedSearchRegions
-              ? `Search Japan and South Korea, plus partner listings in ${sharedSearchRegions}. Choose your dates now or later.`
+            {homeCities.length === 6
+              ? 'Six countries to explore. Pick a city and choose your dates later.'
               : 'Browse stays now and choose your dates later.'}
           </p>
           <StayForm
@@ -275,73 +274,85 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
                 return;
               }
               photo.style.viewTransitionName = 'rs-city';
-              document.startViewTransition(() => {
+              const transition = document.startViewTransition(() => {
                 photo.style.viewTransitionName = '';
                 showResults();
               });
+              // A new navigation may skip the animation while the route still updates.
+              void transition.ready.catch(() => undefined);
             }}
           />
         </div>
-        <picture key={scene} className="discovery-hero__photo">
+        <picture className="discovery-hero__photo">
           <source
             media="(max-width: 40rem)"
-            srcSet={'/discovery/home/' + scene + '-mobile.webp'}
+            srcSet="/discovery/home/next-stay-mobile.webp"
           />
           <img
-            src={'/discovery/home/' + scene + '-1280.webp'}
-            srcSet={
-              '/discovery/home/' +
-              scene +
-              '-1280.webp 1280w, /discovery/home/' +
-              scene +
-              '-1920.webp 1920w'
-            }
+            src="/discovery/home/next-stay-1280.webp"
+            srcSet="/discovery/home/next-stay-1280.webp 1280w, /discovery/home/next-stay-1760.webp 1760w"
             sizes="100vw"
-            width="1920"
-            height="740"
+            width="1760"
+            height="880"
             alt=""
             fetchPriority="high"
           />
         </picture>
       </div>
-      <h2>Explore by city</h2>
-      <div className="discovery-cities">
-        {featuredCities.map((market) => {
-          const { city, cityCode, country } = market;
-          const photo = '/discovery/destinations/' + city.toLowerCase();
-          return (
-            <button
-              type="button"
-              key={cityCode}
-              aria-label={
-                'Browse stays in ' + city + ' ' + countryName(country)
-              }
-              onClick={(event) => {
-                shortcutPhoto.current =
-                  event.currentTarget.querySelector('img');
-                citySelect.current?.browse(market);
-                shortcutPhoto.current = null;
-              }}
-            >
-              <img
-                src={photo + '-640.webp'}
-                srcSet={photo + '-360.webp 360w, ' + photo + '-640.webp 640w'}
-                sizes="(max-width: 40rem) 92vw, (max-width:62rem) 45vw, 347px"
-                loading="lazy"
-                width="640"
-                height={
-                  cityCode === 'JP-TYO' || cityCode === 'KR-SEL' ? 480 : 424
+      <section
+        className="home-destinations"
+        aria-labelledby="home-destinations-heading"
+      >
+        <header className="home-destinations__header">
+          <h2 id="home-destinations-heading">Explore destinations</h2>
+          <p>Start with a city below, or search for another destination.</p>
+        </header>
+        <div className="discovery-cities">
+          {homeCities.map((market) => {
+            const { city, cityCode, country } = market;
+            const image = destinationPhoto(cityCode);
+            return (
+              <button
+                type="button"
+                key={cityCode}
+                aria-label={
+                  'Browse stays in ' + city + ' ' + countryName(country)
                 }
-                alt=""
-              />
-              <span>
-                {city} <small>{countryName(country)}</small>
-              </span>
-              <span className="city-arrow" aria-hidden="true" />
-            </button>
-          );
-        })}
-      </div>
+                onClick={(event) => {
+                  shortcutPhoto.current =
+                    event.currentTarget.querySelector('img');
+                  citySelect.current?.browse(market);
+                  shortcutPhoto.current = null;
+                }}
+              >
+                {image && (
+                  <img
+                    src={image + '-640.webp'}
+                    srcSet={
+                      image + '-360.webp 360w, ' + image + '-640.webp 640w'
+                    }
+                    sizes="(max-width: 22rem) 92vw, (max-width: 62rem) 45vw, 347px"
+                    loading="lazy"
+                    width="640"
+                    height="416"
+                    alt=""
+                  />
+                )}
+                <span>
+                  {city} <small>{countryName(country)}</small>
+                </span>
+                <span className="city-arrow" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+        <a
+          className="discovery-photo-credits"
+          href="/discovery/photo-credits.html"
+        >
+          Photo credits
+        </a>
+      </section>
       <StayIdeas
         selected={selected}
         choose={(market, type) => {
@@ -364,9 +375,7 @@ function SearchResults({
   const heading = useRef<HTMLHeadingElement>(null);
   const citySelect = useRef<DestinationShortcut>(null);
   const query = searchParams(criteria).toString();
-  const scene = featuredCities.find(
-    (city) => city.cityCode === criteria.cityCode,
-  );
+  const scene = destinationPhoto(criteria.cityCode);
 
   function apply(destination: string) {
     navigate(destination);
@@ -378,11 +387,7 @@ function SearchResults({
         {scene && (
           <img
             className="search-scene"
-            src={
-              '/discovery/destinations/' +
-              scene.city.toLowerCase() +
-              '-640.webp'
-            }
+            src={scene + '-640.webp'}
             width="640"
             height="424"
             alt=""

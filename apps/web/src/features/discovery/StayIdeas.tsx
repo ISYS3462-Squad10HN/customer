@@ -1,43 +1,46 @@
 import { useState } from 'react';
-import { marketFor, type Destination } from './destinations';
+import { homeCities, marketFor, type Destination } from './destinations';
+import { destinationPhoto } from './destinationPhotos';
 import { roomTypes } from './searchCriteria';
 import { filterLabels } from './filterCriteria';
 import './ideas.css';
 
-const escapes = [
-  {
-    label: 'By the sea',
-    code: 'KR-CJU',
-    photo: 'destinations/jeju-640',
-    title: 'Island days in Jeju',
-    description:
-      'Follow the coastline from black-rock beaches to quiet fishing villages.',
-  },
-  {
-    label: 'Mountain walks',
-    code: 'JP-KYO',
-    photo: 'destinations/kyoto-640',
-    title: 'Kyoto beyond the temples',
-    description:
-      'Start in the old streets and spend an afternoon on the trails of Higashiyama.',
-  },
-  {
-    label: 'City nights',
-    code: 'JP-TYO',
-    photo: 'destinations/tokyo-640',
+const cityIdeas: Readonly<
+  Partial<Record<string, { title: string; description: string }>>
+> = {
+  'JP-TYO': {
     title: 'Tokyo after sunset',
     description:
-      'Take the evening train to Shinjuku for neon streets and late-night ramen.',
+      'Watch the lights come on around Tokyo Tower as the city slips into evening.',
   },
-  {
-    label: 'Riverside',
-    code: 'KR-SEL',
-    photo: 'home/seoul-1280',
-    title: 'A slower side of Seoul',
+  'KR-SEL': {
+    title: 'An evening at Gyeongbokgung',
+    description: 'See Gyeonghoeru Pavilion reflected in the palace pond.',
+  },
+  'VN-HAN': {
+    title: 'Lakeside in Hanoi',
     description:
-      'Spend the day between neighbourhood cafés and a sunset walk along the Han River.',
+      'Take a walk around Hoan Kiem Lake and look for the red Huc Bridge.',
   },
-].filter((idea) => marketFor(idea.code));
+  'TH-BKK': {
+    title: 'Bangkok by the river',
+    description: 'Look across the Chao Phraya to see Wat Arun from the water.',
+  },
+  'FR-PAR': {
+    title: 'Spring in Paris',
+    description: 'See spring blossoms beneath the Eiffel Tower.',
+  },
+  'DE-BER': {
+    title: 'Berlin on the Spree',
+    description:
+      'Follow the river past Berlin Cathedral and through the city centre.',
+  },
+};
+const escapes = homeCities.flatMap((market) => {
+  const copy = cityIdeas[market.cityCode];
+  const photo = destinationPhoto(market.cityCode);
+  return copy && photo ? [{ market, photo, ...copy }] : [];
+});
 type Type = (typeof roomTypes)[number];
 function RoomSketch({ type }: { type: Type }) {
   const twin = type === 'SINGLE_TWIN_BED';
@@ -90,7 +93,7 @@ export function StayIdeas({
   choose: (market: Destination, type?: Type) => void;
 }) {
   const [idea, setIdea] = useState(escapes[0]!);
-  const market = marketFor(selected) ?? marketFor('JP-TYO')!;
+  const market = marketFor(selected) ?? idea.market;
   return (
     <div className="stay-ideas">
       <section aria-label="Trip inspiration">
@@ -99,32 +102,27 @@ export function StayIdeas({
           <div className="idea-tabs">
             {escapes.map((item) => (
               <button
-                key={item.code}
+                key={item.market.cityCode}
                 type="button"
                 aria-pressed={idea === item}
                 onClick={() => setIdea(item)}
               >
-                {item.label}
+                {item.market.city}
               </button>
             ))}
           </div>
         </div>
-        <div className="idea-scene" key={idea.code}>
-          <img
-            alt=""
-            loading="lazy"
-            src={'/discovery/' + idea.photo + '.webp'}
-          />
+        <div className="idea-scene" key={idea.market.cityCode}>
+          <img alt="" loading="lazy" src={idea.photo + '-640.webp'} />
           <div aria-live="polite">
             <h3>{idea.title}</h3>
             <p>{idea.description}</p>
             <button
               type="button"
               className="rs-button"
-              onClick={() => choose(marketFor(idea.code)!)}
+              onClick={() => choose(idea.market)}
             >
-              Explore {marketFor(idea.code)!.city}{' '}
-              <span aria-hidden="true">↗</span>
+              Explore {idea.market.city} <span aria-hidden="true">↗</span>
             </button>
           </div>
         </div>
