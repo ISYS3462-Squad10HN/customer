@@ -91,7 +91,8 @@ public final class PmsSourceRatingAdapter {
   }
 
   private ObjectNode summaries(String correlation, List<String> providers) {
-    var summaries = localRatings.statistics(providers);
+    var canonical = providers.stream().map(id -> UUID.fromString(id).toString()).toList();
+    var summaries = localRatings.statistics(canonical);
     if (summaries.size() != providers.size()) throw new IllegalStateException();
     String asOf = clock.instant().toString();
     var reply = responseEnvelope(correlation, asOf, "OK");
@@ -99,7 +100,7 @@ public final class PmsSourceRatingAdapter {
     for (int i = 0; i < providers.size(); i++) {
       var summary = summaries.get(i);
       var overall = summary.overall();
-      if (!providers.get(i).equals(summary.providerId())
+      if (!canonical.get(i).equals(summary.providerId())
           || overall.count() < 0
           || (overall.count() == 0) != (overall.average() == null)) {
         throw new IllegalStateException();

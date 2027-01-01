@@ -72,22 +72,22 @@ class PmsSourceRatingAdapterTest {
   }
 
   @Test
-  void preservesAcceptedWireIdsAndUsesExactTrustedProviderKey() {
+  void preservesAcceptedWireIdsWhileReadingTheCanonicalTrustedProvider() {
     var shard = new LocalShard();
     String provider = A.toUpperCase(java.util.Locale.ROOT);
     String correlation = CORRELATION.toUpperCase(java.util.Locale.ROOT);
-    when(shard.session.ratingRows(provider)).thenReturn(List.of(row(provider, 4)));
+    when(shard.session.ratingRows(A)).thenReturn(List.of(row(A, 4)));
     var original = request(List.of(provider), 1);
     var envelope = JSON.readTree(original.value()).asObject().put("correlationId", correlation);
     var response =
-        adapter(Map.of(provider, List.of(shard.store)))
+        adapter(Map.of(A, List.of(shard.store)))
             .reply(record(original.topic(), correlation, JSON.writeValueAsBytes(envelope)))
             .orElseThrow();
     assertEquals(correlation, response.key());
     var body = JSON.readTree(response.value());
     assertEquals(correlation, body.path("correlationId").asString());
     assertEquals(provider, body.path("payload").path("items").get(0).path("providerId").asString());
-    verify(shard.session).ratingRows(provider);
+    verify(shard.session).ratingRows(A);
   }
 
   @Test

@@ -11,6 +11,11 @@ class PostgresReviewPersistenceTest {
   }
 
   @Test
+  void pmsSourceReadsActualEditTimeAndSkipsArchivedRows() throws Exception {
+    PostgresReviewPersistenceChecks.pmsSourceReadsActualEditTimeAndSkipsArchivedRows();
+  }
+
+  @Test
   void ownedUxPatchesAndArchiveReachTheRatingWire() throws Exception {
     PostgresReviewPersistenceChecks.ownedUxPatchesAndArchiveReachTheRatingWire();
   }

@@ -393,7 +393,7 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
       String columns =
           """
           SELECT r.provider_id, r.created_at, r.review_id, r.overall, r.service,
-                 r.friendliness, r.room, r.comment,
+                 r.friendliness, r.room, r.comment, r.updated_at,
                  ARRAY(SELECT f.option_code FROM review_feedback f
                      WHERE f.review_id = r.review_id ORDER BY f.option_code) AS feedback_codes
           FROM review r WHERE r.provider_id = ?
@@ -406,7 +406,8 @@ public final class JdbcReviewShardRepository implements ReviewShardRepository {
                   new Cursor(instant(result, "created_at"), uuid(result, "review_id")),
                   scores(result),
                   feedback(result),
-                  result.getString("comment"));
+                  result.getString("comment"),
+                  instant(result, "updated_at"));
       return cursor == null
           ? query(columns + sort, row, providerId, limit)
           : query(
