@@ -4,6 +4,7 @@ import argparse
 import base64
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -39,6 +40,9 @@ MACHINE = Path("/etc/machine-id")
 COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
                  "compose.testing-ingress.yml")
 ENGAGEMENT_COMPOSE = "compose.engagement.yml"
+GOOGLE_COMPOSE = "compose.google-oauth.yml"
+GOOGLE_NETWORK = "google-oauth"
+GOOGLE_HOST = "oauth2.googleapis.com"
 ENGAGEMENT_ROOT = Path("/etc/roomscanner-testing/engagement")
 ENGAGEMENT_ENVS = (".env.testing-engagement-gateway", ".env.testing-engagement-event",
                    ".env.testing-engagement-notification", ".env.testing-engagement-redis")
@@ -107,6 +111,8 @@ def check_target():
     root_chain(source)
     for name in (*COMPOSE_FILES, ".env"):
         secure(source / name, 0)
+    if os.path.lexists(source / GOOGLE_COMPOSE):
+        secure(source / GOOGLE_COMPOSE, 0)
     if os.path.lexists(source / ENGAGEMENT_COMPOSE):
         secure(source / ENGAGEMENT_COMPOSE, 0)
         root_chain(ENGAGEMENT_ROOT)
@@ -397,6 +403,58 @@ def guard_compose(config, directory):
              volume.get("name") == f"{PROJECT}_{key}", f"untrusted volume: {key}")
 
 
+def guard_google_oauth(config, enabled):
+    """The optional installed overlay is the only approved Google path on Testing."""
+    services = config["services"]
+    identity = services.get("identity-service", {})
+    network = config.get("networks", {}).get(GOOGLE_NETWORK)
+    members = {name for name, service in services.items()
+               if GOOGLE_NETWORK in (service.get("networks") or {})}
+    mappings = []
+    for name, service in services.items():
+        for entry in service.get("extra_hosts", []) or []:
+            host, sep, address = entry.partition("=")
+            if host.rstrip(".").lower() == GOOGLE_HOST:
+                mappings.append((name, host, sep, address))
+    if not enabled:
+        need(network is None and not members and not mappings, "unexpected Google OAuth path")
+        environment = identity.get("environment", {}) or {}
+        need(all(str(environment.get(key, "false")).lower() == "false"
+                 for key in ("roomscanner.identity.sso.enabled", "ROOMSCANNER_IDENTITY_SSO_ENABLED")),
+             "Google SSO requires the approved Testing overlay")
+        return
+
+    need(network is not None and members == {"identity-service"}, "unexpected Google OAuth network peers")
+    need(network.get("internal") is True and not network.get("external")
+         and not network.get("enable_ipv6") and network.get("enable_ipv4", True)
+         and not network.get("attachable"), "Google OAuth network must be private and internal")
+    ipam = network.get("ipam") or {}
+    configs = ipam.get("config") or []
+    attachment = identity["networks"][GOOGLE_NETWORK]
+    try:
+        need(set(ipam) <= {"driver", "config"} and ipam.get("driver", "default") == "default"
+             and len(configs) == 1 and set(configs[0]) == {"subnet", "gateway"}
+             and set(attachment) == {"ipv4_address"}, "unexpected Google OAuth bridge configuration")
+        subnet = ipaddress.IPv4Network(configs[0]["subnet"], strict=True)
+        gateway = ipaddress.IPv4Address(configs[0]["gateway"])
+        workload = ipaddress.IPv4Address(attachment["ipv4_address"])
+        rfc1918 = tuple(ipaddress.IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+        need(subnet.prefixlen == 29 and any(subnet.subnet_of(private) for private in rfc1918)
+             and gateway != workload and gateway in subnet.hosts() and workload in subnet.hosts(),
+             "unexpected Google OAuth bridge addresses")
+        for key, other in config.get("networks", {}).items():
+            if key != GOOGLE_NETWORK:
+                for item in (other.get("ipam") or {}).get("config", []):
+                    if item.get("subnet"):
+                        address_range = ipaddress.ip_network(item["subnet"])
+                        need(address_range.version != 4 or not subnet.overlaps(address_range),
+                             "Google OAuth bridge overlaps another configured network")
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("invalid Google OAuth bridge configuration") from None
+    need(mappings == [("identity-service", GOOGLE_HOST, "=", str(gateway))],
+         "unexpected Google OAuth host mapping")
+
+
 def gateway_networks_ok(names):
     """The commerce routes also check signed-out sessions in redis-identity."""
     return names - {"cache-identity"} == {"app", "edge"}
@@ -423,12 +481,15 @@ class Stack:
     def __init__(self, directory, state_dir, engagement=None):
         self.directory = directory
         self.engagement = os.path.lexists(directory / ENGAGEMENT_COMPOSE) if engagement is None else engagement
+        self.google_oauth = os.path.lexists(directory / GOOGLE_COMPOSE)
         self.cmd = (*DOCKER, "compose", "--project-name", PROJECT, "--project-directory",
                     str(directory), "--env-file", str(directory / ".env"))
         for file in COMPOSE_FILES:
             self.cmd += ("-f", str(directory / file))
         if self.engagement:
             self.cmd += ("-f", str(directory / ENGAGEMENT_COMPOSE))
+        if self.google_oauth:
+            self.cmd += ("-f", str(directory / GOOGLE_COMPOSE))
 
         self.overlay = state_dir / "images.json"
 
@@ -444,6 +505,7 @@ class Stack:
                      and p != "service-registry")},
              "unexpected Compose configuration")
         guard_compose(config, self.directory)
+        guard_google_oauth(config, self.google_oauth)
         guard_ingress(config, self.directory)
         return config
 

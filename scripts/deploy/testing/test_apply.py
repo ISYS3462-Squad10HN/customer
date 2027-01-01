@@ -1154,6 +1154,77 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(self.kept(), {A, B, C})
 
 
+class GoogleOAuthBoundaryTest(unittest.TestCase):
+    def config(self):
+        return {
+            "services": {
+                "identity-service": {
+                    "networks": {"app": {}, "google-oauth": {"ipv4_address": "10.42.0.2"}},
+                    "extra_hosts": ["oauth2.googleapis.com=10.42.0.1"],
+                    "environment": {"roomscanner.identity.sso.enabled": "false"},
+                },
+                "commerce-service": {"networks": {"app": {}},
+                                     "extra_hosts": ["api.stripe.com=127.0.0.1"]},
+            },
+            "networks": {
+                "app": {"name": deploy.PROJECT + "_app", "internal": True},
+                "google-oauth": {"name": deploy.PROJECT + "_google-oauth", "internal": True,
+                                 "ipam": {"config": [{"subnet": "10.42.0.0/29", "gateway": "10.42.0.1"}]}},
+            },
+        }
+
+    def test_default_stack_has_no_google_path_or_sso(self):
+        config = self.config()
+        google = config["services"]["identity-service"]
+        del google["networks"]["google-oauth"], google["extra_hosts"], config["networks"]["google-oauth"]
+        deploy.guard_google_oauth(config, False)
+        google["environment"]["roomscanner.identity.sso.enabled"] = "true"
+        with self.assertRaisesRegex(RuntimeError, "requires the approved Testing overlay"):
+            deploy.guard_google_oauth(config, False)
+        with self.assertRaisesRegex(RuntimeError, "unexpected Google OAuth path"):
+            deploy.guard_google_oauth(self.config(), False)
+
+    def test_installed_overlay_keeps_identity_only_private_mapping(self):
+        config = self.config()
+        deploy.guard_google_oauth(config, True)
+        config["services"]["identity-service"]["environment"]["roomscanner.identity.sso.enabled"] = "true"
+        deploy.guard_google_oauth(config, True)
+
+    def test_rejects_incomplete_or_nonisolated_rendered_overlay(self):
+        for change in (
+            lambda c: c["networks"].pop("google-oauth"),
+            lambda c: c["services"]["commerce-service"]["networks"].update({"google-oauth": {}}),
+            lambda c: c["networks"]["google-oauth"].update({"internal": False}),
+            lambda c: c["networks"]["google-oauth"].update({"external": True}),
+            lambda c: c["networks"]["google-oauth"].update({"enable_ipv6": True}),
+            lambda c: c["networks"]["google-oauth"].update({"attachable": True}),
+            lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"subnet": "8.8.8.0/29"}),
+            lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"subnet": "10.42.0.0/28"}),
+            lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"gateway": "10.42.0.2"}),
+            lambda c: c["networks"]["app"].update({"ipam": {"config": [{"subnet": "10.42.0.0/24"}]}}),
+            lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].update({"ipv4_address": "10.42.0.7"}),
+            lambda c: c["services"]["identity-service"].update({"extra_hosts": []}),
+            lambda c: c["services"]["identity-service"]["extra_hosts"].append("oauth2.googleapis.com=10.42.0.1"),
+            lambda c: c["services"]["identity-service"].update({"extra_hosts": ["oauth2.googleapis.com=10.42.0.3"]}),
+            lambda c: c["services"]["commerce-service"]["extra_hosts"].append("oauth2.googleapis.com=10.42.0.1"),
+        ):
+            config = self.config()
+            change(config)
+            with self.subTest(config=config), self.assertRaisesRegex(RuntimeError, "Google OAuth"):
+                deploy.guard_google_oauth(config, True)
+
+    def test_optional_overlay_is_not_loaded_by_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            self.assertNotIn(str(root / deploy.GOOGLE_COMPOSE), deploy.Stack(root, root).cmd)
+            (root / deploy.GOOGLE_COMPOSE).touch()
+            self.assertIn(str(root / deploy.GOOGLE_COMPOSE), deploy.Stack(root, root).cmd)
+            (root / deploy.ENGAGEMENT_COMPOSE).touch()
+            cmd = deploy.Stack(root, root).cmd
+            self.assertIn(str(root / deploy.ENGAGEMENT_COMPOSE), cmd)
+            self.assertIn(str(root / deploy.GOOGLE_COMPOSE), cmd)
+
+
 class EngagementBoundaryTest(unittest.TestCase):
     def test_private_mounts_and_network_are_scoped(self):
         with tempfile.TemporaryDirectory() as temp:
