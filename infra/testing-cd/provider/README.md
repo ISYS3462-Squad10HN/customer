@@ -171,7 +171,9 @@ sources, recovery/rollback and the operator's acceptance under
 
 ## PMS search modes
 
-The [PMS search contract](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/01-search-operations.md) defines `ALL` and `ANY`. The Testing stand-in accepts both on `pms.search.providers.request` and answers on the corresponding response topic. `ALL` applies every filter to the same room and orders providers by name. `ANY` scores matching terms and filter values, including the documented bed, Wi-Fi and hostel synonyms, then orders by score, the fixture's equal ratings and name.
+The Testing stand-in accepts `ALL` and `ANY` on `pms.search.providers.request` and answers on the corresponding response topic. It compares the [adopted PMS contract pin](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) with the [proposed PMS search revision](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/01-search-operations.md). The comparison does not establish a shared schema or partner agreement.
+
+`ALL` applies every filter to the same room and orders providers by name. `ANY` scores matching terms and filter values, including the proposed bed, Wi-Fi and hostel synonyms, then orders by score, the fixture's equal ratings and name. Room summaries include matching listings. A provider-name or category match includes all its listings.
 
 An `ANY` cursor refers to the initial ordered snapshot for ten minutes and is bound to its city, filters and page size. A missing, expired or mismatched snapshot returns `INVALID_CURSOR`. The stand-in limits concurrent snapshots and returns a retryable `SEARCH_UNAVAILABLE` when full. Snapshots are in memory and disappear on restart. The current Customer Portal sends `ALL` to PMS. This fixture also accepts the contract's `ANY` requests for Testing probes.
 

@@ -350,18 +350,25 @@ final class FixturePms implements FixtureResponder {
   }
 
   private static List<Ranked> rankedHotels(City city, Criteria criteria) {
-    var terms = terms(isTestPhrase(criteria.q()) ? "" : text(criteria.q()));
+    boolean testPhrase = isTestPhrase(criteria.q());
+    var query = testPhrase ? "" : text(criteria.q());
+    var terms = terms(query);
     var key = SearchKey.of(city, criteria);
     var matches = new ArrayList<Ranked>();
     for (var hotel : FixturePmsHotel.in(city).toList()) {
       int score = 0;
-      var words = new HashSet<String>();
-      indexWords(words, hotel.name());
-      indexWords(words, hotel.category().name());
+      var providerWords = new HashSet<String>();
+      indexWords(providerWords, hotel.name());
+      indexWords(providerWords, hotel.category().name());
+      var words = new HashSet<>(providerWords);
+      var roomWords = new LinkedHashMap<Room, Set<String>>();
       for (var room : hotel.rooms()) {
-        indexWords(words, room.name());
-        indexWords(words, room.type().name());
-        room.amenities().forEach(amenity -> indexWords(words, amenity.name()));
+        var indexed = new HashSet<String>();
+        indexWords(indexed, room.name());
+        indexWords(indexed, room.type().name());
+        room.amenities().forEach(amenity -> indexWords(indexed, amenity.name()));
+        roomWords.put(room, indexed);
+        words.addAll(indexed);
       }
       for (var term : terms) if (words.contains(term)) score++;
       if (key.categories().contains(hotel.category())) score++;
@@ -370,11 +377,24 @@ final class FixturePms implements FixtureResponder {
       for (var amenity : key.amenities())
         if (hotel.rooms().stream().anyMatch(room -> room.amenities().contains(amenity))) score++;
       boolean unfiltered =
-          terms.isEmpty()
+          query.isEmpty()
               && key.categories().isEmpty()
               && key.types().isEmpty()
               && key.amenities().isEmpty();
-      if (score > 0 || unfiltered) matches.add(new Ranked(hotel, hotel.rooms(), score));
+      boolean providerMatches =
+          key.categories().contains(hotel.category())
+              || terms.stream().anyMatch(providerWords::contains);
+      var matchingRooms =
+          hotel.rooms().stream()
+              .filter(
+                  room ->
+                      unfiltered
+                          || providerMatches
+                          || key.types().contains(room.type())
+                          || room.amenities().stream().anyMatch(key.amenities()::contains)
+                          || terms.stream().anyMatch(roomWords.get(room)::contains))
+              .toList();
+      if (!matchingRooms.isEmpty()) matches.add(new Ranked(hotel, matchingRooms, score));
     }
     // The synthetic catalogue has the same rating for every hotel.
     matches.sort(

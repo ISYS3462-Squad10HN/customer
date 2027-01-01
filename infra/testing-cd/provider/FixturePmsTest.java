@@ -143,6 +143,39 @@ class FixturePmsTest {
   }
 
   @Test
+  void anyProjectsOnlyMatchingListingsUnlessTheProviderMatches() {
+    var filtered = search("\"matchMode\":\"ANY\",\"roomTypes\":[\"DOUBLE_BED\"],\"limit\":50");
+    var hotel =
+        filtered
+            .at("/payload/items")
+            .valueStream()
+            .filter(item -> item.path("name").asString().equals("Hanoi Old Quarter Hotel"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(hotel.path("roomTypes").valueStream().map(JsonNode::asString).toList())
+        .containsExactly("DOUBLE_BED");
+    assertThat(hotel.path("amenities").valueStream().map(JsonNode::asString).toList())
+        .containsExactlyInAnyOrder("FREE_WIFI", "AIR_CONDITIONING", "PRIVATE_BATHROOM");
+    assertThat(hotel.path("availableQuantity").asInt()).isEqualTo(4);
+    assertThat(hotel.at("/lowestPricePerNight/value").asString()).isEqualTo("48.00");
+    assertThat(hotel.at("/lowestPricePerNight/currency").asString()).isEqualTo("USD");
+
+    var byName = search("\"matchMode\":\"ANY\",\"q\":\"Old Quarter\"");
+    var all = byName.at("/payload/items/0");
+    assertThat(all.path("availableQuantity").asInt()).isEqualTo(10);
+    assertThat(all.at("/lowestPricePerNight/value").asString()).isEqualTo("36.00");
+    assertThat(all.path("roomTypes").valueStream().map(JsonNode::asString).toList())
+        .containsExactlyInAnyOrder("DOUBLE_BED", "SINGLE_TWIN_BED");
+  }
+
+  @Test
+  void punctuationOnlyQueryDoesNotBecomeAnUnfilteredSearch() {
+    assertThat(names(search("\"matchMode\":\"ANY\",\"q\":\"!!!\""))).isEmpty();
+    assertThat(names(search("\"matchMode\":\"ANY\",\"q\":\"!!!\",\"roomTypes\":[\"DOUBLE_BED\"]")))
+        .isNotEmpty();
+  }
+
+  @Test
   void anyCursorExpiresAfterTenMinutes() {
     var now =
         new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2027-01-01T00:00:00Z"));
