@@ -157,8 +157,6 @@ Search Hanoi, then type a phrase as the hotel name or open a hotel:
 | Hotel withdrawn after the search | None | Hanoi Withdrawn Inn | Not found |
 | Room withdrawn after the list | None | Hanoi Changing Inn, Twin Room | Not found |
 
-The stand-in ignores `ANY` searches, because the Customer Portal does not send them.
-
 At startup the Testing picker needs a representative search, read-only room
 list and room detail in Japan, South Korea, Vietnam, Thailand, France and
 Germany. The provider and room IDs must agree across those reads. If any
