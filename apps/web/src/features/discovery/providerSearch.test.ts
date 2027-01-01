@@ -45,6 +45,61 @@ test('uses the pinned HTTP path and keeps repeated filters and the cancellation 
 });
 
 test.each([
+  ['JP-TYO', 'Tokyo', null],
+  ['KR-SEL', 'Seoul', null],
+  ['VN-HAN', 'Hanoi', 'SQUAD-9'],
+  ['FR-PAR', 'Paris', 'SQUAD-4'],
+])('requires an exact USD cent price for %s', async (cityCode, city, owner) => {
+  const { totalAvailableRooms, ...base } = match;
+  const provider = {
+    ...base,
+    city,
+    country: cityCode.slice(0, 2),
+    cityCode,
+    ...(owner
+      ? {
+          stockBasis: 'CATALOGUE',
+          listedRoomCount: totalAvailableRooms,
+          sourceSquadId: owner,
+        }
+      : { stockBasis: 'STAY_AVAILABILITY', totalAvailableRooms }),
+  };
+  const price = (startingPricePerNight: number) => ({
+    ...provider,
+    startingPricePerNight,
+  });
+  const page = (startingPricePerNight: number) =>
+    Response.json({
+      items: [price(startingPricePerNight)],
+      nextCursor: null,
+      hasMore: false,
+    });
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(page(58.25))
+      .mockResolvedValueOnce(page(0))
+      .mockResolvedValueOnce(page(58.251)),
+  );
+  const signal = new AbortController().signal;
+  expect(await fetchProviderSearch('', signal)).toEqual({
+    kind: 'results',
+    providers: [price(58.25)],
+    nextCursor: null,
+  });
+  expect(await fetchProviderSearch('', signal)).toEqual({
+    kind: 'results',
+    providers: [price(0)],
+    nextCursor: null,
+  });
+  // Do not silently round a source value that violates the UsdAmount contract.
+  expect(await fetchProviderSearch('', signal)).toEqual({
+    kind: 'unavailable',
+  });
+});
+
+test.each([
   [
     200,
     {

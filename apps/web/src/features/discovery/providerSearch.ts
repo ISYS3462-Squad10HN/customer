@@ -93,7 +93,8 @@ function isProvider(
     categories.some((category) => category === item.category) &&
     typeof item.startingPricePerNight === 'number' &&
     Number.isFinite(item.startingPricePerNight) &&
-    item.startingPricePerNight >= 0
+    item.startingPricePerNight >= 0 &&
+    Number(item.startingPricePerNight.toFixed(2)) === item.startingPricePerNight
   );
 }
 

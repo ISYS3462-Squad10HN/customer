@@ -197,10 +197,46 @@ class PmsGatewayTest {
     assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(InvalidReply.class);
     error = "SEARCH_UNAVAILABLE";
     assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(TimeoutException.class);
+  }
+
+  @Test
+  void onlyProviderSearchWithCursorAcceptsInvalidCursor() {
     error = "INVALID_CURSOR";
-    assertThatThrownBy(() -> gateway.search(CP, Mode.ALL, query))
-        .isInstanceOf(InvalidSelection.class);
+    var next =
+        new Query(
+            query.city(),
+            query.country(),
+            query.cityCode(),
+            query.providerName(),
+            query.categories(),
+            query.roomTypes(),
+            query.amenities(),
+            query.limit(),
+            query.stay(),
+            "browser-cursor");
+    assertThatThrownBy(() -> gateway.search(CP, Mode.ALL, next))
+        .isInstanceOf(InvalidSelection.class)
+        .hasMessage("CURSOR");
+    assertThatThrownBy(() -> gateway.search(CP, Mode.ALL, query)).isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, null, 50, null)))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, null, 50, "internal-cursor")))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, ROOM, 1, null)))
+        .isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
+  void onlyProviderSearchAcceptsUnknownCity() {
     error = "UNKNOWN_CITY";
-    assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(InvalidSelection.class);
+    assertThatThrownBy(() -> gateway.search(CP, Mode.ALL, query))
+        .isInstanceOf(InvalidSelection.class)
+        .hasMessage("LOCATION");
+    assertThatThrownBy(() -> gateway.provider(CP, CITY, ID)).isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, null, 1, null)))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(() -> gateway.rooms(new Rooms(CP, CITY, ID, ROOM, 1, null)))
+        .isInstanceOf(InvalidReply.class);
   }
 }
