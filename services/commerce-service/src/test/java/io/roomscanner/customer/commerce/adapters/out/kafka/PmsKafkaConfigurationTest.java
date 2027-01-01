@@ -94,6 +94,21 @@ class PmsKafkaConfigurationTest {
   }
 
   @Test
+  void testingPartnerRoutesRequireTheExplicitTestingProfile() {
+    enabled()
+        .withPropertyValues("spring.profiles.active=commerce,commerce-testing-partner")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).hasSingleBean(PartnerBookingController.class);
+              assertThat(context.getBean(PartnerBookingController.class).link().mode())
+                  .isEqualTo("PMS");
+              assertThat(context).doesNotHaveBean(PartnerDemoController.class);
+              assertThat(context).doesNotHaveBean(PartnerFixtureRelay.class);
+            });
+  }
+
+  @Test
   void theCheckoutSwitchReachesPartnerStays() {
     enabled()
         .withPropertyValues("commerce.checkout.enabled=false")

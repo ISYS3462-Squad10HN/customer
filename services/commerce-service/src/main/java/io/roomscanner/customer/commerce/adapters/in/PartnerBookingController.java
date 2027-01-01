@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 
 /** Stays in another squad's room, booked through the PMS over Kafka. */
 @RestController
-@Profile("commerce-demo")
+@Profile({"commerce-demo", "commerce-testing-partner"})
 @ConditionalOnProperty(name = "commerce.pms.kafka.enabled", havingValue = "true")
 @RequestMapping("/demo/partner")
 public class PartnerBookingController {

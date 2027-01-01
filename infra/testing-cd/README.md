@@ -315,3 +315,7 @@ main. If fresh full-build evidence is needed, set
 `ROOMSCANNER_TESTING_FORCE_FULL='true'` before that push. Manual dispatch
 cannot promote. Verify the signed guest checkpoint and unset the
 flag after successful recovery; never advance the checkpoint by hand.
+
+## Authenticated PMS verification
+
+See [Testing PMS booking verification](partner-journeys.md) for the opt-in customer API route and rollback.

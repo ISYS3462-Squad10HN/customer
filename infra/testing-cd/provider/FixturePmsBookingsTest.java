@@ -67,6 +67,8 @@ class FixturePmsBookingsTest extends FixturePmsScenario {
                     1)));
     assertThat(price.path("status").asString()).isEqualTo("OK");
     assertThat(price.at("/payload/squadCode").asString()).isEqualTo("SQUAD-4");
+    assertThat(price.at("/payload/paymentUrl").asString())
+        .startsWith("https://checkout.stripe.com/c/pay/cs_test_");
     var created =
         json(
             pms.answer(
