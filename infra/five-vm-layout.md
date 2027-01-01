@@ -46,6 +46,8 @@ Customer accounts and sign-in are off until `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLE
 
 Customers cannot activate an account until Identity can send mail. These servers cannot reach a mail server yet, so do not announce sign-in before that is solved.
 
+The VM overlay passes the default-off `ROOMSCANNER_IDENTITY_MAIL_*` settings from its existing protected `.env.vm` to Identity only. Keep mail disabled on both backend VMs until an approved relay and its STARTTLS server identity, sender, sending client's DNS name and this environment's HTTPS portal origin are verified. Configure both replicas with the same accepted Production settings, not Testing settings. For an authenticated relay provide both optional credentials in the protected file; for an unauthenticated relay omit both entries entirely. The portal origin has no path and also supplies customer avatar links when the profile is enabled, even if mail is off. It is not a relay or OAuth setting. See [Identity's mail requirements](../services/identity-service/README.md#local-registration-18). Verify receipt of a private one-time activation link and the existing resend/recovery behavior with an approved test mailbox before opening registration to customers. Do not put links or secrets in evidence. SMTP acceptance alone is not mailbox receipt. No network or relay changes are authorized by this configuration template.
+
 To go back, set both switches to `false` and recreate Identity on both VMs. Keep the databases and the keys.
 
 ### Replace the saved Compose files
