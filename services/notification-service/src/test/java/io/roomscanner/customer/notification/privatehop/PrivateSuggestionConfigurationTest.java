@@ -13,6 +13,7 @@ import io.roomscanner.customer.notification.adapters.out.NotificationStore;
 import io.roomscanner.customer.notification.application.Delivery.EligibilityUnavailable;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -31,14 +32,15 @@ class PrivateSuggestionConfigurationTest {
   void eligibilityFailsClosedWhenEventCannotVerify() {
     var tls = mock(MutualTls.class);
     var endpoint = URI.create("https://event-suggestion-private:8444/v1/eligibility");
-    when(tls.post(eq(endpoint), any(), any()))
+    when(tls.post(eq(endpoint), any(), any(), eq(Duration.ofSeconds(1))))
         .thenReturn(json("{\"eligible\":true}"), json("{\"eligible\":false}"), json("{}"));
     var check = new PrivateSuggestionConfiguration().privateSuggestionEligibility(tls);
     assertThat(check.eligible(CUSTOMER, EVENT, CORRELATION)).isTrue();
     assertThat(check.eligible(CUSTOMER, EVENT, CORRELATION)).isFalse();
     assertThatThrownBy(() -> check.eligible(CUSTOMER, EVENT, CORRELATION))
         .isInstanceOf(EligibilityUnavailable.class);
-    when(tls.post(eq(endpoint), any(), any())).thenThrow(new MutualTls.Unavailable());
+    when(tls.post(eq(endpoint), any(), any(), eq(Duration.ofSeconds(1))))
+        .thenThrow(new MutualTls.Unavailable());
     assertThatThrownBy(() -> check.eligible(CUSTOMER, EVENT, CORRELATION))
         .isInstanceOf(EligibilityUnavailable.class);
   }

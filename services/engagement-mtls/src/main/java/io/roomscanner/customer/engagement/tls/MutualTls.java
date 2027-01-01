@@ -135,7 +135,16 @@ public final class MutualTls {
 
   /** Send only to a configured HTTPS endpoint. Redirects and oversized replies are refused. */
   public byte[] post(URI target, String peer, byte[] body) {
-    if (!List.of("urn:roomscanner:service:event", "urn:roomscanner:service:notification")
+    return post(target, peer, body, Duration.ofSeconds(10));
+  }
+
+  /** Bound the complete request and response to the caller's remaining time budget. */
+  public byte[] post(URI target, String peer, byte[] body, Duration timeout) {
+    if (timeout == null
+        || timeout.isZero()
+        || timeout.isNegative()
+        || timeout.compareTo(Duration.ofSeconds(10)) > 0
+        || !List.of("urn:roomscanner:service:event", "urn:roomscanner:service:notification")
             .contains(peer)
         || !"https".equals(target.getScheme())
         || target.getHost() == null
@@ -148,12 +157,12 @@ public final class MutualTls {
     try {
       var request =
           HttpRequest.newBuilder(target)
-              .timeout(Duration.ofSeconds(10))
+              .timeout(timeout)
               .header("Content-Type", "application/json")
               .POST(HttpRequest.BodyPublishers.ofByteArray(body))
               .build();
       pending = client(peer).sendAsync(request, info -> new LimitedBody());
-      var response = pending.get(10, TimeUnit.SECONDS);
+      var response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
       if (response.statusCode() != 200) throw new Unavailable();
       return response.body();
     } catch (InterruptedException interrupted) {

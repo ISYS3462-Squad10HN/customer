@@ -171,6 +171,80 @@ class MutualTlsTest {
   }
 
   @Test
+  void requestDeadlineIncludesTheEntireResponseBody() throws Exception {
+    var context = testContext("notification");
+    var server =
+        com.sun.net.httpserver.HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+    var started = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    server.setHttpsConfigurator(
+        new com.sun.net.httpserver.HttpsConfigurator(context) {
+          @Override
+          public void configure(com.sun.net.httpserver.HttpsParameters parameters) {
+            var settings = context.getDefaultSSLParameters();
+            settings.setNeedClientAuth(true);
+            parameters.setSSLParameters(settings);
+          }
+        });
+    server.setExecutor(executor);
+    server.createContext(
+        "/",
+        exchange -> {
+          try (exchange) {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, 2);
+            exchange.getResponseBody().write('a');
+            exchange.getResponseBody().flush();
+            started.countDown();
+            try {
+              release.await(8, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+              Thread.currentThread().interrupt();
+            }
+          }
+        });
+    server.start();
+    try {
+      var target =
+          URI.create("https://localhost:" + server.getAddress().getPort() + "/v1/eligibility");
+      long start = System.nanoTime();
+      assertThatThrownBy(
+              () ->
+                  event.post(
+                      target,
+                      "urn:roomscanner:service:notification",
+                      new byte[0],
+                      java.time.Duration.ofSeconds(2)))
+          .isInstanceOf(MutualTls.Unavailable.class);
+      assertThat(started.getCount()).isZero();
+      assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+          .isLessThan(java.time.Duration.ofSeconds(6));
+    } finally {
+      release.countDown();
+      server.stop(0);
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  void rejectsUnboundedOrInvalidRequestDeadlines() {
+    var target = URI.create("https://localhost:8444/v1/eligibility");
+    for (var timeout :
+        new java.time.Duration[] {
+          java.time.Duration.ZERO, java.time.Duration.ofMillis(-1), java.time.Duration.ofSeconds(11)
+        }) {
+      assertThatThrownBy(
+              () ->
+                  event.post(target, "urn:roomscanner:service:notification", new byte[0], timeout))
+          .isInstanceOf(MutualTls.Unavailable.class);
+    }
+    assertThatThrownBy(
+            () -> event.post(target, "urn:roomscanner:service:notification", new byte[0], null))
+        .isInstanceOf(MutualTls.Unavailable.class);
+  }
+
+  @Test
   void rejectsTheWrongServerIdentityBeforeSendingTheBody() {
     var calls = new AtomicInteger();
     try (var server =

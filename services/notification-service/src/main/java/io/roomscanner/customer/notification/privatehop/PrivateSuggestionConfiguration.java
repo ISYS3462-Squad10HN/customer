@@ -8,6 +8,7 @@ import io.roomscanner.customer.notification.application.Delivery.EligibilityUnav
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,6 +27,7 @@ class PrivateSuggestionConfiguration {
               DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
               DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
           .build();
+  private static final Duration ELIGIBILITY_TIMEOUT = Duration.ofSeconds(1);
   private static final URI EVENT =
       URI.create("https://event-suggestion-private:8444/v1/eligibility");
 
@@ -52,7 +54,8 @@ class PrivateSuggestionConfiguration {
                 tls.post(
                     EVENT,
                     "urn:roomscanner:service:event",
-                    JSON.writeValueAsBytes(new EligibilityQuery(recipient, event, correlation))),
+                    JSON.writeValueAsBytes(new EligibilityQuery(recipient, event, correlation)),
+                    ELIGIBILITY_TIMEOUT),
                 Decision.class);
         if (result == null || result.eligible() == null) throw new MutualTls.Unavailable();
         return result.eligible();
