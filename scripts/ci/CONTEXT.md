@@ -27,8 +27,15 @@ For a web release, open the Actions run for its release tag and select **Verify 
 | Container base or nginx config | Rebuild and scan affected images |
 | Local Compose, data fixtures or performance scripts | Planner tests and the required status |
 | Shared contract or CI machinery | Verify all affected consumers |
-| Documentation only | Planner tests and the required status |
+| Documentation only (including the generated root `CHANGELOG.md`) | Planner tests and the required status |
 | Missing comparison base | Run all component checks |
+
+On protected main, a push limited to `CHANGELOG.md` and Markdown in the known
+`docs/`, `architecture/` and `verification/` trees produces no component image
+build or Testing source proof. Mixed runtime changes and missing comparison
+history retain the normal scoped/full validation path; manual rehearsals remain
+full. A skipped changelog refresh cannot become the base of a later runtime
+push: Testing selection still uses the last suitable verified green ancestor.
 
 The required check accepts a skip only when the planner deliberately omitted that job. JaCoCo and Vitest require 90% overall line coverage per verified Java module or web app, and the changed-line gate requires 90% on executable lines touched by the PR. Image archives carry SHA-256 checksums and each Java component has a dependency SBOM. CI checks for credentials before uploading the image archives and fails for fixable critical vulnerabilities in selected images.
 
