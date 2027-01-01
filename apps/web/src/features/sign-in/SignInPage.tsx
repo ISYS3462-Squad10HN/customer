@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,6 +19,7 @@ import { passwordResetEnabled } from '../password-reset/availability';
 import { portalSession } from './session';
 import { acrossTabs } from './sessionKeeper';
 import { GoogleSignIn } from '../sso/GoogleSignIn';
+import { TravelIcon } from '../../shared/ui/TravelGraphics';
 import { googleSignInEnabled } from '../sso/availability';
 import { createSignInApi } from './signInApi';
 import { createSignInFlow } from './signInFlow';
@@ -94,18 +96,21 @@ function MethodChoice({
   return (
     <fieldset className="registration__group auth__methods">
       <legend>Sign in with</legend>
-      {(['email', 'phone'] as const).map((value) => (
-        <label key={value} className="auth__method">
-          <input
-            type="radio"
-            name="method"
-            value={value}
-            checked={method === value}
-            onChange={() => onChange(value)}
-          />
-          {value === 'email' ? 'Email' : 'Phone number'}
-        </label>
-      ))}
+      <div className="auth__method-options" data-method={method}>
+        {(['email', 'phone'] as const).map((value) => (
+          <label key={value} className="auth__method">
+            <input
+              type="radio"
+              name="method"
+              value={value}
+              checked={method === value}
+              onChange={() => onChange(value)}
+            />
+            <TravelIcon name={value === 'email' ? 'inbox' : 'phone'} />
+            <span>{value === 'email' ? 'Email' : 'Phone number'}</span>
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 }
@@ -130,12 +135,52 @@ export function SignInForm({
   sso?: ReactNode;
 }) {
   const [method, setMethod] = useState<SignInMethod>(defaultMethod);
+  const methodFields = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef<number | undefined>(undefined);
+  const heightAnimation = useRef<Animation | undefined>(undefined);
   const form = useRef<HTMLFormElement>(null);
   const submitting = state.status === 'submitting';
   const online = useOnline();
   const offlineNotice = useId();
   const errors = state.status === 'editing' ? state.errors : {};
   const message = state.status === 'editing' ? state.message : undefined;
+
+  function changeMethod(next: SignInMethod) {
+    previousHeight.current =
+      methodFields.current?.getBoundingClientRect().height;
+    setMethod(next);
+  }
+
+  useLayoutEffect(() => {
+    const fields = methodFields.current;
+    const from = previousHeight.current;
+    previousHeight.current = undefined;
+    heightAnimation.current?.cancel();
+    if (
+      !fields ||
+      from === undefined ||
+      typeof fields.animate !== 'function' ||
+      !window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches
+    )
+      return;
+    fields.firstElementChild?.animate(
+      [
+        { opacity: 0.55, transform: 'translateY(3px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: 180, easing: 'ease-out' },
+    );
+    const to = fields.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    heightAnimation.current = fields.animate(
+      [
+        { blockSize: `${from}px`, overflow: 'clip' },
+        { blockSize: `${to}px`, overflow: 'clip' },
+      ],
+      { duration: 250, easing: 'cubic-bezier(0.22, 0.68, 0.26, 1)' },
+    );
+    return () => heightAnimation.current?.cancel();
+  }, [method]);
 
   useEffect(() => {
     if (state.status !== 'editing') return;
@@ -166,30 +211,34 @@ export function SignInForm({
           if (online && !submitting) onSubmit(event.currentTarget);
         }}
       >
-        <MethodChoice method={method} onChange={setMethod} />
-        {method === 'email' ? (
-          <Field
-            name="email"
-            label="Email"
-            type="email"
-            autoComplete="username"
-            required
-            errors={errors}
-          />
-        ) : (
-          <div className="registration__phone">
-            <DialCodeField errors={errors} />
-            <Field
-              name="phone.number"
-              label="Phone number"
-              type="tel"
-              autoComplete="tel-national"
-              pattern="\s*(?:[0-9]\s*){1,12}"
-              required
-              errors={errors}
-            />
+        <MethodChoice method={method} onChange={changeMethod} />
+        <div className="auth__method-fields" ref={methodFields}>
+          <div key={method}>
+            {method === 'email' ? (
+              <Field
+                name="email"
+                label="Email"
+                type="email"
+                autoComplete="username"
+                required
+                errors={errors}
+              />
+            ) : (
+              <div className="registration__phone">
+                <DialCodeField errors={errors} />
+                <Field
+                  name="phone.number"
+                  label="Phone number"
+                  type="tel"
+                  autoComplete="tel-national"
+                  pattern="\s*(?:[0-9]\s*){1,12}"
+                  required
+                  errors={errors}
+                />
+              </div>
+            )}
           </div>
-        )}
+        </div>
         <Field
           name="password"
           label="Password"

@@ -19,6 +19,7 @@ import {
 import { forgetDestination } from './returnDestination';
 import {
   afterSignIn,
+  authSwitchHref,
   matchPortalRoute,
   openHref,
   primaryNavigation,
@@ -328,7 +329,7 @@ function RouteContent({
   if (route.id === 'home') {
     return (
       <PortalNotice title="Customer Portal">
-        <p>Accommodation search and booking for Japan and South Korea.</p>
+        <p>Find your next stay.</p>
       </PortalNotice>
     );
   }
@@ -373,9 +374,13 @@ const footerGroups = [
 function PortalFooter({
   pathname,
   route,
+  signedIn,
+  href: address,
 }: {
   pathname?: string;
   route?: PortalRoute;
+  signedIn: boolean;
+  href: string;
 }) {
   const current = footerGroups.some(([, links]) =>
     links.some(([, href]) => href === pathname),
@@ -383,13 +388,17 @@ function PortalFooter({
     ? undefined
     : primaryNavigation.find((item) => item.id === route?.section)?.href;
   function link(label: string, href: string) {
+    const destination =
+      href === '/sign-in' || href === '/register'
+        ? authSwitchHref(href, address)
+        : href;
     return (
       <a
-        href={href}
+        href={destination}
         aria-current={
           pathname === href ? 'page' : current === href ? 'location' : undefined
         }
-        onClick={(event) => followPortalLink(event, href)}
+        onClick={(event) => followPortalLink(event, destination)}
       >
         {label}
       </a>
@@ -402,7 +411,19 @@ function PortalFooter({
           <PortalBrand />
           <FooterCoast />
         </div>
-        {footerGroups.map(([heading, links]) => (
+        {(signedIn
+          ? footerGroups
+          : ([
+              ['Explore', [['Search', '/search']]],
+              [
+                'Account',
+                [
+                  ['Sign in', '/sign-in'],
+                  ['Sign up', '/register'],
+                ],
+              ],
+            ] as const)
+        ).map(([heading, links]) => (
           <div
             key={heading}
             className={
@@ -447,6 +468,12 @@ const navigationIcons = {
   account: 'account',
 } satisfies Record<(typeof primaryNavigation)[number]['id'], TravelSymbol>;
 
+const guestNavigation = [
+  primaryNavigation[0],
+  { id: 'signIn', label: 'Sign in', href: '/sign-in' },
+  { id: 'register', label: 'Sign up', href: '/register' },
+] as const;
+
 function NavBadge({ id }: { id: string }) {
   const count = useSyncExternalStore(
     subscribeBadges,
@@ -464,7 +491,7 @@ function NavBadge({ id }: { id: string }) {
 }
 
 /** A badge on an earlier link can move the current destination without resizing it. */
-function useNavIndicator(section: string | undefined) {
+function useNavIndicator(section: string | undefined, signedIn: boolean) {
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     const nav = list.current;
@@ -480,7 +507,7 @@ function useNavIndicator(section: string | undefined) {
     observer.observe(nav);
     nav.querySelectorAll('a').forEach((link) => observer.observe(link));
     return () => observer.disconnect();
-  }, [section]);
+  }, [section, signedIn]);
   return list;
 }
 
@@ -500,15 +527,28 @@ export function PortalLayout({
     mainRef?: Ref<HTMLElement>;
   }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
-  const navIndicator = useNavIndicator(route?.section);
+  const signedIn = session.status === 'signed-in';
+  const active =
+    route?.id === 'signIn' || route?.id === 'register'
+      ? route.id
+      : route?.section;
+  const navIndicator = useNavIndicator(active, signedIn);
   const destinations = (
-    <ul className="portal-nav rs-tabs" ref={navIndicator}>
-      {primaryNavigation.map((item) => {
-        const current = route?.section === item.id;
+    <ul
+      className="portal-nav rs-tabs"
+      data-guest={!signedIn}
+      ref={navIndicator}
+    >
+      {(signedIn ? primaryNavigation : guestNavigation).map((item) => {
+        const authAction = item.id === 'signIn' || item.id === 'register';
+        const destination = authAction
+          ? authSwitchHref(item.href, href)
+          : item.href;
+        const current = active === item.id;
         return (
           <li key={item.id}>
             <a
-              href={item.href}
+              href={destination}
               aria-current={
                 current
                   ? pathname === item.href
@@ -516,12 +556,15 @@ export function PortalLayout({
                     : 'location'
                   : undefined
               }
+              className={
+                item.id === 'register' ? 'portal-nav__signup' : undefined
+              }
               data-fly-target={flyTargets[item.id]}
-              onClick={(event) => followPortalLink(event, item.href)}
+              onClick={(event) => followPortalLink(event, destination)}
             >
-              <TravelIcon name={navigationIcons[item.id]} />
+              {!authAction && <TravelIcon name={navigationIcons[item.id]} />}
               <span className="portal-nav__label">{item.label}</span>
-              <NavBadge id={item.id} />
+              {signedIn && <NavBadge id={item.id} />}
             </a>
           </li>
         );
@@ -560,7 +603,12 @@ export function PortalLayout({
           requestFocus={requestFocus}
         />
       </main>
-      <PortalFooter pathname={pathname} route={route} />
+      <PortalFooter
+        pathname={pathname}
+        route={route}
+        signedIn={signedIn}
+        href={href}
+      />
     </div>
   );
 }
@@ -592,10 +640,16 @@ export function App({
   useEffect(() => {
     document.title = (route?.title ?? 'Page not found') + ' · RoomScanner';
     if (pathname !== previousPath.current) {
-      (requestedFocus.current?.isConnected
-        ? requestedFocus.current
-        : main.current
-      )?.focus();
+      if (route?.id === 'home') {
+        main.current?.focus({ preventScroll: true });
+        if (window.scrollY !== 0)
+          window.scrollTo({ top: 0, behavior: 'instant' });
+      } else {
+        (requestedFocus.current?.isConnected
+          ? requestedFocus.current
+          : main.current
+        )?.focus();
+      }
       // A tall page can already intersect the viewport when opened from the footer or a long form.
       if (route?.id === 'releases' || route?.id === 'profile')
         main.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });

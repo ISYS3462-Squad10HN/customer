@@ -13,9 +13,9 @@ const sample = (suffix: string, fields: Partial<Booking>): Booking => ({
 // Synthetic Commerce data carries property zones separately from the browser Booking DTO.
 const stays = [
   { zone: 'Asia/Tokyo', booking: sample('01', { providerName: 'Asakusa Sakura Homestay', roomName: 'Deluxe balcony twin', providerBookingId: '10b585c2-146d-4be1-aefb-bffe77ba0741' }) },
-  { zone: 'Asia/Seoul', booking: sample('02', { providerName: 'Seoul Central Hotel', roomName: 'Double room', status: 'CONFIRMED', paymentStatus: 'CAPTURED', currency: 'KRW', amountMinor: 149000, checkInDate: '2026-12-09', checkOutDate: '2026-12-11', reviewEligibleFrom: '2026-12-09' }) },
+  { zone: 'Asia/Seoul', booking: sample('02', { providerName: 'Seoul Central Hotel', roomName: 'Double room', status: 'CONFIRMED', paymentStatus: 'CAPTURED', amountMinor: 14900, checkInDate: '2026-12-09', checkOutDate: '2026-12-11', reviewEligibleFrom: '2026-12-09' }) },
   { zone: 'Asia/Tokyo', booking: sample('03', { providerName: 'Kyoto Riverside Inn', status: 'CANCELLATION_REQUESTED', paymentStatus: 'RELEASED', amountMinor: 8950 }) },
-  { zone: 'Asia/Seoul', booking: sample('04', { providerName: 'Seoul Garden Hotel', status: 'CONFIRMED', paymentStatus: 'PAID_OUT', currency: 'KRW', amountMinor: 210000, checkInDate: '2026-12-01', checkOutDate: '2026-12-04', reviewEligibleFrom: '2026-12-01' }) },
+  { zone: 'Asia/Seoul', booking: sample('04', { providerName: 'Seoul Garden Hotel', status: 'CONFIRMED', paymentStatus: 'PAID_OUT', amountMinor: 21000, checkInDate: '2026-12-01', checkOutDate: '2026-12-04', reviewEligibleFrom: '2026-12-01' }) },
   { zone: 'Asia/Tokyo', booking: sample('05', { providerName: 'Tokyo Garden Hotel', status: 'CONFIRMED', paymentStatus: 'PAID_OUT', checkInDate: '2026-11-20', checkOutDate: '2026-11-23', reviewId: '019af234-5100-7000-8d00-000000000099' }) },
 ];
 function localDate(instant: Date, zone: string): string {
@@ -34,9 +34,9 @@ function fixtureGroup(booking: Booking, today: string): BookingGroup | null {
   return null;
 }
 const recent = [
-  sample('06', { providerName: 'Seoul stay', status: 'REJECTED', paymentStatus: 'REFUND_PENDING', currency: 'KRW', amountMinor: 70000 }),
+  sample('06', { providerName: 'Seoul stay', status: 'REJECTED', paymentStatus: 'REFUND_PENDING', amountMinor: 7000 }),
   sample('07', { providerName: 'Tokyo stay', status: 'RECONCILING_PAYMENT', paymentStatus: 'PROCESSING', amountMinor: 5500 }),
-  sample('08', { providerName: 'Busan stay', status: 'CANCELLED_BY_PROVIDER', paymentStatus: 'REFUND_FAILED', currency: 'KRW', amountMinor: 90000 }),
+  sample('08', { providerName: 'Busan stay', status: 'CANCELLED_BY_PROVIDER', paymentStatus: 'REFUND_FAILED', amountMinor: 9000 }),
   sample('09', { providerName: 'Kyoto stay', status: 'RECONCILING_DISPATCH', paymentStatus: 'CAPTURED' }),
 ];
 export function fixtureService(scenario: Scenario, confirmed = () => false, asOf = new Date('2026-12-09T03:00:00Z')): BookingService {

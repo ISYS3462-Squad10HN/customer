@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Ref } from 'react';
 import {
@@ -12,6 +12,10 @@ import {
 } from './destinations';
 import type { Destination } from './destinations';
 import './destinationPicker.css';
+
+const browseCountries = [...countryChoices].sort((a, b) =>
+  countryName(a).localeCompare(countryName(b), 'en'),
+);
 
 export type DestinationShortcut = {
   browse: (market: Destination) => void;
@@ -29,15 +33,31 @@ export function DestinationPicker({
 }) {
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const initial = marketFor(initialCode ?? '');
   const [selected, setSelected] = useState(initial);
   const [value, setValue] = useState(initial ? destinationLabel(initial) : '');
   const [open, setOpen] = useState(false);
-  const [above, setAbove] = useState(false);
+  const [placement, setPlacement] = useState({ above: false, height: 448 });
   const [active, setActive] = useState(-1);
   const [limit, setLimit] = useState(25);
   const [country, setCountry] = useState('');
   const [region, setRegion] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !field.current?.contains(event.target)
+      ) {
+        setOpen(false);
+        setActive(-1);
+      }
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [open]);
   const browsing = !!selected || !value;
   const inCountry =
     open && country && browsing
@@ -54,13 +74,16 @@ export function DestinationPicker({
     setRegion(area);
     setLimit(25);
     setActive(-1);
-    input.current?.focus({ preventScroll: true });
   }
   function openList() {
-    const bounds = input.current?.getBoundingClientRect();
+    const bounds = field.current?.getBoundingClientRect();
     if (bounds) {
       const below = window.innerHeight - bounds.bottom;
-      setAbove(below < 390 && bounds.top > below && bounds.top > 350);
+      const above = below < 390 && bounds.top > below && bounds.top > 270;
+      setPlacement({
+        above,
+        height: Math.max(224, (above ? bounds.top : below) - 24),
+      });
     }
     setOpen(true);
   }
@@ -85,18 +108,28 @@ export function DestinationPicker({
   function move(index: number) {
     setActive(index);
     if (index >= limit) setLimit(index + 25);
-    requestAnimationFrame(() =>
-      document
-        .getElementById(listId + '-' + index)
-        ?.scrollIntoView?.({ block: 'nearest' }),
-    );
+    requestAnimationFrame(() => {
+      const viewport = list.current;
+      const option = document.getElementById(listId + '-' + index);
+      if (!viewport || !option) return;
+      const view = viewport.getBoundingClientRect();
+      const item = option.getBoundingClientRect();
+      if (item.top < view.top) viewport.scrollTop += item.top - view.top;
+      else if (item.bottom > view.bottom)
+        viewport.scrollTop += item.bottom - view.bottom;
+    });
   }
 
   return (
     <div
+      ref={field}
       className="destination-field"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        // The native list scrollbar can blur the input without focusing another element.
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
           setOpen(false);
           setActive(-1);
         }
@@ -157,7 +190,7 @@ export function DestinationPicker({
             const count = open
               ? results.length
               : suggestions(selected ? '' : value).length;
-            setOpen(true);
+            if (!open) openList();
             if (count)
               move(
                 event.key === 'ArrowDown'
@@ -181,21 +214,28 @@ export function DestinationPicker({
         name="cityCode"
         value={selected?.cityCode ?? resolveName(value)?.cityCode ?? ''}
       />
-      <div hidden={!open} className="destination-menu" data-above={above}>
+      <div
+        hidden={!open}
+        className="destination-menu"
+        data-above={placement.above}
+        style={{ maxBlockSize: `min(28rem, ${placement.height}px)` }}
+      >
         {browsing && (
           <div className="place-tools">
-            <div>
-              {['', ...countryChoices].map((c) => (
-                <button
-                  type="button"
-                  key={c}
-                  aria-pressed={country === c}
-                  onClick={() => narrow(c)}
-                >
-                  {c ? countryName(c) : 'Popular'}
-                </button>
-              ))}
-            </div>
+            <label>
+              Browse by country
+              <select
+                value={country}
+                onChange={(event) => narrow(event.target.value)}
+              >
+                <option value="">Popular destinations</option>
+                {browseCountries.map((code) => (
+                  <option key={code} value={code}>
+                    {countryName(code)}
+                  </option>
+                ))}
+              </select>
+            </label>
             {regions.length > 1 && (
               <select
                 aria-label="Region"
@@ -214,11 +254,13 @@ export function DestinationPicker({
           {browsing && !country
             ? 'Popular destinations'
             : results.length
-              ? results.length + ' matches'
+              ? `${results.length} ${results.length === 1 ? 'destination' : 'destinations'}`
               : 'No matches. Try another city or region.'}
         </p>
         <ul
+          ref={list}
           role="listbox"
+          tabIndex={-1}
           aria-label="Destinations"
           id={listId}
           key={value + country + region}
