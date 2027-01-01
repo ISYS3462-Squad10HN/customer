@@ -40,6 +40,7 @@ class ProviderSearchController {
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
   private final AsyncTaskExecutor executor;
   private final boolean kafkaExactEnabled;
+  private final boolean pmsRatingProjectionEnabled;
   private final AsyncTaskExecutor kafkaExactExecutor;
 
   @Bean(name = "discoveryKafkaExactExecutor", defaultCandidate = false)
@@ -59,8 +60,11 @@ class ProviderSearchController {
       ObjectProvider<SearchProviders.FullText> fullText,
       @Qualifier("applicationTaskExecutor") AsyncTaskExecutor executor,
       @Qualifier("discoveryKafkaExactExecutor") AsyncTaskExecutor kafkaExactExecutor,
-      @Value("${discovery.catalogue.enabled:false}") boolean kafkaExactEnabled) {
+      @Value("${discovery.catalogue.enabled:false}") boolean kafkaExactEnabled,
+      @Value("${discovery.pms.rating-projection-enabled:false}")
+          boolean pmsRatingProjectionEnabled) {
     this.kafkaExactEnabled = kafkaExactEnabled;
+    this.pmsRatingProjectionEnabled = pmsRatingProjectionEnabled;
     this.partner = partner;
     this.fullText = fullText;
     this.catalogue = catalogue;
@@ -113,7 +117,9 @@ class ProviderSearchController {
             .cacheControl(CacheControl.noStore())
             .body(
                 new SearchPage(
-                    ranked.matches().stream().map(m -> ProviderSummary.from(m, null)).toList(),
+                    ranked.matches().stream()
+                        .map(m -> ProviderSummary.from(m, null, false))
+                        .toList(),
                     ranked.nextCursor(),
                     ranked.nextCursor() != null,
                     SearchProviders.FULL_TEXT));
@@ -136,7 +142,10 @@ class ProviderSearchController {
       var page = new SearchProviders(source).search(query);
       var items =
           page.matches().stream()
-              .map(m -> ProviderSummary.from(m, SharedCatalogue.owner(query.cityCode())))
+              .map(
+                  m ->
+                      ProviderSummary.from(
+                          m, SharedCatalogue.owner(query.cityCode()), pmsRatingProjectionEnabled))
               .toList();
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
@@ -208,8 +217,15 @@ class ProviderSearchController {
       Integer totalAvailableRooms,
       Integer listedRoomCount,
       BigDecimal startingPricePerNight,
-      String sourceSquadId) {
-    static ProviderSummary from(Match match, String owner) {
+      String sourceSquadId,
+      BigDecimal overallRating,
+      Long reviewCount,
+      ProviderRatingView rating) {
+    static ProviderSummary from(Match match, String owner, boolean exposePmsRating) {
+      var rating =
+          exposePmsRating && owner != null ? ProviderRatingView.from(match.rating()) : null;
+      // The legacy scalars have no coverage qualifier. A partial count is not a total.
+      boolean complete = rating != null && rating.missingSources().isEmpty();
       return new ProviderSummary(
           match.id(),
           match.name(),
@@ -223,7 +239,10 @@ class ProviderSearchController {
           match.stockBasis() == StockBasis.STAY_AVAILABILITY ? match.quantity() : null,
           match.stockBasis() == StockBasis.CATALOGUE ? match.quantity() : null,
           match.fromPrice(),
-          owner);
+          owner,
+          complete ? rating.overallAverage() : null,
+          complete ? rating.reviewCount() : null,
+          rating);
     }
   }
 }
