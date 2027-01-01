@@ -889,7 +889,7 @@ test('a missing attempt refreshes the same intent; a late claim keeps payment lo
   request.mockRejectedValueOnce(new Error('connection lost'));
   await click('Pay');
   request
-    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ code: 'NOT_FOUND' }, 404))
     .mockResolvedValueOnce(json({ code: 'CHECKOUT_IN_PROGRESS' }, 409));
   await click('Recover original order');
   expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
@@ -902,13 +902,47 @@ test('a missing attempt refreshes the same intent; a late claim keeps payment lo
   expect(calls('bookings')).toHaveLength(1);
 });
 
+test.each([
+  new Response(null, { status: 404 }),
+  json({ code: 'QUOTE_NOT_FOUND' }, 404),
+])(
+  'a demo recovery with an unverified missing attempt stays locked',
+  async (response) => {
+    await mount(checkout);
+    await accept();
+    request.mockRejectedValueOnce(new Error('connection lost'));
+    await click('Pay');
+    request.mockResolvedValueOnce(response);
+    await click('Recover original order');
+    expect(host.textContent).toContain('Recover original order');
+    expect(calls('booking-quotes')).toHaveLength(1);
+    expect(calls('bookings')).toHaveLength(1);
+  },
+);
+
+test.each([
+  new Response(null, { status: 402 }),
+  new Response(null, { status: 404 }),
+  json({ code: 'QUOTE_NOT_FOUND' }, 404),
+])('an unverified demo payment refusal stays locked', async (response) => {
+  await mount(checkout);
+  await accept();
+  request.mockResolvedValueOnce(response);
+  await click('Pay');
+
+  expect(host.textContent).toContain('Recover original order');
+  expect(host.textContent).not.toContain('Refresh quote');
+  expect(calls('booking-quotes')).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(1);
+});
+
 test('an unsuccessful request before claim can recover with a new explicit acceptance', async () => {
   await mount(checkout);
   await accept();
   request.mockRejectedValueOnce(new Error('connection lost'));
   await click('Pay');
   request
-    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ code: 'NOT_FOUND' }, 404))
     .mockResolvedValueOnce(json({ ...quote, quoteId: crypto.randomUUID() }));
   await click('Recover original order');
   expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
@@ -1451,7 +1485,7 @@ test.each([false, true])(
     await click('Recover original order');
     const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
     if (moveFocus) trips.focus();
-    await act(async () => finish!(json({}, 404)));
+    await act(async () => finish!(json({ code: 'NOT_FOUND' }, 404)));
     expect(document.activeElement).toBe(
       moveFocus ? trips : button('Check the room again'),
     );
