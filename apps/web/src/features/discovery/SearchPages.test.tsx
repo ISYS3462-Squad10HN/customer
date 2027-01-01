@@ -28,7 +28,7 @@ test('Home renders the submitted values from its history entry', () => {
   );
   expect(markup.replace(/<[^>]+>/g, '')).toContain('Find your next stay.');
   expect(markup).toContain('Search stays');
-  expect(markup).toContain('Explore by city</h2>');
+  expect(markup).toContain('Explore destinations</h2>');
   expect(markup).toContain('name="cityCode" value="JP-TYO"');
   expect(markup).toContain('name="checkInDate" value="2027-01-12"');
   expect(markup).toContain('12/01/2027');
@@ -37,7 +37,19 @@ test('Home renders the submitted values from its history entry', () => {
 });
 
 test.each([
-  ['[]', 'Browse stays now and choose your dates later.'],
+  ['[]', ['Tokyo Japan', 'Seoul South Korea']],
+  [
+    JSON.stringify([
+      {
+        cityCode: 'FR-LYS',
+        countryCode: 'FR',
+        name: 'Lyon',
+        squadCode: 'SQUAD-4',
+        timeZone: 'Europe/Paris',
+      },
+    ]),
+    ['Tokyo Japan', 'Seoul South Korea', 'Lyon France'],
+  ],
   [
     JSON.stringify([
       {
@@ -54,22 +66,51 @@ test.each([
         squadCode: 'SQUAD-9',
         timeZone: 'Asia/Bangkok',
       },
+      {
+        cityCode: 'VN-HAN',
+        countryCode: 'VN',
+        name: 'Hanoi',
+        squadCode: 'SQUAD-9',
+        timeZone: 'Asia/Ho_Chi_Minh',
+      },
+      {
+        cityCode: 'DE-BER',
+        countryCode: 'DE',
+        name: 'Berlin',
+        squadCode: 'SQUAD-4',
+        timeZone: 'Europe/Berlin',
+      },
     ]),
-    'partner listings in France and Thailand',
+    [
+      'Tokyo Japan',
+      'Seoul South Korea',
+      'Hanoi Vietnam',
+      'Bangkok Thailand',
+      'Paris France',
+      'Berlin Germany',
+    ],
   ],
 ])(
-  'Home describes the registered destination mix instead of promising booking availability',
-  async (markets, copy) => {
+  'Home shows one featured shortcut per enabled country',
+  async (markets, expected) => {
     vi.stubEnv('VITE_PMS_MARKETS', markets);
     vi.resetModules();
     try {
       const { DiscoveryHome: Home } = await import('./SearchPages');
-      const text = renderToStaticMarkup(
-        <Home href="/" navigate={vi.fn()} />,
-      ).replace(/<[^>]+>/g, '');
+      const markup = renderToStaticMarkup(<Home href="/" navigate={vi.fn()} />);
+      const text = markup.replace(/<[^>]+>/g, '');
       expect(text).toContain('Find your next stay.');
-      expect(text).toContain(copy);
-      expect(text).not.toContain('Vietnam');
+      expect(text).toContain(
+        expected.length === 6
+          ? 'Six countries to explore. Pick a city and choose your dates later.'
+          : 'Browse stays now and choose your dates later.',
+      );
+      expect(
+        Array.from(
+          markup.matchAll(/aria-label="Browse stays in ([^"]+)"/g),
+          (match) => match[1],
+        ),
+      ).toEqual(expected);
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
