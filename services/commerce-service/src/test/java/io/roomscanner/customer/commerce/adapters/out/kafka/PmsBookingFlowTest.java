@@ -541,6 +541,66 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"EUR", "KRW"})
+  void aFreshNonUsdPriceIsNeverOffered(String currency) {
+    var id = asked();
+    dispatcher.dispatch();
+    var nonUsd = quoteReply().replace("\"USD\"", "\"" + currency + "\"");
+
+    assertThatThrownBy(() -> answerQuote(nonUsd)).isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).status()).isEqualTo("QUOTE_PENDING");
+    assertThat(order(id).currency()).isNull();
+    assertThat(order(id).paymentOpened()).isFalse();
+    refused("ORDER_CHANGED", () -> web.openPayment(customer, id, null));
+    assertThat(web.paymentReturn(customer, id).status()).isEqualTo("QUOTE_PENDING");
+    dispatcher.dispatch();
+    assertThat(requests(CREATE)).isEmpty();
+
+    // A correct reply to the same request can still be accepted.
+    answerQuote(quoteReply());
+    assertThat(order(id).status()).isEqualTo("QUOTED");
+    assertThat(order(id).currency()).isEqualTo("USD");
+    assertThat(order(id).amountMinor()).isEqualTo(36000);
+  }
+
+  @Test
+  void anAlreadyStoredNonUsdPriceReconcilesInItsOriginalCurrency() {
+    var id = quoted();
+    // Emulate a previously accepted quote from before the USD admission guard.
+    jdbc.update("update commerce_partner_order set currency='EUR' where id=?", id);
+    answerQuote(quoteReply().replace("\"USD\"", "\"EUR\""));
+    assertThat(order(id).currency()).isEqualTo("EUR");
+    assertThat(order(id).amountMinor()).isEqualTo(36000);
+
+    web.openPayment(customer, id, null);
+    web.paymentReturn(customer, id);
+    dispatcher.dispatch();
+    assertThat(requests(CREATE)).hasSize(1);
+    reply(CREATE, ok("BookingResult", createdResult(id).replace("\"USD\"", "\"EUR\"")));
+    assertThat(order(id).paymentStatus()).isEqualTo("PAID");
+    assertThat(order(id).currency()).isEqualTo("EUR");
+
+    outcome(
+        id,
+        "BOOKING_CANCELLED",
+        "\"status\":\"CANCELLED\",\"cancelledBy\":\"RECEPTIONIST\",\"version\":1,\"funds\":"
+            + refund("PENDING", "").replace("\"USD\"", "\"EUR\""));
+    assertThatThrownBy(
+            () ->
+                outcome(id, "FUNDS_UPDATED", "\"version\":2,\"funds\":" + refund("SUCCEEDED", "")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUND_PENDING");
+    outcome(
+        id,
+        "FUNDS_UPDATED",
+        "\"version\":2,\"funds\":" + refund("SUCCEEDED", "").replace("\"USD\"", "\"EUR\""));
+    assertThat(order(id).status()).isEqualTo("CANCELLED");
+    assertThat(order(id).paymentStatus()).isEqualTo("REFUNDED");
+    assertThat(order(id).currency()).isEqualTo("EUR");
+    assertThat(order(id).refundAmountMinor()).isEqualTo(36000);
+  }
+
+  @ParameterizedTest
   @CsvSource({"https://checkout.stripe.com/c/pay/1,true", "https://www.sandbox.paypal.com/x,false"})
   void squadFourTakesPaymentOnlyOnStripe(String page, boolean isAgreed) {
     var id = ask(nextKey(), "SQUAD-4", null).orderId();
