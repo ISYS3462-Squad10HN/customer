@@ -237,18 +237,55 @@ export async function runScenarios(chosen, scenarios, customers) {
 }
 
 /**
+ * Measures a recovery. Every call checks the exact time that has passed, so a good answer after the
+ * limit is a failure too. Only the returned number is rounded.
+ */
+function stopwatch(what, limit, now) {
+  const start = now();
+  return () => {
+    const passed = now() - start;
+    assert.ok(passed <= limit, `${what} within ${limit} ms`);
+    return Math.round(passed);
+  };
+}
+const clock = {
+  now: () => performance.now(),
+  wait: (ms) => sleep(ms),
+};
+
+/**
  * Waits until every probe has succeeded three times in a row, and returns the time each one needed.
  * One healthy instance therefore cannot hide another one that is still down.
  */
-export async function recovered(probes, limit, wait = () => sleep(100)) {
-  const start = performance.now();
+export async function recovered(probes, limit, { now, wait } = clock) {
   const times = Object.entries(probes).map(async ([name, probe]) => {
-    for (let inARow = 0; ; await wait()) {
+    const elapsed = stopwatch(`${name} did not recover`, limit, now);
+    for (let inARow = 0; ; await wait(100)) {
       inARow = (await probe().catch(() => false)) ? inARow + 1 : 0;
-      const ms = Math.round(performance.now() - start);
+      const ms = elapsed();
       if (inARow === 3) return [name, ms];
-      assert.ok(ms < limit, `${name} did not recover within ${limit} ms`);
     }
   });
   return Object.fromEntries(await Promise.all(times));
+}
+
+/**
+ * Signs in through the gateway until this instance has answered one of the sign-ins, and returns
+ * how long that took. `served` counts the sign-ins that the instance has answered so far.
+ */
+export async function servesAgain(
+  instance,
+  served,
+  signIn,
+  limit,
+  { now, wait } = clock,
+) {
+  const elapsed = stopwatch(`the gateway did not use ${instance}`, limit, now);
+  const before = served();
+  while (served() === before) {
+    elapsed();
+    await signIn();
+    await wait(200);
+  }
+  return elapsed();
 }

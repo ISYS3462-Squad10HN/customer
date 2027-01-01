@@ -9,6 +9,7 @@ import {
   recovered,
   requireLocalEngine,
   runScenarios,
+  servesAgain,
   services,
 } from "../../verification/identity-failover-stack.mjs";
 
@@ -341,17 +342,20 @@ test("a run passes only when every chosen scenario ran and passed", async (t) =>
   assert.deepEqual(ran, ["a"]);
 });
 
+/** Time that passes only when a test says so, also by a fraction of a millisecond. */
+function fakeClock() {
+  let time = 1000.25;
+  const pass = (ms) => (time += ms);
+  return { pass, now: () => time, wait: async (ms) => void pass(ms) };
+}
+
 test("a healthy instance does not hide one that is still down", async () => {
-  const wait = () => new Promise(setImmediate);
   let calls = 0;
   const up = async () => true;
   // Fails, answers once, fails again and then stays up.
   const late = async () => [false, true, false][calls++] ?? true;
-  const times = await recovered(
-    { "identity-1": up, "identity-2": late },
-    1000,
-    wait,
-  );
+  const probes = { "identity-1": up, "identity-2": late };
+  const times = await recovered(probes, 10_000, fakeClock());
   assert.deepEqual(Object.keys(times), ["identity-1", "identity-2"]);
   assert.equal(calls, 6);
   for (const down of [
@@ -361,9 +365,59 @@ test("a healthy instance does not hide one that is still down", async () => {
     await assert.rejects(
       recovered(
         { gateway: up, "identity-1": up, "identity-2": down },
-        20,
-        wait,
+        10_000,
+        fakeClock(),
       ),
-      /identity-2 did not recover/,
+      /identity-2 did not recover within 10000 ms/,
     );
+});
+
+test("a recovery counts up to its limit, and not a fraction later", async () => {
+  // Two waits of 100 ms, and a third answer that takes this long.
+  const recovery = (last) => {
+    const clock = fakeClock();
+    let calls = 0;
+    const probe = async () => {
+      calls += 1;
+      if (calls === 3) clock.pass(last);
+      return true;
+    };
+    return recovered({ gateway: probe }, 500, clock);
+  };
+  assert.deepEqual(await recovery(300), { gateway: 500 });
+  await assert.rejects(recovery(300.25), /gateway did not recover within 500/);
+  await assert.rejects(recovery(5000), /gateway did not recover within 500/);
+});
+
+test("a returned instance must serve before its limit, and not a fraction later", async () => {
+  // The instance answers the second sign-in, which takes this long. Each sign-in is followed by a
+  // wait of 200 ms.
+  const back = (last) => {
+    const clock = fakeClock();
+    let signIns = 0;
+    const signIn = async () => {
+      signIns += 1;
+      if (signIns === 2) clock.pass(last);
+    };
+    const served = () => (signIns < 2 ? 7 : 8);
+    return servesAgain("identity-1", served, signIn, 500, clock);
+  };
+  assert.equal(await back(100), 500);
+  await assert.rejects(back(100.25), /did not use identity-1 within 500 ms/);
+  await assert.rejects(back(5000), /did not use identity-1 within 500 ms/);
+  const refused = async () => assert.fail("a sign-in failed");
+  await assert.rejects(
+    servesAgain("identity-1", () => 7, refused, 500, fakeClock()),
+    /a sign-in failed/,
+  );
+  await assert.rejects(
+    servesAgain(
+      "identity-1",
+      () => 7,
+      async () => {},
+      500,
+      fakeClock(),
+    ),
+    /did not use identity-1 within 500 ms/,
+  );
 });

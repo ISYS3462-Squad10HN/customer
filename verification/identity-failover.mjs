@@ -9,6 +9,7 @@ import {
   createStack,
   recovered,
   runScenarios,
+  servesAgain,
   sleep,
 } from './identity-failover-stack.mjs';
 
@@ -170,26 +171,21 @@ const readsDirectory = async (server) => {
   return (await signIn({ email }, password, server)).status === 401;
 };
 
-/** Signs in through the gateway until this instance has answered. No sign-in may fail. */
-async function takesPart(instance, b, limit) {
-  const served = () =>
-    reads()['shard-b'].filter((client) => client === address(instance)).length;
-  const start = Date.now();
-  const count = served();
-  while (served() === count) {
-    assert.ok(
-      Date.now() - start < limit,
-      `the gateway did not use ${instance} within ${limit} ms`,
-    );
-    assert.equal(
-      (await signIn(b.byEmail)).status,
-      200,
-      'its return must not fail a sign-in',
-    );
-    await sleep(200);
-  }
-  return Date.now() - start;
-}
+/** Waits until this instance answers customers of the gateway again. No sign-in may fail. */
+const takesPart = (instance, b, limit) =>
+  servesAgain(
+    instance,
+    () =>
+      reads()['shard-b'].filter((client) => client === address(instance))
+        .length,
+    async () =>
+      assert.equal(
+        (await signIn(b.byEmail)).status,
+        200,
+        'its return must not fail a sign-in',
+      ),
+    limit,
+  );
 const range = (answers) => {
   const times = answers.map((answer) => answer.ms);
   return `${Math.min(...times)}-${Math.max(...times)} ms`;
@@ -426,11 +422,11 @@ async function shardOutage(a, b, down, up) {
 
 async function instanceOutage(a, b, down, up) {
   const answers = [];
-  const start = Date.now();
+  const start = performance.now();
   let over = false;
   const customers = many(4, async (i) => {
     for (await sleep(i * 75); !over; await sleep(300)) {
-      const sent = Date.now() - start;
+      const sent = performance.now() - start;
       answers.push({ sent, ...(await signIn(i % 2 ? a.byEmail : b.byEmail)) });
     }
   });
@@ -442,11 +438,14 @@ async function instanceOutage(a, b, down, up) {
       .length;
   };
   const earlier = served();
-  while (served() === earlier || Date.now() - start < 1500) {
-    assert.ok(Date.now() - start < 30_000, 'the instance serves no customers');
+  while (served() === earlier || performance.now() - start < 1500) {
+    assert.ok(
+      performance.now() - start < 30_000,
+      'the instance serves no customers',
+    );
     await sleep(100);
   }
-  const lost = Date.now() - start;
+  const lost = performance.now() - start;
   change(down, 'identity-1');
   await sleep(18_000);
   over = true;
@@ -458,14 +457,17 @@ async function instanceOutage(a, b, down, up) {
     failed.every((answer) => [503, 504].includes(answer.status)),
     'only 503 or 504',
   );
-  assert.ok(last < 10_000, `the lost instance was still used after ${last} ms`);
+  assert.ok(
+    last < 10_000,
+    `the lost instance was still used after ${Math.round(last)} ms`,
+  );
   assert.ok(
     failed.every((answer) => answer.ms < 13_000),
     'the gateway must answer within 12 seconds',
   );
   const again = await takesPart('identity-1', b, 90_000);
   const loss = failed.length
-    ? `${failed.length} of ${answers.length} sign-ins failed (${[...new Set(failed.map((answer) => answer.status))].join(' and ')}), the last one sent ${last} ms after the loss`
+    ? `${failed.length} of ${answers.length} sign-ins failed (${[...new Set(failed.map((answer) => answer.status))].join(' and ')}), the last one sent ${Math.round(last)} ms after the loss`
     : `none of ${answers.length} sign-ins failed`;
   console.log(`  ${loss}; the instance served again after ${again} ms`);
 }
@@ -514,13 +516,13 @@ try {
   stack.start();
   printVersions();
   gateway = `${hostPort('api-gateway', 8080)}/api`;
-  const start = Date.now();
+  const start = performance.now();
   for (
     let serving = [];
     !instances.every((i) => serving.includes(address(i)));
     await sleep(500)
   ) {
-    assert.ok(Date.now() - start < 120_000, 'the stack did not start');
+    assert.ok(performance.now() - start < 120_000, 'the stack did not start');
     if (await readsDirectory(gateway).catch(() => false))
       serving = reads().directory;
   }
