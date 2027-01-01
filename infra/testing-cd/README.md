@@ -353,7 +353,10 @@ or 0444 under root-controlled directories.
    Start the sink once the network exists.
 3. Run `/usr/bin/python3 -IB /usr/local/libexec/rs508-mail-ready.py` as root.
    It verifies the private network, Identity-only membership, read-only mount,
-   active firewall and sink, the mounted PKCS12 trusted CA and JVM settings, trusted STARTTLS and rejection of another recipient.
+   active firewall and sink, and Identity's inspected launcher and JVM settings.
+   The launcher must match the service Dockerfiles' direct non-root Java launch
+   with no additional arguments. The mounted PKCS12 must trust the exact CA used
+   by the STARTTLS probe, which also checks rejection of another recipient.
    Stop if any check fails.
 4. Configure the optional `roomscanner.identity.mail` properties in
    .env.testing-identity with host 172.31.250.1, port 1587, client-hostname

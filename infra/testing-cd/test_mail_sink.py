@@ -142,8 +142,11 @@ class SetupReadinessTest(unittest.TestCase):
                                         "Gateway": "172.31.250.1"}]},
                    "Containers": {"identity": {"IPv4Address": "172.31.250.2/29"}}}
         identity = {"Id": "identity", "State": {"Running": True, "Pid": 42},
+                    "Path": "java", "Args": ["-jar", "/app/app.jar"],
                     "Config": {"Labels": {"com.docker.compose.project": ready.PROJECT,
                                           "com.docker.compose.service": "identity-service"},
+                               "Entrypoint": ["java", "-jar", "/app/app.jar"], "Cmd": None,
+                               "User": "10001:10001",
                                "Env": ["roomscanner.identity.mail.enabled=false",
                                        "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 "
                                        "-Djavax.net.ssl.trustStorePassword=changeit "
@@ -176,6 +179,30 @@ class SetupReadinessTest(unittest.TestCase):
                 network, identity = self.layout()
                 network["Options"] = options
                 with self.assertRaisesRegex(RuntimeError, "unexpected mail network"):
+                    ready.check_layout(network, identity)
+
+    def test_expected_identity_launcher_without_additional_arguments(self):
+        for cmd in (None, []):
+            with self.subTest(cmd=cmd):
+                network, identity = self.layout()
+                identity["Config"]["Cmd"] = cmd
+                self.assertEqual(ready.check_layout(network, identity), 42)
+
+    def test_unexpected_or_unverifiable_identity_launcher_is_refused(self):
+        for field, value in (
+                ("Entrypoint", ["other-java", "-jar", "/app/app.jar"]),
+                ("Cmd", ["unexpected"]), ("User", "0:0"), ("Path", "other-java"),
+                ("Args", ["-jar", "/app/app.jar", "unexpected"]),
+                ("Cmd", None), ("Entrypoint", None), ("User", None),
+                ("Path", None), ("Args", None)):
+            with self.subTest(field=field, value=value):
+                network, identity = self.layout()
+                target = identity if field in ("Path", "Args") else identity["Config"]
+                if value is None:
+                    target.pop(field)
+                else:
+                    target[field] = value
+                with self.assertRaisesRegex(RuntimeError, "unexpected Identity JVM launcher"):
                     ready.check_layout(network, identity)
 
     def test_only_ready_isolated_identity_with_mail_disabled_can_be_probed(self):

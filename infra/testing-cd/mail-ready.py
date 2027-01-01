@@ -133,6 +133,16 @@ def check_layout(network, identity):
             and labels.get("com.docker.compose.project") == PROJECT
             and labels.get("com.docker.compose.service") == "identity-service",
             "unexpected Identity container")
+    # Both service Dockerfiles launch the non-root Java process directly.
+    # Inspect the effective launcher as well as its environment so an overridden
+    # entrypoint or command cannot make the truststore options irrelevant.
+    config = identity["Config"]
+    launcher = ["java", "-jar", "/app/app.jar"]
+    require(config.get("Entrypoint") == launcher
+            and "Cmd" in config and config["Cmd"] in (None, [])
+            and config.get("User") == "10001:10001"
+            and identity.get("Path") == launcher[0] and identity.get("Args") == launcher[1:],
+            "unexpected Identity JVM launcher")
     mounts = [m for m in identity["Mounts"] if m["Destination"] == MOUNTED_STORE]
     require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
             and mounts[0]["Source"] == STORE and mounts[0]["RW"] is False,
