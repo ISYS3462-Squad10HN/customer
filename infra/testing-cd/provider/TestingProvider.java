@@ -21,7 +21,13 @@ public class TestingProvider {
         throw new IllegalStateException("Invalid PP fixture mode");
       }
       if ("paired".equals(mode)) {
-        for (String flag : new String[] {"fixture.bookings", "fixture.events", "fixture.payouts"}) {
+        for (String flag :
+            new String[] {
+              "fixture.bookings",
+              "fixture.events",
+              "fixture.payouts",
+              "fixture.pp-usd-quote-cutover"
+            }) {
           if (!"false".equalsIgnoreCase(env.getProperty(flag, "false"))) {
             throw new IllegalStateException("Paired PP mode cannot enable a PP fixture feature");
           }

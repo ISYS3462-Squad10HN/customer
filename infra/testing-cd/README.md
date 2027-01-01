@@ -84,7 +84,8 @@ Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
 
 The standalone fixture-process property `fixture.provider.mode` defaults to
 `offline`. Its separate `paired` source guard excludes the PP catalogue,
-bookings, event suggestions and payout fixture beans; contradictory PP-only feature switches fail startup.
+bookings, event suggestions and payout fixture beans; contradictory PP-only
+feature switches, including the USD quote-cutover initializer, fail startup.
 PMS fixtures keep their existing independent setting and their own broker
 identity. There is no fallback to PP fixtures in paired mode.
 

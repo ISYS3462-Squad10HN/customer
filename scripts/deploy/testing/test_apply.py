@@ -130,14 +130,14 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_not_called()
 
     def test_provider_overlay_reuses_the_verified_image_and_is_removed_on_rollback(self):
-        # A protected file or ambient value alone must never initialize the new fixture epoch.
-        (self.root / ".env").write_text("FIXTURE_PP_USD_QUOTE_CUTOVER=true\n")
         stack = deploy.Stack(self.root, self.root)
         stack.compose = Mock()
         stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
-        # An ordinary signed update must stay offline even if the host asks for a partner window.
-        (self.root / ".env").write_text("FIXTURE_PROVIDER_MODE=paired\n")
-        with patch.dict(os.environ, FIXTURE_PROVIDER_MODE="paired"), patch.object(deploy, "run"):
+        # Neither a partner window nor a writer request may leak into ordinary signed delivery.
+        (self.root / ".env").write_text(
+            "FIXTURE_PROVIDER_MODE=paired\nFIXTURE_PP_USD_QUOTE_CUTOVER=true\n")
+        with patch.dict(os.environ, FIXTURE_PROVIDER_MODE="paired",
+                        FIXTURE_PP_USD_QUOTE_CUTOVER="true"), patch.object(deploy, "run"):
             stack.use_images(self.previous, [], True)
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]

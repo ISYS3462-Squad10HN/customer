@@ -155,7 +155,13 @@ class TestingProviderTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"fixture.bookings", "fixture.events", "fixture.payouts"})
+  @ValueSource(
+      strings = {
+        "fixture.bookings",
+        "fixture.events",
+        "fixture.payouts",
+        "fixture.pp-usd-quote-cutover"
+      })
   void pairedModeRefusesConflictingProviderFeature(String flag) {
     runner
         .withPropertyValues("fixture.provider.mode=paired", flag + "=true")
