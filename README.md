@@ -3,7 +3,7 @@
 [![Latest pull request CI](https://github.com/ISYS3462-Squad10HN/customer/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/ISYS3462-Squad10HN/customer/actions/workflows/ci.yml)
 [![Latest pull request documentation link check](https://github.com/ISYS3462-Squad10HN/customer/actions/workflows/documentation.yml/badge.svg?event=pull_request)](https://github.com/ISYS3462-Squad10HN/customer/actions/workflows/documentation.yml)
 
-Team 19 builds the Customer Portal for Squad 10 (Hanoi), working with the [Provider Portal](https://github.com/ISYS3462-Squad10HN/provider) and [shared squad API contract](https://github.com/ISYS3462-Squad10HN/api-contract). The M2 target is Ultimo. The operating markets are Japan and South Korea; Tokyo and Seoul are the initial demo cities.
+Team 19 builds the Customer Portal for Squad 10 (Hanoi), working with the [Provider Portal](https://github.com/ISYS3462-Squad10HN/provider) and [shared squad API contract](https://github.com/ISYS3462-Squad10HN/api-contract). The M2 target is Ultimo. Squad 10 owns the Japan and South Korea markets, with Tokyo and Seoul as the initial demo cities. The portal can also show registered listings from partner squads through PMS.
 
 **Start here:** [Run locally](BOOTSTRAP.md) · [Stage Board](https://github.com/orgs/ISYS3462-Squad10HN/projects/4/views/1) · [M2 plan](https://github.com/ISYS3462-Squad10HN/customer/issues/13) · [Contributing](CONTRIBUTING.md) · [M2 architecture](docs/design/M2-C4-Views.md)
 

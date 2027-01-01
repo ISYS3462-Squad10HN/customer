@@ -77,6 +77,59 @@ test('CP-LOGIN-S01: focuses the first field to fix before calling Identity', asy
   expect(document.activeElement).toBe(page.field('email'));
 });
 
+test('switching sign-in methods animates the field height without replacing the password', () => {
+  const page = mount({ kind: 'rejected' });
+  const fields = page.form.querySelector<HTMLElement>('.auth__method-fields')!;
+  const password = page.field('password');
+  password.value = 'Synthetic1!';
+  const cancel = vi.fn();
+  const animate = vi.fn<(frames: Keyframe[]) => { cancel: typeof cancel }>(
+    () => ({ cancel }),
+  );
+  const descriptor = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    'animate',
+  );
+  Object.defineProperty(Element.prototype, 'animate', {
+    configurable: true,
+    value: animate,
+  });
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: true })),
+  );
+  vi.spyOn(fields, 'getBoundingClientRect').mockImplementation(
+    () => ({ height: page.field('email') ? 52 : 145 }) as DOMRect,
+  );
+  const switchTo = (method: string) =>
+    act(() =>
+      page.form
+        .querySelector<HTMLInputElement>(`input[value="${method}"]`)!
+        .click(),
+    );
+  const heights = () => animate.mock.calls.at(-1)?.[0];
+  try {
+    switchTo('phone');
+    expect(heights()).toEqual([
+      { blockSize: '52px', overflow: 'clip' },
+      { blockSize: '145px', overflow: 'clip' },
+    ]);
+    switchTo('email');
+    expect(cancel).toHaveBeenCalled();
+    expect(heights()).toEqual([
+      { blockSize: '145px', overflow: 'clip' },
+      { blockSize: '52px', overflow: 'clip' },
+    ]);
+    expect(page.field('password')).toBe(password);
+    expect(password.value).toBe('Synthetic1!');
+  } finally {
+    if (descriptor)
+      Object.defineProperty(Element.prototype, 'animate', descriptor);
+    else Reflect.deleteProperty(Element.prototype, 'animate');
+    vi.unstubAllGlobals();
+  }
+});
+
 test('sign-in has persistent floating labels and does not send credentials offline', async () => {
   const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   try {

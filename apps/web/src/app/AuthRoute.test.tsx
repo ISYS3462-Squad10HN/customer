@@ -77,7 +77,7 @@ test('both addresses open directly with their own form on the matching side', as
   expect(heading()).toBe('Create account');
   expect(card()?.dataset.side).toBe('register');
   expect(host.querySelector('.auth-art__caption')?.textContent).toBe(
-    'Stays in Japan & South Korea',
+    'Find your next stay.',
   );
   // The scene is decorative; the form keeps the page's only heading.
   expect(host.querySelectorAll('main h1')).toHaveLength(1);

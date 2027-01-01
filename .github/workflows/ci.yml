@@ -63,6 +63,7 @@ jobs:
           python3 -B scripts/release/test_testing_poll.py
           python3 -B scripts/release/test_testing_signed_handoff.py -v
           python3 -B scripts/deploy/testing/test_apply.py
+          python3 -B scripts/deploy/testing/test_rehearsal_ledger.py -v
           python3 -B verification/test_testing_rehearsal_observations.py -v
           python3 -B verification/test_testing_rehearsal_model.py -v
       - name: Test change routing and required check
