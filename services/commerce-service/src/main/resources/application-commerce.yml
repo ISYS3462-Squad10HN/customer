@@ -46,6 +46,9 @@ server:
 commerce:
   checkout:
     enabled: ${COMMERCE_CHECKOUT_ENABLED:true}
+  premium:
+    # Optional, approved environment origin. Omit to keep normal Premium checkout off.
+    checkout-origin: ${COMMERCE_PREMIUM_CHECKOUT_ORIGIN:}
   payout:
     # Turn off only to show a hotel payout before the stay has ended.
     wait-for-check-out: ${COMMERCE_PAYOUT_WAIT_FOR_CHECK_OUT:true}

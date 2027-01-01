@@ -179,8 +179,11 @@ final class PmsGateway implements Gateway {
       text(err, "message");
       if (err.path("retryable").asBoolean()) throw new TimeoutException();
       String code = text(err, "code");
-      if ("INVALID_CURSOR".equals(code)) throw new InvalidSelection(InvalidSelection.Reason.CURSOR);
-      if ("UNKNOWN_CITY".equals(code)) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+      if ("INVALID_CURSOR".equals(code)
+          && !args.containsKey("providerId")
+          && args.containsKey("cursor")) throw new InvalidSelection(InvalidSelection.Reason.CURSOR);
+      if ("UNKNOWN_CITY".equals(code) && !args.containsKey("providerId"))
+        throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
       if (("PROVIDER_NOT_FOUND".equals(code) && args.containsKey("providerId"))
           || ("ROOM_NOT_FOUND".equals(code) && args.containsKey("roomId"))) return Optional.empty();
       throw new InvalidReply();

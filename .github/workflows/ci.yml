@@ -398,7 +398,6 @@ jobs:
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
           VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
-          VITE_STRIPE_SANDBOX_CHECKOUT: 'true'
           VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
           VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build

@@ -55,8 +55,10 @@ Room booking requires an independently approved partner connection.
    gateway's read-only Redis credential, and the private Identity Redis host.
    Only backend A receives `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` and
    `COMMERCE_WEBHOOK_SECRET`. Use the Production test destination's signing
-   secret and test-mode keys. Set the relay address and Commerce source IP to
-   `COMMERCE_CHECKOUT_ENABLED=true` only when ready to admit checkout. Never
+   secret and test-mode keys. Keep the canonical normal Premium checkout origin
+   (`COMMERCE_PREMIUM_CHECKOUT_ORIGIN`) blank until the operator confirms this
+   environment's HTTPS portal origin; then set that exact origin on backend A.
+   Keep `COMMERCE_CHECKOUT_ENABLED=false` until ready to admit checkout. Never
    print rendered Compose configuration or credentials. Prepare the Production
    Stripe test destination with delivery disabled until the route is ready.
 5. Enable the reviewed Redis gateway ACL on backend A during an approved

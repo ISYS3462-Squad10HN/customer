@@ -5,6 +5,7 @@ import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.CheckoutAdmission;
 import io.roomscanner.customer.commerce.application.DemoPaymentProcessor;
 import io.roomscanner.customer.commerce.application.PaymentPort;
+import io.roomscanner.customer.commerce.application.PremiumCheckoutDestination;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +26,7 @@ public class CardPaymentController {
   private final BookingPaymentService payments;
   private final JdbcTemplate db;
   private final String publishableKey;
+  private final PremiumCheckoutDestination premiumCheckout;
 
   @Value("${commerce.checkout.enabled:true}")
   private boolean checkoutEnabled = true;
@@ -33,25 +35,22 @@ public class CardPaymentController {
       DemoPaymentProcessor processor,
       BookingPaymentService payments,
       JdbcTemplate db,
-      @Value("${commerce.stripe.publishable-key:}") String publishableKey) {
+      @Value("${commerce.stripe.publishable-key:}") String publishableKey,
+      PremiumCheckoutDestination premiumCheckout) {
     this.processor = processor;
     this.payments = payments;
     this.db = db;
     this.publishableKey = publishableKey;
-  }
-
-  private boolean cardInputAvailable() {
-    return processor.acceptsCardTokens()
-        && publishableKey != null
-        && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
+    this.premiumCheckout = premiumCheckout;
   }
 
   /** The page shows the card form only when a test-mode key is set and Stripe takes payments. */
   @GetMapping("/payments/config")
   public Map<String, Object> config() {
-    var usable = cardInputAvailable();
+    var usable = payments.cardInputAvailable(publishableKey);
     var config = new HashMap<String, Object>();
     config.put("publishableKey", usable ? publishableKey : null);
+    config.put("premiumCheckoutOrigin", usable ? premiumCheckout.normalOrigin() : null);
     return config;
   }
 
@@ -67,10 +66,15 @@ public class CardPaymentController {
     var order = premiumOrder(customer, id);
     if (!"REQUIRES_ACTION".equals(order.get("status")))
       return Map.of("status", order.get("status"));
-    if (!cardInputAvailable() && order.get("capture_started_at") == null)
-      throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    boolean started = order.get("capture_started_at") != null;
+    if (!started) {
+      premiumCheckout.requireAvailable();
+      if (!payments.cardInputAvailable(publishableKey))
+        throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    }
     try {
-      var attempt = cardInputAvailable() ? claimCapture(id) : 0;
+      // A recorded attempt permits reconciliation only, even if its claim changes concurrently.
+      var attempt = started ? 0 : claimCapture(id);
       if (attempt > 0) payments.confirm(id, capture(id, token, order, attempt));
       // An earlier attempt may have charged the card. Find it; never charge a second time.
       else

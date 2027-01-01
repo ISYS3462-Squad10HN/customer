@@ -85,6 +85,7 @@ test("The opt-in confines Stripe credentials and the private mail network", () =
   assert.equal(networks["rs508-stripe"].external, true);
   assert.equal(networks["rs508-stripe"].name, "roomscanner-prod-stripe");
   assert.equal(commerce.environment.COMMERCE_CHECKOUT_ENABLED, "false");
+  assert.equal(commerce.environment.COMMERCE_PREMIUM_CHECKOUT_ORIGIN, "");
   assert.equal(commerce.environment.SPRING_DATASOURCE_USERNAME, "commerce_sandbox");
   assert.equal(identity.environment["roomscanner.identity.directory.username"], "identity_sandbox");
   assert.equal(identity.environment["roomscanner.identity.sandbox-emails"].split(",").length, 4);

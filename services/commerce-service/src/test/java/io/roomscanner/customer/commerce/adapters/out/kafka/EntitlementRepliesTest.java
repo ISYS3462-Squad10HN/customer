@@ -9,7 +9,9 @@ import static org.mockito.Mockito.when;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
+import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.CommerceOutbox;
+import io.roomscanner.customer.commerce.application.PremiumCheckoutDestination;
 import io.roomscanner.customer.commerce.application.PremiumMembershipService;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -39,7 +41,14 @@ class EntitlementRepliesTest extends CommerceDatabaseTest {
   private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
   private final PremiumMembershipService memberships =
       new PremiumMembershipService(
-          jdbc, tx, new CommerceRepository(jdbc), new CommerceOutbox(jdbc), clock);
+          jdbc,
+          tx,
+          new CommerceRepository(jdbc),
+          new CommerceOutbox(jdbc),
+          clock,
+          new PremiumCheckoutDestination("https://portal.example", false),
+          mock(BookingPaymentService.class),
+          "");
   private final List<ProducerRecord<String, byte[]>> sent = new ArrayList<>();
 
   @SuppressWarnings("unchecked")
