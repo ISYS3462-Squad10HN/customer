@@ -1213,6 +1213,157 @@ class GoogleOAuthBoundaryTest(unittest.TestCase):
             with self.subTest(config=config), self.assertRaisesRegex(RuntimeError, "Google OAuth"):
                 deploy.guard_google_oauth(config, True)
 
+    def live_config(self):
+        name = deploy.PROJECT + "_google-oauth"
+        workload_id, network_id = "e" * 64, "f" * 64
+        identity = {
+            "Id": workload_id, "Name": "/identity-fixture",
+            "Config": {"Env": ["roomscanner.identity.sso.enabled=false"]},
+            "HostConfig": {"ExtraHosts": ["oauth2.googleapis.com:10.42.0.1"], "PortBindings": {}},
+            "NetworkSettings": {"Networks": {deploy.PROJECT + "_app": {},
+                name: {"NetworkID": network_id, "IPAddress": "10.42.0.2", "IPPrefixLen": 29}}, "Ports": {}},
+        }
+        network = {"Id": network_id, "Name": name, "Driver": "bridge", "Scope": "local", "Internal": True,
+                   "IPAM": {"Config": [{"Subnet": "10.42.0.0/29", "Gateway": "10.42.0.1"}]},
+                   "Containers": {workload_id: {"Name": "identity-fixture", "IPv4Address": "10.42.0.2/29",
+                                                "IPv6Address": ""}}}
+        return identity, network
+
+    def test_live_google_layout_requires_exact_identity_peer_and_binding(self):
+        stack = deploy.Stack(Path("/fixture"), Path("/fixture"))
+        stack.google_oauth = True
+        identity, network = self.live_config()
+        with patch.object(deploy, "run", return_value=json.dumps([network])) as run:
+            stack.verify_google_oauth(self.config(), identity)
+            run.assert_called_once_with(*deploy.DOCKER, "network", "inspect", deploy.PROJECT + "_google-oauth")
+
+        name = deploy.PROJECT + "_google-oauth"
+        changes = (
+            lambda c, d, n: d["NetworkSettings"]["Networks"].pop(name),
+            lambda c, d, n: d["NetworkSettings"]["Networks"].update({"other": {}}),
+            lambda c, d, n: d["NetworkSettings"]["Networks"][name].update({"IPAddress": "10.42.0.3"}),
+            lambda c, d, n: d["NetworkSettings"]["Networks"][name].update({"NetworkID": "other"}),
+            lambda c, d, n: d["HostConfig"].update({"ExtraHosts": []}),
+            lambda c, d, n: d["HostConfig"]["ExtraHosts"].append("oauth2.googleapis.com:10.42.0.1"),
+            lambda c, d, n: d["Config"].update({"Env": ["roomscanner.identity.sso.enabled=true"]}),
+            lambda c, d, n: n["Containers"].update({"other": {"Name": "other"}}),
+            lambda c, d, n: n.update({"Internal": False}),
+            lambda c, d, n: n.update({"EnableIPv6": True}),
+            lambda c, d, n: n["IPAM"]["Config"][0].update({"Gateway": "10.42.0.3"}),
+        )
+        for change in changes:
+            config = self.config()
+            identity, network = self.live_config()
+            change(config, identity, network)
+            with self.subTest(identity=identity, network=network), \
+                    patch.object(deploy, "run", return_value=json.dumps([network])), \
+                    self.assertRaisesRegex(RuntimeError, "Google OAuth"):
+                stack.verify_google_oauth(config, identity)
+
+    def test_disabled_runtime_rejects_residual_google_route_or_sso(self):
+        stack = deploy.Stack(Path("/fixture"), Path("/fixture"))
+        stack.google_oauth = False
+        actual = {"Config": {"Env": ["roomscanner.identity.sso.enabled=false"]},
+                  "NetworkSettings": {"Networks": {deploy.PROJECT + "_app": {}}}, "HostConfig": {}}
+        with patch.object(deploy, "run") as run:
+            stack.verify_google_oauth({}, actual)
+            actual["HostConfig"]["ExtraHosts"] = ["oauth2.googleapis.com:10.42.0.1"]
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                stack.verify_google_oauth({}, actual)
+            del actual["HostConfig"]["ExtraHosts"]
+            actual["NetworkSettings"]["Networks"][deploy.PROJECT + "_google-oauth"] = {}
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                stack.verify_google_oauth({}, actual)
+            del actual["NetworkSettings"]["Networks"][deploy.PROJECT + "_google-oauth"]
+            actual["Config"]["Env"] = ["roomscanner.identity.sso.enabled=true"]
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                stack.verify_google_oauth({}, actual)
+            run.assert_not_called()
+
+    def config_transition(self, directory):
+        images = dict.fromkeys(deploy.PORTS, OLD)
+        (directory / "active.json").write_text(json.dumps({"revision": A, "images": images}))
+        overlay = {unit: {"image": f"roomscanner/{unit}:testing-{OLD[7:]}", "pull_policy": "never"}
+                   for unit in images}
+        (directory / "images.json").write_text(json.dumps({"services": overlay}))
+        stack = Mock(google_oauth=True)
+        stack.inspect.return_value = {"Image": OLD, "State": {"Running": True, "OOMKilled": False}}
+        return stack, images
+
+    def test_config_only_apply_recreates_identity_and_does_not_change_image_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, images = self.config_transition(root)
+            before = (root / "active.json").read_bytes()
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                    patch.object(deploy, "verify_testing_fixture") as fixture:
+                deploy.google_oauth_config(stack, root, "apply")
+            stack.compose.assert_called_once_with(
+                "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
+                "identity-service", overlay=True, timeout=180)
+            stack.verify.assert_called_once_with(images, stack.config.return_value)
+            fixture.assert_called_once_with(False)
+            self.assertFalse((root / "google-oauth-config.pending").exists())
+            self.assertEqual((root / "active.json").read_bytes(), before)
+
+    def test_config_failure_leaves_hold_until_explicit_reconcile_or_revert(self):
+        for recovery in ("reconcile", "revert"):
+            with self.subTest(recovery=recovery), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stack, images = self.config_transition(root)
+                marker = root / "google-oauth-config.pending"
+                stack.verify.side_effect = RuntimeError("synthetic readiness failure")
+                with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                        patch.object(deploy, "verify_testing_fixture") as fixture:
+                    with self.assertRaisesRegex(RuntimeError, "synthetic readiness"):
+                        deploy.google_oauth_config(stack, root, "apply")
+                    self.assertEqual(json.loads(marker.read_text()), {"action": "apply", "revision": A})
+                    fixture.assert_not_called()
+                    with self.assertRaisesRegex(RuntimeError, "configuration recovery"):
+                        deploy.google_oauth_config(stack, root, "apply")
+                    if recovery == "revert":
+                        stack.google_oauth = False
+                    stack.verify.side_effect = None
+                    deploy.google_oauth_config(stack, root, recovery)
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(stack.compose.call_count, 2)
+                    fixture.assert_called_once_with(False)
+
+    def test_fixture_failure_after_recreation_retains_hold_and_old_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, _ = self.config_transition(root)
+            before = (root / "active.json").read_bytes()
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                    patch.object(deploy, "verify_testing_fixture", side_effect=RuntimeError("fixture unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "fixture unavailable"):
+                    deploy.google_oauth_config(stack, root, "apply")
+            self.assertTrue((root / "google-oauth-config.pending").exists())
+            self.assertEqual((root / "active.json").read_bytes(), before)
+            stack.verify.assert_called_once()
+
+    def test_config_transition_refuses_wrong_images_and_unarmed_reconcile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, _ = self.config_transition(root)
+            marker = root / "google-oauth-config.pending"
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=NEW):
+                with self.assertRaisesRegex(RuntimeError, "configuration recovery"):
+                    deploy.google_oauth_config(stack, root, "reconcile")
+                with self.assertRaisesRegex(RuntimeError, "unexpected accepted image"):
+                    deploy.google_oauth_config(stack, root, "apply")
+            stack.compose.assert_not_called()
+            self.assertFalse(marker.exists())
+
+    def test_current_read_checks_live_google_scope_before_returning_revision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, _ = self.config_transition(root)
+            stack.verify_google_oauth.side_effect = RuntimeError("unexpected live Google OAuth path")
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                deploy.current_revision(stack, root / "active.json", root / "pending.json", self.config())
+            stack.verify_google_oauth.assert_called_once()
+
     def test_optional_overlay_is_not_loaded_by_default(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

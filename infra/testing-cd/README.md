@@ -157,7 +157,7 @@ The Identity environment template includes independent, default-off `TESTING_IDE
 2. Prepare and accept the separate [Google-only Testing relay](google-oauth-egress.md). Identity exchanges Google's code at its token service on port 443. Keep the VM isolated and TLS end to end; do not enable the separate Identity or Web switch without this path.
 3. Add every tester's Google account as a test user in Google. Others cannot sign in while the app is in testing there.
 
-Then check a new and a returning customer, refresh, sign-out and a protected page. To turn off only Google, set `TESTING_IDENTITY_SSO_ENABLED=false` and recreate Identity. Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
+Then check a new and a returning customer, refresh, sign-out and a protected page. To turn off only Google, set `TESTING_IDENTITY_SSO_ENABLED=false` and use the reviewed [Google configuration-only action](google-oauth-egress.md#signed-testing-integration). Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
 
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
