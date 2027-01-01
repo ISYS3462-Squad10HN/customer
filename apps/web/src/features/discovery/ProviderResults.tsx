@@ -6,7 +6,12 @@ import { StayDates } from './StayDates';
 import { Amenities } from './Amenities';
 import { filterLabels } from './filterCriteria';
 import { providerRoomsHref } from './roomList';
-import { featuredCities, marketFor } from './destinations';
+import {
+  featuredCities,
+  marketFor,
+  registeredSharedMarketOwner,
+} from './destinations';
+import { RatingValue } from './HotelRating';
 import { searchHref, searchParams } from './searchCriteria';
 import type { SearchCriteria, StayCriteria } from './searchCriteria';
 import type { ProviderResult } from './providerSearch';
@@ -330,6 +335,11 @@ export function ProviderSearchFeedback({
                 </p>
               ) : null}
               <Amenities items={provider.amenities} />
+              {provider.rating && (
+                <p className="provider-rating">
+                  <RatingValue rating={provider.rating} />
+                </p>
+              )}
             </div>
             <div className="discovery-provider__summary">
               <p>
@@ -346,7 +356,7 @@ export function ProviderSearchFeedback({
                       ? 'Booking for shared listings is not available here yet.'
                       : 'Choose dates to check availability.'}
                   </p>
-                  {provider.sourceSquadId == null && (
+                  {provider.sourceSquadId == null ? (
                     <div className="provider-actions">
                       <RoomListLink provider={provider} stay={stay} />
                       <StayDates
@@ -355,6 +365,13 @@ export function ProviderSearchFeedback({
                         name={provider.providerName}
                       />
                     </div>
+                  ) : (
+                    provider.sourceSquadId ===
+                      registeredSharedMarketOwner(stay.cityCode) && (
+                      <div className="provider-actions">
+                        <RoomListLink provider={provider} stay={stay} />
+                      </div>
+                    )
                   )}
                 </>
               ) : (
