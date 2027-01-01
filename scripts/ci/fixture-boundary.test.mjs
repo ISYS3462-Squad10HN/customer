@@ -91,6 +91,19 @@ test('the PR tests a separately labelled packaged Testing web image while preser
   assert.doesNotMatch(step, /docker save|upload-artifact/);
 });
 
+test('only the Testing web build shows the Google button (#20)', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const step = name => ci.split(`      - name: ${name}`)[1].split('      - name:')[0];
+  assert.match(
+    step('Type-check and bundle'),
+    /VITE_SSO_GOOGLE: \$\{\{ inputs\.testing_discovery_fixture && 'true' \|\| 'false' \}\}/,
+  );
+  assert.match(step('Build and verify the candidate Testing web image'), /VITE_SSO_GOOGLE: 'true'/);
+  assert.equal(ci.match(/VITE_SSO_GOOGLE/g).length, 2);
+  assert.match(read('.github/workflows/main-validation.yml'), /testing_discovery_fixture: true/);
+  assert.doesNotMatch(read('.github/workflows/release.yml'), /testing_discovery_fixture|VITE_SSO_GOOGLE/);
+});
+
 test('Testing web image check requires its label, exact revision, and both baked catalogue markers', () => {
   const script = read('scripts/ci/check-testing-web-image.sh');
   const sha = 'a'.repeat(40);
