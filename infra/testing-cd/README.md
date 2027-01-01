@@ -157,7 +157,13 @@ The Identity environment template includes independent, default-off `TESTING_IDE
 2. Prepare and accept the separate [Google-only Testing relay](google-oauth-egress.md). Identity exchanges Google's code at its token service on port 443. Keep the VM isolated and TLS end to end; do not enable the separate Identity or Web switch without this path.
 3. Add every tester's Google account as a test user in Google. Others cannot sign in while the app is in testing there.
 
-Then check a new and a returning customer, refresh, sign-out and a protected page. To turn off only Google, set `TESTING_IDENTITY_SSO_ENABLED=false` and use the reviewed [Google configuration-only action](google-oauth-egress.md#signed-testing-integration). Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
+The button has its own switch, off by default. Turn Google on in this order:
+
+1. After accepting the restricted provider path, set `TESTING_IDENTITY_SSO_ENABLED=true` and use the reviewed [Google configuration-only apply](google-oauth-egress.md#signed-testing-integration) to recreate Identity. `/api/auth/sso/google/authorization` must answer 302 through the real ingress. This does not prove that Identity can reach Google, so verify the restricted way out separately.
+2. Set the repository variable `ROOMSCANNER_TESTING_GOOGLE_SIGN_IN` to `true` and deploy a new signed Testing web build. Normal releases ignore this variable.
+3. Check a new and a returning customer, refresh, sign-out and a protected page. If one fails, turn Google off again.
+
+Turn Google off in the opposite order, so that no customer sees a button that does not work. First delete the variable, and deploy a new signed Testing web build or the last approved one without the button. Then set `TESTING_IDENTITY_SSO_ENABLED=false` and use the reviewed [Google configuration-only action](google-oauth-egress.md#signed-testing-integration). Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
 
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
