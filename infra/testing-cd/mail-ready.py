@@ -22,8 +22,15 @@ def require(condition, message):
 
 def check_layout(network, identity):
     labels = network.get("Labels") or {}
+    options = network.get("Options")
+    # Newer Docker engines report these ordinary defaults instead of an empty map.
+    defaults = {"com.docker.network.enable_ipv4": "true",
+                "com.docker.network.enable_ipv6": "false"}
+    safe_options = options is None or (
+        isinstance(options, dict)
+        and all(key in defaults and value == defaults[key] for key, value in options.items()))
     require(network.get("Internal") is True and network.get("Driver") == "bridge"
-            and not network.get("Options") and labels.get("com.docker.compose.project") == PROJECT
+            and safe_options and labels.get("com.docker.compose.project") == PROJECT
             and labels.get("com.docker.compose.network") == "rs508-mail"
             and network.get("IPAM", {}).get("Config") == [{"Subnet": "172.31.250.0/29",
                                                           "Gateway": "172.31.250.1"}],

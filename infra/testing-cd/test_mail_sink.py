@@ -149,6 +149,32 @@ class SetupReadinessTest(unittest.TestCase):
                                 "Destination": "/etc/roomscanner/mail/ca.p12"}]}
         return network, identity
 
+    def test_default_network_options_from_supported_engine_shapes(self):
+        defaults = {"com.docker.network.enable_ipv4": "true",
+                    "com.docker.network.enable_ipv6": "false"}
+        # Docker 29.10.1 reports both defaults; older engines may omit them.
+        for options in (None, {}, defaults,
+                        {"com.docker.network.enable_ipv4": "true"},
+                        {"com.docker.network.enable_ipv6": "false"}):
+            with self.subTest(options=options):
+                network, identity = self.layout()
+                network["Options"] = options
+                self.assertEqual(ready.check_layout(network, identity), 42)
+
+    def test_unexpected_network_options_are_refused(self):
+        ipv4 = "com.docker.network.enable_ipv4"
+        ipv6 = "com.docker.network.enable_ipv6"
+        for options in ({ipv4: "false"}, {ipv6: "true"},
+                        {ipv4: True}, {ipv6: None},
+                        {ipv4: "true", ipv6: "false", "unexpected": "value"},
+                        {"unexpected": None}, {ipv4: {"unexpected": "true"}},
+                        [], "", False):
+            with self.subTest(options=options):
+                network, identity = self.layout()
+                network["Options"] = options
+                with self.assertRaisesRegex(RuntimeError, "unexpected mail network"):
+                    ready.check_layout(network, identity)
+
     def test_only_ready_isolated_identity_with_mail_disabled_can_be_probed(self):
         network, identity = self.layout()
         self.assertEqual(ready.check_layout(network, identity), 42)
