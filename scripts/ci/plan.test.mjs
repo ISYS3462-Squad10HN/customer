@@ -109,10 +109,13 @@ test('the upper-bound plan contains exactly the deployable Maven reactor modules
   const pom = readFileSync(new URL('../../pom.xml', import.meta.url), 'utf8');
   const reactor = [...pom.matchAll(/<module>([^<]+)<\/module>/g)].map(match => match[1]).sort();
   const library = 'services/registry-client-security';
-  assert.ok(reactor.includes(library));
-  assert.deepEqual(select([], 'full').java.map(unit => unit.path).sort(), reactor.filter(path => path !== library));
+  const engagement = 'services/engagement-mtls';
+  assert.ok(reactor.includes(library) && reactor.includes(engagement));
+  assert.deepEqual(select([], 'full').java.map(unit => unit.path).sort(), reactor.filter(path => path !== library && path !== engagement));
+  assert.deepEqual(select([engagement + '/src/main/java/MutualTls.java']).java.map(unit => unit.name).sort(),
+    ['event-service', 'notification-service']);
   const affected = select([library + '/src/main/java/RegistryAuthAutoConfiguration.java']).java;
-  assert.deepEqual(affected.map(unit => unit.path).sort(), reactor.filter(path => path !== library && path !== 'infra/service-registry'));
+  assert.deepEqual(affected.map(unit => unit.path).sort(), reactor.filter(path => path !== library && path !== engagement && path !== 'infra/service-registry'));
   assert.ok(affected.every(unit => unit.verify));
   assert.deepEqual(affected.filter(unit => unit.registryAuth).map(unit => unit.name), ['api-gateway']);
   assert.ok(!select(['infra/api-gateway/pom.xml']).java[0].registryAuth);

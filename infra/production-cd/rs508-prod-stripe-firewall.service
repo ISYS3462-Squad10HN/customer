@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict RoomScanner Production sandbox Stripe ingress
+Before=rs508-prod-stripe.socket
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/roomscanner-production/rs508-prod-stripe/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet rs508_prod_stripe
+
+[Install]
+WantedBy=multi-user.target

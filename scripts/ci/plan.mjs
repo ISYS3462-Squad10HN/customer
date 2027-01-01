@@ -61,6 +61,10 @@ export function select(paths, mode = 'diff') {
       selectAll();
       continue;
     }
+    if (file.startsWith('services/engagement-mtls/')) {
+      for (const unit of javaModules) if (['event-service', 'notification-service'].includes(unit.name)) selectJava(unit, true);
+      continue;
+    }
     if (file.startsWith('services/registry-client-security/')) {
       for (const unit of javaModules) if (unit.name !== 'service-registry') selectJava(unit, true);
       continue;

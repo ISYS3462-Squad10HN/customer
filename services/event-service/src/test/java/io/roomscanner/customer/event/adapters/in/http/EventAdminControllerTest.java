@@ -84,6 +84,7 @@ class EventAdminControllerTest {
   private static final String PATCH = "application/merge-patch+json";
   private final MemoryStore store = new MemoryStore();
   private MockMvc mvc;
+  private EventAdminController controller;
 
   @BeforeEach
   void setup() {
@@ -93,7 +94,8 @@ class EventAdminControllerTest {
             (city, country, code) -> Optional.of(event().details().market()),
             () -> ID,
             Clock.systemUTC());
-    mvc = MockMvcBuilders.standaloneSetup(new EventAdminController(app)).build();
+    controller = new EventAdminController(app);
+    mvc = MockMvcBuilders.standaloneSetup(controller).build();
   }
 
   @Test
@@ -145,6 +147,44 @@ class EventAdminControllerTest {
     store.rejectWrite = false;
     mvc.perform(admin(delete("/events/{eventId}", ID))).andExpect(status().isNoContent());
     mvc.perform(admin(delete("/events/1-1-1-1-1"))).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void verifiedPrivateHopPreservesAdminWriteAuthorization() throws Exception {
+    var gateway = new EventGatewaySession("event-fixture", Clock.systemUTC());
+    var app = MockMvcBuilders.standaloneSetup(controller).addFilters(gateway).build();
+    app.perform(
+            hop(post("/events").contentType("application/json").content(WRITE), "CUSTOMER")
+                .with(
+                    r -> {
+                      r.addUserRole("ADMIN");
+                      return r;
+                    }))
+        .andExpect(status().isForbidden());
+    org.assertj.core.api.Assertions.assertThat(store.saved).isNull();
+    app.perform(hop(post("/events").contentType("application/json").content(WRITE), "ADMIN"))
+        .andExpect(status().isCreated());
+    app.perform(
+            hop(
+                patch("/events/{eventId}", ID)
+                    .contentType(PATCH)
+                    .content("{\"description\":\"Parade\"}"),
+                "ADMIN"))
+        .andExpect(status().isOk());
+    app.perform(hop(delete("/events/{eventId}", ID), "CUSTOMER")).andExpect(status().isForbidden());
+    app.perform(hop(delete("/events/{eventId}", ID), "ADMIN")).andExpect(status().isNoContent());
+  }
+
+  private MockHttpServletRequestBuilder hop(MockHttpServletRequestBuilder request, String role) {
+    return request
+        .header("X-Event-Gateway", "event-fixture")
+        .header("X-Customer-Id", UUID.randomUUID().toString())
+        .header("X-Customer-Role", role)
+        .header("X-Session-Id", UUID.randomUUID().toString())
+        .header("X-Token-Id", UUID.randomUUID().toString())
+        .header(
+            "X-Session-Expires-At",
+            Long.toString(java.time.Instant.now().plusSeconds(300).getEpochSecond()));
   }
 
   private static RequestBuilder admin(MockHttpServletRequestBuilder request) {

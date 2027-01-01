@@ -379,6 +379,25 @@ function PremiumPurchase({
       return;
     withLock(() =>
       run(async (signal) => {
+        if (!demo) {
+          try {
+            const current = await api<{
+              publishableKey: unknown;
+              premiumCheckoutOrigin: unknown;
+            }>('payments/config', signal);
+            if (
+              current.publishableKey !== publishableKey ||
+              current.premiumCheckoutOrigin !== origin
+            )
+              throw new Error('Payment configuration changed.');
+            signal.throwIfAborted();
+          } catch {
+            if (!signal.aborted) paymentConfig.retry();
+            throw new Error(
+              'Card checkout is unavailable. Check payment options before trying again.',
+            );
+          }
+        }
         await (recover ? checkout.recover(signal) : checkout.start(signal));
       }),
     );
