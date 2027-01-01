@@ -69,7 +69,10 @@ only the four named topics and scoped ACLs. Retention is one hour.
 
 The stand-in answers partner summaries and reviews for synthetic shared
 providers. It distinguishes missing sources, zero reviews and populated
-summaries, and binds review cursors to the provider and source. The
+summaries, and binds review cursors to the provider and source. The synthetic
+Hanoi Offline Inn returns `RATING_UNAVAILABLE` for both operations. Other
+providers use a stable ID-based selection for missing, zero and populated
+source data. The
 [proposed Part 5](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/05-rating-operations.md)
 also defines the source-portal leg. That leg belongs to Review Service and is
 not implemented by this PMS stand-in. Partner agreement and Production

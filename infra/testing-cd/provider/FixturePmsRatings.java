@@ -25,6 +25,7 @@ final class FixturePmsRatings implements FixtureResponder {
   private final Clock clock;
   private final Instant calculatedAt;
   private final Set<String> sharedPmsProviders;
+  private final String unavailableProvider;
 
   FixturePmsRatings() {
     this(Clock.systemUTC());
@@ -38,6 +39,12 @@ final class FixturePmsRatings implements FixtureResponder {
             .filter(hotel -> !hotel.name().equals(FixturePmsHotel.WITHDRAWN))
             .map(FixturePmsHotel::id)
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    unavailableProvider =
+        FixturePmsHotel.ALL.stream()
+            .filter(hotel -> hotel.name().equals(FixturePmsHotel.OFFLINE))
+            .findFirst()
+            .orElseThrow()
+            .id();
   }
 
   @Override
@@ -78,8 +85,10 @@ final class FixturePmsRatings implements FixtureResponder {
     if (!FixturePmsMessages.isRequest(message, type, topic)) return null;
     var payload = message.path("payload");
     String correlation = message.path("correlationId").asString("");
-    String expectedKey = summaries ? correlation : payload.path("providerId").asString("");
-    if (!expectedKey.equals(request.key())) return null;
+    String provider = payload.path("providerId").asString("");
+    if (summaries && !correlation.equals(request.key())) return null;
+    // An invalid identifier still receives INVALID_REQUEST on the correlated request's key.
+    if (!summaries && uuid(provider) && !provider.equalsIgnoreCase(request.key())) return null;
     var reply =
         FixturePmsMessages.envelope(
             summaries ? "PartnerRatingSummaries" : "PublicReviewPage", correlation);
@@ -89,7 +98,8 @@ final class FixturePmsRatings implements FixtureResponder {
       reply.put("payload", result);
     } catch (Refusal refusal) {
       var error = FixturePmsMessages.error(refusal.code, refusal.retryable);
-      if (refusal.retryable) error.put("details", Map.of("partnerSquadCode", SOURCE));
+      if (refusal.code.equals("RATING_SOURCE_UNAVAILABLE"))
+        error.put("details", Map.of("partnerSquadCode", SOURCE));
       reply.put("status", "ERROR");
       reply.put("error", error);
       reply.put("payload", null);
@@ -117,11 +127,17 @@ final class FixturePmsRatings implements FixtureResponder {
     var ids = payload.path("providerIds");
     if (!ids.isArray() || ids.size() < 1 || ids.size() > 100) throw invalid();
     var seen = new HashSet<String>();
-    var summaries = new ArrayList<Map<String, Object>>();
-    var missing = new ArrayList<Map<String, Object>>();
+    var requested = new ArrayList<String>();
     for (var value : ids) {
       String id = value.asString("");
       if (!value.isString() || !uuid(id) || !seen.add(id.toLowerCase(Locale.ROOT))) throw invalid();
+      requested.add(id);
+    }
+    if (requested.stream().anyMatch(unavailableProvider::equalsIgnoreCase))
+      throw new Refusal("RATING_UNAVAILABLE", true);
+    var summaries = new ArrayList<Map<String, Object>>();
+    var missing = new ArrayList<Map<String, Object>>();
+    for (String id : requested) {
       if (!shared(id)) continue;
       if (scenario(id) == 0) {
         missing.add(Map.of("providerId", id, "partnerSquadCode", SOURCE));
@@ -149,6 +165,7 @@ final class FixturePmsRatings implements FixtureResponder {
         || size < 1
         || size > 10) throw invalid();
     if (!shared(id)) throw new Refusal("PROVIDER_NOT_FOUND", false);
+    if (unavailableProvider.equalsIgnoreCase(id)) throw new Refusal("RATING_UNAVAILABLE", true);
     if (scenario(id) == 0) throw new Refusal("RATING_SOURCE_UNAVAILABLE", true);
     int total = scenario(id) == 1 ? 0 : 4;
     int start = 0;

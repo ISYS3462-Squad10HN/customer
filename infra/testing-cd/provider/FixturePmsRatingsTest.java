@@ -234,4 +234,85 @@ class FixturePmsRatingsTest {
     assertThat(zero.at("/payload/items").size()).isZero();
     assertThat(zero.at("/payload/nextCursor").isNull()).isTrue();
   }
+
+  @Test
+  void invalidOrMissingReviewProviderReturnsAContractError() {
+    error(
+        ask(
+            "partner-reviews",
+            "PartnerReviewsRequest",
+            "invalid-provider",
+            Map.of("providerId", "invalid-provider", "partnerSquadCode", "SQUAD-9")),
+        "INVALID_REQUEST",
+        false);
+    error(
+        ask(
+            "partner-reviews",
+            "PartnerReviewsRequest",
+            UUID.randomUUID().toString(),
+            Map.of("partnerSquadCode", "SQUAD-9")),
+        "INVALID_REQUEST",
+        false);
+  }
+
+  @Test
+  void databaseFailureIsRetryableForBothOperations() {
+    String offline =
+        FixturePmsHotel.ALL.stream()
+            .filter(hotel -> hotel.name().equals(FixturePmsHotel.OFFLINE))
+            .findFirst()
+            .orElseThrow()
+            .id();
+    error(
+        ask(
+            "partner-summaries",
+            "PartnerRatingRequest",
+            null,
+            Map.of("providerIds", List.of(offline))),
+        "RATING_UNAVAILABLE",
+        true);
+    error(
+        ask(
+            "partner-reviews",
+            "PartnerReviewsRequest",
+            offline,
+            Map.of("providerId", offline, "partnerSquadCode", "SQUAD-9")),
+        "RATING_UNAVAILABLE",
+        true);
+  }
+
+  @Test
+  void validProviderWithTheWrongRoutingKeyIsIgnored() {
+    String id = provider(2);
+    var body =
+        Map.of(
+            "messageId",
+            UUID.randomUUID().toString(),
+            "correlationId",
+            UUID.randomUUID().toString(),
+            "type",
+            "PartnerReviewsRequest",
+            "version",
+            1,
+            "source",
+            "CP",
+            "squadCode",
+            "SQUAD-10",
+            "replyTo",
+            "pms.rating.partner-reviews.response",
+            "attempt",
+            1,
+            "sentAt",
+            NOW.toString(),
+            "payload",
+            Map.of("providerId", id, "partnerSquadCode", "SQUAD-9"));
+    var request =
+        new ConsumerRecord<String, byte[]>(
+            "pms.rating.partner-reviews.request",
+            0,
+            0,
+            UUID.randomUUID().toString(),
+            FixturePmsMessages.JSON.writeValueAsBytes(body));
+    assertThat(ratings.answer(request)).isNull();
+  }
 }
