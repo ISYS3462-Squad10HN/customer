@@ -120,10 +120,10 @@ cannot prove the deployment digest.
 
 ### Discovery calendar and market copy (#91)
 
-The Home heading remains local for an unset or explicitly empty PMS market list.
-With registered partner cities it names the searchable countries in the supporting
-copy, not rooms available to book. The compatibility lookup for older Hanoi links
-does not advertise an active partner or change the lookup or booking gates.
+The Home heading works across markets. When partner cities are registered, the
+supporting copy names their searchable countries without promising availability.
+The compatibility lookup for older Hanoi links does not advertise an active
+partner or change the lookup or booking gates.
 
 The date picker preserves the native dialog and its keyboard navigation. Its seven
 columns need 308 CSS pixels for seven 44 px day targets; compact layouts spend

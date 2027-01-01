@@ -25,6 +25,56 @@ A dated room list and a price quote carry the same Premium offer. Bunk rooms hav
 
 These cases need `FIXTURE_BOOKINGS=true` and Commerce's own Provider Portal link. The hotel name follows the city's name.
 
+### Quote currency cutover
+
+The signed Testing deployment rolls out a **reader-only bridge first**. Its
+ordinary apply and rollback overlays pin `FIXTURE_PP_USD_QUOTE_CUTOVER=false`
+(regardless of ambient values). With no marker, it continues the old JP-USD /
+KR-KRW policy and **writes no marker**; deploying this PR alone cannot make a
+pre-bridge fallback unreadable. A bridge that sees a marker always honors it,
+even with initialization turned off.
+
+After an independently approved cutover, both JP and KR quote **USD cents**: nightly USD rate × nights × rooms, less
+the applicable discount. A customer's refund uses the amount and currency of
+their capture, not a new quote or an exchange rate. Provider-internal prices,
+shared PMS owner-collected payments and real partner topics are not changed.
+
+The stand-in rebuilds bookings from retained **request** records, which have no
+quoted amount. Only an explicitly enabled writer snapshots the end (next)
+offset of each quote partition. It writes this boundary once to its existing
+private compacted recovery topic, under a reserved non-order key, and waits for
+acknowledgement **and broker read-back** before answering. A local timeout waits
+on the same send; a recreated consumer retains the original candidate offsets.
+A differing durable marker blocks recovery rather than replacing the boundary.
+No new topic, ACL or partner message is needed.
+The first request below the recorded offset keeps the old policy (including
+Korean won). At or above it, a new order uses USD. Retries of an existing order
+keep the original quote. Restarts read the same boundary, not today's offsets.
+A malformed, conflicting or out-of-range marker stops booking replay; a retained
+capture inconsistent with a reconstructed version also stops instead of issuing
+a spurious refund.
+
+No initializer is exposed in the ordinary signed path. Use the writer only in an
+isolated rehearsal here. A separate Vinh-owned protected operation under #497/#229
+must first verify **both the running and rollback image digests** are approved
+bridge readers, including a paid-booking replay, not just process/catalogue
+health. Retain the signed baseline; do not opt in merely by changing an .env
+value. If the compatible rollback target or its evidence is missing, hold
+the cutover and keep the reader-only baseline.
+
+For that separately approved rollout, pause new fixture checkout, drain pending
+requests and verify the previous responder and any in-flight producer have
+stopped before starting another process on the same broker. Keep ingress
+paused until the boundary is acknowledged and read back, including across a
+process restart after an uncertain delivery. Preserve the seven-day request retention;
+complete history and the compacted log are prerequisites for replay. Never
+delete the recovery log, recreate the quote topic, run overlapping
+responders or reuse offsets from another environment. A pre-USD image does not
+understand the private marker and will refuse booking recovery. Do not roll it
+back over USD history. Keep bookings disabled or restore a compatible signed
+image and matched history with the operator's approval. No historical order,
+capture or refund is migrated by this change.
+
 | Hotel in Japan | Hotel in South Korea | What happens |
 | --- | --- | --- |
 | Nami Hostel | Nabi Hostel | The hotel declines after about 15 seconds. The payment is refunded. |
