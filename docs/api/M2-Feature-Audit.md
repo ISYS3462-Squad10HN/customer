@@ -150,7 +150,7 @@ Deploy the read before the browser. Keep the read available during a checkout pa
 
 | Proposed boundary | Positive and negative checks before adoption |
 | --- | --- |
-| GET /payments/config | Expose only a sandbox publishable key or an unavailable result. Keep the form disabled without usable configuration. |
+| GET /payments/config | Expose a sandbox publishable key or an unavailable result, plus optional nonsecret `premiumCheckoutOrigin` for the normal Premium card page. No origin is returned for the demo, absent configuration or unusable card input. Keep the form disabled without usable configuration. |
 | POST /payments/{id}/card | Accept a one-use confirmation token for the owned Premium attempt. Take amount and currency from storage. An uncertain charge must not start another capture. |
 | GET /payments/{id}/next-action | Only the owner may resume the bank challenge. Never expose another customer’s payment or cache the response. |
 | POST /payments/{id}/verify | Reconcile the original processor attempt. Neither browser success nor lookup grants Premium. Test replay of the verified signed webhook. |

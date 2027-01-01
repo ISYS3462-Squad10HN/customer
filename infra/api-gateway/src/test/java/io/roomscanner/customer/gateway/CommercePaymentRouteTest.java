@@ -69,6 +69,10 @@ class CommercePaymentRouteTest {
             forwarded.set(
                 "X-Seen-Authorization",
                 String.valueOf(exchange.getRequestHeaders().containsKey("Authorization")));
+            forwarded.set(
+                "X-Seen-Attempt",
+                String.join(
+                    ",", exchange.getRequestHeaders().getOrDefault("Idempotency-Key", List.of())));
             exchange.sendResponseHeaders(200, -1);
           }
         });
@@ -99,6 +103,28 @@ class CommercePaymentRouteTest {
             .method(method, HttpRequest.BodyPublishers.noBody());
     if (token != null) request.header("Authorization", "Bearer " + token);
     return client.send(request.build(), HttpResponse.BodyHandlers.discarding());
+  }
+
+  @Test
+  void missingEngagementInstancesDoNotLookLikeEmptyResults() throws Exception {
+    var token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+    for (String path : List.of("../events", "../notifications/stream")) {
+      var result = send("GET", path, token);
+      assertThat(result.statusCode()).as(path).isEqualTo(503);
+      assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
+      assertThat(result.headers().firstValue("Content-Type")).contains("application/json");
+    }
+  }
+
+  @Test
+  void membershipUsesTheVerifiedCommerceBoundary() throws Exception {
+    var token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+    var result = send("GET", "../memberships/me", token);
+    assertThat(result.statusCode()).isEqualTo(200);
+    assertThat(result.headers().firstValue("X-Forwarded-Path")).contains("/memberships/me");
+    assertThat(result.headers().firstValue("X-Gateway-Check")).contains("ok");
+    assertThat(result.headers().firstValue("X-Seen-Customer")).contains(CUSTOMER.toString());
+    assertThat(result.headers().firstValue("X-Seen-Authorization")).contains("false");
   }
 
   @Test
@@ -141,6 +167,32 @@ class CommercePaymentRouteTest {
               assertThat(response.headers().firstValue("X-Seen-Customer")).contains("");
               assertThat(response.headers().firstValue("X-Gateway-Check")).contains("absent");
             });
+  }
+
+  @Test
+  void premiumCheckoutRetryRequiresTheVerifiedCustomerAndPreservesTheKey() throws Exception {
+    String token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+    String attempt = UUID.randomUUID().toString();
+    var builder =
+        HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/memberships/premium/checkout"))
+            .timeout(Duration.ofSeconds(6))
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", attempt)
+            .header("X-Customer-Id", UUID.randomUUID().toString())
+            .header("X-Commerce-Gateway", "forged")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"returnPath\":\"/account/premium\"}"));
+    var response = client.send(builder.build(), HttpResponse.BodyHandlers.discarding());
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.headers().firstValue("X-Forwarded-Path"))
+        .contains("/memberships/premium/checkout");
+    assertThat(response.headers().firstValue("X-Seen-Customer")).contains(CUSTOMER.toString());
+    assertThat(response.headers().firstValue("X-Gateway-Check")).contains("ok");
+    assertThat(response.headers().firstValue("X-Seen-Attempt")).contains(attempt);
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(1L));
+    assertThat(client.send(builder.build(), HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(401);
   }
 
   @Test

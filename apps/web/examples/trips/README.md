@@ -11,6 +11,8 @@ npm ci
 npm run dev
 ```
 
+The default sample receipts for Japan and South Korea use USD cents, including pending/failed refunds. These invented records do not replace stored order currencies; separate KRW model and payment tests exercise whole-won formatting.
+
 Open `/examples/trips/` on the Vite development server. Use Menu to show or hide the example sidebar, switch fixture scenarios, or simulate a provider confirmation. Refresh the same order or booking list to see the changed reservation state with the payment still captured. The menu and palette are a design option, not a proposed global styling change. Other navigation entries are placeholders and do not pretend to open implemented features.
 
 ## Shared portal fixture and integration

@@ -18,6 +18,7 @@ check /healthz 200 '*/*'
 check /api/memberships/me 401 application/json
 check /api/events 401 application/json
 check /api/events/favorites 401 application/json
+check /api/events/00000000-0000-0000-0000-000000000001 401 application/json
 check /api/notifications 401 application/json
 check /api/notifications/stream 401 text/event-stream
 exit "$failed"

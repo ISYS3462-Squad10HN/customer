@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict RoomScanner Testing mail sink
+Before=rs508-mail.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/roomscanner-testing/rs508-mail/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet rs508_mail
+
+[Install]
+WantedBy=multi-user.target

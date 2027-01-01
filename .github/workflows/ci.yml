@@ -63,6 +63,12 @@ jobs:
           python3 -B scripts/release/test_testing_poll.py
           python3 -B scripts/release/test_testing_signed_handoff.py -v
           python3 -B scripts/deploy/testing/test_apply.py
+          python3 -B infra/testing-cd/test_mail_sink.py
+          python3 -B infra/testing-cd/test_mail_truststore.py
+          python3 -B infra/testing-cd/test_engagement_redis_acl.py
+          python3 -B scripts/deploy/testing/test_rehearsal_ledger.py -v
+          python3 -B verification/test_testing_rehearsal_observations.py -v
+          python3 -B verification/test_testing_rehearsal_model.py -v
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs verification/discovery-latency.test.mjs verification/pms-ratings-replay.test.mjs
       - name: Verify VM release gates
@@ -71,6 +77,8 @@ jobs:
           python3 -B scripts/release/test_production_approval.py
           python3 -B scripts/deploy/production/test_apply.py
           python3 -B scripts/deploy/production/test_docker.py
+          python3 -B infra/production-cd/test_sandbox_mail.py
+          python3 -B infra/production-cd/test_sandbox_stripe.py
           python3 -B scripts/release/test_native_prerequisite.py -v
           python3 -B scripts/release/test_release_smoke.py
           bash scripts/release/deploy.test.sh
@@ -241,6 +249,11 @@ jobs:
       - name: Require 90% coverage on changed executable lines
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Require coverage on changed private engagement transport
+        if: matrix.verify && matrix.name == 'event-service'
+        run: |
+          module=services/engagement-mtls
+          node scripts/ci/coverage.mjs jacoco "$module/target/site/jacoco/jacoco.xml" "$module/src/main/java"
       - name: Verify changed shared registry auth code and runtime
         if: matrix.registryAuth
         timeout-minutes: 4

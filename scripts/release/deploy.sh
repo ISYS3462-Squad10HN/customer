@@ -32,9 +32,55 @@ for file in "$env_file" "$root/vm-role"; do
 done
 role=$(<"$root/vm-role")
 
+# Production sandbox is selected explicitly in the protected VM environment.
+# Reject duplicate or malformed settings before Compose can interpret them.
+sandbox_setting() {
+  local name=$1 pattern=$2
+  [[ $(grep -Ec "^[[:blank:]]*(export[[:blank:]]+)?$name([[:blank:]]*[=:]|[[:blank:]]*$)" "$env_file" || true) == 1 ]] &&
+    grep -Eq "^$name=($pattern)$" "$env_file" ||
+    { printf 'Invalid Production sandbox setting: %s.\n' "$name" >&2; return 1; }
+}
+sandbox_helper() {
+  local file=$1 directory mode
+  shift
+  [[ -f "$file" && $(realpath -e -- "$file") == "$file" ]] || return 1
+  case $(stat -c '%u:%a:%h' -- "$file") in 0:644:1|0:444:1) ;; *) return 1 ;; esac
+  directory=${file%/*}
+  while [[ "$directory" != / ]]; do
+    [[ $(stat -c %u -- "$directory") == 0 ]] || return 1
+    mode=$(stat -c %a -- "$directory")
+    (( (8#$mode & 8#022) == 0 )) || return 1
+    directory=${directory%/*}
+    [[ -n "$directory" ]] || directory=/
+  done
+  python3 -IB "$file" "$@"
+}
+sandbox_enabled=0
+if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_STRIPE_SANDBOX_ENABLED([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
+  sandbox_setting ROOMSCANNER_STRIPE_SANDBOX_ENABLED 'true|false'
+  if grep -qx 'ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true' "$env_file"; then sandbox_enabled=1; fi
+fi
+# The optional Premium origin must come only from the protected file, including
+# absence or a blank value. Reject dotenv expansion/quoting; Commerce remains
+# authoritative for validating the canonical HTTPS origin.
+if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?COMMERCE_PREMIUM_CHECKOUT_ORIGIN([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
+  sandbox_setting COMMERCE_PREMIUM_CHECKOUT_ORIGIN "(https://[^[:space:]#\$'\"\\\\]+)?"
+fi
+unset COMMERCE_PREMIUM_CHECKOUT_ORIGIN
 compose=(docker compose --project-name roomscanner-customer-deploy --env-file "$env_file")
 overlays=(compose.dev.yml compose.deploy.yml compose.vm.yml)
 if [[ "$role" == web ]]; then overlays+=(compose.ingress.yml); fi
+if (( sandbox_enabled )) && [[ "$role" == backend-a || "$role" == backend-b || "$role" == infra ]]; then
+  overlays+=(compose.production-sandbox.yml)
+  # Compose must use the protected file for sandbox settings.
+  unset STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY COMMERCE_WEBHOOK_SECRET GATEWAY_COMMERCE_SECRET \
+    GATEWAY_REDIS_PASSWORD ROOMSCANNER_IDENTITY_ACCESS_KEY ROOMSCANNER_IDENTITY_SEALING_KEY \
+    ROOMSCANNER_SANDBOX_REGISTRATION_KEY ROOMSCANNER_SANDBOX_EMAILS \
+    ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL \
+    ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD \
+    ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD \
+    ROOMSCANNER_IDENTITY_REDIS_HOST ROOMSCANNER_SANDBOX_MAIL_ENABLED COMMERCE_CHECKOUT_ENABLED
+fi
 for overlay in "${overlays[@]}"; do
   [[ -f "$compose_root/infra/$overlay" ]] || { echo 'A required VM Compose file is missing.' >&2; exit 1; }
   compose+=(-f "$compose_root/infra/$overlay")
@@ -43,6 +89,8 @@ unset DOCKER_HOST COMPOSE_ENV_FILES
 export DOCKER_CONTEXT=default
 data_credentials=(DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMMERCE_PASSWORD EVENT_PASSWORD NOTIFICATION_PASSWORD REVIEW_PASSWORD)
 unset REGISTRY_PASSWORD "${data_credentials[@]}"
+# Compose prefers the shell over .env.vm. Identity's switches and its Google client must come from the protected file.
+unset "${!ROOMSCANNER_IDENTITY_@}"
 
 require_credentials() {
   local credential assignment prior
@@ -75,6 +123,9 @@ require_credentials() {
 }
 
 if [[ "$1" == init-stores ]]; then
+  if (( sandbox_enabled )) && [[ "$role" == backend-a ]]; then
+    sandbox_setting GATEWAY_REDIS_PASSWORD '[a-f0-9]{48}|[a-f0-9]{64}'
+  fi
   case "$role" in
     backend-a) stores=(postgres redis-identity redis-discovery redis-commerce redis-review) ;;
     backend-b) stores=(postgres redis-event redis-notification) ;;
@@ -134,6 +185,47 @@ native_required_credentials() {
     required+=("${service^^}_PASSWORD")
   fi
   require_credentials "${required[@]}"
+  if (( sandbox_enabled )); then
+    case "$COMPONENT" in
+      identity-service)
+        sandbox_setting ROOMSCANNER_IDENTITY_ACCESS_KEY '[A-Za-z0-9+/]{43}='
+        sandbox_setting ROOMSCANNER_IDENTITY_SEALING_KEY '[A-Za-z0-9+/]{43}='
+        sandbox_setting ROOMSCANNER_SANDBOX_REGISTRATION_KEY '[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_SANDBOX_EMAILS '(roomscanner-508-[a-f0-9]{32}@example[.]invalid,){3}roomscanner-508-[a-f0-9]{32}@example[.]invalid'
+        [[ $(sed -n 's/^ROOMSCANNER_SANDBOX_EMAILS=//p' "$env_file" | tr ',' '\n' | sort -u | wc -l) -eq 4 ]] ||
+          { echo 'Invalid Production sandbox account list.' >&2; return 1; }
+        sandbox_setting ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD '[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/identity_sandbox'
+        sandbox_setting ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/identity_sandbox_a'
+        sandbox_setting ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/identity_sandbox_b'
+        sandbox_setting ROOMSCANNER_SANDBOX_MAIL_ENABLED 'true|false'
+        if grep -qx 'ROOMSCANNER_SANDBOX_MAIL_ENABLED=true' "$env_file"; then
+          sandbox_helper /usr/local/libexec/rs508-prod-mail-ready.py --preflight < <(
+            sed -n 's/^ROOMSCANNER_SANDBOX_EMAILS=//p' "$env_file")
+        else
+          sandbox_helper /usr/local/libexec/rs508-prod-mail-ready.py --store
+        fi
+        if [[ "$role" == backend-a ]]; then
+          sandbox_setting GATEWAY_REDIS_PASSWORD '[a-f0-9]{48}|[a-f0-9]{64}'
+        fi
+        ;;
+      commerce-service)
+        sandbox_setting STRIPE_SECRET_KEY 'sk_test_[A-Za-z0-9_]+'
+        sandbox_setting STRIPE_PUBLISHABLE_KEY 'pk_test_[A-Za-z0-9_]+'
+        sandbox_setting COMMERCE_WEBHOOK_SECRET 'whsec_[A-Za-z0-9_]+'
+        sandbox_setting GATEWAY_COMMERCE_SECRET '[a-f0-9]{48}|[a-f0-9]{64}'
+        sandbox_setting COMMERCE_CHECKOUT_ENABLED 'true|false'
+        sandbox_setting ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD '[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL 'jdbc:postgresql://[0-9.]+:5432/commerce_sandbox'
+        ;;
+      api-gateway)
+        sandbox_setting GATEWAY_COMMERCE_SECRET '[a-f0-9]{48}|[a-f0-9]{64}'
+        sandbox_setting GATEWAY_REDIS_PASSWORD '[a-f0-9]{48}|[a-f0-9]{64}'
+        sandbox_setting ROOMSCANNER_IDENTITY_ACCESS_KEY '[A-Za-z0-9+/]{43}='
+        sandbox_setting ROOMSCANNER_IDENTITY_REDIS_HOST '[0-9.]+'
+        ;;
+    esac
+  fi
 }
 if (( prerequisites_only )); then
   native_required_credentials
@@ -319,6 +411,9 @@ if ! timeout --kill-after=5s 90s bash "$(dirname -- "${BASH_SOURCE[0]}")/verify-
 fi
 
 native_required_credentials
+if (( sandbox_enabled )) && [[ "$COMPONENT" == commerce-service ]]; then
+  sandbox_helper /usr/local/libexec/rs508-prod-stripe-ready.py
+fi
 production_preflight "$3"
 
 temp_dir=$(mktemp -d "$state_dir/$COMPONENT.XXXXXX")

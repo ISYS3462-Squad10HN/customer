@@ -2,22 +2,15 @@ package io.roomscanner.customer.gateway;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.util.Base64;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.factory.AbstractGatewayFilterFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
@@ -33,52 +26,67 @@ import reactor.core.publisher.Mono;
 @Component
 public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
   static final String CUSTOMER_HEADER = "X-Customer-Id";
-  private static final String CUSTOMER_ROLE = "CUSTOMER";
-  private static final Pattern BEARER =
-      Pattern.compile("^Bearer ([A-Za-z0-9_.-]+)$", Pattern.CASE_INSENSITIVE);
-  private static final Logger log =
-      LoggerFactory.getLogger(IdentitySessionGatewayFilterFactory.class);
 
-  private final IdentityAccessTokens tokens;
-  private final ReactiveStringRedisTemplate revocations;
-  private final Clock clock;
+  private final CustomerSessions sessions;
 
   @Autowired
-  public IdentitySessionGatewayFilterFactory(
-      @Value("${roomscanner.gateway.access-key:}") String accessKey,
-      ReactiveStringRedisTemplate revocations) {
-    this(accessKey, revocations, Clock.systemUTC());
+  IdentitySessionGatewayFilterFactory(CustomerSessions sessions) {
+    super(Object.class);
+    this.sessions = sessions;
   }
 
   IdentitySessionGatewayFilterFactory(
       String accessKey, ReactiveStringRedisTemplate revocations, Clock clock) {
-    super(Object.class);
-    this.tokens =
-        accessKey.isBlank()
-            ? null
-            : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
-    this.revocations = revocations;
-    this.clock = clock;
+    this(new CustomerSessions(accessKey, revocations, clock));
+  }
+
+  void closeLookups() {
+    sessions.closeLookups();
   }
 
   @Override
   public GatewayFilter apply(Object config) {
-    if (tokens == null) {
+    if (!sessions.hasKey()) {
       throw new IllegalStateException(
           "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
     }
+    return verifiedSession(false, null, null);
+  }
+
+  /** Sends verified claims to one private service without forwarding browser credentials. */
+  GatewayFilter verifiedPrivate(boolean allowAdmin, String header, String secret) {
+    if (!List.of("X-Event-Gateway", "X-Notification-Gateway").contains(header))
+      throw new IllegalArgumentException("Unknown private engagement hop");
+    return verifiedSession(allowAdmin, header, secret);
+  }
+
+  GatewayFilter membershipSession() {
+    return verifiedSession(false, null, null);
+  }
+
+  private GatewayFilter verifiedSession(boolean allowAdmin, String hopHeader, String secret) {
     return (exchange, chain) -> {
-      var claims =
-          bearer(exchange.getRequest()).flatMap(token -> tokens.open(token, clock.instant()));
+      if (!sessions.hasKey() && CustomerSessions.bearer(exchange.getRequest()).isPresent()) {
+        return reject(
+            exchange,
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Sign-in cannot be checked yet.");
+      }
+      var claims = sessions.open(exchange.getRequest());
       if (claims.isEmpty()) {
         return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.");
       }
       var session = claims.get();
-      if (!CUSTOMER_ROLE.equals(session.role())) {
+      if (!sessions.isCustomer(session) && !(allowAdmin && "ADMIN".equals(session.role()))) {
         return reject(
-            exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "This account cannot use bookings.");
+            exchange,
+            HttpStatus.FORBIDDEN,
+            "FORBIDDEN",
+            "This operation requires a customer account.");
       }
-      return isRevoked(session)
+      return sessions
+          .isRevoked(session)
           .flatMap(
               revoked ->
                   revoked.isEmpty()
@@ -87,39 +95,46 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
                           HttpStatus.SERVICE_UNAVAILABLE,
                           "SERVICE_UNAVAILABLE",
                           "Sign-in can't be checked right now. Try again shortly.")
-                      : revoked.get() || session.isExpiredAt(clock.instant())
+                      : revoked.get() || sessions.isExpired(session)
                           ? reject(
                               exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
-                          : chain.filter(asCustomer(exchange, session.customerId())));
+                          : forwardVerified(exchange, chain, session, hopHeader, secret));
     };
   }
 
-  /** Present when the store answered; empty when it could not be read. */
-  private Mono<Optional<Boolean>> isRevoked(IdentityAccessTokens.Claims session) {
-    return revocations
-        .countExistingKeys(List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId())))
-        .map(found -> Optional.of(found > 0))
-        .defaultIfEmpty(Optional.empty())
-        .onErrorResume(
-            unreachable -> {
-              log.warn(
-                  "Identity revocation store unavailable: {}",
-                  unreachable.getClass().getSimpleName());
-              return Mono.just(Optional.empty());
-            });
-  }
-
-  private static String revokedKey(UUID id) {
-    return "identity:revoked:" + id;
-  }
-
-  private static Optional<String> bearer(ServerHttpRequest request) {
-    List<String> values = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
-    if (values == null || values.size() != 1) {
-      return Optional.empty();
-    }
-    var match = BEARER.matcher(values.getFirst());
-    return match.matches() ? Optional.of(match.group(1)) : Optional.empty();
+  private Mono<Void> forwardVerified(
+      ServerWebExchange exchange,
+      org.springframework.cloud.gateway.filter.GatewayFilterChain chain,
+      IdentityAccessTokens.Claims session,
+      String hopHeader,
+      String secret) {
+    if (hopHeader == null) return chain.filter(asCustomer(exchange, session.customerId()));
+    if (secret == null || secret.isBlank())
+      return reject(
+          exchange,
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "SERVICE_UNAVAILABLE",
+          "The service is temporarily unavailable.");
+    var privateExchange =
+        exchange
+            .mutate()
+            .request(
+                request ->
+                    request.headers(
+                        headers -> {
+                          BrowserIdentityHeaders.remove(headers);
+                          headers.remove(HttpHeaders.AUTHORIZATION);
+                          headers.remove(HttpHeaders.COOKIE);
+                          headers.set(CUSTOMER_HEADER, session.customerId().toString());
+                          headers.set("X-Customer-Role", session.role());
+                          headers.set("X-Session-Id", session.sessionId().toString());
+                          headers.set("X-Token-Id", session.tokenId().toString());
+                          headers.set(
+                              "X-Session-Expires-At", Long.toString(session.expiryEpochSecond()));
+                          headers.set(hopHeader, secret);
+                        }))
+            .build();
+    return chain.filter(privateExchange);
   }
 
   private static ServerWebExchange asCustomer(ServerWebExchange exchange, UUID customerId) {

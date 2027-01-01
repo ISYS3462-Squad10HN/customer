@@ -7,7 +7,7 @@
 Use Java 25 and Maven from the repository root. Use only a disposable PostgreSQL database called `notification_test` on IPv4 loopback. Set `NOTIFICATION_TEST_JDBC_URL` to `jdbc:postgresql://127.0.0.1:PORT/notification_test` with the actual port. Supply `NOTIFICATION_TEST_JDBC_USER` and `NOTIFICATION_TEST_JDBC_PASSWORD` through the local environment. The test role needs schema creation in that database. Never use a shared target.
 
 ```sh
-mvn -pl services/event-service,services/notification-service -am verify
+mvn -pl services/event-service,services/notification-service -am install
 mvn -f verification/event-inbox/pom.xml test
 ```
 
@@ -37,7 +37,7 @@ Send the original success twice. At committed offset 2, the listener has buffere
 
 On the authorised Testing guest, run `bash verification/event-inbox/testing-readiness.sh` from a checkout or pipe the script to `bash -s` over an approved SSH session. It only sends anonymous GET requests to the [Testing nginx listener](../../infra/compose.testing-ingress.yml). It discards bodies and does not follow redirects. No credentials, broker access or feature changes are needed.
 
-Expect HTTP 200 for health and 401 for each protected operation per the [Customer API](https://github.com/ISYS3462-Squad10HN/api-contract/blob/ed4c995/API%20contracts/customer-portal.openapi.yaml). A redirect, timeout, 404 or unexpected success fails the check.
+Expect HTTP 200 for health and 401 for each protected operation per the [Customer API](https://github.com/ISYS3462-Squad10HN/api-contract/blob/ed4c995/API%20contracts/customer-portal.openapi.yaml). A redirect, timeout, 404 or unexpected success fails the check. The synthetic event UUID probes the detail route without accessing real event data. PUT and DELETE are excluded from this anonymous probe.
 
 If health passes but a protected path returns 404, the active gateway profile likely has no route for that path. Check the route and profile first. Redeploying the same configuration will not add a missing route. A 401 alone cannot prove the service behind the gateway is running. Record the signed deployment receipt separately before attributing a result to a revision.
 

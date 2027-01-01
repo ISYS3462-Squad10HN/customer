@@ -1,6 +1,13 @@
 spring:
   application:
     name: api-gateway
+  data:
+    redis:
+      host: ${IDENTITY_REDIS_HOST:redis-identity}
+      username: ${IDENTITY_REDIS_USER:gateway}
+      password: ${GATEWAY_REDIS_PASSWORD:}
+      timeout: 1s
+      connect-timeout: 1s
   cloud:
     discovery:
       enabled: ${DISCOVERY_ENABLED:false}
@@ -77,6 +84,11 @@ roomscanner:
     private-reviews:
       enabled: ${GATEWAY_PRIVATE_REVIEWS_ENABLED:false}
       secret: ${ROOMSCANNER_REVIEWS_GATEWAY_SECRET:}
+    # BE-U04: requests in any 60 seconds to everything except /api/auth and /api/webhooks. The first is
+    # for one customer with a valid session, the second for one address otherwise.
+    limits:
+      signed-in-per-minute: ${GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE:120}
+      anonymous-per-minute: ${GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE:60}
     auth:
       # BE-U04: requests to /api/auth from one address in any 60 seconds.
       requests-per-minute: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:10}

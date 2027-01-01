@@ -21,6 +21,7 @@ export type FailureKind =
   | 'not-found'
   | 'validation'
   | 'too-large'
+  | 'rate-limited'
   | 'unsupported-encoding'
   | 'ineligible'
   | 'not-yet-allowed'
@@ -301,6 +302,31 @@ export function createReviewService(
             }
             if (controller.signal.aborted) throw new ReviewFailure('uncertain');
             throw refusal;
+          }
+          if (write && response.status === 429) {
+            // The typed gateway response is a pre-dispatch refusal, not an unknown write.
+            let throttled = false;
+            try {
+              const retryAfter = response.headers.get('Retry-After') ?? '';
+              if (
+                /^[1-9]\d*$/.test(retryAfter) &&
+                response.headers
+                  .get('content-type')
+                  ?.split(';')[0]
+                  ?.trim()
+                  .toLowerCase() === 'application/json'
+              ) {
+                const value = object(await response.json());
+                throttled =
+                  value.code === 'RATE_LIMITED' &&
+                  typeof value.message === 'string' &&
+                  typeof value.traceId === 'string';
+              }
+            } catch {
+              // A bare or malformed 429 is not verified gateway evidence.
+            }
+            if (controller.signal.aborted) throw new ReviewFailure('uncertain');
+            throw new ReviewFailure(throttled ? 'rate-limited' : 'uncertain');
           }
           if (method === 'POST' || method === 'PATCH') {
             if (response.status === 413) throw new ReviewFailure('too-large');

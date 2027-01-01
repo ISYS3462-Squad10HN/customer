@@ -72,6 +72,8 @@ export const failureMessages: Record<FailureKind, string> = {
     'We couldn’t send this review in the format received. Your draft is still here. Copy it before refreshing the page.',
   'too-large':
     'This review is too large to send. Your draft is still here. Shorten the comment and try again.',
+  'rate-limited':
+    'Too many requests. Wait a moment, then try again. Your draft is still here.',
   validation:
     'The review was not accepted. Check your scores, feedback and booking eligibility. Your draft is retained.',
   ineligible: 'This stay is not eligible for a review. Your draft is retained.',

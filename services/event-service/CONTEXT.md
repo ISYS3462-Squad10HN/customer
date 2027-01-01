@@ -1,5 +1,30 @@
 # event-service
 
+### Private gateway session (#105)
+
+[Phong confirmed the Identity handoff](https://github.com/ISYS3462-Squad10HN/customer/issues/105#issuecomment-8253179206).
+The adapter rejects cookies, authorization headers and the other service's
+private credential even when the expected credential is present.
+
+Keep `roomscanner.event.gateway-session.enabled` off. This opt-in filter on
+`/events/*` supplies the servlet principal and CUSTOMER or ADMIN role. It does
+not enable customer or admin endpoints. Before any rollout Vinh must confirm
+the proposed header names and replace all incoming copies, remove the bearer
+and restrict direct access. The current #454 bearer forwarding is incompatible.
+
+The proposed private request has one `X-Event-Gateway` matching the Event-only
+`GATEWAY_EVENT_SECRET`, `X-Customer-Role`, canonical UUIDs in `X-Customer-Id`,
+`X-Session-Id` and `X-Token-Id`, and `X-Session-Expires-At` in Unix seconds.
+No Identity signing key belongs here. The gateway checks revocation before
+forwarding and Event checks expiry at entry. Missing or ambiguous identity
+returns 401. Premium entitlement and admin authorization stay with their
+existing controllers and services. Disable endpoints before removing the filter.
+
+Local fixture acceptance: `mvn -pl services/event-service -am test`. The
+controller/filter tests exercise customer ownership, Premium access, admin
+read/write authorization and rejection of missing or browser-bearer credentials.
+They prove only the provisional private-hop contract, not signed gateway access.
+
 Regional events, favourites and suggestion policy. The [M2 Notification boundary](../../architecture/notification-boundary.md) moves inbox, SSE and channel delivery out of Regional Engagement without moving eligibility rules.
 
 C4: [Regional Engagement container](../../docs/design/M2-C4-Views.md#backend-container-diagram), opened in the [Regional Engagement component view](../../docs/design/M2-C4-Views.md#backend-2-regional-engagement-service). Partner: Provider Portal. Notification owns channel delivery in the agreed M2 split; this bootstrap adds its scaffold only.

@@ -35,6 +35,7 @@ import reactor.core.publisher.Mono;
       "eureka.client.enabled=false",
       "roomscanner.gateway.access-key=" + PrivateReviewRouteTest.ACCESS_KEY,
       "roomscanner.gateway.private-reviews.enabled=true",
+      "roomscanner.gateway.limits.signed-in-per-minute=20",
       "roomscanner.gateway.private-reviews.secret=" + PrivateReviewRouteTest.GATEWAY
     })
 class PrivateReviewRouteTest {
@@ -140,6 +141,26 @@ class PrivateReviewRouteTest {
     when(revocations.countExistingKeys(anyCollection()))
         .thenReturn(Mono.error(new IOException("fixture")));
     assertThat(send("/api/reviews", "POST", token).statusCode()).isEqualTo(503);
+    assertThat(requests.get()).isEqualTo(prior);
+  }
+
+  @Test
+  void sharedCustomerRateLimitRefusesBeforeAReviewWriteReachesTheUpstream() throws Exception {
+    var warmup =
+        TestTokens.seal(TestTokens.customer(UUID.randomUUID(), Instant.now()), new byte[32]);
+    await()
+        .atMost(Duration.ofSeconds(20))
+        .untilAsserted(
+            () -> assertThat(send("/api/reviews", "GET", warmup).statusCode()).isEqualTo(200));
+    var token =
+        TestTokens.seal(TestTokens.customer(UUID.randomUUID(), Instant.now()), new byte[32]);
+    for (int i = 0; i < 20; i++) {
+      assertThat(send("/api/reviews", "GET", token).statusCode()).isEqualTo(200);
+    }
+    int prior = requests.get();
+    var refused = send("/api/reviews", "POST", token);
+    assertThat(refused.statusCode()).isEqualTo(429);
+    assertThat(refused.headers().firstValue("Retry-After")).isPresent();
     assertThat(requests.get()).isEqualTo(prior);
   }
 

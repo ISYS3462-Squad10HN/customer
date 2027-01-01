@@ -3,7 +3,13 @@ import { ErrorState, LoadingState } from '../shared/ui/StateView';
 import { EventRoute } from '../features/regional-events/EventRoutes';
 import type { ApiRequest } from '../shared/http';
 import { HostedMembership } from '../features/premium/HostedMembership';
+import { PremiumPage } from '../features/commerce/PremiumPage';
+import {
+  PaymentOptionsStatus,
+  usePaymentConfig,
+} from '../features/commerce/CardForm';
 import { PremiumMembership } from '../features/premium/PremiumMembership';
+import { membershipView } from '../features/premium/membership';
 import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
 import {
@@ -173,10 +179,35 @@ function OrderReviewEntry({ booking }: { booking: Booking }) {
   );
 }
 
-function MembershipPage() {
+function MembershipPage(page: Partial<PortalPageProps> = {}) {
   const login = useContext(LoginContext);
   const membership = login?.membership;
   const refresh = membership?.refresh;
+  const legacyOrigin = import.meta.env.VITE_PREMIUM_SANDBOX_ORIGIN;
+  const legacyHosted =
+    typeof legacyOrigin === 'string' &&
+    /^https:\/\/[^/]+$/.test(legacyOrigin) &&
+    legacyOrigin !== location.origin;
+  const normalCheckoutEligible = Boolean(
+    page?.href &&
+    login?.request &&
+    login.customerId &&
+    !legacyHosted &&
+    location.protocol === 'https:' &&
+    navigator.locks,
+  );
+  const cardConfig = usePaymentConfig(false, normalCheckoutEligible, true);
+  const verifiedMembership =
+    membership?.account.status === 'ready'
+      ? membership.account.membership
+      : undefined;
+  const membershipTime = useMembershipTime(
+    Date.parse(verifiedMembership?.validUntil ?? ''),
+    Date.parse(verifiedMembership?.startedAt ?? ''),
+  );
+  const standard =
+    verifiedMembership &&
+    membershipView(verifiedMembership, membershipTime)?.tier === 'Standard';
   useEffect(() => {
     if (!refresh) return;
     // A checkout on another device produces no local storage event. Re-read
@@ -210,29 +241,65 @@ function MembershipPage() {
     };
   }, [refresh]);
   if (!membership) return <p role="status">Membership is unavailable.</p>;
-  const origin = import.meta.env.VITE_PREMIUM_SANDBOX_ORIGIN;
+  const origin = cardConfig.premiumCheckoutOrigin;
+  const approvedOrigin =
+    !cardConfig.failed && cardConfig.key && origin === location.origin
+      ? origin
+      : undefined;
+  // An older card attempt may need read/verify recovery even when its config is no longer usable.
+  // Merely having a key is not admission and never grants a payment form.
+  let recovering = false;
+  if (!legacyHosted && login.customerId && page.href) {
+    try {
+      recovering = Boolean(
+        localStorage.getItem('roomscanner:premium:' + login.customerId),
+      );
+    } catch {
+      /* Unreadable storage cannot authorize action. */
+    }
+  }
   if (
+    page.href &&
+    page.navigate &&
     login.request &&
     login.customerId &&
-    typeof origin === 'string' &&
-    /^https:\/\/[^/]+$/.test(origin) &&
-    navigator.locks
+    navigator.locks &&
+    !legacyHosted &&
+    location.protocol === 'https:' &&
+    (approvedOrigin || recovering)
   )
+    return (
+      <PremiumPage
+        key={login.sessionKey + ':' + (approvedOrigin ?? 'recovery')}
+        href={page.href}
+        navigate={page.navigate}
+        requestFocus={page.requestFocus}
+        demo={false}
+        origin={approvedOrigin}
+        config={cardConfig}
+      />
+    );
+  if (login.request && login.customerId && legacyHosted && navigator.locks)
     return (
       <HostedMembership
         key={login.sessionKey}
         customerId={login.customerId}
         request={login.request}
         membership={membership}
-        origin={origin}
+        origin={legacyOrigin}
       />
     );
   return (
-    <PremiumMembership
-      account={membership.account}
-      checkout="idle"
-      onRefreshMembership={membership.refresh}
-    />
+    <>
+      <PremiumMembership
+        account={membership.account}
+        checkout="idle"
+        onRefreshMembership={membership.refresh}
+      />
+      {normalCheckoutEligible && standard && (
+        <PaymentOptionsStatus config={cardConfig} />
+      )}
+    </>
   );
 }
 

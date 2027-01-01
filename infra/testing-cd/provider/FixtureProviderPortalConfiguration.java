@@ -35,6 +35,10 @@ import org.springframework.kafka.support.ProducerListener;
 /** Runs the synthetic provider beside Discovery with its own broker login. */
 @TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "discovery.catalogue.enabled", havingValue = "true")
+@ConditionalOnProperty(
+    name = "fixture.provider.mode",
+    havingValue = "offline",
+    matchIfMissing = true)
 class FixtureProviderPortalConfiguration {
   static final String USER = "pp-fixture";
 
@@ -163,8 +167,12 @@ class FixtureProviderPortalConfiguration {
   @Bean
   @ConditionalOnProperty(name = "fixture.bookings", havingValue = "true")
   FixtureBookingLink fixtureBookings(
-      KafkaProperties properties, @Value("${fixture.provider-kafka-password:}") String password) {
-    return bookingLink(FixtureBookings::new, properties, USER, password);
+      KafkaProperties properties,
+      @Value("${fixture.provider-kafka-password:}") String password,
+      @Value("${fixture.pp-usd-quote-cutover:false}") boolean mayInitialize) {
+    var currencyEpoch = new FixtureQuoteCutover.Session();
+    return bookingLink(
+        () -> new FixtureBookings(currencyEpoch, mayInitialize), properties, USER, password);
   }
 
   /** Lets a stand-in keep bookings with its own broker login. */
