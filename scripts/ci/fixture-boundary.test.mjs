@@ -91,17 +91,16 @@ test('the PR tests a separately labelled packaged Testing web image while preser
   assert.doesNotMatch(step, /docker save|upload-artifact/);
 });
 
-test('only the Testing web build shows the Google button (#20)', () => {
+test('only a Testing web build with its own switch shows the Google button (#20)', () => {
   const ci = read('.github/workflows/ci.yml');
   const step = name => ci.split(`      - name: ${name}`)[1].split('      - name:')[0];
   assert.match(
     step('Type-check and bundle'),
-    /VITE_SSO_GOOGLE: \$\{\{ inputs\.testing_discovery_fixture && 'true' \|\| 'false' \}\}/,
+    /VITE_SSO_GOOGLE: \$\{\{ inputs\.testing_discovery_fixture == true && vars\.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN == 'true' && 'true' \|\| 'false' \}\}/,
   );
-  assert.match(step('Build and verify the candidate Testing web image'), /VITE_SSO_GOOGLE: 'true'/);
-  assert.equal(ci.match(/VITE_SSO_GOOGLE/g).length, 2);
+  assert.equal(ci.match(/VITE_SSO_GOOGLE/g).length, 1);
   assert.match(read('.github/workflows/main-validation.yml'), /testing_discovery_fixture: true/);
-  assert.doesNotMatch(read('.github/workflows/release.yml'), /testing_discovery_fixture|VITE_SSO_GOOGLE/);
+  assert.doesNotMatch(read('.github/workflows/release.yml'), /testing_discovery_fixture|VITE_SSO_GOOGLE|ROOMSCANNER_TESTING_GOOGLE_SIGN_IN/);
 });
 
 test('Testing web image check requires its label, exact revision, and both baked catalogue markers', () => {
