@@ -25,6 +25,11 @@ An unavailable lookup returns 503 before streaming or closes an existing
 stream. The lookup budget is two seconds. No request object is read on the
 stream worker. Disable Inbox before removing the adapter.
 
+The isolated Testing overlay enables the `revocationStore` readiness
+indicator and disables the default Redis indicator. The check uses the same
+restricted `EXISTS` permission as session verification and fails closed
+after two seconds. The indicator is off by default.
+
 Local fixture acceptance: `mvn -pl services/notification-service -am test`. The
 loopback HTTP test uses the real adapter/controller with synthetic Redis/store
 responses: recipient-scoped history, empty no-store 410, denied and unavailable
