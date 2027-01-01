@@ -105,6 +105,13 @@ test('the profile has its own switch', () => {
   });
 });
 
+test('the request limits of the gateway can be changed without a new image', () => {
+  const limits = { GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE: '120', GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE: '60' };
+  assertIncludes(environment('api-gateway'), limits);
+  const changed = { GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE: '300', GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE: '90' };
+  assertIncludes(environment('api-gateway', changed), changed);
+});
+
 test('the gateway and the ingress learn which proxies to believe', () => {
   const peers = '192.0.2.13,198.51.100.0/24';
   assertIncludes(environment('api-gateway', { GATEWAY_TRUSTED_PEERS: peers }), { GATEWAY_TRUSTED_PEERS: peers });
