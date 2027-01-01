@@ -39,7 +39,8 @@ jobs:
   plan:
     name: Select affected components
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The final isolated Google fixture may need the existing pinned Docker provisioning.
+    timeout-minutes: 10
     outputs:
       java: ${{ steps.select.outputs.java }}
       web: ${{ steps.select.outputs.web }}
@@ -70,10 +71,6 @@ jobs:
           python3 -B scripts/deploy/testing/test_rehearsal_ledger.py -v
           python3 -B verification/test_testing_rehearsal_observations.py -v
           python3 -B verification/test_testing_rehearsal_model.py -v
-      - name: Recreate the isolated Google OAuth network fixture
-        run: |
-          docker --host unix:///var/run/docker.sock pull busybox:1.37.0
-          python3 -B scripts/deploy/testing/test_google_oauth_docker.py
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs verification/discovery-latency.test.mjs verification/pms-ratings-replay.test.mjs
       - name: Verify VM release gates
@@ -92,6 +89,14 @@ jobs:
           bash scripts/release/deploy.test.sh
           bash scripts/release/deploy-infra-policy.test.sh
           python3 -B scripts/release/test-verify-bootstrap-set.py -v
+      # Last Docker step: provision only this disposable runner after the existing release checks.
+      - name: Recreate the isolated Google OAuth network fixture
+        env:
+          DOCKER_HOST: unix:///var/run/docker.sock
+        run: |
+          bash scripts/ci/prepare-docker.sh
+          docker --host unix:///var/run/docker.sock pull busybox:1.37.0
+          python3 -B scripts/deploy/testing/test_google_oauth_docker.py
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
