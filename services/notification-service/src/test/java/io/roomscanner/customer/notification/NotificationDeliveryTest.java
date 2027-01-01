@@ -263,12 +263,35 @@ class NotificationDeliveryTest {
         .extracting(Item::notificationId)
         .containsExactly(cancelled);
     var hints = new ArrayList<Hint>();
-    outage.push(alice, 0, hints::add);
-    assertThat(hints).containsExactly(new Hint(cancelled, Kind.BOOKING_CANCELLED));
+    assertThatThrownBy(() -> outage.push(alice, 0, hints::add))
+        .isInstanceOf(EligibilityUnavailable.class);
+    assertThat(hints).isEmpty();
+    store.push(alice, 0, hints::add);
+    assertThat(hints).hasSize(2);
+    assertThat(hints.getLast()).isEqualTo(new Hint(cancelled, Kind.BOOKING_CANCELLED));
     assertThat(store.inbox(alice, null, 10).items()).hasSize(2);
     var owner = new AtomicReference<>(alice);
     var reader = new NotificationController(() -> () -> owner.getAndSet(bob), store);
     assertThatThrownBy(() -> reader.list(null, 10)).isInstanceOf(ResponseStatusException.class);
+  }
+
+  @Test
+  void manySuggestionsDoNotCauseRepeatedUnavailableChecks() {
+    for (int i = 0; i < 75; i++) store.accept(suggestion());
+    var cancelled = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var outage =
+        new NotificationStore(
+            db,
+            clock,
+            (u, e, correlation) -> {
+              calls.incrementAndGet();
+              throw new EligibilityUnavailable();
+            });
+    assertThat(outage.inbox(alice, null, 50).items())
+        .extracting(Item::notificationId)
+        .containsExactly(cancelled);
+    assertThat(calls).hasValue(1);
   }
 
   @Test

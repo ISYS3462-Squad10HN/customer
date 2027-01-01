@@ -1113,5 +1113,114 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(self.kept(), {A, B, C})
 
 
+class EngagementBoundaryTest(unittest.TestCase):
+    def test_private_mounts_and_network_are_scoped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            for name in ("event.p12", "notification.p12", "ca.crt"):
+                (root / name).touch()
+            config = {
+                "services": {
+                    "event-service": {"networks": {"engagement-private": {}}, "volumes": [
+                        {"type": "bind", "source": str(root / "event.p12"),
+                         "target": "/run/roomscanner/engagement/workload.p12", "read_only": True}]},
+                    "notification-service": {"networks": {"engagement-private": {}}, "volumes": [
+                        {"type": "bind", "source": str(root / "notification.p12"),
+                         "target": "/run/roomscanner/engagement/workload.p12", "read_only": True}]},
+                },
+                "networks": {"engagement-private": {"internal": True,
+                             "name": deploy.PROJECT + "_engagement-private"}},
+            }
+            with patch.object(deploy, "ENGAGEMENT_ROOT", root):
+                deploy.guard_compose(config, root)
+                config["services"]["web"] = {"networks": {"engagement-private": {}}}
+                with self.assertRaisesRegex(RuntimeError, "network peers"):
+                    deploy.guard_compose(config, root)
+                del config["services"]["web"]
+                config["networks"]["engagement-private"]["internal"] = False
+                with self.assertRaisesRegex(RuntimeError, "must be internal"):
+                    deploy.guard_compose(config, root)
+                config["networks"]["engagement-private"]["internal"] = True
+                config["services"]["event-service"]["volumes"][0]["read_only"] = False
+                with self.assertRaisesRegex(RuntimeError, "unexpected host mount"):
+                    deploy.guard_compose(config, root)
+
+    def test_optional_overlay_is_loaded_only_when_installed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            self.assertNotIn(str(root / deploy.ENGAGEMENT_COMPOSE), deploy.Stack(root, root).cmd)
+            (root / deploy.ENGAGEMENT_COMPOSE).touch()
+            self.assertIn(str(root / deploy.ENGAGEMENT_COMPOSE), deploy.Stack(root, root).cmd)
+
+
+    def test_config_activation_recreates_only_the_approved_images(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            images = dict.fromkeys(deploy.PORTS, OLD)
+            (root / "active.json").write_text(json.dumps({"revision": A, "images": images}))
+            overlay = {unit: {"image": f"roomscanner/{unit}:testing-{OLD[7:]}", "pull_policy": "never"}
+                       for unit in images}
+            (root / "images.json").write_text(json.dumps({"services": overlay}))
+            stack = Mock()
+            stack.engagement = True
+            stack.inspect.return_value = {"Image": OLD}
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD):
+                deploy.engagement_config(stack, root, "apply")
+            self.assertFalse((root / "engagement-config.pending").exists())
+            stack.compose.assert_called_once_with(
+                "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
+                *deploy.ENGAGEMENT_UNITS, overlay=True, timeout=180)
+            stack.verify.assert_called_once_with(images, stack.config.return_value)
+
+    def test_failed_activation_restores_base_and_blocks_other_deployments(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            images = dict.fromkeys(deploy.PORTS, OLD)
+            (root / "active.json").write_text(json.dumps({"revision": A, "images": images}))
+            overlay = {unit: {"image": f"roomscanner/{unit}:testing-{OLD[7:]}", "pull_policy": "never"}
+                       for unit in images}
+            (root / "images.json").write_text(json.dumps({"services": overlay}))
+            stack, previous = Mock(), Mock()
+            stack.engagement = True
+            stack.inspect.return_value = {"Image": OLD}
+            stack.verify.side_effect = RuntimeError("unavailable")
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                 patch.object(deploy, "Stack", return_value=previous) as constructor:
+                with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                    deploy.engagement_config(stack, root, "apply")
+            constructor.assert_called_once_with(stack.directory, root, engagement=False)
+            self.assertTrue((root / "engagement-config.pending").exists())
+            previous.verify.assert_called_once()
+
+    def test_live_network_rejects_extra_peers_and_writable_keys(self):
+        root = Path("/etc/roomscanner-testing/engagement")
+        config = {"services": {unit: {"networks": {"engagement-private": {}}}
+                               for unit in ("event-service", "notification-service")}}
+        network = deploy.PROJECT + "_engagement-private"
+        services = {}
+        for unit, key, alias in (("event-service", "event.p12", "event-suggestion-private"),
+                                 ("notification-service", "notification.p12", "notification-suggestion-private")):
+            services[unit] = {
+                "Name": "/" + unit, "NetworkSettings": {"Networks": {network: {"Aliases": [alias]}},
+                                                         "Ports": {}},
+                "HostConfig": {"PortBindings": {}},
+                "Mounts": [{"Source": str(root / key), "Destination": "/run/roomscanner/engagement/workload.p12", "RW": False},
+                           {"Source": str(root / "ca.crt"), "Destination": "/run/roomscanner/engagement/ca.crt", "RW": False}],
+                "Config": {"Env": ["JDK_JAVA_OPTIONS=-Dsun.net.httpserver.maxReqTime=10 -Dsun.net.httpserver.maxRspTime=15"]},
+            }
+        stack = deploy.Stack(Path("/tmp"), Path("/tmp"), engagement=False)
+        stack.inspect = lambda unit: services[unit]
+        info = {"Internal": True, "Containers": {unit: {"Name": unit} for unit in services}}
+        with patch.object(deploy, "run", side_effect=lambda *args, **kwargs: json.dumps([info])):
+            stack.verify_engagement(config)
+            info["Containers"]["other"] = {"Name": "other"}
+            with self.assertRaisesRegex(RuntimeError, "network peers"):
+                stack.verify_engagement(config)
+            del info["Containers"]["other"]
+            services["event-service"]["Mounts"][0]["RW"] = True
+            with self.assertRaisesRegex(RuntimeError, "mounts"):
+                stack.verify_engagement(config)
+
+
 if __name__ == "__main__":
     unittest.main()

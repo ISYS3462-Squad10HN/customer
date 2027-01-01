@@ -24,6 +24,7 @@
 
     <modules>
         <module>services/registry-client-security</module>
+        <module>services/engagement-mtls</module>
         <module>services/identity-service</module>
         <module>services/discovery-service</module>
         <module>services/commerce-service</module>
