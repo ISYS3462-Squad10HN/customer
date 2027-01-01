@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import snapshot from './fixtures/markets.tsv?raw';
+import testingPmsMarkets from './fixtures/pms-markets.json';
+import { testingMarketsReady } from './testingMarketAvailability';
 
 export type Destination = {
   cityCode: string;
@@ -29,9 +31,14 @@ const registered: Destination[] = [
   },
 ];
 
+const testingMarkets =
+  import.meta.env.VITE_TESTING_MARKETS === 'true' && testingMarketsReady();
+
 // The extended codes are a local CP proposal pending joint registration.
 export const localCities: Destination[] =
-  import.meta.env.DISCOVERY_FIXTURES || import.meta.env.MODE === 'test'
+  testingMarkets ||
+  import.meta.env.DISCOVERY_FIXTURES ||
+  import.meta.env.MODE === 'test'
     ? snapshot
         .trim()
         .split(/\r?\n/)
@@ -52,7 +59,7 @@ export const localCities: Destination[] =
             region,
             native,
             nativeRegion,
-            hasSampleStays: Boolean(nightlyRate),
+            hasSampleStays: testingMarkets || Boolean(nightlyRate),
           };
         })
     : registered;
@@ -107,21 +114,39 @@ export function readSharedMarkets(raw: string): Destination[] {
 }
 const configured: string | undefined = import.meta.env.VITE_PMS_MARKETS;
 const registeredShared =
-  configured === undefined ? [] : readSharedMarkets(configured);
+  configured !== undefined
+    ? readSharedMarkets(configured)
+    : testingMarkets
+      ? readSharedMarkets(JSON.stringify(testingPmsMarkets)).map((market) => ({
+          ...market,
+          region:
+            testingPmsMarkets.find((item) => item.cityCode === market.cityCode)
+              ?.region ?? market.city,
+        }))
+      : [];
 export const searchableCities = [
   ...localCities,
-  ...(configured === undefined ? [hanoi] : registeredShared),
+  ...(configured === undefined && !testingMarkets
+    ? import.meta.env.VITE_TESTING_MARKETS === 'true'
+      ? []
+      : [hanoi]
+    : registeredShared),
 ];
 export const countryChoices = [
   ...new Set(
-    (configured === undefined ? localCities : searchableCities).map(
-      (m) => m.country,
-    ),
+    (configured === undefined && !testingMarkets
+      ? localCities
+      : searchableCities
+    ).map((m) => m.country),
   ),
 ];
 const markets = new Map(searchableCities.map((city) => [city.cityCode, city]));
 export function marketFor(code: string) {
   return markets.get(code);
+}
+export function sharedMarketOwner(code: string) {
+  const country = marketFor(code)?.country;
+  return country === undefined ? undefined : owners[country];
 }
 export const featuredCities = [
   'JP-TYO',

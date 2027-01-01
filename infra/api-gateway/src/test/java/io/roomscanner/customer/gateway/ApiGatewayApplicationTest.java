@@ -66,6 +66,28 @@ class ApiGatewayApplicationTest {
     }
   }
 
+  @Test
+  void anonymousEngagementRoutesRejectEvenBeforeSessionConfiguration() throws Exception {
+    for (String path :
+        java.util.List.of(
+            "/api/events",
+            "/api/events/favorites",
+            "/api/events/00000000-0000-0000-0000-000000000001",
+            "/api/notifications",
+            "/api/notifications/stream",
+            "/api/memberships/me")) {
+      assertThat(get(path).statusCode()).as(path).isEqualTo(401);
+    }
+    var request =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/events"))
+            .timeout(Duration.ofSeconds(5))
+            .header("Authorization", "Bearer sample")
+            .GET()
+            .build();
+    assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(503);
+  }
+
   private HttpResponse<String> get(String path) throws Exception {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))

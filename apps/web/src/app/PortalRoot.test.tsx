@@ -317,9 +317,7 @@ test('CP-LOGIN-S01: a guest goes straight from a protected link to the form, the
   history.replaceState(null, '', '/');
   await act(async () => root.render(<PortalRoot />));
   const entries = history.length;
-  await act(async () =>
-    host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
-  );
+  await act(async () => navigate('/account'));
   expect(location.pathname + location.search).toBe(
     '/sign-in?returnTo=%2Faccount',
   );
@@ -1094,12 +1092,11 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
   expect(document.activeElement).toBe(
     document.getElementById('portal-content'),
   );
+  expect(host.querySelector('nav a[href="/account"]')).toBeNull();
   await act(async () =>
-    host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
+    host.querySelector<HTMLAnchorElement>('header a[href="/sign-in"]')!.click(),
   );
-  expect(location.pathname + location.search).toBe(
-    '/sign-in?returnTo=%2Faccount',
-  );
+  expect(location.pathname + location.search).toBe('/sign-in');
 });
 
 test.each([
@@ -1358,6 +1355,32 @@ test.each([403, 404, 503])(
   },
 );
 
+test('admin navigation puts focus on the contextual heading without losing it on load', async () => {
+  await openEvents('/account', true);
+  const activeHeading = (title: string) => {
+    const headings = [...host.querySelectorAll('main h1')];
+    expect(headings.map((heading) => heading.textContent)).toEqual([title]);
+    expect(document.activeElement).toBe(headings[0]);
+    return headings[0];
+  };
+
+  await follow('Manage regional events');
+  activeHeading('Manage regional events');
+  await follow('Create event');
+  activeHeading('Create regional event');
+  await follow('Manage regional events');
+  activeHeading('Manage regional events');
+
+  const detail = pendingResponse();
+  send.mockReturnValueOnce(detail.promise);
+  await follow('Edit');
+  const heading = activeHeading('Edit regional event');
+  expect(host.querySelector('main form')).toBeNull();
+  await act(async () => detail.resolve(Response.json(festival)));
+  expect(activeHeading('Edit regional event')).toBe(heading);
+  expect(host.querySelector('main form')).not.toBeNull();
+});
+
 test.each([
   ['/admin/events', 'Manage regional events'],
   ['/admin/events/' + eventId + '/edit', 'Edit regional event'],
@@ -1387,7 +1410,9 @@ test.each([
     expect(main.textContent).toContain('Loading events');
     const target = document.activeElement!;
     expect(main.contains(target)).toBe(true);
-    expect(target.getAttribute('aria-label')).toBe(title);
+    expect(target.getAttribute('aria-labelledby')).toBe(
+      main.querySelector('h1')?.id,
+    );
     await act(async () => finish(new Response(null, { status: 503 })));
     expect(main.textContent).toContain('Could not load');
     expect(document.activeElement).toBe(target);

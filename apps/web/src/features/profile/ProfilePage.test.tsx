@@ -15,8 +15,11 @@ const saved = {
   birthday: '1999-04-02',
   passportNumber: 'B1234567',
   authMethod: 'LOCAL',
+  avatarUrl: null,
 };
 const owner = { customerId: 'c-1', isCurrent: () => true };
+
+const avatars = 'https://portal.example/api/customers/avatars/';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -48,6 +51,12 @@ async function open(
   const request = vi.fn<ApiRequest>(async (_path, options) => {
     const refusal = refusals.shift();
     if (refusal) return refusal;
+    if (options.method === 'PUT') {
+      stored = {
+        ...stored,
+        avatarUrl: `${avatars}${(options.body as File).name}`,
+      };
+    }
     if (options.method === 'PATCH')
       stored = { ...stored, ...JSON.parse(options.body as string) };
     return Response.json(stored);
@@ -98,11 +107,27 @@ test('CP-PROFILE-S01: shows the saved details, with the flag of the phone number
   expect(flag()).toBe('/flags/ca.svg');
   expect(field('phone.number').value).toBe('4165550123');
   expect(field('countryOfResidence').value).toBe('CA');
+  expect(
+    host.querySelector('.residence-country > img')?.getAttribute('src'),
+  ).toBe('/flags/ca.svg');
   expect(field('birthday').value).toBe('1999-04-02');
   expect(field('passportNumber').value).toBe('B1234567');
   // Email and password are not part of this form (contract CustomerProfilePatch).
   expect(field('email')).toBeNull();
   expect(host.querySelector('input[type="password"]')).toBeNull();
+});
+
+test('changing the country of residence changes only its flag', async () => {
+  await open();
+  const residence = field('countryOfResidence');
+  await act(() => {
+    residence.value = 'VN';
+    residence.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(
+    host.querySelector('.residence-country > img')?.getAttribute('src'),
+  ).toBe('/flags/vn.svg');
+  expect(flag()).toBe('/flags/ca.svg');
 });
 
 test('a Google account shows how it signs in and no password control', async () => {
@@ -142,7 +167,7 @@ test('CP-PROFILE-U01: saves only the edited fields and shows the saved account',
     { phone: { dialCode: '+84', number: '912345678' }, passportNumber: null },
   ]);
   expect(flag()).toBe('/flags/vn.svg');
-  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+  expect(host.querySelector('form [role="status"]')?.textContent).toBe(
     'Your changes are saved.',
   );
   expect(button().textContent).toBe('Save changes');
@@ -248,4 +273,103 @@ test('says that the page is unavailable while Identity has it switched off', asy
   expect(text()).toContain('This page is currently unavailable.');
   expect(host.querySelector('a')?.getAttribute('href')).toBe('/account');
   expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+const picture = () => host.querySelector('img.profile__picture');
+const chooser = () => host.querySelector<HTMLInputElement>('[type="file"]')!;
+async function choose(file: File) {
+  Object.defineProperty(chooser(), 'files', {
+    configurable: true,
+    value: [file],
+  });
+  await act(async () =>
+    chooser().dispatchEvent(new Event('change', { bubbles: true })),
+  );
+}
+const photo = (name = 'me', type = 'image/jpeg', bytes = 9) =>
+  new File([new Uint8Array(bytes)], name, { type });
+
+test('CP-PROFILE-M01: a chosen picture replaces the initial at once', async () => {
+  const { patches } = await open();
+  expect(picture()).toBeNull();
+  expect(host.querySelector('.profile__picture')?.textContent).toBe('S');
+  expect(host.querySelector('label.rs-button')?.textContent).toBe(
+    'Add a picture',
+  );
+  expect(chooser().accept).toBe('image/jpeg,image/png');
+  // It is not a field of the profile form, which would send it with every save.
+  expect(host.querySelector('form')!.contains(chooser())).toBe(false);
+
+  await choose(photo());
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'me');
+  expect(picture()?.getAttribute('alt')).toBe('Your profile picture');
+  expect(text()).toContain('Your picture is saved.');
+  expect(host.querySelector('label.rs-button')?.textContent).toBe(
+    'Change picture',
+  );
+
+  await type('birthday', '2000-01-01');
+  await submit();
+  expect(patches()).toEqual([{ birthday: '2000-01-01' }]);
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'me');
+});
+
+test('a saved picture is shown, and the initial if its link does not load', async () => {
+  await open({ ...saved, avatarUrl: avatars + 'old' });
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'old');
+  await act(async () => picture()!.dispatchEvent(new Event('error')));
+  expect(picture()).toBeNull();
+  expect(host.querySelector('.profile__picture')?.textContent).toBe('S');
+  await choose(photo('new'));
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'new');
+});
+
+test.each([
+  ['larger than 5 MB', photo('big', 'image/png', 5 * 1024 * 1024 + 1)],
+  ['JPEG or PNG', photo('clip', 'image/gif')],
+])('says that a file must not be %s before it is sent', async (words, file) => {
+  const { refusals } = await open({ ...saved, avatarUrl: avatars + 'old' });
+  refusals.push(new Response(null, { status: 500 }));
+  await choose(file);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(words);
+  expect(refusals).toHaveLength(1);
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'old');
+});
+
+test('CP-PROFILE-M01: after a 504 the page shows the picture that is saved', async () => {
+  let link = avatars + 'old';
+  const request = vi.fn(async (_path: string, options?: RequestInit) => {
+    if (options?.method !== 'PUT')
+      return Response.json({ ...saved, avatarUrl: link });
+    // Identity saved it, but the gateway stopped waiting.
+    link = avatars + 'fresh';
+    return new Response(null, { status: 504 });
+  });
+  await act(async () =>
+    root.render(
+      <ProfilePage request={request} owner={owner} membership="standard" />,
+    ),
+  );
+  await choose(photo());
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'fresh');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    'We could not confirm that your picture was saved. This is the picture saved now. If it is not the new one, try again.',
+  );
+});
+
+test.each([
+  [400, 'JPEG or PNG'],
+  [413, 'larger than 5 MB'],
+  [429, 'Wait a minute'],
+  [503, 'could not confirm that your picture was saved'],
+])('after %i the old picture stays', async (status, words) => {
+  const { refusals } = await open({ ...saved, avatarUrl: avatars + 'old' });
+  refusals.push(new Response(null, { status }));
+  await choose(photo());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(words);
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'old');
+
+  await choose(photo('again'));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(picture()?.getAttribute('src')).toBe(avatars + 'again');
 });

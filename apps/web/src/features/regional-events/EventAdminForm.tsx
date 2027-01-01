@@ -16,6 +16,7 @@ type EventAdminFormProps = {
   conflict?: { reloadLatest: () => void; reloading?: boolean };
   onRemove?: () => void;
   removing?: boolean;
+  showHeading?: boolean;
 };
 
 export function EventAdminForm({
@@ -28,6 +29,7 @@ export function EventAdminForm({
   conflict,
   onRemove,
   removing = false,
+  showHeading = true,
 }: EventAdminFormProps) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
@@ -71,8 +73,14 @@ export function EventAdminForm({
         className="rs-stay rs-stay-content event-admin-form"
         onSubmit={submit}
       >
-        <header className="rs-stay-heading">
-          <h1>{event ? 'Edit regional event' : 'Create regional event'}</h1>
+        <header
+          className={
+            showHeading ? 'rs-stay-heading' : 'event-admin-form__navigation'
+          }
+        >
+          {showHeading && (
+            <h1>{event ? 'Edit regional event' : 'Create regional event'}</h1>
+          )}
           <a
             ref={recovery === 'signed-out' ? undefined : recoveryLink}
             className="rs-button"

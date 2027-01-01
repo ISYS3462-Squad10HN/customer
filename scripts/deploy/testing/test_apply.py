@@ -130,6 +130,8 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_not_called()
 
     def test_provider_overlay_reuses_the_verified_image_and_is_removed_on_rollback(self):
+        # A protected file or ambient value alone must never initialize the new fixture epoch.
+        (self.root / ".env").write_text("FIXTURE_PP_USD_QUOTE_CUTOVER=true\n")
         stack = deploy.Stack(self.root, self.root)
         stack.compose = Mock()
         stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
@@ -138,6 +140,8 @@ class DeploymentTest(unittest.TestCase):
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PP_USD_QUOTE_CUTOVER"], "false")
+            self.assertNotIn("FIXTURE_PP_USD_QUOTE_CUTOVER", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
             for unit in (deploy.PROVIDER, deploy.DISCOVERY):
@@ -275,6 +279,74 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_not_called()
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
         self.assertFalse(self.journal.exists())
+
+    def test_unhealthy_baseline_refuses_replacement_before_import(self):
+        self.stack.verify.side_effect = RuntimeError("baseline unhealthy")
+        before = self.state.read_bytes()
+        with patch.object(deploy, "run") as cli:
+            with self.assertRaisesRegex(RuntimeError, "baseline unhealthy"):
+                self.go()
+        cli.assert_not_called()
+        self.stack.use_images.assert_not_called()
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertFalse(self.journal.exists())
+
+    def test_failed_journal_persistence_refuses_container_replacement(self):
+        before = self.state.read_bytes()
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]), \
+             patch.object(deploy, "atomic_json", side_effect=OSError("journal write refused")):
+            with self.assertRaisesRegex(OSError, "journal write refused"):
+                self.go()
+        self.stack.use_images.assert_not_called()
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertFalse(self.journal.exists())
+
+    def test_verified_candidate_with_uncommitted_checkpoint_recovers_baseline(self):
+        before = self.state.read_bytes()
+        persist = deploy.atomic_json
+
+        def fail_checkpoint(path, value):
+            if path == self.state:
+                raise OSError("checkpoint write refused")
+            persist(path, value)
+
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]), \
+             patch.object(deploy, "atomic_json", side_effect=fail_checkpoint), \
+             patch.object(deploy.signal, "signal"):
+            with self.assertRaisesRegex(OSError, "checkpoint write refused"):
+                self.go()
+        candidate = self.previous | {"web": NEW}
+        self.assertEqual(self.stack.use_images.call_args_list,
+                         [unittest.mock.call(candidate, ["web"], False),
+                          unittest.mock.call(self.previous, ["web"], False)])
+        self.assertEqual(self.stack.verify.call_args_list,
+                         [unittest.mock.call(self.previous, self.config),
+                          unittest.mock.call(candidate, self.config),
+                          unittest.mock.call(self.previous, self.config)])
+        self.stack.verify_restored_mode.assert_called_once_with(self.previous, False)
+        self.assertEqual(self.fixture_probe.call_count, 2)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertFalse(self.journal.exists())
+
+    def test_unverified_recovery_after_checkpoint_failure_holds_current(self):
+        before = self.state.read_bytes()
+        persist = deploy.atomic_json
+
+        def fail_checkpoint(path, value):
+            if path == self.state:
+                raise OSError("checkpoint write refused")
+            persist(path, value)
+
+        self.stack.verify_restored_mode.side_effect = RuntimeError("recovery uncertain")
+        with patch.object(deploy, "run", side_effect=["loaded", self.image_ok()]), \
+             patch.object(deploy, "atomic_json", side_effect=fail_checkpoint), \
+             patch.object(deploy.signal, "signal"):
+            with self.assertRaisesRegex(RuntimeError, "rollback not verified"):
+                self.go()
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertTrue(self.journal.exists())
+        with self.assertRaisesRegex(RuntimeError, "pending deployment"):
+            deploy.current_revision(self.stack, self.state, self.journal)
 
     def test_unhealthy_candidate_rolls_back_and_does_not_commit(self):
         self.stack.verify.side_effect = (None, RuntimeError("new unhealthy"), None)

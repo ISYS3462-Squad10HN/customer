@@ -2,6 +2,7 @@ import { WebReleases, webLabel } from './WebReleases';
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import {
 import { forgetDestination } from './returnDestination';
 import {
   afterSignIn,
+  authSwitchHref,
   matchPortalRoute,
   openHref,
   primaryNavigation,
@@ -29,6 +31,8 @@ import type { PortalRoute, PortalSession, RouteId } from './routes';
 import { waitMessage } from '../shared/http';
 import type { Limited } from '../shared/http';
 import { FooterCoast } from '../shared/ui/FooterCoast';
+import { TravelIcon } from '../shared/ui/TravelGraphics';
+import type { TravelSymbol } from '../shared/ui/TravelGraphics';
 import { badgeCount, subscribeBadges } from '../shared/headless/navBadges';
 import { PrivacyPolicy } from './PrivacyPolicy';
 import { TermsOfService } from './TermsOfService';
@@ -60,16 +64,19 @@ type PageFocus = { requestFocus?: PortalPageProps['requestFocus'] };
 function PortalLink({
   href,
   label,
+  className,
   children,
 }: {
   href: string;
   label?: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <a
       href={href}
       aria-label={label}
+      className={className}
       onClick={(event) => followPortalLink(event, href)}
     >
       {children}
@@ -121,6 +128,27 @@ function SignOut({ signOut }: { signOut: SignOutRequest }) {
   );
 }
 
+function AccountActionGroup({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  const heading = useId();
+  return (
+    <section className="portal-account-group" aria-labelledby={heading}>
+      <div>
+        <h2 id={heading}>{title}</h2>
+        <p>{description}</p>
+      </div>
+      <div className="portal-account-group__actions">{children}</div>
+    </section>
+  );
+}
+
 function AccountLinks({
   admin,
   signOut,
@@ -129,25 +157,45 @@ function AccountLinks({
   signOut?: SignOutRequest;
 }) {
   return (
-    <section className="portal-page">
+    <section className="portal-page portal-account">
       <h1>Account</h1>
-      <ul className="portal-account-links">
-        <li>
-          <PortalLink href="/account/profile">Profile</PortalLink>
-        </li>
-        <li>
-          <PortalLink href="/account/premium">Premium membership</PortalLink>
-        </li>
-        <li>
-          <PortalLink href="/account/reviews">My reviews</PortalLink>
-        </li>
+      <div className="portal-account__groups">
+        <AccountActionGroup
+          title="Membership"
+          description="View your plan and Premium benefits."
+        >
+          <PortalLink href="/account/premium" className="rs-button">
+            Premium membership
+          </PortalLink>
+        </AccountActionGroup>
+        <AccountActionGroup
+          title="Profile and security"
+          description="Edit your details or end this sign-in session."
+        >
+          <PortalLink href="/account/profile" className="rs-button">
+            Profile
+          </PortalLink>
+          {signOut && <SignOut signOut={signOut} />}
+        </AccountActionGroup>
+        <AccountActionGroup
+          title="Reviews"
+          description="Find reviews you have written for past stays."
+        >
+          <PortalLink href="/account/reviews" className="rs-button">
+            My reviews
+          </PortalLink>
+        </AccountActionGroup>
         {admin && (
-          <li>
-            <PortalLink href="/admin/events">Manage regional events</PortalLink>
-          </li>
+          <AccountActionGroup
+            title="Administration"
+            description="Manage the events shown in the portal."
+          >
+            <PortalLink href="/admin/events" className="rs-button">
+              Manage regional events
+            </PortalLink>
+          </AccountActionGroup>
         )}
-      </ul>
-      {signOut && <SignOut signOut={signOut} />}
+      </div>
     </section>
   );
 }
@@ -281,7 +329,7 @@ function RouteContent({
   if (route.id === 'home') {
     return (
       <PortalNotice title="Customer Portal">
-        <p>Accommodation search and booking for Japan and South Korea.</p>
+        <p>Find your next stay.</p>
       </PortalNotice>
     );
   }
@@ -326,9 +374,13 @@ const footerGroups = [
 function PortalFooter({
   pathname,
   route,
+  signedIn,
+  href: address,
 }: {
   pathname?: string;
   route?: PortalRoute;
+  signedIn: boolean;
+  href: string;
 }) {
   const current = footerGroups.some(([, links]) =>
     links.some(([, href]) => href === pathname),
@@ -336,13 +388,17 @@ function PortalFooter({
     ? undefined
     : primaryNavigation.find((item) => item.id === route?.section)?.href;
   function link(label: string, href: string) {
+    const destination =
+      href === '/sign-in' || href === '/register'
+        ? authSwitchHref(href, address)
+        : href;
     return (
       <a
-        href={href}
+        href={destination}
         aria-current={
           pathname === href ? 'page' : current === href ? 'location' : undefined
         }
-        onClick={(event) => followPortalLink(event, href)}
+        onClick={(event) => followPortalLink(event, destination)}
       >
         {label}
       </a>
@@ -355,7 +411,19 @@ function PortalFooter({
           <PortalBrand />
           <FooterCoast />
         </div>
-        {footerGroups.map(([heading, links]) => (
+        {(signedIn
+          ? footerGroups
+          : ([
+              ['Explore', [['Search', '/search']]],
+              [
+                'Account',
+                [
+                  ['Sign in', '/sign-in'],
+                  ['Sign up', '/register'],
+                ],
+              ],
+            ] as const)
+        ).map(([heading, links]) => (
           <div
             key={heading}
             className={
@@ -392,6 +460,20 @@ const flyTargets: Partial<Record<string, string>> = {
   events: 'favourites',
 };
 
+const navigationIcons = {
+  search: 'compass',
+  trips: 'luggage',
+  events: 'ticket',
+  inbox: 'inbox',
+  account: 'account',
+} satisfies Record<(typeof primaryNavigation)[number]['id'], TravelSymbol>;
+
+const guestNavigation = [
+  primaryNavigation[0],
+  { id: 'signIn', label: 'Sign in', href: '/sign-in' },
+  { id: 'register', label: 'Sign up', href: '/register' },
+] as const;
+
 function NavBadge({ id }: { id: string }) {
   const count = useSyncExternalStore(
     subscribeBadges,
@@ -402,14 +484,14 @@ function NavBadge({ id }: { id: string }) {
   // A new key restarts the pop each time the count changes.
   return (
     <span key={count} className="portal-nav__badge rs-pop">
-      {count}
-      <span className="rs-visually-hidden"> new</span>
+      <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+      <span className="rs-visually-hidden">{count} new</span>
     </span>
   );
 }
 
 /** A badge on an earlier link can move the current destination without resizing it. */
-function useNavIndicator(section: string | undefined) {
+function useNavIndicator(section: string | undefined, signedIn: boolean) {
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     const nav = list.current;
@@ -425,7 +507,7 @@ function useNavIndicator(section: string | undefined) {
     observer.observe(nav);
     nav.querySelectorAll('a').forEach((link) => observer.observe(link));
     return () => observer.disconnect();
-  }, [section]);
+  }, [section, signedIn]);
   return list;
 }
 
@@ -445,15 +527,28 @@ export function PortalLayout({
     mainRef?: Ref<HTMLElement>;
   }) {
   const pathname = readPortalUrl(href)?.pathname.replace(/\/$/, '');
-  const navIndicator = useNavIndicator(route?.section);
+  const signedIn = session.status === 'signed-in';
+  const active =
+    route?.id === 'signIn' || route?.id === 'register'
+      ? route.id
+      : route?.section;
+  const navIndicator = useNavIndicator(active, signedIn);
   const destinations = (
-    <ul className="portal-nav rs-tabs" ref={navIndicator}>
-      {primaryNavigation.map((item) => {
-        const current = route?.section === item.id;
+    <ul
+      className="portal-nav rs-tabs"
+      data-guest={!signedIn}
+      ref={navIndicator}
+    >
+      {(signedIn ? primaryNavigation : guestNavigation).map((item) => {
+        const authAction = item.id === 'signIn' || item.id === 'register';
+        const destination = authAction
+          ? authSwitchHref(item.href, href)
+          : item.href;
+        const current = active === item.id;
         return (
           <li key={item.id}>
             <a
-              href={item.href}
+              href={destination}
               aria-current={
                 current
                   ? pathname === item.href
@@ -461,11 +556,15 @@ export function PortalLayout({
                     : 'location'
                   : undefined
               }
+              className={
+                item.id === 'register' ? 'portal-nav__signup' : undefined
+              }
               data-fly-target={flyTargets[item.id]}
-              onClick={(event) => followPortalLink(event, item.href)}
+              onClick={(event) => followPortalLink(event, destination)}
             >
-              {item.label}
-              <NavBadge id={item.id} />
+              {!authAction && <TravelIcon name={navigationIcons[item.id]} />}
+              <span className="portal-nav__label">{item.label}</span>
+              {signedIn && <NavBadge id={item.id} />}
             </a>
           </li>
         );
@@ -504,7 +603,12 @@ export function PortalLayout({
           requestFocus={requestFocus}
         />
       </main>
-      <PortalFooter pathname={pathname} route={route} />
+      <PortalFooter
+        pathname={pathname}
+        route={route}
+        signedIn={signedIn}
+        href={href}
+      />
     </div>
   );
 }
@@ -536,10 +640,16 @@ export function App({
   useEffect(() => {
     document.title = (route?.title ?? 'Page not found') + ' · RoomScanner';
     if (pathname !== previousPath.current) {
-      (requestedFocus.current?.isConnected
-        ? requestedFocus.current
-        : main.current
-      )?.focus();
+      if (route?.id === 'home') {
+        main.current?.focus({ preventScroll: true });
+        if (window.scrollY !== 0)
+          window.scrollTo({ top: 0, behavior: 'instant' });
+      } else {
+        (requestedFocus.current?.isConnected
+          ? requestedFocus.current
+          : main.current
+        )?.focus();
+      }
       // A tall page can already intersect the viewport when opened from the footer or a long form.
       if (route?.id === 'releases' || route?.id === 'profile')
         main.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });

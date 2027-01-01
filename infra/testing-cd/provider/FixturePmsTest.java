@@ -29,10 +29,41 @@ class FixturePmsTest {
     assertThat(reply.path("squadCode").asString()).isEqualTo("SQUAD-10");
     assertThat(reply.has("error")).isFalse();
     var cities = reply.at("/payload/items");
-    assertThat(cities.valueStream().map(city -> city.path("cityCode").asString()))
-        .containsExactly("TH-BKK", "VN-DAD", "VN-HAN");
+    assertThat(cities).hasSize(205);
+    var codes = cities.valueStream().map(city -> city.path("cityCode").asString()).toList();
+    assertThat(codes)
+        .doesNotHaveDuplicates()
+        .contains("DE-BER", "FR-PAR", "TH-BKK", "VN-HAN", "VN-SGN");
+    assertThat(codes.stream().filter(code -> code.startsWith("FR-")).count()).isEqualTo(116);
+    assertThat(codes.stream().filter(code -> code.startsWith("DE-")).count()).isEqualTo(77);
     assertThat(cities.valueStream())
-        .allSatisfy(city -> assertThat(city.path("squadCode").asString()).isEqualTo("SQUAD-9"));
+        .allSatisfy(
+            city ->
+                assertThat(city.path("squadCode").asString())
+                    .isEqualTo(
+                        city.path("cityCode").asString().matches("(VN|TH)-.*")
+                            ? "SQUAD-9"
+                            : "SQUAD-4"));
+  }
+
+  @Test
+  void everyAdvertisedCityHasSearchableRoomsWithTheCorrectOwner() {
+    for (var city : FixturePmsHotel.City.values()) {
+      var page = ask("providers", "ProviderSearchRequest", "{\"cityCode\":\"" + city.code + "\"}");
+      assertThat(page.path("status").asString()).as(city.code).isEqualTo("OK");
+      var provider = page.at("/payload/items/0");
+      assertThat(provider.path("squadCode").asString()).as(city.code).isEqualTo(city.owner());
+      var roomPage =
+          ask(
+              "rooms",
+              "RoomListingsRequest",
+              "{\"cityCode\":\""
+                  + city.code
+                  + "\",\"providerId\":\""
+                  + provider.path("providerId").asString()
+                  + "\"}");
+      assertThat(roomPage.at("/payload/items").size()).as(city.code).isPositive();
+    }
   }
 
   @Test
@@ -235,7 +266,8 @@ class FixturePmsTest {
   private static String envelope(String area, String type, String payload) {
     return """
     {"messageId":"%s","correlationId":"%s","type":"%s","version":1,"source":"CP",
-     "squadCode":"SQUAD-10","replyTo":"pms.search.%s.response","attempt":1,"sentAt":"%s","payload":%s}"""
+     "squadCode":"SQUAD-10","replyTo":"pms.search.%s.response","attempt":1,"sentAt":"%s","payload":%s}\
+    """
         .formatted(UUID.randomUUID(), UUID.randomUUID(), type, area, Instant.now(), payload);
   }
 }

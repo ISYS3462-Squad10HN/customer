@@ -102,6 +102,28 @@ class CommercePaymentRouteTest {
   }
 
   @Test
+  void missingEngagementInstancesDoNotLookLikeEmptyResults() throws Exception {
+    var token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+    for (String path : List.of("../events", "../notifications/stream")) {
+      var result = send("GET", path, token);
+      assertThat(result.statusCode()).as(path).isEqualTo(503);
+      assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
+      assertThat(result.headers().firstValue("Content-Type")).contains("application/json");
+    }
+  }
+
+  @Test
+  void membershipUsesTheVerifiedCommerceBoundary() throws Exception {
+    var token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+    var result = send("GET", "../memberships/me", token);
+    assertThat(result.statusCode()).isEqualTo(200);
+    assertThat(result.headers().firstValue("X-Forwarded-Path")).contains("/memberships/me");
+    assertThat(result.headers().firstValue("X-Gateway-Check")).contains("ok");
+    assertThat(result.headers().firstValue("X-Seen-Customer")).contains(CUSTOMER.toString());
+    assertThat(result.headers().firstValue("X-Seen-Authorization")).contains("false");
+  }
+
+  @Test
   void allowsOnlyKnownCardRoutesAsTheVerifiedCustomer() throws Exception {
     String token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
     await()

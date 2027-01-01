@@ -119,7 +119,7 @@ final class FixturePmsBookings implements FixtureBookingPartner {
     price.put("quoteId", booking.quoteId());
     price.put("pmsBookingId", booking.pmsBookingId());
     price.put("roomId", stay.roomId());
-    price.put("squadCode", FixturePms.OWNER);
+    price.put("squadCode", booking.listing().hotel().city().owner());
     price.put("checkIn", stay.checkIn());
     price.put("checkOut", stay.checkOut());
     price.put("nights", stay.nights());
@@ -247,7 +247,7 @@ final class FixturePmsBookings implements FixtureBookingPartner {
         "funds", fundsWithVersion(booking, cancellation == null ? null : cancellation.refund()));
     body.put("createdAt", booking.bookedAt());
     body.put("updatedAt", cancellation == null ? booking.bookedAt() : cancellation.at());
-    body.put("squadCode", FixturePms.OWNER);
+    body.put("squadCode", booking.listing().hotel().city().owner());
     return body;
   }
 
@@ -323,7 +323,7 @@ final class FixturePmsBookings implements FixtureBookingPartner {
     payload.put("type", type);
     payload.put("orderId", orderId);
     payload.put("pmsBookingId", booking.pmsBookingId());
-    payload.put("squadCode", FixturePms.OWNER);
+    payload.put("squadCode", booking.listing().hotel().city().owner());
     payload.put("bookingId", event.hasBooking() ? booking.bookingId() : null);
     payload.put("status", status(event));
     payload.put(

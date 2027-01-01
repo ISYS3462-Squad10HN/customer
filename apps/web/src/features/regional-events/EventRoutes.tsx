@@ -1,5 +1,11 @@
 import { signInHref } from '../../app/routes';
-import { useEffect, useState, useRef, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useId,
+  useState,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { followPortalLink, navigate } from '../../app/navigation';
 import type { ApiRequest } from '../../shared/http';
 import { ApiFailure } from '../../shared/pages';
@@ -38,6 +44,7 @@ type Props = {
   path: string;
   admin: boolean;
   premium: boolean;
+  requestFocus?: (target: HTMLElement) => void;
 };
 function withFavourite(isFavorite: EventDetail['isFavorite']) {
   return (current: EventRead<EventDetail>): EventRead<EventDetail> =>
@@ -55,7 +62,13 @@ function failed(e: unknown) {
   return 'unavailable';
 }
 
-export function EventRoute({ request, path, admin, premium }: Props) {
+export function EventRoute({
+  request,
+  path,
+  admin,
+  premium,
+  requestFocus,
+}: Props) {
   const [attempt, retry] = useState(0);
   const [list, setList] = useState<EventRead<EventListEntry[]>>({
     status: 'loading',
@@ -153,8 +166,19 @@ export function EventRoute({ request, path, admin, premium }: Props) {
   }, [checking, id, request]);
 
   const management = useRef<HTMLElement>(null);
-  if (manage && !create) {
-    const title = listing ? 'Manage regional events' : 'Edit regional event';
+  const heading = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
+  useEffect(() => {
+    // Do not wait for an event read, or move focus again when it completes.
+    if (manage && heading.current) requestFocus?.(heading.current);
+  }, [manage, requestFocus]);
+
+  if (manage) {
+    const title = listing
+      ? 'Manage regional events'
+      : create
+        ? 'Create regional event'
+        : 'Edit regional event';
     const managementRead = listing ? list : detail;
     function retryRead() {
       // Retry unmounts immediately. Keep focus outside the changing content.
@@ -162,10 +186,24 @@ export function EventRoute({ request, path, admin, premium }: Props) {
       again();
     }
     return (
-      <section ref={management} tabIndex={-1} aria-label={title}>
-        {managementRead.status !== 'ready' ? (
-          <div className="rs-stay rs-stay-content event-admin-feedback">
-            <h1>{title}</h1>
+      <section
+        className={`rs-stay rs-stay-content event-admin-page${listing ? '' : ' event-admin-page--editor'}`}
+        ref={management}
+        tabIndex={-1}
+        aria-labelledby={headingId}
+      >
+        <h1
+          id={headingId}
+          ref={heading}
+          tabIndex={-1}
+          className="rs-stay-title"
+        >
+          {title}
+        </h1>
+        {create ? (
+          <Editor request={request} />
+        ) : managementRead.status !== 'ready' ? (
+          <div className="event-admin-feedback">
             {managementRead.status === 'signed-out' ? (
               <p role="alert">
                 Your session has ended. <a href={signInHref(path)}>Sign in</a>{' '}
@@ -182,6 +220,7 @@ export function EventRoute({ request, path, admin, premium }: Props) {
                       : managementRead.status,
                 }}
                 retry={retryRead}
+                showHeading={false}
               />
             )}
             {!listing && (
@@ -198,12 +237,13 @@ export function EventRoute({ request, path, admin, premium }: Props) {
           <EventAdminList
             state={{ status: 'ready', items: managementRead.value }}
             retry={retryRead}
+            showHeading={false}
           />
         ) : (
           <Editor
             request={request}
             previous={managementRead.value.event}
-            reload={again}
+            reload={retryRead}
           />
         )}
       </section>
@@ -218,7 +258,6 @@ export function EventRoute({ request, path, admin, premium }: Props) {
         retry={again}
       />
     );
-  if (create) return <Editor request={request} />;
   const write = writes.get(eventKey(id)) ?? 'idle';
   return (
     <EventDetailView
@@ -284,6 +323,7 @@ function Editor({
     <EventAdminForm
       event={previous}
       markets={markets}
+      showHeading={false}
       saving={busy === 'save'}
       removing={busy === 'remove'}
       error={error}

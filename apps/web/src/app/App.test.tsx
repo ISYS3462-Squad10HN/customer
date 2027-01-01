@@ -13,18 +13,28 @@ test('renders the portal landmark and title', () => {
 
   expect(markup).toContain('<main');
   expect(markup).toContain('<h1>Customer Portal</h1>');
-  expect(markup).toContain('Japan and South Korea');
+  expect(markup).toContain('Find your next stay.');
 });
 
 test('renders a keyboard skip link and the five shared navigation destinations', () => {
-  const markup = renderToStaticMarkup(<App />);
+  const markup = renderToStaticMarkup(<App session={customer} />);
   expect(markup).toContain('href="#portal-content"');
   expect(markup).toContain(
     '<main class="portal-main" id="portal-content" tabindex="-1">',
   );
   expect(markup).toContain('aria-label="Primary"');
-  for (const link of primaryNavigation)
-    expect(markup).toContain(`href="${link.href}"`);
+  const page = new DOMParser().parseFromString(markup, 'text/html');
+  const links = [...page.querySelectorAll('header nav a')];
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(
+    primaryNavigation.map((link) => link.href),
+  );
+  expect(links.map((link) => link.textContent)).toEqual(
+    primaryNavigation.map((link) => link.label),
+  );
+  for (const link of links) {
+    expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(link.querySelector('svg')?.getAttribute('focusable')).toBe('false');
+  }
 });
 
 const customer: PortalSession = {
@@ -33,6 +43,26 @@ const customer: PortalSession = {
   premium: false,
 };
 const admin: PortalSession = { ...customer, admin: true };
+
+test.each(['signed-out', 'checking', 'unavailable'] as const)(
+  'shows only Search, Sign in and Sign up in primary navigation while %s',
+  (status) => {
+    const markup = renderPage('/sign-in?returnTo=%2Ftrips', {
+      href: '/sign-in?returnTo=%2Ftrips',
+      session: { status },
+    });
+    const page = new DOMParser().parseFromString(markup, 'text/html');
+    const links = [...page.querySelectorAll('header nav a')];
+    expect(links.map((link) => link.textContent)).toEqual([
+      'Search',
+      'Sign in',
+      'Sign up',
+    ]);
+    expect(links[1]?.getAttribute('aria-current')).toBe('page');
+    expect(links[2]?.getAttribute('href')).toBe('/register?returnTo=%2Ftrips');
+    expect(page.querySelector('footer a[href="/trips"]')).toBeNull();
+  },
+);
 
 function renderPage(
   href: string,
@@ -59,7 +89,15 @@ test.each(['/', '/account', '/missing'])(
     );
     expect(footer.querySelector('time, details')).toBeNull();
     const links = [...footer.querySelectorAll('a')];
-    for (const item of primaryNavigation)
+    const expected =
+      href === '/account'
+        ? primaryNavigation
+        : [
+            primaryNavigation[0],
+            { href: '/sign-in', label: 'Sign in' },
+            { href: '/register', label: 'Sign up' },
+          ];
+    for (const item of expected)
       expect(footer.querySelector(`a[href="${item.href}"]`)?.textContent).toBe(
         item.label,
       );
@@ -85,7 +123,10 @@ test.each([
   ['/trips/order-2', '/trips', 'location'],
   ['/account/profile', '/account/profile', 'page'],
 ])('marks one footer destination for %s', (href, destination, current) => {
-  const page = new DOMParser().parseFromString(renderPage(href), 'text/html');
+  const page = new DOMParser().parseFromString(
+    renderPage(href, { href, session: customer }),
+    'text/html',
+  );
   const active = page.querySelectorAll('footer a[aria-current]');
   expect(active).toHaveLength(1);
   expect(active[0]?.getAttribute('href')).toBe(destination);
@@ -131,13 +172,11 @@ test.each([
       expect(document.activeElement).toBe(host.querySelector('main'));
       expect(link.getAttribute('aria-current')).toBe('page');
 
-      const trips = host.querySelector<HTMLAnchorElement>(
-        'footer a[href="/trips"]',
+      const signIn = host.querySelector<HTMLAnchorElement>(
+        'footer a[href="/sign-in"]',
       )!;
-      await act(() => trips.click());
-      expect(location.pathname + location.search).toBe(
-        '/sign-in?returnTo=%2Ftrips',
-      );
+      await act(() => signIn.click());
+      expect(location.pathname + location.search).toBe('/sign-in');
       expect(document.activeElement).toBe(host.querySelector('main'));
     } finally {
       act(() => root.unmount());
@@ -192,6 +231,9 @@ test.each([
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     try {
       history.replaceState(null, '', href);
+      const scroll = vi.fn();
+      vi.stubGlobal('scrollY', 400);
+      vi.stubGlobal('scrollTo', scroll);
       const session = href === '/account' ? customer : undefined;
       await act(() => root.render(<App session={session} />));
       const brand = host.querySelector<HTMLAnchorElement>(
@@ -207,13 +249,17 @@ test.each([
       await act(() => logo.click());
       expect(location.pathname).toBe('/');
       expect(document.activeElement).toBe(host.querySelector('main'));
+      expect(scroll).toHaveBeenCalledExactlyOnceWith({
+        top: 0,
+        behavior: 'instant',
+      });
 
-      const trips = host.querySelector<HTMLAnchorElement>(
-        'footer a[href="/trips"]',
+      const next = host.querySelector<HTMLAnchorElement>(
+        session ? 'footer a[href="/trips"]' : 'footer a[href="/sign-in"]',
       )!;
-      await act(() => trips.click());
+      await act(() => next.click());
       expect(location.pathname).toBe(session ? '/trips' : '/sign-in');
-      expect(trips.getAttribute('aria-current')).toBe(session ? 'page' : null);
+      expect(next.getAttribute('aria-current')).toBe('page');
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -285,6 +331,33 @@ test('shows admin destinations and content only to authorized accounts', () => {
   ).toContain('href="/admin/events"');
 });
 
+test('groups the existing Account actions by purpose', () => {
+  const href = '/account';
+  const markup = renderPage(href, {
+    href,
+    session: admin,
+    signOut: async () => true,
+  });
+  const page = new DOMParser().parseFromString(markup, 'text/html');
+  const groups = [...page.querySelectorAll('main section[aria-labelledby]')];
+  expect(groups.map((group) => group.querySelector('h2')?.textContent)).toEqual(
+    ['Membership', 'Profile and security', 'Reviews', 'Administration'],
+  );
+  expect(groups[0]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/account/premium',
+  );
+  expect(groups[1]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/account/profile',
+  );
+  expect(groups[1]?.querySelector('button')?.textContent).toBe('Sign out');
+  expect(groups[2]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/account/reviews',
+  );
+  expect(groups[3]?.querySelector('a')?.getAttribute('href')).toBe(
+    '/admin/events',
+  );
+});
+
 test('links from a locked event page to membership without blocking regular Inbox access', () => {
   const href = '/events/event-2';
   expect(renderPage(href, { href, session: customer })).toContain(
@@ -300,7 +373,7 @@ test('links from a locked event page to membership without blocking regular Inbo
 });
 
 test('Trips and Events are landing targets for items added elsewhere', () => {
-  const markup = renderToStaticMarkup(<App />);
+  const markup = renderToStaticMarkup(<App session={customer} />);
   expect(markup).toMatch(/href="\/trips"[^>]*data-fly-target="trips"/);
   expect(markup).toMatch(/href="\/events"[^>]*data-fly-target="favourites"/);
 });
@@ -310,7 +383,7 @@ test('a published count appears on its nav link and pops when it changes', async
   const { setBadge } = await import('../shared/headless/navBadges');
   const host = document.createElement('div');
   const root = createRoot(host);
-  await act(async () => root.render(<App />));
+  await act(async () => root.render(<App session={customer} />));
   const inbox = () => host.querySelector('a[href="/inbox"]')!;
   expect(inbox().querySelector('.portal-nav__badge')).toBeNull();
   await act(async () => setBadge('inbox', 2));
@@ -320,6 +393,12 @@ test('a published count appears on its nav link and pops when it changes', async
   expect(inbox().textContent).toContain('2 new');
   await act(async () => setBadge('inbox', 3));
   expect(inbox().querySelector('.portal-nav__badge')).not.toBe(first);
+  await act(async () => setBadge('inbox', 123));
+  const badge = inbox().querySelector('.portal-nav__badge')!;
+  expect(badge.querySelector('[aria-hidden]')?.textContent).toBe('99+');
+  expect(badge.querySelector('.rs-visually-hidden')?.textContent).toBe(
+    '123 new',
+  );
   await act(async () => setBadge('inbox', 0));
   expect(inbox().querySelector('.portal-nav__badge')).toBeNull();
   act(() => root.unmount());

@@ -275,6 +275,39 @@ class PollTests(unittest.TestCase):
             self.poll()
         self.assertEqual(self.current, A)
 
+    def test_restored_baseline_is_not_activation_and_unheld_poll_reoffers_candidate(self):
+        self.api.add(C, A, WEB, 10)
+        offers = []
+
+        def restored(*args):
+            if args == ("--current",):
+                return A  # The guest restored its baseline; no candidate was activated.
+            option, revision, bundle_option, bundle = args
+            self.assertEqual((option, revision, bundle_option), ("--source-sha", C, "--bundle"))
+            manifest = json.loads((Path(bundle) / "testing-manifest.json").read_text())
+            offers.append((manifest["base_revision"], manifest["revision"]))
+            return "simulated restoration completed"  # Not deployment acceptance.
+
+        with patch.object(self, "transport", restored):
+            for _ in range(2):
+                with self.assertRaisesRegex(Refused, "without verified activation"):
+                    self.poll()
+        self.assertEqual(offers, [(A, C), (A, C)])
+
+    def test_held_current_prevents_ordinary_intake_on_same_or_newer_tip(self):
+        self.api.add(C, A, WEB, 10)
+        self.api.add(D, C, WEB, 11)
+        for tip in (C, D):
+            with self.subTest(tip=tip):
+                self.api.tip = tip
+                transport = Mock(side_effect=Refused("guest held"))
+                sign = Mock()
+                with self.assertRaisesRegex(Refused, "guest held"):
+                    poll(self.api, ID, transport, self.path, self.path / "key", sign)
+                transport.assert_called_once_with("--current")
+                sign.assert_not_called()
+        self.assertEqual(self.api.requests, [])
+
     def test_bad_artifact_digest_refused(self):
         self.api.add(C, A, WEB, 10)
         artifacts = self.api.artifacts(self.api.history[C][0][0])

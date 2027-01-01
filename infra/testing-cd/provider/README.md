@@ -2,7 +2,11 @@
 
 The standalone provider answers over Kafka with invented hotels. Testers choose a case by what they search, open or book. The [setup guide](../README.md) explains how to turn it on. It runs on Testing only, and Production never contains it.
 
-Searches and rooms cover Tokyo and Seoul. The provider refuses any other city with `ERR_INVALID_LOCATION`. An `EXACT` search needs every criterion to match. A search without `matchMode` gets the older matching, where one matching criterion is enough. `FULL_TEXT_V1` is not supported.
+Searches and rooms cover every Japanese and Korean city in the
+[market snapshot](../../../apps/web/src/features/discovery/fixtures/markets.tsv).
+The 29 priced markets retain their sample rates. Other known cities receive
+deterministic synthetic rates and rooms without an address. Unknown codes return
+`ERR_INVALID_LOCATION`. An `EXACT` search needs every criterion to match. A search without `matchMode` gets the older matching, where one matching criterion is enough. `FULL_TEXT_V1` is not supported.
 
 ## Search and rooms
 
@@ -20,6 +24,56 @@ A dated room list and a price quote carry the same Premium offer. Bunk rooms hav
 ## Bookings
 
 These cases need `FIXTURE_BOOKINGS=true` and Commerce's own Provider Portal link. The hotel name follows the city's name.
+
+### Quote currency cutover
+
+The signed Testing deployment rolls out a **reader-only bridge first**. Its
+ordinary apply and rollback overlays pin `FIXTURE_PP_USD_QUOTE_CUTOVER=false`
+(regardless of ambient values). With no marker, it continues the old JP-USD /
+KR-KRW policy and **writes no marker**; deploying this PR alone cannot make a
+pre-bridge fallback unreadable. A bridge that sees a marker always honors it,
+even with initialization turned off.
+
+After an independently approved cutover, both JP and KR quote **USD cents**: nightly USD rate × nights × rooms, less
+the applicable discount. A customer's refund uses the amount and currency of
+their capture, not a new quote or an exchange rate. Provider-internal prices,
+shared PMS owner-collected payments and real partner topics are not changed.
+
+The stand-in rebuilds bookings from retained **request** records, which have no
+quoted amount. Only an explicitly enabled writer snapshots the end (next)
+offset of each quote partition. It writes this boundary once to its existing
+private compacted recovery topic, under a reserved non-order key, and waits for
+acknowledgement **and broker read-back** before answering. A local timeout waits
+on the same send; a recreated consumer retains the original candidate offsets.
+A differing durable marker blocks recovery rather than replacing the boundary.
+No new topic, ACL or partner message is needed.
+The first request below the recorded offset keeps the old policy (including
+Korean won). At or above it, a new order uses USD. Retries of an existing order
+keep the original quote. Restarts read the same boundary, not today's offsets.
+A malformed, conflicting or out-of-range marker stops booking replay; a retained
+capture inconsistent with a reconstructed version also stops instead of issuing
+a spurious refund.
+
+No initializer is exposed in the ordinary signed path. Use the writer only in an
+isolated rehearsal here. A separate Vinh-owned protected operation under #497/#229
+must first verify **both the running and rollback image digests** are approved
+bridge readers, including a paid-booking replay, not just process/catalogue
+health. Retain the signed baseline; do not opt in merely by changing an .env
+value. If the compatible rollback target or its evidence is missing, hold
+the cutover and keep the reader-only baseline.
+
+For that separately approved rollout, pause new fixture checkout, drain pending
+requests and verify the previous responder and any in-flight producer have
+stopped before starting another process on the same broker. Keep ingress
+paused until the boundary is acknowledged and read back, including across a
+process restart after an uncertain delivery. Preserve the seven-day request retention;
+complete history and the compacted log are prerequisites for replay. Never
+delete the recovery log, recreate the quote topic, run overlapping
+responders or reuse offsets from another environment. A pre-USD image does not
+understand the private marker and will refuse booking recovery. Do not roll it
+back over USD history. Keep bookings disabled or restore a compatible signed
+image and matched history with the operator's approval. No historical order,
+capture or refund is migrated by this change.
 
 | Hotel in Japan | Hotel in South Korea | What happens |
 | --- | --- | --- |
@@ -51,7 +105,7 @@ After a restart the provider reads the request topics again and reaches the same
 
 ## Event suggestions
 
-With `FIXTURE_EVENTS=true` the provider suggests the two best rated sample hotels with free rooms for a saved event in Tokyo or Seoul. The ratings are invented. Put a phrase anywhere in the event's name:
+With `FIXTURE_EVENTS=true` the provider suggests the two best rated sample hotels with free rooms for a saved event in any known Japanese or Korean city. The ratings are invented. Put a phrase anywhere in the event's name:
 
 | Phrase in the event name | What happens |
 | --- | --- |
@@ -79,7 +133,15 @@ When Commerce does not answer within 10 seconds, the page says so and shows no o
 
 ## Partner cities through the PMS
 
-The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for Hanoi, Da Nang and Bangkok. The website offers Hanoi. The API reaches all three.
+The same container also carries a synthetic PMS with its own login, `pms-fixture`. With `DISCOVERY_CATALOGUE_PMS=true` it answers the city, hotel and room requests of [PMS Part 1](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) for the Testing cities. The Testing market list includes 12 regions from the proposed
+[geography model](https://github.com/RMIT-Squad-9-System-Architecture/pps-provider-portal-master/blob/main/design-rationales/geography-design-rationales/03-administrative-division-model.md).
+For Squad 4 it includes 116 French and 77 German synthetic city entries.
+The [PMS questionnaire](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/main/technical-documents/external-systems/phase-1-squad-4-joins-pms/answers/03-squad-4-answers.md)
+gives counts and examples including Paris (PAR) and Lyon (LYS), and does not publish the full list.
+Except for Paris and Lyon, the French and German city selection and codes are synthetic.
+Names are drawn from [GeoNames](https://www.geonames.org/export/) (CC BY).
+Replace them with the partner's published city list when available.
+These entries and their hotels are for Testing only.
 
 Search Hanoi, then type a phrase as the hotel name or open a hotel:
 
@@ -96,6 +158,18 @@ Search Hanoi, then type a phrase as the hotel name or open a hotel:
 | Room withdrawn after the list | None | Hanoi Changing Inn, Twin Room | Not found |
 
 The stand-in ignores `ANY` searches, because the Customer Portal does not send them.
+
+At startup the Testing picker needs a representative search, read-only room
+list and room detail in Japan, South Korea, Vietnam, Thailand, France and
+Germany. The provider and room IDs must agree across those reads. If any
+fixture source has search but no usable room path, the expanded fixture
+choices stay hidden. This is a startup check, not a promise that every room
+will remain available. Record the signed Testing images and matching
+configuration, the paired search-to-detail journeys across the fixture
+sources, recovery/rollback and the operator's acceptance under
+[#497](https://github.com/ISYS3462-Squad10HN/customer/issues/497) and
+[#229](https://github.com/ISYS3462-Squad10HN/customer/issues/229) separately.
+
 
 ## Partner bookings through the PMS
 
@@ -148,3 +222,20 @@ The partner page books one fixed hotel room, so testers choose the case by the n
 No payment page exists. PayPal does not know the test order, so go back to the site yourself. A booking request at or before the price's expiry counts as paid. A later one counts as not paid (`PAYMENT_NOT_COMPLETED`, no refund). Only the case of 2 rooms for 9 nights simulates money taken after expiry (`QUOTE_EXPIRED`, full refund).
 
 The PMS has the same limits after a restart as the [bookings](#bookings) above, but it does not keep a cancellation longer than its messages.
+
+## Expanded Testing discovery
+
+The main validation web build enables `VITE_TESTING_MARKETS` alongside the
+Testing Discovery image. Normal release builds leave it disabled. The local
+picker preview can be opened with `VITE_TESTING_MARKETS=true` in the web
+development environment. The picker first probes the matching PP and PMS
+search routes. If any probe fails it hides the expanded markets until a reload
+succeeds. The probe does not prove room detail, booking or live partner acceptance.
+
+To activate the complete Kafka flow on Testing, provision the existing
+fixture principals and ACLs, then set `DISCOVERY_CATALOGUE_PMS=true`,
+`FIXTURE_BOOKINGS=true`, `FIXTURE_PMS_BOOKINGS=true` and
+`FIXTURE_EVENTS=true` in the protected Testing environment. Enable the
+corresponding Commerce PP/PMS and Event Kafka links. See the
+[Testing setup](../README.md) for credential and deployment requirements.
+Payout setup remains separately gated because it creates sandbox accounts.
