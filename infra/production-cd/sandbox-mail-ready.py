@@ -165,6 +165,8 @@ def check_layout(network, identity, allow_enabled=False):
             and labels.get("com.docker.compose.project") == PROJECT
             and labels.get("com.docker.compose.service") == "identity-service",
             "unexpected Identity container")
+    require(identity.get("Path") == "java" and identity.get("Args") == ["-jar", "/app/app.jar"],
+            "unexpected Identity JVM command")
     mounts = [m for m in identity["Mounts"] if m["Destination"] == MOUNTED_STORE]
     require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
             and mounts[0]["Source"] == STORE and mounts[0]["RW"] is False,

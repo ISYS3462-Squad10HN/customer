@@ -165,7 +165,7 @@ class SetupReadinessTest(unittest.TestCase):
                    "IPAM": {"Config": [{"Subnet": "172.31.251.0/29",
                                         "Gateway": "172.31.251.1"}]},
                    "Containers": {"identity": {"IPv4Address": "172.31.251.2/29"}}}
-        identity = {"Id": "identity", "State": {"Running": True, "Pid": 42},
+        identity = {"Id": "identity", "Path": "java", "Args": ["-jar", "/app/app.jar"], "State": {"Running": True, "Pid": 42},
                     "Config": {"Labels": {"com.docker.compose.project": ready.PROJECT,
                                           "com.docker.compose.service": "identity-service"},
                                "Env": ["roomscanner.identity.mail.enabled=false",
@@ -199,6 +199,16 @@ class SetupReadinessTest(unittest.TestCase):
                     identity["Config"]["Env"] = []
                 with self.assertRaises(RuntimeError):
                     ready.check_layout(network, identity)
+
+    def test_rejects_jvm_command_and_argument_overrides(self):
+        for path, args in (("sh", ["-c", "java"]), ("java", ["-Djavax.net.ssl.trustStore=/tmp/other", "-jar", "/app/app.jar"]),
+                           ("java", ["-jar", "/other.jar"])):
+            for allow_enabled in (False, True):
+                with self.subTest(path=path, args=args, enabled=allow_enabled):
+                    network, identity = self.layout()
+                    identity["Path"], identity["Args"] = path, args
+                    with self.assertRaisesRegex(RuntimeError, "Identity JVM command"):
+                        ready.check_layout(network, identity, allow_enabled=allow_enabled)
 
     def test_running_identity_must_use_the_expected_jvm_truststore(self):
         options = self.JVM_OPTIONS
