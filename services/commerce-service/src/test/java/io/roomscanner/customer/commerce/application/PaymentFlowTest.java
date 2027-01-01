@@ -127,7 +127,13 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   @Test
   void expiredQuoteOnlyAllowsRecoveryOfAnExistingCapture() throws Exception {
     var demo = demoPayments();
-    var card = new CardPaymentController(port, payments, jdbc, "pk_test_public");
+    var card =
+        new CardPaymentController(
+            port,
+            payments,
+            jdbc,
+            "pk_test_public",
+            new PremiumCheckoutDestination("https://portal.example", false));
     jdbc.update("update commerce_quote set expires_at=?", Timestamp.from(now));
     jdbc.update("update commerce_payment set provider_reference='pi'");
     assertThatThrownBy(() -> demo.complete(customer, payment, Map.of("purpose", "BOOKING")))
@@ -693,7 +699,17 @@ class PaymentFlowTest extends CommerceDatabaseTest {
 
   @Test
   void annualPremiumSharesTheAdapterWithoutCreatingABookingOrRenewingOnExpiry() {
-    var service = new PremiumMembershipService(jdbc, tx, repository, outbox, clock);
+    when(port.acceptsCardTokens()).thenReturn(true);
+    var service =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            repository,
+            outbox,
+            clock,
+            new PremiumCheckoutDestination("https://portal.example", false),
+            payments,
+            "pk_test_fixture");
     var api = new MembershipController(service);
     assertThat(api.get(customer).tier()).isEqualTo("STANDARD");
     assertThatThrownBy(() -> api.checkout(customer, key, Map.of("bad", true)))
@@ -727,7 +743,10 @@ class PaymentFlowTest extends CommerceDatabaseTest {
             tx,
             repository,
             outbox,
-            Clock.fixed(service.validUntil(customer), ZoneOffset.UTC));
+            Clock.fixed(service.validUntil(customer), ZoneOffset.UTC),
+            new PremiumCheckoutDestination("https://portal.example", false),
+            payments,
+            "pk_test_fixture");
     assertThat(expired.read(customer).status()).isEqualTo("EXPIRED");
     expired.expireDue();
     expired.expireDue();

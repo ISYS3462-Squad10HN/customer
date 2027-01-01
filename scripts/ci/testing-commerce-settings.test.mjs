@@ -57,12 +57,22 @@ test('the installed files turn on payments and partner links but not payout setu
   assert.equal(commerce.SPRING_PROFILES_ACTIVE, 'local,commerce');
   assert.equal(commerce.COMMERCE_PROVIDER_KAFKA_ENABLED, 'true');
   assert.equal(commerce.COMMERCE_PMS_RETURN_ORIGIN, 'https://testing.example');
+  assert.equal(commerce.COMMERCE_PREMIUM_CHECKOUT_ORIGIN, '');
   assert.equal(commerce.COMMERCE_PAYOUT_ACCOUNTS_ENABLED, 'false');
   assert.equal(commerce.COMMERCE_PAYOUT_RETURN_URL, 'https://testing.example/partner-fixture/payouts/return');
   assert.equal(gateway.environment.SPRING_PROFILES_ACTIVE, 'commerce');
   assert.equal(gateway.environment.GATEWAY_COMMERCE_SECRET, commerce.GATEWAY_COMMERCE_SECRET);
   assert.deepEqual(Object.keys(gateway.networks).sort(), ['app', 'cache-identity', 'edge']);
   assert.equal(gateway.environment.STRIPE_SECRET_KEY, undefined);
+});
+
+test('a staged Testing Premium origin is independent of the PMS portal origin', () => {
+  const commerce = services(installed, {
+    ...settings, TESTING_PREMIUM_CHECKOUT_ORIGIN: 'https://premium-testing.example',
+  })['commerce-service'].environment;
+  assert.equal(commerce.COMMERCE_PREMIUM_CHECKOUT_ORIGIN, 'https://premium-testing.example');
+  assert.equal(commerce.COMMERCE_PMS_RETURN_ORIGIN, 'https://testing.example');
+  assert.equal(commerce.SPRING_PROFILES_ACTIVE, 'local,commerce');
 });
 
 test('every service on Testing has room above its measured peak', () => {
