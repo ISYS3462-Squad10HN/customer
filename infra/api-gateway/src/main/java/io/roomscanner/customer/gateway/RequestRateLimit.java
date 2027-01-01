@@ -1,6 +1,5 @@
 package io.roomscanner.customer.gateway;
 
-import java.time.Clock;
 import java.util.List;
 import java.util.function.LongSupplier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,7 +7,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
-import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -32,14 +30,13 @@ class RequestRateLimit implements GlobalFilter, Ordered {
 
   @Autowired
   RequestRateLimit(
-      @Value("${roomscanner.gateway.access-key:}") String accessKey,
+      CustomerSessions sessions,
       @Value("${roomscanner.gateway.limits.signed-in-per-minute}") int signedInPerMinute,
       @Value("${roomscanner.gateway.limits.anonymous-per-minute}") int anonymousPerMinute,
       @Value("${roomscanner.gateway.trusted-proxies}") int trustedProxies,
-      @Value("${roomscanner.gateway.trusted-peers}") List<String> trustedPeers,
-      ReactiveStringRedisTemplate revocations) {
+      @Value("${roomscanner.gateway.trusted-peers}") List<String> trustedPeers) {
     this(
-        new CustomerSessions(accessKey, revocations, Clock.systemUTC()),
+        sessions,
         signedInPerMinute,
         anonymousPerMinute,
         trustedProxies,

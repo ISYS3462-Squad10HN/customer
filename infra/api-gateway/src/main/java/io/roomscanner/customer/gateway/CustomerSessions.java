@@ -1,6 +1,8 @@
 package io.roomscanner.customer.gateway;
 
+import jakarta.annotation.PreDestroy;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -8,15 +10,21 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Who a request comes from: the access token that Identity sealed, and the store that says whether
  * it was revoked. The session filter and the request limit both decide with this class.
  */
+@Component
 final class CustomerSessions {
   private static final String CUSTOMER_ROLE = "CUSTOMER";
   private static final Pattern BEARER =
@@ -26,6 +34,15 @@ final class CustomerSessions {
   private final IdentityAccessTokens tokens;
   private final ReactiveStringRedisTemplate revocations;
   private final Clock clock;
+  private final Scheduler redisLookups;
+
+  @Autowired
+  CustomerSessions(
+      @Value("${roomscanner.gateway.access-key:${ROOMSCANNER_IDENTITY_ACCESS_KEY:}}")
+          String accessKey,
+      ReactiveStringRedisTemplate revocations) {
+    this(accessKey, revocations, Clock.systemUTC());
+  }
 
   /** Without a key no token can be opened, so nobody is signed in. */
   CustomerSessions(String accessKey, ReactiveStringRedisTemplate revocations, Clock clock) {
@@ -35,6 +52,14 @@ final class CustomerSessions {
             : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
     this.revocations = revocations;
     this.clock = clock;
+    // Inbox streams reconnect together on restart. Bound the backlog without rejecting a
+    // healthy reconnect burst. The deadline below still includes time waiting in this queue.
+    this.redisLookups = Schedulers.newBoundedElastic(4, 1_000, "session-redis", 60, true);
+  }
+
+  @PreDestroy
+  void closeLookups() {
+    redisLookups.dispose();
   }
 
   boolean hasKey() {
@@ -59,8 +84,12 @@ final class CustomerSessions {
 
   /** Present when the store answered; empty when it could not be read. */
   Mono<Optional<Boolean>> isRevoked(IdentityAccessTokens.Claims session) {
-    return revocations
-        .countExistingKeys(List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId())))
+    // Lettuce may wait for the initial connection during subscription. Keep both connection
+    // acquisition and subscription off the gateway event loop, and include queue time in the limit.
+    var keys = List.of(revokedKey(session.sessionId()), revokedKey(session.tokenId()));
+    return Mono.defer(() -> revocations.countExistingKeys(keys))
+        .subscribeOn(redisLookups)
+        .timeout(Duration.ofSeconds(2))
         .map(found -> Optional.of(found > 0))
         .defaultIfEmpty(Optional.empty())
         .onErrorResume(
@@ -90,7 +119,7 @@ final class CustomerSessions {
     return "identity:revoked:" + id;
   }
 
-  private static Optional<String> bearer(ServerHttpRequest request) {
+  static Optional<String> bearer(ServerHttpRequest request) {
     List<String> values = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
     if (values == null || values.size() != 1) {
       return Optional.empty();

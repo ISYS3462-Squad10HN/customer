@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.factory.AbstractGatewayFilterFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -30,16 +29,18 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
   private final CustomerSessions sessions;
 
   @Autowired
-  public IdentitySessionGatewayFilterFactory(
-      @Value("${roomscanner.gateway.access-key:}") String accessKey,
-      ReactiveStringRedisTemplate revocations) {
-    this(accessKey, revocations, Clock.systemUTC());
+  IdentitySessionGatewayFilterFactory(CustomerSessions sessions) {
+    super(Object.class);
+    this.sessions = sessions;
   }
 
   IdentitySessionGatewayFilterFactory(
       String accessKey, ReactiveStringRedisTemplate revocations, Clock clock) {
-    super(Object.class);
-    this.sessions = new CustomerSessions(accessKey, revocations, clock);
+    this(new CustomerSessions(accessKey, revocations, clock));
+  }
+
+  void closeLookups() {
+    sessions.closeLookups();
   }
 
   @Override
@@ -48,15 +49,44 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
       throw new IllegalStateException(
           "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
     }
+    return verifiedSession(false, false);
+  }
+
+  /**
+   * For engagement services that must independently recheck the original bearer, including on every
+   * Inbox stream poll. Never replace their identity input with a client-supplied header.
+   */
+  GatewayFilter verifiedBearer(boolean allowAdmin) {
+    return verifiedSession(true, allowAdmin);
+  }
+
+  /**
+   * A default-profile membership route can reject anonymous traffic before secrets are installed.
+   */
+  GatewayFilter membershipSession() {
+    return verifiedSession(false, false);
+  }
+
+  private GatewayFilter verifiedSession(boolean keepBearer, boolean allowAdmin) {
     return (exchange, chain) -> {
+      if (!sessions.hasKey() && CustomerSessions.bearer(exchange.getRequest()).isPresent()) {
+        return reject(
+            exchange,
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Sign-in cannot be checked yet.");
+      }
       var claims = sessions.open(exchange.getRequest());
       if (claims.isEmpty()) {
         return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.");
       }
       var session = claims.get();
-      if (!sessions.isCustomer(session)) {
+      if (!sessions.isCustomer(session) && !(allowAdmin && "ADMIN".equals(session.role()))) {
         return reject(
-            exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "This account cannot use bookings.");
+            exchange,
+            HttpStatus.FORBIDDEN,
+            "FORBIDDEN",
+            "This operation requires a customer account.");
       }
       return sessions
           .isRevoked(session)
@@ -71,7 +101,8 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
                       : revoked.get() || sessions.isExpired(session)
                           ? reject(
                               exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
-                          : chain.filter(asCustomer(exchange, session.customerId())));
+                          : chain.filter(
+                              keepBearer ? exchange : asCustomer(exchange, session.customerId())));
     };
   }
 
