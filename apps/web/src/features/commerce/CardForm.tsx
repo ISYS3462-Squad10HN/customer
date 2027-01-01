@@ -4,9 +4,10 @@ import { api, CheckoutError } from './commerceService';
 import { mountCard, type Card } from './stripeCard';
 
 export type PaymentConfig = {
-  /** The test-mode key; null only when the server explicitly has no card configuration. */
+  /** The test-mode publishable key; null only when the server says it has no card processor. */
   key: string | null | undefined;
   failed: boolean;
+  disabled: boolean;
   retry: () => void;
 };
 
@@ -14,19 +15,20 @@ export type PaymentConfig = {
  * Only an explicit answer from the server selects the simulator. An outage leaves payment
  * unavailable, so a customer can never pay a card-mode order with a simulated choice.
  */
-export function usePaymentConfig(
-  allowSimulator = true,
-  allowDisabled = false,
-): PaymentConfig {
+export function usePaymentConfig(allowSimulator = true): PaymentConfig {
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
+  const [disabled, setDisabled] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const request = new AbortController();
     api<{ publishableKey?: unknown }>('payments/config', request.signal)
       .then(({ publishableKey }) => {
-        if ((allowSimulator || allowDisabled) && publishableKey === null)
-          return setKey(null);
+        if (publishableKey === null) {
+          if (allowSimulator) setKey(null);
+          else setDisabled(true);
+          return;
+        }
         if (
           typeof publishableKey !== 'string' ||
           !publishableKey.startsWith('pk_test_')
@@ -36,24 +38,24 @@ export function usePaymentConfig(
       })
       .catch((error) => {
         if (request.signal.aborted) return;
-        // The normal Production profile has no card-config route. Only the optional
-        // sandbox membership treats that explicit absence as checkout disabled.
+        // The optional sandbox route is absent when card checkout is disabled.
         if (
-          allowDisabled &&
+          !allowSimulator &&
           error instanceof CheckoutError &&
           error.status === 404
         )
-          setKey(null);
+          setDisabled(true);
         else setFailed(true);
       });
     return () => request.abort();
-  }, [attempt, allowSimulator, allowDisabled]);
+  }, [attempt, allowSimulator]);
   const retry = useCallback(() => {
     setFailed(false);
-    if (allowDisabled) setKey(undefined);
+    setDisabled(false);
+    setKey(undefined);
     setAttempt((n) => n + 1);
-  }, [allowDisabled]);
-  return { key, failed, retry };
+  }, []);
+  return { key, failed, disabled, retry };
 }
 
 /** Loading and outage states shared by every page that takes a payment. */
@@ -69,6 +71,19 @@ export function PaymentOptionsStatus({ config }: { config: PaymentConfig }) {
         }
       >
         Retry before taking any other payment action.
+      </ErrorState>
+    );
+  if (config.disabled)
+    return (
+      <ErrorState
+        title="Card checkout is unavailable."
+        action={
+          <button type="button" className="rs-button" onClick={config.retry}>
+            Retry payment options
+          </button>
+        }
+      >
+        Check payment options before starting another checkout.
       </ErrorState>
     );
   if (config.key === undefined)

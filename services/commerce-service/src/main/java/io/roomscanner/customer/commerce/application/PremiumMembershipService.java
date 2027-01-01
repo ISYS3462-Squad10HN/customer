@@ -20,6 +20,8 @@ public class PremiumMembershipService {
 
   public record Checkout(UUID paymentId, String status, int amountUsd, String checkoutUrl) {}
 
+  public record Attempt(UUID paymentId) {}
+
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final CommerceStore repository;
@@ -71,6 +73,28 @@ public class PremiumMembershipService {
 
   public boolean active(UUID customer) {
     return validUntil(customer) != null;
+  }
+
+  /** Looks up an existing attempt without reserving a key or creating a payment. */
+  public Attempt attempt(UUID customer, String key) {
+    if (key == null || key.isBlank() || key.length() < 16 || key.length() > 128)
+      throw new CommerceError(400, "VALIDATION_FAILED", "Use a 16-128 character idempotency key.");
+    return jdbc
+        .query(
+            """
+        select p.id from commerce_booking_request r
+        join commerce_payment p on p.id=r.target and p.customer_id=r.customer_id
+        where r.customer_id=? and r.operation='PREMIUM' and r.request_key=? and p.purpose='PREMIUM'
+        """,
+            (row, n) -> new Attempt(row.getObject("id", UUID.class)),
+            customer,
+            key)
+        .stream()
+        .findFirst()
+        .orElseThrow(
+            () ->
+                new CommerceError(
+                    404, "CHECKOUT_NOT_FOUND", "No checkout was found for this attempt."));
   }
 
   public Checkout checkout(UUID customer, String key, String returnPath) {

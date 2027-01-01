@@ -24,12 +24,23 @@ import { useCommerce, useOnline } from './session';
 
 export function PremiumPage({
   sandboxOnly = false,
+  ...props
+}: PortalPageProps & { sandboxOnly?: boolean }) {
+  const paymentConfig = usePaymentConfig(!sandboxOnly);
+  return (
+    <PremiumPageWithConfig
+      {...props}
+      sandboxOnly={sandboxOnly}
+      paymentConfig={paymentConfig}
+    />
+  );
+}
+
+export function PremiumPageWithConfig({
+  sandboxOnly = false,
   paymentConfig,
   ...props
-}: PortalPageProps & {
-  sandboxOnly?: boolean;
-  paymentConfig?: PaymentConfig;
-}) {
+}: PortalPageProps & { sandboxOnly?: boolean; paymentConfig: PaymentConfig }) {
   const storageKey =
     (sandboxOnly
       ? 'roomscanner:sandbox:premium:'
@@ -44,27 +55,15 @@ export function PremiumPage({
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, [storageKey]);
-  const purchase = { ...props, storageKey, sandboxOnly };
-  const componentKey = props.href + ':' + revision;
-  return paymentConfig ? (
+  return (
     <PremiumPurchase
-      key={componentKey}
-      {...purchase}
+      key={props.href + ':' + revision}
+      storageKey={storageKey}
+      sandboxOnly={sandboxOnly}
       paymentConfig={paymentConfig}
+      {...props}
     />
-  ) : (
-    <PremiumPurchaseWithConfig key={componentKey} {...purchase} />
   );
-}
-
-type PurchaseProps = PortalPageProps & {
-  storageKey: string;
-  sandboxOnly: boolean;
-};
-
-function PremiumPurchaseWithConfig(props: PurchaseProps) {
-  const paymentConfig = usePaymentConfig(!props.sandboxOnly);
-  return <PremiumPurchase {...props} paymentConfig={paymentConfig} />;
 }
 
 function PremiumPurchase({
@@ -73,7 +72,11 @@ function PremiumPurchase({
   storageKey: key,
   sandboxOnly,
   paymentConfig,
-}: PurchaseProps & { paymentConfig: PaymentConfig }) {
+}: PortalPageProps & {
+  storageKey: string;
+  sandboxOnly: boolean;
+  paymentConfig: PaymentConfig;
+}) {
   const { refreshSession } = useCommerce()!;
   const order = new URL(href, location.origin).searchParams.get('paymentId');
   const [membership, setMembership] = useState<Membership>();
@@ -84,9 +87,7 @@ function PremiumPurchase({
   const verified = paymentState === 'ready';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
-  const publishableKey =
-    sandboxOnly && paymentConfig.failed ? undefined : paymentConfig.key;
-  const canStartCheckout = !sandboxOnly || Boolean(publishableKey);
+  const publishableKey = paymentConfig.key;
   const [card, setCard] = useState<Card>();
   const buyButton = useRef<HTMLButtonElement>(null);
   const paymentButton = useRef<HTMLButtonElement>(null);
@@ -233,8 +234,23 @@ function PremiumPurchase({
     });
   }
   function start(recover = false) {
-    if (!online || busy || !canStartCheckout) return;
+    if (!online || busy || (sandboxOnly && !publishableKey)) return;
     void run(async (signal) => {
+      if (sandboxOnly) {
+        try {
+          const current = await api<{ publishableKey: unknown }>(
+            'payments/config',
+            signal,
+          );
+          if (current.publishableKey !== publishableKey || !publishableKey)
+            throw new Error('Payment configuration changed.');
+        } catch {
+          paymentConfig.retry();
+          throw new Error(
+            'Card checkout is unavailable. Check payment options before trying again.',
+          );
+        }
+      }
       await (recover ? checkout.recover(signal) : checkout.start(signal));
     });
   }
@@ -259,8 +275,12 @@ function PremiumPurchase({
                 : state
         }
         startButton={buyButton}
-        onStartCheckout={canStartCheckout ? () => start() : undefined}
-        onRecoverCheckout={canStartCheckout ? () => start(true) : undefined}
+        onStartCheckout={
+          !sandboxOnly || publishableKey ? () => start() : undefined
+        }
+        onRecoverCheckout={
+          !sandboxOnly || publishableKey ? () => start(true) : undefined
+        }
         onRefreshMembership={() =>
           paymentState === 'pending'
             ? recoverPayment((id, signal) =>
@@ -269,8 +289,11 @@ function PremiumPurchase({
             : refresh()
         }
       />
-      {(sandboxOnly || verified || paymentState === 'pending') &&
-        isId(order) && <PaymentOptionsStatus config={paymentConfig} />}
+      {(verified || paymentState === 'pending') &&
+        isId(order) &&
+        !paymentConfig.disabled && (
+          <PaymentOptionsStatus config={paymentConfig} />
+        )}
       {paymentState === 'pending' && isId(order) && publishableKey && (
         <button
           ref={paymentButton}

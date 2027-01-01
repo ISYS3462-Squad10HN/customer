@@ -692,6 +692,27 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void premiumAttemptLookupIsReadOnlyAndLimitedToItsOwner() {
+    var service = new PremiumMembershipService(jdbc, tx, repository, outbox, clock);
+    var api = new MembershipController(service);
+    var body = Map.<String, Object>of("returnPath", "/account/premium");
+    var checkout = api.checkout(customer, key, body);
+    assertThat(api.attempt(customer, key).paymentId()).isEqualTo(checkout.paymentId());
+    assertThatThrownBy(() -> api.attempt(Ids.next(), key))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+    assertThatThrownBy(() -> api.attempt(customer, key + "missing"))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
+    assertThatThrownBy(() -> api.attempt(customer, "short"))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(400));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_payment where customer_id=? and purpose='PREMIUM'",
+                Integer.class,
+                customer))
+        .isEqualTo(1);
+  }
+
+  @Test
   void annualPremiumSharesTheAdapterWithoutCreatingABookingOrRenewingOnExpiry() {
     var service = new PremiumMembershipService(jdbc, tx, repository, outbox, clock);
     var api = new MembershipController(service);

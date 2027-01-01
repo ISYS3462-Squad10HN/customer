@@ -69,6 +69,10 @@ class CommercePaymentRouteTest {
             forwarded.set(
                 "X-Seen-Authorization",
                 String.valueOf(exchange.getRequestHeaders().containsKey("Authorization")));
+            forwarded.set(
+                "X-Seen-Attempt",
+                String.join(
+                    ",", exchange.getRequestHeaders().getOrDefault("Idempotency-Key", List.of())));
             exchange.sendResponseHeaders(200, -1);
           }
         });
@@ -163,6 +167,32 @@ class CommercePaymentRouteTest {
               assertThat(response.headers().firstValue("X-Seen-Customer")).contains("");
               assertThat(response.headers().firstValue("X-Gateway-Check")).contains("absent");
             });
+  }
+
+  @Test
+  void premiumAttemptLookupRequiresTheVerifiedCustomerAndPreservesTheKey() throws Exception {
+    String token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
+    String attempt = UUID.randomUUID().toString();
+    var builder =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://127.0.0.1:" + port + "/api/memberships/premium/checkout-attempt"))
+            .timeout(Duration.ofSeconds(6))
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", attempt)
+            .header("X-Customer-Id", UUID.randomUUID().toString())
+            .header("X-Commerce-Gateway", "forged")
+            .GET();
+    var response = client.send(builder.build(), HttpResponse.BodyHandlers.discarding());
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.headers().firstValue("X-Forwarded-Path"))
+        .contains("/memberships/premium/checkout-attempt");
+    assertThat(response.headers().firstValue("X-Seen-Customer")).contains(CUSTOMER.toString());
+    assertThat(response.headers().firstValue("X-Gateway-Check")).contains("ok");
+    assertThat(response.headers().firstValue("X-Seen-Attempt")).contains(attempt);
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(1L));
+    assertThat(client.send(builder.build(), HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(401);
   }
 
   @Test

@@ -213,6 +213,7 @@ function MembershipPage() {
   )
     return (
       <SandboxMembership
+        customerId={login.customerId}
         href={location.pathname + location.search}
         navigate={navigate}
         fallback={fallback}

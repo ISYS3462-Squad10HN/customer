@@ -571,7 +571,7 @@ test('CP-SUB-S02: a restored Premium page cannot rely on an old entitlement duri
   expect(host.textContent).toContain('Standard membership');
 });
 
-test('sandbox Premium keeps membership visible and offers retry when payment configuration fails', async () => {
+test('sandbox Premium offers a retry when the signed payment configuration is unavailable', async () => {
   vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
   send.mockImplementation(async (input) =>
     String(input) === '/api/memberships/me'
@@ -580,26 +580,10 @@ test('sandbox Premium keeps membership visible and offers retry when payment con
   );
   await openMembership();
   expect(send).toHaveBeenCalledWith('/api/payments/config', expect.any(Object));
-  expect(host.textContent).toContain('Standard membership');
+  expect(host.textContent).toContain('Payment options');
   expect(host.textContent).toContain('Retry payment options');
   expect(host.textContent).not.toContain('Buy Premium');
 });
-
-test.each([404, 200])(
-  'sandbox Premium stays off for explicit unavailable configuration (%i)',
-  async (status) => {
-    vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
-    send.mockImplementation(async (input) =>
-      String(input) === '/api/memberships/me'
-        ? Response.json(standard)
-        : Response.json({ publishableKey: null }, { status }),
-    );
-    await openMembership();
-    expect(host.textContent).toContain('Standard membership');
-    expect(host.textContent).not.toContain('Buy Premium');
-    expect(host.textContent).not.toContain('Retry payment options');
-  },
-);
 
 test('CP-SUB-S01: reads the authenticated membership without exposing a mock payment', async () => {
   send.mockResolvedValueOnce(Response.json(standard));
@@ -1665,4 +1649,161 @@ test('CP-PROFILE-S01: a late answer to the former customer changes nothing on th
   expect(identity.stored.a!.passportNumber).toBe('A-ONLY-1');
   expect(identity.stored.b!.passportNumber).toBeNull();
   expectUntouchedB();
+});
+
+const premiumPayment = 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1002';
+
+test.each(['retry', 'disabled'] as const)(
+  'existing sandbox payment is checked safely when configuration is %s',
+  async (mode) => {
+    vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+    let configReads = 0;
+    send.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === '/api/memberships/me') return Response.json(standard);
+      if (path === '/api/payments/config') {
+        configReads++;
+        if (mode === 'disabled') return Response.json({ publishableKey: null });
+        return configReads === 1
+          ? new Response(null, { status: 503 })
+          : Response.json({ publishableKey: 'pk_test_fixture' });
+      }
+      if (path === '/api/payments/' + premiumPayment)
+        return Response.json({
+          paymentId: premiumPayment,
+          purpose: 'PREMIUM',
+          status: 'REQUIRES_ACTION',
+          amountUsd: 100,
+          currency: 'USD',
+          amountMinor: 10000,
+          cardAttemptPending: true,
+        });
+      return new Response(null, { status: 503 });
+    });
+    portalSession.signIn({
+      accessToken: '<SYNTHETIC_JWE>',
+      expiresInSeconds: 900,
+      customerId: 'c-1',
+      role: 'CUSTOMER',
+    });
+    history.replaceState(
+      null,
+      '',
+      '/account/premium?paymentId=' + premiumPayment,
+    );
+    await act(async () => root.render(<PortalRoot />));
+    if (mode === 'retry') {
+      const retry = [...host.querySelectorAll('button')].find((button) =>
+        button.textContent?.includes('Retry payment options'),
+      );
+      expect(retry).toBeTruthy();
+      await act(async () => retry!.click());
+      expect(configReads).toBe(2);
+    }
+    expect(
+      send.mock.calls.some(
+        ([input, init]) =>
+          String(input) === '/api/payments/' + premiumPayment &&
+          init?.method === 'GET',
+      ),
+    ).toBe(true);
+    expect(
+      send.mock.calls.some(
+        ([input, init]) =>
+          String(input) === '/api/memberships/premium/checkout' &&
+          init?.method === 'POST',
+      ),
+    ).toBe(false);
+    expect(
+      [...host.querySelectorAll('button')].some(
+        (button) => button.textContent === 'Buy Premium' && !button.disabled,
+      ),
+    ).toBe(false);
+  },
+);
+
+test('disabled card checkout can look up a saved attempt without creating a payment', async () => {
+  vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+  const attempt = 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1005';
+  const storage = 'roomscanner:sandbox:premium:c-1';
+  localStorage.setItem(storage, attempt);
+  send.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/memberships/me') return Response.json(standard);
+    if (path === '/api/payments/config')
+      return Response.json({ publishableKey: null });
+    if (path === '/api/memberships/premium/checkout-attempt') {
+      expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(attempt);
+      expect(init?.method).toBe('GET');
+      return Response.json({ paymentId: premiumPayment });
+    }
+    if (path === '/api/payments/' + premiumPayment)
+      return Response.json({
+        paymentId: premiumPayment,
+        purpose: 'PREMIUM',
+        status: 'REQUIRES_ACTION',
+        amountUsd: 100,
+        currency: 'USD',
+        amountMinor: 10000,
+        cardAttemptPending: true,
+      });
+    return new Response(null, { status: 503 });
+  });
+  portalSession.signIn({
+    accessToken: '<SYNTHETIC_JWE>',
+    expiresInSeconds: 900,
+    customerId: 'c-1',
+    role: 'CUSTOMER',
+  });
+  history.replaceState(null, '', '/account/premium');
+  await act(async () => root.render(<PortalRoot />));
+  const check = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Check original checkout',
+  );
+  expect(check).toBeTruthy();
+  await act(async () => check!.click());
+  expect(location.search).toBe('?paymentId=' + premiumPayment);
+  expect(
+    send.mock.calls.some(
+      ([input, init]) =>
+        String(input) === '/api/memberships/premium/checkout' &&
+        init?.method === 'POST',
+    ),
+  ).toBe(false);
+  localStorage.removeItem(storage);
+});
+
+test('a stale card configuration cannot start a new checkout', async () => {
+  vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+  let reads = 0;
+  send.mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === '/api/memberships/me') return Response.json(standard);
+    if (path === '/api/payments/config')
+      return Response.json({
+        publishableKey: ++reads === 1 ? 'pk_test_fixture' : null,
+      });
+    return new Response(null, { status: 503 });
+  });
+  portalSession.signIn({
+    accessToken: '<SYNTHETIC_JWE>',
+    expiresInSeconds: 900,
+    customerId: 'c-1',
+    role: 'CUSTOMER',
+  });
+  history.replaceState(null, '', '/account/premium');
+  await act(async () => root.render(<PortalRoot />));
+  const buy = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Buy Premium',
+  );
+  expect(buy).toBeTruthy();
+  await act(async () => buy!.click());
+  expect(reads).toBeGreaterThan(1);
+  expect(
+    send.mock.calls.some(
+      ([input, init]) =>
+        String(input) === '/api/memberships/premium/checkout' &&
+        init?.method === 'POST',
+    ),
+  ).toBe(false);
 });
