@@ -60,7 +60,7 @@ test('the optional private bridge changes only Identity, without enabling SSO', 
   const identity = installed.services['identity-service'];
   assert.deepEqual(identity, {
     ...ordinary.services['identity-service'],
-    networks: { ...ordinary.services['identity-service'].networks, 'google-oauth': { ipv4_address: '10.42.0.2' } },
+    networks: { ...ordinary.services['identity-service'].networks, 'google-oauth': { interface_name: 'eth4', ipv4_address: '10.42.0.2' } },
     extra_hosts: ['oauth2.googleapis.com=10.42.0.1'],
   });
   assert.deepEqual(installed.services, { ...ordinary.services, 'identity-service': identity });

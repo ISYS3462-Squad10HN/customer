@@ -4,6 +4,7 @@ services:
   identity-service:
     networks:
       google-oauth:
+        interface_name: eth4
         ipv4_address: ${TESTING_GOOGLE_IDENTITY_IP:?set the approved dedicated Identity bridge address}
     extra_hosts:
       - "oauth2.googleapis.com:${TESTING_GOOGLE_ADAPTER_IP:?set the approved local adapter address}"

@@ -434,7 +434,8 @@ def guard_google_oauth(config, enabled):
     try:
         need(set(ipam) <= {"driver", "config"} and ipam.get("driver", "default") == "default"
              and len(configs) == 1 and set(configs[0]) == {"subnet", "gateway"}
-             and set(attachment) == {"ipv4_address"}, "unexpected Google OAuth bridge configuration")
+             and set(attachment) == {"interface_name", "ipv4_address"}
+             and attachment["interface_name"] == "eth4", "unexpected Google OAuth bridge configuration")
         subnet = ipaddress.IPv4Network(configs[0]["subnet"], strict=True)
         gateway = ipaddress.IPv4Address(configs[0]["gateway"])
         workload = ipaddress.IPv4Address(attachment["ipv4_address"])
@@ -620,10 +621,17 @@ class Stack:
         ipam = network.get("IPAM", {}).get("Config") or []
         peers = network.get("Containers") or {}
         endpoint = networks[name]
+        # Newer Docker engines report these ordinary defaults rather than an empty map.
+        options = network.get("Options")
+        defaults = {"com.docker.network.enable_ipv4": "true",
+                    "com.docker.network.enable_ipv6": "false"}
+        safe_options = options is None or (
+            isinstance(options, dict)
+            and all(key in defaults and value == defaults[key] for key, value in options.items()))
         need(network.get("Name") == name and network.get("Driver") == "bridge" and
              network.get("Scope") == "local" and network.get("Internal") is True and
              network.get("EnableIPv4", True) is True and not network.get("EnableIPv6") and
-             not network.get("Attachable") and not network.get("Options") and
+             not network.get("Attachable") and safe_options and
              len(ipam) == 1 and ipam[0].get("Subnet") == subnet and ipam[0].get("Gateway") == gateway,
              "unexpected live Google OAuth network configuration")
         need(HEX.fullmatch(identity.get("Id", "")) and HEX.fullmatch(network.get("Id", "")) and

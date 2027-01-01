@@ -1159,7 +1159,7 @@ class GoogleOAuthBoundaryTest(unittest.TestCase):
         return {
             "services": {
                 "identity-service": {
-                    "networks": {"app": {}, "google-oauth": {"ipv4_address": "10.42.0.2"}},
+                    "networks": {"app": {}, "google-oauth": {"interface_name": "eth4", "ipv4_address": "10.42.0.2"}},
                     "extra_hosts": ["oauth2.googleapis.com=10.42.0.1"],
                     "environment": {"roomscanner.identity.sso.enabled": "false"},
                 },
@@ -1203,6 +1203,8 @@ class GoogleOAuthBoundaryTest(unittest.TestCase):
             lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"gateway": "10.42.0.2"}),
             lambda c: c["networks"]["app"].update({"ipam": {"config": [{"subnet": "10.42.0.0/24"}]}}),
             lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].update({"ipv4_address": "10.42.0.7"}),
+            lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].update({"interface_name": "eth0"}),
+            lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].pop("interface_name"),
             lambda c: c["services"]["identity-service"].update({"extra_hosts": []}),
             lambda c: c["services"]["identity-service"]["extra_hosts"].append("oauth2.googleapis.com=10.42.0.1"),
             lambda c: c["services"]["identity-service"].update({"extra_hosts": ["oauth2.googleapis.com=10.42.0.3"]}),
@@ -1237,6 +1239,13 @@ class GoogleOAuthBoundaryTest(unittest.TestCase):
             stack.verify_google_oauth(self.config(), identity)
             run.assert_called_once_with(*deploy.DOCKER, "network", "inspect", deploy.PROJECT + "_google-oauth")
 
+        for options in ({}, None, {"com.docker.network.enable_ipv4": "true"},
+                        {"com.docker.network.enable_ipv4": "true",
+                         "com.docker.network.enable_ipv6": "false"}):
+            network["Options"] = options
+            with self.subTest(options=options), patch.object(deploy, "run", return_value=json.dumps([network])):
+                stack.verify_google_oauth(self.config(), identity)
+
         name = deploy.PROJECT + "_google-oauth"
         changes = (
             lambda c, d, n: d["NetworkSettings"]["Networks"].pop(name),
@@ -1249,6 +1258,11 @@ class GoogleOAuthBoundaryTest(unittest.TestCase):
             lambda c, d, n: n["Containers"].update({"other": {"Name": "other"}}),
             lambda c, d, n: n.update({"Internal": False}),
             lambda c, d, n: n.update({"EnableIPv6": True}),
+            lambda c, d, n: n.update({"Options": {"com.docker.network.enable_ipv6": "true"}}),
+            lambda c, d, n: n.update({"Options": {"com.docker.network.enable_ipv4": "false"}}),
+            lambda c, d, n: n.update({"Options": {"com.docker.network.enable_ipv4": "true",
+                                                 "com.docker.network.bridge.name": "other"}}),
+            lambda c, d, n: n.update({"Options": []}),
             lambda c, d, n: n["IPAM"]["Config"][0].update({"Gateway": "10.42.0.3"}),
         )
         for change in changes:
