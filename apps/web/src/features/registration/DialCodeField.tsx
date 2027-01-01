@@ -39,7 +39,7 @@ export function DialCodeField({
   const list = (
     <FieldShell id={id} label="Country code" error={listError}>
       <div className="dial-code" data-selected={country ? true : undefined}>
-        {country && <Flag code={country} />}
+        {country && <CountryFlag code={country} />}
         <select
           className="rs-field"
           id={id}
@@ -58,7 +58,7 @@ export function DialCodeField({
           </option>
           {dialCountries.map(({ code, name, dialCode, optionValue }) => (
             <option key={code} value={optionValue} data-country={code}>
-              <Flag code={code} />
+              <CountryFlag code={code} />
               {`${name} (${dialCode})`}
             </option>
           ))}
@@ -103,7 +103,7 @@ function ManualDialCode({
   );
 }
 
-function Flag({ code }: { code: string }) {
+export function CountryFlag({ code }: { code: string }) {
   return (
     <img
       className="dial-code__flag"

@@ -34,6 +34,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.kafka.core.KafkaTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -290,10 +291,23 @@ class ProviderQuoteExchangeTest {
     fails(503);
   }
 
-  @Test
-  void confirmingTermsRepeatsTheIdempotencyKeyWithoutLookingUpNames() {
-    onSend(message -> answer(header(message, "correlationId"), QUOTED));
+  @ParameterizedTest
+  @CsvSource({"USD,14850,1650", "KRW,148500,16500"})
+  void confirmingTermsRepeatsTheIdempotencyKeyWithoutLookingUpNames(
+      String currency, long amountMinor, long discountMinor) {
+    // A Seoul stay can carry the owner's USD quote or a retained quote in whole won.
+    var wire = (tools.jackson.databind.node.ObjectNode) new JsonMapper().readTree(QUOTED);
+    wire.put("currency", currency);
+    wire.put("amountMinor", amountMinor);
+    wire.put("discountAmountMinor", discountMinor);
+    onSend(message -> answer(header(message, "correlationId"), wire.toString()));
     var first = exchange.quote(ask());
+    assertThat(first.terms())
+        .isEqualTo(
+            new OwnerTerms(
+                "quote-7",
+                new OwnerPrice(Currency.getInstance(currency), amountMinor, discountMinor),
+                Instant.parse("2027-01-10T03:15:00Z")));
     org.mockito.Mockito.clearInvocations(listing);
 
     var confirmed = exchange.quote(new Ask(ORDER, STAY, MEMBER_UNTIL, false, first.terms()));
