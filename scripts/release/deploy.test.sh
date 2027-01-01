@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 
 deploy="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/deploy.sh"
+bash "$(dirname -- "$deploy")/test_native_premium_origin.sh"
 export ROOMSCANNER_DEPLOY_ROOT
 ROOMSCANNER_DEPLOY_ROOT=$(mktemp -d)
 trap 'rm -rf -- "$ROOMSCANNER_DEPLOY_ROOT"' EXIT
@@ -95,6 +96,32 @@ STUB
 BASH_ENV="$PWD/check-env.sh" bash "$deploy" --check-prerequisites manifest.json "$approved" "$tag" > check.log
 grep -Fxq 'native prerequisites passed' check.log
 [[ ! -e deployed && ! -e docker-contacted && ! -e attestation-args ]]
+cp .env.vm before-sandbox
+touch infra/compose.production-sandbox.yml
+cat >> .env.vm <<'ENV'
+ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true
+STRIPE_SECRET_KEY=sk_test_fixture
+STRIPE_PUBLISHABLE_KEY=pk_test_fixture
+COMMERCE_WEBHOOK_SECRET=whsec_fixture
+COMMERCE_CHECKOUT_ENABLED=true
+ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL=jdbc:postgresql://10.0.0.2:5432/commerce_sandbox
+ENV
+printf 'GATEWAY_COMMERCE_SECRET=%048d\n' 9 >> .env.vm
+printf 'ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD=%064d\n' 10 >> .env.vm
+cp .env.vm sandbox-env
+bash "$deploy" --check-prerequisites manifest.json "$approved" "$tag" > check.log
+grep -Fxq 'native prerequisites passed' check.log
+sed 's/^STRIPE_SECRET_KEY=.*/STRIPE_SECRET_KEY=sk_live_fixture/' sandbox-env > .env.vm
+reject_before_docker --check-prerequisites manifest.json "$approved" "$tag"
+grep -Fq 'Invalid Production sandbox setting: STRIPE_SECRET_KEY' check.log
+! grep -Fq 'sk_live_fixture' check.log
+cp sandbox-env .env.vm
+printf '%s\n' 'ROOMSCANNER_STRIPE_SANDBOX_ENABLED=false' >> .env.vm
+reject_before_docker --check-prerequisites manifest.json "$approved" "$tag"
+grep -Fq 'Invalid Production sandbox setting: ROOMSCANNER_STRIPE_SANDBOX_ENABLED' check.log
+mv before-sandbox .env.vm
+rm sandbox-env
+echo 'Production sandbox preflight rejects live keys and duplicate opt-in settings.'
 reject_before_docker manifest.json 3400000000000000000000000000000000000000 "$tag"
 [[ ! -e attestation-args ]]
 reject_before_docker manifest.json "$approved" commerce-service/v1.2.4

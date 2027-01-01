@@ -493,26 +493,97 @@ test.each([
   },
 );
 
-test('a known payment can be revisited from membership without starting while config is off', async () => {
+test.each([200, 404])(
+  'a known payment can be revisited from membership without starting while config is off (%i)',
+  async (status) => {
+    configStatus = status;
+    config = { publishableKey: null, premiumCheckoutOrigin: null };
+    localStorage.setItem(key, 'known-attempt');
+    localStorage.setItem(key + ':payment', id);
+    current = { ...payment, cardAttemptPending: true };
+    await mount();
+    const link = host.querySelector<HTMLAnchorElement>(
+      'a[href="' + page + '?paymentId=' + id + '"]',
+    );
+    expect(link?.textContent).toContain('Check original payment');
+    expectNoPaymentOptionsAlert();
+    await act(async () => link!.click());
+    expect(location.search).toBe('?paymentId=' + id);
+    expect(host.textContent).not.toContain('Pay USD 100');
+    expectNoPaymentOptionsAlert();
+    const before = post('payments/' + id + '/verify').length;
+    await click('Check membership status');
+    expect(post('payments/' + id + '/verify')).toHaveLength(before + 1);
+    expect(localStorage.getItem(key)).toBe('known-attempt');
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+    noSimulator();
+  },
+);
+
+test('a config change before a new checkout prevents every payment POST', async () => {
+  await mount();
+  expect(calls('payments/config')).toHaveLength(1);
+  config = { publishableKey: null, premiumCheckoutOrigin: null };
+  await click('Buy Premium');
+  expect(calls('payments/config').length).toBeGreaterThan(1);
+  expect(post('memberships/premium/checkout')).toHaveLength(0);
+  expect(post('payments/' + id + '/card')).toHaveLength(0);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(host.textContent).not.toContain('Buy Premium');
+  noSimulator();
+});
+
+test('a bound recovery link cannot open a changed saved payment', async () => {
   config = { publishableKey: null, premiumCheckoutOrigin: null };
   localStorage.setItem(key, 'known-attempt');
   localStorage.setItem(key + ':payment', id);
-  current = { ...payment, cardAttemptPending: true };
   await mount();
   const link = host.querySelector<HTMLAnchorElement>(
     'a[href="' + page + '?paymentId=' + id + '"]',
   );
-  expect(link?.textContent).toContain('Check original payment');
-  expectNoPaymentOptionsAlert();
+  expect(link).toBeTruthy();
+  localStorage.setItem(key + ':payment', other);
   await act(async () => link!.click());
-  expect(location.search).toBe('?paymentId=' + id);
-  expect(host.textContent).not.toContain('Pay USD 100');
-  expectNoPaymentOptionsAlert();
-  const before = post('payments/' + id + '/verify').length;
-  await click('Check membership status');
-  expect(post('payments/' + id + '/verify')).toHaveLength(before + 1);
-  expect(localStorage.getItem(key)).toBe('known-attempt');
+  expect(location.search).toBe('');
+  expect(calls('payments/' + id)).toHaveLength(0);
+  expect(calls('payments/' + other)).toHaveLength(0);
   expect(post('memberships/premium/checkout')).toHaveLength(0);
-  expect(post('payments/' + id + '/card')).toHaveLength(0);
+  expect(localStorage.getItem(key + ':payment')).toBe(other);
   noSimulator();
 });
+
+test.each(['off', 'retry'] as const)(
+  'saved checkout without an ID needs available config and explicit same-key retry (%s)',
+  async (mode) => {
+    const saved = 'known-attempt';
+    localStorage.setItem(key, saved);
+    config = { publishableKey: null, premiumCheckoutOrigin: null };
+    configStatus = mode === 'off' ? 200 : 503;
+    await mount();
+    expect(host.textContent).toContain('Standard membership');
+    expect(host.textContent).not.toContain('Check original payment');
+    expect(host.textContent).not.toContain('Recover original checkout');
+    expect(post('memberships/premium/checkout')).toHaveLength(0);
+    expect(localStorage.getItem(key)).toBe(saved);
+    if (mode === 'retry') {
+      configStatus = 200;
+      config = {
+        publishableKey: 'pk_test_room',
+        premiumCheckoutOrigin: origin,
+      };
+      await click('Retry payment options');
+      expect(post('memberships/premium/checkout')).toHaveLength(0);
+      await click('Recover original checkout');
+      const submitted = post('memberships/premium/checkout');
+      expect(submitted).toHaveLength(1);
+      expect(new Headers(submitted[0]![1].headers).get('Idempotency-Key')).toBe(
+        saved,
+      );
+      expect(location.search).toBe('?paymentId=' + id);
+    }
+    expect(localStorage.getItem(key)).toBe(saved);
+    expect(post('payments/' + id + '/card')).toHaveLength(0);
+    noSimulator();
+  },
+);
