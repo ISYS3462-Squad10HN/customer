@@ -141,7 +141,13 @@ test('Google sign-in is off by default and neither environment takes the client 
   expectedGoogle(testIdentity(google('ROOMSCANNER')), 'false', '', '', '');
 });
 
-test('each environment gives its own Google client to Identity alone', () => {
-  expectedGoogle(production(google('ROOMSCANNER')), ...googleValues('ROOMSCANNER'));
-  expectedGoogle(testIdentity(google('TESTING')), ...googleValues('TESTING'));
+test('each environment gives its own Google client to Identity alone, with sign-in on', () => {
+  for (const [env, environment] of [
+    [production({ ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED: 'true', ...google('ROOMSCANNER') }), 'ROOMSCANNER'],
+    [testIdentity(google('TESTING')), 'TESTING'],
+  ]) {
+    // Identity does not start with Google on and sign-in off.
+    assert.equal(env['roomscanner.identity.sign-in.enabled'], 'true');
+    expectedGoogle(env, ...googleValues(environment));
+  }
 });

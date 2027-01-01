@@ -55,7 +55,10 @@ Google sign-in (#20) has its own settings in the same `.env.vm`: `ROOMSCANNER_ID
 - the redirect address in Google is exactly `ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI`;
 - the same journey passed on Testing with the Testing client.
 
-To go back, set both switches to `false` and recreate Identity on both VMs. Keep the databases and the keys.
+To go back, choose what to turn off. Then recreate Identity on both VMs. Keep the databases and the keys.
+
+- **Only Google sign-in:** set `ROOMSCANNER_IDENTITY_SSO_ENABLED=false`. Customers with a password are not affected. Google customers have no password, so they cannot sign in until it is on again.
+- **All sign-in and the profile:** set `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED`, `ROOMSCANNER_IDENTITY_PROFILE_ENABLED` and `ROOMSCANNER_IDENTITY_SSO_ENABLED` to `false` in the same change. Identity does not start with Google sign-in on and sign-in off.
 
 ### Replace the saved Compose files
 

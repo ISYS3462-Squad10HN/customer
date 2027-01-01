@@ -157,7 +157,7 @@ The Identity environment template includes independent, default-off `TESTING_IDE
 2. Give Identity a restricted way out to `oauth2.googleapis.com` on port 443, and to nothing else. Identity exchanges Google's code there, and on Testing it has only internal networks. TLS must end at Google, because [Identity relies on it](../../services/identity-service/README.md#sso-with-google-20). Without this, customers come back from Google and get an error.
 3. Add every tester's Google account as a test user in Google. Others cannot sign in while the app is in testing there.
 
-Then check a new and a returning customer, refresh, sign-out and a protected page. To go back, set `TESTING_IDENTITY_SSO_ENABLED=false` and recreate Identity. Google customers have no password, so they cannot sign in until it is on again.
+Then check a new and a returning customer, refresh, sign-out and a protected page. To turn off only Google, set `TESTING_IDENTITY_SSO_ENABLED=false` and recreate Identity. Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
 
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
