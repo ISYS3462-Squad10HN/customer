@@ -54,21 +54,28 @@ class FixturePmsBookingsTest extends FixturePmsScenario {
     assertRefused(price, "ROOM_NOT_FOUND");
   }
 
-  @Test
-  void aFrenchRoomKeepsItsOwnerThroughQuoteAndBooking() {
-    var hotel = FixturePmsHotel.in(FixturePmsHotel.City.PARIS).findFirst().orElseThrow();
+  @ParameterizedTest
+  @CsvSource({"PARIS,SQUAD-4", "BERLIN,SQUAD-4", "HANOI,SQUAD-9", "BANGKOK,SQUAD-9"})
+  void aSharedRoomKeepsItsOwnerAndSyntheticPaymentDomainThroughQuoteAndBooking(
+      FixturePmsHotel.City market, String owner) {
+    var hotel = FixturePmsHotel.in(market).findFirst().orElseThrow();
     var room = hotel.roomId(hotel.rooms().getFirst());
     var price =
         json(
             pms.answer(
                 request(
                     "quote",
-                    quote().replace(FixturePmsBookings.ROOM_ID, room).replace("SQUAD-9", "SQUAD-4"),
+                    quote().replace(FixturePmsBookings.ROOM_ID, room).replace("SQUAD-9", owner),
                     1)));
     assertThat(price.path("status").asString()).isEqualTo("OK");
-    assertThat(price.at("/payload/squadCode").asString()).isEqualTo("SQUAD-4");
+    assertThat(price.at("/payload/squadCode").asString()).isEqualTo(owner);
+    assertThat(price.at("/payload/payment/mode").asString()).isEqualTo("OWNER_COLLECTED");
+    var expectedPrefix =
+        owner.equals("SQUAD-4")
+            ? "https://checkout.stripe.com/c/pay/"
+            : "https://www.sandbox.paypal.com/checkoutnow?token=";
     assertThat(price.at("/payload/paymentUrl").asString())
-        .startsWith("https://checkout.stripe.com/c/pay/cs_test_");
+        .isEqualTo(expectedPrefix + "TEST-" + price.at("/payload/paymentSessionId").asString());
     var created =
         json(
             pms.answer(
@@ -76,7 +83,7 @@ class FixturePmsBookingsTest extends FixturePmsScenario {
                     "create",
                     create(price.path("payload"))
                         .replace(FixturePmsBookings.ROOM_ID, room)
-                        .replace("SQUAD-9", "SQUAD-4"),
+                        .replace("SQUAD-9", owner),
                     1)));
     assertThat(created.path("status").asString()).isEqualTo("OK");
   }
@@ -102,7 +109,9 @@ class FixturePmsBookingsTest extends FixturePmsScenario {
     assertThat(price.path("discount").isNull()).isTrue();
     assertThat(price.at("/payment/mode").asString()).isEqualTo("OWNER_COLLECTED");
     assertThat(price.path("paymentUrl").asString())
-        .startsWith("https://www.sandbox.paypal.com/checkoutnow?token=");
+        .isEqualTo(
+            "https://www.sandbox.paypal.com/checkoutnow?token=TEST-"
+                + price.path("paymentSessionId").asString());
     assertThat(price.path("cancellationPolicy").asString()).isNotBlank();
     assertThat(Instant.parse(price.path("expiresAt").asString()))
         .isEqualTo(START.plus(Duration.ofMinutes(15)));

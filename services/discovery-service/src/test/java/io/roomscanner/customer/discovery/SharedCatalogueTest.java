@@ -194,7 +194,7 @@ class SharedCatalogueTest {
         .thenReturn(List.of());
     for (int i = 0; i < 2; i++)
       assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidReply.class);
-    assertThatThrownBy(() -> shared.list(selection)).isInstanceOf(InvalidSelection.class);
+    assertThat(shared.list(selection)).isEmpty();
     verify(api, never()).rooms(any());
   }
 
@@ -212,7 +212,25 @@ class SharedCatalogueTest {
     assertThat(shared.search(query, Mode.ANY).matches()).containsExactly(match);
     when(api.search(eq("SQUAD-10"), eq(Mode.ALL), any()))
         .thenThrow(new InvalidSelection(InvalidSelection.Reason.CURSOR));
-    assertThatThrownBy(() -> shared.findExact(query)).isInstanceOf(InvalidSelection.class);
+    var next =
+        new Query(
+            query.city(),
+            query.country(),
+            query.cityCode(),
+            query.providerName(),
+            query.categories(),
+            query.roomTypes(),
+            query.amenities(),
+            query.limit(),
+            query.stay(),
+            "browser-cursor");
+    assertThatThrownBy(() -> shared.findExact(next)).isInstanceOf(InvalidSelection.class);
+    assertThatThrownBy(() -> shared.findExact(query)).isInstanceOf(InvalidReply.class);
+    doReturn(new Batch<Match>(List.of(), "internal-cursor"))
+        .doThrow(new InvalidSelection(InvalidSelection.Reason.CURSOR))
+        .when(api)
+        .search(eq("SQUAD-10"), eq(Mode.ANY), any());
+    assertThatThrownBy(() -> shared.search(next, Mode.ANY)).isInstanceOf(InvalidReply.class);
   }
 
   @Test

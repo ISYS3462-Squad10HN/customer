@@ -191,6 +191,19 @@ class RoomLookupHttpTest {
     verifyNoInteractions(catalogue);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void lastSharedListingWithdrawalIsNotAnInvalidRoomLink(boolean anotherCity) throws Exception {
+    when(gateway.cities("SQUAD-10"))
+        .thenReturn(anotherCity ? List.of(new Market("FR-PAR", "Paris", "SQUAD-4")) : List.of());
+    get("/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN", 400);
+    get(LIST + "?cityCode=VN-HAN", 404);
+    get(DETAIL + "?cityCode=VN-HAN", 404);
+    verify(gateway, never()).provider(any(), any(), any());
+    verify(gateway, never()).rooms(any());
+    verifyNoInteractions(catalogue, localSearch);
+  }
+
   @Test
   void remoteSearchChecksOwnerAndColdDetailWithoutLocalFallback() throws Exception {
     when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market("VN-HAN", "Hanoi", "SQUAD-9")));
@@ -523,7 +536,8 @@ class RoomLookupHttpTest {
   @ValueSource(
       strings = {
         "",
-        "?cityCode=VN-HAN",
+        "?cityCode=VN-HA",
+        "?cityCode=US-NYC",
         "?cityCode=JP-TYO&cityCode=JP-TYO",
         "?cityCode=JP-TYO&roomQuantity=0",
         "?cityCode=JP-TYO&checkInDate=bad",
@@ -535,7 +549,7 @@ class RoomLookupHttpTest {
     get(LIST + suffix, 400);
     get(DETAIL + MARKET + "&roomQuantity=1", 400);
     get(LIST + "/1-2-3-4-5" + MARKET, 400);
-    verifyNoInteractions(catalogue);
+    verifyNoInteractions(catalogue, gateway);
   }
 
   @ParameterizedTest

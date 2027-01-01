@@ -73,18 +73,21 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
     };
   }
 
-  private Market resolve(String code) throws TimeoutException {
+  private Optional<Market> resolve(String code) throws TimeoutException {
     var markets = gateway.cities(REQUESTER);
     if (markets == null || markets.stream().anyMatch(m -> m == null || m.cityCode() == null))
       throw new InvalidReply();
     var matches = markets.stream().filter(m -> m.cityCode().equals(code)).toList();
     String expected = owner(code);
-    if (matches.isEmpty()) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+    if (matches.isEmpty()) {
+      if (expected == null) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+      return Optional.empty();
+    }
     if (expected == null || matches.size() != 1 || !expected.equals(matches.getFirst().owner()))
       throw new InvalidReply();
     var market = matches.getFirst();
     if (market.city() == null || market.city().isBlank()) throw new InvalidReply();
-    return market;
+    return Optional.of(market);
   }
 
   @Override
@@ -93,7 +96,9 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
   }
 
   public Page search(Query q, Mode mode) throws TimeoutException {
-    var market = resolve(q.cityCode());
+    var market =
+        resolve(q.cityCode())
+            .orElseThrow(() -> new InvalidSelection(InvalidSelection.Reason.LOCATION));
     if (!q.city().equals(market.city()) || !q.cityCode().startsWith(q.country() + "-"))
       throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
     var seen = new HashSet<String>();
@@ -112,7 +117,16 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
               q.limit(),
               new Stay(null, null, null, null, null),
               cursor);
-      var batch = gateway.search(REQUESTER, mode, request);
+      Batch<Match> batch;
+      try {
+        batch = gateway.search(REQUESTER, mode, request);
+      } catch (InvalidSelection invalid) {
+        // Only the original caller cursor identifies a browser paging error.
+        // A refused cursor obtained while skipping withdrawn pages is upstream.
+        if (invalid.reason() == InvalidSelection.Reason.CURSOR && (i != 0 || q.cursor() == null))
+          throw new InvalidReply();
+        throw invalid;
+      }
       cursor = advance(seen, batch, q.limit());
       // Defensive only: skip an empty advancing page, but never publish a partial
       // ANY snapshot as if it were a full page. PMS owns snapshot order and refill.
@@ -157,7 +171,10 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
   }
 
   private Optional<Listing> read(Selection q, UUID id) throws TimeoutException {
-    var market = resolve(q.cityCode());
+    var resolved = resolve(q.cityCode());
+    // The last shared room can disappear after a customer saves a provider or room link.
+    if (resolved.isEmpty()) return Optional.empty();
+    var market = resolved.get();
     var provider = gateway.provider(REQUESTER, q.cityCode(), q.providerId());
     if (provider == null) throw new InvalidReply();
     if (provider.isEmpty()) return Optional.empty();
