@@ -200,8 +200,13 @@ public final class NotificationStore {
     int checks = 0;
     for (var row : rows(recipient, after, true, 50)) {
       if (row.intent().event() != null && checks++ >= 5) break;
-      // An unavailable check must leave this row unacknowledged for the next stream.
-      if (allowed(row.intent())) emit.accept(new Hint(row.id(), row.intent().kind()));
+      // Private suggestions are recovered by the authorized snapshot on reconnect.
+      // An unavailable eligibility service must not block unrelated booking notices.
+      try {
+        if (allowed(row.intent())) emit.accept(new Hint(row.id(), row.intent().kind()));
+      } catch (EligibilityUnavailable unavailable) {
+        if (row.intent().event() == null) throw unavailable;
+      }
       after = row.seq();
     }
     return after;

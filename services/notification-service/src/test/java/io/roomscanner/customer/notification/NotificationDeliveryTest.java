@@ -263,9 +263,9 @@ class NotificationDeliveryTest {
         .extracting(Item::notificationId)
         .containsExactly(cancelled);
     var hints = new ArrayList<Hint>();
-    assertThatThrownBy(() -> outage.push(alice, 0, hints::add))
-        .isInstanceOf(EligibilityUnavailable.class);
-    assertThat(hints).isEmpty();
+    outage.push(alice, 0, hints::add);
+    assertThat(hints).containsExactly(new Hint(cancelled, Kind.BOOKING_CANCELLED));
+    hints.clear();
     store.push(alice, 0, hints::add);
     assertThat(hints).hasSize(2);
     assertThat(hints.getLast()).isEqualTo(new Hint(cancelled, Kind.BOOKING_CANCELLED));
