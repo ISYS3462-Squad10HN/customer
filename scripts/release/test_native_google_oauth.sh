@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Synthetic native selection/precedence only. Docker is replaced, and no helper or host path is installed.
+set -euo pipefail
+umask 077
+deploy="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/deploy.sh"
+export ROOMSCANNER_DEPLOY_ROOT
+ROOMSCANNER_DEPLOY_ROOT=$(mktemp -d)
+trap 'rm -rf -- "$ROOMSCANNER_DEPLOY_ROOT"' EXIT
+cd "$ROOMSCANNER_DEPLOY_ROOT"
+mkdir infra bin
+touch infra/compose.{dev,deploy,vm,ingress,production-sandbox,production-google-oauth}.yml
+for pair in REGISTRY:1 DATA_ADMIN:2 IDENTITY:3 DISCOVERY:4 COMMERCE:5 EVENT:6 NOTIFICATION:7 REVIEW:8; do
+  printf '%s_PASSWORD=%048d\n' "${pair%:*}" "${pair#*:}"
+done > base-env
+printf 'GATEWAY_REDIS_PASSWORD=%048d\n' 9 >> base-env
+export PATH="$PWD/bin:$PATH"
+cat > bin/docker <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == compose ]]
+names=("${!ROOMSCANNER_PRODUCTION_GOOGLE_@}")
+(( ${#names[@]} == 0 )) || { touch inherited-google; exit 1; }
+operation= google=0 sandbox=0
+for arg in "$@"; do
+  case "$arg" in
+    */compose.production-google-oauth.yml) google=1 ;;
+    */compose.production-sandbox.yml) sandbox=1 ;;
+    config|up|wait) operation=$arg ;;
+  esac
+done
+case "$operation" in
+  config) [[ "$google" == 1 && "$sandbox" == 0 ]]; touch config-contacted; printf '%s\n' '{}' ;;
+  up|wait) [[ "$google" == 0 && "$sandbox" == "$EXPECT_SANDBOX" ]]; touch up-contacted ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod 700 bin/docker
+
+prepare() {
+  rm -f config-contacted up-contacted inherited-google
+  printf '%s\n' "$1" > vm-role
+  cp base-env .env.vm
+  shift
+  if (( $# )); then printf '%s\n' "$@" >> .env.vm; fi
+}
+run() {
+  ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true \
+  ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET=10.99.0.0/29 \
+  ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=10.99.0.2 \
+  ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=10.99.0.1 \
+  ROOMSCANNER_IDENTITY_SSO_ENABLED=true \
+  EXPECT_SANDBOX="${1:-0}" bash "$deploy" init-stores > check.log 2>&1
+}
+reject_before_compose() {
+  if run; then echo 'Invalid Google selection accepted.' >&2; exit 1; fi
+  [[ ! -e config-contacted && ! -e up-contacted && ! -e inherited-google ]]
+}
+for role in backend-a backend-b; do
+  prepare "$role"
+  run
+  [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=false ROOMSCANNER_IDENTITY_SSO_ENABLED=false
+  run
+  [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
+  prepare "$role" ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true ROOMSCANNER_IDENTITY_SSO_ENABLED=true
+  run 1
+  [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
+  prepare "$role" ROOMSCANNER_IDENTITY_SSO_ENABLED=true
+  reject_before_compose
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true
+  reject_before_compose
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true
+  reject_before_compose
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=false 'export ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true'
+  reject_before_compose
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET=10.44.0.0/29 ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=10.44.0.2 ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=10.44.0.1 ROOMSCANNER_IDENTITY_SSO_ENABLED=true ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED=false
+  reject_before_compose
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET=10.44.0.0/29 ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP=10.44.0.2 ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP=10.44.0.1
+  if run; then echo 'Unverified helper permitted native apply.' >&2; exit 1; fi
+  # Optional path selection never reaches a mutation without the reviewed helper.
+  [[ -e config-contacted && ! -e up-contacted && ! -e inherited-google ]]
+  grep -Fq 'Production Google OAuth configuration did not pass its reviewed guard.' check.log
+done
+for role in infra web; do
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true
+  reject_before_compose
+done
+printf '%s\n' 'Production Google selection is protected, backend-only, incompatible with sandbox, and fails closed without reviewed readiness.'

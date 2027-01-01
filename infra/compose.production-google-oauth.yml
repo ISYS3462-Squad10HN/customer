@@ -1,0 +1,17 @@
+# Reviewed normal-mode opt-in overlay for the two Identity backend VMs only.
+# No default addresses, published ports, or service-wide provider access.
+services:
+  identity-service:
+    networks:
+      vm-link:
+      google-oauth-production:
+        ipv4_address: ${ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP:?set the approved private Identity address}
+    extra_hosts:
+      - "oauth2.googleapis.com:${ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP:?set the approved local adapter address}"
+networks:
+  google-oauth-production:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET:?set the approved private bridge subnet}
+          gateway: ${ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP:?set the approved local adapter address}

@@ -51,7 +51,7 @@ The VM overlay passes the default-off `ROOMSCANNER_IDENTITY_MAIL_*` settings fro
 Google sign-in (#20) has its own settings in the same `.env.vm`: `ROOMSCANNER_IDENTITY_SSO_ENABLED` and `ROOMSCANNER_IDENTITY_GOOGLE_*`. Only Identity gets them, and they are off by default. Use the Production client and the same values on both backend VMs. Turn it on only when:
 
 - sign-in is on;
-- both VMs reach `oauth2.googleapis.com` on port 443, because Identity exchanges Google's code there;
+- both VMs have the separately accepted [normal Production Google-only egress path](production-cd/google-oauth-egress.md) to the fixed Google token provider, because Identity exchanges Google's code there;
 - the redirect address in Google is exactly `ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI`;
 - the same journey passed on Testing with the Testing client.
 
