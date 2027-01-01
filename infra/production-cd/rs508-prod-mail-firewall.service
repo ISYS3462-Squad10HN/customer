@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict RoomScanner Production sandbox mail sink
+Before=rs508-prod-mail.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/roomscanner-production/rs508-prod-mail/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet rs508_prod_mail
+
+[Install]
+WantedBy=multi-user.target

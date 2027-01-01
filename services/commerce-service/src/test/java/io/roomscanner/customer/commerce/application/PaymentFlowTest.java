@@ -698,6 +698,44 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void premiumCheckoutReplayReturnsTheOriginalPaymentWhileNewCheckoutIsPaused() {
+    when(port.acceptsCardTokens()).thenReturn(true);
+    var service =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            repository,
+            outbox,
+            clock,
+            new PremiumCheckoutDestination("https://portal.example", false),
+            payments,
+            "pk_test_fixture");
+    var api = new MembershipController(service);
+    var body = Map.<String, Object>of("returnPath", "/account/premium");
+    var checkout = api.checkout(customer, key, body);
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "checkoutEnabled", false);
+    assertThat(api.checkout(customer, key, body)).isEqualTo(checkout);
+    assertThat(payments.read(customer, checkout.paymentId()))
+        .containsEntry("status", "REQUIRES_ACTION");
+    assertThatThrownBy(() -> api.checkout(customer, key, Map.of("returnPath", "/account")))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
+    assertThatThrownBy(() -> api.checkout(Ids.next(), key, body))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
+    assertThatThrownBy(() -> api.checkout(customer, key + "missing", body))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_payment where purpose='PREMIUM'", Integer.class))
+        .isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_booking_request where operation='PREMIUM'",
+                Integer.class))
+        .isEqualTo(1);
+    verify(port, never()).capture(any(), anyString(), anyString(), anyLong());
+  }
+
+  @Test
   void annualPremiumSharesTheAdapterWithoutCreatingABookingOrRenewingOnExpiry() {
     when(port.acceptsCardTokens()).thenReturn(true);
     var service =

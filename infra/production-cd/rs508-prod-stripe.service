@@ -1,0 +1,18 @@
+[Unit]
+Description=RoomScanner Production sandbox Stripe TLS relay
+After=rs508-prod-stripe.socket
+Requires=rs508-prod-stripe.socket
+
+[Service]
+User=rs-stripe
+EnvironmentFile=/etc/roomscanner-production/rs508-prod-stripe/relay.env
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/rs508-prod-stripe.py ${STRIPE_RELAY_INTERFACE} ${STRIPE_RELAY_SOURCE} ${STRIPE_RELAY_TARGET}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=32M
+TasksMax=8
