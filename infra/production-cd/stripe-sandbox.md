@@ -22,9 +22,9 @@ Room booking requires an independently approved partner connection.
    the private subnets 172.31.251.0/29 and 172.31.252.0/29. Back up the affected databases and
    record the current release digests, configuration and rollback plan.
    Stop on an unexpected existing schema. Apply the reviewed Identity directory
-   V1Ã¢â‚¬â€œV3 and shard V1Ã¢â‚¬â€œV8 to the dedicated `identity_sandbox`,
+   V1-V3 and shard V1-V8 to the dedicated `identity_sandbox`,
    `identity_sandbox_a` and `identity_sandbox_b` databases. Apply Commerce
-   V1Ã¢â‚¬â€œV20 to `commerce_sandbox` in numeric order as its owner. Create separate
+   V1-V20 to `commerce_sandbox` in numeric order as its owner. Create separate
    `identity_sandbox` and `commerce_sandbox` roles with independent random
    passwords, and revoke public database access. Preserve existing
    data and reconcile migration history before any partial installation.
