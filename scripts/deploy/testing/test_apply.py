@@ -436,12 +436,40 @@ class DeploymentTest(unittest.TestCase):
         store.write_bytes(b"public truststore")
         mount = {"type": "bind", "source": str(store),
                  "target": "/etc/roomscanner/mail/ca.p12", "read_only": True}
-        deploy.guard_compose({"services": {"identity-service": {"volumes": [mount]}}}, self.root)
+        with patch.object(deploy, "trusted_mail_store") as trusted:
+            deploy.guard_compose({"services": {"identity-service": {"volumes": [mount]}}}, self.root)
+            trusted.assert_called_once_with(store)
         for name, changed in (("commerce-service", mount),
                               ("identity-service", {**mount, "read_only": False}),
                               ("identity-service", {**mount, "target": "/etc/other"})):
             with self.assertRaisesRegex(RuntimeError, "unexpected host mount"):
                 deploy.guard_compose({"services": {name: {"volumes": [changed]}}}, self.root)
+
+    def test_mail_truststore_rejects_untrusted_files(self):
+        store = self.root / "mail.p12"
+        store.write_bytes(b"public truststore")
+        store.chmod(0o644)
+        with patch.object(deploy, "root_chain") as chain:
+            deploy.trusted_mail_store(store, os.geteuid())
+            chain.assert_called_once_with(self.root)
+            for mode in (0o666, 0o664, 0o600, 0o755):
+                with self.subTest(mode=oct(mode)):
+                    store.chmod(mode)
+                    with self.assertRaises(RuntimeError):
+                        deploy.trusted_mail_store(store, os.geteuid())
+            store.chmod(0o444)
+            with self.assertRaisesRegex(RuntimeError, "ownership"):
+                deploy.trusted_mail_store(store, os.geteuid() + 1)
+            os.link(store, self.root / "hardlink")
+            with self.assertRaisesRegex(RuntimeError, "untrusted mail truststore"):
+                deploy.trusted_mail_store(store, os.geteuid())
+            link = self.root / "symlink"
+            link.symlink_to(store)
+            with self.assertRaisesRegex(RuntimeError, "not canonical"):
+                deploy.trusted_mail_store(link, os.geteuid())
+            chain.side_effect = RuntimeError("path not root-controlled")
+            with self.assertRaisesRegex(RuntimeError, "root-controlled"):
+                deploy.trusted_mail_store(store, os.geteuid())
 
     def test_no_docker_socket_mount(self):
         config = {"services": {"web": {"volumes": [

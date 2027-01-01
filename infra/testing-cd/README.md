@@ -289,15 +289,17 @@ flag after successful recovery; never advance the checkpoint by hand.
 ## Isolated Testing activation mail sink (#508)
 
 The optional sink accepts only the synthetic `roomscanner-508-checkout@example.invalid`
-activation message over STARTTLS. It writes only the activation token to
-`/run/rs508-mail/activation` with mode 0600. It has no external relay or outbound
-mail capability. The token expires normally and is available only to the guest
-operator. Never enable this sink for real addresses or in Production.
+activation message over STARTTLS. It checks the envelope, headers and Testing
+activation link before retaining the token. The single mode-0600 record at
+`/run/rs508-mail/activation` expires after 15 minutes and is removed when the
+service stops. The sink has no external relay or outbound mail capability.
+Never enable this sink for real addresses or in Production.
 
 After independent review, install the three rs508-mail service/firewall files and
 mail-sink.py from the same reviewed revision. Create the dedicated system user
 `rs508-mail` without a login shell. Install the script root-owned at
-`/usr/local/libexec/rs508-mail.py`. Install the firewall unit and sink unit under
+`/usr/local/libexec/rs508-mail.py` and mail-ready.py at
+`/usr/local/libexec/rs508-mail-ready.py`. Install the firewall unit and sink unit under
 `/etc/systemd/system`. Put `rs508-mail.nft` at
 `/etc/roomscanner-testing/rs508-mail/firewall.nft`. Verify the private subnet
 172.31.250.0/29 is unused. Create a private CA and a server certificate with
@@ -306,19 +308,32 @@ directory as server.crt and server.key, with the key readable only by root.
 Import only the CA certificate into a copy of the deployed Identity JVM's
 default truststore, using PKCS12 and the public password changeit. Install the
 result as root-owned `data/rs508-mail-ca.p12` with mode 0644 in the Testing
-stack. Keep the CA private key off the guest after signing.
+stack. Keep the CA private key off the guest after signing. The deployment
+adapter requires a canonical, single-link, root-owned truststore with mode 0644
+or 0444 under root-controlled directories.
 
-With the deployment lock held and no pending rollout, merge
-`rs508-mail.compose.yml` into the Testing ingress overlay. Preserve the
-existing Identity networks and volumes. Configure the optional
-`roomscanner.identity.mail` properties in .env.testing-identity with host
-172.31.250.1, port 1587, client-hostname testing.roomscanner.invalid,
-from roomscanner@example.invalid, portal-origin
-https://test-roomscanner.itsb1n.id.vn and enabled true. Validate Compose and
-start the firewall and sink before recreating Identity with the signed image.
-Check TLS validation, reject another recipient and verify an activation through
-the public application. Roll back by restoring the previous overlay and
-Identity environment, recreating Identity, then stopping the sink and its
-firewall. Preserve account records and the public truststore until no running
-container references it. Keep the normal deployment controller and signed
-images in place throughout.
+1. With the controller idle and deployment lock held, back up the installed
+   overlay and Identity environment. Merge `rs508-mail.compose.yml` into the
+   Testing ingress overlay, preserving the existing Identity networks and
+   volumes. Keep `roomscanner.identity.mail.enabled=false` during this step.
+2. Validate Compose with the signed image overlay and start the mail firewall.
+   Recreate only Identity with mail disabled to establish the isolated network.
+   Start the sink once the network exists.
+3. Run `/usr/bin/python3 -IB /usr/local/libexec/rs508-mail-ready.py` as root.
+   It verifies the private network, Identity-only membership, read-only mount,
+   active firewall and sink, trusted STARTTLS and rejection of another recipient.
+   Stop if any check fails.
+4. Configure the optional `roomscanner.identity.mail` properties in
+   .env.testing-identity with host 172.31.250.1, port 1587, client-hostname
+   testing.roomscanner.invalid, from roomscanner@example.invalid, portal-origin
+   https://test-roomscanner.itsb1n.id.vn and enabled true. Validate Compose and
+   recreate only Identity using its signed image. Verify a synthetic activation
+   through the public application.
+5. Release the deployment lock and run the normal `--current` check. Roll back
+   by restoring the previous overlay and Identity environment, recreating Identity,
+   then stopping the sink and firewall. Preserve account records and the public
+   truststore until no running container references it. Keep the normal
+   deployment controller and signed images in place throughout.
+
+Run `python3 -B infra/testing-cd/test_mail_sink.py` for deterministic SMTP,
+retention and setup-readiness checks. These tests do not establish live delivery.
