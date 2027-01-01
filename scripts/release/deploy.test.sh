@@ -129,6 +129,10 @@ grep -Fq 'descend from the deployed commit' check.log
 echo 'VM deployment rejects untrusted releases before contacting Docker.'
 
 # Model a reachable local Docker daemon and an unavailable registry.
+# These shell values must not reach Compose, neither for the release nor for its rollback.
+export ROOMSCANNER_IDENTITY_SSO_ENABLED=true ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID=inherited
+export ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET=inherited-not-a-secret
+export ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI=https://inherited.example/sign-in/complete
 rm deployed/commerce-service.json
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
@@ -161,6 +165,8 @@ case "$1:$2" in
     [[ "${REGISTRY_PASSWORD:-}" == "$(printf '%048d' 1)" && "${COMMERCE_PASSWORD:-}" == "$(printf '%048d' 2)" ]]
     [[ ! ${EVENT_PASSWORD+x} && ! ${DATA_ADMIN_PASSWORD+x} && ! ${IDENTITY_PASSWORD+x} ]]
     [[ ! ${DISCOVERY_PASSWORD+x} && ! ${NOTIFICATION_PASSWORD+x} && ! ${REVIEW_PASSWORD+x} ]]
+    inherited=("${!ROOMSCANNER_IDENTITY_@}")
+    (( ${#inherited[@]} == 0 )) || { touch inherited-identity; exit 1; }
     for arg in "$@"; do
       case "$arg" in
         */image.yml) override="$arg" ;;
@@ -195,7 +201,7 @@ jq --arg commit "$NEXT_SHA" --arg digest "$NEXT_DIGEST" \
 reject_before_docker next.json "$NEXT_SHA" commerce-service/v1.2.4
 grep -Fq 'Restoring the last successful target state' check.log
 cmp known-good.json deployed/commerce-service.json
-[[ $(<active-digest) == "$INITIAL_DIGEST" && ! -e unexpected-pull ]]
+[[ $(<active-digest) == "$INITIAL_DIGEST" && ! -e unexpected-pull && ! -e inherited-identity ]]
 echo 'VM deployment records a healthy digest and restores it after a failed readiness check.'
 
 # Production requires an exact compatible approval and verified dependency hooks.
