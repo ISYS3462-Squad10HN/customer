@@ -30,6 +30,9 @@ test('finds fixture classes and data, and refuses to pass on nothing', () => {
     class: { 'app.jar': 'PK io/roomscanner/customer/discovery/fixtures/TestingProvider.class' },
     cities: { 'assets/index.js': 'JP-AAB\tAmakusa' },
     moved: { 'app.jar': 'PK BOOT-INF/classes/markets.tsv' },
+    branches: { 'app.jar': 'PK BOOT-INF/classes/branches.tsv' },
+    sharedCities: { 'assets/index.js': 'FR-LYS' },
+    sharedHotels: { 'app.jar': 'PK FixturePmsHotel.class' },
   };
   for (const [name, files] of Object.entries(fixtures)) assert.equal(check(files), 1, name);
   assert.equal(check(product), 0);
@@ -43,6 +46,24 @@ test('refuses an image that is labelled as a fixture', () => {
   });
   assert.equal(check(product, image('true')), 1);
   assert.equal(check(product, image('')), 0);
+});
+
+test('normal Production overlays and service image never import the Testing stand-in', () => {
+  const markers = /provider-fixture|(?:pp|pms)-fixture|Fixture(?:DiscoveryApplication|PmsHotel)|TestingProvider|discovery\.fixture\.Dockerfile|DISCOVERY_CATALOGUE_TESTING_MARKETS|VITE_TESTING_MARKETS|FIXTURE_(?:PROVIDER|PMS|BOOKINGS|EVENTS|PAYOUTS)/i;
+  for (const path of [
+    'infra/compose.dev.yml',
+    'infra/compose.deploy.yml',
+    'infra/compose.vm.yml',
+    'infra/compose.ingress.yml',
+    'infra/compose.tunnel.yml',
+    'infra/docker/service.Dockerfile',
+    'infra/docker/web.Dockerfile',
+  ]) {
+    assert.doesNotMatch(read(path), markers, path);
+  }
+  // The ordinary service image installs only the selected packaged application JAR.
+  assert.match(read('infra/docker/service.Dockerfile'), /^COPY .*target\/\$\{ARTIFACT\}\.jar app\.jar$/m);
+  assert.match(read('infra/docker/service.Dockerfile'), /^ENTRYPOINT \["java", "-jar", "\/app\/app\.jar"\]$/m);
 });
 
 test('every image is checked before upload, except the Testing Discovery image', () => {
