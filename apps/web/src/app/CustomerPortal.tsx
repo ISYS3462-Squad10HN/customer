@@ -4,7 +4,10 @@ import { EventRoute } from '../features/regional-events/EventRoutes';
 import type { ApiRequest } from '../shared/http';
 import { HostedMembership } from '../features/premium/HostedMembership';
 import { PremiumPage } from '../features/commerce/PremiumPage';
-import { usePaymentConfig } from '../features/commerce/CardForm';
+import {
+  PaymentOptionsStatus,
+  usePaymentConfig,
+} from '../features/commerce/CardForm';
 import { PremiumMembership } from '../features/premium/PremiumMembership';
 import type { useMembership } from '../features/premium/useMembership';
 import { useMembershipTime } from '../features/premium/useMembershipTime';
@@ -154,17 +157,15 @@ function MembershipPage(page: Partial<PortalPageProps> = {}) {
     typeof legacyOrigin === 'string' &&
     /^https:\/\/[^/]+$/.test(legacyOrigin) &&
     legacyOrigin !== location.origin;
-  const cardConfig = usePaymentConfig(
-    false,
-    Boolean(
-      page?.href &&
-      login?.request &&
-      login.customerId &&
-      !legacyHosted &&
-      location.protocol === 'https:' &&
-      navigator.locks,
-    ),
+  const normalCheckoutEligible = Boolean(
+    page?.href &&
+    login?.request &&
+    login.customerId &&
+    !legacyHosted &&
+    location.protocol === 'https:' &&
+    navigator.locks,
   );
+  const cardConfig = usePaymentConfig(false, normalCheckoutEligible);
   useEffect(() => {
     if (!refresh) return;
     // A checkout on another device produces no local storage event. Re-read
@@ -247,11 +248,19 @@ function MembershipPage(page: Partial<PortalPageProps> = {}) {
       />
     );
   return (
-    <PremiumMembership
-      account={membership.account}
-      checkout="idle"
-      onRefreshMembership={membership.refresh}
-    />
+    <>
+      <PremiumMembership
+        account={membership.account}
+        checkout="idle"
+        onRefreshMembership={membership.refresh}
+      />
+      {normalCheckoutEligible && (
+        <PaymentOptionsStatus
+          config={cardConfig}
+          unavailable={cardConfig.key !== undefined}
+        />
+      )}
+    </>
   );
 }
 

@@ -154,7 +154,7 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
     var unset =
         new CardPaymentController(
             processor,
-            null,
+            payments,
             jdbc,
             " ",
             new PremiumCheckoutDestination("https://portal.example", false));
@@ -224,7 +224,7 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
     var live =
         new CardPaymentController(
             processor,
-            null,
+            payments,
             jdbc,
             "pk_live_public",
             new PremiumCheckoutDestination("https://portal.example", false));

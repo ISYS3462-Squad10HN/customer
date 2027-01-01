@@ -421,8 +421,12 @@ function PremiumPurchase({
           Check original payment
         </a>
       )}
-      {(verified || paymentState === 'pending') && isId(order) && (
-        <PaymentOptionsStatus config={paymentConfig} />
+      {((!demo && !mayStart) ||
+        ((verified || paymentState === 'pending') && isId(order))) && (
+        <PaymentOptionsStatus
+          config={paymentConfig}
+          unavailable={!demo && !mayStart && paymentConfig.key !== undefined}
+        />
       )}
       {paymentState === 'pending' && isId(order) && publishableKey && (
         <button

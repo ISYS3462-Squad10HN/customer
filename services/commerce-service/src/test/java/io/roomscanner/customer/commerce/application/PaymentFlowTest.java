@@ -699,6 +699,7 @@ class PaymentFlowTest extends CommerceDatabaseTest {
 
   @Test
   void annualPremiumSharesTheAdapterWithoutCreatingABookingOrRenewingOnExpiry() {
+    when(port.acceptsCardTokens()).thenReturn(true);
     var service =
         new PremiumMembershipService(
             jdbc,
@@ -706,7 +707,9 @@ class PaymentFlowTest extends CommerceDatabaseTest {
             repository,
             outbox,
             clock,
-            new PremiumCheckoutDestination("https://portal.example", false));
+            new PremiumCheckoutDestination("https://portal.example", false),
+            payments,
+            "pk_test_fixture");
     var api = new MembershipController(service);
     assertThat(api.get(customer).tier()).isEqualTo("STANDARD");
     assertThatThrownBy(() -> api.checkout(customer, key, Map.of("bad", true)))
@@ -741,7 +744,9 @@ class PaymentFlowTest extends CommerceDatabaseTest {
             repository,
             outbox,
             Clock.fixed(service.validUntil(customer), ZoneOffset.UTC),
-            new PremiumCheckoutDestination("https://portal.example", false));
+            new PremiumCheckoutDestination("https://portal.example", false),
+            payments,
+            "pk_test_fixture");
     assertThat(expired.read(customer).status()).isEqualTo("EXPIRED");
     expired.expireDue();
     expired.expireDue();

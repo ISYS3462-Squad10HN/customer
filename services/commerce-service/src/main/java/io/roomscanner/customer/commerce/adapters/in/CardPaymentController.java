@@ -44,16 +44,10 @@ public class CardPaymentController {
     this.premiumCheckout = premiumCheckout;
   }
 
-  private boolean cardInputAvailable() {
-    return processor.acceptsCardTokens()
-        && publishableKey != null
-        && publishableKey.matches("pk_test_[A-Za-z0-9_]+");
-  }
-
   /** The page shows the card form only when a test-mode key is set and Stripe takes payments. */
   @GetMapping("/payments/config")
   public Map<String, Object> config() {
-    var usable = cardInputAvailable();
+    var usable = payments.cardInputAvailable(publishableKey);
     var config = new HashMap<String, Object>();
     config.put("publishableKey", usable ? publishableKey : null);
     config.put("premiumCheckoutOrigin", usable ? premiumCheckout.normalOrigin() : null);
@@ -75,7 +69,7 @@ public class CardPaymentController {
     boolean started = order.get("capture_started_at") != null;
     if (!started) {
       premiumCheckout.requireAvailable();
-      if (!cardInputAvailable())
+      if (!payments.cardInputAvailable(publishableKey))
         throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
     }
     try {

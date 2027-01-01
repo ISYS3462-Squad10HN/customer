@@ -42,7 +42,7 @@ export function usePaymentConfig(
         if (allowSimulator && publishableKey === null) return setKey(null);
         if (
           typeof publishableKey !== 'string' ||
-          !publishableKey.startsWith('pk_test_')
+          !/^pk_test_[A-Za-z0-9_]+$/.test(publishableKey)
         )
           throw new Error('Unusable payment configuration.');
         setKey(publishableKey);
@@ -62,8 +62,14 @@ export function usePaymentConfig(
 }
 
 /** Loading and outage states shared by every page that takes a payment. */
-export function PaymentOptionsStatus({ config }: { config: PaymentConfig }) {
-  if (config.failed)
+export function PaymentOptionsStatus({
+  config,
+  unavailable = false,
+}: {
+  config: PaymentConfig;
+  unavailable?: boolean;
+}) {
+  if (config.failed || unavailable)
     return (
       <ErrorState
         title="Payment options didn’t load."

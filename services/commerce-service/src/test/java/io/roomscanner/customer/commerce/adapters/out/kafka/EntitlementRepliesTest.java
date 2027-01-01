@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import io.roomscanner.customer.commerce.CommerceDatabaseTest;
 import io.roomscanner.customer.commerce.Ids;
 import io.roomscanner.customer.commerce.adapters.out.CommerceRepository;
+import io.roomscanner.customer.commerce.application.BookingPaymentService;
 import io.roomscanner.customer.commerce.application.CommerceOutbox;
 import io.roomscanner.customer.commerce.application.PremiumCheckoutDestination;
 import io.roomscanner.customer.commerce.application.PremiumMembershipService;
@@ -45,7 +46,9 @@ class EntitlementRepliesTest extends CommerceDatabaseTest {
           new CommerceRepository(jdbc),
           new CommerceOutbox(jdbc),
           clock,
-          new PremiumCheckoutDestination("https://portal.example", false));
+          new PremiumCheckoutDestination("https://portal.example", false),
+          mock(BookingPaymentService.class),
+          "");
   private final List<ProducerRecord<String, byte[]>> sent = new ArrayList<>();
 
   @SuppressWarnings("unchecked")

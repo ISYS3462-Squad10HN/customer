@@ -26,6 +26,8 @@ public class PremiumMembershipService {
   private final CommerceOutbox outbox;
   private final Clock clock;
   private final PremiumCheckoutDestination destination;
+  private final BookingPaymentService payments;
+  private final String publishableKey;
 
   @Value("${commerce.checkout.enabled:true}")
   private boolean checkoutEnabled = true;
@@ -36,13 +38,17 @@ public class PremiumMembershipService {
       CommerceStore repository,
       CommerceOutbox outbox,
       Clock clock,
-      PremiumCheckoutDestination destination) {
+      PremiumCheckoutDestination destination,
+      BookingPaymentService payments,
+      @Value("${commerce.stripe.publishable-key:}") String publishableKey) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.repository = repository;
     this.outbox = outbox;
     this.clock = clock;
     this.destination = destination;
+    this.payments = payments;
+    this.publishableKey = publishableKey;
   }
 
   public Membership read(UUID customer) {
@@ -86,6 +92,14 @@ public class PremiumMembershipService {
               UUID replay = repository.reserveKey(customer, "PREMIUM", key, returnPath);
               if (replay != null) return replay;
               CheckoutAdmission.requireOpen(checkoutEnabled);
+              // The normal portal cannot create an unpaid attempt without usable sandbox card
+              // input.
+              // A known replay is returned above; a refused reservation rolls back with this
+              // transaction.
+              if (destination.normalOrigin() != null
+                  && !payments.cardInputAvailable(publishableKey))
+                throw new CommerceError(
+                    409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
               expireDue();
               UUID candidate = Ids.next();
               int added =

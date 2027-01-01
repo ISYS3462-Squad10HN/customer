@@ -69,6 +69,7 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
     properties.add("spring.datasource.username", () -> "postgres");
     properties.add("commerce.webhook.secret", () -> SECRET);
     properties.add("commerce.premium.checkout-origin", () -> "https://portal.example");
+    properties.add("commerce.stripe.publishable-key", () -> "pk_test_fixture");
     properties.add("GATEWAY_COMMERCE_SECRET", () -> GATEWAY_KEY);
   }
 
