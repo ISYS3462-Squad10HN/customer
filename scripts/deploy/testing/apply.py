@@ -518,6 +518,9 @@ class Stack:
                     "SPRING_PROFILES_ACTIVE": "local", "ROOMSCANNER_SERVICE_PASSWORD": "unused",
                     "FIXTURE_PROVIDER_KAFKA_PASSWORD": "${FIXTURE_PROVIDER_KAFKA_PASSWORD:?missing fixture login}",
                     "FIXTURE_BOOKINGS": "${FIXTURE_BOOKINGS:-false}",
+                    # Bridge first: ordinary signed apply (including fallback) must never initialize
+                    # an epoch unreadable by its pre-bridge rollback image. Do not interpolate .env.
+                    "FIXTURE_PP_USD_QUOTE_CUTOVER": "false",
                     "FIXTURE_EVENTS": "${FIXTURE_EVENTS:-false}",
                     "FIXTURE_PAYOUTS": str(payouts).lower(),
                     "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",

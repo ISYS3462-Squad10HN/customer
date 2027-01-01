@@ -27,7 +27,13 @@ class FixtureBookingScenario {
 
   final String order = UUID.randomUUID().toString();
   final List<ConsumerRecord<String, byte[]>> history = new ArrayList<>();
-  FixtureBookings bookings = new FixtureBookings();
+
+  // Isolated in-memory writer. The signed worker constructs a reader-only bridge.
+  static FixtureBookings freshBookings() {
+    return new FixtureBookings(new FixtureQuoteCutover.Session(), true);
+  }
+
+  FixtureBookings bookings = freshBookings();
   Instant now = START;
   LocalDate departure = DEPARTURE;
 
@@ -141,7 +147,7 @@ class FixtureBookingScenario {
 
   /** A deployment restarts the stand-in, which then only has the topics to learn from. */
   void restart(List<ConsumerRecord<String, byte[]>> messages) {
-    bookings = new FixtureBookings();
+    bookings = freshBookings();
     bookings.restore(messages);
   }
 }
