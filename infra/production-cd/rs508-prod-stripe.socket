@@ -1,0 +1,14 @@
+[Unit]
+Description=RoomScanner Production sandbox Stripe socket
+After=docker.service rs508-prod-stripe-firewall.service
+Requires=docker.service rs508-prod-stripe-firewall.service
+
+[Socket]
+ListenStream=172.31.252.1:443
+BindToDevice=br-rs508-stripe
+FreeBind=true
+Backlog=16
+Service=rs508-prod-stripe.service
+
+[Install]
+WantedBy=sockets.target
