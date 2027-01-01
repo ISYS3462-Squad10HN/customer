@@ -335,6 +335,37 @@ class PmsBookingFlowTest extends CommerceDatabaseTest {
     assertThat(order(id).status()).isEqualTo("QUOTE_PENDING");
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"SQUAD-4", "SQUAD-9"})
+  void ownersReceiveDistinctReturnAddressesAtTheConfiguredHttpsPortal(String owner) {
+    var secureWeb =
+        new PartnerBookingController(
+            new PartnerBookings(jdbc, tx, new CommerceRepository(jdbc), "https://portal.example"));
+    var id =
+        secureWeb
+            .quote(customer, nextKey(), new QuoteRequest(stay(), owner, guest(), null))
+            .orderId();
+    dispatcher.dispatch();
+
+    var payload = body(requests(QUOTE).getFirst()).get("payload");
+    var returnUrl = "https://portal.example/trips?partner=" + id;
+    assertThat(payload.get("squadCode").asString()).isEqualTo(owner);
+    assertThat(payload.get("successUrl").asString()).isEqualTo(returnUrl + "&payment=returned");
+    assertThat(payload.get("cancelUrl").asString()).isEqualTo(returnUrl);
+    assertThat(secureWeb.get(customer, id).status()).isEqualTo("QUOTE_PENDING");
+  }
+
+  @Test
+  void squadNineSandboxConfigurationDoesNotAcceptTheLivePaymentPage() {
+    var id = asked();
+    dispatcher.dispatch();
+    var liveReply = quoteReply().replace("www.sandbox.paypal.com", "www.paypal.com");
+
+    assertThatThrownBy(() -> answerQuote(liveReply)).isInstanceOf(IllegalArgumentException.class);
+    assertThat(order(id).status()).isEqualTo("QUOTE_PENDING");
+    assertThat(order(id).paymentOpened()).isFalse();
+  }
+
   @Test
   void theOwnersPriceAndPolicyAreShownBeforeThePaymentLinkIsReleased() {
     var id = quoted();
