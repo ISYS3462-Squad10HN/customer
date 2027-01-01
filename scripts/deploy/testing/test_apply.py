@@ -430,6 +430,19 @@ class DeploymentTest(unittest.TestCase):
                 deploy.load_bundle(folder, {"inbox": str(self.root)}, B)
         self.assertEqual(cli.call_count, 1)
 
+    def test_only_identity_can_mount_the_testing_mail_truststore(self):
+        store = self.root / "data" / "rs508-mail-ca.p12"
+        store.parent.mkdir(exist_ok=True)
+        store.write_bytes(b"public truststore")
+        mount = {"type": "bind", "source": str(store),
+                 "target": "/etc/roomscanner/mail/ca.p12", "read_only": True}
+        deploy.guard_compose({"services": {"identity-service": {"volumes": [mount]}}}, self.root)
+        for name, changed in (("commerce-service", mount),
+                              ("identity-service", {**mount, "read_only": False}),
+                              ("identity-service", {**mount, "target": "/etc/other"})):
+            with self.assertRaisesRegex(RuntimeError, "unexpected host mount"):
+                deploy.guard_compose({"services": {name: {"volumes": [changed]}}}, self.root)
+
     def test_no_docker_socket_mount(self):
         config = {"services": {"web": {"volumes": [
             {"type": "bind", "source": "/var/run/docker.sock",

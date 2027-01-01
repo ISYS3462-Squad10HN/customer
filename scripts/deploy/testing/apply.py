@@ -329,6 +329,7 @@ def guard_compose(config, directory):
             binds[name] = {(".kafka-tls/ca", "/etc/roomscanner/kafka-tls", True)}
             cache = "redis-" + name.removesuffix("-service")
             static_volumes[cache] = (cache + "-data", "/data")
+    binds["identity-service"].add(("data/rs508-mail-ca.p12", "/etc/roomscanner/mail/ca.p12", True))
     for name, service in config["services"].items():
         denied = ("network_mode", "privileged", "devices", "device_cgroup_rules", "volumes_from",
                   "pid", "ipc", "uts", "userns_mode", "cap_add", "post_start", "pre_stop", "runtime",
