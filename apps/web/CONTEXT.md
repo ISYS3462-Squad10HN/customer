@@ -50,8 +50,10 @@ sending, rebuild with the flag unset before rolling back compatible handlers.
 
 A registered partner search result can open the existing hotel room-list page.
 It stays a read-only catalogue: base price and listed stock are not date-specific
-availability. The page and its room links retain market and original identities.
-Shared links never start the ordinary Checkout flow. The separate explicit PMS
+availability. The page and its room links retain market and original identities. Saved stay
+details remain in navigation, but shared catalogue reads send only the market
+and do not filter on a requested quantity. Shared links never start ordinary
+Checkout. The separate explicit PMS
 demo route and local JP/KR quote flow are unchanged.
 
 The hotel title, listings, and eligible rating are independent of review

@@ -19,7 +19,7 @@ From another terminal, with a compatible `playwright-core` and Chromium installe
 
 ## What the checks establish
 
-- At 320, 390 and 1440 CSS pixels, a registered shared hotel appears in Search, opens the existing hotel room list via keyboard, and preserves the exact provider, branch, room and market in a cold room link. An old stay date does not prevent read-only browsing, and shared rooms never start ordinary Checkout.
+- At 320, 390 and 1440 CSS pixels, a registered shared hotel appears in Search, opens the existing hotel room list via keyboard, and preserves the exact provider, branch, room and market in a cold room link. Saved dates and party/room quantities stay in navigation but cannot filter the read-only listing lookup; shared rooms never start ordinary Checkout.
 - Hotel and Search distinguish a known rating, partial coverage, verified zero and explicit unavailability. An omitted or malformed rating cannot turn into zero or remove the room list. The real Discovery projection is a separate, opt-in server dependency.
 - The standard signed-out hotel route never requests public review pages by default. An injected reader exercises the same hotel page with independent source scopes and paging, including a late discarded navigation reply, wrong-scope results, cursor restart, text-only rendering and unavailable versus empty. Private My Reviews is not read for this view.
 - Keyboard retry restores the same hotel after an outage. An existing local room and quote handoff, and the separate PMS demo, retain their own behavior.

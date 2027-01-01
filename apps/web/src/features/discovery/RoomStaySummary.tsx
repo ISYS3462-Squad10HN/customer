@@ -16,7 +16,13 @@ export const roomTypeLabels = {
   DOUBLE_BED: 'Double bed',
 };
 
-export function StaySummary({ stay }: { stay: SearchCriteria }) {
+export function StaySummary({
+  stay,
+  catalogueOnly = false,
+}: {
+  stay: SearchCriteria;
+  catalogueOnly?: boolean;
+}) {
   const market = marketFor(stay.cityCode);
   const guests = [
     stay.adults === undefined
@@ -36,7 +42,7 @@ export function StaySummary({ stay }: { stay: SearchCriteria }) {
         {market ? destinationLabel(market) : stay.city},{' '}
         {countryName(stay.country)}
       </p>
-      {stay.checkInDate && stay.checkOutDate && (
+      {!catalogueOnly && stay.checkInDate && stay.checkOutDate && (
         <p className="stay-period">
           <time dateTime={stay.checkInDate}>
             {dateFormat.format(new Date(stay.checkInDate))}
@@ -47,7 +53,9 @@ export function StaySummary({ stay }: { stay: SearchCriteria }) {
           </time>
         </p>
       )}
-      {guests.length > 0 && <p className="stay-party">{guests.join(' · ')}</p>}
+      {!catalogueOnly && guests.length > 0 && (
+        <p className="stay-party">{guests.join(' · ')}</p>
+      )}
     </div>
   );
 }

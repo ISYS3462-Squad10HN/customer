@@ -8,7 +8,7 @@ const branchId = '01a1f640-bc00-7cf6-bcad-121d5cd73072';
 const providerName = 'Bangkok Riverside Hotel';
 const hotel = '/providers/' + providerId + '/rooms';
 const room = hotel + '/' + roomId;
-const stay = 'cityCode=TH-BKK&checkInDate=2026-12-12&checkOutDate=2026-12-15&roomQuantity=1&adults=2';
+const stay = 'cityCode=TH-BKK&checkInDate=2026-12-12&checkOutDate=2026-12-15&roomQuantity=6&adults=6';
 const rating = {
   overallAverage: 4.5,
   reviewCount: 40,
@@ -76,10 +76,13 @@ const listing = {
             },
           });
         }
-        if (url.pathname === '/api' + hotel)
-          return route.fulfill({ status: hotelStatus, json: hotelResponse });
-        if (url.pathname === '/api' + room)
+        if (url.pathname === '/api' + hotel || url.pathname === '/api' + room) {
+          if (url.search !== '?cityCode=TH-BKK')
+            unexpected.push('Shared lookup forwarded ' + url.search);
+          if (url.pathname === '/api' + hotel)
+            return route.fulfill({ status: hotelStatus, json: hotelResponse });
           return route.fulfill({ json: listing });
+        }
         if (url.pathname.startsWith('/api/')) {
           // Signed-out shell session probes have no account in this fixture.
           if (!['/api/customers/me', '/api/auth/tokens/refresh'].includes(url.pathname))
@@ -121,6 +124,7 @@ const listing = {
       await page.getByRole('heading', { name: 'Twin Room', exact: true }).waitFor();
       assert.equal(await page.getByRole('link', { name: 'Continue to checkout' }).count(), 0);
       assert.equal(await page.getByRole('button', { name: 'Choose dates' }).count(), 0);
+      assert.equal(await page.locator('.stay-period, .stay-party').count(), 0);
       await page.getByText('Booking for shared listings is not available here yet.').waitFor();
       await fits();
 

@@ -140,9 +140,10 @@ export function matchesPreferences(room: Room, criteria: SearchCriteria) {
     (!criteria.roomTypes.length ||
       criteria.roomTypes.includes(room.roomType)) &&
     criteria.amenities.every((value) => room.amenities.includes(value)) &&
-    (room.stockBasis === 'STAY_AVAILABILITY'
-      ? room.availableQuantity
-      : room.listedQuantity) >= (criteria.roomQuantity ?? 1)
+    (Boolean(sharedMarketOwner(criteria.cityCode)) ||
+      (room.stockBasis === 'STAY_AVAILABILITY'
+        ? room.availableQuantity
+        : room.listedQuantity) >= (criteria.roomQuantity ?? 1))
   );
 }
 
@@ -224,7 +225,10 @@ function isRoom(value: unknown, hasStayDates: boolean): value is Room {
 }
 
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
-  const params = roomLookupParams(stay, lookupKeys);
+  const params = roomLookupParams(
+    stay,
+    sharedMarketOwner(stay.cityCode) ? ['cityCode'] : lookupKeys,
+  );
   return `/api/providers/${providerId}/rooms?${params}`;
 }
 
@@ -234,11 +238,12 @@ export function roomDetailApiUrl(
   stay: StayCriteria,
   branchId?: string,
 ) {
-  const params = roomLookupParams(stay, [
-    'cityCode',
-    'checkInDate',
-    'checkOutDate',
-  ]);
+  const params = roomLookupParams(
+    stay,
+    sharedMarketOwner(stay.cityCode)
+      ? ['cityCode']
+      : ['cityCode', 'checkInDate', 'checkOutDate'],
+  );
   const country = marketFor(stay.cityCode)?.country;
   // API #35: keep the local PP browser field off until paired acceptance.
   if (

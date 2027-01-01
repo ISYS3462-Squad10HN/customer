@@ -258,7 +258,7 @@ function RoomList({
           <h1 ref={headingRef} tabIndex={-1}>
             {state.kind === 'results' ? state.providerName : 'Rooms'}
           </h1>
-          <StaySummary stay={criteria} />
+          <StaySummary stay={criteria} catalogueOnly={shared} />
         </div>
         {state.kind === 'results' && !shared && (
           <StayDates

@@ -21,9 +21,9 @@ const stay = {
   // A dated shared deep link still browses a catalogue after the stay expires.
   checkInDate: '2026-12-12',
   checkOutDate: '2026-12-15',
-  adults: 2,
+  adults: 6,
   children: 0,
-  roomQuantity: 1,
+  roomQuantity: 6,
 };
 const room = {
   roomId,
@@ -137,6 +137,9 @@ test('a registered shared hotel links to listings and room detail without starti
   expect(listing?.pathname).toBe(path + '/' + roomId);
   expect(new URL(listing!.href).searchParams.get('branchId')).toBe(branchId);
   expect(host.textContent).toContain('Listed rooms: 4');
+  expect(host.querySelector('.stay-period')).toBeNull();
+  expect(host.querySelector('.stay-party')).toBeNull();
+  expect(new URL(listing!.href).searchParams.get('roomQuantity')).toBe('6');
   expect(host.textContent).not.toContain(
     'Final price and availability are confirmed at checkout',
   );
@@ -156,10 +159,10 @@ test('a registered shared hotel links to listings and room detail without starti
   checkout.searchParams.set('providerId', providerId);
   checkout.searchParams.set('roomId', roomId);
   expect(checkoutSelection(checkout.href)).toBeUndefined();
-  expect(fetch.mock.calls.map(([url]) => url.split('?')[0])).toEqual([
-    '/api' + path,
-    '/api' + path + '/' + roomId,
-    '/api' + path,
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api' + path + '?cityCode=' + cityCode,
+    '/api' + path + '/' + roomId + '?cityCode=' + cityCode,
+    '/api' + path + '?cityCode=' + cityCode,
   ]);
 });
 

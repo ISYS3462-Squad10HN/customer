@@ -258,7 +258,10 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
           <h1 ref={headingRef} tabIndex={-1}>
             {state.kind === 'detail' ? state.room.roomName : 'Room details'}
           </h1>
-          <StaySummary stay={criteria} />
+          <StaySummary
+            stay={criteria}
+            catalogueOnly={Boolean(sharedMarketOwner(criteria.cityCode))}
+          />
         </div>
       </header>
       <RoomDetailFeedback
