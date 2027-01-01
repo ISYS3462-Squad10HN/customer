@@ -48,7 +48,9 @@ test('CP-REG-S01: shows every required field with a label and autofill hint', ()
   }
   expect(markup).toContain('Passport number (optional)');
   expect(markup.match(/autoComplete="new-password"/gi)).toHaveLength(2);
-  expect(markup).toContain('<option value="VN">Vietnam</option>');
+  expect(markup).toMatch(
+    /<option value="VN"><img [^>]*src="\/flags\/vn\.svg"[^>]*\/>Vietnam<\/option>/,
+  );
   expect(markup).not.toContain('aria-invalid');
 });
 
