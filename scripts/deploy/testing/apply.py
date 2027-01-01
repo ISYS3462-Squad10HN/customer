@@ -38,6 +38,10 @@ KEY = Path("/etc/roomscanner-testing/handoff.pub")
 MACHINE = Path("/etc/machine-id")
 COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
                  "compose.testing-ingress.yml")
+ENGAGEMENT_COMPOSE = "compose.engagement.yml"
+ENGAGEMENT_ROOT = Path("/etc/roomscanner-testing/engagement")
+ENGAGEMENT_ENVS = (".env.testing-engagement-gateway", ".env.testing-engagement-event",
+                   ".env.testing-engagement-notification", ".env.testing-engagement-redis")
 INGRESS_CONFIG = "nginx/testing.conf"
 INGRESS_TARGET = "/etc/nginx/conf.d/default.conf"
 
@@ -103,6 +107,16 @@ def check_target():
     root_chain(source)
     for name in (*COMPOSE_FILES, ".env"):
         secure(source / name, 0)
+    if os.path.lexists(source / ENGAGEMENT_COMPOSE):
+        secure(source / ENGAGEMENT_COMPOSE, 0)
+        root_chain(ENGAGEMENT_ROOT)
+        for file in (*(source / name for name in ENGAGEMENT_ENVS),
+                     *(ENGAGEMENT_ROOT / name for name in ("event.p12", "notification.p12", "ca.crt"))):
+            secure(file, 0)
+        for file in (*(source / name for name in ENGAGEMENT_ENVS),
+                     ENGAGEMENT_ROOT / "event.p12", ENGAGEMENT_ROOT / "notification.p12"):
+            need(not file.stat().st_mode & 0o007, f"private file has public permissions: {file.name}")
+
     root_chain(source / "data")
     for name in ("kafka-tls.sh", "kafka.sh", "postgres.sql"):
         secure(source / "data" / name, 0)
@@ -340,6 +354,15 @@ def guard_compose(config, directory):
             cache = "redis-" + name.removesuffix("-service")
             static_volumes[cache] = (cache + "-data", "/data")
     binds["identity-service"].add(("data/rs508-mail-ca.p12", "/etc/roomscanner/mail/ca.p12", True))
+    private_network = config.get("networks", {}).get("engagement-private")
+    if private_network is not None:
+        need(private_network.get("internal") is True, "engagement network must be internal")
+        peers = {name for name, service in config["services"].items()
+                 if "engagement-private" in (service.get("networks") or {})}
+        need(peers == {"event-service", "notification-service"}, "unexpected engagement network peers")
+        for name, key in (("event-service", "event.p12"), ("notification-service", "notification.p12")):
+            binds[name].update({(str(ENGAGEMENT_ROOT / key), "/run/roomscanner/engagement/workload.p12", True),
+                                (str(ENGAGEMENT_ROOT / "ca.crt"), "/run/roomscanner/engagement/ca.crt", True)})
     for name, service in config["services"].items():
         denied = ("network_mode", "privileged", "devices", "device_cgroup_rules", "volumes_from",
                   "pid", "ipc", "uts", "userns_mode", "cap_add", "post_start", "pre_stop", "runtime",
@@ -397,12 +420,16 @@ def guard_ingress(config, directory):
 
 
 class Stack:
-    def __init__(self, directory, state_dir):
+    def __init__(self, directory, state_dir, engagement=None):
         self.directory = directory
+        self.engagement = os.path.lexists(directory / ENGAGEMENT_COMPOSE) if engagement is None else engagement
         self.cmd = (*DOCKER, "compose", "--project-name", PROJECT, "--project-directory",
                     str(directory), "--env-file", str(directory / ".env"))
         for file in COMPOSE_FILES:
             self.cmd += ("-f", str(directory / file))
+        if self.engagement:
+            self.cmd += ("-f", str(directory / ENGAGEMENT_COMPOSE))
+
         self.overlay = state_dir / "images.json"
 
     def compose(self, *args, overlay=False, timeout=60):
@@ -462,6 +489,32 @@ class Stack:
             need(not data["HostConfig"].get("PortBindings") and not any(data["NetworkSettings"]["Ports"].values()),
                  f"running {unit} bypasses the ingress")
 
+    def verify_engagement(self, config):
+        network = f"{PROJECT}_engagement-private"
+        info = json.loads(run(*DOCKER, "network", "inspect", network))[0]
+        need(info.get("Internal") is True, "engagement network is not internal")
+        peers = {entry["Name"] for entry in info.get("Containers", {}).values()}
+        expected = set()
+        for unit, key, alias in (("event-service", "event.p12", "event-suggestion-private"),
+                                 ("notification-service", "notification.p12", "notification-suggestion-private")):
+            data = self.inspect(unit)
+            expected.add(data["Name"].removeprefix("/"))
+            networks = data["NetworkSettings"]["Networks"]
+            configured = {f"{PROJECT}_{name}" for name in config["services"][unit]["networks"]}
+            need(set(networks) == configured and alias in networks[network].get("Aliases", []),
+                 f"unexpected engagement networks: {unit}")
+            mounts = {(m["Source"], m["Destination"], m["RW"]) for m in data["Mounts"]}
+            need((str(ENGAGEMENT_ROOT / key), "/run/roomscanner/engagement/workload.p12", False) in mounts
+                 and (str(ENGAGEMENT_ROOT / "ca.crt"), "/run/roomscanner/engagement/ca.crt", False) in mounts,
+                 f"unexpected engagement mounts: {unit}")
+            need(not data["HostConfig"].get("PortBindings") and not any(data["NetworkSettings"]["Ports"].values()),
+                 f"engagement listener is published: {unit}")
+            environment = dict(value.split("=", 1) for value in data["Config"]["Env"] if "=" in value)
+            need(environment.get("JDK_JAVA_OPTIONS") ==
+                 "-Dsun.net.httpserver.maxReqTime=10 -Dsun.net.httpserver.maxRspTime=15",
+                 f"engagement timeouts are missing: {unit}")
+        need(peers == expected, "unexpected live engagement network peers")
+
     def address(self, unit):
         network = self.inspect(unit)["NetworkSettings"]["Networks"][f"{PROJECT}_app"]
         address = network["IPAddress"]
@@ -502,6 +555,8 @@ class Stack:
                         document = ET.fromstring(response.read(128 * 1024))
                         need("UP" in {node.text for node in document.findall("./instance/status")},
                              f"registry has no ready instance: {unit}")
+                if self.engagement:
+                    self.verify_engagement(config)
                 return
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, ET.ParseError):
                 if time.monotonic() >= deadline:
@@ -676,6 +731,50 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
     return changed
 
 
+ENGAGEMENT_UNITS = ("commerce-service", "event-service", "notification-service", "api-gateway")
+
+
+def engagement_config(stack, state_dir, action):
+    """Apply a reviewed config change using only the accepted, signed image IDs."""
+    state_file, journal_file = state_dir / "active.json", state_dir / "pending.json"
+    marker = state_dir / "engagement-config.pending"
+    need(not journal_file.exists() and state_file.exists(), "deployment must be settled")
+    need(stack.engagement == (action == "apply"), "install or remove the engagement overlay first")
+    if marker.exists():
+        secure(marker, os.geteuid())
+        need(action == "revert" or json.loads(marker.read_text()) == {"action": "armed"},
+             "engagement recovery is required")
+    state = json.loads(state_file.read_text())
+    need(REV.fullmatch(state.get("revision", "")) and set(state["images"]) == set(PORTS),
+         "invalid accepted deployment state")
+    secure(state_dir / "images.json", os.geteuid())
+    overlay = json.loads((state_dir / "images.json").read_text())["services"]
+    for unit in PORTS:
+        image = state["images"][unit]
+        need(ID.fullmatch(image) and stack.inspect(unit)["Image"] == image, f"runtime image drift: {unit}")
+        tag = f"roomscanner/{unit}:testing-{image[7:]}"
+        spec = overlay[unit]
+        need(spec.get("image") == tag and spec.get("pull_policy") == "never"
+             and run(*DOCKER, "image", "inspect", "--format", "{{.Id}}", tag) == image,
+             f"unexpected accepted image overlay: {unit}")
+    config = stack.config()
+    atomic_json(marker, {"action": action, "revision": state["revision"]})
+    try:
+        stack.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
+                      *ENGAGEMENT_UNITS, overlay=True, timeout=180)
+        stack.verify(state["images"], config)
+    except BaseException:
+        if action == "apply":
+            # The installed overlay is left for the operator to remove. Block all
+            # ordinary deployments until an explicit revert has been verified.
+            previous = Stack(stack.directory, state_dir, engagement=False)
+            previous.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                             "--force-recreate", *ENGAGEMENT_UNITS, overlay=True, timeout=180)
+            previous.verify(state["images"], previous.config())
+        raise
+    marker.unlink()
+
+
 def current_revision(stack, state_file, journal_file):
     need(not journal_file.exists(), "pending deployment: replay its retained signed bundle to recover")
     stack.verify_ingress()
@@ -792,11 +891,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--current", action="store_true")
+    modes.add_argument("--engagement-config", choices=("apply", "revert"))
     modes.add_argument("--retain", choices=("preview", "apply"))
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.retain:
+    if args.engagement_config:
+        if args.source_sha or args.bundle:
+            parser.error("engagement configuration does not accept a bundle")
+    elif args.retain:
         if args.source_sha or args.bundle:
             parser.error("retention does not accept a bundle")
     elif args.current and (args.source_sha or args.bundle) or not args.current and not (
@@ -820,6 +923,13 @@ def main():
             if not args.retain:
                 raise
             print("Retention deferred: deployment busy")
+            return
+        marker = state_dir / "engagement-config.pending"
+        need(not marker.exists() or args.engagement_config in ("apply", "revert"),
+             "engagement recovery is required")
+        if args.engagement_config:
+            engagement_config(stack, state_dir, args.engagement_config)
+            print("Testing engagement configuration verified.")
             return
         if args.retain:
             retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview")

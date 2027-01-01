@@ -265,10 +265,99 @@ class NotificationDeliveryTest {
     var hints = new ArrayList<Hint>();
     outage.push(alice, 0, hints::add);
     assertThat(hints).containsExactly(new Hint(cancelled, Kind.BOOKING_CANCELLED));
+    hints.clear();
+    store.push(alice, 0, hints::add);
+    assertThat(hints).hasSize(2);
+    assertThat(hints.getLast()).isEqualTo(new Hint(cancelled, Kind.BOOKING_CANCELLED));
     assertThat(store.inbox(alice, null, 10).items()).hasSize(2);
     var owner = new AtomicReference<>(alice);
     var reader = new NotificationController(() -> () -> owner.getAndSet(bob), store);
     assertThatThrownBy(() -> reader.list(null, 10)).isInstanceOf(ResponseStatusException.class);
+  }
+
+  @Test
+  void manySuggestionsDoNotCauseRepeatedUnavailableChecks() {
+    for (int i = 0; i < 75; i++) store.accept(suggestion());
+    var cancelled = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var outage =
+        new NotificationStore(
+            db,
+            clock,
+            (u, e, correlation) -> {
+              calls.incrementAndGet();
+              throw new EligibilityUnavailable();
+            });
+    assertThat(outage.inbox(alice, null, 50).items())
+        .extracting(Item::notificationId)
+        .containsExactly(cancelled);
+    assertThat(calls).hasValue(1);
+    calls.set(0);
+    var hints = new ArrayList<Hint>();
+    outage.push(alice, 0, hints::add);
+    assertThat(hints).containsExactly(new Hint(cancelled, Kind.BOOKING_CANCELLED));
+    assertThat(calls).hasValue(1);
+  }
+
+  @Test
+  void slowEligibilityCannotConsumeTheWholeHistoryDeadline() {
+    var suggestions = new HashSet<UUID>();
+    for (int i = 0; i < 4; i++) suggestions.add(store.accept(suggestion()).orElseThrow());
+    var cancelled = store.accept(booking(Kind.BOOKING_CANCELLED)).orElseThrow();
+    var checks = new AtomicInteger();
+    var slow =
+        new NotificationStore(
+            db,
+            clock,
+            (u, e, correlation) -> {
+              checks.incrementAndGet();
+              try {
+                Thread.sleep(800);
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new EligibilityUnavailable();
+              }
+              return true;
+            });
+    var found = new HashSet<UUID>();
+    UUID cursor = null;
+    int pages = 0;
+    do {
+      var page = slow.inbox(alice, cursor, 50);
+      page.items().forEach(item -> found.add(item.notificationId()));
+      cursor = page.nextCursor();
+      assertThat(++pages).isLessThanOrEqualTo(5);
+    } while (cursor != null);
+    assertThat(found).containsAll(suggestions).contains(cancelled);
+    assertThat(checks.get()).isEqualTo(4);
+  }
+
+  @Test
+  void slowDeniedSuggestionsDoNotStarveOlderAuthorizedHistory() {
+    var valid = suggestion();
+    var expected = store.accept(valid).orElseThrow();
+    for (int i = 0; i < 4; i++) store.accept(suggestion());
+    var slow =
+        new NotificationStore(
+            db,
+            clock,
+            (u, e, correlation) -> {
+              try {
+                Thread.sleep(800);
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new EligibilityUnavailable();
+              }
+              return correlation.equals(valid.intentId());
+            });
+    var first = slow.inbox(alice, null, 50);
+    assertThat(first.items()).isEmpty();
+    assertThat(first.nextCursor()).isNotNull();
+    assertThatThrownBy(() -> slow.inbox(bob, first.nextCursor(), 50))
+        .isInstanceOf(IllegalArgumentException.class);
+    var second = slow.inbox(alice, first.nextCursor(), 50);
+    assertThat(second.items()).extracting(Item::notificationId).containsExactly(expected);
+    assertThat(second.nextCursor()).isNull();
   }
 
   @Test

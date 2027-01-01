@@ -151,6 +151,14 @@ profile are unchanged.
 
 The Identity environment template includes independent, default-off `TESTING_IDENTITY_MAIL_*` settings. Use only the approved Testing sender, DNS client name, HTTPS portal origin and STARTTLS relay configuration, not Production values. In the protected installed Identity file, include both optional SMTP credential lines only for an authenticated Testing relay; omit both otherwise. The same Testing HTTPS portal origin supplies customer avatar links when the profile is enabled, even if mail is off. The isolated stack does not gain a mail connection from these settings. A separately approved relay path and test-mailbox acceptance are prerequisites, and mail stays off without them. Keep activation/reset mail with the Identity outbox, not the shared Inbox, and do not log the link or secrets.
 
+**Google sign-in (#20)** has its own `TESTING_IDENTITY_SSO_ENABLED` and `TESTING_IDENTITY_GOOGLE_*` settings, off by default. Before you turn it on:
+
+1. Use the Testing client. Its redirect address is `https://test-roomscanner.itsb1n.id.vn/sign-in/complete`, the same text in Google and in `TESTING_IDENTITY_GOOGLE_REDIRECT_URI`. Put the client ID and secret only in the protected project environment.
+2. Give Identity a restricted way out to `oauth2.googleapis.com` on port 443, and to nothing else. Identity exchanges Google's code there, and on Testing it has only internal networks. TLS must end at Google, because [Identity relies on it](../../services/identity-service/README.md#sso-with-google-20). Without this, customers come back from Google and get an error.
+3. Add every tester's Google account as a test user in Google. Others cannot sign in while the app is in testing there.
+
+Then check a new and a returning customer, refresh, sign-out and a protected page. To turn off only Google, set `TESTING_IDENTITY_SSO_ENABLED=false` and recreate Identity. Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
+
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
 databases for recovery. Do not delete accounts or roll back schema in place.
@@ -372,6 +380,10 @@ or 0444 under root-controlled directories.
 
 Run `python3 -B infra/testing-cd/test_mail_sink.py` for deterministic SMTP,
 retention and setup-readiness checks. These tests do not establish live delivery.
+## Private Event suggestion delivery
+
+The [private engagement runbook](private-engagement.md) covers the optional
+Testing-only mutual TLS overlay, revocation reader and synthetic Seoul check.
 ## Private engagement handoff
 
 See the [Testing handoff runbook](engagement-handoff.md) before enabling Event

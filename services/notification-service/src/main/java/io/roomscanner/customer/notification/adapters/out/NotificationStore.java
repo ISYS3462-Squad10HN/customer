@@ -3,6 +3,7 @@ package io.roomscanner.customer.notification.adapters.out;
 import io.roomscanner.customer.notification.application.Delivery.*;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -12,6 +13,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** One append commits both the inbox entry and the mail task. No cross-service reads. */
 public final class NotificationStore {
+  // Two seconds of serial checks plus one bounded request stays below the gateway's five seconds.
+  private static final long HISTORY_CHECK_BUDGET = Duration.ofSeconds(2).toNanos();
   private final JdbcTemplate db;
   private final Clock clock;
   private final Eligibility eligibility;
@@ -30,15 +33,6 @@ public final class NotificationStore {
   private boolean allowed(Intent intent) {
     return intent.event() == null
         || eligibility.eligible(intent.recipient(), intent.event().eventId(), intent.intentId());
-  }
-
-  private boolean visible(Intent intent) {
-    try {
-      return allowed(intent);
-    } catch (EligibilityUnavailable unavailable) {
-      // Defer private suggestions to the next authorised snapshot. Never hide a cancellation.
-      return false;
-    }
   }
 
   public Optional<UUID> accept(Intent intent) {
@@ -117,15 +111,37 @@ public final class NotificationStore {
 
   public Page inbox(UUID recipient, UUID cursor, int limit) {
     if (limit < 1 || limit > 50) throw new IllegalArgumentException("Invalid limit");
+    try {
+      return readInbox(recipient, cursor, limit, false);
+    } catch (EligibilityUnavailable unavailable) {
+      // Keep unrelated booking notices available while Event or Commerce is unavailable.
+      return readInbox(recipient, cursor, limit, true);
+    }
+  }
+
+  private Page readInbox(UUID recipient, UUID cursor, int limit, boolean omitSuggestions) {
     List<Item> items = new ArrayList<>();
     long before = cursor == null ? Long.MAX_VALUE : position(recipient, cursor);
+    int scanned = 0;
+    int checks = 0;
+    UUID lastScanned = null;
+    long deadline = System.nanoTime() + HISTORY_CHECK_BUDGET;
     while (items.size() <= limit) {
-      var rows = rows(recipient, before, false, 50);
+      var rows = rows(recipient, before, false, 50, omitSuggestions);
       if (rows.isEmpty()) break;
       for (var row : rows) {
-        before = row.seq();
         var i = row.intent();
-        if (!visible(i)) continue;
+        if (scanned++ >= 100
+            || (i.event() != null && checks++ >= 10)
+            || (i.event() != null && System.nanoTime() - deadline >= 0)) {
+          // An opaque, recipient-bound cursor lets an empty page make progress past denied rows.
+          if (lastScanned == null) throw new EligibilityUnavailable();
+          return new Page(List.copyOf(items), lastScanned);
+        }
+        before = row.seq();
+        boolean visible = allowed(i);
+        lastScanned = row.id();
+        if (!visible) continue;
         if (items.size() == limit)
           return new Page(List.copyOf(items), items.getLast().notificationId());
         items.add(
@@ -146,10 +162,17 @@ public final class NotificationStore {
   private record Row(long seq, UUID id, Intent intent, java.time.Instant time, boolean read) {}
 
   private List<Row> rows(UUID recipient, long boundary, boolean forward, int limit) {
+    return rows(recipient, boundary, forward, limit, false);
+  }
+
+  private List<Row> rows(
+      UUID recipient, long boundary, boolean forward, int limit, boolean omitSuggestions) {
     return db.query(
         "SELECT seq,notification_id,payload,created_at,is_read FROM notification_delivery WHERE"
             + " recipient=? AND in_inbox=true AND seq "
-            + (forward ? "> ? ORDER BY seq ASC" : "< ? ORDER BY seq DESC")
+            + (forward ? "> ?" : "< ?")
+            + (omitSuggestions ? " AND kind <> 'EVENT_ROOMS_SUGGESTED'" : "")
+            + (forward ? " ORDER BY seq ASC" : " ORDER BY seq DESC")
             + " LIMIT ?",
         (rs, row) ->
             new Row(
@@ -184,8 +207,27 @@ public final class NotificationStore {
   }
 
   public long push(UUID recipient, long after, java.util.function.Consumer<Hint> emit) {
+    int checks = 0;
     for (var row : rows(recipient, after, true, 50)) {
-      if (visible(row.intent())) emit.accept(new Hint(row.id(), row.intent().kind()));
+      if (row.intent().event() != null && checks++ >= 5)
+        return pushNonSuggestions(recipient, after, emit);
+      try {
+        if (allowed(row.intent())) emit.accept(new Hint(row.id(), row.intent().kind()));
+      } catch (EligibilityUnavailable unavailable) {
+        if (row.intent().event() == null) throw unavailable;
+        // Skip unverified suggestions for this stream and keep booking hints moving.
+        // The authorized snapshot recovers current suggestions on reconnect.
+        return pushNonSuggestions(recipient, after, emit);
+      }
+      after = row.seq();
+    }
+    return after;
+  }
+
+  private long pushNonSuggestions(
+      UUID recipient, long after, java.util.function.Consumer<Hint> emit) {
+    for (var row : rows(recipient, after, true, 50, true)) {
+      emit.accept(new Hint(row.id(), row.intent().kind()));
       after = row.seq();
     }
     return after;
