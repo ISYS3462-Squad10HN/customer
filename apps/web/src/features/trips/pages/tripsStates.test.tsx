@@ -5,6 +5,8 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TripsPage } from './TripsPage';
 import { TripCard } from '../components/TripCard';
+import { TripDetails } from '../components/TripDetails';
+import { RecentOrderUpdates } from '../components/RecentOrderUpdates';
 import type { Booking } from '../model/booking.types';
 
 let host: HTMLDivElement;
@@ -55,6 +57,43 @@ test('offers a room search when a group is empty', async () => {
   const empty = host.querySelector('.rs-state--empty')!;
   expect(empty.textContent).toContain('No bookings in this group');
   expect(empty.querySelector('a')?.getAttribute('href')).toBe('/search');
+});
+
+test('announces detail and recent order reads outside busy panels', async () => {
+  const service = {
+    ...emptyService,
+    detail: () => new Promise<never>(() => {}),
+    recent: () => new Promise<never>(() => {}),
+  };
+  const noop = () => {};
+  await act(async () =>
+    root.render(
+      <>
+        <TripDetails
+          id="order"
+          service={service}
+          onClose={noop}
+          onUnauthorized={noop}
+        />
+        <RecentOrderUpdates
+          service={service}
+          onOpen={noop}
+          onUnauthorized={noop}
+        />
+      </>,
+    ),
+  );
+  for (const label of [
+    'Checking latest order status…',
+    'Checking recent updates…',
+  ]) {
+    const status = [...host.querySelectorAll('[role="status"]')].find(
+      (element) => element.textContent === label,
+    );
+    expect(status).toBeDefined();
+    expect(status?.closest('[aria-busy="true"]')).toBeNull();
+    expect(status?.nextElementSibling?.getAttribute('aria-busy')).toBe('true');
+  }
 });
 
 test('says when the device is offline', async () => {

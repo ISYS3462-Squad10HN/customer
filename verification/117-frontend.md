@@ -18,6 +18,8 @@ Use `e2e` in place of `search` **only** with the disposable [gateway overlay](..
 
 ## Browser checks still required
 
+To check the startup frame locally, run `npm run preview -- --host 127.0.0.1 --port 54331` in `apps/web` after building. With Playwright and Chromium available, run `node verification/web-startup.cjs` from the repository root. The check delays the app bundle and verifies that the frame appears, is replaced by the app, and gives way to the JavaScript-required message when scripting is disabled.
+
 At 320, 360 and 1280 pixels use keyboard and pointer, check the active section and visible focus, reload a deep link, then use Back and Forward. In a test browser intercept one request per area with 503, remove the interception and retry. Do not interrupt a shared gateway. Record the observed message, retained input and resulting state. A returned SPA shell alone does not prove a working route or correct authorization.
 
 | Workflow and owner issue | Observe on success and recovery |

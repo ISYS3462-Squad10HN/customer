@@ -1347,15 +1347,26 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
       pricePerNight: 95,
       availableQuantity: 3,
     });
-  const discovery = (answer: () => Response) =>
+  const discovery = (answer: () => Response | Promise<Response>) =>
     request.mockImplementation(async (url, init) =>
       url.startsWith('/api/providers/') && url.includes('/rooms/')
         ? answer()
         : base(url, init),
     );
 
-  discovery(() => detail('01a1f640-bc00-7bbb-8bbb-0c2ace5710e9'));
+  let firstCheck!: (response: Response) => void;
+  discovery(() => new Promise<Response>((resolve) => (firstCheck = resolve)));
   await mount(checkout + '&branchId=' + branch);
+  const initialStatus = host.querySelector(
+    '[aria-label="Confirming the selected branch"] [role="status"]',
+  );
+  expect(initialStatus?.textContent).toContain(
+    'Confirming the selected branch',
+  );
+  expect(initialStatus?.closest('[aria-busy="true"]')).toBeNull();
+  await act(async () =>
+    firstCheck(detail('01a1f640-bc00-7bbb-8bbb-0c2ace5710e9')),
+  );
   expect(host.textContent).toContain(
     'This room is now listed under another branch',
   );
@@ -1623,9 +1634,11 @@ test('checkout shows a skeleton while the quote is loading and an actionable emp
   );
   await mount(checkout);
   // The label is in the status before the busy rows.
-  expect(
-    host.querySelector('.rs-skeleton')?.previousElementSibling?.textContent,
-  ).toContain('Checking availability and price');
+  const status = host.querySelector(
+    '.checkout-payment .rs-skeleton',
+  )?.previousElementSibling;
+  expect(status?.textContent).toContain('Checking availability and price');
+  expect(status?.closest('[aria-busy="true"]')).toBeNull();
   await act(async () => finish(json(quote)));
   expect(button('Pay')).toBeDefined();
 });
