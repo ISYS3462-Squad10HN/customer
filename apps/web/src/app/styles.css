@@ -223,14 +223,59 @@ body {
   line-height: 1.2;
 }
 
-.portal-account-links {
-  padding-inline-start: 1.25rem;
+.portal-account__groups {
+  display: grid;
+  gap: var(--rs-space-3);
+  margin-block-start: var(--rs-space-6);
 }
 
-.portal-account-links a {
+.portal-account-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-3) var(--rs-space-6);
+  min-inline-size: 0;
+  padding: var(--rs-space-4);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-surface);
+  overflow-wrap: anywhere;
+}
+
+.portal-account-group h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.portal-account-group p {
+  margin: var(--rs-space-1) 0 0;
+  color: var(--rs-color-muted);
+}
+
+.portal-account-group__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rs-space-2);
+  max-inline-size: 100%;
+}
+
+.portal-account-group__actions .rs-button {
   display: inline-flex;
   align-items: center;
+  max-inline-size: 100%;
   min-block-size: 2.75rem;
+  text-decoration: none;
+}
+
+.portal-account-group__actions .rs-button:hover {
+  text-decoration: underline;
+}
+
+.portal-account-group__actions [role='alert'] {
+  flex-basis: 100%;
+  color: var(--rs-color-error);
 }
 
 .portal-policy {

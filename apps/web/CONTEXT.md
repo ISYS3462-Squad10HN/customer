@@ -46,6 +46,28 @@ is recorded, including an unchanged market-scoped Provider response and a
 wrong-branch 404 with one owner lookup and no quote. To roll back browser
 sending, rebuild with the flag unset before rolling back compatible handlers.
 
+### Shared room photos (#89)
+
+The room list and detail use the existing ordered `images` array. Registered
+local JP/KR cities use the optional public build setting `VITE_LOCAL_ROOM_MEDIA_SCOPE`,
+one JSON object with `origin` and `pathPrefix`. For example,
+`{"origin":"https://local-provider.example","pathPrefix":"/api/catalogue-media/"}`
+is a synthetic example, not a Testing value. Unset or invalid configuration
+uses the photo fallback in a normal build. Only the explicit local demo/fixture
+mode retains its built-in images and legacy `/rooms/` fixture scope. Unknown
+markets do not inherit the local scope. For a
+registered shared market, set the optional web build argument
+`VITE_PMS_ROOM_MEDIA_ORIGINS` to a JSON object keyed by squad ID. For example,
+`{"SQUAD-9":{"origin":"https://media.squad9.example","pathPrefix":"/catalogue/"}}`
+shows the format with placeholder values. Record the owner-confirmed HTTPS
+origin and directory path prefix together; the prefix must start and end with
+a slash. An origin-only entry, missing or invalid scope leaves the room photo
+fallback in place. A whole-origin scope (prefix `/`) requires explicit owner
+agreement. The URL check covers the supplied URL, not browser redirects:
+before enabling a scope, verify public accessibility and the final redirect
+destination against the owner-approved scope. Keep unconfirmed scopes unset.
+The setting does not change PMS publication, routing or booking behavior.
+
 ### Web version and release history
 
 The footer shows a short version label and a Release history link. The public /releases page
