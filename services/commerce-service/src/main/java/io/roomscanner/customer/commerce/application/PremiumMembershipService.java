@@ -25,6 +25,9 @@ public class PremiumMembershipService {
   private final CommerceStore repository;
   private final CommerceOutbox outbox;
   private final Clock clock;
+  private final PremiumCheckoutDestination destination;
+  private final BookingPaymentService payments;
+  private final String publishableKey;
 
   @Value("${commerce.checkout.enabled:true}")
   private boolean checkoutEnabled = true;
@@ -34,12 +37,18 @@ public class PremiumMembershipService {
       TransactionTemplate tx,
       CommerceStore repository,
       CommerceOutbox outbox,
-      Clock clock) {
+      Clock clock,
+      PremiumCheckoutDestination destination,
+      BookingPaymentService payments,
+      @Value("${commerce.stripe.publishable-key:}") String publishableKey) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.repository = repository;
     this.outbox = outbox;
     this.clock = clock;
+    this.destination = destination;
+    this.payments = payments;
+    this.publishableKey = publishableKey;
   }
 
   public Membership read(UUID customer) {
@@ -76,12 +85,21 @@ public class PremiumMembershipService {
   public Checkout checkout(UUID customer, String key, String returnPath) {
     if (returnPath == null || !returnPath.matches("/[a-zA-Z0-9][a-zA-Z0-9/_-]{0,255}"))
       throw new CommerceError(400, "VALIDATION_FAILED", "Use an internal return path.");
+    destination.requireAvailable();
     UUID payment =
         tx.execute(
             ignored -> {
               UUID replay = repository.reserveKey(customer, "PREMIUM", key, returnPath);
               if (replay != null) return replay;
               CheckoutAdmission.requireOpen(checkoutEnabled);
+              // The normal portal cannot create an unpaid attempt without usable sandbox card
+              // input.
+              // A known replay is returned above; a refused reservation rolls back with this
+              // transaction.
+              if (destination.normalOrigin() != null
+                  && !payments.cardInputAvailable(publishableKey))
+                throw new CommerceError(
+                    409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
               expireDue();
               UUID candidate = Ids.next();
               int added =
@@ -108,7 +126,7 @@ public class PremiumMembershipService {
               repository.bindKey(customer, "PREMIUM", key, candidate);
               return candidate;
             });
-    return new Checkout(payment, "REQUIRES_ACTION", 100, "/account/premium?paymentId=" + payment);
+    return new Checkout(payment, "REQUIRES_ACTION", 100, destination.checkoutUrl(payment));
   }
 
   @Scheduled(fixedDelay = 60000)

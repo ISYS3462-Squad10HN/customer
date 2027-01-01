@@ -108,6 +108,7 @@ services:
       # Works with any JDBC URL. With CONNECTION_INIT_SQL as the last part of the name, the service does not start.
       SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: SET default_transaction_read_only = on
       COMMERCE_DEMO_ENABLED: "false"
+      COMMERCE_PREMIUM_CHECKOUT_ORIGIN: "${COMMERCE_PREMIUM_CHECKOUT_ORIGIN:-}"
       COMMERCE_RELAY_ENABLED: "false"
       SPRING_FLYWAY_ENABLED: "false"
       SPRING_KAFKA_ADMIN_AUTO_CREATE: "false"
