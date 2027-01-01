@@ -62,6 +62,21 @@ services:
       roomscanner.identity.registration.enabled: "${ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED:-false}"
       roomscanner.identity.sign-in.enabled: "${ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED:-false}"
       roomscanner.identity.profile.enabled: "${ROOMSCANNER_IDENTITY_PROFILE_ENABLED:-false}"
+      # Private activation/reset mail is independently off until relay acceptance.
+      roomscanner.identity.mail.enabled: "${ROOMSCANNER_IDENTITY_MAIL_ENABLED:-false}"
+      roomscanner.identity.mail.host: "${ROOMSCANNER_IDENTITY_MAIL_HOST:-}"
+      roomscanner.identity.mail.port: "${ROOMSCANNER_IDENTITY_MAIL_PORT:-587}"
+      roomscanner.identity.mail.client-hostname: "${ROOMSCANNER_IDENTITY_MAIL_CLIENT_HOSTNAME:-}"
+      roomscanner.identity.mail.from: "${ROOMSCANNER_IDENTITY_MAIL_FROM:-}"
+      roomscanner.identity.mail.portal-origin: "${ROOMSCANNER_IDENTITY_MAIL_PORTAL_ORIGIN:-}"
+      # No default: absent SMTP authentication must reach Identity as absent, not an empty pair.
+      ROOMSCANNER_IDENTITY_MAIL_USERNAME:
+      ROOMSCANNER_IDENTITY_MAIL_PASSWORD:
+      # Google sign-in (#20) has its own switch and also needs sign-in. It stays off until five-vm-layout.md is done.
+      roomscanner.identity.sso.enabled: "${ROOMSCANNER_IDENTITY_SSO_ENABLED:-false}"
+      roomscanner.identity.sso.google.client-id: "${ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID:-}"
+      roomscanner.identity.sso.google.client-secret: "${ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET:-}"
+      roomscanner.identity.sso.google.redirect-uri: "${ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI:-}"
       roomscanner.identity.sealing-key: "${ROOMSCANNER_IDENTITY_SEALING_KEY:-}"
       roomscanner.identity.session.access-key: "${ROOMSCANNER_IDENTITY_ACCESS_KEY:-}"
       roomscanner.identity.directory.url: "${ROOMSCANNER_IDENTITY_DIRECTORY_JDBC_URL:-}"
@@ -98,6 +113,7 @@ services:
       # Works with any JDBC URL. With CONNECTION_INIT_SQL as the last part of the name, the service does not start.
       SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: SET default_transaction_read_only = on
       COMMERCE_DEMO_ENABLED: "false"
+      COMMERCE_PREMIUM_CHECKOUT_ORIGIN: "${COMMERCE_PREMIUM_CHECKOUT_ORIGIN:-}"
       COMMERCE_RELAY_ENABLED: "false"
       SPRING_FLYWAY_ENABLED: "false"
       SPRING_KAFKA_ADMIN_AUTO_CREATE: "false"

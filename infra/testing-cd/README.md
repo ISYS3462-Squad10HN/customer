@@ -80,6 +80,30 @@ the Commerce provider flag. Those require separate application acceptance.
 Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
 `testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
 
+### Paired PP fixture mode (source prerequisite only)
+
+The standalone fixture-process property `fixture.provider.mode` defaults to
+`offline`. Its separate `paired` source guard excludes the PP catalogue,
+bookings, event suggestions and payout fixture beans; contradictory PP-only
+feature switches, including the USD quote-cutover initializer, fail startup.
+PMS fixtures keep their existing independent setting and their own broker
+identity. There is no fallback to PP fixtures in paired mode.
+
+The current signed guest apply still manages the offline provider and checks the
+synthetic Tokyo Bay results. This guard does not authorize a mode change in
+Testing, alter Kafka permissions or process retained requests. Before a separate
+reviewed cutover, CP and PP owners must agree the restricted authenticated
+Testing connection, permitted exchange scope, maintenance window, mutually
+exclusive responders and backlog disposition. The paired verification must
+distinguish real PP records from prior fixture traffic. Restore and verify the
+signed offline baseline before normal automated delivery resumes. Production and
+public media delivery are separate.
+
+Even a signed delivery with no new images probes the offline fixture, so it
+cannot overlap a paired window. The booking fixture rebuilds its state from the
+start of the retained request topics without a consumer group. Changing the
+group ID alone does not isolate bookings from a previous window.
+
 ## Testing sign-in
 
 The normal gateway needs the Identity routes from #395. Identity itself also needs
@@ -124,6 +148,16 @@ profile are unchanged.
    phone, reload, sign out and confirm a protected link requires sign-in.
    Verify separate client allowances through the real ingress. Mail delivery
    and SSO require their own setup. Release the lock and resume the controller.
+
+The Identity environment template includes independent, default-off `TESTING_IDENTITY_MAIL_*` settings. Use only the approved Testing sender, DNS client name, HTTPS portal origin and STARTTLS relay configuration, not Production values. In the protected installed Identity file, include both optional SMTP credential lines only for an authenticated Testing relay; omit both otherwise. The same Testing HTTPS portal origin supplies customer avatar links when the profile is enabled, even if mail is off. The isolated stack does not gain a mail connection from these settings. A separately approved relay path and test-mailbox acceptance are prerequisites, and mail stays off without them. Keep activation/reset mail with the Identity outbox, not the shared Inbox, and do not log the link or secrets.
+
+**Google sign-in (#20)** has its own `TESTING_IDENTITY_SSO_ENABLED` and `TESTING_IDENTITY_GOOGLE_*` settings, off by default. Before you turn it on:
+
+1. Use the Testing client. Its redirect address is `https://test-roomscanner.itsb1n.id.vn/sign-in/complete`, the same text in Google and in `TESTING_IDENTITY_GOOGLE_REDIRECT_URI`. Put the client ID and secret only in the protected project environment.
+2. Give Identity a restricted way out to `oauth2.googleapis.com` on port 443, and to nothing else. Identity exchanges Google's code there, and on Testing it has only internal networks. TLS must end at Google, because [Identity relies on it](../../services/identity-service/README.md#sso-with-google-20). Without this, customers come back from Google and get an error.
+3. Add every tester's Google account as a test user in Google. Others cannot sign in while the app is in testing there.
+
+Then check a new and a returning customer, refresh, sign-out and a protected page. To turn off only Google, set `TESTING_IDENTITY_SSO_ENABLED=false` and recreate Identity. Google customers have no password, so they cannot sign in until it is on again. When you turn off all sign-in, turn off Google in the same change: Identity does not start with Google on and sign-in off.
 
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
@@ -291,3 +325,16 @@ main. If fresh full-build evidence is needed, set
 `ROOMSCANNER_TESTING_FORCE_FULL='true'` before that push. Manual dispatch
 cannot promote. Verify the signed guest checkpoint and unset the
 flag after successful recovery; never advance the checkpoint by hand.
+
+## Private Event suggestion delivery
+
+The [private engagement runbook](private-engagement.md) covers the optional
+Testing-only mutual TLS overlay, revocation reader and synthetic Seoul check.
+## Private engagement handoff
+
+See the [Testing handoff runbook](engagement-handoff.md) before enabling Event
+or Inbox session adapters. The gateway change alone does not activate delivery.
+
+## Authenticated PMS verification
+
+See [Testing PMS booking verification](partner-journeys.md) for the opt-in customer API route and rollback.

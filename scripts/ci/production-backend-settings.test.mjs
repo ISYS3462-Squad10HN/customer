@@ -31,6 +31,7 @@ for (const url of [
   test(`a deployment keeps Commerce passive and its database read-only with ${url}`, () => {
     assertIncludes(environment('commerce-service', { ROOMSCANNER_COMMERCE_JDBC_URL: url }), {
       COMMERCE_DEMO_ENABLED: 'false',
+      COMMERCE_PREMIUM_CHECKOUT_ORIGIN: '',
       COMMERCE_RELAY_ENABLED: 'false',
       SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: 'SET default_transaction_read_only = on',
       SPRING_DATASOURCE_URL: url,
@@ -41,6 +42,17 @@ for (const url of [
     });
   });
 }
+
+test('a staged Premium origin does not activate normal Production Commerce', () => {
+  assertIncludes(environment('commerce-service', {
+    COMMERCE_PREMIUM_CHECKOUT_ORIGIN: 'https://portal.example',
+  }), {
+    COMMERCE_PREMIUM_CHECKOUT_ORIGIN: 'https://portal.example',
+    COMMERCE_DEMO_ENABLED: 'false',
+    COMMERCE_RELAY_ENABLED: 'false',
+    SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: 'SET default_transaction_read_only = on',
+  });
+});
 
 test('a deployment keeps Reviews from changing its schema or reading ratings', () => {
   assertIncludes(environment('review-service'), {

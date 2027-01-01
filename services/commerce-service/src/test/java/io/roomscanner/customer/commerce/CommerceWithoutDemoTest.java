@@ -68,6 +68,8 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
     properties.add("spring.datasource.url", CommerceWithoutDemoTest::databaseUrl);
     properties.add("spring.datasource.username", () -> "postgres");
     properties.add("commerce.webhook.secret", () -> SECRET);
+    properties.add("commerce.premium.checkout-origin", () -> "https://portal.example");
+    properties.add("commerce.stripe.publishable-key", () -> "pk_test_fixture");
     properties.add("GATEWAY_COMMERCE_SECRET", () -> GATEWAY_KEY);
   }
 
@@ -112,7 +114,10 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
             as(OWNER, "/memberships/premium/checkout")
                 .POST(body(Map.of("returnPath", "/account/premium"))),
             201);
-    return checkout.get("paymentId").asString();
+    var id = checkout.get("paymentId").asString();
+    assertThat(checkout.get("checkoutUrl").asString())
+        .isEqualTo("https://portal.example/account/premium?paymentId=" + id);
+    return id;
   }
 
   private void deliver(String payment, String eventId, int status) throws Exception {
@@ -277,8 +282,40 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
   }
 
   @Test
+  void normalPremiumRejectsUnavailableCardBeforeCreatingAnOrderAndKeepsKnownReplay()
+      throws Exception {
+    String path = "/memberships/premium/checkout";
+    String key = "normal-premium-known-key";
+    var payload = Map.of("returnPath", "/account/premium");
+    when(stripe.acceptsCardTokens()).thenReturn(false);
+    var denied = send(as(OWNER, path).setHeader("Idempotency-Key", key).POST(body(payload)), 409);
+    assertThat(denied.get("code").asString()).isEqualTo("CARD_PAYMENTS_OFF");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_payment where purpose='PREMIUM'", Integer.class))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_booking_request where operation='PREMIUM'",
+                Integer.class))
+        .isZero();
+
+    when(stripe.acceptsCardTokens()).thenReturn(true);
+    var accepted = send(as(OWNER, path).setHeader("Idempotency-Key", key).POST(body(payload)), 201);
+    when(stripe.acceptsCardTokens()).thenReturn(false);
+    assertThat(send(as(OWNER, path).setHeader("Idempotency-Key", key).POST(body(payload)), 201))
+        .isEqualTo(accepted);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_payment where purpose='PREMIUM'", Integer.class))
+        .isOne();
+    verify(stripe, never()).capture(any(), any(), any(), anyLong(), anyInt());
+  }
+
+  @Test
   void paymentRoutesAuthenticateAndNeverCache() throws Exception {
     var payment = "/payments/" + startPremium();
+    when(stripe.acceptsCardTokens()).thenReturn(false);
     for (var path :
         new String[] {
           "/payments/config", payment + "/next-action", payment + "/verify", payment + "/card"
@@ -300,8 +337,11 @@ class CommerceWithoutDemoTest extends CommerceDatabaseTest {
       var response = client.send(authenticated.build(), HttpResponse.BodyHandlers.ofString());
       assertThat(response.statusCode()).isEqualTo(post ? 409 : 200);
       assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
-      if (path.endsWith("/config"))
-        assertThat(JSON.readTree(response.body()).get("publishableKey").isNull()).isTrue();
+      if (path.endsWith("/config")) {
+        var configuration = JSON.readTree(response.body());
+        assertThat(configuration.get("publishableKey").isNull()).isTrue();
+        assertThat(configuration.get("premiumCheckoutOrigin").isNull()).isTrue();
+      }
     }
     send(as(STRANGER, payment + "/next-action").GET(), 404);
     send(as(STRANGER, payment + "/verify").POST(body(Map.of())), 404);

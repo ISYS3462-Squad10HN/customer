@@ -1,0 +1,92 @@
+# Opt-in only. The manual Production release script selects this overlay after
+# the reviewed database, private mail path, and Stripe relay are prepared.
+services:
+  identity-service:
+    networks:
+      vm-link: {}
+      rs508-prod-mail:
+        interface_name: eth1
+        ipv4_address: 172.31.251.2
+    volumes:
+      - type: bind
+        source: /etc/roomscanner-production/rs508-prod-mail/ca.p12
+        target: /etc/roomscanner/mail/ca.p12
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx256m -Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12"
+      roomscanner.identity.sandbox-only: "true"
+      roomscanner.identity.sso.enabled: "false"
+      roomscanner.identity.sandbox-key: "${ROOMSCANNER_SANDBOX_REGISTRATION_KEY:-}"
+      roomscanner.identity.sandbox-emails: "${ROOMSCANNER_SANDBOX_EMAILS:-}"
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL:-}"
+      SPRING_DATASOURCE_USERNAME: identity_sandbox
+      SPRING_DATASOURCE_PASSWORD: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.directory.url: "${ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL:-}"
+      roomscanner.identity.directory.username: identity_sandbox
+      roomscanner.identity.directory.password: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.shards.a.url: "${ROOMSCANNER_SANDBOX_SHARD_A_JDBC_URL:-}"
+      roomscanner.identity.shards.a.username: identity_sandbox
+      roomscanner.identity.shards.a.password: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.shards.b.url: "${ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL:-}"
+      roomscanner.identity.shards.b.username: identity_sandbox
+      roomscanner.identity.shards.b.password: "${ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD:-}"
+      roomscanner.identity.mail.enabled: "${ROOMSCANNER_SANDBOX_MAIL_ENABLED:-false}"
+      roomscanner.identity.mail.host: "172.31.251.1"
+      roomscanner.identity.mail.port: "1587"
+      roomscanner.identity.mail.client-hostname: "production.roomscanner.invalid"
+      roomscanner.identity.mail.from: "roomscanner@example.invalid"
+      roomscanner.identity.mail.portal-origin: "https://roomscanner.itsb1n.id.vn"
+  redis-identity:
+    command:
+      - sh
+      - -ec
+      - |
+        set -- --appendonly yes --appendfsync everysec --maxmemory ${ROOMSCANNER_REDIS_MAXMEMORY:-96mb} --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+        if [ -n "$$GATEWAY_REDIS_PASSWORD" ]; then
+          set -- "$$@" --user gateway on ">$$GATEWAY_REDIS_PASSWORD" "~identity:revoked:*" resetchannels -@all +exists +ping +hello +auth "+client|setname" "+client|setinfo"
+        fi
+        exec redis-server "$$@"
+    environment:
+      GATEWAY_REDIS_PASSWORD: "${GATEWAY_REDIS_PASSWORD:-}"
+  commerce-service:
+    networks:
+      vm-link: {}
+      rs508-stripe:
+        ipv4_address: 172.31.252.2
+    extra_hosts:
+      - "api.stripe.com:172.31.252.1"
+    environment:
+      SPRING_PROFILES_ACTIVE: local,commerce
+      SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: SET default_transaction_read_only = off
+      SPRING_DATASOURCE_URL: "${ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL:-}"
+      SPRING_DATASOURCE_USERNAME: commerce_sandbox
+      SPRING_DATASOURCE_PASSWORD: "${ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD:-}"
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}"
+      STRIPE_PUBLISHABLE_KEY: "${STRIPE_PUBLISHABLE_KEY:-}"
+      COMMERCE_WEBHOOK_SECRET: "${COMMERCE_WEBHOOK_SECRET:-}"
+      GATEWAY_COMMERCE_SECRET: "${GATEWAY_COMMERCE_SECRET:-}"
+      COMMERCE_CHECKOUT_ENABLED: "${COMMERCE_CHECKOUT_ENABLED:-false}"
+      COMMERCE_PROVIDER_KAFKA_ENABLED: "false"
+      COMMERCE_PMS_KAFKA_ENABLED: "false"
+      COMMERCE_PAYOUT_ACCOUNTS_ENABLED: "false"
+  api-gateway:
+    environment:
+      SPRING_PROFILES_ACTIVE: commerce
+      GATEWAY_COMMERCE_SECRET: "${GATEWAY_COMMERCE_SECRET:-}"
+      ROOMSCANNER_IDENTITY_ACCESS_KEY: "${ROOMSCANNER_IDENTITY_ACCESS_KEY:-}"
+      IDENTITY_REDIS_HOST: "${ROOMSCANNER_IDENTITY_REDIS_HOST:-}"
+      IDENTITY_REDIS_USER: gateway
+      GATEWAY_REDIS_PASSWORD: "${GATEWAY_REDIS_PASSWORD:-}"
+networks:
+  rs508-prod-mail:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: br-rs508-mail
+    ipam:
+      config:
+        - subnet: 172.31.251.0/29
+  rs508-stripe:
+    external: true
+    name: roomscanner-prod-stripe
