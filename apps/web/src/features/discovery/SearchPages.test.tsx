@@ -179,7 +179,28 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
     />,
   );
   expect(pending).toContain('aria-disabled="true"');
-  expect(pending).toContain('Loading more providers');
+  // The message comes from a status that stays on the page, not a line above the button.
+  expect(pending).toContain(
+    '<span class="rs-visually-hidden" role="status">Loading more providers…</span>',
+  );
+  expect(pending).not.toContain('<p role="status">Loading more');
+  expect(pending).toContain('class="rs-pending-label" data-pending="true"');
+  // The longest label holds the width, so idle, pending and a retry share one size.
+  expect(pending).toContain('class="rs-button rs-morph-hold"');
+  expect(pending).toContain('data-morph-alt="Retry loading more"');
+  // Idle, the same button keeps its size and its status is empty.
+  const idle = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{ ...completed, providers: [provider], nextCursor: 'next' }}
+      {...actions}
+    />,
+  );
+  expect(idle).toContain('class="rs-pending-label"');
+  expect(idle).not.toContain('data-pending');
+  expect(idle).toContain('data-morph-alt="Retry loading more"');
+  expect(idle).toContain(
+    '<span class="rs-visually-hidden" role="status"></span>',
+  );
   const expired = renderToStaticMarkup(
     <ProviderSearchFeedback
       state={{
@@ -212,10 +233,37 @@ test('searching shows result-shaped skeleton cards with a shimmer', () => {
     <DiscoverySearch href={`/search?${stay}`} navigate={vi.fn()} />,
   );
   expect(markup).toContain('Searching for rooms');
-  expect(markup.match(/search-skeleton-card/g)?.length).toBeGreaterThanOrEqual(
-    2,
+  // Each placeholder is a result card with invisible text, so the result's own type
+  // and container queries place every bar.
+  const count = (part: string) => markup.split(part).length - 1;
+  expect(
+    count('<p class="property-place"><span class="rs-skeleton__line">'),
+  ).toBe(3);
+  for (const part of [
+    '<h2><span class="rs-skeleton__line">',
+    'class="property-types"',
+    'class="stay-amenities"',
+    'class="discovery-provider__summary"',
+    // A dated result adds a room count and has no date picker.
+    'rooms available',
+    'View rooms',
+  ])
+    expect(count(part)).toBe(3);
+  expect(count('Choose dates')).toBe(0);
+  // The status is outside the busy list, so it is read at once.
+  expect(markup).toContain(
+    '<p role="status" tabindex="-1">Searching for rooms…</p>' +
+      '<ul class="discovery-provider-list" aria-busy="true" aria-hidden="true">',
   );
-  expect(markup).toContain('rs-skeleton__line');
+  // Without dates, each result also offers its date picker.
+  const undated = renderToStaticMarkup(
+    <DiscoverySearch
+      href="/search?city=Tokyo&country=JP&cityCode=JP-TYO"
+      navigate={vi.fn()}
+    />,
+  );
+  expect(undated.split('Choose dates').length - 1).toBe(3);
+  expect(undated).not.toContain('rooms available');
 });
 
 test('no results explains why and offers a fresh search as the one next step', () => {

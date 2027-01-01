@@ -493,6 +493,10 @@ test('leaving the registration form during a delayed answer cancels it and never
   fill(page.field);
   await page.submit();
   expect(page.host.textContent).toContain('Creating account…');
+  // The message follows the busy form, so it is read while the request runs.
+  const status = page.host.querySelector('p.registration__live[role="status"]');
+  expect(status?.textContent).toBe('Creating your account.');
+  expect(status?.closest('[aria-busy]')).toBeNull();
   await page.leave();
   expect(page.api.register.mock.calls[0]![2]!.aborted).toBe(true);
   await act(async () => slow.give(signedIn));

@@ -836,3 +836,25 @@ test('a generic 503 still offers retry and trace, followed by a genuine empty pa
   await click('.discovery-search-error button');
   expect(host.textContent).toContain('No rooms found');
 });
+
+test('each page of results is announced as it loads', async () => {
+  let release!: (page: Response) => void;
+  const page = () => new Promise<Response>((resolve) => (release = resolve));
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(providerPage('First', 'next'))
+    .mockImplementationOnce(page)
+    .mockImplementationOnce(page);
+  await render(stay);
+  const status = host.querySelector('.rs-visually-hidden[role="status"]');
+  expect(status?.textContent).toBe('');
+  await click('.discovery-matches button');
+  expect(status?.textContent).toBe('Loading more providers…');
+  await act(async () => release(providerPage('Second', 'next')));
+  expect(host.querySelector('.rs-visually-hidden[role="status"]')).toBe(status);
+  expect(status?.textContent).toBe('');
+  await click('.discovery-matches button');
+  // The same element speaks again, with a message that differs from the last one.
+  expect(status?.textContent).toBe('Loading more providers…\u00A0');
+  await act(async () => release(providerPage('Third', null)));
+  expect(host.textContent).toContain('Third');
+});
