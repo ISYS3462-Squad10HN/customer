@@ -52,10 +52,27 @@ services:
     environment:
       <<: *vm-discovery
       ROOMSCANNER_SERVICE_PASSWORD: "${IDENTITY_PASSWORD:-}"
+      # Many sign-ins at once need the rest of the 512 MB outside the heap. With a heap of 65% it reached the limit.
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_IDENTITY_JDBC_URL:-}"
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_IDENTITY_REDIS_HOST:-}"
       SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_IDENTITY_REDIS_PORT:-6379}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
+      # Both switches stay off until the steps in five-vm-layout.md are done.
+      roomscanner.identity.registration.enabled: "${ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED:-false}"
+      roomscanner.identity.sign-in.enabled: "${ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED:-false}"
+      roomscanner.identity.profile.enabled: "${ROOMSCANNER_IDENTITY_PROFILE_ENABLED:-false}"
+      roomscanner.identity.sealing-key: "${ROOMSCANNER_IDENTITY_SEALING_KEY:-}"
+      roomscanner.identity.session.access-key: "${ROOMSCANNER_IDENTITY_ACCESS_KEY:-}"
+      roomscanner.identity.directory.url: "${ROOMSCANNER_IDENTITY_DIRECTORY_JDBC_URL:-}"
+      roomscanner.identity.directory.username: identity
+      roomscanner.identity.directory.password: "${IDENTITY_PASSWORD:-}"
+      roomscanner.identity.shards.a.url: "${ROOMSCANNER_IDENTITY_SHARD_A_JDBC_URL:-}"
+      roomscanner.identity.shards.a.username: identity
+      roomscanner.identity.shards.a.password: "${IDENTITY_PASSWORD:-}"
+      roomscanner.identity.shards.b.url: "${ROOMSCANNER_IDENTITY_SHARD_B_JDBC_URL:-}"
+      roomscanner.identity.shards.b.username: identity
+      roomscanner.identity.shards.b.password: "${IDENTITY_PASSWORD:-}"
     ports: !override ["${ROOMSCANNER_VM_PRIVATE_IP:?set the VM private address}:8081:8081"]
   discovery-service:
     <<: *vm-workload
@@ -76,7 +93,16 @@ services:
     environment:
       <<: *vm-discovery
       ROOMSCANNER_SERVICE_PASSWORD: "${COMMERCE_PASSWORD:-}"
+      # Passive and read-only until Commerce goes live. See five-vm-layout.md before changing this.
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_COMMERCE_JDBC_URL:-}"
+      # Works with any JDBC URL. With CONNECTION_INIT_SQL as the last part of the name, the service does not start.
+      SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL: SET default_transaction_read_only = on
+      COMMERCE_DEMO_ENABLED: "false"
+      COMMERCE_RELAY_ENABLED: "false"
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_KAFKA_ADMIN_AUTO_CREATE: "false"
+      SPRING_KAFKA_LISTENER_AUTO_STARTUP: "false"
+      SPRING_SQL_INIT_MODE: never
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_COMMERCE_REDIS_HOST:-}"
       SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_COMMERCE_REDIS_PORT:-6381}"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: "${ROOMSCANNER_KAFKA_ENDPOINTS:-}"
@@ -109,6 +135,10 @@ services:
     environment:
       <<: *vm-discovery
       ROOMSCANNER_SERVICE_PASSWORD: "${REVIEW_PASSWORD:-}"
+      # No schema change or ratings consumer until Reviews goes live. See five-vm-layout.md.
+      REVIEWS_RATINGS_KAFKA_ENABLED: "false"
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_SQL_INIT_MODE: never
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_REVIEW_JDBC_URL:-}"
       SPRING_DATA_REDIS_HOST: "${ROOMSCANNER_REVIEW_REDIS_HOST:-}"
       SPRING_DATA_REDIS_PORT: "${ROOMSCANNER_REVIEW_REDIS_PORT:-6383}"

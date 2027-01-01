@@ -142,6 +142,9 @@ public final class SsoPorts {
 
     Fate settle(UUID customerId, Instant now);
 
+    /** Whether this shard holds the account, whatever its status or sign-in method. */
+    boolean exists(UUID customerId);
+
     /** The account only if it is an SSO account with exactly this provider identity. */
     Optional<SsoAccount> ssoAccount(UUID customerId, String issuer, String subject);
   }

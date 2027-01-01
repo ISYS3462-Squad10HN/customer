@@ -68,6 +68,10 @@ public final class NotificationStore {
             intent.recipient(),
             intent.intentId());
     if (!existing.isEmpty()) return Optional.of(existing.getFirst());
+    // A cancelled booking never becomes confirmed again, so this confirmation arrived too late.
+    if (intent.kind() == Kind.BOOKING_CONFIRMED
+        && !sameBooking(intent, Kind.BOOKING_CANCELLED).isEmpty()) return Optional.empty();
+    if (intent.kind() == Kind.BOOKING_CANCELLED) stopConfirmationMail(intent);
     UUID id = UUID.randomUUID();
     var now = Timestamp.from(clock.instant());
     db.update(
@@ -84,6 +88,31 @@ public final class NotificationStore {
         intent.needsMail() ? "PENDING" : "NONE",
         intent.needsMail() ? now : null);
     return Optional.of(id);
+  }
+
+  /** A worker that already claimed the mail checks this state again before it sends or retries. */
+  private void stopConfirmationMail(Intent cancellation) {
+    for (var confirmation : sameBooking(cancellation, Kind.BOOKING_CONFIRMED))
+      db.update(
+          "UPDATE notification_delivery SET mail_state='CANCELLED',retry_at=NULL WHERE"
+              + " notification_id=? AND mail_state='PENDING'",
+          confirmation);
+  }
+
+  private List<UUID> sameBooking(Intent intent, Kind kind) {
+    return db
+        .query(
+            "SELECT notification_id,payload FROM notification_delivery WHERE recipient=? AND kind=?",
+            (rs, row) ->
+                Map.entry(
+                    rs.getObject("notification_id", UUID.class),
+                    mapper.readValue(rs.getString("payload"), Intent.class).bookingId()),
+            intent.recipient(),
+            kind.name())
+        .stream()
+        .filter(notice -> notice.getValue().equals(intent.bookingId()))
+        .map(Map.Entry::getKey)
+        .toList();
   }
 
   public Page inbox(UUID recipient, UUID cursor, int limit) {

@@ -22,9 +22,15 @@ type Props = {
   state: AdminListState;
   retry: () => void;
   links?: typeof adminLinks;
+  showHeading?: boolean;
 };
 
-export function EventAdminList({ state, retry, links = adminLinks }: Props) {
+export function EventAdminList({
+  state,
+  retry,
+  links = adminLinks,
+  showHeading = true,
+}: Props) {
   if (state.status === 'loading') return <p role="status">Loading events…</p>;
   if (state.status === 'unavailable') {
     return (
@@ -51,9 +57,10 @@ export function EventAdminList({ state, retry, links = adminLinks }: Props) {
 
   return (
     <section
-      aria-label="Event management"
+      aria-label={showHeading ? 'Event management' : undefined}
       className="rs-stay rs-stay-content event-admin-list"
     >
+      {showHeading && <h1>Manage regional events</h1>}
       <a
         className="rs-button rs-button--primary"
         href={links.create}

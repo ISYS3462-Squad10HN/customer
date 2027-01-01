@@ -1,6 +1,6 @@
 # M2 C4 views of the Customer Portal
 
-The [reviewed M1 views](C4-Views.md) remain unchanged. For M2 the team agreed to a separate Notification Service. PR #33 provides its scaffold only; inbox/SSE, email delivery and production event contracts are not implemented or verified here. The [M2 Notification decision](../../architecture/notification-boundary.md) extends the historical [M1 service boundaries](../decisions/ADR-002-customer-service-boundaries.md).
+The [reviewed M1 views](C4-Views.md) remain unchanged, so they still show MinIO. M2 does not use it ([ADR-005](../decisions/ADR-005-profile-pictures-in-account-shards.md)). For M2 the team agreed to a separate Notification Service. PR #33 provides its scaffold only; inbox/SSE, email delivery and production event contracts are not implemented or verified here. The [M2 Notification decision](../../architecture/notification-boundary.md) extends the historical [M1 service boundaries](../decisions/ADR-002-customer-service-boundaries.md).
 
 The two container views show the Customer Portal applications and data stores. Each component view opens the named service or frontend package. The outlined frame marks its scope. Rounded symbols identify storage or the Kafka broker. External boxes show callers, adjacent containers and external systems. Arrows point from the caller, publisher or dependency to its destination, with the purpose and cross-process protocol labelled. The deployment view records machine placement separately. Application behaviour is target design unless marked **bootstrap** or **scaffold**. **Proposed** or **unresolved** marks a decision or interface still to be agreed. No view is evidence of a live deployment.
 
@@ -99,7 +99,6 @@ flowchart TB
     NDB[("Notification DB<br/>PostgreSQL, inbox and delivery attempts")]
     NRED[("Notification Redis<br/>evicting cache only")]
     RVD[("Review shards 1 and 2 + archive<br/>PostgreSQL")]
-    OBJ[("Avatar storage<br/>MinIO")]
   end
   PP["Local Provider Portal"]
   PMS["Shared PMS<br/>Listing Search, Booking Relay<br/>and proposed Rating Sharing"]
@@ -124,7 +123,6 @@ flowchart TB
   ID -->|"Route and persist accounts · JDBC"| IDDB
   ID -->|"Track login failures and revoke sessions · Redis"| SEC
   ID -->|"Cache shard routes · Redis"| IDR
-  ID -->|"Store processed avatars · S3 API"| OBJ
   DS -->|"Cache search pages and Kafka replies · Redis"| DSR
   DS -->|"Record listing origin for cross-squad booking · JDBC"| DSD
   CO -->|"Cache Kafka replies · Redis"| COR
@@ -176,8 +174,10 @@ flowchart TB
 
 | Topic | Producer | Consumers | Why |
 |---|---|---|---|
-| `cp.commerce.booking-events` | Commerce | Reviews, Engagement (existing baseline) | Reviews learns eligibility. Under the M2 split, Notification owns delivery; confirm the delivery-intent contract before changing consumers. |
-| `cp.commerce.membership-events` | Commerce | Engagement, Identity | Premium started or expired, for event access and the profile view |
+| `roomscanner.cp.commerce.booking` | Commerce | Reviews | Newest hotel state of each booking, for review eligibility. The consumer is not built yet. |
+| `cp.commerce.booking-events` | Commerce | Engagement (existing baseline) | Under the M2 split, Notification owns delivery; confirm the delivery-intent contract before changing consumers. |
+| `roomscanner.cp.event.entitlement.request` / `roomscanner.cp.commerce.entitlement.reply` | Engagement (request); Commerce (reply) | Commerce (request); Engagement (reply) | Current Premium period, asked for each protected event or favourite request |
+| `cp.commerce.membership-events` | Commerce | Identity | Premium started or expired, for the profile view. Not implemented; Engagement asks Commerce instead. |
 | `cp.identity.contact.request` / `.reply` | Engagement (existing request publisher); Identity (reply publisher) | Identity (requests); Engagement (replies) | Baseline contact lookup; not implemented by #33. Any move to Notification requires versioned contract and narrow PII access. |
 | Proposed delivery intents (topic names and schemas pending review) | Identity, Commerce, Regional Engagement | Notification | Transactional and in-app delivery after the originator has applied its own policy. Not part of the existing contract. |
 
@@ -226,7 +226,7 @@ flowchart TB
 | Static web server | Serves the bundle, falls back to `index.html` for client routes, forwards `/api` to the gateway and retries an eligible request once when the gateway is unreachable | nginx (unprivileged) |
 | Single-page app | All screens. Each feature package keeps UI, hooks and services in separate files. The session (access token, customer, role) lives in a Zustand store in memory, never in localStorage; the refresh token is an HttpOnly cookie the app cannot read. Server data is cached by TanStack Query | React, TypeScript, Vite, Zustand, TanStack Query |
 
-Avatars stay in a private bucket. The profile response's `avatarUrl` is designed as a short-lived signed link for the customer's own image. The serving route must keep the MinIO endpoint private; the bootstrap does not expose avatar reads. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
+Avatars stay in the account shards, as rows of about 3 KB ([ADR-005](../decisions/ADR-005-profile-pictures-in-account-shards.md)). The profile response's `avatarUrl` is a short-lived sealed link for the customer's own image, which Identity serves through the gateway. Card details go straight from the browser to Stripe's iframe, so they never touch CP. The CSP allows only Stripe's script, frame and API origins beyond the portal's own.
 
 ## Deployment (Ultimo, five machines)
 
@@ -261,10 +261,10 @@ flowchart LR
   end
   subgraph VM2["VM 2 · Backend B"]
     B["Identity 2, Regional Engagement, Reviews 2"]
-    BD[("PostgreSQL, service caches and MinIO")]
+    BD[("PostgreSQL and service caches")]
     N["Notification Service scaffold · private 8086"]
     ND[("Notification database and cache")]
-    B -->|"Read and write service-owned stores · JDBC, Redis or S3 API"| BD
+    B -->|"Read and write service-owned stores · JDBC or Redis"| BD
     N -->|"Planned persistence and fan-out"| ND
   end
   subgraph VM5["VM 5 · Shared PMS"]
@@ -293,7 +293,7 @@ flowchart LR
 | Machine | Runs |
 |---|---|
 | 1. Backend A | Identity instance 1, Discovery, Commerce, Reviews instance 1, account shard A, review shard 1, Commerce DB, Discovery DB, session Redis, Discovery, Commerce and Reviews Redis |
-| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis, MinIO; M2 Notification Service scaffold (8086), own PostgreSQL database and Redis cache |
+| 2. Backend B | Identity instance 2, Regional Engagement, Reviews instance 2, account directory, account shard B, review shard 2, Engagement DB, Identity route Redis, Engagement Redis; M2 Notification Service scaffold (8086), own PostgreSQL database and Redis cache |
 | 3. Frontend | HTTPS ingress and two static web containers. The SPA executes in the browser. |
 | 4. Infrastructure, shared with PP | Kafka, API gateway, Eureka service registry (`infra/service-registry`), and a PP test fixture when used for local validation |
 | 5. PMS, shared across squads | PMS service and its database |
@@ -404,7 +404,7 @@ flowchart TB
   OB -->|"Dispatch committed local booking command"| PPA
   OB -->|"Dispatch authorised partner relay command, never CP payment"| PMA
   OB -->|"Publish booking/membership events and proposed delivery intents · Kafka"| K
-  K -->|"Deliver existing booking and membership events · Kafka"| EN
+  K -->|"Deliver booking events and Premium answers · Kafka"| EN
   K -->|"Proposed delivery intent for confirmed booking or expiry · Kafka"| NO
 ```
 
@@ -451,8 +451,7 @@ flowchart TB
     OUT["SuggestionOutboxKafkaAdapter"]
     SC["ProviderSuggestionKafkaAdapter · reply listener"]
     SS["ProviderSuggestionEligibilityService · application"]
-    ML["MembershipEventKafkaAdapter"]
-    MP["EngagementMembershipProjectionService · application"]
+    PE["KafkaPremiumEntitlements · question and answer"]
     REPO["EngagementRepository"]
     CA["EventPageCacheAdapter"]
   end
@@ -461,7 +460,7 @@ flowchart TB
   EC -->|"List or maintain events"| ES
   FC -->|"Add/remove favourite"| FS
   ES & FS -->|"Validate role or Premium policy"| EP
-  EP -->|"Read local entitlement snapshot"| REPO
+  EP -->|"Ask for the current Premium period"| PE
   ES -->|"Persist event and update page cache"| REPO & CA
   FS -->|"Persist favourite; schedule or supersede permitted job"| REPO & JS
   ES -->|"Reschedule on relevant event edits"| JS
@@ -475,11 +474,9 @@ flowchart TB
   SS -->|"Record permitted delivery intent in outbox"| REPO
   OUT -->|"Proposed notification intent · Kafka"| K
   K -->|"Proposed intent consumption · Kafka"| NO
-  CO -->|"Publish membership changes · Kafka"| K
-  K -->|"Receive membership changes · Kafka"| ML
-  ML -->|"Apply versioned event to local projection"| MP
-  MP -->|"Persist entitlement projection"| REPO
-  REPO -->|"Persist events, favourites, jobs, projections and producer outbox · JDBC"| DB
+  PE <-->|"Premium question and answer · Kafka"| K
+  K <-->|"Premium question and answer · Kafka"| CO
+  REPO -->|"Persist events, favourites, jobs and producer outbox · JDBC"| DB
   CA -->|"Cache event pages · Redis"| CACHE
 ```
 
@@ -489,7 +486,7 @@ flowchart TB
 | RegionalEventManagementService, EventFavouriteService | Apply role and Premium policy, persist events and favourites, and coordinate changes to jobs/cache. |
 | FavouriteSuggestionScheduler, FavouriteSuggestionSchedulingService | Trigger and coordinate due jobs, persist requests before publication, retain stable retry keys. |
 | ProviderSuggestionKafkaAdapter, ProviderSuggestionEligibilityService | Correlate replies, recheck current eligibility and emit a proposed delivery intent only when still allowed. |
-| MembershipEventKafkaAdapter, EngagementMembershipProjectionService | Handle Commerce's membership events and maintain a local projection without owning entitlement. |
+| KafkaPremiumEntitlements | Ask Commerce for the customer's current Premium period and refuse access when no certain answer arrives. Keep no copy. |
 | SuggestionOutboxKafkaAdapter, EngagementRepository, EventPageCacheAdapter | Publish durable requests/intents and keep data and caches within Regional Engagement's boundary. |
 
 ## Backend supporting: Identity and Profile
@@ -506,7 +503,6 @@ flowchart TB
   DIR[("Directory and account shards")]
   SESSION[("Identity session Redis")]
   ROUTE[("Identity route cache")]
-  OBJ[("Private avatar object store")]
   subgraph I["Identity and Profile service"]
     AC["AccountController · REST"]
     AU["AuthenticationController · REST and OIDC callback"]
@@ -522,7 +518,7 @@ flowchart TB
     ADB["AccountShardRepository"]
     SRED["SessionRedisAdapter"]
     RRED["AccountRouteCacheAdapter"]
-    STORE["AvatarStorageAdapter"]
+    STORE["JdbcAvatars"]
   end
   GW -->|"Registration and activation · REST"| AC
   GW -->|"Login, session and forwarded OIDC callback · REST"| AU
@@ -547,7 +543,7 @@ flowchart TB
   ADB -->|"Read directory/shards · JDBC"| DIR
   SRED -->|"Persist session state · Redis"| SESSION
   RRED -->|"Cache shard routes · Redis"| ROUTE
-  STORE -->|"Private avatar traffic · S3 API"| OBJ
+  STORE -->|"Read and write converted avatars · JDBC"| DIR
 ```
 
 ## Backend supporting: Discovery

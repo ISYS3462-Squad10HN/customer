@@ -36,16 +36,20 @@ For a local integration check, run `npm run dev -- --config examples/portal/vite
 
 The [page inventory and wireframes](https://github.com/ISYS3462-Squad10HN/customer/pull/175) describe the screen owners and handoffs. `routes.ts` contains the browser path, selected navigation group and access rule for each page.
 
-| Browser access | Destinations |
-| --- | --- |
-| Public | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
-| Signed in | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews |
-| Active Premium | Favourites; event detail also permits an authorized admin |
-| Admin | Admin event list and create/edit routes |
+| Browser access | Destinations                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public         | Home, Search, provider rooms and room details, Privacy Policy (`/privacy`), Terms of Service (`/terms`), sign-in, registration, activation, recovery and SSO completion |
+| Signed in      | Checkout, Trips and owned order/review entry, Events list, Inbox, Account, Profile, Premium and My reviews                                                              |
+| Active Premium | Favourites; event detail also permits an authorized admin                                                                                                               |
+| Admin          | Admin event list and create/edit routes                                                                                                                                 |
 
 The signed-in shell reads `GET /api/memberships/me` through the same-origin authenticated transport. Pending or failed checks keep Premium routes locked and preserve the requested URL for retry. A changed session discards outstanding membership reads. The account screen displays the verified period and supports a manual refresh.
 
+The ordinary portal registers local stay checkout and the owned order's bank check. Only the demo can select simulated payment or partner pages. See [customer recovery](../../../../docs/api/M2-Feature-Audit.md#customer-checkout-recovery) for the signed read and rollout order. A missing card configuration keeps Pay unavailable. A failed attempt stays linked to its order until the customer chooses to review fresh terms.
+
 Premium checkout is disabled by default. For a sandbox build, set `VITE_PREMIUM_SANDBOX_ORIGIN` to the reviewed HTTPS checkout origin with no trailing slash. Web Locks coordinate attempts across tabs. The browser keeps the attempt key per customer and reuses it after an unknown outcome. Returning from checkout never grants Premium. Verify purchase, decline, retry and expiry with Commerce (#90) before closing #94 or #173.
+
+Profile (`/account/profile`, #102) reads and saves the signed-in customer's details through `GET` and `PATCH /api/customers/me`. Only changed fields are sent. Commerce owns the membership shown there, so a slow or failed membership check never blocks the form. While Identity has the profile switched off, the page says that it is unavailable. It needs no build setting.
 
 Continue with Google is hidden by default (#20). Set `VITE_SSO_GOOGLE=true` only for a build whose Identity service has SSO enabled and a Google client configured. Google returns the browser to `/sign-in/complete`, which must be the redirect URI registered with Google and set in Identity. There, only `error=access_denied` counts as a cancelled sign-in; any other error is shown as a failure to retry. Neither calls Identity. Each visit to that page redeems a code once and remembers no answer. Leaving the page, or a sign-in or sign-out elsewhere, discards an answer that is still on its way. A build without Google opens the sign-in form at that address and sends nothing.
 
@@ -53,7 +57,9 @@ The event editor supports Seoul and Tokyo. Event detail lacks a saved flag, so P
 
 The Events list and Inbox are available to signed-in customers. Their feature code renders locked entries and filters restricted content according to the server response. The API owns access, entitlement, booking/review eligibility and data boundaries.
 
-Register each feature page with `App` through `pages` keyed by route ID. Nam supplies `home` and `search` in #91. Pages receive the original in-app `href`, including its query, plus `navigate(href)`. They render inside the shared main landmark. Phong’s #14 session provider can pass its verified state as `session` and an optional `retrySession` callback. A successful sign-in resumes a recognized, permitted route from `returnTo` or opens Account. A signed-out visitor to a protected page gets the sign-in form in its place. `openHref` in `routes.ts` decides that before the first render, and the address becomes `/sign-in?returnTo=…`. A returning customer keeps the address while the session is still being checked.
+Register each feature page with `App` through `pages` keyed by route ID. Nam supplies `home` and `search` in #91. Pages receive the original in-app `href`, including its query, plus `navigate(href)`. They render inside the shared main landmark. Phong’s #14 session provider can pass its verified state as `session` and an optional `retrySession` callback. A successful sign-in resumes a recognized, permitted route from `returnTo` or opens Account. A Premium page also opens for a customer without Premium, because it explains what it needs. An admin page does not. A signed-out visitor to a protected page gets the sign-in form in its place. `openHref` in `routes.ts` decides that before the first render, and the address becomes `/sign-in?returnTo=…`. A returning customer keeps the address while the session is still being checked.
+
+The link in an activation or reset email opens a new tab, so `returnDestination.ts` keeps the destination for it (#18, #19). It saves only the path and known selections of a protected page, in `localStorage`, for one hour. An address with any other parameter, such as a payment reference, is not saved, and the part after `#` never is. The value is checked again when it is read and removed at the next sign-in. Without it, for example on another device, the result page offers plain sign-in and says where to continue. When a protected page gets a new selection, add its name there.
 
 `PortalRoot` restores the session after a page load (#82) through `features/sign-in/sessionKeeper.ts`. It asks Identity only if this browser has signed in before; a `localStorage` marker records that, and holds no token or identity. An expired or refused access token is refreshed once and the request repeated, so pages keep their state. One tab refreshes at a time (Web Locks), and a sign-out closes the session in the other tabs. Sign-out is on the Account page and reports success only after Identity confirms it.
 

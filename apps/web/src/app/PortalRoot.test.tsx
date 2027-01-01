@@ -9,6 +9,7 @@ import {
 } from '../features/sign-in/session';
 import { ssoReturnKey } from '../features/sso/GoogleSignIn';
 import { browserHref, navigate } from './navigation';
+import { availablePages } from './CustomerPortal';
 import { PortalRoot } from './PortalRoot';
 
 // Fixture transport only: no Identity service, gateway or live session is involved.
@@ -42,6 +43,7 @@ afterEach(() => {
   send.mockReset();
   vi.unstubAllEnvs();
   localStorage.removeItem('roomscanner:premium:a');
+  localStorage.removeItem('roomscanner:return');
   vi.unstubAllGlobals();
 });
 
@@ -52,7 +54,12 @@ function returningTo(href: string) {
   history.replaceState(null, '', href);
 }
 
-test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
+test.each([
+  '/trips',
+  '/account',
+  '/trips?source=inbox#latest',
+  '/trips/019af234-5100-7000-8d00-000000000002',
+])(
   'registration round trip retains the protected destination %s',
   async (target) => {
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -72,12 +79,185 @@ test.each(['/trips', '/account', '/trips?source=inbox#latest'])(
     await act(async () => switchForm().click());
     expect(browserHref()).toBe('/sign-in' + query);
     expect(host.querySelector('.auth__lead strong')?.textContent).toBe(
-      target === '/account' ? 'Account' : 'My trips',
+      target === '/account'
+        ? 'Account'
+        : target.startsWith('/trips/')
+          ? 'Order details'
+          : 'My trips',
     );
     await signIn();
     expect(browserHref()).toBe(target);
   },
 );
+
+/** Opens an address in a build with password reset, without the card's movement. */
+async function openPage(href: string) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('reduced-motion'),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubEnv('VITE_PASSWORD_RESET', 'true');
+  history.replaceState(null, '', href);
+  await act(async () =>
+    root.render(<PortalRoot pages={availablePages(true)} />),
+  );
+}
+/** The link in an email opens a tab that shares only localStorage with the first one. */
+async function openInNewTab(href: string) {
+  await act(async () => root.unmount());
+  sessionStorage.clear();
+  root = createRoot(host);
+  await openPage(href);
+}
+async function fillAndSubmit(values: Record<string, string>) {
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  await act(async () => {
+    for (const [name, value] of Object.entries(values)) {
+      const field = form.elements.namedItem(name) as HTMLInputElement;
+      const type =
+        field instanceof HTMLSelectElement
+          ? HTMLSelectElement
+          : HTMLInputElement;
+      Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(
+        field,
+        value,
+      );
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await act(async () => form.requestSubmit());
+}
+async function follow(text: string) {
+  const link = [...host.querySelectorAll<HTMLAnchorElement>('main a')].find(
+    (a) => a.textContent?.trim() === text,
+  );
+  expect(link, host.textContent ?? '').toBeTruthy();
+  await act(async () => link!.click());
+}
+/** Answers the account pages; everything after sign-in keeps the shared fixture. */
+function mailedAccount() {
+  const others = send.getMockImplementation()!;
+  send.mockImplementation(async (input, init) => {
+    switch (String(input)) {
+      case '/api/auth/registrations':
+        return Response.json(
+          { status: 'PENDING_ACTIVATION', activationEmailSent: true },
+          { status: 201 },
+        );
+      case '/api/auth/activations':
+        return Response.json({ status: 'ACTIVE' });
+      case '/api/auth/password-resets':
+        return new Response(null, { status: 202 });
+      case '/api/auth/password-resets/confirm':
+        return Response.json({});
+      default:
+        return others(input, init);
+    }
+  });
+}
+const orderPage = '/trips/ab004e2e-8a21-7bd0-8c15-1e33cb4d1002';
+const checkoutPage =
+  '/checkout?' +
+  new URLSearchParams({
+    cityCode: 'JP-TYO',
+    checkInDate: '2099-01-12',
+    checkOutDate: '2099-01-14',
+    roomQuantity: '1',
+    adults: '2',
+    children: '0',
+    providerId: 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1003',
+    roomId: 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1004',
+  });
+async function registerFrom(target: string) {
+  mailedAccount();
+  await openPage(target);
+  await follow('Create an account');
+  await fillAndSubmit({
+    email: 'synthetic_user@example.com',
+    'phone.number': '912345678',
+    birthday: '1999-04-02',
+    password: 'Synthetic1!',
+    repeatPassword: 'Synthetic1!',
+    'phone.dialCode': '+84',
+    countryOfResidence: 'VN',
+  });
+  expect(host.querySelector('main h1')?.textContent).toBe('Check your email');
+}
+
+test.each([
+  [orderPage, 'Order details'],
+  [checkoutPage, 'Checkout'],
+  ['/inbox', 'Inbox'],
+])(
+  'CP-REG-S03: activation in a new tab leads back to %s',
+  async (target, title) => {
+    await registerFrom(target);
+    await openInNewTab('/activate#token=A.synthetic');
+    await press('Activate account');
+    expect(host.querySelector('main')?.textContent).toContain(
+      `sign in to open ${title}.`,
+    );
+    await follow('sign in');
+    expect(host.querySelector('.auth__lead strong')?.textContent).toBe(title);
+    await signIn();
+    expect(browserHref()).toBe(target);
+    expect(localStorage.getItem('roomscanner:return')).toBeNull();
+  },
+);
+
+test('CP-REG-S03: the page that asked for the email leads back as well', async () => {
+  await registerFrom(orderPage);
+  await follow('sign in');
+  await signIn();
+  expect(browserHref()).toBe(orderPage);
+});
+
+test('CP-REG-S03: another device explains where to continue and promises nothing', async () => {
+  await registerFrom(checkoutPage);
+  localStorage.removeItem('roomscanner:return');
+  await openInNewTab('/activate#token=A.synthetic');
+  await press('Activate account');
+  expect(host.textContent).toContain('Started on another device');
+  expect(host.textContent).not.toContain('to open Checkout');
+  await follow('sign in');
+  await signIn();
+  expect(browserHref()).toBe('/account');
+});
+
+test.each([orderPage, checkoutPage])(
+  'CP-LOGIN: a password reset in a new tab leads back to %s',
+  async (target) => {
+    mailedAccount();
+    await openPage(target);
+    await follow('Forgot your password?');
+    expect(browserHref()).toBe(
+      '/forgot-password?' + new URLSearchParams({ returnTo: target }),
+    );
+    await fillAndSubmit({ email: 'synthetic_user@example.com' });
+    await openInNewTab('/reset-password#token=A.synthetic');
+    await fillAndSubmit({
+      password: 'Synthetic2!',
+      repeatPassword: 'Synthetic2!',
+    });
+    expect(host.querySelector('main h1')?.textContent).toBe('Password changed');
+    await follow('sign in');
+    await signIn();
+    expect(browserHref()).toBe(target);
+  },
+);
+
+test('CP-LOGIN: a used reset link keeps the destination for the next one', async () => {
+  mailedAccount();
+  await openPage(orderPage);
+  await follow('Forgot your password?');
+  await fillAndSubmit({ email: 'synthetic_user@example.com' });
+  await openInNewTab('/reset-password');
+  await follow('Get a new link');
+  expect(browserHref()).toBe(
+    '/forgot-password?' + new URLSearchParams({ returnTo: orderPage }),
+  );
+});
 
 for (const [from, to] of [
   ['/sign-in', '/register'],
@@ -1093,3 +1273,369 @@ test.each([false, true])(
     );
   },
 );
+
+test('Event details remain available while the independent saved status loads and retries', async () => {
+  let finish!: (response: Response) => void;
+  send
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(Response.json(festival))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  await openEvents('/events/' + eventId);
+  expect(host.textContent).toContain('Festival');
+  expect(host.textContent).toContain('Checking saved status');
+  await act(async () => finish(new Response(null, { status: 503 })));
+  expect(host.textContent).toContain('Spring');
+  expect(host.textContent).toContain('Saved status unavailable');
+  expect(host.querySelector('main button:disabled')?.textContent).toBe(
+    'Favourite',
+  );
+  await press('Retry saved status');
+  expect(host.textContent).toContain('Save to favourites');
+  expect(
+    send.mock.calls.filter(([url]) => url === '/api/events/' + eventId),
+  ).toHaveLength(1);
+  expect(
+    send.mock.calls.filter(([url]) => url === '/api/events/favorites'),
+  ).toHaveLength(2);
+});
+
+test.each([401, 403])(
+  'saved status %i hides privileged event details',
+  async (status) => {
+    send
+      .mockResolvedValueOnce(Response.json(member))
+      .mockResolvedValueOnce(Response.json(festival))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    if (status === 401)
+      send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await openEvents('/events/' + eventId);
+    expect(host.textContent).not.toContain('Festival');
+    expect(host.textContent).not.toContain('Retry saved status');
+    expect(host.textContent).toContain(
+      status === 403 ? 'View membership' : 'Sign in',
+    );
+  },
+);
+
+test('missing event never asks for saved status', async () => {
+  send
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await openEvents('/events/' + eventId);
+  expect(host.textContent).toContain('no longer available');
+  expect(send.mock.calls.some(([url]) => url === '/api/events/favorites')).toBe(
+    false,
+  );
+});
+
+test.each([403, 404, 503])(
+  'admin read %i offers the right recovery and stays in management',
+  async (status) => {
+    const path =
+      status === 404 ? '/admin/events/' + eventId + '/edit' : '/admin/events';
+    send.mockResolvedValueOnce(new Response(null, { status }));
+    await openEvents(path, true);
+    const main = host.querySelector('main')!;
+
+    if (status === 403)
+      expect(main.textContent).toContain('administrator account');
+    if (status === 404)
+      expect(main.querySelector('a')?.getAttribute('href')).toBe(
+        '/admin/events',
+      );
+    if (status === 503) {
+      await press('Retry');
+      expect(host.querySelector('main h1')?.textContent).toBe(
+        'Manage regional events',
+      );
+      expect(main.textContent).toContain('Festival');
+    }
+  },
+);
+
+test('admin navigation puts focus on the contextual heading without losing it on load', async () => {
+  await openEvents('/account', true);
+  const activeHeading = (title: string) => {
+    const headings = [...host.querySelectorAll('main h1')];
+    expect(headings.map((heading) => heading.textContent)).toEqual([title]);
+    expect(document.activeElement).toBe(headings[0]);
+    return headings[0];
+  };
+
+  await follow('Manage regional events');
+  activeHeading('Manage regional events');
+  await follow('Create event');
+  activeHeading('Create regional event');
+  await follow('Manage regional events');
+  activeHeading('Manage regional events');
+
+  const detail = pendingResponse();
+  send.mockReturnValueOnce(detail.promise);
+  await follow('Edit');
+  const heading = activeHeading('Edit regional event');
+  expect(host.querySelector('main form')).toBeNull();
+  await act(async () => detail.resolve(Response.json(festival)));
+  expect(activeHeading('Edit regional event')).toBe(heading);
+  expect(host.querySelector('main form')).not.toBeNull();
+});
+
+test.each([
+  ['/admin/events', 'Manage regional events'],
+  ['/admin/events/' + eventId + '/edit', 'Edit regional event'],
+])(
+  'keyboard retry keeps focus through another 503 and recovery on %s',
+  async (path, title) => {
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await openEvents(path, true);
+    const main = host.querySelector('main')!;
+    let finish!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    async function activateRetry() {
+      const button = main.querySelector('button')!;
+      expect(button.textContent).toBe('Retry');
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      // jsdom does not synthesize the native click from Enter.
+      await act(async () => button.click());
+    }
+
+    await activateRetry();
+    expect(main.textContent).toContain('Loading events');
+    const target = document.activeElement!;
+    expect(main.contains(target)).toBe(true);
+    expect(target.getAttribute('aria-labelledby')).toBe(
+      main.querySelector('h1')?.id,
+    );
+    await act(async () => finish(new Response(null, { status: 503 })));
+    expect(main.textContent).toContain('Could not load');
+    expect(document.activeElement).toBe(target);
+    await activateRetry();
+    expect(main.querySelector('h1')?.textContent).toBe(title);
+    expect(main.querySelector('form, ul')).not.toBeNull();
+    expect(document.activeElement).toBe(target);
+  },
+);
+
+async function draftEvent() {
+  await openEvents('/admin/events/new', true);
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  for (const key of [
+    'name',
+    'description',
+    'cityCode',
+    'startDate',
+    'endDate',
+  ] as const)
+    (form.elements.namedItem(key) as HTMLInputElement).value = festival[key];
+  act(() =>
+    form
+      .querySelector('select')!
+      .dispatchEvent(new Event('change', { bubbles: true })),
+  );
+  return form;
+}
+test.each(['lost', 'bad-body', '503'])(
+  'uncertain create (%s) retains draft and cannot send another POST',
+  async (outcome) => {
+    const form = await draftEvent();
+    if (outcome === 'lost')
+      send.mockRejectedValueOnce(new TypeError('connection lost'));
+    else
+      send.mockResolvedValueOnce(
+        outcome === '503'
+          ? new Response(null, { status: 503 })
+          : Response.json({}, { status: 201 }),
+      );
+    await act(async () => form.requestSubmit());
+    expect(form.querySelector<HTMLInputElement>('[name=name]')?.value).toBe(
+      'Festival',
+    );
+    expect(
+      form.querySelector<HTMLButtonElement>('[type=submit]')?.disabled,
+    ).toBe(true);
+    await act(async () => form.requestSubmit());
+    const link = form.querySelector<HTMLAnchorElement>(
+      'a[href="/admin/events"]',
+    )!;
+    expect(link.textContent).toBe('Check event list');
+    await act(async () => link.click());
+    expect(location.pathname).toBe('/admin/events');
+    expect(
+      send.mock.calls.filter(([, init]) => init?.method === 'POST'),
+    ).toHaveLength(1);
+  },
+);
+test('a definitive validation rejection allows a corrected creation', async () => {
+  const form = await draftEvent();
+  send.mockResolvedValueOnce(new Response(null, { status: 422 }));
+  await act(async () => form.requestSubmit());
+  expect(form.querySelector<HTMLButtonElement>('[type=submit]')?.disabled).toBe(
+    false,
+  );
+  (form.elements.namedItem('name') as HTMLInputElement).value = 'Updated';
+  await act(async () => form.requestSubmit());
+  expect(location.pathname).toBe('/admin/events');
+});
+
+const expired = {
+  ...member,
+  status: 'EXPIRED',
+  validUntil: '2020-02-01T00:00:00Z',
+};
+test.each([
+  ['a Standard member', () => Response.json(standard), 'Standard'],
+  ['an active Premium member', () => Response.json(member), 'Premium'],
+  ['an expired Premium member', () => Response.json(expired), 'Standard'],
+  [
+    'a failed membership check',
+    () => new Response(null, { status: 503 }),
+    'Not available right now',
+  ],
+  [
+    'a membership check without an answer',
+    () => new Promise<Response>(() => {}),
+    'Checking…',
+  ],
+])(
+  'CP-PROFILE-S01, U01: %s can read and edit the profile',
+  async (_name, membership, label) => {
+    let stored = {
+      customerId: 'a',
+      email: 'synthetic@example.test',
+      phone: { dialCode: '+1', number: '4165550123' },
+      countryOfResidence: 'CA',
+      birthday: '1999-04-02',
+      passportNumber: null,
+      authMethod: 'LOCAL',
+    };
+    send.mockImplementation(async (input, init) => {
+      if (String(input) === '/api/memberships/me') return membership();
+      if (init?.method === 'PATCH')
+        stored = { ...stored, ...JSON.parse(init.body as string) };
+      return Response.json(stored);
+    });
+    history.replaceState(null, '', '/account/profile');
+    portalSession.signIn(customer('a'));
+    await act(async () => root.render(<PortalRoot />));
+    const passport = () =>
+      host
+        .querySelector('form')!
+        .elements.namedItem('passportNumber') as HTMLInputElement;
+    expect(host.querySelector('.profile__account')?.textContent).toContain(
+      'Membership' + label,
+    );
+    passport().value = 'B1234567';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.textContent).toContain('Your changes are saved.');
+    expect(stored.passportNumber).toBe('B1234567');
+    expect(passport().value).toBe('B1234567');
+  },
+);
+
+/** Identity with two customers: the bearer token decides whose profile it reads or changes. */
+function twoCustomers() {
+  const person = (customerId: string, number: string) => ({
+    customerId,
+    email: customerId + '@example.test',
+    phone: { dialCode: '+1', number },
+    countryOfResidence: 'CA',
+    birthday: '1999-04-02',
+    passportNumber: null as string | null,
+    authMethod: 'LOCAL',
+  });
+  const stored: Record<string, ReturnType<typeof person>> = {
+    a: person('a', '4165550123'),
+    b: person('b', '4165550199'),
+  };
+  const expiredTokens = new Set<string>();
+  const patches: string[] = [];
+  let hold: Promise<void> | undefined;
+  send.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/memberships/me') return Response.json(standard);
+    // The tabs share one refresh cookie, and another tab has signed in as b.
+    if (path === '/api/auth/tokens/refresh')
+      return Response.json({
+        accessToken: 'synthetic-b',
+        tokenType: 'Bearer',
+        expiresInSeconds: 900,
+        customer: { customerId: 'b', role: 'CUSTOMER', email: null },
+      });
+    const token = new Headers(init?.headers)
+      .get('Authorization')!
+      .replace('Bearer synthetic-', '');
+    if (init?.method === 'PATCH') patches.push(token);
+    if (expiredTokens.has(token)) return new Response(null, { status: 401 });
+    if (init?.method === 'PATCH') {
+      stored[token] = {
+        ...stored[token]!,
+        ...JSON.parse(init.body as string),
+      };
+      await hold;
+    }
+    return Response.json(stored[token]);
+  });
+  return {
+    stored,
+    patches,
+    expire: (id: string) => expiredTokens.add(id),
+    holdSaves() {
+      let release!: () => void;
+      hold = new Promise((resolve) => (release = resolve));
+      return release;
+    },
+  };
+}
+async function editPassportAsA() {
+  history.replaceState(null, '', '/account/profile');
+  portalSession.signIn(customer('a'));
+  await act(async () => root.render(<PortalRoot />));
+  expect(host.textContent).toContain('a@example.test');
+  profileField('passportNumber').value = 'A-ONLY-1';
+}
+const profileField = (name: string) =>
+  host
+    .querySelector('.profile form')!
+    .querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+function expectUntouchedB() {
+  expect(host.textContent).toContain('b@example.test');
+  expect(host.textContent).not.toContain('a@example.test');
+  expect(host.textContent).not.toContain('Your changes are saved');
+  expect(profileField('phone.number').value).toBe('4165550199');
+  expect(profileField('passportNumber').value).toBe('');
+}
+
+test('CP-PROFILE-U01: an edit is never repeated for the customer who signed in from another tab', async () => {
+  const identity = twoCustomers();
+  await editPassportAsA();
+  identity.expire('a');
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  expect(identity.patches).toEqual(['a']);
+  expect(identity.stored.a!.passportNumber).toBeNull();
+  expect(identity.stored.b!.passportNumber).toBeNull();
+  expectUntouchedB();
+});
+
+test('CP-PROFILE-S01: a late answer to the former customer changes nothing on the next profile', async () => {
+  const identity = twoCustomers();
+  await editPassportAsA();
+  const release = identity.holdSaves();
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  await act(async () => portalSession.signIn(customer('b')));
+  expectUntouchedB();
+  await act(async () => release());
+  expect(identity.patches).toEqual(['a']);
+  expect(identity.stored.a!.passportNumber).toBe('A-ONLY-1');
+  expect(identity.stored.b!.passportNumber).toBeNull();
+  expectUntouchedB();
+});

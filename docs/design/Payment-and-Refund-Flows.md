@@ -30,7 +30,7 @@ flowchart TD
     P --> Q{"PP reservation decision"}
     Q -->|Still pending| P
     Q -->|Rejected or cancelled| O
-    Q -->|Receptionist approves| R["PP saves approval and queues release command"]
+    Q -->|Receptionist approves| R["PP saves approval and queues release command. CP confirms to the customer once"]
     R --> S{"CP claims release action"}
     S -->|Duplicate| T["Return stored result or continue reconciliation"]
     S -->|Cancellation already recorded in CP| O
@@ -40,7 +40,7 @@ flowchart TD
     W --> V
     V -->|Succeeded or definitively failed| X["CP reports settlement to PP"]
     X --> Y{"PP applies result to current reservation"}
-    Y -->|Approved and released| Z["PP publishes completion and CP confirms once"]
+    Y -->|Approved and released| Z["PP publishes completion"]
     Y -->|Approved and release failed| AA["Show release failure and assess safe retry"]
     AA -->|Retry authorized and prior transfer verified absent| S
     AA -->|Cancellation authorized| O
@@ -51,6 +51,53 @@ flowchart TD
 - This is the local PP flow. A valid quote fixes the checkout price for its agreed validity period. Use the verified processor capture instant, not callback arrival. A capture exactly at or after expiry, or one without trusted timing evidence, does not queue a reservation. Reconcile the original attempt without a second charge or automatic refund. PMS partner orders are owner-collected under [PMS #14](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/14); the local expiry rule does not define the owner's payment window. PP allocates inventory when it accepts the booking. Pending reservations have no automatic expiry.
 - The customer is charged once on the Stripe Connect platform operated by CP. Provider release transfers funds to the hotel's connected account. A reversal returns funds from that connected account to the original platform balance. PP and CP exchange decisions and results through Kafka. CP holds the money, collects it while the quote is valid, and pays the hotel's bank as a separate step after check-out. [Stripe Connect charges and refunds](https://docs.stripe.com/connect/charges#refunds)
 - After a timeout or lost reply, an unresolved order stays pending. Automatic retries are bounded. Exhaustion sends the case to reconciliation with an alert.
+
+## Hotel payout accounts
+
+A transfer needs a Stripe account that is connected to CP's platform. CP creates one per provider when the provider opens payout setup in PP.
+
+```mermaid
+sequenceDiagram
+    participant H as Provider
+    participant PP
+    participant CP as CP Commerce
+    participant S as Stripe
+    H->>PP: Set up payouts
+    PP->>CP: CREATE_SETUP_LINK (Kafka)
+    CP->>S: Create the account once, then a setup link
+    CP-->>PP: State and single-use link
+    PP-->>H: Redirect
+    H->>S: Bank and identity details
+    S-->>PP: Return page
+    PP->>CP: GET_STATUS (Kafka)
+    CP->>S: Read the account
+    CP-->>PP: READY, IN_REVIEW, ACTION_REQUIRED or RESTRICTED
+```
+
+- CP owns the account, its fees and any loss on it. PP stores no Stripe ID and holds no Stripe key.
+- Before each transfer, CP checks that Stripe reports active transfers, active bank payouts and a manual schedule. An automatic schedule could empty the balance before check-out.
+- A provider has one main country: where the business that receives the money is legally based. It is not the country of a hotel. PP sends it, and CP checks only this country. One Japanese account can therefore receive the money for a provider's hotels in Japan and South Korea.
+- CP checks country eligibility only when creating an account. If a restored database lacks the mapping, CP first looks for the provider in Stripe's open and closed accounts. A closed or restricted match stays linked for operator review. If there is no match and CP cannot pay the main country, it creates no account. Customers can still book, but the hotel's share is not released.
+- The account's country cannot be changed later. CP ignores a different country in a later request. If the business really moves, people review it. Commerce cannot pause one provider's payouts yet, which is tracked in [#474](https://github.com/ISYS3462-Squad10HN/customer/issues/474).
+
+**Which countries can be paid.** Stripe allows separate charges and transfers only between certain countries, and the country of CP's own Stripe account decides which. CP reads this list from Stripe, so no code changes if CP moves to another account. We checked [Stripe's country specifications](https://docs.stripe.com/api/country_specs) in the sandbox on 29 December 2026:
+
+| Provider's main country | Result |
+| --- | --- |
+| Australia | Works with our current sandbox, which is Australian |
+| Japan | Only from a Japanese platform account |
+| South Korea | No platform country can transfer to it |
+
+The search catalogue covers Japan and South Korea, so this limit matters. The alternatives are:
+
+| Option | Japan | South Korea |
+| --- | --- | --- |
+| Open a Japanese Stripe sandbox for CP | Expected to work with this design. Not tested yet | No |
+| Charge with the hotel as merchant of record (`on_behalf_of`) | Documented by Stripe for some cross-border cases. Not tested | No |
+| [Global Payouts](https://docs.stripe.com/global-payouts) | Not checked | Private preview, for US and UK businesses only |
+| Use a labelled test account in a supported country as a stand-in | Demonstrates the steps, not a real payout to that country | Same |
+
+The choice is open. Until it is made, CP answers `ERR_PAYOUT_COUNTRY_UNSUPPORTED` for both countries and creates nothing.
 
 ## Cancellation and refund
 

@@ -63,6 +63,8 @@ jobs:
           python3 -B scripts/release/test_testing_poll.py
           python3 -B scripts/release/test_testing_signed_handoff.py -v
           python3 -B scripts/deploy/testing/test_apply.py
+          python3 -B verification/test_testing_rehearsal_observations.py -v
+          python3 -B verification/test_testing_rehearsal_model.py -v
       - name: Test change routing and required check
         run: node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs verification/discovery-latency.test.mjs verification/pms-ratings-replay.test.mjs
       - name: Verify VM release gates
@@ -72,6 +74,7 @@ jobs:
           python3 -B scripts/deploy/production/test_apply.py
           python3 -B scripts/deploy/production/test_docker.py
           python3 -B scripts/release/test_native_prerequisite.py -v
+          python3 -B scripts/release/test_release_smoke.py
           bash scripts/release/deploy.test.sh
           bash scripts/release/deploy-infra-policy.test.sh
           python3 -B scripts/release/test-verify-bootstrap-set.py -v
@@ -236,13 +239,20 @@ jobs:
           REVIEW_TEST_JDBC_URL: ${{ matrix.name == 'review-service' && format('jdbc:postgresql://127.0.0.1:{0}/review_test', job.services.review-postgres.ports['5432']) || '' }}
           REVIEW_TEST_JDBC_USER: ${{ matrix.name == 'review-service' && 'review_test' || '' }}
           REVIEW_TEST_JDBC_PASSWORD: ${{ matrix.name == 'review-service' && format('review-fixture-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am verify
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am install
       - name: Require 90% coverage on changed executable lines
         if: matrix.verify
         run: node scripts/ci/coverage.mjs jacoco "$MODULE_PATH/target/site/jacoco/jacoco.xml" "$MODULE_PATH/src/main/java"
+      - name: Verify changed shared registry auth code and runtime
+        if: matrix.registryAuth
+        timeout-minutes: 4
+        run: |
+          module=services/registry-client-security
+          node scripts/ci/coverage.mjs jacoco "$module/target/site/jacoco/jacoco.xml" "$module/src/main/java"
+          python3 scripts/ci/verify-registry-auth.py "$MODULE_PATH/target/api-gateway.jar"
       - name: Package for a runtime-only change
         if: '!matrix.verify'
-        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true package
+        run: mvn --batch-mode --no-transfer-progress -pl "$MODULE_PATH" -am -Dmaven.test.skip=true install
       - name: Write resolved dependency SBOM
         run: mvn --batch-mode --no-transfer-progress -f "$MODULE_PATH/pom.xml" org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
       - name: Build and export this module image
@@ -264,6 +274,18 @@ jobs:
           sha256sum "ci-images/$MODULE.tar.gz" > "ci-images/$MODULE.sha256"
       - name: Block credentials before publishing the module image artifact
         run: bash scripts/ci/check-image-secrets.sh "ci-images/$MODULE.tar.gz"
+      - name: Keep fixtures out of every other module image
+        if: ${{ !(inputs.testing_discovery_fixture && matrix.name == 'discovery-service') }}
+        run: bash scripts/ci/check-fixture-boundary.sh "roomscanner/$MODULE:ci-$GITHUB_SHA"
+      - name: Verify Testing Discovery image alongside the normal image
+        if: github.event_name == 'pull_request' && matrix.name == 'discovery-service'
+        run: |
+          docker build --file infra/docker/discovery.fixture.Dockerfile --target testing \
+            --tag roomscanner/discovery-testing:pr-$GITHUB_SHA .
+          image="roomscanner/discovery-testing:pr-$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "io.roomscanner.testing.provider"}}' "$image")" = 1
+          docker run --rm --entrypoint sh "$image" -ec \
+            'test "$DISCOVERY_CATALOGUE_TESTING_MARKETS" = true; test -r /app/fixtures/io/roomscanner/customer/discovery/fixtures/FixturePmsHotel.class'
       - name: Upload this module image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -351,6 +373,19 @@ jobs:
                 and (.[1] | type == "string") and .[1] < $cutoff))
               | sort_by(.[1]) | reverse | .[:9]' > "$RUNNER_TEMP/web-releases.json"
           echo "records=$(cat "$RUNNER_TEMP/web-releases.json")" >> "$GITHUB_OUTPUT"
+      - name: Select optional public web media inputs
+        id: web_media
+        if: needs.plan.outputs.web == 'true'
+        env:
+          MEDIA_EVENT: ${{ github.event_name }}
+          MEDIA_REF: ${{ github.ref }}
+          MEDIA_REF_PROTECTED: ${{ github.ref_protected }}
+          MEDIA_TESTING: ${{ inputs.testing_discovery_fixture }}
+          TESTING_LOCAL_MEDIA_SCOPE: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          TESTING_SHARED_MEDIA_SCOPES: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_PMS_ROOM_MEDIA_ORIGINS || '' }}
+          PRODUCTION_LOCAL_MEDIA_SCOPE: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE || '' }}
+          PRODUCTION_SHARED_MEDIA_SCOPES: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS || '' }}
+        run: node scripts/ci/web-media-inputs.mjs
       - name: Type-check and bundle
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
@@ -359,13 +394,20 @@ jobs:
           WEB_RELEASE_TAG: ${{ github.event.release.tag_name }}
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
+          VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
+          VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
+          VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build
       - name: Build and export the web image
         if: needs.plan.outputs.web == 'true'
+        env:
+          TESTING_FIXTURE: ${{ inputs.testing_discovery_fixture }}
         run: |
           mkdir -p ci-images
           image="roomscanner/web:ci-$GITHUB_SHA"
-          docker build --file infra/docker/web.Dockerfile \
+          labels=()
+          if [[ "$TESTING_FIXTURE" == "true" ]]; then labels+=(--label "io.roomscanner.fixture=true"); fi
+          docker build --file infra/docker/web.Dockerfile "${labels[@]}" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker save "$image" | gzip -1 > ci-images/web.tar.gz
@@ -373,6 +415,12 @@ jobs:
       - name: Block credentials before publishing the web image artifact
         if: needs.plan.outputs.web == 'true'
         run: bash scripts/ci/check-image-secrets.sh ci-images/web.tar.gz
+      - name: Keep fixtures out of the production web image
+        if: needs.plan.outputs.web == 'true' && !inputs.testing_discovery_fixture
+        run: bash scripts/ci/check-fixture-boundary.sh "roomscanner/web:ci-$GITHUB_SHA"
+      - name: Verify the Testing web fixture label and catalogue
+        if: needs.plan.outputs.web == 'true' && inputs.testing_discovery_fixture
+        run: bash scripts/ci/check-testing-web-image.sh "roomscanner/web:ci-$GITHUB_SHA" "$GITHUB_SHA"
       - name: Smoke the web image in isolation
         if: needs.plan.outputs.web == 'true'
         run: |
@@ -389,6 +437,21 @@ jobs:
             test "$(id -u)" = 101
             test -z "$(find /usr/share/nginx/html -type f \( -name "*.png" -o -name "*.webp" \) ! -perm -004 -print -quit)"
           '
+      - name: Build and verify the candidate Testing web image alongside the normal image
+        if: github.event_name == 'pull_request' && needs.plan.outputs.web == 'true'
+        env:
+          VITE_TESTING_MARKETS: 'true'
+          WEB_REVISION: ${{ github.sha }}
+        run: |
+          npm --prefix apps/web run build
+          # The normal artifact was already built, scanned and checked. Never export or upload this
+          # separate PR-only fixture image under the normal release name.
+          image="roomscanner/web-testing:pr-$GITHUB_SHA"
+          docker build --file infra/docker/web.Dockerfile \
+            --label "io.roomscanner.fixture=true" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          bash scripts/ci/check-testing-web-image.sh "$image" "$GITHUB_SHA"
       - name: Generate and verify the locked web SBOM
         if: needs.plan.outputs.web == 'true'
         run: |

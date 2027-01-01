@@ -32,7 +32,12 @@ final class IdentityAccessTokens {
   private static final int TAG_BYTES = 16;
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
-  record Claims(UUID customerId, String role, UUID tokenId, UUID sessionId) {}
+  record Claims(
+      UUID customerId, String role, UUID tokenId, UUID sessionId, long expiryEpochSecond) {
+    boolean isExpiredAt(Instant at) {
+      return at.getEpochSecond() >= expiryEpochSecond;
+    }
+  }
 
   private final SecretKey key;
 
@@ -59,17 +64,17 @@ final class IdentityAccessTokens {
       byte[] sealed = Arrays.copyOf(ciphertext, ciphertext.length + TAG_BYTES);
       System.arraycopy(tag, 0, sealed, ciphertext.length, TAG_BYTES);
       Map<?, ?> claims = JSON.readValue(decrypt(iv, sealed), Map.class);
-      if (!ISSUER.equals(claims.get("iss"))
-          || !(claims.get("exp") instanceof Number expiry)
-          || now.getEpochSecond() >= expiry.longValue()) {
+      if (!ISSUER.equals(claims.get("iss")) || !(claims.get("exp") instanceof Number expiry)) {
         return Optional.empty();
       }
-      return Optional.of(
+      var session =
           new Claims(
               uuid(claims.get("sub")),
               String.valueOf(claims.get("role")),
               uuid(claims.get("jti")),
-              uuid(claims.get("sid"))));
+              uuid(claims.get("sid")),
+              expiry.longValue());
+      return session.isExpiredAt(now) ? Optional.empty() : Optional.of(session);
     } catch (IllegalArgumentException | GeneralSecurityException | JacksonException rejected) {
       // Covers bad base64, a failed GCM tag (wrong key or altered token) and missing IDs.
       return Optional.empty();

@@ -1,8 +1,10 @@
 package io.roomscanner.customer.commerce.adapters.out;
 
 import io.roomscanner.customer.commerce.application.BookingOutcomeService;
+import io.roomscanner.customer.commerce.application.BookingOutcomeService.ReviewStart;
 import io.roomscanner.customer.commerce.application.FixtureOwnerService;
 import io.roomscanner.customer.commerce.application.PartnerFixtureRelay;
+import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +34,7 @@ public class CommerceOutboxKafkaAdapter {
   private final BookingOutcomeService outcomes;
   private final PartnerFixtureRelay partner;
   private final boolean providerOnKafka;
+  private final boolean noticesOnKafka;
 
   public CommerceOutboxKafkaAdapter(
       JdbcTemplate jdbc,
@@ -39,13 +42,15 @@ public class CommerceOutboxKafkaAdapter {
       FixtureOwnerService owner,
       BookingOutcomeService outcomes,
       PartnerFixtureRelay partner,
-      @Value("${commerce.provider.kafka.enabled:false}") boolean providerOnKafka) {
+      @Value("${commerce.provider.kafka.enabled:false}") boolean providerOnKafka,
+      @Value("${commerce.notices.enabled:false}") boolean noticesOnKafka) {
     this.jdbc = jdbc;
     this.kafka = kafka;
     this.owner = owner;
     this.outcomes = outcomes;
     this.partner = partner;
     this.providerOnKafka = providerOnKafka;
+    this.noticesOnKafka = noticesOnKafka;
   }
 
   @Scheduled(fixedDelay = 400)
@@ -60,8 +65,10 @@ public class CommerceOutboxKafkaAdapter {
          or greatest(published_at,dispatch_started_at) < now()-interval '30 seconds')
          and not exists (select 1 from commerce_inbox i where source='local' and i.event_id=o.id::text)
          and not (? and kind in ('BOOKING_CREATE','BOOKING_CANCEL','PAYMENT_SETTLEMENT'))
+         and not (? and kind in ('BOOKING_CONFIRMED','BOOKING_CANCELLED','REFUND_COMPLETED','MEMBERSHIP_EXPIRED'))
        order by id limit 32""",
-            providerOnKafka)) {
+            providerOnKafka,
+            noticesOnKafka)) {
       String id = row.get("id").toString();
       // Claim before sending. An acknowledgement can be lost even if the owner got the command.
       if ("BOOKING_CREATE".equals(row.get("kind"))
@@ -111,7 +118,8 @@ public class CommerceOutboxKafkaAdapter {
         jdbc.queryForList(
             """
       select kind,aggregate_id,dedup_key,payload::text as body,payload->>'revision' as revision,payload->>'status' as status,
-             (payload->>'reservation')::uuid as reservation,(payload->>'actionId')::uuid as action_id
+             (payload->>'reservation')::uuid as reservation,(payload->>'actionId')::uuid as action_id,
+             payload->>'reviewEligibleFrom' as review_from
         from commerce_outbox where id=?
         and not exists(select 1 from commerce_inbox where source='local' and event_id=?)""",
             Long.valueOf(event),
@@ -138,7 +146,8 @@ public class CommerceOutboxKafkaAdapter {
               Long.parseLong((String) row.get("revision")),
               (String) row.get("status"),
               (UUID) row.get("reservation"),
-              (UUID) row.get("action_id"));
+              (UUID) row.get("action_id"),
+              reviewStart((String) row.get("review_from")));
       default -> {
         /* Notifications and settlement reports stay in the local evidence log. */
       }
@@ -147,5 +156,9 @@ public class CommerceOutboxKafkaAdapter {
     jdbc.update(
         "insert into commerce_inbox(source,event_id) values ('local',?) on conflict do nothing",
         event);
+  }
+
+  private static ReviewStart reviewStart(String date) {
+    return new ReviewStart(date == null ? null : LocalDate.parse(date));
   }
 }

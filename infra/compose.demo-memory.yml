@@ -5,17 +5,21 @@
 # Use staging-only configs and CI-built image digests; launch with --no-build.
 # Keep the existing Redis commands, persistence, auth and eviction policies.
 # Candidate placement and smoke checklist are recorded in #227 / the review.
+#
+# The Testing VM has 3 GB and these limits add up to more. They are ceilings,
+# not reservations: the Java heaps below bound what the services can really use.
+# A heap set in the VM's private compose.feature.yml wins over this file.
 
 x-demo-jvm-options: &demo-jvm-options
-  JAVA_TOOL_OPTIONS: "-Xms48m -Xmx128m -XX:+UseSerialGC -XX:ActiveProcessorCount=1"
+  JAVA_TOOL_OPTIONS: "-Xms24m -Xmx128m -XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m"
 
 x-demo-jvm: &demo-jvm
-  mem_limit: 288m
+  mem_limit: 384m
   environment: *demo-jvm-options
 
 x-demo-data-jvm: &demo-data-jvm
-  mem_limit: 288m
-  environment:
+  mem_limit: 384m
+  environment: &demo-data-jvm-environment
     <<: *demo-jvm-options
     SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "3"
     SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
@@ -24,7 +28,13 @@ x-demo-cache: &demo-cache
   mem_limit: 48m
 
 services:
-  identity-service: *demo-data-jvm
+  identity-service:
+    <<: *demo-data-jvm
+    # Production's limit. Password hashes and profile pictures need the larger heap.
+    mem_limit: 512m
+    environment:
+      <<: *demo-data-jvm-environment
+      JAVA_TOOL_OPTIONS: "-Xms24m -Xmx256m -XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m"
   discovery-service: *demo-data-jvm
   commerce-service: *demo-data-jvm
   event-service: *demo-data-jvm
@@ -34,7 +44,7 @@ services:
   service-registry: *demo-jvm
 
   postgres:
-    mem_limit: 224m
+    mem_limit: 320m
     command:
       - postgres
       - -c
@@ -46,7 +56,8 @@ services:
       - -c
       - autovacuum_work_mem=12MB
       - -c
-      - max_connections=24
+      # Identity sign-in opens up to 30: three pools of 10.
+      - max_connections=60
 
   redis-identity:
     mem_limit: 64m
@@ -57,7 +68,7 @@ services:
   redis-review: *demo-cache
 
   kafka:
-    mem_limit: 480m
+    mem_limit: 576m
     environment:
       KAFKA_HEAP_OPTS: "-Xms64m -Xmx192m"
   kafka-init:

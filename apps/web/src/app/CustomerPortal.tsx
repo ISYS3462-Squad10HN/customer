@@ -34,6 +34,7 @@ import { ForgotPasswordPage } from '../features/password-reset/ForgotPasswordPag
 import { ResetPasswordPage } from '../features/password-reset/ResetPasswordPage';
 import { passwordResetEnabled } from '../features/password-reset/availability';
 import { ActivatePage } from '../features/registration/ActivatePage';
+import { ProfilePage } from '../features/profile/ProfilePage';
 import { CompleteSignInPage } from '../features/sso/CompleteSignInPage';
 import { AuthRoute } from './AuthRoute';
 import {
@@ -69,6 +70,8 @@ export type Login = Extract<PortalSession, { status: 'signed-in' }> & {
   sessionKey: string;
   request?: ApiRequest;
   customerId?: string;
+  /** False once another session has replaced this one. */
+  isCurrent?: () => boolean;
   bookings: BookingService;
   suggestions?: readonly InboxNotification[];
   suggestionSource?: SuggestionSource;
@@ -203,6 +206,22 @@ function MembershipPage() {
   );
 }
 
+function Profile() {
+  const login = useContext(LoginContext);
+  if (!login?.request || !login.customerId || !login.isCurrent)
+    return <p role="status">Your profile is currently unavailable.</p>;
+  return (
+    <ProfilePage
+      key={login.sessionKey}
+      request={login.request}
+      owner={{ customerId: login.customerId, isCurrent: login.isCurrent }}
+      membership={
+        login.membershipCheck ?? (login.premium ? 'premium' : 'standard')
+      }
+    />
+  );
+}
+
 function Inbox() {
   const login = useContext(LoginContext);
   return (
@@ -262,7 +281,7 @@ function Inbox() {
   );
 }
 
-function RegionalEvents({ href }: PortalPageProps) {
+function RegionalEvents({ href, requestFocus }: PortalPageProps) {
   const login = useContext(LoginContext);
   if (!login?.request)
     return <p role="status">Events are currently unavailable.</p>;
@@ -276,6 +295,7 @@ function RegionalEvents({ href }: PortalPageProps) {
       request={login.request}
       premium={premium}
       admin={login.admin}
+      requestFocus={requestFocus}
     />
   );
 }
@@ -295,6 +315,7 @@ const basePages: PortalPages = {
   order: Order,
   inbox: Inbox,
   premium: MembershipPage,
+  profile: Profile,
   // One component for both addresses keeps the card mounted between them.
   register: AuthRoute,
   activate: ActivatePage,

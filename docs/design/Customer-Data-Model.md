@@ -72,10 +72,8 @@ erDiagram
   }
   AVATAR {
     uuid customer_id PK, FK
-    varchar object_key
-    int width "256"
-    int height "256"
-    int size_bytes
+    bytea image "256x256 WebP, at most 51200 bytes"
+    timestamptz updated_at
   }
 ```
 
@@ -89,7 +87,7 @@ Login never scans shards (CP-LOGIN-U03, U04). Email login reads the shard from R
 
 When a profile edit changes the shard (CP-PROFILE-U02), Identity copies the whole account to the new shard inside a migration journal, checks the copy, switches `ACCOUNT_ROUTE` and increments `routing_version` in one transaction, clears the Redis entries, and then removes the old copy only once routing and reconciliation have been verified. If anything fails before the switch, the old route stays in use.
 
-The directory enforces the identifier-to-route foreign key in its own database. Each account shard enforces local account foreign keys for SSO identities, one-time tokens, refresh sessions and avatar metadata. Directory-to-shard links are logical references.
+The directory enforces the identifier-to-route foreign key in its own database. Each account shard enforces local account foreign keys for SSO identities, one-time tokens, refresh sessions and avatars. Directory-to-shard links are logical references.
 
 ## Commerce
 
@@ -331,7 +329,7 @@ erDiagram
   }
 ```
 
-`ENTITLEMENT` is a local copy built from Commerce membership events, so the Premium check does not need a call to Commerce.
+`ENTITLEMENT` is the M1 design: a local copy built from Commerce membership events. In M2, Event keeps no copy, because a copy cannot prove that it is current. It asks Commerce over Kafka for each check ([Premium from Commerce](../../services/event-service/CONTEXT.md#premium-from-commerce-90-105)).
 
 The proposed recipient check correlates the reply to the current job and compares its stored schedule version with the current event. Title and description edits use the normal revision and can preserve a valid reply. Changes to the event's market, dates or time zone supersede the current job. Cancellation or loss of eligibility suppresses delivery.
 
@@ -346,7 +344,7 @@ The proposed recipient check correlates the reply to the current job and compare
 
 ## Model decisions to validate
 
-- The identity directory keeps unique normalised email, phone and provider identifier keys. Authentication and personal data live in the selected shard. Directory and shard writes use a recoverable workflow with concurrent login routed through the canonical directory version. Migration also moves session and avatar metadata and handles token lifecycle.
+- The identity directory keeps unique normalised email, phone and provider identifier keys. Authentication and personal data live in the selected shard. Directory and shard writes use a recoverable workflow with concurrent login routed through the canonical directory version. Migration also moves sessions and avatars and handles token lifecycle.
 - Search is a projection of PP data. Cache keys include country, market code, normalised filters, availability context and pagination cursor. The display cache cannot authorise a reservation or set its price.
 - The Commerce owner links payments to one purpose-specific order or subscription. Persist transaction currency, amounts, partner quote or revision and state transitions. Use stable keys and confirm the true provider result before display. Unknown PP booking state remains pending reconciliation.
 - The review eligibility snapshot is refreshed from PP evidence. Scores are independent, archived records are excluded from active statistics, and requests with no eligible entries return defined empty results. Define aggregation denominators in the contract and record agreement.

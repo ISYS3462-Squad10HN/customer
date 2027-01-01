@@ -35,8 +35,11 @@
   min-block-size: 3rem;
 }
 
-/* Page links are brand-coloured, which would hide the text of a link button. */
+/* A link is inline, so it would ignore the size above. Page links are brand-coloured, which would
+   hide the text of a link button. */
 .auth a.rs-button--primary {
+  display: grid;
+  place-content: center;
   color: var(--rs-color-on-brand);
   text-decoration: none;
 }
@@ -52,8 +55,13 @@
   text-align: center;
 }
 
+/* An inline link is only as tall as its text, so these take the 44px target of the design guide. */
 .auth__switch a,
 .auth__link {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
   color: var(--rs-color-brand);
   font-weight: 600;
 }

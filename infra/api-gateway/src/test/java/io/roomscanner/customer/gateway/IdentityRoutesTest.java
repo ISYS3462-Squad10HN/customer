@@ -3,6 +3,9 @@ package io.roomscanner.customer.gateway;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayInputStream;
@@ -13,9 +16,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,7 +29,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -39,6 +48,7 @@ import tools.jackson.databind.json.JsonMapper;
       "roomscanner.gateway.auth.response-timeout=700ms",
       "roomscanner.gateway.trusted-peers=127.0.0.1,10.0.0.2"
     })
+@ExtendWith(OutputCaptureExtension.class)
 class IdentityRoutesTest {
   private static final String REFRESH_COOKIE =
       "rs_refresh=synthetic; Path=/api/auth; Secure; HttpOnly; SameSite=Strict";
@@ -138,6 +148,47 @@ class IdentityRoutesTest {
     assertThat(refused.body()).contains("RATE_LIMITED");
     // The two allowances are separate.
     assertThat(send(customer, "POST", "sessions", "{}").statusCode()).isEqualTo(200);
+  }
+
+  @Test
+  void forwardsAPictureOfFiveMegabytesAndItsLinks() throws Exception {
+    var put =
+        client.send(
+            picture(5 * 1024 * 1024).build(),
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    assertThat(put.statusCode()).isEqualTo(200);
+    var seen = new JsonMapper().readTree(put.body());
+    assertThat(seen.path("request").asString()).isEqualTo("PUT /customers/me/avatar");
+    assertThat(seen.path("authorization").asString()).isEqualTo("Bearer fixture");
+    assertThat(seen.path("customer").asString()).isEqualTo("none");
+    assertThat(seen.path("body").asString()).hasSize(5 * 1024 * 1024);
+
+    int before = SEEN.get();
+    var refused =
+        client.send(
+            picture(5 * 1024 * 1024 + 1).build(),
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    assertThat(refused.statusCode()).isEqualTo(413);
+    assertThat(refused.body()).contains("PAYLOAD_TOO_LARGE", "5 MB");
+    assertThat(SEEN).hasValue(before);
+
+    var image =
+        client.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + port + "/api/customers/avatars/a-link_1"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    assertThat(new JsonMapper().readTree(image.body()).path("request").asString())
+        .isEqualTo("GET /customers/avatars/a-link_1");
+  }
+
+  private HttpRequest.Builder picture(int bytes) {
+    return HttpRequest.newBuilder(
+            URI.create("http://127.0.0.1:" + port + "/api/customers/me/avatar"))
+        .timeout(Duration.ofSeconds(10))
+        .header("Authorization", "Bearer fixture")
+        .header(IdentitySessionGatewayFilterFactory.CUSTOMER_HEADER, "forged")
+        .PUT(HttpRequest.BodyPublishers.ofString("p".repeat(bytes)));
   }
 
   @Test
@@ -328,6 +379,73 @@ class IdentityRoutesTest {
     }
   }
 
+  /** The first upload may have been saved, so the page reads the profile again instead. */
+  @Test
+  void sendsAPictureWhoseAnswerIsLostToIdentityOnlyOnce() throws Exception {
+    for (String behaviour : List.of("drop", "stall")) {
+      int before = SEEN.get();
+      assertThat(profile("GET", "me", "").statusCode()).isEqualTo(200);
+
+      var lost = profile("PUT", "me/avatar", behaviour);
+
+      assertThat(lost.statusCode()).as(behaviour).isEqualTo(504);
+      assertThat(lost.body()).contains("GATEWAY_TIMEOUT", "may still have gone through");
+      Thread.sleep(200);
+      assertThat(SEEN).as(behaviour).hasValue(before + 2);
+    }
+  }
+
+  /**
+   * Whoever has the link can open the picture for five minutes. Every logger writes at TRACE here,
+   * except those that application.yml holds back.
+   */
+  @Test
+  void keepsThePictureLinkOutOfTheLogAtEveryLevel(CapturedOutput log) {
+    var loggers = (LoggerContext) LoggerFactory.getILoggerFactory();
+    var root = loggers.getLogger(Logger.ROOT_LOGGER_NAME);
+    Level before = root.getLevel();
+    // The stand-in for Identity and the client of this test log their requests as well.
+    var ours = List.of(loggers.getLogger("com.sun.net.httpserver"), loggers.getLogger("jdk"));
+    ours.forEach(logger -> logger.setLevel(Level.OFF));
+    root.setLevel(Level.TRACE);
+    try {
+      Map<String, Integer> answers =
+          Map.of(
+              "shown", 200, "no/route", 404, "cut", 0, "garbled", 500, "drop", 504, "stall", 504);
+      answers.forEach(
+          (picture, status) -> {
+            String link = picture + "-synthetic-link";
+            assertThat(open(link)).as(picture).isEqualTo(status);
+            await()
+                .during(Duration.ofMillis(300))
+                .untilAsserted(() -> assertThat(log.getAll()).as(picture).doesNotContain(link));
+          });
+      // The requests did log at this level.
+      assertThat(log.getAll()).contains("TRACE", "routeId=identity-avatar-image");
+    } finally {
+      root.setLevel(before);
+      ours.forEach(logger -> logger.setLevel(null));
+    }
+  }
+
+  /** The status, or 0 when the answer broke off: part of a picture must not look like all of it. */
+  private int open(String link) {
+    var picture =
+        HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/customers/avatars/" + link))
+            .timeout(Duration.ofSeconds(3))
+            .build();
+    try {
+      return client.send(picture, HttpResponse.BodyHandlers.ofString()).statusCode();
+    } catch (HttpTimeoutException waiting) {
+      throw new AssertionError(link + " left the browser waiting", waiting);
+    } catch (IOException ended) {
+      return 0;
+    } catch (InterruptedException interrupted) {
+      throw new AssertionError(interrupted);
+    }
+  }
+
   private HttpResponse<String> send(String addresses, String method, String path, String body)
       throws Exception {
     return send(addresses, method, "auth/" + path, "application/json", body);
@@ -383,6 +501,19 @@ class IdentityRoutesTest {
       String body = new String(exchange.getRequestBody().readAllBytes());
       if (asked.contains("code=drop")) return;
       if (asked.contains("code=stall")) DONE.await(5, TimeUnit.SECONDS);
+      if (asked.contains("/avatars/drop")) return;
+      if (asked.contains("/avatars/stall")) DONE.await(5, TimeUnit.SECONDS);
+      if (asked.contains("/avatars/cut")) {
+        exchange.sendResponseHeaders(200, 3_000);
+        exchange.getResponseBody().write(new byte[1_000]);
+        exchange.getResponseBody().flush();
+        return;
+      }
+      if (asked.contains("/avatars/garbled")) {
+        exchange.getResponseHeaders().set("X-Bad", "a\u0000b");
+        exchange.sendResponseHeaders(200, -1);
+        return;
+      }
       if (body.equals("drop")) return; // Closes the connection without an answer.
       if (body.equals("stall")) DONE.await(5, TimeUnit.SECONDS);
       var response = exchange.getResponseHeaders();
@@ -396,7 +527,7 @@ class IdentityRoutesTest {
       byte[] seen =
           new JsonMapper()
               .writeValueAsBytes(
-                  java.util.Map.of(
+                  Map.of(
                       "request", exchange.getRequestMethod() + " " + exchange.getRequestURI(),
                       "body", body,
                       "type",

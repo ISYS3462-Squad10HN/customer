@@ -1,6 +1,7 @@
 package io.roomscanner.customer.commerce.application;
 
 import io.roomscanner.customer.commerce.CommerceError;
+import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -19,6 +20,9 @@ public class BookingOutcomeService {
   private final SettlementService settlement;
   private final CommerceOutbox outbox;
 
+  /** The first review date in a hotel's message, or no date when the hotel left it out. */
+  public record ReviewStart(LocalDate date) {}
+
   public BookingOutcomeService(
       JdbcTemplate jdbc,
       TransactionTemplate tx,
@@ -32,7 +36,18 @@ public class BookingOutcomeService {
 
   public void apply(
       UUID bookingId, long revision, String outcome, UUID namedBookingId, UUID action) {
-    apply(bookingId, revision, outcome, namedBookingId, action, null);
+    apply(bookingId, revision, outcome, namedBookingId, action, null, null);
+  }
+
+  /** A null review start means that this kind of message never carries one. */
+  public void apply(
+      UUID bookingId,
+      long revision,
+      String outcome,
+      UUID namedBookingId,
+      UUID action,
+      ReviewStart reviewStart) {
+    apply(bookingId, revision, outcome, namedBookingId, action, reviewStart, null);
   }
 
   void apply(
@@ -41,6 +56,7 @@ public class BookingOutcomeService {
       String outcome,
       UUID namedBookingId,
       UUID action,
+      ReviewStart reviewStart,
       UUID eventId) {
     if ("OUTCOME_UNKNOWN".equals(outcome) || "BOOKING_NOT_FOUND".equals(outcome)) return;
     UUID payment =
@@ -49,7 +65,7 @@ public class BookingOutcomeService {
               var rows =
                   jdbc.queryForList(
                       """
-          select b.*,p.captured_at,p.released_at from commerce_booking b join commerce_payment p on p.id=b.payment_id
+          select b.*,p.captured_at from commerce_booking b join commerce_payment p on p.id=b.payment_id
             and p.booking_id=b.id and p.customer_id=b.customer_id and p.currency=b.currency
             and p.amount_minor=b.amount_minor where b.id=? for update of b,p
           """,
@@ -64,8 +80,12 @@ public class BookingOutcomeService {
                           eventId.toString())
                       == 0) return null;
               String state = (String) booking.get("status");
-              if (TERMINAL.contains(state) || revision <= (long) booking.get("revision"))
+              if (TERMINAL.contains(state)) return null;
+              if (revision <= (long) booking.get("revision")) {
+                if ("CONFIRMED".equals(outcome) && reviewStart != null)
+                  reconcileReviewStart(bookingId, revision, namedBookingId, reviewStart.date());
                 return null;
+              }
               if (booking.get("captured_at") == null || outcome == null) throw invalid();
               var previous = (UUID) booking.get("provider_booking_id");
               // A rejection never names a booking, even one that was waiting for approval.
@@ -80,9 +100,6 @@ public class BookingOutcomeService {
                 case "CANCEL_REFUSED" -> {
                   if (!cancelling || action != null) throw invalid();
                   next = restore;
-                  // A release may have completed while the owner was considering cancellation.
-                  if ("CONFIRMED".equals(restore) && booking.get("released_at") != null)
-                    settlement.notifyConfirmation(bookingId);
                 }
                 case "PENDING_APPROVAL" -> {
                   if (providerBookingId == null
@@ -119,16 +136,54 @@ public class BookingOutcomeService {
               }
               jdbc.update(
                   """
-        update commerce_booking set revision=?,status=?,provider_booking_id=?,before_cancel=? where id=?
+        update commerce_booking set revision=?,status=?,provider_booking_id=?,before_cancel=?,
+          review_eligible_from=case when ? then ?::date else review_eligible_from end,
+          review_start_revision=case when ? then ? else review_start_revision end where id=?
         """,
                   revision,
                   next,
                   providerBookingId,
                   "CANCELLATION_REQUESTED".equals(next) ? restore : null,
+                  reviewStart != null,
+                  reviewStart == null ? null : reviewStart.date(),
+                  reviewStart != null,
+                  revision,
                   bookingId);
+              if ("CONFIRMED".equals(next)) announceConfirmation(bookingId);
               return paymentId;
             });
     if (payment != null) settlement.execute(payment);
+  }
+
+  /**
+   * A status reply can confirm a revision before the hotel's own confirmation arrives with the
+   * review date. A valid earlier date may carry forward; an invalid earlier date is not a decision
+   * for the new revision. A conflicting current-revision date clears the date, and the booking is
+   * sent to Reviews again, which blocks a stay when one revision has two contents. No money moves
+   * here.
+   */
+  private void reconcileReviewStart(
+      UUID bookingId, long revision, UUID providerBookingId, LocalDate date) {
+    jdbc.update(
+        """
+        with known as (
+          select id,review_eligible_from as date,
+            case when review_eligible_from is distinct from check_in and review_start_revision is distinct from revision
+                or review_eligible_from=?::date then ?::date end as next
+          from commerce_booking
+          where id=? and revision=? and provider_booking_id=?
+            and case status when 'CANCELLATION_REQUESTED' then before_cancel else status end='CONFIRMED'
+        )
+        update commerce_booking b set review_eligible_from=known.next,review_start_revision=b.revision,
+          evidence_revision=case when known.next is distinct from known.date
+            then least(b.evidence_revision,b.revision-1) else b.evidence_revision end
+        from known where b.id=known.id
+        """,
+        date,
+        date,
+        bookingId,
+        revision,
+        providerBookingId);
   }
 
   /** A refused cancellation is not an order change, so the owner's revision stays as it is. */
@@ -152,18 +207,29 @@ public class BookingOutcomeService {
               jdbc.queryForList(
                   """
         with refused as (
-          select id,before_cancel,payment_id from commerce_booking
+          select id,before_cancel from commerce_booking
           where id=? and status='CANCELLATION_REQUESTED' for update
         )
         update commerce_booking b set status=refused.before_cancel,before_cancel=null
-        from refused join commerce_payment p on p.id=refused.payment_id where b.id=refused.id
-        returning b.status='CONFIRMED' and p.released_at is not null
+        from refused where b.id=refused.id
+        returning b.status='CONFIRMED'
         """,
                   Boolean.class,
                   bookingId);
-          // A release may have completed while the owner was considering cancellation.
-          if (restored.contains(true)) settlement.notifyConfirmation(bookingId);
+          if (restored.contains(true)) announceConfirmation(bookingId);
         });
+  }
+
+  /**
+   * Both teams agreed that the customer hears about a confirmed, paid stay at once, without waiting
+   * for the hotel's money. The outbox keeps one confirmation per booking, so a repeat adds nothing.
+   */
+  private void announceConfirmation(UUID bookingId) {
+    outbox.enqueue(
+        "BOOKING_CONFIRMED",
+        bookingId,
+        bookingId.toString(),
+        "{\"bookingId\":\"" + bookingId + "\"}");
   }
 
   private static CommerceError invalid() {

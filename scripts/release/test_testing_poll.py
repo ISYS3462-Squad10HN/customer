@@ -1,15 +1,24 @@
+from contextlib import suppress
 from copy import deepcopy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
+import testing_ingress
+import testing_poll
+import testing_transport
 from testing_poll import (FULL, Pending, Refused, REPOSITORY, REPO_ID, WORKFLOW,
                           image_id, materialize, poll, resolve, select_artifact)
 from testing_transport import receive
@@ -266,6 +275,39 @@ class PollTests(unittest.TestCase):
             self.poll()
         self.assertEqual(self.current, A)
 
+    def test_restored_baseline_is_not_activation_and_unheld_poll_reoffers_candidate(self):
+        self.api.add(C, A, WEB, 10)
+        offers = []
+
+        def restored(*args):
+            if args == ("--current",):
+                return A  # The guest restored its baseline; no candidate was activated.
+            option, revision, bundle_option, bundle = args
+            self.assertEqual((option, revision, bundle_option), ("--source-sha", C, "--bundle"))
+            manifest = json.loads((Path(bundle) / "testing-manifest.json").read_text())
+            offers.append((manifest["base_revision"], manifest["revision"]))
+            return "simulated restoration completed"  # Not deployment acceptance.
+
+        with patch.object(self, "transport", restored):
+            for _ in range(2):
+                with self.assertRaisesRegex(Refused, "without verified activation"):
+                    self.poll()
+        self.assertEqual(offers, [(A, C), (A, C)])
+
+    def test_held_current_prevents_ordinary_intake_on_same_or_newer_tip(self):
+        self.api.add(C, A, WEB, 10)
+        self.api.add(D, C, WEB, 11)
+        for tip in (C, D):
+            with self.subTest(tip=tip):
+                self.api.tip = tip
+                transport = Mock(side_effect=Refused("guest held"))
+                sign = Mock()
+                with self.assertRaisesRegex(Refused, "guest held"):
+                    poll(self.api, ID, transport, self.path, self.path / "key", sign)
+                transport.assert_called_once_with("--current")
+                sign.assert_not_called()
+        self.assertEqual(self.api.requests, [])
+
     def test_bad_artifact_digest_refused(self):
         self.api.add(C, A, WEB, 10)
         artifacts = self.api.artifacts(self.api.history[C][0][0])
@@ -339,6 +381,100 @@ class PollTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "insufficient free space"):
                 receive(C, blob, self.path, self.fail)
         self.assertFalse((self.path / C).exists())
+
+
+class ApplyTimeLimit(unittest.TestCase):
+    """The deployer must get time to roll back. A plain kill leaves Testing half updated."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name)
+
+    def deployer(self, on_stop):
+        script = self.path / "apply"
+        script.write_text(f"""#!{sys.executable}
+import signal, sys, time
+from pathlib import Path
+def stop(*_):
+    {on_stop}
+signal.signal(signal.SIGTERM, stop)
+for _ in range(100):  # ends by itself, so a lost limit fails the test instead of hanging it
+    time.sleep(0.05)
+""")
+        script.chmod(0o755)
+        for name, value in (("APPLY", str(script)), ("APPLY_LIMIT", 1), ("ROLLBACK_LIMIT", 1)):
+            patcher = patch.object(testing_transport, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_late_update_rolls_back_before_it_ends(self):
+        marker = self.path / "rolled-back"
+        self.deployer(f"Path({str(marker)!r}).touch(); sys.exit(1)")
+        with self.assertRaises(subprocess.CalledProcessError):
+            testing_transport.local_apply("--source-sha", C)
+        self.assertTrue(marker.exists())
+
+    def test_update_that_completes_during_the_stop_is_accepted(self):
+        self.deployer("print('done'); sys.exit(0)")
+        self.assertEqual(testing_transport.local_apply("--source-sha", C), "done\n")
+
+    def test_deployer_that_ignores_the_stop_is_killed(self):
+        self.deployer("pass")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            testing_transport.local_apply("--source-sha", C)
+
+    def upload(self, seconds):
+        """Serve one signed upload that takes this long to arrive."""
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w", format=tarfile.USTAR_FORMAT) as out:
+            for name in ("testing-manifest.json", "testing-manifest.sig"):
+                member = tarfile.TarInfo(name)
+                member.size = 2
+                out.addfile(member, io.BytesIO(b"{}"))
+        inbox = self.path / "inbox"
+        inbox.mkdir()
+        reading, writing = os.pipe()
+
+        def sender():
+            with suppress(BrokenPipeError), open(writing, "wb") as link:
+                link.write(f"apply {C}\n".encode())
+                link.flush()
+                time.sleep(seconds)
+                link.write(blob.getvalue())
+
+        thread = threading.Thread(target=sender)
+        thread.start()
+        self.addCleanup(thread.join)
+        with (open(reading, "rb") as source, patch.object(testing_transport, "INBOX", inbox),
+              patch.object(testing_transport, "UPLOAD_LIMIT", 1)):
+            testing_transport.serve(source)
+
+    def test_slow_upload_leaves_the_rollback_its_full_time(self):
+        marker = self.path / "rolled-back"
+        # Upload, update and rollback together pass every single limit, but none passes its own.
+        self.deployer(f"time.sleep(0.6); Path({str(marker)!r}).touch(); sys.exit(1)")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.upload(seconds=0.6)
+        self.assertTrue(marker.exists())
+
+    def test_upload_that_takes_too_long_never_reaches_the_deployer(self):
+        with patch.object(testing_transport, "local_apply", side_effect=self.fail), self.assertRaises(TimeoutError):
+            self.upload(seconds=1.5)
+        self.assertEqual(list((self.path / "inbox").iterdir()), [])
+
+    def test_each_outer_limit_outlasts_the_one_inside_it(self):
+        units = Path(__file__).parents[2] / "infra/testing-cd"
+
+        def minutes(name, key):
+            return 60 * int(re.search(rf"^{key}=(\d+)min$", (units / name).read_text(), re.M)[1])
+
+        # The guest's service starts before the upload, so its limit has to cover all three.
+        limits = [testing_transport.UPLOAD_LIMIT + testing_transport.APPLY_LIMIT + testing_transport.ROLLBACK_LIMIT,
+                  minutes("roomscanner-testing-ingress@.service", "RuntimeMaxSec"),
+                  testing_ingress.ANSWER_LIMIT, testing_transport.SEND_LIMIT, testing_poll.TRANSPORT_LIMIT,
+                  minutes("roomscanner-testing-poll.service", "TimeoutStartSec")]
+        self.assertEqual(limits, sorted(set(limits)))
 
 
 if __name__ == "__main__":

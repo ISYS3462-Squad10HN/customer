@@ -4,9 +4,15 @@ upstream portal_web {
     server web:8080 resolve max_fails=1 fail_timeout=5s;
 }
 
+log_format picture '$remote_addr [$time_local] "$request_method /api/customers/avatars/[hidden]" $status $body_bytes_sent';
+
 server {
     listen 8443 ssl;
     server_name ${ROOMSCANNER_SERVER_NAME};
+
+    # Only the Cloudflare tunnel's own address is believed about the visitor. With /32, nginx refuses a whole network.
+    set_real_ip_from ${ROOMSCANNER_TUNNEL_ADDRESS}/32;
+    real_ip_header CF-Connecting-IP;
 
     ssl_certificate /etc/nginx/tls/fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/privkey.pem;
@@ -39,6 +45,21 @@ server {
         location /api/auth/ {
             proxy_pass http://portal_web;
             proxy_next_upstream off;
+        }
+
+        # CP-PROFILE-M01: a photo may have 5 MB. Every other request keeps the default of 1 MB.
+        # Nginx would send a PUT again. After a lost answer the page reads the profile instead.
+        location = /api/customers/me/avatar {
+            proxy_pass http://portal_web;
+            proxy_next_upstream off;
+            client_max_body_size 5m;
+        }
+
+        # Whoever has the link can open the picture for five minutes, so it stays out of both logs.
+        location /api/customers/avatars/ {
+            proxy_pass http://portal_web;
+            access_log /var/log/nginx/access.log picture;
+            error_log /dev/null;
         }
     }
 }

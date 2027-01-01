@@ -27,7 +27,8 @@ import reactor.core.publisher.Mono;
  * Route filter {@code IdentitySession}: admits a request only with a valid Identity access token
  * whose session and token are not revoked (CP-LOGIN-M03/M04), then forwards the verified customer
  * as {@code X-Customer-Id}. Any client-supplied copy of that header is replaced, and the bearer
- * token is not passed on. Fails closed with 503 when the revocation store cannot be read.
+ * token is not passed on. Expiry is checked again before forwarding because a revocation lookup may
+ * complete after the token expires. Fails closed with 503 when the store cannot be read.
  */
 @Component
 public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
@@ -86,7 +87,7 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
                           HttpStatus.SERVICE_UNAVAILABLE,
                           "SERVICE_UNAVAILABLE",
                           "Sign-in can't be checked right now. Try again shortly.")
-                      : revoked.get()
+                      : revoked.get() || session.isExpiredAt(clock.instant())
                           ? reject(
                               exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
                           : chain.filter(asCustomer(exchange, session.customerId())));

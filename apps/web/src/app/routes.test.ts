@@ -64,7 +64,6 @@ test.each([
   '//example.com/trips',
   '/\\example.com/trips',
   '/admin/events',
-  '/events/favourites',
   '/missing',
   '/sign-in?returnTo=/account',
   '/trips?q=a b',
@@ -72,8 +71,29 @@ test.each([
   expect(afterSignIn(signInHref(requested), customer)).toBe('/account');
 });
 
+test.each(['/events/favourites?city=Seoul', '/events/festival'])(
+  'CP-EVENT-S01: without Premium, sign-in opens %s, which explains what it needs',
+  (requested) => {
+    expect(afterSignIn(signInHref(requested), customer)).toBe(requested);
+    const { pathname } = readPortalUrl(requested)!;
+    expect(routeAccess(matchPortalRoute(pathname)!, customer)).toBe(
+      'premium-required',
+    );
+  },
+);
+
 test('reads the browser href without changing search criteria', () => {
   const href = '/search?city=Seoul&cityCode=KR-SEL';
   expect(readPortalUrl(href)?.search).toBe('?city=Seoul&cityCode=KR-SEL');
   expect(afterSignIn('/sign-in', customer)).toBe('/account');
 });
+
+test.each(['/events/favourites', '/events/festival'])(
+  'returns Standard customers to the membership explanation for %s',
+  (path) => {
+    expect(afterSignIn(signInHref(path), customer)).toBe(path);
+    expect(routeAccess(matchPortalRoute(path)!, customer)).toBe(
+      'premium-required',
+    );
+  },
+);

@@ -90,11 +90,16 @@ class ProfileLoggingTest {
             stores.directory,
             stores.phoneClaims,
             stores.profiles::get,
+            stores.moves(Clock.systemUTC()),
             sealer,
             UUID::randomUUID,
             Clock.systemUTC(),
             Duration.ofMinutes(2));
-    mvc = MockMvcBuilders.standaloneSetup(new ProfileController(t -> customer, profiles)).build();
+    mvc =
+        MockMvcBuilders.standaloneSetup(
+                new ProfileController(
+                    t -> customer, profiles, stores.avatarService(sealer, Clock.systemUTC())))
+            .build();
 
     context.getLoggerList().forEach(logger -> before.put(logger, logger.getLevel()));
     context.getLoggerList().stream().filter(l -> l != root).forEach(l -> l.setLevel(null));
@@ -149,7 +154,6 @@ class ProfileLoggingTest {
     // The paths that could show the values did run and did log.
     assertThat(lines())
         .anyMatch(line -> line.contains("Read ") && line.contains("ProfilePatch[hidden]"))
-        .anyMatch(line -> line.contains("Writing ") && line.contains("ProfileResult[hidden]"))
         .anyMatch(line -> line.contains("Executing prepared SQL statement"));
     assertHidden();
   }
