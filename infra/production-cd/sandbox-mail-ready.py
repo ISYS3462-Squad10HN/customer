@@ -165,7 +165,12 @@ def check_layout(network, identity, allow_enabled=False):
             and labels.get("com.docker.compose.project") == PROJECT
             and labels.get("com.docker.compose.service") == "identity-service",
             "unexpected Identity container")
-    require(identity.get("Path") == "java" and identity.get("Args") == ["-jar", "/app/app.jar"],
+    config = identity["Config"]
+    launcher = ["java", "-jar", "/app/app.jar"]
+    require(config.get("Entrypoint") == launcher
+            and "Cmd" in config and config["Cmd"] in (None, [])
+            and config.get("User") == "10001:10001"
+            and identity.get("Path") == launcher[0] and identity.get("Args") == launcher[1:],
             "unexpected Identity JVM command")
     mounts = [m for m in identity["Mounts"] if m["Destination"] == MOUNTED_STORE]
     require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
