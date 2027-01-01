@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorState, LoadingState } from '../../shared/ui/StateView';
-import { api } from './commerceService';
+import { api, CheckoutError } from './commerceService';
 import { mountCard, type Card } from './stripeCard';
 
 export type PaymentConfig = {
-  /** The test-mode publishable key; null only when the server says it has no card processor. */
+  /** The test-mode key; null only when the server explicitly has no card configuration. */
   key: string | null | undefined;
   failed: boolean;
   retry: () => void;
@@ -14,7 +14,10 @@ export type PaymentConfig = {
  * Only an explicit answer from the server selects the simulator. An outage leaves payment
  * unavailable, so a customer can never pay a card-mode order with a simulated choice.
  */
-export function usePaymentConfig(allowSimulator = true): PaymentConfig {
+export function usePaymentConfig(
+  allowSimulator = true,
+  allowDisabled = false,
+): PaymentConfig {
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -22,7 +25,8 @@ export function usePaymentConfig(allowSimulator = true): PaymentConfig {
     const request = new AbortController();
     api<{ publishableKey?: unknown }>('payments/config', request.signal)
       .then(({ publishableKey }) => {
-        if (allowSimulator && publishableKey === null) return setKey(null);
+        if ((allowSimulator || allowDisabled) && publishableKey === null)
+          return setKey(null);
         if (
           typeof publishableKey !== 'string' ||
           !publishableKey.startsWith('pk_test_')
@@ -30,15 +34,25 @@ export function usePaymentConfig(allowSimulator = true): PaymentConfig {
           throw new Error('Unusable payment configuration.');
         setKey(publishableKey);
       })
-      .catch(() => {
-        if (!request.signal.aborted) setFailed(true);
+      .catch((error) => {
+        if (request.signal.aborted) return;
+        // The normal Production profile has no card-config route. Only the optional
+        // sandbox membership treats that explicit absence as checkout disabled.
+        if (
+          allowDisabled &&
+          error instanceof CheckoutError &&
+          error.status === 404
+        )
+          setKey(null);
+        else setFailed(true);
       });
     return () => request.abort();
-  }, [attempt, allowSimulator]);
+  }, [attempt, allowSimulator, allowDisabled]);
   const retry = useCallback(() => {
     setFailed(false);
+    if (allowDisabled) setKey(undefined);
     setAttempt((n) => n + 1);
-  }, []);
+  }, [allowDisabled]);
   return { key, failed, retry };
 }
 

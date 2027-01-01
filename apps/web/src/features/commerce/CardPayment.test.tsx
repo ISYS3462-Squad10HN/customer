@@ -165,6 +165,55 @@ async function acceptQuote(signed = false) {
   });
 }
 
+test('sandbox payment return retries a transient config outage without starting a new checkout', async () => {
+  vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+  try {
+    let reads = 0;
+    routes['/api/payments/config'] = () =>
+      ++reads === 1
+        ? json({ code: 'SERVICE_UNAVAILABLE' }, 503)
+        : json({ publishableKey: 'pk_test_room' });
+    await mount('/account/premium?paymentId=' + paymentId, true);
+    expect(host.textContent).toContain('Retry payment options');
+    expect(host.textContent).not.toContain('Buy Premium');
+    expect(calls('payments/config')).toHaveLength(1);
+    expect(calls('payments/' + paymentId)).toHaveLength(1);
+    await click('Retry payment options');
+    expect(calls('payments/config')).toHaveLength(2);
+    expect(host.textContent).toContain('Pay USD 100');
+    await click('Check membership status');
+    expect(calls('payments/' + paymentId)).toHaveLength(2);
+    expect(calls('memberships/premium/checkout')).toHaveLength(0);
+    expect(calls('payments/' + paymentId + '/card')).toHaveLength(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test.each([404, 200])(
+  'sandbox known payment recovery stays available when payment configuration is off (%i)',
+  async (status) => {
+    vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+    try {
+      routes['/api/payments/config'] = () =>
+        json({ publishableKey: null }, status);
+      routes['/api/payments/' + paymentId] = () =>
+        json({ ...premiumPayment, cardAttemptPending: true });
+      await mount('/account/premium?paymentId=' + paymentId, true);
+      expect(calls('payments/config')).toHaveLength(1);
+      expect(calls('payments/' + paymentId)).toHaveLength(1);
+      expect(host.textContent).not.toContain('Buy Premium');
+      expect(host.textContent).not.toContain('Retry payment options');
+      await click('Check membership status');
+      expect(calls('payments/' + paymentId + '/verify')).toHaveLength(1);
+      expect(calls('memberships/premium/checkout')).toHaveLength(0);
+      expect(calls('payments/' + paymentId + '/card')).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
 const recovery = '/api/bookings/recovery?quoteId=' + quoteId;
 const order = '/trips/' + bookingId;
 

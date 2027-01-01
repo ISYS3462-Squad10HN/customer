@@ -16,6 +16,7 @@ import {
   PaymentLabel,
   finishCardPayment,
   usePaymentConfig,
+  type PaymentConfig,
 } from './CardForm';
 import { api, CheckoutError, isId } from './commerceService';
 import { bankCheck, type Card } from './stripeCard';
@@ -23,8 +24,12 @@ import { useCommerce, useOnline } from './session';
 
 export function PremiumPage({
   sandboxOnly = false,
+  paymentConfig,
   ...props
-}: PortalPageProps & { sandboxOnly?: boolean }) {
+}: PortalPageProps & {
+  sandboxOnly?: boolean;
+  paymentConfig?: PaymentConfig;
+}) {
   const storageKey =
     (sandboxOnly
       ? 'roomscanner:sandbox:premium:'
@@ -39,14 +44,27 @@ export function PremiumPage({
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, [storageKey]);
-  return (
+  const purchase = { ...props, storageKey, sandboxOnly };
+  const componentKey = props.href + ':' + revision;
+  return paymentConfig ? (
     <PremiumPurchase
-      key={props.href + ':' + revision}
-      storageKey={storageKey}
-      sandboxOnly={sandboxOnly}
-      {...props}
+      key={componentKey}
+      {...purchase}
+      paymentConfig={paymentConfig}
     />
+  ) : (
+    <PremiumPurchaseWithConfig key={componentKey} {...purchase} />
   );
+}
+
+type PurchaseProps = PortalPageProps & {
+  storageKey: string;
+  sandboxOnly: boolean;
+};
+
+function PremiumPurchaseWithConfig(props: PurchaseProps) {
+  const paymentConfig = usePaymentConfig(!props.sandboxOnly);
+  return <PremiumPurchase {...props} paymentConfig={paymentConfig} />;
 }
 
 function PremiumPurchase({
@@ -54,7 +72,8 @@ function PremiumPurchase({
   navigate,
   storageKey: key,
   sandboxOnly,
-}: PortalPageProps & { storageKey: string; sandboxOnly: boolean }) {
+  paymentConfig,
+}: PurchaseProps & { paymentConfig: PaymentConfig }) {
   const { refreshSession } = useCommerce()!;
   const order = new URL(href, location.origin).searchParams.get('paymentId');
   const [membership, setMembership] = useState<Membership>();
@@ -65,8 +84,9 @@ function PremiumPurchase({
   const verified = paymentState === 'ready';
   const { run, busy, error } = useAsyncAction();
   const online = useOnline();
-  const paymentConfig = usePaymentConfig(!sandboxOnly);
-  const publishableKey = paymentConfig.key;
+  const publishableKey =
+    sandboxOnly && paymentConfig.failed ? undefined : paymentConfig.key;
+  const canStartCheckout = !sandboxOnly || Boolean(publishableKey);
   const [card, setCard] = useState<Card>();
   const buyButton = useRef<HTMLButtonElement>(null);
   const paymentButton = useRef<HTMLButtonElement>(null);
@@ -213,7 +233,7 @@ function PremiumPurchase({
     });
   }
   function start(recover = false) {
-    if (!online || busy) return;
+    if (!online || busy || !canStartCheckout) return;
     void run(async (signal) => {
       await (recover ? checkout.recover(signal) : checkout.start(signal));
     });
@@ -239,8 +259,8 @@ function PremiumPurchase({
                 : state
         }
         startButton={buyButton}
-        onStartCheckout={() => start()}
-        onRecoverCheckout={() => start(true)}
+        onStartCheckout={canStartCheckout ? () => start() : undefined}
+        onRecoverCheckout={canStartCheckout ? () => start(true) : undefined}
         onRefreshMembership={() =>
           paymentState === 'pending'
             ? recoverPayment((id, signal) =>
@@ -249,9 +269,8 @@ function PremiumPurchase({
             : refresh()
         }
       />
-      {(verified || paymentState === 'pending') && isId(order) && (
-        <PaymentOptionsStatus config={paymentConfig} />
-      )}
+      {(sandboxOnly || verified || paymentState === 'pending') &&
+        isId(order) && <PaymentOptionsStatus config={paymentConfig} />}
       {paymentState === 'pending' && isId(order) && publishableKey && (
         <button
           ref={paymentButton}
