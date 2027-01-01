@@ -72,11 +72,15 @@ public class CardPaymentController {
     var order = premiumOrder(customer, id);
     if (!"REQUIRES_ACTION".equals(order.get("status")))
       return Map.of("status", order.get("status"));
-    if (order.get("capture_started_at") == null) premiumCheckout.requireAvailable();
-    if (!cardInputAvailable() && order.get("capture_started_at") == null)
-      throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    boolean started = order.get("capture_started_at") != null;
+    if (!started) {
+      premiumCheckout.requireAvailable();
+      if (!cardInputAvailable())
+        throw new CommerceError(409, "CARD_PAYMENTS_OFF", "Card payments are not available here.");
+    }
     try {
-      var attempt = cardInputAvailable() ? claimCapture(id) : 0;
+      // A recorded attempt permits reconciliation only, even if its claim changes concurrently.
+      var attempt = started ? 0 : claimCapture(id);
       if (attempt > 0) payments.confirm(id, capture(id, token, order, attempt));
       // An earlier attempt may have charged the card. Find it; never charge a second time.
       else

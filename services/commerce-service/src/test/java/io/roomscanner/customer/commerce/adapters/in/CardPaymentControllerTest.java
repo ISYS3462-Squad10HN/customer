@@ -164,9 +164,14 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
 
   @Test
   void configuredCardInputWithoutPremiumOriginCannotStartThePremiumCard() {
+    var observedDb = spy(jdbc);
     var closed =
         new CardPaymentController(
-            processor, payments, jdbc, "pk_test_public", new PremiumCheckoutDestination("", false));
+            processor,
+            payments,
+            observedDb,
+            "pk_test_public",
+            new PremiumCheckoutDestination("", false));
     assertThat(closed.config())
         .containsEntry("publishableKey", "pk_test_public")
         .containsEntry("premiumCheckoutOrigin", null);
@@ -176,7 +181,42 @@ class CardPaymentControllerTest extends CommerceDatabaseTest {
                     customer, premium, Map.of("paymentMethodToken", "ctoken_fixture")))
         .isInstanceOfSatisfying(
             CommerceError.class, error -> assertThat(error.status()).isEqualTo(503));
+    verify(observedDb, never()).queryForList(anyString(), eq(Integer.class), any(), any());
     verify(processor, never()).capture(any(), any(), any(), anyLong(), anyInt());
+    verify(processor, never()).lookup(any(), any());
+    assertThat(
+            jdbc.queryForObject(
+                "select capture_started_at is null and card_attempts=0 from commerce_payment where id=?",
+                Boolean.class,
+                premium))
+        .isTrue();
+  }
+
+  @Test
+  void disabledPremiumOriginReconcilesOriginalAttemptWithoutClaimingAnother() {
+    jdbc.update(
+        "update commerce_payment set capture_started_at=now(),card_attempts=1 where id=?", premium);
+    var observedDb = spy(jdbc);
+    var closed =
+        new CardPaymentController(
+            processor,
+            payments,
+            observedDb,
+            "pk_test_public",
+            new PremiumCheckoutDestination("", false));
+    when(processor.lookup(premium, null))
+        .thenReturn(Optional.of(result("SUCCESS", "pi_recovered")));
+
+    assertThat(closed.payPremium(customer, premium, Map.of("paymentMethodToken", "ctoken_retry")))
+        .containsEntry("status", "REQUIRES_ACTION");
+    verify(observedDb, never()).queryForList(anyString(), eq(Integer.class), any(), any());
+    verify(processor).lookup(premium, null);
+    verify(processor, never()).capture(any(), any(), any(), anyLong(), anyInt());
+    assertThat(
+            jdbc.queryForObject(
+                "select card_attempts from commerce_payment where id=?", Integer.class, premium))
+        .isEqualTo(1);
+    verifyNoInteractions(outbox);
   }
 
   @Test
