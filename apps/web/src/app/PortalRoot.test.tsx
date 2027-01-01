@@ -317,9 +317,7 @@ test('CP-LOGIN-S01: a guest goes straight from a protected link to the form, the
   history.replaceState(null, '', '/');
   await act(async () => root.render(<PortalRoot />));
   const entries = history.length;
-  await act(async () =>
-    host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
-  );
+  await act(async () => navigate('/account'));
   expect(location.pathname + location.search).toBe(
     '/sign-in?returnTo=%2Faccount',
   );
@@ -1094,12 +1092,11 @@ test('CP-LOGIN-M03: sign-out reports a failure, then returns Home as a guest', a
   expect(document.activeElement).toBe(
     document.getElementById('portal-content'),
   );
+  expect(host.querySelector('nav a[href="/account"]')).toBeNull();
   await act(async () =>
-    host.querySelector<HTMLAnchorElement>('nav a[href="/account"]')!.click(),
+    host.querySelector<HTMLAnchorElement>('header a[href="/sign-in"]')!.click(),
   );
-  expect(location.pathname + location.search).toBe(
-    '/sign-in?returnTo=%2Faccount',
-  );
+  expect(location.pathname + location.search).toBe('/sign-in');
 });
 
 test.each([

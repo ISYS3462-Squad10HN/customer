@@ -133,11 +133,19 @@ class DeploymentTest(unittest.TestCase):
         stack = deploy.Stack(self.root, self.root)
         stack.compose = Mock()
         stack.inspect = Mock(return_value={"Image": OLD, "State": {"Running": True, "OOMKilled": False}})
-        with patch.object(deploy, "run"):
+        # Neither a partner window nor a writer request may leak into ordinary signed delivery.
+        (self.root / ".env").write_text(
+            "FIXTURE_PROVIDER_MODE=paired\nFIXTURE_PP_USD_QUOTE_CUTOVER=true\n")
+        with patch.dict(os.environ, FIXTURE_PROVIDER_MODE="paired",
+                        FIXTURE_PP_USD_QUOTE_CUTOVER="true"), patch.object(deploy, "run"):
             stack.use_images(self.previous, [], True)
             services = json.loads(stack.overlay.read_text())["services"]
             fixture = services[deploy.PROVIDER]
+            self.assertEqual(fixture["environment"].get("FIXTURE_PROVIDER_MODE", "offline"), "offline")
+            self.assertFalse(fixture.get("env_file"))
             self.assertEqual(fixture["environment"]["FIXTURE_BOOKINGS"], "${FIXTURE_BOOKINGS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PP_USD_QUOTE_CUTOVER"], "false")
+            self.assertNotIn("FIXTURE_PP_USD_QUOTE_CUTOVER", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
             for unit in (deploy.PROVIDER, deploy.DISCOVERY):

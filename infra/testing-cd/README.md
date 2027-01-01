@@ -43,6 +43,12 @@ needs read and write access to its compacted closure topic before activation.
 Keep this topic across restarts. It preserves paid cancellations even when
 the original requests expire. Use a single provider instance.
 
+The signed fixture is a reader-only bridge: without a durable cutover marker it
+keeps existing quote behavior and does not write one. After a separately
+approved and verified cutover, both countries use the catalogue's USD rate
+for new quotes. See the [history and rollback gate](provider/README.md#quote-currency-cutover).
+This does not enable payment or partner traffic.
+
 Event suggestions also default to off. Set `FIXTURE_EVENTS=true` in the same
 protected file together with Event's own Kafka exchange, after the setup script
 has created the two event topics.
@@ -73,6 +79,30 @@ their replies. The fixture cannot enable customer login, payment credentials or
 the Commerce provider flag. Those require separate application acceptance.
 Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
 `testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
+
+### Paired PP fixture mode (source prerequisite only)
+
+The standalone fixture-process property `fixture.provider.mode` defaults to
+`offline`. Its separate `paired` source guard excludes the PP catalogue,
+bookings, event suggestions and payout fixture beans; contradictory PP-only
+feature switches, including the USD quote-cutover initializer, fail startup.
+PMS fixtures keep their existing independent setting and their own broker
+identity. There is no fallback to PP fixtures in paired mode.
+
+The current signed guest apply still manages the offline provider and checks the
+synthetic Tokyo Bay results. This guard does not authorize a mode change in
+Testing, alter Kafka permissions or process retained requests. Before a separate
+reviewed cutover, CP and PP owners must agree the restricted authenticated
+Testing connection, permitted exchange scope, maintenance window, mutually
+exclusive responders and backlog disposition. The paired verification must
+distinguish real PP records from prior fixture traffic. Restore and verify the
+signed offline baseline before normal automated delivery resumes. Production and
+public media delivery are separate.
+
+Even a signed delivery with no new images probes the offline fixture, so it
+cannot overlap a paired window. The booking fixture rebuilds its state from the
+start of the retained request topics without a consumer group. Changing the
+group ID alone does not isolate bookings from a previous window.
 
 ## Testing sign-in
 
