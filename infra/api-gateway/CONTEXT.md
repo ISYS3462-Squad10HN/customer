@@ -66,6 +66,22 @@ At restart, 100 signed Inbox reconnects should pass the session check when Redis
 
 For a cold-start rehearsal, have a local Redis stand-in accept connections without replying. Send 12 signed Event requests alongside public search and sign-in. Check that the protected requests return 503 without reaching Event, the unrelated requests finish while Redis is stalled and a fresh valid request succeeds after recovery. Keep the Identity signing key out of Event and Notification. Under [the agreed handoff](https://github.com/ISYS3462-Squad10HN/customer/pull/454#pullrequestreview-6572862238), Phong owns Identity and revocation, Vinh owns authenticated gateway forwarding, and Khôi owns the Event and Notification adapters. Keep routes and delivery disabled until that separate handoff and signed Testing are verified.
 
-The gateway admits the pinned customer operations: Event catalogue, UUID detail, literal favourite list, PUT/DELETE favourite, Inbox GET and SSE GET, and membership GET. It verifies the bearer and revocation before dispatch; anonymous requests return 401, missing Identity configuration or an unavailable revocation store fails closed with 503. Admin catalogue/detail reads are permitted; admin mutations are outside this scope. Event and Notification receive the original verified bearer without browser-supplied customer, role, Commerce credential or refresh cookie. The services must independently establish the principal and recheck the stream session. This does not wire their adapters or enable delivery. The default profile forwards only membership read to Commerce using the verified customer and private hop credential; existing Commerce profiles retain their route. Provision the Identity read-only revocation ACL, key, network and Commerce credential through approved Testing configuration. Do not enable the Commerce payment profile just to provide membership. SSE preserves Last-Event-ID and upstream empty no-store 410, with a bounded initial response and no gateway retry.
+The gateway admits the pinned customer operations: Event catalogue, UUID detail, literal favourite list, PUT/DELETE favourite, Inbox GET and SSE GET, and membership GET. It verifies the bearer and revocation before dispatch; anonymous requests return 401, missing Identity configuration or an unavailable revocation store fails closed with 503. Admin catalogue/detail reads are permitted; admin mutations are outside this scope. Event and Notification receive verified customer, role, session, token and expiry claims with a separate private credential for each service. The gateway strips browser-supplied identity and private-hop headers on every route. It never forwards the browser bearer or refresh cookie on these two hops. Missing or shared hop credentials fail closed for the engagement routes. The services must independently establish the principal and recheck the stream session. This does not wire their adapters or enable delivery. The default profile forwards only membership read to Commerce using the verified customer and private hop credential; existing Commerce profiles retain their route. Provision the Identity read-only revocation ACL, key, network and Commerce credential through approved Testing configuration. Do not enable the Commerce payment profile just to provide membership. SSE preserves Last-Event-ID and upstream empty no-store 410, with a bounded initial response and no gateway retry.
 
 The anonymous probe includes synthetic UUID detail. Passing 401 proves only ingress rejection. Keep application flags off and coordinate signed Testing via #229; signed-in Event/Inbox integration requires separately reviewed service principal, entitlement and eligibility/session adapters. Fixture transport tests are not actual service, partner or mailbox acceptance.
+
+## Private engagement handoff
+
+For Testing, provision distinct high-entropy `GATEWAY_EVENT_SECRET` and
+`GATEWAY_NOTIFICATION_SECRET` values in the protected gateway environment
+file referenced by `compose.testing-ingress.yml`. The production VM
+configuration does not enable these hops. The receiving services require the matching secret, and
+Notification requires its dedicated read-only Identity revocation account.
+Never place these values in source, logs or browser configuration.
+
+The Event adapter and Inbox session adapter are reviewed separately in #505.
+Deploy matching signed service revisions and verify the private network and
+revocation permissions before enabling the receiving adapters. An absent secret
+returns 503 for an authenticated request. Roll back by disabling the receiving
+adapters and removing the gateway credentials. Protected operations then fail
+closed. The handoff alone does not activate suggestions or delivery.
