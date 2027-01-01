@@ -49,32 +49,44 @@ A frozen part accepts connections and never answers. That takes longer to notice
 
 "Back" means that identity-1, identity-2 and the gateway each gave three good answers in a row. The script asks both instances directly for this, so a healthy one cannot hide the other. After the directory was lost, each question uses a new unknown address, which only the directory can answer. A returned instance must also answer sign-ins that come through the gateway.
 
-## Result on 31 December 2026
+## Result on 1 January 2027
 
 All twelve scenarios passed on one Windows PC with synthetic customers, as two runs at the same time. "Back" lists identity-1, identity-2 and the gateway.
 
 | Lost part | While it was down | Back after |
 | --- | --- | --- |
-| Shard A, frozen | 503 in 4.0 s, then in 12-16 ms; 16 of 16 sign-ins on shard B worked | 9.9 s, 9.9 s, 10.0 s |
-| Shard A, stopped | 503 in 3.0 s, then in 10-13 ms; 12 of 12 sign-ins on shard B worked | 9.0 s, 9.0 s, 9.1 s |
-| Directory, frozen, no route in Redis | 503 in 4.0 s | 0.3 s, 0.4 s, 0.4 s |
-| Redis, stopped | 503 in at most 6.0 s | 0.5 s, 0.6 s, 0.5 s |
-| Both Identity instances, stopped | 503 in 2.0 s | 4.6 s, 5.5 s, 6.9 s |
+| Shard A, frozen | 503 in 4.0 s, then in 15-20 ms; 14 of 14 sign-ins on shard B worked | 9.7 s, 9.7 s, 9.9 s |
+| Shard A, stopped | 503 in 3.0 s, then in 10-12 ms; 12 of 12 sign-ins on shard B worked | 9.0 s, 9.0 s, 9.1 s |
+| Directory, frozen, no route in Redis | 503 in 4.0 s | 0.4 s, 0.4 s, 0.4 s |
+| Redis, stopped | 503 in at most 6.0 s | 0.5 s, 0.6 s, 2.8 s |
+| Both Identity instances, stopped | 503 in 2.0 s | 4.4 s, 5.5 s, 4.8 s |
 
 | Lost instance | Failed sign-ins | Serving through the gateway again |
 | --- | --- | --- |
-| Stopped | 3 of 184 got 503, the last one sent 2.1 s after the loss | after 13.3 s |
-| Frozen | 3 of 88 got 504, the last one sent 1.2 s after the loss | after 18.1 s |
+| Stopped | 4 of 178 got 503, the last one sent 2.3 s after the loss | after 26.8 s |
+| Frozen | 4 of 77 got 504, the last one sent 1.0 s after the loss | after 38.6 s |
 
-The number of failed sign-ins depends on when the gateway next checks its instances, which it does every 5 seconds. Other runs of the stopped instance lost between 0 and 7 sign-ins, the last one sent 4.4 s after the loss.
+The number of failed sign-ins depends on when the gateway next checks its instances, which it does every 5 seconds. Other runs of the stopped instance lost between 0 and 7 sign-ins, the last one sent 4.4 s after the loss. The return also varies: on 31 December the gateway used a stopped instance again after 13.3 s and a frozen one after 18.1 s.
 
-As a control, the stopped instance was also lost with the gateway's health check switched off. The gateway still used it after 18 seconds, and the script failed as it should.
+As a control on 31 December, the stopped instance was also lost with the gateway's health check switched off. The gateway still used it after 18 seconds, and the script failed as it should.
+
+### Ownership on a real Docker engine
+
+Checked on 1 January 2027 with throwaway resources that had the name of a part of the stack:
+
+| Taken name | Taken before the run | Appeared between the check and the creation |
+| --- | --- | --- |
+| Volume with a file in it | Refused, no changing command sent | Refused before anything started, the file was still there |
+| Network | Refused, no changing command sent | Refused before anything started |
+| Container | Refused, no changing command sent | Refused before anything started |
+
+Each time the run removed only its own parts. A creation that was cut off after 0.45 seconds also left nothing behind. Without the longer cleanup, four containers appeared 3 to 5 seconds after the failure and stayed.
 
 ### What was tested
 
 | Part | Version |
 | --- | --- |
-| Script | `386b53c7692942bcfabca433656dda9d7dddf226`, no local changes |
+| Script | `6413aebcbc2f8017ad29637ec81ce2cf39e73b39`, no local changes |
 | Tools | Node 26.15.1, Docker 29.10.1 linux/amd64, Compose 5.8.1 |
 | Identity | built from `e9a5a5fd31adcd7839584069569cb81ad58959b3`, image `sha256:70bc63fad47b` |
 | Gateway | built from `e9a5a5fd31adcd7839584069569cb81ad58959b3`, image `sha256:dd54e2110845` |
@@ -82,7 +94,7 @@ As a control, the stopped instance was also lost with the gateway's health check
 | PostgreSQL | `postgres:17-alpine`, `sha256:cc4e2396139b` |
 | Redis | `redis:7.4-alpine`, `sha256:7f7d30b7fdd0` |
 
-The code of both services at `e9a5a5fd` is the same as on `main` at `80e07728`. These images were not built with the commands above, because the PC worked without the Maven repository:
+The code of both services at `e9a5a5fd` is the same as on `main` at `d60e1bbd`. These images were not built with the commands above, because the PC worked without the Maven repository:
 
 - Maven 3.8.5 and JDK 23 compiled the jars for Java 23. They ran on Java 25.
 - Identity had `lz4-java` 1.16.0 and `snappy-java` 1.1.10.12, each one version older than on `main`.
