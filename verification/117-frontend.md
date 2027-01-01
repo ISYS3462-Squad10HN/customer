@@ -12,7 +12,7 @@ node verification/frontend-smoke.mjs apps/web/dist
 node verification/frontend-smoke.mjs apps/web/dist "$PORTAL_ORIGIN" search
 ```
 
-Supply the approved HTTPS origin without a path or credentials. The last command checks health, 15 direct URLs, shell revalidation, matching JS and CSS, an absent asset returning 404, and a public Seoul provider search through the gateway. Use the original build for byte comparison. If a different build is running, check release records before testing the UI. The local scan detects common private key, database URL, payment credential and configuration markers. It cannot prove that all possible secrets are absent. Also review the build inputs and release scan with the platform owner.
+Supply the approved HTTPS origin without a path or credentials. The last command checks health, 16 direct URLs, shell revalidation, matching JS and CSS, each stylesheet the shell links outside `/assets` served for revalidation, an absent asset returning 404, and a public Seoul provider search through the gateway. Use the original build for byte comparison. If a different build is running, check release records before testing the UI. The local scan detects common private key, database URL, payment credential and configuration markers. It cannot prove that all possible secrets are absent. Also review the build inputs and release scan with the platform owner.
 
 Use `e2e` in place of `search` **only** with the disposable [gateway overlay](../infra/e2e/gateway.yml). It probes Commerce readiness there. This does not verify Discovery or a deployed partner. Never put the overlay on the release target.
 
