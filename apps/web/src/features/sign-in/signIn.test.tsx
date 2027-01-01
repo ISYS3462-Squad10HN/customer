@@ -345,7 +345,11 @@ test('keeps focus on the pending button and confirms success', () => {
   const pending = view({ status: 'submitting' });
   expect(pending).toContain('aria-disabled="true"');
   expect(pending).toContain('Signing in…');
-  expect(pending).toContain('class="rs-skeleton" role="status"');
+  expect(pending).toContain('class="auth__submit-label" data-pending="true"');
+  expect(pending).toContain(
+    '</form><span class="rs-visually-hidden" role="status">',
+  );
+  expect(pending).not.toContain('rs-skeleton');
   expect(pending).toContain('Signing you in.');
   expect(view({ status: 'signed-in' })).toContain('<h1>Signed in</h1>');
 });
