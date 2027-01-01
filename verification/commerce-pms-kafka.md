@@ -51,7 +51,7 @@ A message Commerce cannot use goes to `<topic>.dlq`. Nothing reads those topics 
 
 ## Switch it on
 
-The link is off by default. In `commerce-demo` a simulated partner then answers. In `commerce` nothing does. The link itself works in both profiles, but the `/demo/partner` address exists only in `commerce-demo`, so customers can order partner stays only there for now. The two sides use separate tables, so an order made on one does not appear on the other. Finish open partner stays before changing the setting, and use the same setting on every instance.
+The link is off by default. In `commerce-demo` a simulated partner then answers. In ordinary `commerce` nothing does. The additional opt-in Testing verification profiles are for [isolated synthetic fixture verification](../infra/testing-cd/partner-journeys.md), not customer enablement, paired partner acceptance or Production. The two sides use separate tables, so an order made on one does not appear on the other. Finish open partner stays before changing the setting, and use the same setting on every instance.
 
 | Setting | Meaning |
 | --- | --- |
