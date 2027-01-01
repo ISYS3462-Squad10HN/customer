@@ -72,6 +72,11 @@ services:
       # No default: absent SMTP authentication must reach Identity as absent, not an empty pair.
       ROOMSCANNER_IDENTITY_MAIL_USERNAME:
       ROOMSCANNER_IDENTITY_MAIL_PASSWORD:
+      # Google sign-in (#20) has its own switch and also needs sign-in. It stays off until five-vm-layout.md is done.
+      roomscanner.identity.sso.enabled: "${ROOMSCANNER_IDENTITY_SSO_ENABLED:-false}"
+      roomscanner.identity.sso.google.client-id: "${ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID:-}"
+      roomscanner.identity.sso.google.client-secret: "${ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET:-}"
+      roomscanner.identity.sso.google.redirect-uri: "${ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI:-}"
       roomscanner.identity.sealing-key: "${ROOMSCANNER_IDENTITY_SEALING_KEY:-}"
       roomscanner.identity.session.access-key: "${ROOMSCANNER_IDENTITY_ACCESS_KEY:-}"
       roomscanner.identity.directory.url: "${ROOMSCANNER_IDENTITY_DIRECTORY_JDBC_URL:-}"
