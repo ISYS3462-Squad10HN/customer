@@ -98,8 +98,8 @@ class PrivateReviewRoutes {
     if (failure instanceof IOException || hasStatus(failure, HttpStatus.GATEWAY_TIMEOUT)) {
       return ApiErrors.answer(
           exchange,
-          HttpStatus.GATEWAY_TIMEOUT,
-          "GATEWAY_TIMEOUT",
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "SERVICE_UNAVAILABLE",
           "Reviews did not answer in time. Check My reviews before retrying a write.");
     }
     return Mono.error(failure);

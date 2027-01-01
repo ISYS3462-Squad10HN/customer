@@ -135,6 +135,10 @@ class PrivateReviewRouteTest {
   void rejectsMissingAndUncheckableSessionsBeforeTheUpstream() throws Exception {
     int prior = requests.get();
     assertThat(send("/api/reviews", "POST", null).statusCode()).isEqualTo(401);
+    var administrator = TestTokens.customer(OWNER, Instant.now());
+    administrator.put("role", "ADMIN");
+    var adminToken = TestTokens.seal(administrator, new byte[32]);
+    assertThat(send("/api/reviews", "POST", adminToken).statusCode()).isEqualTo(403);
     var token = TestTokens.seal(TestTokens.customer(OWNER, Instant.now()), new byte[32]);
     when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(1L));
     assertThat(send("/api/reviews", "POST", token).statusCode()).isEqualTo(401);

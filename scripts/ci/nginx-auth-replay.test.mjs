@@ -161,13 +161,7 @@ describe('a lost answer', { concurrency: true, skip: !process.env.CI && 'needs D
         assert.equal(await send(`${callback}?code=synthetic&state=synthetic`, visitor), 502);
         // An ordinary read is tried again, so this stack would have shown a second callback.
         assert.equal(await send('/api/hotels'), 502);
-        const review = '/api/reviews/019af234-5100-7000-8d00-000000000003';
-        assert.equal(await send(review, visitor, 'DELETE'), 502);
         await wait(1_000);
-        const archives = await seen(review);
-        assert.equal(archives.length, 1, archives.join('\n'));
-        assert.match(archives[0], /^seen DELETE /);
-
         const callbacks = await seen(callback);
         assert.equal(callbacks.length, 1, callbacks.join('\n'));
         assert.ok((await seen('/api/hotels')).length > 1, 'the stack never retries, so it proves nothing');
@@ -178,6 +172,19 @@ describe('a lost answer', { concurrency: true, skip: !process.env.CI && 'needs D
         assert.ok(!chain.includes('198.51.100.9'), callbacks[0]);
         // Only the Cloudflare tunnel is believed. Anyone else could send this header.
         assert.equal(chain[0] === '203.0.113.7', isTunnel, callbacks[0]);
+      }));
+
+    test(`${ingress}: a review archive reaches one gateway once`, { timeout: 120_000 }, () =>
+      stack(ingress, async ({ send, seen }) => {
+        // A fresh stack is essential: the callback/read scenario marks both upstreams
+        // unavailable for fail_timeout, so a later DELETE there may never be dispatched.
+        const review = '/api/reviews/019af234-5100-7000-8d00-000000000003';
+        const visitor = { 'CF-Connecting-IP': '203.0.113.7', 'X-Forwarded-For': '198.51.100.9' };
+        assert.equal(await send(review, visitor, 'DELETE'), 502);
+        await wait(1_000);
+        const archives = await seen(review);
+        assert.equal(archives.length, 1, archives.join('\n'));
+        assert.match(archives[0], /^seen DELETE /);
       }));
   }
 

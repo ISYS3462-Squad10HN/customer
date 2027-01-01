@@ -144,8 +144,9 @@ public final class CustomerReviewService {
       UUID orderId, UUID customerId, Optional<ReviewEligibility> current, Instant now) {
     switch (ReviewEligibility.evaluate(orderId, customerId, current, now)) {
       case ELIGIBLE -> {}
-      case UNAUTHORIZED -> throw new ReviewFailure(Kind.NOT_FOUND);
-      case UNAVAILABLE -> throw ReviewFailure.eligibilityUnavailable();
+      // An unproven owner cannot tell a foreign booking from a missing projection.
+      // Both are known refusals before mutation; keep owner-only decisions below.
+      case UNAUTHORIZED, UNAVAILABLE -> throw ReviewFailure.eligibilityUnavailable();
       case TOO_EARLY ->
           throw ReviewFailure.tooEarly(current.orElseThrow().evidence().eligibleFrom());
       case NOT_CONFIRMED, REVOKED -> throw new ReviewFailure(Kind.INELIGIBLE);

@@ -39,11 +39,11 @@ class PrivateReviewFailureTest {
   void lostWriteResponseKeepsTheOutcomeUncertainWithoutExposingDetails() {
     check(
         new IOException(PRIVATE_DIAGNOSTIC),
-        HttpStatus.GATEWAY_TIMEOUT,
+        HttpStatus.SERVICE_UNAVAILABLE,
         "Check My reviews before retrying a write.");
     check(
         new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, PRIVATE_DIAGNOSTIC),
-        HttpStatus.GATEWAY_TIMEOUT,
+        HttpStatus.SERVICE_UNAVAILABLE,
         "Check My reviews before retrying a write.");
   }
 
@@ -72,7 +72,7 @@ class PrivateReviewFailureTest {
     PrivateReviewRoutes.withoutAnswer(exchange, failure).block(DEADLINE);
     assertThat(exchange.getResponse().getStatusCode()).isEqualTo(status);
     assertThat(exchange.getResponse().getBodyAsString().block(DEADLINE))
-        .contains(expected)
-        .doesNotContain(PRIVATE_DIAGNOSTIC);
+        .contains(expected, "\"code\":\"SERVICE_UNAVAILABLE\"")
+        .doesNotContain(PRIVATE_DIAGNOSTIC, "REVIEW_ELIGIBILITY_UNAVAILABLE");
   }
 }

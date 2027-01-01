@@ -120,13 +120,46 @@ class PrivateReviewHttpTest {
         .doesNotContain(ready.toString());
     assertThat(send("GET", "/reviews", OWNER, true, "").statusCode()).isEqualTo(200);
     available.set(true);
-    var foreign = send("POST", "/reviews", OTHER, true, write(early));
-    assertThat(foreign.statusCode()).isEqualTo(422);
-    assertThat(foreign.body()).doesNotContain("2099", OWNER.toString());
+    UUID unknown = UUID.randomUUID();
+    var missing = send("POST", "/reviews", OTHER, true, write(unknown));
+    assertThat(missing.statusCode()).isEqualTo(503);
+    var missingError = JSON.readTree(missing.body());
+    assertThat(missingError.path("code").asString()).isEqualTo("REVIEW_ELIGIBILITY_UNAVAILABLE");
+    for (UUID order : new UUID[] {early, ready}) {
+      var foreign = send("POST", "/reviews", OTHER, true, write(order));
+      assertThat(foreign.statusCode()).isEqualTo(missing.statusCode());
+      assertThat(foreign.headers().firstValue("cache-control")).contains("no-store");
+      var foreignError = JSON.readTree(foreign.body());
+      assertThat(foreignError.path("code")).isEqualTo(missingError.path("code"));
+      assertThat(foreignError.path("message")).isEqualTo(missingError.path("message"));
+      assertThat(foreignError.propertyNames())
+          .containsExactlyInAnyOrder("code", "message", "traceId");
+      assertThat(foreign.body()).doesNotContain("2099", OWNER.toString(), order.toString());
+    }
+    assertThat(
+            JSON.readTree(send("GET", "/reviews", OTHER, true, "").body()).path("items").isEmpty())
+        .isTrue();
     var date = send("POST", "/reviews", OWNER, true, write(early));
     assertThat(date.statusCode()).isEqualTo(422);
     assertThat(date.body()).contains("REVIEW_NOT_YET_ALLOWED", "2099-01-01");
     assertThat(send("POST", "/reviews", OWNER, true, write(ready)).statusCode()).isEqualTo(201);
+  }
+
+  @Test
+  void crossSiteRequestIsRejectedWithContractUnauthorizedAndNeverWrites() throws Exception {
+    UUID order = seed(OWNER, LocalDate.of(2025, 1, 1));
+    var request =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/reviews"))
+            .header("X-Customer-Id", OWNER.toString())
+            .header("X-Reviews-Gateway", SECRET)
+            .header("Sec-Fetch-Site", "cross-site")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(write(order)))
+            .build();
+    var rejected = client.send(request, HttpResponse.BodyHandlers.ofString());
+    assertThat(rejected.statusCode()).isEqualTo(401);
+    assertThat(rejected.headers().firstValue("www-authenticate")).contains("Bearer");
+    assertThat(send("POST", "/reviews", OWNER, true, write(order)).statusCode()).isEqualTo(201);
   }
 
   @Test

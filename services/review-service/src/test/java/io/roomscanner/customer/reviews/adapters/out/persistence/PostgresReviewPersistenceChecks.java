@@ -350,8 +350,16 @@ final class PostgresReviewPersistenceChecks {
       check(db.count("review") == 0 && db.count("review_index_change") == 0);
       var foreign =
           assertThrows(ReviewFailure.class, () -> service(db.shard).create(OTHER, order, CONTENT));
-      assertEquals(Kind.NOT_FOUND, foreign.kind());
+      assertEquals(Kind.UNAVAILABLE, foreign.kind());
+      check(foreign.isEligibilityUnavailable());
       check(foreign.eligibleFrom().isEmpty());
+      var missing =
+          assertThrows(
+              ReviewFailure.class,
+              () -> service(db.shard).create(OTHER, UUID.randomUUID(), CONTENT));
+      assertEquals(foreign.kind(), missing.kind());
+      check(missing.isEligibilityUnavailable() && missing.eligibleFrom().isEmpty());
+      check(db.count("review") == 0 && db.count("review_index_change") == 0);
       db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
       var revoked =
           assertThrows(ReviewFailure.class, () -> service(db.shard).create(OWNER, order, CONTENT));

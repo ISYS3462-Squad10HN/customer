@@ -126,13 +126,7 @@ final class PrivateReviewController {
     } catch (IllegalArgumentException failure) {
       throw validation();
     }
-    try {
-      return response(HttpStatus.CREATED).body(dto(reviews.create(owner, bookingId, content)));
-    } catch (ReviewFailure failure) {
-      // POST has no 404 variant. Never disclose the other customer's order or eligibility date.
-      if (failure.kind() == ReviewFailure.Kind.NOT_FOUND) throw ineligible();
-      throw failure;
-    }
+    return response(HttpStatus.CREATED).body(dto(reviews.create(owner, bookingId, content)));
   }
 
   @PatchMapping("/{reviewId}")
@@ -178,7 +172,8 @@ final class PrivateReviewController {
     }
     String site = request.getHeader("Sec-Fetch-Site");
     if (site != null && !"same-origin".equals(site) && !"none".equals(site)) {
-      throw new Refusal(HttpStatus.FORBIDDEN, "FORBIDDEN", "Open RoomScanner directly.");
+      // A cross-site request is not authorized for this private session boundary.
+      throw new ReviewFailure(ReviewFailure.Kind.UNAUTHENTICATED);
     }
     return id;
   }
