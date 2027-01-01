@@ -32,7 +32,17 @@ class EngagementRoutes {
 
   @Bean
   RouteLocator engagementOperations(
-      RouteLocatorBuilder routes, IdentitySessionGatewayFilterFactory sessions) {
+      RouteLocatorBuilder routes,
+      IdentitySessionGatewayFilterFactory sessions,
+      @Value("${GATEWAY_EVENT_SECRET:}") String eventSecret,
+      @Value("${GATEWAY_NOTIFICATION_SECRET:}") String inboxSecret) {
+    // A shared credential disables only these hops, leaving unrelated gateway routes available.
+    boolean shared = !eventSecret.isBlank() && eventSecret.equals(inboxSecret);
+    var event = sessions.verifiedPrivate(true, "X-Event-Gateway", shared ? "" : eventSecret);
+    var customerEvent =
+        sessions.verifiedPrivate(false, "X-Event-Gateway", shared ? "" : eventSecret);
+    var inbox =
+        sessions.verifiedPrivate(false, "X-Notification-Gateway", shared ? "" : inboxSecret);
     return routes
         .routes()
         .route(
@@ -40,7 +50,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/events", "/api/events/" + EVENT_ID).and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(true),
+                    event,
                     "event-service",
                     5000))
         .route(
@@ -48,7 +58,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/events/favorites").and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(false),
+                    customerEvent,
                     "event-service",
                     5000))
         .route(
@@ -58,7 +68,7 @@ class EngagementRoutes {
                     r.path("/api/events/" + EVENT_ID + "/favorite")
                         .and()
                         .method(HttpMethod.PUT, HttpMethod.DELETE),
-                    sessions.verifiedBearer(false),
+                    customerEvent,
                     "event-service",
                     5000))
         .route(
@@ -66,7 +76,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/notifications").and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(false),
+                    inbox,
                     "notification-service",
                     5000))
         .route(
@@ -74,7 +84,7 @@ class EngagementRoutes {
             r ->
                 forward(
                     r.path("/api/notifications/stream").and().method(HttpMethod.GET),
-                    sessions.verifiedBearer(false),
+                    inbox,
                     "notification-service",
                     65000))
         .build();

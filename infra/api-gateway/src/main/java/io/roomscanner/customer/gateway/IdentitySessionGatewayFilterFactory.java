@@ -81,25 +81,21 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
       throw new IllegalStateException(
           "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
     }
-    return verifiedSession(false, false);
+    return verifiedSession(false, null, null);
   }
 
-  /**
-   * For engagement services that must independently recheck the original bearer, including on every
-   * Inbox stream poll. Never replace their identity input with a client-supplied header.
-   */
-  GatewayFilter verifiedBearer(boolean allowAdmin) {
-    return verifiedSession(true, allowAdmin);
+  /** Sends verified claims to one private service without forwarding browser credentials. */
+  GatewayFilter verifiedPrivate(boolean allowAdmin, String header, String secret) {
+    if (!List.of("X-Event-Gateway", "X-Notification-Gateway").contains(header))
+      throw new IllegalArgumentException("Unknown private engagement hop");
+    return verifiedSession(allowAdmin, header, secret);
   }
 
-  /**
-   * A default-profile membership route can reject anonymous traffic before secrets are installed.
-   */
   GatewayFilter membershipSession() {
-    return verifiedSession(false, false);
+    return verifiedSession(false, null, null);
   }
 
-  private GatewayFilter verifiedSession(boolean keepBearer, boolean allowAdmin) {
+  private GatewayFilter verifiedSession(boolean allowAdmin, String hopHeader, String secret) {
     return (exchange, chain) -> {
       var credential = bearer(exchange.getRequest());
       if (credential.isPresent() && tokens == null) {
@@ -134,9 +130,43 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
                       : revoked.get() || session.isExpiredAt(clock.instant())
                           ? reject(
                               exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.")
-                          : chain.filter(
-                              keepBearer ? exchange : asCustomer(exchange, session.customerId())));
+                          : forwardVerified(exchange, chain, session, hopHeader, secret));
     };
+  }
+
+  private Mono<Void> forwardVerified(
+      ServerWebExchange exchange,
+      org.springframework.cloud.gateway.filter.GatewayFilterChain chain,
+      IdentityAccessTokens.Claims session,
+      String hopHeader,
+      String secret) {
+    if (hopHeader == null) return chain.filter(asCustomer(exchange, session.customerId()));
+    if (secret == null || secret.isBlank())
+      return reject(
+          exchange,
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "SERVICE_UNAVAILABLE",
+          "The service is temporarily unavailable.");
+    var privateExchange =
+        exchange
+            .mutate()
+            .request(
+                request ->
+                    request.headers(
+                        headers -> {
+                          BrowserIdentityHeaders.remove(headers);
+                          headers.remove(HttpHeaders.AUTHORIZATION);
+                          headers.remove(HttpHeaders.COOKIE);
+                          headers.set(CUSTOMER_HEADER, session.customerId().toString());
+                          headers.set("X-Customer-Role", session.role());
+                          headers.set("X-Session-Id", session.sessionId().toString());
+                          headers.set("X-Token-Id", session.tokenId().toString());
+                          headers.set(
+                              "X-Session-Expires-At", Long.toString(session.expiryEpochSecond()));
+                          headers.set(hopHeader, secret);
+                        }))
+            .build();
+    return chain.filter(privateExchange);
   }
 
   /** Present when the store answered; empty when it could not be read. */

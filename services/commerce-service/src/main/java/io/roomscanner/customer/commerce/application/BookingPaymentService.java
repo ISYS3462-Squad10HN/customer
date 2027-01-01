@@ -38,7 +38,7 @@ public class BookingPaymentService {
     this.clock = clock;
   }
 
-  boolean cardInputAvailable(String publishableKey) {
+  public boolean cardInputAvailable(String publishableKey) {
     return processor instanceof DemoPaymentProcessor card
         && card.acceptsCardTokens()
         && publishableKey != null

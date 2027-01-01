@@ -318,6 +318,11 @@ main. If fresh full-build evidence is needed, set
 cannot promote. Verify the signed guest checkpoint and unset the
 flag after successful recovery; never advance the checkpoint by hand.
 
+## Private engagement handoff
+
+See the [Testing handoff runbook](engagement-handoff.md) before enabling Event
+or Inbox session adapters. The gateway change alone does not activate delivery.
+
 ## Authenticated PMS verification
 
 See [Testing PMS booking verification](partner-journeys.md) for the opt-in customer API route and rollback.
