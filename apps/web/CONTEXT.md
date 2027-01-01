@@ -46,6 +46,28 @@ is recorded, including an unchanged market-scoped Provider response and a
 wrong-branch 404 with one owner lookup and no quote. To roll back browser
 sending, rebuild with the flag unset before rolling back compatible handlers.
 
+### Shared room photos (#89)
+
+The room list and detail use the existing ordered `images` array. Registered
+local JP/KR cities use the optional public build setting `VITE_LOCAL_ROOM_MEDIA_SCOPE`,
+one JSON object with `origin` and `pathPrefix`. For example,
+`{"origin":"https://local-provider.example","pathPrefix":"/api/catalogue-media/"}`
+is a synthetic example, not a Testing value. Unset or invalid configuration
+uses the photo fallback in a normal build. Only the explicit local demo/fixture
+mode retains its built-in images and legacy `/rooms/` fixture scope. Unknown
+markets do not inherit the local scope. For a
+registered shared market, set the optional web build argument
+`VITE_PMS_ROOM_MEDIA_ORIGINS` to a JSON object keyed by squad ID. For example,
+`{"SQUAD-9":{"origin":"https://media.squad9.example","pathPrefix":"/catalogue/"}}`
+shows the format with placeholder values. Record the owner-confirmed HTTPS
+origin and directory path prefix together; the prefix must start and end with
+a slash. An origin-only entry, missing or invalid scope leaves the room photo
+fallback in place. A whole-origin scope (prefix `/`) requires explicit owner
+agreement. The URL check covers the supplied URL, not browser redirects:
+before enabling a scope, verify public accessibility and the final redirect
+destination against the owner-approved scope. Keep unconfirmed scopes unset.
+The setting does not change PMS publication, routing or booking behavior.
+
 ### Web version and release history
 
 The footer shows a short version label and a Release history link. The public /releases page
@@ -114,3 +136,28 @@ With the web app on loopback port 4329 and Playwright/Chromium available as in t
 uses no live API: it verifies enabled button rectangles, horizontal fit, arrow
 keys and Escape/focus return at 320, 390, 768 and 1440 CSS px. It does not
 replace a signed Testing or actual device check.
+
+### Portal header polish (#233)
+
+The header preserves the five primary destinations, route access, skip link,
+focus handling and notification counts. Visible text accompanies decorative
+travel icons; the active destination has a tinted surface, stronger text and a
+short indicator. The compact grid keeps the source/tab order without a menu or
+sticky overlay. At narrow widths the rail leaves sufficient room for the active
+Account label with a reserved scrollbar; the compact layout extends to 56rem
+to avoid compressing labels when the Inbox count is visible. The Inbox badge displays up to 99+ while retaining the exact
+accessible count. Forced colors retain the text wordmark and current-link
+border; reduced motion disables the existing sliding transition.
+
+The layout follows the [MDN grid minmax guidance](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/minmax)
+and [WAI reflow technique C32](https://www.w3.org/WAI/WCAG21/Techniques/css/C32),
+using the existing design tokens and native links. Run the normal web checks.
+With the disposable local production preview on loopback port 4329 and the
+Playwright setup in [Discovery rehearsal](../../verification/discovery-rehearsal.md),
+run `node verification/portal-header.cjs` from the repository root. The browser
+check uses only synthetic requests and verifies the keyboard sequence, skip
+link, focus, five visible targets, reflow, current destination, forced colors,
+and 123 unread Inbox updates after a 503 retry, including the 320px reserved
+scrollbar and 833/897px layout transition. Also inspect desktop and phone
+screenshots and browser zoom. Signed Testing and physical devices remain
+separate evidence under #117; this does not change registered destinations.

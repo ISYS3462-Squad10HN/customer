@@ -72,7 +72,9 @@ function problems(patch: ProfilePatch, entered: ProfileDetails): FieldErrors {
 }
 
 /** Headless state of the Profile page. The view owns markup and focus. */
-export function createProfileFlow(api: ProfileApi): ProfileFlow {
+export function createProfileFlow(
+  api: Pick<ProfileApi, 'read' | 'save'>,
+): ProfileFlow {
   const store = createState<ProfileState>({ status: 'loading' });
   let visit = new AbortController();
   /** A field changed after the last save was sent. */

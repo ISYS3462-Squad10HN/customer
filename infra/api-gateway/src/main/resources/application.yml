@@ -26,6 +26,23 @@ spring:
             locator:
               enabled: false
 
+# At DEBUG or TRACE these print the path of a request, and the link of a profile picture opens it for
+# five minutes. They stay quiet even when everything else is turned up. IdentityRoutesTest runs with
+# these levels.
+logging:
+  level:
+    org.springframework.boot.webflux.autoconfigure.error.AbstractErrorWebExceptionHandler: INFO
+    org.springframework.cloud.gateway.filter.ReactiveLoadBalancerClientFilter: INFO
+    org.springframework.cloud.gateway.filter.headers.observation: INFO
+    org.springframework.cloud.gateway.handler.RoutePredicateHandlerMapping: INFO
+    org.springframework.cloud.gateway.handler.predicate.PathRoutePredicateFactory: INFO
+    org.springframework.http.codec.json.JacksonJsonEncoder: INFO
+    # Takes over from the error handler and the encoder above when those are quiet.
+    org.springframework.web.HttpLogging: INFO
+    org.springframework.web.server.adapter.HttpWebHandlerAdapter: INFO
+    reactor.netty.http.client.HttpClientConnect: INFO
+    reactor.netty.resources.DefaultPooledConnectionProvider: INFO
+
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8080}

@@ -15,10 +15,20 @@ spring:
         # Phone recovery can wait for a database that is down. Mail retries have the other thread.
         size: 2
 
-# At DEBUG or TRACE these print access tokens, phone numbers and customer IDs. They stay quiet even
-# when everything else is turned up. ProfileLoggingTest runs with these levels.
+# At DEBUG or TRACE these print access tokens, phone numbers, customer IDs and the links of pictures.
+# They stay quiet even when everything else is turned up. ProfileLoggingTest and
+# PictureLinkLoggingTest run with these levels.
 logging:
   level:
+    # Everything a client sends, headers and passwords included.
+    org.apache.coyote.http11.Http11InputBuffer: INFO
+    # The path of a request, which is the key to a picture for five minutes.
+    org.apache.catalina.authenticator.AuthenticatorBase: INFO
+    org.apache.catalina.webresources.Cache: INFO
+    org.springframework.web.servlet.DispatcherServlet: INFO
+    org.springframework.web.servlet.mvc.method.annotation.HttpEntityMethodProcessor: INFO
+    org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: INFO
+    org.springframework.web.servlet.resource.ResourceHttpRequestHandler: INFO
     # Every argument of a request handler, including the Authorization header.
     org.springframework.web.method.HandlerMethod: INFO
     # The part of a broken JSON body that could not be read.

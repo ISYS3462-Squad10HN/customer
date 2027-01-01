@@ -38,6 +38,8 @@ Reviews verification provisions a digest-pinned PostgreSQL 17 service on the dis
 
 [`nginx-auth-replay.test.mjs`](nginx-auth-replay.test.mjs) runs with the planner tests on every PR. It starts two stand-in gateways, two web proxies and one ingress in Docker for `testing.conf` and for `https.conf.template`. The gateways hang up without an answer. A Google callback must reach them once, while an ordinary read must reach them more than once. It also checks which visitor address arrives. For the template it uses the networks of the production web VM: a request from the tunnel is counted for the visitor, and a forged address changes nothing for the published HTTPS port, another container next to web, or another container next to the tunnel. Outside CI only the text checks run. Set `CI=1` to run all of it on a computer with Docker and OpenSSL.
 
+[`nginx-picture.test.mjs`](nginx-picture.test.mjs) puts each of the three proxies in front of two servers that hang up. The upload of a profile picture must reach them once, and no log of the proxy may contain the link of a picture. `CI=1` runs all of it here too.
+
 ## Container base images
 
 Every external `FROM` in `infra/docker/*Dockerfile` names a readable tag and the digest of its multi-platform index, as `image:tag@sha256:...`. Docker uses the digest, so a rebuild starts from the reviewed base even if the tag moves. [`base-images.test.mjs`](base-images.test.mjs) runs with the planner tests on every PR. It fails when an external base has no tag or digest, or when two Dockerfiles pin different digests for one tag. It does not read `COPY --from` or Compose files.
@@ -65,7 +67,7 @@ A pinned base does not make the whole image reproducible. The web images still r
 
 ## Testing fixtures
 
-Main validation passes `testing_discovery_fixture: true`, so the Discovery job builds the Testing image with the synthetic partners. It refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) opens every other service image and the web image before upload. It fails on the label `io.roomscanner.fixture`, fixture classes or fixture data. Releases use the same jobs without the flag, so their Discovery image is checked too.
+Main validation passes `testing_discovery_fixture: true`, so Discovery and Web build their Testing images. The Discovery fixture refuses any other branch and any release. [`check-fixture-boundary.sh`](check-fixture-boundary.sh) rejects the fixture label, classes or data from normal service and web images before upload. Releases use the same jobs without the flag. Pull-request CI also builds a distinct, labelled Testing Web image and checks its exact revision and both PP and PMS catalogue markers with [`check-testing-web-image.sh`](check-testing-web-image.sh); it does not export or publish that separate PR image. These checks establish fixture packaging, not signed Testing or live partner acceptance.
 
 ## Public room-media build inputs (#89)
 

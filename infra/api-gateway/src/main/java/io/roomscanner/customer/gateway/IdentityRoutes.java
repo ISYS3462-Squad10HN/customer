@@ -35,6 +35,7 @@ import reactor.core.publisher.Mono;
 class IdentityRoutes {
   private static final Logger log = LoggerFactory.getLogger(IdentityRoutes.class);
   private static final int MAX_BYTES = 16 * 1024;
+  private static final int MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
   @Bean
   RouteLocator identityOperations(
@@ -97,17 +98,36 @@ class IdentityRoutes {
                 toIdentity(
                     route.path("/api/customers/me").and().method(HttpMethod.GET, HttpMethod.PATCH),
                     timeout))
+        .route(
+            "identity-avatar",
+            route ->
+                toIdentity(
+                    route.path("/api/customers/me/avatar").and().method(HttpMethod.PUT),
+                    IdentityRoutes::limitUpload,
+                    timeout))
+        // An image element loads it without the access token. Identity checks the sealed link.
+        .route(
+            "identity-avatar-image",
+            route ->
+                toIdentity(
+                    route.path("/api/customers/avatars/{link}").and().method(HttpMethod.GET),
+                    timeout))
         .build();
   }
 
   private static Buildable<Route> toIdentity(
       BooleanSpec route, int timeout, GatewayFilter... limits) {
+    return toIdentity(route, IdentityRoutes::limitBody, timeout, limits);
+  }
+
+  private static Buildable<Route> toIdentity(
+      BooleanSpec route, GatewayFilter bodyLimit, int timeout, GatewayFilter... limits) {
     return route
         .filters(
             filters ->
                 filters
                     .filters(limits)
-                    .filter(IdentityRoutes::limitBody)
+                    .filter(bodyLimit)
                     .filter(
                         (exchange, chain) ->
                             chain
@@ -131,6 +151,17 @@ class IdentityRoutes {
           : chain.filter(exchange);
     }
     return RequestBodyLimit.check(exchange, chain::filter, MAX_BYTES, () -> tooLarge(exchange));
+  }
+
+  /** A picture goes on as it arrives, because only Identity needs all of it, and it counts too. */
+  private static Mono<Void> limitUpload(ServerWebExchange exchange, GatewayFilterChain chain) {
+    return exchange.getRequest().getHeaders().getContentLength() > MAX_AVATAR_BYTES
+        ? ApiErrors.answer(
+            exchange,
+            HttpStatus.PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Images must be 5 MB or smaller")
+        : chain.filter(exchange);
   }
 
   private static Mono<Void> tooLarge(ServerWebExchange exchange) {

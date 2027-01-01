@@ -24,6 +24,33 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 final class TestingCatalogue {
+  /** Give every known preview city synthetic inventory on Testing. */
+  static FixtureMarkets market(FixtureMarkets source) {
+    if (source == null || source.basePrice() > 0) return source;
+    int rate = 35 + Math.floorMod(source.code().hashCode(), 60);
+    return new FixtureMarkets(source.code(), source.city(), rate);
+  }
+
+  private static class ProviderMarkets {
+    static final java.util.Map<String, List<FixtureMarkets>> INDEX =
+        FixtureMarkets.all().stream()
+            .map(TestingCatalogue::market)
+            .flatMap(
+                m ->
+                    providers(m, null, null).stream()
+                        .map(p -> java.util.Map.entry(p.id().toLowerCase(Locale.ROOT), m)))
+            .collect(
+                Collectors.groupingBy(
+                    java.util.Map.Entry::getKey,
+                    Collectors.mapping(java.util.Map.Entry::getValue, Collectors.toList())));
+  }
+
+  static List<FixtureMarkets> marketsForProvider(String id) {
+    return id == null
+        ? List.of()
+        : ProviderMarkets.INDEX.getOrDefault(id.toLowerCase(Locale.ROOT), List.of());
+  }
+
   static Catalogue syntheticCatalogue(String outageMarket, String retryMarket) {
     var failed = java.util.concurrent.ConcurrentHashMap.<Boolean>newKeySet();
     return query -> {
@@ -51,7 +78,7 @@ final class TestingCatalogue {
   }
 
   private static Page find(Query query, MatchMode mode) {
-    var market = FixtureMarkets.resolve(query);
+    var market = market(FixtureMarkets.resolve(query));
     var matching =
         withinFixtureWindow(query.stay().checkIn(), query.stay().checkOut())
             ? switch (mode) {
