@@ -12,7 +12,7 @@ NETWORK = guard.NETWORK
 FIXTURE = {
     "services": {
         "identity-service": {
-            "networks": {"vm-link": {}, NETWORK: {"ipv4_address": WORKLOAD}},
+            "networks": {"vm-link": {}, NETWORK: {"interface_name": guard.INTERFACE, "ipv4_address": WORKLOAD}},
             "extra_hosts": [f"{guard.HOST}={ADAPTER}"],
         },
         "web": {"networks": {"vm-link": {}}},
@@ -48,6 +48,9 @@ class ProductionGoogleConfig(unittest.TestCase):
             lambda c: c["services"]["identity-service"]["networks"].update({"other": {}}),
             lambda c: c["services"]["identity-service"].update(network_mode="host"),
             lambda c: c["services"]["identity-service"]["networks"][NETWORK].update(ipv4_address=ADAPTER),
+            lambda c: c["services"]["identity-service"]["networks"][NETWORK].pop("interface_name"),
+            lambda c: c["services"]["identity-service"]["networks"][NETWORK].update(interface_name="eth0"),
+            lambda c: c["services"]["identity-service"]["networks"]["vm-link"].update(interface_name=guard.INTERFACE),
         ):
             config = deepcopy(FIXTURE); mutation(config)
             with self.assertRaises(ValueError): self.valid(config)

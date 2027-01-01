@@ -57,7 +57,7 @@ test('staging either backend bridge only changes the Identity network and mappin
     assert.deepEqual(identity, {
       ...ordinary.services['identity-service'],
       networks: { ...ordinary.services['identity-service'].networks,
-        'google-oauth-production': { ipv4_address: addresses.ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP } },
+        'google-oauth-production': { interface_name: 'eth4', ipv4_address: addresses.ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP } },
       extra_hosts: [`oauth2.googleapis.com=${addresses.ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP}`],
     });
     assert.deepEqual(installed.services, { ...ordinary.services, 'identity-service': identity });

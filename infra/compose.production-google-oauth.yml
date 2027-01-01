@@ -6,6 +6,8 @@ services:
     networks:
       vm-link:
       google-oauth-production:
+        # Reserve the non-primary interface; the ordinary vm-link must retain eth0.
+        interface_name: eth4
         ipv4_address: ${ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP:?set the approved private Identity address}
     extra_hosts:
       - "oauth2.googleapis.com:${ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP:?set the approved local adapter address}"

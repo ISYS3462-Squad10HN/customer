@@ -4,6 +4,7 @@ import json
 import sys
 
 NETWORK = "google-oauth-production"
+INTERFACE = "eth4"
 HOST = "oauth2.googleapis.com"
 PRIVATE = tuple(ipaddress.IPv4Network(value) for value in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -33,13 +34,17 @@ def validate(config, subnet_value, workload_value, adapter_value):
     members = {name for name, service in services.items() if NETWORK in (service.get("networks") or {})}
     need(members == {"identity-service"} and set(identity["networks"]) == {"vm-link", NETWORK})
     need(not identity.get("network_mode"))
+    # Keep the ordinary primary attachment unchanged; the new bridge cannot claim its interface.
+    need(identity["networks"]["vm-link"] in (None, {}))
     need(bridge.get("internal") is True and not bridge.get("external") and not bridge.get("attachable"))
+    # This checks the rendered model, not Docker's live inspection metadata. Do not
+    # allow operator-supplied driver options merely because an engine reports defaults.
     need(bridge.get("driver", "bridge") == "bridge" and not bridge.get("driver_opts"))
     need(not bridge.get("enable_ipv6") and bridge.get("enable_ipv4", True))
     ipam = bridge["ipam"]
     need(set(ipam) <= {"driver", "config"} and ipam.get("driver", "default") == "default")
     need(ipam["config"] == [{"subnet": str(subnet), "gateway": str(adapter)}])
-    need(identity["networks"][NETWORK] == {"ipv4_address": str(workload)})
+    need(identity["networks"][NETWORK] == {"interface_name": INTERFACE, "ipv4_address": str(workload)})
     need(identity.get("extra_hosts") == [f"{HOST}={adapter}"])
     for name, service in services.items():
         if name != "identity-service":
