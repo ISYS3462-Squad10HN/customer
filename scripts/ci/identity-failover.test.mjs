@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   choose,
   createStack,
@@ -12,78 +14,115 @@ import {
 
 const localHost = "npipe:////./pipe/dockerDesktopLinuxEngine";
 
-/** Docker with only the commands that a stack uses. It records every command with its environment. */
-function fakeDocker({ resources = [], up = services, downFails = false } = {}) {
+/** What a project needs, with the names that Compose gives it. */
+const parts = (project) => [
+  { kind: "network", name: `${project}_default` },
+  { kind: "volume", name: `${project}_shard-a-data` },
+  ...services.map((service) => ({
+    kind: "container",
+    name: `${project}-${service}-1`,
+    service,
+  })),
+];
+
+/**
+ * Docker with only the commands that a stack uses. It records every command with its environment.
+ * Like the real one, it uses an existing volume of the same name. `beforeCreate` changes the
+ * resources between the check and the creation. `refusals` is how often a volume is still in use.
+ */
+function fakeDocker({
+  resources = [],
+  failAt = Infinity,
+  refusals = 0,
+  beforeCreate = () => {},
+} = {}) {
   const commands = [];
+  const started = [];
   let made = 0;
+  const compose = ([, , project, , , command], env) => {
+    const planned = parts(project);
+    if (command === "config") {
+      const named = (kind) =>
+        Object.fromEntries(
+          planned
+            .filter((entry) => entry.kind === kind)
+            .map(({ name }) => [name, { name }]),
+        );
+      return JSON.stringify({
+        networks: named("network"),
+        volumes: named("volume"),
+      });
+    }
+    if (command === "create") {
+      beforeCreate(resources, project);
+      for (const [index, part] of planned.entries()) {
+        if (index === failAt) throw new Error("create failed");
+        const same = resources.find(
+          ({ kind, name }) => kind === part.kind && name === part.name,
+        );
+        if (same && part.kind !== "volume") throw new Error("name in use");
+        const labels = { project, run: env.FAILOVER_RUN };
+        if (!same)
+          resources.push({ ...part, ...labels, id: `id${(made += 1)}` });
+      }
+    }
+    if (command === "up") started.push(project);
+    return "";
+  };
   const execute = (program, args, { env }) => {
     assert.equal(program, "docker");
     commands.push({ args, env });
-    const text = args.join(" ");
-    if (text.startsWith("context inspect")) return `${localHost}\n`;
-    const project = /label=com\.docker\.compose\.project=(\S+)/.exec(text)?.[1];
-    const own = resources.filter((entry) => entry.project === project);
-    const ofKind = (kind) => own.filter((entry) => entry.kind === kind);
-    if (args[0] === "ps" && args.includes("--format"))
-      return ofKind("container")
-        .map((c) => `${c.service} ${c.id}`)
+    if (args[0] === "context") return `${localHost}\n`;
+    if (args[0] === "compose") return compose(args, env);
+    const kind = ["network", "volume"].includes(args[0])
+      ? args[0]
+      : "container";
+    if (args[0] === "ps" || args[1] === "ls") {
+      const [, label, value] = /label=(\S+)=(\S+)/.exec(args.join(" ")) ?? [];
+      const key = { "io.roomscanner.failover.run": "run" }[label] ?? "project";
+      const found = resources.filter(
+        (entry) => entry.kind === kind && (!label || entry[key] === value),
+      );
+      const withIds = args.at(-1).includes(".ID");
+      return found
+        .map((entry) => (withIds ? `${entry.service} ${entry.id}` : entry.name))
         .join("\n");
-    if (args[0] === "ps")
-      return ofKind("container")
-        .map((c) => c.id)
-        .join("\n");
-    if (args[1] === "ls")
-      return ofKind(args[0])
-        .map((entry) => entry.id)
-        .join("\n");
-    if (args[0] === "compose") {
-      assert.deepEqual([args[1], args[3]], ["-p", "-f"]);
-      const name = args[2];
-      if (args[5] === "up") {
-        const add = (kind, service) =>
-          resources.push({
-            kind,
-            service,
-            project: name,
-            id: `id${(made += 1)}`,
-          });
-        add("network");
-        add("volume");
-        for (const service of up) add("container", service);
-        if (up.length < services.length) throw new Error("up failed");
-      } else if (args[5] === "down" && !downFails) {
-        const kept = resources.filter((entry) => entry.project !== name);
-        resources.splice(0, resources.length, ...kept);
-      }
     }
+    if (args.includes("rm") && kind === "volume" && refusals-- > 0)
+      throw new Error("volume is in use");
+    if (args.includes("rm"))
+      for (const name of args.slice(args.indexOf("rm") + 1)) {
+        const index = resources.findIndex(
+          (entry) => entry.kind === kind && entry.name === name,
+        );
+        if (index >= 0) resources.splice(index, 1);
+      }
     return "";
   };
+  const reading = ["ps", "context", "ls", "config"];
   const changing = () =>
     commands
       .map(({ args }) => args)
-      .filter(
-        ([first, second]) =>
-          first !== "ps" && first !== "context" && second !== "ls",
-      );
-  return { commands, changing, execute, resources };
+      .filter((args) => !args.some((arg) => reading.includes(arg)));
+  return { commands, changing, execute, resources, started };
 }
 const stackOn = (docker, options = {}) =>
   createStack({
     file: "f.yml",
     environment: {},
     execute: docker.execute,
+    pause: () => {},
     ...options,
   });
+const projectOf = (id) => `roomscanner-identity-failover-${id}`;
 /** The stack of an earlier run with KEEP_STACK=1. */
-const retained = () => [
-  {
-    kind: "container",
-    service: "shard-a",
-    project: "roomscanner-identity-failover-old",
-    id: "old1",
-  },
-  { kind: "volume", project: "roomscanner-identity-failover-old", id: "old2" },
-];
+const retained = () =>
+  parts(projectOf("old")).map((part, index) => ({
+    ...part,
+    project: projectOf("old"),
+    run: "earlier",
+    id: `old${index}`,
+  }));
 
 test("two runs never share a project, and the file fixes no name or host port", () => {
   const docker = fakeDocker();
@@ -102,15 +141,12 @@ test("a run leaves a retained stack alone, from the start to the cleanup", () =>
   const stack = stackOn(docker, { id: "new" });
   stack.start();
   stack.change("kill", "shard-a");
-  assert.notEqual(stack.container("shard-a"), "old1");
+  assert.match(stack.container("shard-a"), /^id/);
   stack.close();
   assert.deepEqual(docker.resources, retained());
+  assert.deepEqual(docker.started, [projectOf("new")]);
   for (const args of docker.changing())
-    assert.ok(
-      args[2] === "roomscanner-identity-failover-new" ||
-        args[1].startsWith("id"),
-      args.join(" "),
-    );
+    assert.doesNotMatch(args.join(" "), /failover-old|old\d/);
 });
 
 test("a kept stack stays, and a refused one is never offered for removal", (t) => {
@@ -132,36 +168,89 @@ test("a kept stack stays, and a refused one is never offered for removal", (t) =
   assert.deepEqual(docker.resources, made);
 });
 
-test("a project that already exists is refused and not removed", () => {
-  for (const entry of retained()) {
-    const docker = fakeDocker({ resources: [entry] });
-    const stack = stackOn(docker, { id: "old" });
-    assert.throws(() => stack.start(), /already exists/);
+test("a name that is taken is refused, with or without the labels of Compose", () => {
+  for (const kept of retained())
+    for (const entry of [
+      kept,
+      { ...kept, project: undefined, run: undefined },
+      { ...kept, project: "another-project", run: undefined },
+      { ...kept, name: "another-name" },
+    ]) {
+      const docker = fakeDocker({ resources: [entry] });
+      const stack = stackOn(docker, { id: "old" });
+      assert.throws(() => stack.start(), /already exists/);
+      stack.close();
+      assert.deepEqual(docker.resources, [entry]);
+      assert.deepEqual(docker.changing(), []);
+    }
+});
+
+test("a resource that appears after the check is neither used nor removed", () => {
+  for (const { kind, name } of parts(projectOf("new"))) {
+    const foreign = { kind, name, id: "foreign" };
+    const docker = fakeDocker({ beforeCreate: (all) => all.push(foreign) });
+    const stack = stackOn(docker, { id: "new" });
+    assert.throws(() => stack.start(), /made by this run|name in use/);
     stack.close();
-    assert.deepEqual(docker.resources, [entry]);
-    assert.deepEqual(docker.changing(), []);
+    assert.deepEqual(docker.started, []);
+    assert.deepEqual(docker.resources, [foreign]);
   }
 });
 
-test("a start that fails halfway removes only its own part", () => {
-  const docker = fakeDocker({
-    resources: retained(),
-    up: ["directory", "redis"],
-  });
+test("the cleanup leaves a resource of the same project that this run did not make", () => {
+  const docker = fakeDocker();
   const stack = stackOn(docker, { id: "new" });
-  assert.throws(() => stack.start(), /up failed/);
+  stack.start();
+  const added = {
+    kind: "volume",
+    name: `${projectOf("new")}_later`,
+    project: projectOf("new"),
+    id: "later",
+  };
+  docker.resources.push(added);
+  stack.close();
+  assert.deepEqual(docker.resources, [added]);
+});
+
+test("a start that fails halfway removes only its own part", () => {
+  const docker = fakeDocker({ resources: retained(), failAt: 4 });
+  const stack = stackOn(docker, { id: "new" });
+  assert.throws(() => stack.start(), /create failed/);
   assert.throws(
     () => stack.change("kill", "shard-a"),
     /this run has no shard-a/,
   );
+  assert.ok(docker.resources.length > retained().length);
   stack.close();
   assert.deepEqual(docker.resources, retained());
 });
 
-test("a cleanup that leaves something behind is reported", () => {
-  const stack = stackOn(fakeDocker({ downFails: true }));
+test("a container that Docker finishes after a failed start is removed too", () => {
+  const docker = fakeDocker({ failAt: 4 });
+  let pauses = 0;
+  const pause = () => {
+    pauses += 1;
+    if (pauses !== 5) return;
+    const run = docker.commands.at(-1).env.FAILOVER_RUN;
+    docker.resources.push({ kind: "container", name: "late", run });
+  };
+  const stack = stackOn(docker, { pause });
+  assert.throws(() => stack.start(), /create failed/);
+  stack.close();
+  assert.deepEqual(docker.resources, []);
+  // Found after 5 pauses. Then nothing for 11 checks in a row.
+  assert.equal(pauses, 16);
+});
+
+test("the cleanup tries again, and reports what stays", () => {
+  const docker = fakeDocker({ refusals: 2 });
+  const stack = stackOn(docker);
   stack.start();
-  assert.throws(() => stack.close(), /was not removed completely/);
+  stack.close();
+  assert.deepEqual(docker.resources, []);
+  const stuck = stackOn(fakeDocker({ refusals: Infinity }));
+  stuck.start();
+  assert.throws(() => stuck.close(), /was not removed completely/);
 });
 
 test("only a Docker engine on this computer is used", () => {
@@ -177,7 +266,7 @@ test("only a Docker engine on this computer is used", () => {
     const docker = fakeDocker();
     if (host) {
       assert.throws(
-        () => stackOn(docker, { environment: { DOCKER_HOST: host } }),
+        () => stackOn(docker, { environment: { DOCKER_HOST: host } }).start(),
         /on this computer/,
       );
       assert.deepEqual(docker.commands, []);
@@ -198,14 +287,17 @@ test("Docker and Compose settings of the shell do not reach a command", () => {
   const stack = stackOn(docker, { environment, values: { KEY: "k" } });
   stack.start();
   stack.close();
-  for (const { env } of docker.commands.slice(1))
-    assert.deepEqual(env, {
+  for (const { env } of docker.commands.slice(1)) {
+    const { FAILOVER_RUN, ...rest } = env;
+    assert.match(FAILOVER_RUN, /^[0-9a-f]{32}$/);
+    assert.deepEqual(rest, {
       PATH: "p",
       DOCKER_CONFIG: "c",
       KEY: "k",
       DOCKER_HOST: localHost,
       COMPOSE_DISABLE_ENV_FILE: "1",
     });
+  }
 });
 
 test("only the names of scenarios are accepted", async () => {
@@ -214,6 +306,25 @@ test("only the names of scenarios are accepted", async () => {
   assert.deepEqual(choose(["second", "second"], scenarios), ["second"]);
   for (const name of ["toString", "constructor", "__proto__", "First", ""])
     assert.throws(() => choose([name], scenarios), /Unknown scenario/);
+});
+
+test("a wrong name stops the script before it looks for Docker", () => {
+  const script = new URL(
+    "../../verification/identity-failover.mjs",
+    import.meta.url,
+  );
+  // This engine would be refused too, so the message shows which check comes first.
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [fileURLToPath(script), "nope"],
+    {
+      encoding: "utf8",
+      env: { DOCKER_HOST: "ssh://nobody@docker.example" },
+    },
+  );
+  assert.equal(status, 1);
+  assert.match(stderr, /Unknown scenario/);
+  assert.doesNotMatch(stderr, /on this computer/);
 });
 
 test("a run passes only when every chosen scenario ran and passed", async (t) => {

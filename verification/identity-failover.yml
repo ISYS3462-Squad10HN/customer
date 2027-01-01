@@ -1,8 +1,13 @@
 # Disposable stack for identity-failover.mjs (#95). The script supplies the random keys and passwords,
 # and its own project name for every run. Host ports are random, so that runs cannot collide.
 
+# The script removes only what has the label of its own run.
+x-run: &run
+  io.roomscanner.failover.run: ${FAILOVER_RUN:?}
+
 x-postgres: &postgres
   image: postgres:17-alpine
+  labels: *run
   # The log shows which Identity instance read which store. Synthetic data only.
   command: [postgres, -c, log_statement=all, -c, 'log_line_prefix=client=%h ']
   mem_limit: 128m
@@ -14,6 +19,7 @@ x-postgres: &postgres
 
 # Only images that were built here, never one with the same name from a public registry.
 x-java: &java
+  labels: *run
   pull_policy: never
   mem_limit: 512m
   security_opt: [no-new-privileges:true]
@@ -85,6 +91,7 @@ services:
       - shard-b-data:/var/lib/postgresql/data
   redis:
     image: redis:7.4-alpine
+    labels: *run
     mem_limit: 64m
     tmpfs: /data
     command: [redis-server, --save, '', --requirepass, '${IDENTITY_PASSWORD:?}']
@@ -107,7 +114,10 @@ services:
       GATEWAY_AUTH_REQUESTS_PER_MINUTE: '100000'
     ports: ['127.0.0.1::8080']
 
+networks:
+  default: { labels: *run }
+
 volumes:
-  directory-data:
-  shard-a-data:
-  shard-b-data:
+  directory-data: { labels: *run }
+  shard-a-data: { labels: *run }
+  shard-b-data: { labels: *run }

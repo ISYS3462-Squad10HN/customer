@@ -18,15 +18,17 @@ node verification/identity-failover.mjs
 node verification/identity-failover.mjs frozenShard killedInstance
 ```
 
-`ROOMSCANNER_IMAGE_TAG` selects another image tag. The script first prints the commit, the versions of Node, Docker and Compose, and the ID, build time and recorded revision of every image. Keep these lines with the result.
+A wrong name stops the script before it looks for Docker. `ROOMSCANNER_IMAGE_TAG` selects another image tag. The script first prints the commit, the versions of Node, Docker and Compose, and the ID, build time and recorded revision of every image. Keep these lines with the result.
 
 ### What a run may touch
 
 [identity-failover-stack.mjs](identity-failover-stack.mjs) handles the stack, and [its tests](../scripts/ci/identity-failover.test.mjs) run on every pull request with a stand-in for Docker.
 
-- **Own resources only.** Each run has a random project name and random loopback ports, so two runs can work at the same time. It pauses, kills and starts containers only by the IDs that it created. It removes only its own project.
-- **Nothing existing.** A run stops without a change if its project already has a container, network or volume.
+- **Own resources only.** Each run has a random project name and random loopback ports, so two runs can work at the same time. Every container, network and volume carries a label with a second random value, which only this run knows. The script pauses, kills and starts containers by the IDs that it created, and removes only what has its label.
+- **Nothing existing.** Before the start, the script asks Compose for the names it will use. It stops without a change if one of them is taken on this computer, also by something that Compose did not make.
+- **Checked before anything runs.** The script creates all parts first and starts them only when each one has its label. So a volume that appears in between is not written to, and is not removed.
 - **This computer only.** The Docker engine must be a socket or pipe of this computer. An SSH or TCP address is refused, and Docker or Compose settings of the shell are not passed on.
+- **Complete cleanup.** If the creation stops halfway, Docker still finishes some containers seconds later. The cleanup then goes on until it has found nothing for 10 seconds.
 - **Kept stacks.** `KEEP_STACK=1` leaves the stack running, so that you can read its logs. The script prints the command that removes it. If a run was cut off, find its project with `docker compose ls -a` and use the same command. Later runs never remove it.
 
 ## What it checks

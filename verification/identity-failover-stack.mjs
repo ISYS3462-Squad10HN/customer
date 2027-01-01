@@ -4,6 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
 const prefix = 'roomscanner-identity-failover-';
+/** identity-failover.yml puts it on every container, network and volume. */
+const runLabel = 'io.roomscanner.failover.run';
 export const services = [
   'directory',
   'shard-a',
@@ -27,8 +29,8 @@ export function requireLocalEngine(host) {
 }
 
 /**
- * Nothing exists until start(). It refuses a project that already has resources, and close() only
- * touches the project that start() made.
+ * Docker is not asked anything before start(). Every resource gets the label of this run, which
+ * nothing else can have. start() refuses names that are taken, and close() removes by that label.
  */
 export function createStack({
   file,
@@ -36,44 +38,87 @@ export function createStack({
   environment = process.env,
   execute = execFileSync,
   id = randomBytes(6).toString('hex'),
+  pause = () =>
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000),
 }) {
   const project = prefix + id;
+  const run = randomBytes(16).toString('hex');
   const options = {
     encoding: 'utf8',
     maxBuffer: 2 ** 28,
     stdio: ['ignore', 'pipe', 'pipe'],
   };
-  const host = requireLocalEngine(
-    environment.DOCKER_HOST ||
-      execute(
-        'docker',
-        ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
-        { ...options, env: environment },
-      ).trim(),
-  );
-  // Another project name, file or engine in the shell must not redirect a command.
-  const ambient = /^(COMPOSE_|DOCKER_(?!CONFIG$))/i;
-  const env = {
-    ...Object.fromEntries(
-      Object.entries(environment).filter(([name]) => !ambient.test(name)),
-    ),
-    ...values,
-    DOCKER_HOST: host,
-    COMPOSE_DISABLE_ENV_FILE: '1',
+  /** The environment of every command. The first command looks for the engine. */
+  const connect = () => {
+    const host = requireLocalEngine(
+      environment.DOCKER_HOST ||
+        execute(
+          'docker',
+          ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+          { ...options, env: environment },
+        ).trim(),
+    );
+    // Another project name, file or engine in the shell must not redirect a command.
+    const ambient = /^(COMPOSE_|DOCKER_(?!CONFIG$))/i;
+    return {
+      ...Object.fromEntries(
+        Object.entries(environment).filter(([name]) => !ambient.test(name)),
+      ),
+      ...values,
+      FAILOVER_RUN: run,
+      DOCKER_HOST: host,
+      COMPOSE_DISABLE_ENV_FILE: '1',
+    };
   };
-  const docker = (...args) =>
-    execute('docker', args, { ...options, env }).trim();
+  let env;
+  const docker = (...args) => {
+    env ??= connect();
+    return execute('docker', args, { ...options, env }).trim();
+  };
   const compose = (...args) =>
     docker('compose', '-p', project, '-f', file, ...args);
-  const mine = ['--filter', `label=com.docker.compose.project=${project}`];
-  const resources = () =>
-    [
-      docker('ps', '-aq', ...mine),
-      docker('network', 'ls', '-q', ...mine),
-      docker('volume', 'ls', '-q', ...mine),
-    ].flatMap((list) => list.split('\n').filter(Boolean));
+  const lines = (...args) =>
+    docker(...args)
+      .split('\n')
+      .filter(Boolean);
+  /** Names of the resources on this engine, all of them or only those with a label. */
+  const names = (label) => {
+    const filter = label ? ['--filter', `label=${label}`] : [];
+    return {
+      containers: lines('ps', '-a', ...filter, '--format', '{{.Names}}'),
+      networks: lines('network', 'ls', ...filter, '--format', '{{.Name}}'),
+      volumes: lines('volume', 'ls', ...filter, '--format', '{{.Name}}'),
+    };
+  };
+  /** The names that Compose will use, as Compose itself resolves them. */
+  const planned = () => {
+    const config = JSON.parse(compose('config', '--format', 'json'));
+    const resolved = (entries) => Object.values(entries).map((e) => e.name);
+    return {
+      containers: services.map((service) => `${project}-${service}-1`),
+      networks: resolved(config.networks),
+      volumes: resolved(config.volumes),
+    };
+  };
+  const own = `${runLabel}=${run}`;
+  /** Tries to remove everything this run made, and returns the names it found. */
+  const removeOwn = () => {
+    const made = names(own);
+    for (const [command, found] of [
+      [['rm', '-f', '-v'], made.containers],
+      [['network', 'rm'], made.networks],
+      [['volume', 'rm'], made.volumes],
+    ])
+      try {
+        if (found.length) docker(...command, ...found);
+      } catch {
+        // close() tries again, and reports what stays.
+      }
+    return Object.values(made).flat();
+  };
 
   let created = false;
+  let complete = false;
   let containers = new Map();
   /** The container that this run made. Its ID never belongs to another container. */
   const container = (service) => {
@@ -86,30 +131,42 @@ export function createStack({
     docker,
     container,
     start() {
+      const plan = planned();
+      const existing = names();
+      const labelled = names(`com.docker.compose.project=${project}`);
+      const taken = Object.keys(plan).flatMap((kind) => [
+        ...labelled[kind],
+        ...existing[kind].filter((name) => plan[kind].includes(name)),
+      ]);
       assert.deepEqual(
-        resources(),
+        [...new Set(taken)],
         [],
         `${project} already exists. Nothing was changed`,
       );
       created = true;
-      compose('up', '-d');
+      // Nothing runs, and so nothing is written, before every part is known to be new.
+      compose('create');
+      complete = true;
+      const made = names(own);
+      for (const kind of Object.keys(plan))
+        assert.deepEqual(
+          made[kind].sort(),
+          plan[kind].sort(),
+          `not all ${kind} were made by this run`,
+        );
       const format = '{{.Label "com.docker.compose.service"}} {{.ID}}';
-      const found = docker(
-        'ps',
-        '-a',
-        '--no-trunc',
-        ...mine,
-        '--format',
-        format,
-      )
-        .split('\n')
-        .map((line) => line.split(' '));
-      assert.deepEqual(
-        found.map(([service]) => service).sort(),
-        [...services].sort(),
-        'every service must have exactly one container',
+      containers = new Map(
+        lines(
+          'ps',
+          '-a',
+          '--no-trunc',
+          '--filter',
+          `label=${own}`,
+          '--format',
+          format,
+        ).map((line) => line.split(' ')),
       );
-      containers = new Map(found);
+      compose('up', '-d', '--no-recreate');
     },
     /** Everything a service has logged. PostgreSQL logs to stderr. */
     logs(service) {
@@ -136,12 +193,17 @@ export function createStack({
         );
         return;
       }
-      compose('down', '-v');
-      assert.deepEqual(
-        resources(),
-        [],
-        `${project} was not removed completely`,
-      );
+      // Docker goes on with a creation that was broken off. Its containers were seen up to 5 seconds
+      // later, so then nothing may be found for 10 seconds.
+      const needed = complete ? 1 : 11;
+      let left = removeOwn();
+      let empty = left.length ? 0 : 1;
+      for (let again = 0; empty < needed && again < 60; again += 1) {
+        pause();
+        left = removeOwn();
+        empty = left.length ? 0 : empty + 1;
+      }
+      assert.deepEqual(left, [], `${project} was not removed completely`);
     },
   };
 }
