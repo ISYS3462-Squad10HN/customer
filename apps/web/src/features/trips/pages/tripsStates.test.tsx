@@ -33,8 +33,20 @@ const pendingService = {
 
 test('shows a skeleton while bookings load', async () => {
   await act(async () => root.render(<TripsPage service={pendingService} />));
-  expect(host.querySelector('.rs-skeleton')?.textContent).toContain(
-    'Loading bookings',
+  // The label is outside the busy rows, so it is read at once.
+  const status = host.querySelector('.rs-visually-hidden[role="status"]');
+  expect(status?.textContent).toBe('Loading bookings…');
+  expect(status?.closest('[aria-busy]')).toBeNull();
+  expect(status?.nextElementSibling?.className).toBe('rs-skeleton');
+  expect(status?.nextElementSibling?.getAttribute('aria-busy')).toBe('true');
+  // Only a loading message is a status. The standing note about order recovery is
+  // read with the page, not announced over it.
+  const announced = [...host.querySelectorAll('[role="status"]')]
+    .map((node) => node.textContent)
+    .filter(Boolean);
+  expect(announced).toEqual(['Loading bookings…']);
+  expect(host.textContent).toContain(
+    'Recent order recovery is not connected yet',
   );
 });
 

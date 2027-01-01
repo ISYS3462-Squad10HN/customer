@@ -17,32 +17,3 @@
   display: inline-block;
   color: var(--rs-color-brand);
 }
-
-.auth__submit-label {
-  position: relative;
-}
-
-.auth__submit-label[data-pending]::before {
-  content: '';
-  position: absolute;
-  inset-block-start: calc(50% - 0.45em);
-  inset-inline-end: calc(100% + 0.5rem);
-  inline-size: 0.9em;
-  block-size: 0.9em;
-  box-sizing: border-box;
-  border: 2px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .auth__submit-label[data-pending]::before {
-    animation: auth-submit-spin 0.8s linear infinite;
-  }
-}
-
-@keyframes auth-submit-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}

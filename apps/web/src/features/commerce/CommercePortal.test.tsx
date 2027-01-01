@@ -1371,8 +1371,18 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
 
   // A keyboard user stays on the button when the retry fails again (#284).
   button('Check the room again').focus();
+  let release!: (response: Response) => void;
+  discovery(() => new Promise<Response>((resolve) => (release = resolve)));
   await click('Check the room again');
   expect(document.activeElement).toBe(button('Check the room again'));
+  // While the check runs, its message is read from a section that is not busy.
+  const confirming = [...host.querySelectorAll('[role="status"]')].find(
+    (node) => node.textContent?.includes('Confirming the selected branch'),
+  );
+  expect(confirming).toBeDefined();
+  expect(confirming?.closest('[aria-busy="true"]')).toBeNull();
+  await act(async () => release(json({ message: 'down' }, 503)));
+  expect(host.textContent).toContain('We couldn’t confirm this room right now');
 
   discovery(() => detail(branch));
   await click('Check the room again');
@@ -1612,9 +1622,10 @@ test('checkout shows a skeleton while the quote is loading and an actionable emp
       : base(url, init),
   );
   await mount(checkout);
-  expect(host.querySelector('.rs-skeleton')?.textContent).toContain(
-    'Checking availability and price',
-  );
+  // The label is in the status before the busy rows.
+  expect(
+    host.querySelector('.rs-skeleton')?.previousElementSibling?.textContent,
+  ).toContain('Checking availability and price');
   await act(async () => finish(json(quote)));
   expect(button('Pay')).toBeDefined();
 });

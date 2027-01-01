@@ -273,7 +273,7 @@ export function SignInForm({
           aria-describedby={!online ? offlineNotice : undefined}
         >
           <span
-            className="auth__submit-label"
+            className="rs-pending-label"
             data-pending={submitting || undefined}
           >
             {submitting ? 'Signing in…' : 'Sign in'}

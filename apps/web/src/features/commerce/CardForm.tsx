@@ -113,8 +113,9 @@ export function CardForm({
       onCard(undefined);
     };
   }, [publishableKey, amountMinor, currency, onCard, attempt]);
+  // The skeleton marks its own rows busy, so its label is read at once.
   return (
-    <fieldset className="card-form" aria-busy={state === 'loading'}>
+    <fieldset className="card-form">
       <legend>Card details</legend>
       <div ref={field} hidden={state === 'failed'} />
       {state === 'loading' && (

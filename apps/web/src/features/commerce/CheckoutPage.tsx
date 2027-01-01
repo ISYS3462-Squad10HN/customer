@@ -293,7 +293,6 @@ function BranchCheck({
     return (
       <section
         className="purchase-summary"
-        aria-busy="true"
         aria-label="Confirming the selected branch"
         tabIndex={-1}
         ref={(node) => {
@@ -303,10 +302,11 @@ function BranchCheck({
         <LoadingState label="Confirming the selected branch…" />
       </section>
     );
-  // The button stays mounted while a retry runs, so keyboard focus stays on it.
+  // The button stays mounted while a retry runs, so keyboard focus stays on it. The
+  // section is not busy, so its status is read while the check runs.
   if (checking || outcome === 'unavailable')
     return (
-      <section className="purchase-summary" aria-busy={checking}>
+      <section className="purchase-summary">
         <p role={checking ? 'status' : 'alert'}>
           {checking
             ? 'Confirming the selected branch…'
@@ -738,7 +738,8 @@ function QuoteReview({
       )}
       <div className="checkout-main">
         <GuestDetails selection={selection} />
-        <section className="purchase-summary checkout-payment" aria-busy={busy}>
+        {/* Not busy: the payment messages inside must be read while a request runs. */}
+        <section className="purchase-summary checkout-payment">
           <h2 tabIndex={-1} ref={stepHeading}>
             {booking
               ? 'Your order'
