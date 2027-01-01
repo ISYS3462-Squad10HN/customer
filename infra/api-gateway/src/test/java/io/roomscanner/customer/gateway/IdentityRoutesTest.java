@@ -138,14 +138,28 @@ class IdentityRoutesTest {
   }
 
   @Test
-  void theGeneralLimitGuardsRoutesOutsideAuth() throws Exception {
+  void theGeneralLimitGuardsEveryProfileRoute() throws Exception {
     for (int i = 0; i < 60; i++) {
       assertThat(profile("GET", "me", "").statusCode()).isEqualTo(200);
     }
-    var refused = profile("GET", "me", "");
-    assertThat(refused.statusCode()).isEqualTo(429);
-    assertThat(refused.headers().firstValue("Retry-After")).isPresent();
-    assertThat(refused.body()).contains("RATE_LIMITED");
+    int before = SEEN.get();
+    for (String operation :
+        List.of("GET me", "PATCH me", "PUT me/avatar", "GET avatars/a-link_1")) {
+      String[] parts = operation.split(" ");
+      var refused = profile(parts[0], parts[1], parts[0].equals("GET") ? "" : "{}");
+      // RateLimited in the browser contract.
+      assertThat(refused.statusCode()).as(operation).isEqualTo(429);
+      assertThat(refused.headers().firstValue("Retry-After").map(Integer::parseInt).orElseThrow())
+          .as(operation)
+          .isBetween(1, 60);
+      assertThat(refused.headers().firstValue("Content-Type").orElseThrow())
+          .startsWith("application/json");
+      var error = new JsonMapper().readTree(refused.body());
+      assertThat(error.path("code").asString()).isEqualTo("RATE_LIMITED");
+      assertThat(error.path("message").asString()).isNotBlank();
+      assertThat(error.path("traceId").asString()).isNotBlank();
+    }
+    assertThat(SEEN).hasValue(before);
     // The two allowances are separate.
     assertThat(send(customer, "POST", "sessions", "{}").statusCode()).isEqualTo(200);
   }

@@ -1,7 +1,6 @@
 package io.roomscanner.customer.gateway;
 
 import java.time.Clock;
-import java.util.Base64;
 import java.util.List;
 import java.util.function.LongSupplier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,25 +8,27 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
  * The general request limits of BE-U04, on every route: one allowance per signed-in customer,
- * whatever their address, and a lower one per source address for everybody else. A token counts for
- * its customer only if Identity sealed it and it has not expired, so nobody can spend another
- * customer's allowance or invent a new one. The route still decides whether the session is valid.
+ * whatever their address, and a lower one per source address for everybody else. A customer counts
+ * as signed in only with a session that the protected routes would accept too. A revoked, expired
+ * or foreign token, another role and a session that cannot be checked count by address, so they
+ * cannot spend a customer's allowance. This filter never admits a session: that stays with the
+ * route.
  */
 @Component
 class RequestRateLimit implements GlobalFilter, Ordered {
-  /** Before the filters of a route, so a refused request costs no Redis lookup and no body. */
+  /** Before the filters of a route, so a refused request is not read or forwarded. */
   private static final int ORDER = -100;
 
-  private final IdentityAccessTokens tokens;
+  private final CustomerSessions sessions;
   private final SourceRateLimit signedIn;
   private final SourceRateLimit anonymous;
-  private final Clock clock;
 
   @Autowired
   RequestRateLimit(
@@ -35,34 +36,28 @@ class RequestRateLimit implements GlobalFilter, Ordered {
       @Value("${roomscanner.gateway.limits.signed-in-per-minute}") int signedInPerMinute,
       @Value("${roomscanner.gateway.limits.anonymous-per-minute}") int anonymousPerMinute,
       @Value("${roomscanner.gateway.trusted-proxies}") int trustedProxies,
-      @Value("${roomscanner.gateway.trusted-peers}") List<String> trustedPeers) {
+      @Value("${roomscanner.gateway.trusted-peers}") List<String> trustedPeers,
+      ReactiveStringRedisTemplate revocations) {
     this(
-        accessKey,
+        new CustomerSessions(accessKey, revocations, Clock.systemUTC()),
         signedInPerMinute,
         anonymousPerMinute,
         trustedProxies,
         trustedPeers,
-        Clock.systemUTC(),
         System::nanoTime);
   }
 
   RequestRateLimit(
-      String accessKey,
+      CustomerSessions sessions,
       int signedInPerMinute,
       int anonymousPerMinute,
       int trustedProxies,
       List<String> trustedPeers,
-      Clock clock,
       LongSupplier nanoTime) {
-    // Without the key no token can be checked, so everybody counts by address.
-    this.tokens =
-        accessKey.isBlank()
-            ? null
-            : new IdentityAccessTokens(Base64.getDecoder().decode(accessKey));
+    this.sessions = sessions;
     this.signedIn = new SourceRateLimit(signedInPerMinute, trustedProxies, trustedPeers, nanoTime);
     this.anonymous =
         new SourceRateLimit(anonymousPerMinute, trustedProxies, trustedPeers, nanoTime);
-    this.clock = clock;
   }
 
   @Override
@@ -77,10 +72,12 @@ class RequestRateLimit implements GlobalFilter, Ordered {
     if (path.startsWith("/api/auth/") || path.startsWith("/api/webhooks/")) {
       return chain.filter(exchange);
     }
-    return IdentitySessionGatewayFilterFactory.bearer(exchange.getRequest())
-        .filter(token -> tokens != null)
-        .flatMap(token -> tokens.open(token, clock.instant()))
-        .map(claims -> signedIn.filter(exchange, chain, claims.customerId().toString()))
-        .orElseGet(() -> anonymous.filter(exchange, chain));
+    return sessions
+        .verifiedCustomer(exchange.getRequest())
+        .flatMap(
+            customer ->
+                customer.isPresent()
+                    ? signedIn.filter(exchange, chain, customer.get().toString())
+                    : anonymous.filter(exchange, chain));
   }
 }
