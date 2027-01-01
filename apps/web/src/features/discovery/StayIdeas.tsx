@@ -27,8 +27,8 @@ const cityIdeas: Readonly<
     description: 'Look across the Chao Phraya to see Wat Arun from the water.',
   },
   'FR-PAR': {
-    title: 'Paris at dusk',
-    description: 'See the Eiffel Tower light up from Les Invalides.',
+    title: 'Spring in Paris',
+    description: 'See spring blossoms beneath the Eiffel Tower.',
   },
   'DE-BER': {
     title: 'Berlin on the Spree',
