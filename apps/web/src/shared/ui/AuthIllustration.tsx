@@ -14,19 +14,11 @@ function Sparkle({ className }: { className: string }) {
 }
 
 /**
- * The account pages' scene: the footer coast in a round window, with the brand and the
- * destinations. Decorative apart from the caption, which repeats what the portal offers.
+ * The account pages use the footer coast alongside the portal tagline.
  */
 export function AuthIllustration() {
   return (
     <div className="auth-art">
-      <img
-        className="auth-art__brand"
-        src="/brand/wordmark-light.svg"
-        width="160"
-        height="30"
-        alt=""
-      />
       <div className="auth-art__scene" aria-hidden="true">
         <span className="auth-art__ring" />
         <Sparkle className="auth-art__spark auth-art__spark--high" />
@@ -38,7 +30,7 @@ export function AuthIllustration() {
         </div>
       </div>
       <p className="auth-art__caption">
-        Stays in <em>Japan</em> &amp; <em>South Korea</em>
+        Find your <em>next stay.</em>
       </p>
     </div>
   );

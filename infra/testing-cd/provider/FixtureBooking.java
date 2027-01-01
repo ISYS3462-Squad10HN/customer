@@ -140,6 +140,7 @@ final class FixtureBooking {
   private final String orderId;
   private final List<Received<Cancel>> cancels = new ArrayList<>();
   private Received<FixtureQuote.Request> quote;
+  private boolean beforeUsdCutover;
   private FixtureQuote price;
   private Received<Create> create;
   private Received<Cancel> closed;
@@ -166,11 +167,40 @@ final class FixtureBooking {
     return price.hotel();
   }
 
-  FixtureQuote quote(FixtureQuote.Request request, Instant at) {
-    var earliest = Received.earliest(quote, request, at);
-    if (earliest != quote) price = FixtureQuote.price(earliest.request(), earliest.at());
-    quote = earliest;
+  FixtureQuote quote(FixtureQuote.Request request, Instant at, boolean beforeCutover) {
+    // The first policy is sticky across retries. During restore, a retained old request wins
+    // even if a later retry from another partition arrives first or has an earlier client clock.
+    if (!beforeUsdCutover || beforeCutover) {
+      var known = beforeCutover && !beforeUsdCutover ? null : quote;
+      var earliest = Received.earliest(known, request, at);
+      if (earliest != quote)
+        price = FixtureQuote.price(earliest.request(), earliest.at(), beforeCutover);
+      quote = earliest;
+      beforeUsdCutover = beforeCutover;
+    }
     return price;
+  }
+
+  /** An already captured order is independent evidence of the original quote policy. */
+  void verifyRestoredCurrency() {
+    if (quote == null
+        || create == null
+        || price == null
+        || price.terms() == null
+        || !create.request().matches(quote.request())) return;
+    var captured = create.request();
+    var terms = price.terms();
+    var oldId = stableId("quote", orderId, 0);
+    var usdId = stableId("quote-usd", orderId, 0);
+    if ((terms.quoteId().equals(usdId)
+            && oldId.equals(captured.quoteId())
+            && "KRW".equals(captured.payment().currency()))
+        || ("KRW".equals(terms.currency())
+            && usdId.equals(captured.quoteId())
+            && "USD".equals(captured.payment().currency()))) {
+      throw new IllegalStateException(
+          "Retained capture conflicts with quote cutover; restore the matched configuration");
+    }
   }
 
   /** The answer to a create never changes. Later decisions reach CP as outcomes. */

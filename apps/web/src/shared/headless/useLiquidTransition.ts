@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { easeInOut, formPresence, liquidFrame } from './liquidPanel';
 
 /** The whole trip, from one side across the card to the other. */
-export const LIQUID_DURATION_MS = 600;
+export const LIQUID_DURATION_MS = 560;
 /** Narrow screens fade the form in place instead of pouring the panel. */
 export const COMPACT_DURATION_MS = 360;
 export const COMPACT_QUERY = '(max-width: 47.99rem)';
@@ -46,11 +46,13 @@ export function useLiquidTransition(side: 0 | 1, targets: LiquidTargets) {
   const shownRef = useRef<0 | 1>(side);
   const frame = useRef(0);
   const beforeSwap = useRef<number | null>(null);
+  const resize = useRef<Animation | null>(null);
 
   useLayoutEffect(() => {
     const show = (next: 0 | 1) => {
       if (next === shownRef.current) return;
-      beforeSwap.current = targets.card.current?.offsetHeight ?? null;
+      beforeSwap.current =
+        targets.card.current?.getBoundingClientRect().height ?? null;
       shownRef.current = next;
       setShown(next);
     };
@@ -103,18 +105,28 @@ export function useLiquidTransition(side: 0 | 1, targets: LiquidTargets) {
     const card = targets.card.current;
     const before = beforeSwap.current;
     beforeSwap.current = null;
+    resize.current?.cancel();
+    resize.current = null;
     if (!card || before === null || typeof card.animate !== 'function') return;
-    const after = card.offsetHeight;
+    const after = card.getBoundingClientRect().height;
     if (
       Math.abs(after - before) < 2 ||
       matches('(prefers-reduced-motion: reduce)')
     )
       return;
-    card.animate([{ height: `${before}px` }, { height: `${after}px` }], {
-      duration: 320,
-      easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)',
-    });
+    resize.current = card.animate(
+      [
+        { height: `${before}px`, minBlockSize: '0px' },
+        { height: `${after}px`, minBlockSize: '0px' },
+      ],
+      {
+        duration: matches(COMPACT_QUERY) ? 180 : 240,
+        easing: 'cubic-bezier(0.22, 0.68, 0.26, 1)',
+      },
+    );
   }, [shown, targets]);
+
+  useLayoutEffect(() => () => resize.current?.cancel(), []);
 
   return { shown, moving };
 }
