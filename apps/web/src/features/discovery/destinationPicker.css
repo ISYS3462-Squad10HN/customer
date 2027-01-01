@@ -2,10 +2,10 @@
   position: relative;
   min-width: 0;
 }
-.discovery-stay-form:has(.destination-field:focus-within) {
+.discovery-stay-form:has(.destination-menu:not([hidden])) {
   z-index: 5;
 }
-.discovery-hero:has(.destination-field:focus-within) {
+.discovery-hero:has(.destination-menu:not([hidden])) {
   z-index: 5;
 }
 .discovery-stay-form__fields .destination-field input.rs-field {
@@ -49,20 +49,27 @@
   box-sizing: border-box;
   text-align: left;
 }
+.destination-menu:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
 .destination-menu p {
   margin: 0.5rem 0.75rem;
   color: var(--rs-color-muted);
   font-size: 0.87rem;
 }
 .destination-menu ul {
-  max-height: min(15rem, 33dvh);
+  min-block-size: 0;
   overscroll-behavior: contain;
-  overflow: auto;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--rs-color-muted) transparent;
   list-style: none;
   padding: 0;
   margin: 0;
 }
 .destination-menu li {
+  min-block-size: 2.75rem;
   padding: 0.65rem 0.8rem;
   display: grid;
   cursor: pointer;
@@ -98,50 +105,32 @@
 
 .place-tools {
   display: grid;
-  gap: 0.6rem;
-  padding: 0.3rem;
-}
-.place-tools div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.2rem;
+  flex: none;
+  gap: 0.4rem;
+  padding: 0.4rem;
   background: #f0f4ef;
-  border-radius: 0.8rem;
-  padding: 0.25rem;
+  border-radius: 0.75rem;
 }
-.place-tools button,
+.place-tools label {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0;
+  cursor: default;
+}
 .place-tools select {
-  min-height: 2.6rem;
-  border: none;
+  min-height: 2.75rem;
   font: 600 0.88rem var(--rs-font);
   color: var(--rs-color-brand);
   cursor: pointer;
-  background: transparent;
-  border-radius: 0.65rem;
-}
-.place-tools button {
-  flex: 1 1 auto;
-  padding: 0.25rem;
-}
-.place-tools button:is(:hover, [aria-pressed='true']) {
   background: white;
-  box-shadow: 0 2px 7px #10283415;
-}
-.place-tools select {
+  border-radius: 0.65rem;
   border: 1px solid var(--line);
+  inline-size: 100%;
   padding-inline: 0.6rem;
   max-width: 100%;
   min-width: 0;
 }
-.destination-menu {
-  max-height: min(28rem, 77dvh);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
 @media (max-width: 40rem) {
-  .place-tools button {
-    font-size: 0.8rem;
-  }
   .destination-menu {
     padding: 0.3rem;
   }

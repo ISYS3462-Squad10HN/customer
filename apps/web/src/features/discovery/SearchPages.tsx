@@ -229,24 +229,19 @@ export function DiscoveryHome({ href, navigate }: PortalPageProps) {
       <div className="discovery-hero">
         <div className="discovery-hero__content">
           <h1>
-            {sharedSearchRegions ? 'Find a stay' : 'Find a stay in'}{' '}
+            Find your{' '}
             <em>
-              {(sharedSearchRegions
-                ? 'for your next trip'
-                : 'Japan or South Korea'
-              )
-                .split(' ')
-                .map((word, i) => (
-                  <span key={word} className="hero-word">
-                    {i ? ' ' : ''}
-                    <span>{word}</span>
-                  </span>
-                ))}
+              <span className="hero-word">
+                <span>next</span>
+              </span>{' '}
+              <span className="hero-word">
+                <span>stay.</span>
+              </span>
             </em>
           </h1>
           <p>
             {sharedSearchRegions
-              ? `Browse Japan and South Korea, or look up shared listings in ${sharedSearchRegions}. Choose your dates now or later.`
+              ? `Search Japan and South Korea, plus partner listings in ${sharedSearchRegions}. Choose your dates now or later.`
               : 'Browse stays now and choose your dates later.'}
           </p>
           <StayForm

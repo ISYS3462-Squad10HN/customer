@@ -8,7 +8,7 @@ import {
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
 import { followPortalLink } from '../../app/navigation';
 import { rememberDestination } from '../../app/returnDestination';
-import { DialCodeField } from './DialCodeField';
+import { CountryFlag, DialCodeField } from './DialCodeField';
 import { FieldShell, describedBy } from './FieldShell';
 import { countries, dialOption } from './countries';
 import { GoogleSignIn } from '../sso/GoogleSignIn';
@@ -108,27 +108,41 @@ function CountryField({
   const id = useId();
   const hint = 'This can differ from your phone’s country code.';
   const error = errors.countryOfResidence;
+  const select = useRef<HTMLSelectElement>(null);
+  const [country, setCountry] = useState(saved);
+  useEffect(() => {
+    if (select.current) setCountry(select.current.value);
+  }, []);
   return (
     <FieldShell id={id} label="Country of residence" hint={hint} error={error}>
-      <select
-        className="rs-field"
-        id={id}
-        name="countryOfResidence"
-        autoComplete="country"
-        defaultValue={saved}
-        required
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(id, hint, error)}
+      <div
+        className="residence-country"
+        data-selected={country ? true : undefined}
       >
-        <option value="" disabled>
-          Select a country
-        </option>
-        {countries.map(({ code, name }) => (
-          <option key={code} value={code}>
-            {name}
+        {country && <CountryFlag code={country} />}
+        <select
+          className="rs-field"
+          ref={select}
+          id={id}
+          name="countryOfResidence"
+          autoComplete="country"
+          defaultValue={saved}
+          required
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy(id, hint, error)}
+          onChange={(event) => setCountry(event.currentTarget.value)}
+        >
+          <option value="" disabled>
+            Select a country
           </option>
-        ))}
-      </select>
+          {countries.map(({ code, name }) => (
+            <option key={code} value={code}>
+              <CountryFlag code={code} />
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
     </FieldShell>
   );
 }
@@ -145,25 +159,40 @@ export function ProfileFields({
     <>
       <fieldset className="registration__group">
         <legend>Phone</legend>
-        <div className="registration__phone">
-          <DialCodeField
-            errors={errors}
-            initial={
-              saved &&
-              dialOption(saved.phone.dialCode, saved.countryOfResidence)
-            }
-          />
-          <TextField
-            name="phone.number"
-            label="Phone number"
-            type="tel"
-            autoComplete="tel-national"
-            defaultValue={saved?.phone.number}
-            required
-            errors={errors}
-          />
-        </div>
+        <PhoneFields errors={errors} saved={saved} />
       </fieldset>
+      <PersonalFields errors={errors} saved={saved} />
+    </>
+  );
+}
+
+type ProfileFieldProps = { errors: FieldErrors; saved?: ProfileDetails };
+
+function PhoneFields({ errors, saved }: ProfileFieldProps) {
+  return (
+    <div className="registration__phone">
+      <DialCodeField
+        errors={errors}
+        initial={
+          saved && dialOption(saved.phone.dialCode, saved.countryOfResidence)
+        }
+      />
+      <TextField
+        name="phone.number"
+        label="Phone number"
+        type="tel"
+        autoComplete="tel-national"
+        defaultValue={saved?.phone.number}
+        required
+        errors={errors}
+      />
+    </div>
+  );
+}
+
+function PersonalFields({ errors, saved }: ProfileFieldProps) {
+  return (
+    <>
       <CountryField errors={errors} saved={saved?.countryOfResidence} />
       <TextField
         name="birthday"
@@ -211,11 +240,11 @@ export function RegistrationForm({
     <section className="portal-page rs-stay auth">
       <h1>Create account</h1>
       <p className="auth__lead">
-        Book stays in Japan and South Korea with one RoomScanner account.
+        Book stays and manage your trips in one place.
       </p>
       {/* noValidate: our messages name the exact rule, and the server repeats every check. */}
       <form
-        className="registration"
+        className="registration registration--signup"
         ref={form}
         method="post"
         onSubmit={onSubmit}
@@ -225,33 +254,49 @@ export function RegistrationForm({
         <p className="registration__hint">
           All fields are required except passport number.
         </p>
-        <TextField
-          name="email"
-          label="Email"
-          hint="We’ll send your activation link here."
-          type="email"
-          autoComplete="email"
-          required
-          errors={errors}
-        />
-        <ProfileFields errors={errors} />
-        <TextField
-          name="password"
-          label="Password"
-          hint="At least 8 characters, with an uppercase letter, a number and a special character."
-          type="password"
-          autoComplete="new-password"
-          required
-          errors={errors}
-        />
-        <TextField
-          name="repeatPassword"
-          label="Repeat password"
-          type="password"
-          autoComplete="new-password"
-          required
-          errors={errors}
-        />
+        <fieldset className="registration__group signup-group">
+          <legend>Contact details</legend>
+          <div className="signup-group__fields">
+            <TextField
+              name="email"
+              label="Email"
+              hint="We’ll send your activation link here."
+              type="email"
+              autoComplete="email"
+              required
+              errors={errors}
+            />
+            <PhoneFields errors={errors} />
+          </div>
+        </fieldset>
+        <fieldset className="registration__group signup-group signup-group--personal">
+          <legend>Personal details</legend>
+          <div className="signup-group__fields">
+            <PersonalFields errors={errors} />
+          </div>
+        </fieldset>
+        <fieldset className="registration__group signup-group signup-group--password">
+          <legend>Password</legend>
+          <div className="signup-group__fields">
+            <TextField
+              name="password"
+              label="Password"
+              hint="At least 8 characters, with an uppercase letter, a number and a special character."
+              type="password"
+              autoComplete="new-password"
+              required
+              errors={errors}
+            />
+            <TextField
+              name="repeatPassword"
+              label="Repeat password"
+              type="password"
+              autoComplete="new-password"
+              required
+              errors={errors}
+            />
+          </div>
+        </fieldset>
         {message && (
           <p className="rs-status rs-status--error" role="alert">
             {message}
