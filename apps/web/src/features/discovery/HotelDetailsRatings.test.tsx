@@ -420,3 +420,87 @@ test('leaving the hotel aborts in-flight review requests and discards the old re
   expect(host.querySelector('#hotel-reviews')).toBeNull();
   expect(host.textContent).not.toContain('Only plain text');
 });
+
+test.each([
+  ['private or malformed ID', { reviewId: 'not-an-opaque-public-id' }],
+  ['missing display name', { reviewerName: ' ' }],
+  ['out-of-range score', { overall: 6 }],
+  ['unrecognized subcategory', { subcategoryScores: { STAFF: 4 } }],
+  ['empty subcategory field', { subcategoryScores: {} }],
+  [
+    'overlong preset label',
+    { presetFeedback: [{ subcategory: 'ROOM', label: 'x'.repeat(121) }] },
+  ],
+  [
+    'too many same-category labels',
+    {
+      presetFeedback: ['A', 'B', 'C'].map((label) => ({
+        subcategory: 'ROOM',
+        label,
+      })),
+    },
+  ],
+  ['overlong comment', { comment: 'word '.repeat(1001) }],
+  ['edit before create', { updatedAt: '2026-12-01T01:00:00Z' }],
+])(
+  'the public review reader rejects %s without hiding room listings',
+  async (_name, edit) => {
+    installCatalogue();
+    await openReviews(
+      (req) => Promise.resolve(page(req, [{ ...publicReview, ...edit }])),
+      ['partner'],
+    );
+    expect(source('partner').textContent).toContain('temporarily unavailable');
+    expect(source('partner').querySelector('.hotel-review')).toBeNull();
+    expect(host.querySelector('[data-room-link]')).not.toBeNull();
+  },
+);
+
+test('a withdrawn review scope clears its page and leaves the other source intact', async () => {
+  installCatalogue();
+  const read: ReviewRead = async (req) =>
+    req.source === 'local'
+      ? page(req, [{ ...publicReview, comment: null, subcategoryScores: null }])
+      : req.cursor
+        ? { kind: 'missing' }
+        : page(req, [secondReview], 'next');
+  await openReviews(read);
+  expect(source('local').textContent).toContain('Room: <b>Quiet room</b>');
+  expect(source('local').textContent).not.toContain('Only plain text');
+  await act(() => source('partner').querySelector('button')!.click());
+  expect(source('partner').textContent).toContain(
+    'are not shared for this hotel',
+  );
+  expect(source('partner').textContent).not.toContain('A second review');
+  expect(source('local').querySelector('.hotel-review')).not.toBeNull();
+});
+
+test('a successful hotel lookup with no shared rooms never offers date availability', async () => {
+  const { ProviderRoomsPage } = await import('./ProviderRoomsPage');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        providerId,
+        providerName: 'Bangkok Riverside Hotel',
+        category: 'HOTEL',
+        rooms: [],
+        rating: availableRating,
+      }),
+    ),
+  );
+  await act(() =>
+    root.render(
+      <ProviderRoomsPage
+        href={`${path}?cityCode=${cityCode}&checkInDate=2027-01-15&checkOutDate=2027-01-16`}
+        navigate={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain(
+    'This provider has no shared room listings',
+  );
+  expect(host.textContent).toContain('4.5 out of 5');
+  expect(host.textContent).not.toContain('No rooms available for this stay');
+  expect(host.textContent).not.toContain('Browse rooms without dates');
+});
