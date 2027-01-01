@@ -47,7 +47,7 @@ A wrong name stops the script before it looks for Docker. `ROOMSCANNER_IMAGE_TAG
 
 A frozen part accepts connections and never answers. That takes longer to notice than a stopped one.
 
-"Back" means that identity-1, identity-2 and the gateway each gave three good answers in a row. The script asks both instances directly for this, so a healthy one cannot hide the other. After the directory was lost, each question uses a new unknown address, which only the directory can answer. A returned instance must also answer sign-ins that come through the gateway.
+"Back" means that identity-1, identity-2 and the gateway each gave three good answers in a row. The script asks both instances directly for this, so a healthy one cannot hide the other. After the directory was lost, each question uses a new unknown address, which only the directory can answer. A returned instance must also answer sign-ins that come through the gateway. Every recovery has a limit, and a good answer after the limit counts as a failure.
 
 ## Result on 1 January 2027
 
@@ -55,18 +55,18 @@ All twelve scenarios passed on one Windows PC with synthetic customers, as two r
 
 | Lost part | While it was down | Back after |
 | --- | --- | --- |
-| Shard A, frozen | 503 in 4.0 s, then in 15-20 ms; 14 of 14 sign-ins on shard B worked | 9.7 s, 9.7 s, 9.9 s |
-| Shard A, stopped | 503 in 3.0 s, then in 10-12 ms; 12 of 12 sign-ins on shard B worked | 9.0 s, 9.0 s, 9.1 s |
+| Shard A, frozen | 503 in 4.0 s, then in 15-143 ms; 16 of 16 sign-ins on shard B worked | 9.5 s, 9.5 s, 9.6 s |
+| Shard A, stopped | 503 in 3.0 s, then in 10-17 ms; 12 of 12 sign-ins on shard B worked | 9.0 s, 9.1 s, 9.1 s |
 | Directory, frozen, no route in Redis | 503 in 4.0 s | 0.4 s, 0.4 s, 0.4 s |
-| Redis, stopped | 503 in at most 6.0 s | 0.5 s, 0.6 s, 2.8 s |
-| Both Identity instances, stopped | 503 in 2.0 s | 4.4 s, 5.5 s, 4.8 s |
+| Redis, stopped | 503 in at most 6.0 s | 1.0 s, 0.8 s, 3.0 s |
+| Both Identity instances, stopped | 503 in 2.0 s | 4.3 s, 5.3 s, 5.7 s |
 
 | Lost instance | Failed sign-ins | Serving through the gateway again |
 | --- | --- | --- |
-| Stopped | 4 of 178 got 503, the last one sent 2.3 s after the loss | after 26.8 s |
-| Frozen | 4 of 77 got 504, the last one sent 1.0 s after the loss | after 38.6 s |
+| Stopped | 4 of 177 got 503, the last one sent 2.6 s after the loss | after 19.7 s |
+| Frozen | 3 of 110 got 504, the last one sent 0.5 s after the loss | after 34.4 s |
 
-The number of failed sign-ins depends on when the gateway next checks its instances, which it does every 5 seconds. Other runs of the stopped instance lost between 0 and 7 sign-ins, the last one sent 4.4 s after the loss. The return also varies: on 31 December the gateway used a stopped instance again after 13.3 s and a frozen one after 18.1 s.
+The number of failed sign-ins depends on when the gateway next checks its instances, which it does every 5 seconds. Other runs of the stopped instance lost between 0 and 7 sign-ins, the last one sent 4.4 s after the loss. The return also varies: in three runs the gateway used a stopped instance again after 13 to 27 s and a frozen one after 18 to 39 s.
 
 As a control on 31 December, the stopped instance was also lost with the gateway's health check switched off. The gateway still used it after 18 seconds, and the script failed as it should.
 
@@ -86,7 +86,7 @@ Each time the run removed only its own parts. A creation that was cut off after 
 
 | Part | Version |
 | --- | --- |
-| Script | `6413aebcbc2f8017ad29637ec81ce2cf39e73b39`, no local changes |
+| Script | `a8a80686b686c37f108ae5d07ec162d9bcaae6d4`, no local changes |
 | Tools | Node 26.15.1, Docker 29.10.1 linux/amd64, Compose 5.8.1 |
 | Identity | built from `e9a5a5fd31adcd7839584069569cb81ad58959b3`, image `sha256:70bc63fad47b` |
 | Gateway | built from `e9a5a5fd31adcd7839584069569cb81ad58959b3`, image `sha256:dd54e2110845` |
@@ -94,7 +94,7 @@ Each time the run removed only its own parts. A creation that was cut off after 
 | PostgreSQL | `postgres:17-alpine`, `sha256:cc4e2396139b` |
 | Redis | `redis:7.4-alpine`, `sha256:7f7d30b7fdd0` |
 
-The code of both services at `e9a5a5fd` is the same as on `main` at `d60e1bbd`. These images were not built with the commands above, because the PC worked without the Maven repository:
+The code of both services at `e9a5a5fd` is the same as on `main` at `52d81483`. These images were not built with the commands above, because the PC worked without the Maven repository:
 
 - Maven 3.8.5 and JDK 23 compiled the jars for Java 23. They ran on Java 25.
 - Identity had `lz4-java` 1.16.0 and `snappy-java` 1.1.10.12, each one version older than on `main`.
