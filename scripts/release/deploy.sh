@@ -60,6 +60,13 @@ if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_STRIPE_SANDBOX_ENABLE
   sandbox_setting ROOMSCANNER_STRIPE_SANDBOX_ENABLED 'true|false'
   if grep -qx 'ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true' "$env_file"; then sandbox_enabled=1; fi
 fi
+# The optional Premium origin must come only from the protected file, including
+# absence or a blank value. Reject dotenv expansion/quoting; Commerce remains
+# authoritative for validating the canonical HTTPS origin.
+if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?COMMERCE_PREMIUM_CHECKOUT_ORIGIN([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
+  sandbox_setting COMMERCE_PREMIUM_CHECKOUT_ORIGIN "(https://[^[:space:]#\$'\"\\\\]+)?"
+fi
+unset COMMERCE_PREMIUM_CHECKOUT_ORIGIN
 compose=(docker compose --project-name roomscanner-customer-deploy --env-file "$env_file")
 overlays=(compose.dev.yml compose.deploy.yml compose.vm.yml)
 if [[ "$role" == web ]]; then overlays+=(compose.ingress.yml); fi

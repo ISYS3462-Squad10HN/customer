@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 
 deploy="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/deploy.sh"
+bash "$(dirname -- "$deploy")/test_native_premium_origin.sh"
 export ROOMSCANNER_DEPLOY_ROOT
 ROOMSCANNER_DEPLOY_ROOT=$(mktemp -d)
 trap 'rm -rf -- "$ROOMSCANNER_DEPLOY_ROOT"' EXIT
