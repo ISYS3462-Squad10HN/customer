@@ -85,6 +85,16 @@ def root_chain(path):
              f"path not root-controlled: {directory}")
 
 
+def trusted_mail_store(path, owner=0):
+    """Only the root-controlled, public Testing truststore may be mounted."""
+    root_chain(path.parent)
+    need(path.resolve(strict=True) == path, "mail truststore path not canonical")
+    secure(path, owner)
+    info = path.lstat()
+    need(info.st_nlink == 1 and stat.S_IMODE(info.st_mode) in (0o444, 0o644)
+         and 0 < info.st_size <= 1024 * 1024, "untrusted mail truststore")
+
+
 def check_target():
     for path in (TARGET, KEY, MACHINE):
         root_chain(path.parent)
@@ -343,6 +353,7 @@ def guard_compose(config, directory):
             binds[name] = {(".kafka-tls/ca", "/etc/roomscanner/kafka-tls", True)}
             cache = "redis-" + name.removesuffix("-service")
             static_volumes[cache] = (cache + "-data", "/data")
+    binds["identity-service"].add(("data/rs508-mail-ca.p12", "/etc/roomscanner/mail/ca.p12", True))
     private_network = config.get("networks", {}).get("engagement-private")
     if private_network is not None:
         need(private_network.get("internal") is True, "engagement network must be internal")
@@ -371,6 +382,8 @@ def guard_compose(config, directory):
                 need((source, target, bool(volume.get("read_only"))) in paths and
                      Path(source).resolve(strict=True) == Path(source),
                      f"unexpected host mount: {name} -> {target}")
+                if target == "/etc/roomscanner/mail/ca.p12":
+                    trusted_mail_store(Path(source))
             else:
                 need(volume["type"] == "volume" and (source, target) == static_volumes.get(name),
                      f"unexpected volume: {name} -> {target}")
