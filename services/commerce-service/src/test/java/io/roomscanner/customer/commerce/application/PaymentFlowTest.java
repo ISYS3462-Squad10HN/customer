@@ -692,24 +692,31 @@ class PaymentFlowTest extends CommerceDatabaseTest {
   }
 
   @Test
-  void premiumAttemptLookupIsReadOnlyAndLimitedToItsOwner() {
+  void premiumCheckoutReplayReturnsTheOriginalPaymentWhileNewCheckoutIsPaused() {
     var service = new PremiumMembershipService(jdbc, tx, repository, outbox, clock);
     var api = new MembershipController(service);
     var body = Map.<String, Object>of("returnPath", "/account/premium");
     var checkout = api.checkout(customer, key, body);
-    assertThat(api.attempt(customer, key).paymentId()).isEqualTo(checkout.paymentId());
-    assertThatThrownBy(() -> api.attempt(Ids.next(), key))
-        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
-    assertThatThrownBy(() -> api.attempt(customer, key + "missing"))
-        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(404));
-    assertThatThrownBy(() -> api.attempt(customer, "short"))
-        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(400));
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "checkoutEnabled", false);
+    assertThat(api.checkout(customer, key, body)).isEqualTo(checkout);
+    assertThat(payments.read(customer, checkout.paymentId()))
+        .containsEntry("status", "REQUIRES_ACTION");
+    assertThatThrownBy(() -> api.checkout(customer, key, Map.of("returnPath", "/account")))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(409));
+    assertThatThrownBy(() -> api.checkout(Ids.next(), key, body))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
+    assertThatThrownBy(() -> api.checkout(customer, key + "missing", body))
+        .isInstanceOfSatisfying(CommerceError.class, e -> assertThat(e.status()).isEqualTo(503));
     assertThat(
             jdbc.queryForObject(
-                "select count(*) from commerce_payment where customer_id=? and purpose='PREMIUM'",
-                Integer.class,
-                customer))
+                "select count(*) from commerce_payment where purpose='PREMIUM'", Integer.class))
         .isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_booking_request where operation='PREMIUM'",
+                Integer.class))
+        .isEqualTo(1);
+    verify(port, never()).capture(any(), anyString(), anyString(), anyLong());
   }
 
   @Test

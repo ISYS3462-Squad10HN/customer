@@ -1722,56 +1722,204 @@ test.each(['retry', 'disabled'] as const)(
   },
 );
 
-test('disabled card checkout can look up a saved attempt without creating a payment', async () => {
-  vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
-  const attempt = 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1005';
-  const storage = 'roomscanner:sandbox:premium:c-1';
-  localStorage.setItem(storage, attempt);
-  send.mockImplementation(async (input, init) => {
-    const path = String(input);
-    if (path === '/api/memberships/me') return Response.json(standard);
-    if (path === '/api/payments/config')
-      return Response.json({ publishableKey: null });
-    if (path === '/api/memberships/premium/checkout-attempt') {
-      expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(attempt);
-      expect(init?.method).toBe('GET');
-      return Response.json({ paymentId: premiumPayment });
-    }
-    if (path === '/api/payments/' + premiumPayment)
-      return Response.json({
-        paymentId: premiumPayment,
-        purpose: 'PREMIUM',
-        status: 'REQUIRES_ACTION',
-        amountUsd: 100,
-        currency: 'USD',
-        amountMinor: 10000,
-        cardAttemptPending: true,
+test.each(['unchanged', 'changed'] as const)(
+  'disabled checkout can check only a matching saved payment ID (%s)',
+  async (mode) => {
+    vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+    const attempt = 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1005';
+    const storage = 'roomscanner:sandbox:premium:c-1';
+    localStorage.setItem(storage, attempt);
+    localStorage.setItem(storage + ':payment', premiumPayment);
+    try {
+      send.mockImplementation(async (input) => {
+        const path = String(input);
+        if (path === '/api/memberships/me') return Response.json(standard);
+        if (path === '/api/payments/config')
+          return Response.json({ publishableKey: null });
+        if (path === '/api/payments/' + premiumPayment)
+          return Response.json({
+            paymentId: premiumPayment,
+            purpose: 'PREMIUM',
+            status: 'REQUIRES_ACTION',
+            amountUsd: 100,
+            currency: 'USD',
+            amountMinor: 10000,
+            cardAttemptPending: true,
+          });
+        if (path === '/api/payments/' + premiumPayment + '/verify')
+          return Response.json({ status: 'REQUIRES_ACTION' });
+        return new Response(null, { status: 503 });
       });
-    return new Response(null, { status: 503 });
-  });
-  portalSession.signIn({
-    accessToken: '<SYNTHETIC_JWE>',
-    expiresInSeconds: 900,
-    customerId: 'c-1',
-    role: 'CUSTOMER',
-  });
-  history.replaceState(null, '', '/account/premium');
-  await act(async () => root.render(<PortalRoot />));
-  const check = [...host.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Check original checkout',
-  );
-  expect(check).toBeTruthy();
-  await act(async () => check!.click());
-  expect(location.search).toBe('?paymentId=' + premiumPayment);
-  expect(
-    send.mock.calls.some(
-      ([input, init]) =>
-        String(input) === '/api/memberships/premium/checkout' &&
-        init?.method === 'POST',
-    ),
-  ).toBe(false);
-  localStorage.removeItem(storage);
-});
+      portalSession.signIn({
+        accessToken: '<SYNTHETIC_JWE>',
+        expiresInSeconds: 900,
+        customerId: 'c-1',
+        role: 'CUSTOMER',
+      });
+      history.replaceState(null, '', '/account/premium');
+      await act(async () => root.render(<PortalRoot />));
+      expect(host.textContent).toContain('Standard membership');
+      const check = [...host.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Check original payment',
+      );
+      expect(check).toBeTruthy();
+      if (mode === 'changed') {
+        const newer = 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1006';
+        localStorage.setItem(storage + ':payment', newer);
+        await act(async () => check!.click());
+        expect(location.search).toBe('');
+        expect(localStorage.getItem(storage + ':payment')).toBe(newer);
+        expect(
+          send.mock.calls.some(
+            ([input]) =>
+              String(input).startsWith('/api/payments/') &&
+              String(input) !== '/api/payments/config',
+          ),
+        ).toBe(false);
+        expect(
+          send.mock.calls.some(
+            ([input, init]) =>
+              String(input) === '/api/memberships/premium/checkout' &&
+              init?.method === 'POST',
+          ),
+        ).toBe(false);
+        expect(host.textContent).not.toContain('Check original payment');
+        return;
+      }
+      await act(async () => check!.click());
+      expect(location.search).toBe('?paymentId=' + premiumPayment);
+      expect(
+        send.mock.calls.some(
+          ([input, init]) =>
+            String(input) === '/api/payments/' + premiumPayment &&
+            init?.method === 'GET',
+        ),
+      ).toBe(true);
+      const verify = [...host.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Check membership status',
+      );
+      await act(async () => verify!.click());
+      expect(
+        send.mock.calls.some(
+          ([input, init]) =>
+            String(input) === '/api/payments/' + premiumPayment + '/verify' &&
+            init?.method === 'POST',
+        ),
+      ).toBe(true);
+      expect(
+        send.mock.calls.some(
+          ([input, init]) =>
+            (String(input) === '/api/memberships/premium/checkout' ||
+              String(input).endsWith('/card')) &&
+            init?.method === 'POST',
+        ),
+      ).toBe(false);
+      expect(localStorage.getItem(storage)).toBe(attempt);
+    } finally {
+      localStorage.removeItem(storage);
+      localStorage.removeItem(storage + ':payment');
+    }
+  },
+);
+
+test.each(['disabled', 'retry'] as const)(
+  'a saved checkout key waits for available configuration and an explicit same-key retry (%s)',
+  async (mode) => {
+    vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');
+    const attempt = 'ab004e2e-8a21-7bd0-8c15-1e33cb4d1005';
+    const storage = 'roomscanner:sandbox:premium:c-1';
+    localStorage.setItem(storage, attempt);
+    localStorage.removeItem(storage + ':payment');
+    let configReads = 0;
+    try {
+      send.mockImplementation(async (input, init) => {
+        const path = String(input);
+        if (path === '/api/memberships/me') return Response.json(standard);
+        if (path === '/api/payments/config') {
+          configReads++;
+          if (mode === 'disabled')
+            return Response.json({ publishableKey: null });
+          return configReads === 1
+            ? new Response(null, { status: 503 })
+            : Response.json({ publishableKey: 'pk_test_fixture' });
+        }
+        if (path === '/api/memberships/premium/checkout') {
+          expect(init?.method).toBe('POST');
+          expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(
+            attempt,
+          );
+          expect(JSON.parse(String(init?.body))).toEqual({
+            returnPath: '/account/premium',
+          });
+          return Response.json({
+            paymentId: premiumPayment,
+            status: 'REQUIRES_ACTION',
+            amountUsd: 100,
+            checkoutUrl: '/account/premium?paymentId=' + premiumPayment,
+          });
+        }
+        if (path === '/api/payments/' + premiumPayment)
+          return Response.json({
+            paymentId: premiumPayment,
+            purpose: 'PREMIUM',
+            status: 'REQUIRES_ACTION',
+            amountUsd: 100,
+            currency: 'USD',
+            amountMinor: 10000,
+            cardAttemptPending: true,
+          });
+        return new Response(null, { status: 503 });
+      });
+      portalSession.signIn({
+        accessToken: '<SYNTHETIC_JWE>',
+        expiresInSeconds: 900,
+        customerId: 'c-1',
+        role: 'CUSTOMER',
+      });
+      history.replaceState(null, '', '/account/premium');
+      const button = (text: string) =>
+        [...host.querySelectorAll('button')].find(
+          (element) => element.textContent === text,
+        );
+      const checkoutCalls = () =>
+        send.mock.calls.filter(
+          ([input]) => String(input) === '/api/memberships/premium/checkout',
+        );
+      await act(async () => root.render(<PortalRoot />));
+      expect(host.textContent).toContain('Standard membership');
+      expect(button('Recover original checkout')).toBeUndefined();
+      expect(button('Check original payment')).toBeUndefined();
+      expect(checkoutCalls()).toHaveLength(0);
+      expect(localStorage.getItem(storage)).toBe(attempt);
+      if (mode === 'retry') {
+        const retry = button('Retry payment options');
+        expect(retry).toBeTruthy();
+        await act(async () => retry!.click());
+        expect(configReads).toBe(2);
+        expect(checkoutCalls()).toHaveLength(0);
+        const recover = button('Recover original checkout');
+        expect(recover).toBeTruthy();
+        await act(async () => recover!.click());
+        expect(checkoutCalls()).toHaveLength(1);
+        expect(location.search).toBe('?paymentId=' + premiumPayment);
+        expect(localStorage.getItem(storage + ':payment')).toBe(premiumPayment);
+      } else {
+        expect(button('Retry payment options')).toBeUndefined();
+        expect(localStorage.getItem(storage + ':payment')).toBeNull();
+      }
+      expect(localStorage.getItem(storage)).toBe(attempt);
+      expect(
+        send.mock.calls.some(
+          ([input, init]) =>
+            String(input).endsWith('/card') && init?.method === 'POST',
+        ),
+      ).toBe(false);
+    } finally {
+      localStorage.removeItem(storage);
+      localStorage.removeItem(storage + ':payment');
+    }
+  },
+);
 
 test('a stale card configuration cannot start a new checkout', async () => {
   vi.stubEnv('VITE_STRIPE_SANDBOX_CHECKOUT', 'true');

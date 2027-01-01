@@ -170,23 +170,23 @@ class CommercePaymentRouteTest {
   }
 
   @Test
-  void premiumAttemptLookupRequiresTheVerifiedCustomerAndPreservesTheKey() throws Exception {
+  void premiumCheckoutRetryRequiresTheVerifiedCustomerAndPreservesTheKey() throws Exception {
     String token = TestTokens.seal(TestTokens.customer(CUSTOMER, Instant.now()), new byte[32]);
     String attempt = UUID.randomUUID().toString();
     var builder =
         HttpRequest.newBuilder(
-                URI.create(
-                    "http://127.0.0.1:" + port + "/api/memberships/premium/checkout-attempt"))
+                URI.create("http://127.0.0.1:" + port + "/api/memberships/premium/checkout"))
             .timeout(Duration.ofSeconds(6))
             .header("Authorization", "Bearer " + token)
             .header("Idempotency-Key", attempt)
             .header("X-Customer-Id", UUID.randomUUID().toString())
             .header("X-Commerce-Gateway", "forged")
-            .GET();
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"returnPath\":\"/account/premium\"}"));
     var response = client.send(builder.build(), HttpResponse.BodyHandlers.discarding());
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.headers().firstValue("X-Forwarded-Path"))
-        .contains("/memberships/premium/checkout-attempt");
+        .contains("/memberships/premium/checkout");
     assertThat(response.headers().firstValue("X-Seen-Customer")).contains(CUSTOMER.toString());
     assertThat(response.headers().firstValue("X-Gateway-Check")).contains("ok");
     assertThat(response.headers().firstValue("X-Seen-Attempt")).contains(attempt);

@@ -22,12 +22,6 @@ public class MembershipController {
     return memberships.read(customer);
   }
 
-  @GetMapping("/memberships/premium/checkout-attempt")
-  public PremiumMembershipService.Attempt attempt(
-      @RequestAttribute("customerId") UUID customer, @RequestHeader("Idempotency-Key") String key) {
-    return memberships.attempt(customer, key);
-  }
-
   @PostMapping("/memberships/premium/checkout")
   @ResponseStatus(HttpStatus.CREATED)
   public PremiumMembershipService.Checkout checkout(

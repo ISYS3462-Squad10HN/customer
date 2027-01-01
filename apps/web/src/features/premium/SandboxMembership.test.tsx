@@ -17,7 +17,7 @@ vi.mock('../commerce/PremiumPage', () => ({
   ),
 }));
 
-test('only an explicit disabled configuration uses the membership fallback', () => {
+test('membership stays visible when card checkout is unavailable', () => {
   const props = {
     customerId: 'c-1',
     href: '/account/premium',
@@ -29,31 +29,32 @@ test('only an explicit disabled configuration uses the membership fallback', () 
     failed: true,
     disabled: false,
   });
-  expect(renderToStaticMarkup(<SandboxMembership {...props} />)).toContain(
-    'Retry payment options',
-  );
+  let html = renderToStaticMarkup(<SandboxMembership {...props} />);
+  expect(html).toContain('Membership');
+  expect(html).toContain('Retry payment options');
   mocks.config.mockReturnValue({
     key: undefined,
     failed: false,
     disabled: false,
   });
-  expect(renderToStaticMarkup(<SandboxMembership {...props} />)).toContain(
-    'Loading payment options',
-  );
+  html = renderToStaticMarkup(<SandboxMembership {...props} />);
+  expect(html).toContain('Membership');
+  expect(html).toContain('Loading payment options');
   mocks.config.mockReturnValue({
     key: undefined,
     failed: false,
     disabled: true,
   });
-  expect(renderToStaticMarkup(<SandboxMembership {...props} />)).toContain(
-    'Membership',
-  );
+  html = renderToStaticMarkup(<SandboxMembership {...props} />);
+  expect(html).toContain('Membership');
+  expect(html).not.toContain('Retry payment options');
+  expect(html).not.toContain('Loading payment options');
   mocks.config.mockReturnValue({
     key: 'pk_test_fixture',
     failed: false,
     disabled: false,
   });
-  const html = renderToStaticMarkup(<SandboxMembership {...props} />);
+  html = renderToStaticMarkup(<SandboxMembership {...props} />);
   expect(html).toContain('sandbox card checkout');
   expect(html).not.toContain('demo checkout');
   expect(mocks.config).toHaveBeenCalledWith(false);
